@@ -511,7 +511,12 @@ pub fn plugin_panel<L, A>(
             } else {
                 2
             };
-            let columns = params.len().div_ceil(rows).clamp(1, MAX_COLUMNS);
+            // A wide step menu takes two columns (see `params::step_span`).
+            let spans: usize = params
+                .iter()
+                .map(|&i| super::params::step_span(ui, &infos[i]))
+                .sum();
+            let columns = spans.div_ceil(rows).clamp(1, MAX_COLUMNS);
             let names: Vec<&str> = params.iter().map(|&i| infos[i].name).collect();
             let prefix = common_words(&names);
             let section = if prefix.is_empty() {
@@ -525,17 +530,9 @@ pub fn plugin_panel<L, A>(
                 display(
                     ui, controller, track, block, width, infos, knobs, &voices, actions,
                 );
-                egui::Grid::new(("synth plugin block", track.0, page, n))
-                    .num_columns(columns)
-                    .spacing([4.0, 2.0])
-                    .show(ui, |ui| {
-                        for (k, index) in params.into_iter().enumerate() {
-                            knobs.control(ui, index, section, actions);
-                            if (k + 1) % columns == 0 {
-                                ui.end_row();
-                            }
-                        }
-                    });
+                knobs.rows(ui, &params, columns, 2.0, |ui, index| {
+                    knobs.control(ui, index, section, actions);
+                });
             });
         }
     });
@@ -924,12 +921,20 @@ fn filter_tap(name: &str) -> SvfTap {
     }
 }
 
+/// The phase offsets of the six side saws of the supersaw picture: the saws
+/// of a supersaw drift apart, so one cycle shows a ramp with small steps.
+const SUPERSAW_PHASES: [f32; 6] = [0.13, 0.29, 0.41, 0.58, 0.72, 0.86];
+
 /// Give the value (-1 to 1) at `phase` (0 to 1) of a wave from its name
-/// (lower case): saw, square or pulse (with the pulse `width` from 0 to 1),
-/// triangle, sine or noise. Other names give a saw.
+/// (lower case): saw, supersaw, square or pulse (with the pulse `width` from
+/// 0 to 1), triangle, sine or noise. Other names give a saw.
 pub fn named_wave(name: &str, width: f32, phase: f32) -> f32 {
     let t = phase.rem_euclid(1.0);
-    if name.contains("noise") {
+    let saw = |t: f32| 1.0 - 2.0 * t.rem_euclid(1.0);
+    if name.contains("supersaw") {
+        let sides: f32 = SUPERSAW_PHASES.iter().map(|o| saw(t + o)).sum();
+        0.7 * saw(t) + 0.3 * sides / SUPERSAW_PHASES.len() as f32
+    } else if name.contains("noise") {
         // A fixed random line: the picture does not flicker.
         let n = (t * 64.0) as u32;
         let hashed = n.wrapping_mul(2_654_435_761).rotate_left(13) ^ 0x9e37_79b9;
@@ -946,7 +951,7 @@ pub fn named_wave(name: &str, width: f32, phase: f32) -> f32 {
     } else if name.contains("sine") {
         (t * std::f32::consts::TAU).sin()
     } else {
-        1.0 - 2.0 * t
+        saw(t)
     }
 }
 
@@ -1002,6 +1007,13 @@ mod tests {
         assert!((named_wave("sine", 0.5, 0.25) - 1.0).abs() < 1e-6);
         let noise = named_wave("noise", 0.5, 0.3);
         assert!((-1.0..=1.0).contains(&noise));
+        // The supersaw is a ramp with the steps of its side saws.
+        let cycle: Vec<f32> = (0..128)
+            .map(|n| named_wave("supersaw", 0.5, n as f32 / 128.0))
+            .collect();
+        let steps = cycle.windows(2).filter(|w| w[1] - w[0] > 0.05).count();
+        assert_eq!(steps, 6);
+        assert!(cycle[0] > 0.5 && cycle[120] < -0.5);
         assert_eq!(filter_tap("High pass"), SvfTap::High);
         assert_eq!(filter_tap("Low pass 24"), SvfTap::Low);
         assert_eq!(lfo_shape("saw down"), LfoShape::SawDown);

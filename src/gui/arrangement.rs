@@ -2485,11 +2485,13 @@ fn track_headers(
         };
         let visible = row.intersect(column);
         // The header takes a click before the buttons: the buttons are on top of it.
-        let header = ui.interact(
-            visible,
-            Id::unique(("arrangement header", track.id)),
-            Sense::click(),
-        );
+        let header = ui
+            .interact(
+                visible,
+                Id::unique(("arrangement header", track.id)),
+                Sense::click(),
+            )
+            .hint_with(|| menus::instrument_hover(controller, track));
         if header.clicked() {
             state.selected_track = Some(track.id);
             actions.push(Action::SelectTrack(track.id));
@@ -2557,13 +2559,27 @@ fn track_headers(
         }
         let name: String = track.name.chars().take(18).collect();
         if row.top() + 18.0 > column.top() {
-            ui.painter().text(
+            let name = ui.painter().text(
                 row.left_top() + Vec2::new(10.0, 6.0),
                 Align2::LEFT_TOP,
                 format!("{} {name}", track.id),
                 FontId::proportional(13.0),
                 name_color,
             );
+            // The instrument after the name, if it fits before the drag
+            // handle. "Rendering…" and "Frozen" take its place.
+            let busy = controller.is_track_rendering(track.id) || controller.is_frozen(track.id);
+            let galley = ui.painter().layout_no_wrap(
+                menus::instrument_label(track).to_owned(),
+                FontId::proportional(10.0),
+                ui.visuals().weak_text_color(),
+            );
+            let left = name.right() + 6.0;
+            if !busy && left + galley.size().x <= row.right() - 44.0 {
+                let top = name.bottom() - galley.size().y;
+                ui.painter()
+                    .galley(Pos2::new(left, top), galley, Color32::PLACEHOLDER);
+            }
             if controller.is_track_rendering(track.id) {
                 // The render of this track runs or waits: the header says so.
                 ui.painter().text(

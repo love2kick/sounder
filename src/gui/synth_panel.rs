@@ -90,7 +90,7 @@ const VIEW_HEIGHT: f32 = 56.0;
 const VIEW_SLICES: usize = 24;
 
 /// The size of the scope in points.
-const SCOPE_SIZE: [f32; 2] = [160.0, 38.0];
+const SCOPE_SIZE: [f32; 2] = [160.0, 32.0];
 
 /// The number of samples that the scope shows (about 21 ms at 48 kHz).
 const SCOPE_SAMPLES: usize = 1024;
@@ -300,7 +300,7 @@ where
         }
     }
 
-    /// Show the knobs of `params` in a grid of `columns` columns.
+    /// Show the knobs of `params` in rows of `columns` knob columns.
     fn grid(
         &self,
         ui: &mut Ui,
@@ -310,19 +310,9 @@ where
         actions: &mut Vec<Action>,
     ) {
         let params: Vec<usize> = params.into_iter().collect();
-        // A section can have more than one grid: the first parameter tells them apart.
-        let first = params.first().copied().unwrap_or_default();
-        egui::Grid::new(("synth2 grid", self.track.0, section, first))
-            .num_columns(columns)
-            .spacing([4.0, 2.0])
-            .show(ui, |ui| {
-                for (n, index) in params.into_iter().enumerate() {
-                    self.knob(ui, index, section, actions);
-                    if (n + 1) % columns == 0 {
-                        ui.end_row();
-                    }
-                }
-            });
+        self.knobs.rows(ui, &params, columns, 2.0, |ui, index| {
+            self.knob(ui, index, section, actions);
+        });
     }
 
     /// Show a section: a header and a grid of knobs.

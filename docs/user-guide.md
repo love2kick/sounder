@@ -1713,16 +1713,23 @@ The synth is the built-in instrument of new MIDI tracks.
 The instrument box of the synth has these rows:
 
 1. The title: the name, the preset, the voices that play and the unison
-   copies of each voice ("4 voices · 2 unison"), the output meter.
+   copies of each voice ("4 voices · 2 unison"), the output meter. At the
+   end of the title row are the piano strip and the scope: one period of the
+   output of the synth. Noise and chords have no clear period: then the
+   scope shows about 20 ms.
 2. The synth header and the MIDI routes (see "The synth header and the
    preset browser" below). The button with "In: … · Out: …" opens the MIDI
    input, the monitor and the MIDI output of the track. The mixer strip has
    the same controls.
-3. The piano strip and the scope: one period of the output of the synth. Noise
-   and chords have no clear period: then the scope shows about 20 ms.
-4. The page tabs (Osc, Wave, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod)
+3. The page tabs (Osc, Wave, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod)
    and the source chips of the Mod kit.
-5. The page.
+4. The page.
+
+A step parameter (for example "Wave", "Octave" or "Target") has a menu in
+place of a knob. Click the menu to open the list, then click a step. A
+right-click on the menu shows the default value, MIDI learn and the other
+items of the knob menu. A menu with a long step name takes the place of two
+knobs, so it shows the full name ("Supersaw", "Osc 1 and 2").
 
 | Page   | What it shows |
 |--------|---------------|
@@ -2926,6 +2933,17 @@ What the boxes show:
 
 The track headers in the Session view and the Arrangement view, and the
 mixer strips of MIDI tracks, also have the MIDI activity mark.
+
+Each track header shows the instrument of the track:
+
+- Session view: a small line under the track name ("Supernova", "Drum
+  machine", "Synth"). An audio track shows "Audio", a group track "Group", a
+  MIDI track without an instrument "No instrument".
+- Arrangement view: the instrument after the track name, if it fits.
+- Mixer: the instrument line of the strip.
+
+Point at the instrument (or at the Arrangement header) to see the full
+instrument name and the preset.
 
 Keys for the selected device (a click outside the device panel ends the
 selection, then the keys go to the views again):

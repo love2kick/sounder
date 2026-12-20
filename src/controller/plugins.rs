@@ -419,7 +419,7 @@ impl Controller {
             }
         }
 
-        let (changes, restarts) = self.plugins.poll();
+        let (changes, mut restarts) = self.plugins.poll();
         for change in changes {
             let values = match change.owner {
                 Owner::Device(id) => self.project.device_mut(id).map(|d| &mut d.params),
@@ -436,21 +436,33 @@ impl Controller {
             }
         }
         for (owner, params) in self.plugins.take_param_updates() {
-            let plugin = match owner {
-                Owner::Device(id) => self.project.device_mut(id).and_then(|d| d.plugin.as_mut()),
+            let place = match owner {
+                Owner::Device(id) => self
+                    .project
+                    .device_mut(id)
+                    .and_then(|d| d.plugin.as_mut().map(|p| (p, &mut d.params))),
                 Owner::Chain(id) => self
                     .project
                     .chain_instrument_mut(id)
-                    .and_then(|i| i.plugin.as_mut()),
+                    .and_then(|i| i.plugin.as_mut().map(|p| (p, &mut i.params))),
                 Owner::Instrument(track) => self
                     .project
                     .track_mut(track)
                     .and_then(|t| t.instrument.as_mut())
-                    .and_then(|i| i.plugin.as_mut()),
+                    .and_then(|i| i.plugin.as_mut().map(|p| (p, &mut i.params))),
             };
-            // Only the descriptions change (units, sections, step names): the IDs are the same.
-            if let Some(plugin) = plugin {
+            // The IDs of the saved list stay in their places. A new version of
+            // the plugin can add parameters at the end: they get their default
+            // values, and the instance starts again to know their IDs.
+            if let Some((plugin, values)) = place {
+                let added = params.len() > plugin.params.len();
+                for param in params.iter().skip(values.len()) {
+                    values.push(param.default.clamp(param.min, param.max));
+                }
                 plugin.params = params;
+                if added {
+                    restarts.push(owner);
+                }
             }
         }
         if !restarts.is_empty() {
@@ -680,6 +692,42 @@ mod tests {
                 .restart_plugin_defaults(Owner::Instrument(TrackId(999)))
                 .is_err()
         );
+    }
+
+    /// A project from an older Sounder has fewer parameters of a synth: a
+    /// new version adds parameters at the end (the inserts of Supernova).
+    #[test]
+    fn a_saved_plugin_gets_the_new_parameters_of_its_version() {
+        use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+
+        register_builtin_synths();
+        let empty =
+            std::env::temp_dir().join(format!("sounder-test-new-params-{}", std::process::id()));
+        let mut controller = offline_controller();
+        controller
+            .plugins
+            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+        let choice = InstrumentChoice::Plugin(sounder_supernova::ID.into());
+        let track = controller
+            .add_track(NewTrack::Midi(Some(choice)), None)
+            .unwrap();
+        let owner = Owner::Instrument(track);
+        let full = controller.plugin_ref(owner).unwrap().params.len();
+        let old = full - 12;
+        controller
+            .plugin_ref_mut(owner)
+            .unwrap()
+            .params
+            .truncate(old);
+        controller.plugin_params_mut(owner).unwrap().truncate(old);
+        controller.plugins.retire(owner);
+        // The offline controller has no engine: compile a graph to start the instance.
+        drop(controller.compile_graph(48_000));
+        controller.handle_plugins();
+        let plugin = controller.plugin_ref(owner).unwrap();
+        assert_eq!(plugin.params.len(), full);
+        assert_eq!(plugin.params[old].name, "Insert 1 type");
+        assert_eq!(controller.plugin_params_mut(owner).unwrap().len(), full);
     }
 
     #[test]

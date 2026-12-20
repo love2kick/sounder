@@ -120,6 +120,11 @@ pub fn show(
             status.map_or(0.0, |s| s.peak),
             status.map_or(0.0, |s| s.load),
         );
+        // A synth with a header puts its keys in this row: the knob rows of
+        // its pages get the height.
+        if header && !collapsed {
+            keys_and_scope(ui, controller, track, instrument.kind, actions);
+        }
         if track.armed && keys && !collapsed {
             ui.weak("Press A to K to play (Z and X: octave) · Ctrl+Shift+K: keys off.");
         }
@@ -168,12 +173,9 @@ pub fn show(
     } else {
         input_controls(ui, controller, track, actions);
     }
-    ui.horizontal(|ui| {
-        piano(ui, track.id, track.armed, actions);
-        if instrument.kind == InstrumentKind::Synth2 {
-            super::synth_panel::scope(ui, controller, track.id);
-        }
-    });
+    if !header {
+        ui.horizontal(|ui| keys_and_scope(ui, controller, track, instrument.kind, actions));
+    }
     if instrument.kind == InstrumentKind::Drums {
         super::drums::show(ui, controller, track.id, instrument, actions);
         return;
@@ -358,6 +360,20 @@ pub fn keys_state_id() -> egui::Id {
     egui::Id::unique("computer keyboard state")
 }
 
+/// Show the keys of the instrument of `track`, and the scope of a Synth v2.
+fn keys_and_scope(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    kind: InstrumentKind,
+    actions: &mut Vec<Action>,
+) {
+    piano(ui, track.id, track.armed, actions);
+    if kind == InstrumentKind::Synth2 {
+        super::synth_panel::scope(ui, controller, track.id);
+    }
+}
+
 /// The number of octaves of the piano strip.
 const PIANO_OCTAVES: i32 = 2;
 
@@ -365,7 +381,7 @@ const PIANO_OCTAVES: i32 = 2;
 const WHITE_KEY_WIDTH: f32 = 14.0;
 
 /// The height of the piano strip in points.
-const PIANO_HEIGHT: f32 = 38.0;
+const PIANO_HEIGHT: f32 = 32.0;
 
 /// Show a piano strip of two octaves from the octave of the computer
 /// keyboard. A click plays a note on the instrument of the track. The held

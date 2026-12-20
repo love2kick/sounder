@@ -1800,7 +1800,7 @@ fn the_arrangement_toolbar_is_one_row_with_a_selected_clip() {
 fn the_mixer_strips_fit_the_view_with_the_detail_area() {
     let mut harness = window();
     harness.state_mut().view = View::Mixer;
-    for height in [240.0, 360.0] {
+    for height in [240.0, crate::settings::DEFAULT_PANEL_HEIGHT] {
         let ctx = harness.ctx.clone();
         harness.state_mut().set_panel_height(&ctx, height);
         frames(&mut harness, 4);
@@ -2355,7 +2355,8 @@ fn a_new_track_selects_itself_and_gets_the_keys() {
     let second = controller_mut(&mut harness)
         .add_track(NewTrack::Midi(synth), None)
         .expect("the track comes");
-    frames(&mut harness, 2);
+    // The Session view scrolls to the new track in a few frames.
+    frames(&mut harness, 6);
     assert_eq!(harness.state().selected_track, Some(second));
     assert_eq!(controller(&harness).armed_track(), Some(second));
     // A click on the header of a MIDI track gives it the keys, unless they are pinned.
@@ -3690,4 +3691,257 @@ fn the_mono_sequencer_and_the_workstation_zones_work() {
     let zones = controller(&harness).zones(ModOwner::Track(ws)).unwrap();
     assert_eq!(zones.zones[0].keys.0, 48);
     assert!(zones.zones[0].keys.1 > 72, "{:?}", zones.zones[0].keys);
+}
+
+/// Add a MIDI track with the built-in instrument `kind` and show its devices.
+fn builtin_track(harness: &mut Harness<'static, SounderApp>, kind: InstrumentKind) -> TrackId {
+    use crate::controller::{InstrumentChoice, NewTrack};
+    let track = controller_mut(harness)
+        .add_track(NewTrack::Midi(Some(InstrumentChoice::Builtin(kind))), None)
+        .unwrap();
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(track));
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(harness, 4);
+    track
+}
+
+/// Give the step parameters of the instrument of `track` that have a step
+/// menu in the device panel: (parameter index, menu rectangle), in the
+/// order of the AccessKit tree. The label of a menu is `<name>: <value>`.
+fn step_menus(harness: &Harness<'static, SounderApp>, track: TrackId) -> Vec<(usize, Rect)> {
+    let infos = {
+        let project = controller(harness).project();
+        let instrument = project.track(track).and_then(|t| t.instrument.as_ref());
+        sounder_engine::instrument_model_params(instrument.unwrap())
+    };
+    let panel = harness.state().layout_rects.1;
+    harness
+        .query_all_by(|node| node.role() == egui::accesskit::Role::ComboBox)
+        .filter_map(|node| {
+            let label = node.accesskit_node().label()?;
+            let index = infos.iter().position(|info| {
+                !info.steps.is_empty() && label.starts_with(&format!("{}: ", info.name))
+            })?;
+            panel
+                .contains_rect(node.rect())
+                .then(|| (index, node.rect()))
+        })
+        .collect()
+}
+
+/// The synths of the drop-down tests: the built-in synths and the Sounder synth plugins.
+fn each_synth(
+    harness: &mut Harness<'static, SounderApp>,
+    mut check: impl FnMut(&mut Harness<'static, SounderApp>, TrackId, &str),
+) {
+    for kind in [InstrumentKind::Synth2, InstrumentKind::Synth] {
+        let track = builtin_track(harness, kind);
+        check(harness, track, &format!("{kind:?}"));
+    }
+    for id in [
+        sounder_supernova::ID,
+        sounder_mono::ID,
+        sounder_fm6::ID,
+        sounder_workstation::ID,
+        sounder_sketch::ID,
+    ] {
+        let track = plugin_track(harness, id);
+        check(harness, track, id);
+    }
+}
+
+/// W-046 (D105): a click opens a step menu of each synth, a click on a step
+/// changes the value, and the right click on the menu still shows the
+/// control menu.
+#[test]
+fn a_click_opens_the_step_menus_of_each_synth() {
+    let mut harness = window();
+    each_synth(&mut harness, |harness, track, synth| {
+        let (index, rect) = *step_menus(harness, track)
+            .first()
+            .unwrap_or_else(|| panic!("{synth}: no step menu"));
+        let info = {
+            let project = controller(harness).project();
+            let instrument = project.track(track).and_then(|t| t.instrument.as_ref());
+            &sounder_engine::instrument_model_params(instrument.unwrap())[index]
+        };
+        let before = instrument_values(harness, track)
+            .get(index)
+            .copied()
+            .unwrap_or(info.default);
+        // A step name that is not on the window before the click.
+        let (step, name) = info
+            .steps
+            .iter()
+            .enumerate()
+            .find(|&(n, name)| n != before.round() as usize && rects_of(harness, name).is_empty())
+            .unwrap_or_else(|| panic!("{synth}: no free step name of {}", info.name));
+        click_at(harness, rect.center(), Modifiers::NONE);
+        frames(harness, 2);
+        let found = rects_of(harness, name);
+        assert_eq!(
+            found.len(),
+            1,
+            "{synth}: the list of {} shows {name}",
+            info.name
+        );
+        click_at(harness, found[0].center(), Modifiers::NONE);
+        frames(harness, 2);
+        assert_eq!(
+            instrument_values(harness, track)[index],
+            step as f32,
+            "{synth}: {} changes",
+            info.name
+        );
+        assert!(
+            rects_of(harness, name).is_empty(),
+            "{synth}: the list closes"
+        );
+        play(
+            harness,
+            ui_driver::click_events(rect.center(), PointerButton::Secondary, Modifiers::NONE, 1),
+        );
+        assert!(
+            !labels_with(harness, "Default value").is_empty(),
+            "{synth}: the right click shows the control menu"
+        );
+        press_key(harness, egui::Key::Escape, Modifiers::NONE);
+        frames(harness, 2);
+    });
+}
+
+/// The step menus of each synth page show the full step names: no text in
+/// a menu has `…`. The Osc page of Synth v2 and Supernova with two effects
+/// shows its second knob row inside the device panel at 1400 × 860.
+#[test]
+fn the_synth_pages_show_full_step_names_and_all_knob_rows() {
+    let mut harness = window();
+    each_synth(&mut harness, |harness, track, synth| {
+        let tabs: Vec<Rect> = harness
+            .query_all_by(|node| node.role() == egui::accesskit::Role::Tab)
+            .map(|node| node.rect())
+            .filter(|rect| harness.state().layout_rects.1.contains_rect(*rect))
+            .collect();
+        for tab in tabs.into_iter().chain([Rect::NOTHING]) {
+            if tab.is_positive() {
+                click_at(harness, tab.center(), Modifiers::NONE);
+                frames(harness, 2);
+            }
+            for (index, rect) in step_menus(harness, track) {
+                let cut = harness.output().shapes.iter().any(|clipped| {
+                    matches!(&clipped.shape, egui::epaint::Shape::Text(text)
+                        if text.galley.elided && rect.contains(text.pos))
+                });
+                assert!(!cut, "{synth}: the menu of parameter {index} shows `…`");
+            }
+        }
+    });
+    for page_of in [
+        |h: &mut Harness<'static, SounderApp>| synth2_page(h, 0),
+        |h: &mut Harness<'static, SounderApp>| plugin_track(h, sounder_supernova::ID),
+    ] {
+        let track = page_of(&mut harness);
+        // Two effects show the chain row above the synth.
+        for kind in [
+            sounder_model::DeviceKind::Utility,
+            sounder_model::DeviceKind::Compressor,
+        ] {
+            controller_mut(&mut harness)
+                .insert_device(
+                    sounder_engine::ChannelTarget::Track(track),
+                    None,
+                    &crate::controller::DeviceChoice::Builtin(kind),
+                )
+                .unwrap();
+        }
+        frames(&mut harness, 3);
+        let panel = harness.state().layout_rects.1;
+        // The knobs of the page: the cells of a knob size below the panel top.
+        let knobs: Vec<Rect> = harness
+            .query_all_by(|node| node.role() == egui::accesskit::Role::Slider)
+            .map(|node| node.rect())
+            .filter(|rect| rect.top() > panel.top() && rect.height() >= 60.0)
+            .collect();
+        assert!(knobs.len() >= 8, "{knobs:?}");
+        let bottom = knobs.iter().map(|r| r.bottom()).fold(0.0, f32::max);
+        assert!(
+            // The solid scroll bar of the chain (10 points) and its margins.
+            bottom <= panel.bottom() - 16.0,
+            "the last knob row ends at {bottom}, the panel at {}",
+            panel.bottom()
+        );
+    }
+}
+
+/// W-047 (D107): the Session header of a track shows its instrument under
+/// the name, the pointer on it gives the full name and the preset. The
+/// Arrangement header names the instrument after a short track name, and
+/// the Mixer strip names it too.
+#[test]
+fn the_track_headers_show_the_instrument() {
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_supernova::ID);
+    controller_mut(&mut harness)
+        .rename_track(track, "Lead")
+        .unwrap();
+    frames(&mut harness, 4);
+    let name = format!("{track} Lead");
+    let in_view = |h: &Harness<'static, SounderApp>, text: &str| -> Vec<Rect> {
+        texts_in(h, h.state().layout_rects.0)
+            .into_iter()
+            .filter(|(t, _)| t == text)
+            .map(|(_, rect)| rect)
+            .collect()
+    };
+    let header = *in_view(&harness, &name)
+        .first()
+        .expect("the Session header");
+    let label = in_view(&harness, "Supernova")
+        .into_iter()
+        .find(|rect| {
+            rect.top() >= header.bottom() - 1.0 && (rect.left() - header.left()).abs() < 2.0
+        })
+        .expect("the instrument under the name");
+    play(
+        &mut harness,
+        VecDeque::from([vec![Event::PointerMoved(label.center())]]),
+    );
+    frames(&mut harness, 2);
+    assert!(
+        shows_text(&harness, "Instrument: Supernova"),
+        "the hover text"
+    );
+    // The Arrangement header of the first track names its instrument after the name.
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 4);
+    let (first, label) = {
+        let model = &controller(&harness).project().tracks()[0];
+        let label = super::menus::instrument_label(model).to_owned();
+        (format!("{} {}", model.id, model.name), label)
+    };
+    let header = *in_view(&harness, &first)
+        .first()
+        .expect("the Arrangement header");
+    assert!(
+        in_view(&harness, &label).iter().any(|rect| {
+            (rect.bottom() - header.bottom()).abs() < 3.0 && rect.left() > header.right()
+        }),
+        "{label} after {first}"
+    );
+    harness.state_mut().view = View::Mixer;
+    frames(&mut harness, 4);
+    let label = controller(&harness)
+        .project()
+        .tracks()
+        .iter()
+        .find(|t| t.instrument.is_some())
+        .map(|t| super::menus::instrument_label(t).to_owned())
+        .unwrap();
+    assert!(
+        !in_view(&harness, &label).is_empty(),
+        "the mixer strip names {label}"
+    );
 }

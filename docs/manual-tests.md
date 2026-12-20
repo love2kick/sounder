@@ -932,6 +932,39 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### W-046 Synth step menus, knob rows and instrument labels
+
+Source: D105 and D107 (phase 111).
+
+Done by: automatic in part. The window tests
+`a_click_opens_the_step_menus_of_each_synth` (W-046),
+`the_synth_pages_show_full_step_names_and_all_knob_rows` and
+`the_track_headers_show_the_instrument` (W-047) check the steps. A person checks the look.
+
+1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder` in a 1400 × 860 window.
+   Select the track with Supernova. The detail area is at "M".
+2. On the page "Osc", click the menu "Wave" of Osc 1 one time. Click "Saw" one time.
+3. Right-click the same menu.
+4. Look at the step menus of each page of Supernova, Synth v2, Mono, FM6, Workstation
+   and Sketch.
+5. Open the page "Insert" of Supernova.
+6. Look at the track headers in the Session view. Point at the small line under a track
+   name. Do the same in the Arrangement view and the Mixer.
+
+Expected:
+- Step 2: the list opens with the first click. The second click sets "Saw" and closes
+  the list.
+- Step 3: the knob menu shows "Default value" and MIDI learn.
+- Step 4: no menu text ends with "…". Long names ("Supersaw", "Osc 1 and 2") show in
+  full. The second knob row of the page "Osc" is in the detail area with its values.
+- Step 5: the knobs of "Insert 1" and "Insert 2" show, also in this older project.
+- Step 6: each Session header shows the instrument under the name ("Supernova",
+  "Synth", "Drum machine", "Audio"). The hover text gives the full instrument name and
+  the preset. The Arrangement header shows the instrument after a short name, the
+  Mixer strip shows it in its instrument line.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### W-034 View tabs like a web browser

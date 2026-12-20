@@ -57,6 +57,36 @@ pub fn clip_fill(index: u8) -> Color32 {
     Color32::from_rgb(dark(r), dark(g), dark(b))
 }
 
+/// Give the short instrument label of a track for the view headers: the
+/// instrument name, or the kind of a track without an instrument.
+pub fn instrument_label(track: &TrackModel) -> &str {
+    match &track.instrument {
+        Some(instrument) => instrument.name(),
+        None if track.is_midi() => "No instrument",
+        None if track.routing.group => "Group",
+        None => "Audio",
+    }
+}
+
+/// Give the hover text of the instrument label of a track (see
+/// [`instrument_label`]): the full instrument name and the preset.
+pub fn instrument_hover(controller: &Controller, track: &TrackModel) -> String {
+    let Some(instrument) = &track.instrument else {
+        return match instrument_label(track) {
+            "No instrument" => "No instrument: the notes go only to the MIDI output.",
+            "Group" => "Group track: the tracks of the group play through it.",
+            _ => "Audio track: it plays audio clips and records audio.",
+        }
+        .to_owned();
+    };
+    let mut text = format!("Instrument: {}", instrument.name());
+    if let Some(preset) = controller.preset_name(Owner::Instrument(track.id)) {
+        text.push_str(&format!(". Preset: {preset}"));
+    }
+    text.push_str(". Click the header to show it in the device panel.");
+    text
+}
+
 /// Show `contents` in an area that takes clicks and right-clicks on its
 /// background. The widgets in `contents` get their own clicks first.
 pub fn clickable(ui: &mut Ui, id_salt: impl AsIdSalt, contents: impl FnOnce(&mut Ui)) -> Response {

@@ -936,9 +936,19 @@ fn header_contents(
         sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
             .hint("MIDI activity: lights up when a note starts");
     }
-    // A selectable label takes the clicks: the header background must get them.
-    ui.add(Label::new(text).truncate().selectable(false))
-        .hint(hover);
+    // The name and, under it, the instrument. A selectable label takes the
+    // clicks: the header background must get them.
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add(Label::new(text).truncate().selectable(false))
+            .hint(hover);
+        ui.add(
+            Label::new(RichText::new(menus::instrument_label(track)).small().weak())
+                .truncate()
+                .selectable(false),
+        )
+        .hint_with(|| menus::instrument_hover(controller, track));
+    });
 }
 
 /// Give the hint of a project without tracks, or `None`. It shows in the

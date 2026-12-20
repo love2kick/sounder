@@ -307,21 +307,18 @@ fn track_strip(
             }
             title(ui, name, &hover);
         });
-        let instrument = match (&track.instrument, track.is_midi()) {
-            (Some(instrument), _) => Some(instrument.name()),
-            (None, true) => Some("No instrument"),
-            (None, false) => None,
-        };
-        match instrument {
-            Some(name) => instrument_line(ui, view, name),
-            None => audio_controls(ui, track, actions),
+        let instrument = track.is_midi() || track.instrument.is_some();
+        if instrument {
+            instrument_line(ui, controller, view, track);
+        } else {
+            audio_controls(ui, track, actions);
         }
         cpu_line(ui, load.track(track.id), controller.is_frozen(track.id));
         // A short mixer area puts the routing, the devices and the sends into
         // a fold: the fader keeps its room.
         let details = |ui: &mut Ui, actions: &mut Vec<Action>| {
             routing_row(ui, project, track, actions);
-            if instrument.is_some() {
+            if instrument {
                 let ports = ports.get_or_init(|| PortNames::of(controller));
                 routing::show(ui, track, ports, STRIP_WIDTH, actions);
             }
@@ -419,11 +416,12 @@ fn clips_text(track: &TrackModel, _signature: TimeSignature) -> String {
 }
 
 /// Show the activity dot and the instrument name of a MIDI track.
-fn instrument_line(ui: &mut Ui, view: &TrackView<'_>, name: &str) {
+fn instrument_line(ui: &mut Ui, controller: &Controller, view: &TrackView<'_>, track: &TrackModel) {
     ui.horizontal(|ui| {
         sounder_ui::widgets::activity_dot(ui, view.activity)
             .hint("MIDI activity: lights up when a note starts");
-        ui.label(RichText::new(name).italics());
+        ui.label(RichText::new(menus::instrument_label(track)).italics())
+            .hint_with(|| menus::instrument_hover(controller, track));
     });
 }
 

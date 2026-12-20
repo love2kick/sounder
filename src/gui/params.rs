@@ -21,8 +21,7 @@
 //! shape changes the parameters (see [`sounder_ui::graphs::envelope_editor`]).
 
 use eframe::egui::{
-    self, Align, ComboBox, Grid, Id, Key, Layout, Response, RichText, Sense, TextEdit, Ui,
-    UiBuilder,
+    self, Align, ComboBox, Id, Key, Layout, Response, RichText, Sense, TextEdit, Ui, UiBuilder,
 };
 use sounder_dsp::ParamInfo;
 use sounder_engine::DeviceId;
@@ -494,17 +493,51 @@ where
                     actions,
                 );
             }
-            Grid::new(self.id_salt.with(section.name))
-                .num_columns(columns)
-                .spacing([4.0, 8.0])
-                .show(ui, |ui| {
-                    for (n, index) in section.params.iter().enumerate() {
-                        self.control(ui, *index, section.name, actions);
-                        if (n + 1) % columns == 0 {
-                            ui.end_row();
-                        }
+            self.rows(ui, &section.params, columns, 8.0, |ui, index| {
+                self.control(ui, index, section.name, actions);
+            });
+        });
+    }
+
+    /// Show the controls `params` in rows of `columns` knob columns, `gap`
+    /// points apart. `show` shows one control. A wide step menu takes two
+    /// columns (see [`step_span`]): the rows get more columns, so that the
+    /// number of rows stays the same.
+    pub fn rows(
+        &self,
+        ui: &mut Ui,
+        params: &[usize],
+        columns: usize,
+        gap: f32,
+        mut show: impl FnMut(&mut Ui, usize),
+    ) {
+        let span =
+            |ui: &Ui, index: usize| self.infos.get(index).map_or(1, |info| step_span(ui, info));
+        let rows = params.len().div_ceil(columns.max(1)).max(1);
+        let spans: usize = params.iter().map(|&index| span(ui, index)).sum();
+        let columns = spans.div_ceil(rows).max(columns).max(1);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = gap;
+            let mut rest = params;
+            while !rest.is_empty() {
+                let mut used = 0;
+                let count = rest
+                    .iter()
+                    .take_while(|&&index| {
+                        used += span(ui, index).min(columns);
+                        used <= columns
+                    })
+                    .count()
+                    .max(1);
+                let (row, next) = rest.split_at(count);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = CELL_GAP;
+                    for &index in row {
+                        show(ui, index);
                     }
                 });
+                rest = next;
+            }
         });
     }
 
@@ -523,10 +556,15 @@ where
         let id = self.id_salt.with(index);
         // A knob out of view takes its place and its name for the window
         // tools, and skips the texts, the rules and the paint.
-        let cell = egui::Rect::from_min_size(ui.cursor().min, KNOB_CELL);
+        let size = if info.steps.is_empty() {
+            KNOB_CELL
+        } else {
+            cell_size(step_span(ui, info))
+        };
+        let cell = egui::Rect::from_min_size(ui.cursor().min, size);
         if !ui.is_rect_visible(cell) && ui.data(|d| d.get_temp::<String>(id.with("text")).is_none())
         {
-            let (_, response) = ui.allocate_exact_size(KNOB_CELL, egui::Sense::click_and_drag());
+            let (_, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
             response.widget_info(|| {
                 egui::WidgetInfo::slider(true, f64::from(info.to_normalized(value)), info.name)
             });
@@ -618,29 +656,34 @@ where
             }
         }
         let mapping = self.target.mapping;
-        response.context_menu(|ui| {
-            control_menu(ui, self.controller, id, info, learn, &action, actions);
-            if let Some(menu) = self.extra_menu {
-                menu(ui, index, actions);
-            }
-            if let Some(kit) = self.kit {
-                super::mod_kit::knob_menu(ui, kit, index, actions);
-            }
-            if let Some((owner, source)) = mapping {
-                macro_menu(ui, self.controller, owner, source.target(index), actions);
-            }
-            if let Some((owner, on)) = favorite {
-                let text = if on {
-                    "Remove from favorites"
-                } else {
-                    "Add to favorites"
-                };
-                if ui.button(text).clicked() {
-                    actions.push(Action::ToggleFavorite(owner, index));
-                    ui.close();
+        // The menu has its own popup id: the context menu of a response closes
+        // `response.id.with("popup")` on a left click, the id of the list of a
+        // step menu, so the list would close in the frame that opens it.
+        egui::Popup::context_menu(&response)
+            .id(id.with("control menu"))
+            .show(|ui| {
+                control_menu(ui, self.controller, id, info, learn, &action, actions);
+                if let Some(menu) = self.extra_menu {
+                    menu(ui, index, actions);
                 }
-            }
-        });
+                if let Some(kit) = self.kit {
+                    super::mod_kit::knob_menu(ui, kit, index, actions);
+                }
+                if let Some((owner, source)) = mapping {
+                    macro_menu(ui, self.controller, owner, source.target(index), actions);
+                }
+                if let Some((owner, on)) = favorite {
+                    let text = if on {
+                        "Remove from favorites"
+                    } else {
+                        "Add to favorites"
+                    };
+                    if ui.button(text).clicked() {
+                        actions.push(Action::ToggleFavorite(owner, index));
+                        ui.close();
+                    }
+                }
+            });
         Some(response)
     }
 }
@@ -661,7 +704,7 @@ fn continuous(
     actions: &mut Vec<Action>,
 ) -> Response {
     if let Some(mut text) = ui.data(|d| d.get_temp::<String>(id.with("text"))) {
-        return cell(ui, name, |ui| {
+        return cell(ui, KNOB_CELL, name, |ui| {
             let response = ui.add(
                 TextEdit::singleline(&mut text)
                     .id(id.with("edit"))
@@ -754,15 +797,16 @@ fn stepped(
     } else {
         format!("{name} · {mark}")
     };
-    cell(ui, &label, |ui| {
-        let width = KNOB_CELL.x - 4.0;
+    let size = cell_size(step_span(ui, info));
+    cell(ui, size, &label, |ui| {
+        let width = size.x - 4.0;
         ComboBox::from_id_salt(id)
             .width(width)
             .truncate()
             .selected_text(fit_step_text(
                 ui,
                 &info.format(value),
-                width - STEP_ICON_WIDTH,
+                step_text_width(ui, width),
             ))
             .show_ui(ui, |ui| {
                 for (n, step_name) in info.steps.iter().enumerate() {
@@ -778,8 +822,36 @@ fn stepped(
     })
 }
 
-/// The width of the arrow and the margins of a step menu in points.
-const STEP_ICON_WIDTH: f32 = 20.0;
+/// Give the width in points for the text of a step menu of `width`: the
+/// menu button has its padding, the arrow and the space before the arrow.
+fn step_text_width(ui: &Ui, width: f32) -> f32 {
+    let spacing = ui.spacing();
+    width - 2.0 * spacing.button_padding.x - spacing.icon_width - spacing.icon_spacing
+}
+
+/// The space between two knob cells of a row in points.
+const CELL_GAP: f32 = 4.0;
+
+/// Give the number of knob columns (1 or 2) of the control of `info`: a
+/// step menu takes two when its longest step name does not fit into one
+/// column at the smallest font size.
+pub fn step_span(ui: &Ui, info: &ParamInfo) -> usize {
+    let width = step_text_width(ui, KNOB_CELL.x - 4.0);
+    let font = egui::FontId::proportional(STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1]);
+    let wide = info.steps.iter().any(|step| {
+        let galley =
+            ui.painter()
+                .layout_no_wrap((*step).to_owned(), font.clone(), egui::Color32::WHITE);
+        galley.size().x > width
+    });
+    if wide { 2 } else { 1 }
+}
+
+/// Give the size of a knob cell that takes `span` knob columns.
+fn cell_size(span: usize) -> egui::Vec2 {
+    let span = span.max(1) as f32;
+    egui::vec2(KNOB_CELL.x * span + CELL_GAP * (span - 1.0), KNOB_CELL.y)
+}
 
 /// The font sizes that a step menu tries, the largest first.
 const STEP_FONT_SIZES: [f32; 3] = [12.0, 11.0, 10.0];
@@ -830,9 +902,15 @@ fn abbreviate_step(text: &str) -> String {
     short
 }
 
-/// Show a knob cell with a name and the contents below it. Give the response of the contents.
-fn cell(ui: &mut Ui, name: &str, contents: impl FnOnce(&mut Ui) -> Response) -> Response {
-    let (rect, _) = ui.allocate_exact_size(KNOB_CELL, Sense::hover());
+/// Show a knob cell of `size` with a name and the contents below it. Give
+/// the response of the contents.
+fn cell(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    name: &str,
+    contents: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(rect)

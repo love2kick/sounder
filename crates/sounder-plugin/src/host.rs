@@ -985,7 +985,7 @@ impl PluginHost {
             load_state(&mut instance, state);
         }
         let fresh = read_params(&mut instance);
-        if fresh != plugin.params && same_ids(&fresh, &plugin.params) {
+        if fresh != plugin.params && keeps_ids(&plugin.params, &fresh) {
             self.param_updates.push((owner, fresh));
         }
         // The values of the project win over the state: automation and MIDI learn change them.
@@ -1064,7 +1064,7 @@ impl PluginHost {
             tracing::warn!(%error, "A VST3 plugin did not load its saved state");
         }
         let fresh = instance.params();
-        if fresh != plugin.params && same_ids(&fresh, &plugin.params) {
+        if fresh != plugin.params && keeps_ids(&plugin.params, &fresh) {
             self.param_updates.push((owner, fresh));
         }
         let (producer, consumer) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
@@ -1344,9 +1344,11 @@ fn read_params(instance: &mut PluginInstance<SounderHost>) -> Vec<PluginParam> {
         .collect()
 }
 
-/// Tell if two parameter lists have the same IDs in the same order.
-fn same_ids(a: &[PluginParam], b: &[PluginParam]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.id == b.id)
+/// Tell if the parameter list `fresh` of a plugin keeps the IDs of the saved
+/// list `old` in the same order. A new version of a plugin can add
+/// parameters at the end: the saved values and automation keep their indices.
+fn keeps_ids(old: &[PluginParam], fresh: &[PluginParam]) -> bool {
+    fresh.len() >= old.len() && old.iter().zip(fresh).all(|(a, b)| a.id == b.id)
 }
 
 /// Give the text of a C string buffer without the zero bytes at the end.
@@ -1479,7 +1481,7 @@ mod tests {
     }
 
     #[test]
-    fn same_ids_ignores_descriptions() {
+    fn kept_ids_ignore_descriptions_and_allow_new_params() {
         let param = |id, unit: &str| PluginParam {
             id,
             name: "P".into(),
@@ -1491,8 +1493,13 @@ mod tests {
             unit: unit.into(),
             module: String::new(),
         };
-        assert!(same_ids(&[param(1, "Hz")], &[param(1, "")]));
-        assert!(!same_ids(&[param(1, "")], &[param(2, "")]));
-        assert!(!same_ids(&[param(1, "")], &[]));
+        assert!(keeps_ids(&[param(1, "Hz")], &[param(1, "")]));
+        assert!(!keeps_ids(&[param(1, "")], &[param(2, "")]));
+        assert!(!keeps_ids(&[param(1, "")], &[]));
+        assert!(keeps_ids(&[param(1, "")], &[param(1, ""), param(2, "")]));
+        assert!(!keeps_ids(
+            &[param(1, ""), param(2, "")],
+            &[param(2, ""), param(1, "")]
+        ));
     }
 }
