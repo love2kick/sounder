@@ -17,6 +17,7 @@ hound.workspace = true
 midir.workspace = true
 rtrb.workspace = true
 rubato.workspace = true
+rusty_mp3.workspace = true
 symphonia.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

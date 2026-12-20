@@ -38,9 +38,10 @@ use tracing_subscriber::EnvFilter;
 
 use crate::controller::Controller;
 use crate::importer::Importer;
-use crate::project_io::{ExportContent, ExportRequest};
+use crate::project_io::{ExportContent, ExportRequest, Mp3Options};
 use crate::settings::Settings;
 use sounder_io::export::FileType;
+use sounder_io::mp3::MP3_RATES;
 
 /// The log filter when `RUST_LOG` is not set.
 const DEFAULT_LOG_FILTER: &str = "info";
@@ -229,7 +230,7 @@ fn open_midi_ports(controller: &mut Controller, settings: &Settings) {
     }
 }
 
-/// Render a project to WAV without an audio device and stop. Without a
+/// Render a project to WAV, FLAC or MP3 without an audio device and stop. Without a
 /// project file, the demo project renders.
 fn export_headless(
     cli: &cli::Cli,
@@ -250,9 +251,13 @@ fn export_headless(
         cache_dir: cache_dir.clone(),
         stream_threshold: u64::MAX,
     };
+    let file_type = FileType::of_path(path).unwrap_or_default();
+    if file_type == FileType::Mp3 && !MP3_RATES.contains(&cli.export_rate) {
+        anyhow::bail!("an MP3 export needs --export-rate 44100 or 48000");
+    }
     let request = ExportRequest {
         path: path.to_owned(),
-        file_type: FileType::of_path(path).unwrap_or_default(),
+        file_type,
         format: cli.format,
         dither: cli.dither,
         range: cli.range,
@@ -261,6 +266,15 @@ fn export_headless(
             ExportContent::Stems
         } else {
             ExportContent::Mix
+        },
+        mp3: Mp3Options {
+            bitrate: cli.bitrate,
+            sample_rate: cli.export_rate,
+            title: project
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            ..Mp3Options::default()
         },
     };
     let plugins = controller::scan_catalog(Some(&controller::scan_cache_file(&cache_dir)), false);
@@ -281,7 +295,10 @@ fn export_headless(
         "Exported {} file(s): {:.2} s of audio, {} at {} Hz, in {:.2} s ({:.0}x real time).",
         summary.files.len(),
         summary.seconds,
-        cli.format,
+        match file_type {
+            FileType::Mp3 => cli.bitrate.to_string(),
+            FileType::Wav | FileType::Flac => cli.format.to_string(),
+        },
         cli.export_rate,
         summary.elapsed,
         summary.speed()

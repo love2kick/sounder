@@ -1867,6 +1867,40 @@ distortion. The latency of the limiter is 6 frames longer.
 
 Result: date ____ · pass / fail · note ____
 
+### L-024 MP3 export, gapless
+
+Source: phase 103.
+
+Done by: automatic in part. `mp3_is_gapless_and_keeps_the_level_and_the_tags`,
+`each_bit_rate_gives_a_file_of_the_range_length`,
+`an_mp3_export_has_the_length_and_the_loudness_of_the_wav_export` and
+`reads_mp3_export_options` check the length, the level, the tags and the console words.
+A person listens and checks the players.
+
+1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder`. Open File → Export. Set
+   the file type to MP3, the bit rate to 320 and the sample rate to 44.1 kHz. Type an
+   artist and an album. Click "Export".
+2. Export the same song to WAV. Play the WAV and the MP3 in turn.
+3. In the console, type `export mp3 320 "<folder>/song-console.mp3"`. Wait for the
+   message.
+4. Ask an agent (MCP `console`) for `export mp3 v0 stems "<folder>/stems.mp3"`.
+5. Export bars 1 to 8 as `a.mp3` and bars 9 to 16 as `b.mp3` with a tail of 0. Do the
+   same as `a.wav` and `b.wav`. Put each pair in a playlist of a gapless player
+   (foobar2000, mpv with `--gapless-audio=yes` or Rhythmbox) and play it in sequence.
+6. Look at the tags of the file of step 1 in the file manager or the player.
+
+Expected:
+- Steps 1 to 4: the notice gives the file names, the length and the loudness (of the
+  mix). The export window and the agent answer only when the file is done.
+- Step 2: the MP3 sounds like the WAV. No click at the start or the end, no "swish" or
+  "metal" sound on the cymbals.
+- Step 5: the change from `a.mp3` to `b.mp3` sounds the same as the change from
+  `a.wav` to `b.wav`: no added gap and no added click.
+- Step 6: the title is the project name. The artist and the album are the typed
+  values. The BPM is the project tempo. The key is the project scale.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

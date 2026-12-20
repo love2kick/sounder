@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Ui};
 use sounder_io::export::{FileType, WavFormat};
+use sounder_io::mp3::{MP3_RATES, Mp3Bitrate};
 
 use crate::gui::info::Hint;
-use crate::project_io::{ExportContent, ExportRange};
+use crate::project_io::{ExportContent, ExportRange, Mp3Options};
 
 /// The longest export tail in seconds.
 const MAX_TAIL_SECONDS: f64 = 60.0;
@@ -111,6 +112,8 @@ pub struct ExportForm {
     pub tail_seconds: f64,
     /// What the export renders.
     pub content: ExportContent,
+    /// The MP3 settings.
+    pub mp3: Mp3Options,
 }
 
 impl Default for ExportForm {
@@ -124,6 +127,7 @@ impl Default for ExportForm {
             bars: (1, 4),
             tail_seconds: crate::console::DEFAULT_EXPORT_TAIL,
             content: ExportContent::default(),
+            mp3: Mp3Options::default(),
         }
     }
 }
@@ -383,33 +387,11 @@ pub fn export_window(
                     }
                 });
                 ui.end_row();
-                ui.label("Format");
-                ui.horizontal(|ui| {
-                    for format in WavFormat::ALL {
-                        let allowed =
-                            form.file_type == FileType::Wav || format != WavFormat::Float32;
-                        ui.add_enabled_ui(allowed, |ui| {
-                            ui.selectable_value(&mut form.format, format, format.to_string())
-                        })
-                        .response
-                        .on_disabled_hover_text("FLAC has no float samples");
-                    }
-                });
-                if form.file_type == FileType::Flac && form.format == WavFormat::Float32 {
-                    form.format = WavFormat::Int24;
+                if form.file_type == FileType::Mp3 {
+                    mp3_rows(ui, &mut form.mp3);
+                } else {
+                    sample_rows(ui, form);
                 }
-                ui.end_row();
-                ui.label("Dither");
-                ui.add_enabled(
-                    form.format != WavFormat::Float32,
-                    egui::Checkbox::new(&mut form.dither, "TPDF dither"),
-                )
-                .why("Dither: 32-bit float files need no dither")
-                .hint(
-                    "Add low noise before the rounding to 16 or 24 bits. \
-                     Use it for the last export of a mix to 16 bits.",
-                );
-                ui.end_row();
                 ui.label("Files");
                 ui.vertical(|ui| {
                     ui.radio_value(&mut form.content, ExportContent::Mix, "The mix");
@@ -551,6 +533,80 @@ pub fn export_window(
         });
     form.open = open;
     click
+}
+
+/// Show the rows of the sample format and the dither of WAV and FLAC files.
+fn sample_rows(ui: &mut Ui, form: &mut ExportForm) {
+    ui.label("Format");
+    ui.horizontal(|ui| {
+        for format in WavFormat::ALL {
+            let allowed = form.file_type == FileType::Wav || format != WavFormat::Float32;
+            ui.add_enabled_ui(allowed, |ui| {
+                ui.selectable_value(&mut form.format, format, format.to_string())
+            })
+            .response
+            .on_disabled_hover_text("FLAC has no float samples");
+        }
+    });
+    if form.file_type == FileType::Flac && form.format == WavFormat::Float32 {
+        form.format = WavFormat::Int24;
+    }
+    ui.end_row();
+    ui.label("Dither");
+    ui.add_enabled(
+        form.format != WavFormat::Float32,
+        egui::Checkbox::new(&mut form.dither, "TPDF dither"),
+    )
+    .why("Dither: 32-bit float files need no dither")
+    .hint(
+        "Add low noise before the rounding to 16 or 24 bits. \
+         Use it for the last export of a mix to 16 bits.",
+    );
+    ui.end_row();
+}
+
+/// Show the rows of the bit rate, the sample rate and the tags of MP3 files.
+fn mp3_rows(ui: &mut Ui, mp3: &mut Mp3Options) {
+    ui.label("Bit rate");
+    ui.horizontal(|ui| {
+        for bitrate in Mp3Bitrate::ALL {
+            let hint = match bitrate {
+                Mp3Bitrate::V0 | Mp3Bitrate::V2 => {
+                    "Variable bit rate: more bits for complex parts, a smaller file"
+                }
+                _ => "Constant bit rate: 320 kbps gives the best quality",
+            };
+            ui.selectable_value(&mut mp3.bitrate, bitrate, bitrate.label().to_uppercase())
+                .hint(hint);
+        }
+    });
+    ui.end_row();
+    ui.label("Sample rate");
+    ui.horizontal(|ui| {
+        for rate in MP3_RATES {
+            ui.selectable_value(
+                &mut mp3.sample_rate,
+                rate,
+                format!("{:.1} kHz", f64::from(rate) / 1000.0),
+            )
+            .hint("The export renders at this rate. 44.1 kHz is the rate of most MP3 files.");
+        }
+    });
+    ui.end_row();
+    for (label, text, hint) in [
+        (
+            "Title",
+            &mut mp3.title,
+            "Empty gives the project name. Stems get their file name.",
+        ),
+        ("Artist", &mut mp3.artist, "The artist tag of the file"),
+        ("Album", &mut mp3.album, "The album tag of the file"),
+    ] {
+        ui.label(label);
+        ui.add(egui::TextEdit::singleline(text).desired_width(220.0))
+            .hint(hint);
+        ui.end_row();
+    }
 }
 
 /// Show the question about unsaved changes. Gives the answer, or `None` while there is no answer.

@@ -281,6 +281,7 @@ mod tests {
                         range: ExportRange::Bars(1, 2),
                         tail_seconds: 1.0,
                         content: ExportContent::Mix,
+                        mp3: Default::default(),
                     };
                     let summary =
                         c.export_task_of(project, settings, request, Arc::default())().ok()?;

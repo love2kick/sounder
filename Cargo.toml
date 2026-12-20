@@ -34,6 +34,7 @@ libloading = "0.8.9"
 vst3 = "0.3.0"
 flacenc = { version = "0.5.1", default-features = false }
 hound = "3.5.1"
+rusty_mp3 = "1.5.0"
 midir = "0.11.2"
 midly = { version = "0.5.3", default-features = false, features = ["std"] }
 assert_no_alloc = "1.1.2"

@@ -17,8 +17,9 @@ use sounder_model::{
 };
 
 use crate::controller::{ChainChange, ClipRef, Generator, NoteTool};
-use crate::project_io::{ExportContent, ExportRange, ExportRequest};
+use crate::project_io::{ExportContent, ExportRange, ExportRequest, Mp3Options};
 use sounder_io::export::{FileType, WavFormat};
+use sounder_io::mp3::Mp3Bitrate;
 use sounder_model::ProjectScale;
 use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
 use sounder_model::transform::ArpOrder;
@@ -323,12 +324,17 @@ Project (a project file has the extension .sounder):
   open <PATH>         Open a project file.
   new                 Start a new empty project.
   collect <PATH>      Copy all audio files into the `audio` folder next to PATH, then save to PATH.
-  export [16|24|32f] [all|loop|A-B] [dither] [tail=SECONDS] [stems|session] <PATH>
-                      Render the arrangement (all), the loop range or bars A to B. The path
-                      extension `.wav` or `.flac` gives the file type. The default is 24-bit,
-                      all, a tail of 2 seconds. `dither` adds TPDF dither to 16 and 24 bits.
-                      `stems` makes one file for each track, `session` one file for each
-                      clip of the Session view.
+  export [wav|flac|mp3] [16|24|32f] [128|192|256|320|v0|v2] [44.1k|48k] [all|loop|A-B]
+         [dither] [tail=SECONDS] [stems|session] [title=T] [artist=A] [album=B] <PATH>
+                      Render the arrangement (all), the loop range or bars A to B. The file
+                      type word or the path extension `.wav`, `.flac` or `.mp3` gives the
+                      file type. The default is 24-bit, all, a tail of 2 seconds. `dither`
+                      adds TPDF dither to 16 and 24 bits. `stems` makes one file for each
+                      track, `session` one file for each clip of the Session view.
+                      MP3: the bit rate (default 320 kbps, `v0` and `v2` are VBR), the
+                      sample rate (default 44.1k) and the tags. Put a tag with spaces in
+                      quotes: artist=\"The Band\". The title of the mix is the project name
+                      if not set. The file has the tempo and the key of the project.
   missing             Show the audio files that the last load did not find.
   relink <N> <PATH>   Use another file for missing file N.
   skip                Forget the missing files. Their clips stay silent.
@@ -942,6 +948,17 @@ fn parse_project_command(line: &str) -> Option<Result<ConsoleCommand, String>> {
     Some(parse_export(&rest))
 }
 
+/// Read an option `name=value` or `name="a value"` at the start of `text`.
+/// Gives the value and the rest of the text.
+fn text_option<'a>(text: &'a str, name: &str) -> Option<(String, &'a str)> {
+    let value = text.strip_prefix(name)?.strip_prefix('=')?;
+    let (value, rest) = match value.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?,
+        None => value.split_once(char::is_whitespace).unwrap_or((value, "")),
+    };
+    Some((value.to_owned(), rest))
+}
+
 /// Read the options and the path of `export`.
 fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
     let mut request = ExportRequest {
@@ -952,12 +969,38 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
         range: ExportRange::default(),
         tail_seconds: DEFAULT_EXPORT_TAIL,
         content: ExportContent::Mix,
+        mp3: Mp3Options::default(),
     };
+    let mut file_type = None;
+    let mut mp3_option = None;
     let mut rest = text.trim();
     loop {
+        if let Some((value, after)) = text_option(rest, "title") {
+            request.mp3.title = value;
+            rest = after.trim_start();
+            continue;
+        }
+        if let Some((value, after)) = text_option(rest, "artist") {
+            request.mp3.artist = value;
+            rest = after.trim_start();
+            continue;
+        }
+        if let Some((value, after)) = text_option(rest, "album") {
+            request.mp3.album = value;
+            rest = after.trim_start();
+            continue;
+        }
         let (word, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         if let Some(format) = WavFormat::parse(word) {
             request.format = format;
+        } else if let Some(bitrate) = Mp3Bitrate::parse(word) {
+            request.mp3.bitrate = bitrate;
+            mp3_option = Some(word);
+        } else if let Some(rate) = mp3_rate(word) {
+            request.mp3.sample_rate = rate;
+            mp3_option = Some(word);
+        } else if let Some(choice) = FileType::parse(word) {
+            file_type = Some(choice);
         } else if let Some(range) = ExportRange::parse(word) {
             request.range = range;
         } else if word == "stems" {
@@ -979,14 +1022,34 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
     }
     let path = rest.trim_matches(|c| c == '"' || c == '\'');
     if path.is_empty() {
-        return Err("`export` needs the path of a WAV or FLAC file.".into());
+        return Err("`export` needs the path of a WAV, FLAC or MP3 file.".into());
     }
     request.path = PathBuf::from(path);
-    request.file_type = FileType::of_path(&request.path).unwrap_or_default();
+    // A bit rate without a file type or a known extension gives an MP3 file.
+    request.file_type = file_type
+        .or_else(|| FileType::of_path(&request.path))
+        .or(mp3_option.map(|_| FileType::Mp3))
+        .unwrap_or_default();
     if request.file_type == FileType::Flac && request.format == WavFormat::Float32 {
         return Err("FLAC has no 32-bit float samples: use 16 or 24.".into());
     }
+    if let Some(word) = mp3_option
+        && request.file_type != FileType::Mp3
+    {
+        return Err(format!(
+            "`{word}` is for MP3 files: add `mp3` or use a path that ends in `.mp3`."
+        ));
+    }
     Ok(ConsoleCommand::Export(request))
+}
+
+/// Read an MP3 sample rate: `44.1k` or `48k`.
+fn mp3_rate(word: &str) -> Option<u32> {
+    match word {
+        "44.1k" => Some(44_100),
+        "48k" => Some(48_000),
+        _ => None,
+    }
 }
 
 /// Read one console line.
@@ -3882,5 +3945,41 @@ mod tests {
         assert!(!request.dither);
         assert!(parse("export 24").is_err());
         assert!(parse("export tail=99 x.wav").is_err());
+    }
+
+    #[test]
+    fn reads_mp3_export_options() {
+        let Ok(Some(ConsoleCommand::Export(request))) =
+            parse(r#"export mp3 320 "/tmp/my song.mp3""#)
+        else {
+            panic!("export must parse");
+        };
+        assert_eq!(request.file_type, FileType::Mp3);
+        assert_eq!(request.mp3.bitrate, Mp3Bitrate::Cbr320);
+        assert_eq!(request.mp3.sample_rate, 44_100);
+        assert_eq!(request.path, PathBuf::from("/tmp/my song.mp3"));
+
+        let Ok(Some(ConsoleCommand::Export(request))) =
+            parse(r#"export v0 48k stems artist="The Band" album=Demo title="A b" /tmp/mix"#)
+        else {
+            panic!("export must parse");
+        };
+        assert_eq!(request.file_type, FileType::Mp3);
+        assert_eq!(request.mp3.bitrate, Mp3Bitrate::V0);
+        assert_eq!(request.mp3.sample_rate, 48_000);
+        assert_eq!(request.content, ExportContent::Stems);
+        assert_eq!(
+            (request.mp3.artist.as_str(), request.mp3.album.as_str()),
+            ("The Band", "Demo")
+        );
+        assert_eq!(request.mp3.title, "A b");
+        assert_eq!(request.path, PathBuf::from("/tmp/mix"));
+
+        let Ok(Some(ConsoleCommand::Export(request))) = parse("export x.mp3") else {
+            panic!("export must parse");
+        };
+        assert_eq!(request.file_type, FileType::Mp3);
+        assert!(parse("export 192 x.wav").is_err());
+        assert!(parse("export wav 48k x").is_err());
     }
 }

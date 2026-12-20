@@ -31,6 +31,7 @@ use sounder_dsp::loudness::LoudnessMeter;
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, RenderSettings, render_with};
 use sounder_io::export::{AudioExport, FileType, WavFormat};
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
+use sounder_io::mp3::{MP3_RATES, Mp3Bitrate, Mp3Settings, Mp3Tags};
 use sounder_model::{
     AudioTimelineClip, ClipId, ClipModel, MidiArrangementClip, PROJECT_EXTENSION, Project,
     SlotClip, TimelineClip, TimelineContent,
@@ -723,6 +724,83 @@ pub struct ExportRequest {
     pub tail_seconds: f64,
     /// What the export renders.
     pub content: ExportContent,
+    /// The settings of an MP3 export. Other file types ignore them.
+    pub mp3: Mp3Options,
+}
+
+/// The settings of an MP3 export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mp3Options {
+    /// The bit rate.
+    pub bitrate: Mp3Bitrate,
+    /// The sample rate of the render in Hz, one of [`MP3_RATES`]. It can be
+    /// different from the rate of the audio output.
+    pub sample_rate: u32,
+    /// The title tag of the mix. Empty gives the file name. Stems and session
+    /// clips always get their file name.
+    pub title: String,
+    /// The artist tag. Empty writes no tag.
+    pub artist: String,
+    /// The album tag. Empty writes no tag.
+    pub album: String,
+}
+
+impl Default for Mp3Options {
+    fn default() -> Self {
+        Self {
+            bitrate: Mp3Bitrate::default(),
+            sample_rate: MP3_RATES[0],
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+        }
+    }
+}
+
+impl Mp3Options {
+    /// Give the MP3 settings of the file at `path`: the bit rate and the tags
+    /// with the tempo and the key of the project.
+    fn settings(
+        &self,
+        path: &Path,
+        content: ExportContent,
+        project: &Project,
+        tempo: f64,
+    ) -> Mp3Settings {
+        let file_name = || {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let title = if content == ExportContent::Mix && !self.title.is_empty() {
+            self.title.clone()
+        } else {
+            file_name()
+        };
+        Mp3Settings {
+            bitrate: self.bitrate,
+            tags: Mp3Tags {
+                title,
+                artist: self.artist.clone(),
+                album: self.album.clone(),
+                bpm: Some(tempo.round() as u32),
+                key: project.song().scale.and_then(id3_key),
+            },
+        }
+    }
+}
+
+/// Give the key of a project scale in the ID3 notation: the root and `m` for
+/// a scale with a minor third, for example `Am` or `F#`. Gives `None` for a
+/// scale without one third (chromatic).
+fn id3_key(scale: sounder_model::ProjectScale) -> Option<String> {
+    let mask = scale.scale.mask();
+    let root = sounder_core::midi::NOTE_NAMES[usize::from(scale.root % 12)];
+    match (mask & (1 << 3) != 0, mask & (1 << 4) != 0) {
+        (true, false) => Some(format!("{root}m")),
+        (false, true) => Some(root.to_owned()),
+        _ => None,
+    }
 }
 
 /// What an export renders.
@@ -822,6 +900,11 @@ pub fn export(
     progress: &ExportProgress,
 ) -> Result<ExportSummary, String> {
     let started = Instant::now();
+    // MP3 has only some sample rates: the render runs at the rate of the file.
+    let sample_rate = match request.file_type {
+        FileType::Mp3 => request.mp3.sample_rate,
+        FileType::Wav | FileType::Flac => sample_rate,
+    };
     let jobs = export_jobs(project, settings, request)?;
     let count = jobs.len() as f32;
     let mut files = Vec::new();
@@ -851,11 +934,15 @@ pub fn export(
             / f64::from(sample_rate);
         let path = &job.path;
         let error = |e: std::io::Error| format!("Cannot write {}: {e}", path.display());
+        let mp3 = request
+            .mp3
+            .settings(path, request.content, project, settings.tempo);
         let mut file = AudioExport::create(
             path,
             request.file_type,
             request.format,
             request.dither,
+            &mp3,
             sample_rate,
             EXPORT_CHANNELS,
         )

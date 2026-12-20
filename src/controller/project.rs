@@ -728,11 +728,15 @@ impl Controller {
 
     /// Give an export of the current project as a task for a worker thread.
     /// The task writes the progress from 0 to 1 into `progress`.
+    /// An MP3 mix without a title gets the project name as its title.
     pub fn export_task(
         &mut self,
-        request: ExportRequest,
+        mut request: ExportRequest,
         progress: Arc<ExportProgress>,
     ) -> impl FnOnce() -> Result<ExportSummary, String> + Send + 'static {
+        if request.mp3.title.is_empty() {
+            request.mp3.title = self.project_name().to_owned();
+        }
         // The export plugins start from the current plugin states.
         self.store_plugin_states();
         let project = self.project.clone();
@@ -1793,6 +1797,7 @@ mod tests {
                 range: ExportRange::Bars(1, 2000),
                 tail_seconds: 0.0,
                 content: ExportContent::default(),
+                mp3: Default::default(),
             })
             .unwrap();
         controller.cancel_export();
@@ -1816,6 +1821,70 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Read an exported file at 48 kHz and give its loudness and its frame count.
+    fn file_loudness(path: &Path) -> (sounder_engine::Loudness, usize) {
+        let options = ImportOptions {
+            sample_rate: 48_000,
+            cache_dir: std::env::temp_dir(),
+            stream_threshold: u64::MAX,
+        };
+        let audio = sounder_io::import::import_audio_file(path, &options).unwrap();
+        let sounder_io::import::ImportedSource::Memory(buffer) = audio.source else {
+            panic!("the file is not in memory");
+        };
+        let (left, right) = (buffer.channel(0).unwrap(), buffer.channel(1).unwrap());
+        (
+            sounder_dsp::loudness::LoudnessMeter::measure(left, right, 48_000.0),
+            left.len(),
+        )
+    }
+
+    #[test]
+    fn an_mp3_export_has_the_length_and_the_loudness_of_the_wav_export() {
+        let mut controller = offline_controller();
+        let demo = crate::demo::find_dir()
+            .unwrap()
+            .join(crate::demo::PROJECT_FILE);
+        controller.open_template(&demo, "Demo").unwrap();
+        let dir = std::env::temp_dir().join(format!("sounder-test-mp3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut export = |file_type, content, last_bar| {
+            let request = ExportRequest {
+                path: dir.join("mix"),
+                file_type,
+                format: WavFormat::Float32,
+                dither: false,
+                range: ExportRange::Bars(3, last_bar),
+                tail_seconds: 0.5,
+                content,
+                mp3: crate::project_io::Mp3Options {
+                    sample_rate: 48_000,
+                    ..Default::default()
+                },
+            };
+            controller.export_task(request, Arc::default())().unwrap()
+        };
+        let wav = export(FileType::Wav, ExportContent::Mix, 4);
+        let mp3 = export(FileType::Mp3, ExportContent::Mix, 4);
+        assert_eq!(mp3.files, [dir.join("mix.mp3")]);
+        let (wav_loudness, wav_frames) = file_loudness(&wav.files[0]);
+        let (mp3_loudness, mp3_frames) = file_loudness(&mp3.files[0]);
+        // The gapless header gives the exact length of the range and the tail.
+        assert_eq!(mp3_frames, wav_frames);
+        let difference = mp3_loudness.integrated - wav_loudness.integrated;
+        assert!(difference.abs() < 0.3, "{difference:.2} LU");
+        assert!(mp3_loudness.true_peak < 0.0, "{mp3_loudness:?}");
+
+        // Stems of one bar and the tail: 48 kHz, 120 BPM in the demo.
+        let stems = export(FileType::Mp3, ExportContent::Stems, 3);
+        assert!(stems.files.len() > 1);
+        for file in &stems.files {
+            assert_eq!(file.extension().unwrap(), "mp3");
+            assert_eq!(file_loudness(file).1, wav_frames / 2 + 12_000);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_mix_export_gives_its_loudness_and_true_peak() {
         let mut controller = offline_controller();
@@ -1836,6 +1905,7 @@ mod tests {
                 range: ExportRange::Bars(3, 4),
                 tail_seconds: 0.0,
                 content: ExportContent::Mix,
+                mp3: Default::default(),
             })
             .unwrap();
         let start = Instant::now();

@@ -1636,10 +1636,20 @@ the tempo steps of the tempo map and the time signatures, then one track for
 each MIDI track with its timeline clips as they play
 (`audio_edit::merge_midi`).
 
-MP3: Sounder has no MP3 export. The MP3 encoders for Rust are under the
-LGPL or the GPL (`shine-rs`, `sori-mp3-enc`), need the LAME library on the
-system (`mp3lame-encoder`), or are new and not checked (`rusty_mp3`). The
-choice is open.
+MP3 (`sounder_io::mp3`): `Mp3Export` encodes with `rusty_mp3` (pure Rust,
+Apache-2.0, no C library). `shine-rs` (LGPL-2.0) and `sori-mp3-enc`
+(GPL-3.0) are not used because of their licences. The export renders at 44.1
+or 48 kHz (the MP3 rates), so the audio files load again at this rate. The
+encoder runs in the export thread, block by block. The file has:
+
+1. An ID3v2.3 tag that Sounder writes itself: title, artist, album, BPM and
+   key (`TIT2`, `TPE1`, `TALB`, `TBPM`, `TKEY`). ASCII texts are ISO-8859-1,
+   other texts UTF-16.
+2. The LAME-style Info (CBR) or Xing (VBR) frame with the encoder delay (528
+   samples) and the padding. The encoder knows the frame count only at the
+   end, so `finish` writes the complete frame over its placeholder.
+3. The audio frames: joint stereo (mid/side or left/right for each frame).
+   CBR 128 to 256 kbps uses the bit reservoir.
 
 ### Real-time safety check
 

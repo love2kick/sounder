@@ -2862,7 +2862,7 @@ The File menu (in the window) and the shortcuts:
 | Collect and save…   |              | Copy all audio files (also of the take lanes and the samples) into the `audio` folder next to the new project file, then save. The source files do not change. |
 | Save as template…   |              | Save the project as a template. See "Templates" below. |
 | Versions…           |              | List the saved versions of the project and open one as a copy. See "Versions" below. |
-| Export…             | Ctrl+Shift+R | Render the mix, the stems or the session clips to WAV or FLAC. |
+| Export…             | Ctrl+Shift+R | Render the mix, the stems or the session clips to WAV, FLAC or MP3. |
 
 - The window title shows the project name. `*` shows unsaved changes.
 - While an export runs, the export window shows the progress and a "Cancel"
@@ -2932,8 +2932,8 @@ Export:
 - The export renders offline, through its own engine, faster than real time
   (about 20 times for the demo). It does not use the audio device and does
   not stop the playback.
-- File type: WAV or FLAC (lossless compression). The file dialog gives the
-  extension.
+- File type: WAV, FLAC (lossless compression) or MP3 (lossy compression). The
+  file dialog gives the extension.
 - Formats: 16-bit, 24-bit and 32-bit float. FLAC has only 16-bit and 24-bit.
   Integer formats clip at full scale.
 - Dither: "TPDF dither" adds low noise (one step of the last bit) before the
@@ -2959,8 +2959,26 @@ Export:
 - The export loads all audio into memory, also files that stream from disk.
   A FLAC file stays in memory until the end of the export: about 4 bytes for
   each sample (2 MB for one minute of stereo at 48 kHz).
-- MP3 is not available. The section "Offline render and export" of the
-  README gives the reason.
+- MP3: the window shows "Bit rate", "Sample rate", "Title", "Artist" and
+  "Album" in place of "Format" and "Dither".
+  - Bit rate: 128, 192, 256 or 320 kbps with a constant bit rate (CBR), or V0
+    (about 245 kbps) and V2 (about 190 kbps) with a variable bit rate (VBR).
+    320 is the default and gives the best quality.
+  - Sample rate: 44.1 kHz (the default) or 48 kHz. The export renders at this
+    rate, also when the audio device runs at another rate.
+  - Tags (ID3v2.3): the title (empty gives the project name), the artist, the
+    album, the tempo of the project (BPM) and the key of the project scale (for
+    example `Am`). Empty values give no tag. Stems and session clips get their
+    file name as the title.
+  - The file has joint stereo and a LAME/Xing header with the encoder delay
+    and the padding. Players that read this header (foobar2000, mpv, VLC,
+    browsers and Sounder) play the file with the exact length of the range,
+    without a gap at the start or the end.
+  - MP3 takes the float samples: it needs no dither. The decoded MP3 has peaks
+    above the peaks of the WAV: about 0.5 dB at 320 kbps, more at low bit
+    rates. A mix with a true peak of -1.3 dBTP gives -0.8 dBTP at 320 kbps
+    and a little clipping at 128 kbps. For 128 kbps, set the limiter ceiling
+    to -2 dBTP or lower.
 - Loudness: at the end of a mix export, the message and the export window give
   the integrated loudness (LUFS) and the true peak (dBTP) of the file.
   Streaming services play at about -14 LUFS. Keep the true peak under -1
@@ -3148,13 +3166,14 @@ shortcuts.
 | `--no-audio`           | With `--mcp`: open no audio output. Renders work. Playback and audio file imports do not. |
 | `--allow-path <PATH>`  | With `--mcp`: agents can also use the files in this folder. Give the flag again for more folders. |
 | `<FILE>...`            | Open a project file (`.sounder`) and load audio files into new tracks at the start. Without files, Sounder opens the demo project. |
-| `--export <PATH>`      | Render the project (or the demo) to this WAV or FLAC file (from the extension) and stop. Sounder opens no audio device. |
+| `--export <PATH>`      | Render the project (or the demo) to this WAV, FLAC or MP3 file (from the extension) and stop. Sounder opens no audio device. |
 | `--format <FORMAT>`    | The sample format of the export: `16`, `24` (the default) or `32f` (32-bit float). |
 | `--range <RANGE>`      | The range of the export: `all` (the arrangement, the default), `loop`, or bars such as `5-8`. |
 | `--dither`             | Add TPDF dither to 16-bit and 24-bit samples. |
 | `--tail <SECONDS>`     | The time after the range for the end of the reverb and the delay. The default is 2 seconds. |
 | `--stems`              | Export one file for each track instead of the mix. |
-| `--export-rate <HZ>`   | The sample rate of the export. The default is 48000 Hz. |
+| `--bitrate <RATE>`     | The bit rate of an MP3 export: `128`, `192`, `256`, `320` (the default), `v0` or `v2`. |
+| `--export-rate <HZ>`   | The sample rate of the export. The default is 48000 Hz. MP3 needs 44100 or 48000. |
 | `--no-demo`            | Start with an empty project. |
 | `--record-dir <PATH>`  | Set the folder for audio recordings. The default is `Sounder/Recordings` in the home folder. |
 | `--input-device <ID>`  | Use this input device for audio recordings. Without this flag, Sounder uses the default input device. |
@@ -3462,7 +3481,7 @@ Project:
 | `savetemplate <NAME>`      | Save the project as a template. `Default` starts each new project. |
 | `template <N>`             | Start a new project from template N.                      |
 | `collect <PATH>`           | Copy all audio files into the `audio` folder next to PATH, then save to PATH. |
-| `export [16\|24\|32f] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] <PATH>` | Render to WAV or FLAC (from the extension of PATH). `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. The export runs in the background. When the console input closes, Sounder waits for the end of the export. The `console` tool of an agent answers when the file is done. |
+| `export [wav\|flac\|mp3] [16\|24\|32f] [128\|192\|256\|320\|v0\|v2] [44.1k\|48k] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] [title=T] [artist=A] [album=B] <PATH>` | Render to WAV, FLAC or MP3 (from the file type word or the extension of PATH). A bit rate or a sample rate word without a file type gives MP3. MP3 uses 320 kbps and 44.1 kHz if not set. Put a tag with spaces in quotes: `artist="The Band"`. Example: `export mp3 320 "song.mp3"`. `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. The export runs in the background. When the console input closes, Sounder waits for the end of the export. The `console` tool of an agent answers when the file is done. |
 | `missing`                  | Show the files that the last load did not find.           |
 | `relink <N> <PATH>`        | Use another file for missing file N.                      |
 | `skip`                     | Forget the missing files. Their clips stay silent.        |

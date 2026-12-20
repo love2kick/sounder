@@ -1568,6 +1568,7 @@ impl SounderApp {
                 range: form.range(),
                 tail_seconds: form.tail_seconds,
                 content: form.content,
+                mp3: form.mp3.clone(),
             };
             if click == Some(file::ExportClick::Export) {
                 if let Some(folder) = default_file.parent()

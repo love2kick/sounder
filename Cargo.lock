@@ -3996,6 +3996,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rusty_mp3"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0e7bc3c311092aa3603d6001bd23f65ceacfca29b3c4e74d2f1cecf7fb76208"
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4436,6 +4442,7 @@ dependencies = [
  "midir",
  "rtrb",
  "rubato",
+ "rusty_mp3",
  "sounder-core",
  "symphonia",
  "thiserror 2.0.21",

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use sounder_io::export::WavFormat;
+use sounder_io::mp3::Mp3Bitrate;
 
 use crate::project_io::ExportRange;
 
@@ -66,13 +67,17 @@ pub struct Cli {
     #[arg(value_name = "FILE")]
     pub files: Vec<PathBuf>,
 
-    /// Render the project to this WAV file and stop. No audio device is necessary.
+    /// Render the project to this WAV, FLAC or MP3 file and stop. No audio device is necessary.
     #[arg(long, value_name = "PATH")]
     pub export: Option<PathBuf>,
 
     /// The sample format of the export: 16, 24 or 32f.
     #[arg(long, value_name = "FORMAT", default_value = "24", value_parser = parse_format)]
     pub format: WavFormat,
+
+    /// The bit rate of an MP3 export: 128, 192, 256, 320, v0 or v2.
+    #[arg(long, value_name = "RATE", default_value = "320", value_parser = parse_bitrate)]
+    pub bitrate: Mp3Bitrate,
 
     /// The range of the export: all (the arrangement), loop, or bars A-B (for example 5-8).
     #[arg(long, value_name = "RANGE", default_value = "all", value_parser = parse_range)]
@@ -118,6 +123,11 @@ pub struct Cli {
 
 fn parse_format(value: &str) -> Result<WavFormat, String> {
     WavFormat::parse(value).ok_or_else(|| "the format must be 16, 24 or 32f".to_owned())
+}
+
+fn parse_bitrate(value: &str) -> Result<Mp3Bitrate, String> {
+    Mp3Bitrate::parse(value)
+        .ok_or_else(|| "the bit rate must be 128, 192, 256, 320, v0 or v2".to_owned())
 }
 
 fn parse_range(value: &str) -> Result<ExportRange, String> {

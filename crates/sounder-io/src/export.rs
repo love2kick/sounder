@@ -1,4 +1,4 @@
-//! WAV and FLAC files for the export of a render.
+//! WAV, FLAC and MP3 files for the export of a render.
 //!
 //! The writers write into a temporary file in the target folder and rename it
 //! at the end. Thus the target path never has a half-written file, and an
@@ -12,6 +12,8 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
+
+use crate::mp3::{Mp3Export, Mp3Settings};
 
 /// The sample format of an exported WAV file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -81,21 +83,24 @@ pub enum FileType {
     Wav,
     /// A FLAC file: lossless compression. Only 16-bit and 24-bit samples.
     Flac,
+    /// An MP3 file: lossy compression of float samples (see [`crate::mp3`]).
+    Mp3,
 }
 
 impl FileType {
     /// All file types, in the order of the menu.
-    pub const ALL: [Self; 2] = [Self::Wav, Self::Flac];
+    pub const ALL: [Self; 3] = [Self::Wav, Self::Flac, Self::Mp3];
 
     /// The file name extension without the dot.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Wav => "wav",
             Self::Flac => "flac",
+            Self::Mp3 => "mp3",
         }
     }
 
-    /// Read a file type name: `wav` or `flac`.
+    /// Read a file type name: `wav`, `flac` or `mp3`.
     pub fn parse(text: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -113,6 +118,7 @@ impl fmt::Display for FileType {
         match self {
             Self::Wav => write!(f, "WAV"),
             Self::Flac => write!(f, "FLAC"),
+            Self::Mp3 => write!(f, "MP3"),
         }
     }
 }
@@ -146,7 +152,7 @@ impl Dither {
 }
 
 /// Make the path of the temporary file of an export to `path`.
-fn temp_path(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn temp_path(path: &Path) -> io::Result<PathBuf> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
@@ -156,27 +162,32 @@ fn temp_path(path: &Path) -> io::Result<PathBuf> {
     Ok(path.with_file_name(temp_name))
 }
 
-/// An audio file that an export writes: WAV or FLAC.
+/// An audio file that an export writes: WAV, FLAC or MP3.
 pub enum AudioExport {
     /// A WAV file.
     Wav(WavExport),
     /// A FLAC file.
     Flac(FlacExport),
+    /// An MP3 file.
+    Mp3(Mp3Export),
 }
 
 impl AudioExport {
     /// Start a file of `file_type` at `path`. With `dither`, integer formats
-    /// add TPDF dither. The file appears at `path` only after [`AudioExport::finish`].
+    /// add TPDF dither. MP3 ignores `format` and `dither` and uses `mp3`. The
+    /// file appears at `path` only after [`AudioExport::finish`].
     ///
     /// # Errors
     ///
     /// Gives an error if the folder does not exist, the file cannot be made,
-    /// or FLAC gets the 32-bit float format.
+    /// FLAC gets the 32-bit float format, or MP3 gets a sample rate that it
+    /// does not have.
     pub fn create(
         path: &Path,
         file_type: FileType,
         format: WavFormat,
         dither: bool,
+        mp3: &Mp3Settings,
         sample_rate: u32,
         channels: u16,
     ) -> io::Result<Self> {
@@ -191,6 +202,7 @@ impl AudioExport {
                 sample_rate,
                 channels,
             )?),
+            FileType::Mp3 => Self::Mp3(Mp3Export::create(path, mp3, sample_rate, channels)?),
         })
     }
 
@@ -206,6 +218,7 @@ impl AudioExport {
                 flac.write(samples);
                 Ok(())
             }
+            Self::Mp3(mp3) => mp3.write(samples),
         }
     }
 
@@ -218,6 +231,7 @@ impl AudioExport {
         match self {
             Self::Wav(wav) => wav.finish(),
             Self::Flac(flac) => flac.finish(),
+            Self::Mp3(mp3) => mp3.finish(),
         }
     }
 }
@@ -524,8 +538,16 @@ mod tests {
                 [s, -s]
             })
             .collect();
-        let mut export =
-            AudioExport::create(&path, FileType::Flac, WavFormat::Int24, false, 44_100, 2).unwrap();
+        let mut export = AudioExport::create(
+            &path,
+            FileType::Flac,
+            WavFormat::Int24,
+            false,
+            &Mp3Settings::default(),
+            44_100,
+            2,
+        )
+        .unwrap();
         export.write(&signal).unwrap();
         export.finish().unwrap();
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
@@ -572,7 +594,8 @@ mod tests {
             FileType::of_path(Path::new("a/b.FLAC")),
             Some(FileType::Flac)
         );
-        assert_eq!(FileType::of_path(Path::new("a/b.mp3")), None);
+        assert_eq!(FileType::of_path(Path::new("a/b.MP3")), Some(FileType::Mp3));
+        assert_eq!(FileType::of_path(Path::new("a/b.ogg")), None);
     }
 
     #[test]
