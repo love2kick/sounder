@@ -10,6 +10,8 @@
 //! - [`params`]: the parameter table that the threads share, and the state format.
 //! - [`kit`]: the Mod kit in a synth: the routes in the state and the
 //!   modulation of the voices.
+//! - [`waves`]: the wavetables in the state and their band-limited banks.
+//! - [`mailbox`]: the hand-over of a value to the audio thread.
 //! - [`voices`]: voice allocation for poly, mono, legato and unison play.
 //! - [`expression`]: pitch bend, mod wheel, pressure and sustain from MIDI.
 //! - [`glide`]: the pitch glide (portamento).
@@ -22,11 +24,13 @@ pub mod arp;
 pub mod engine;
 pub mod expression;
 pub mod kit;
+pub mod mailbox;
 pub use sounder_dsp::glide;
 pub mod params;
 pub mod plugin;
 pub mod testing;
 pub mod voices;
+pub mod waves;
 
 pub use engine::{SynthDef, SynthEngine};
 pub use expression::Expression;

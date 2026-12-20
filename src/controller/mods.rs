@@ -22,6 +22,7 @@ use sounder_modkit::{
 };
 use sounder_plugin::Owner;
 use sounder_synths::kit::{decode_kit, replace_kit};
+use sounder_synths::waves::{decode_waves, replace_waves};
 
 use super::Controller;
 
@@ -141,6 +142,17 @@ pub static MONO_KIT: SynthKit = SynthKit {
     is_target: |index| sounder_mono::MOD_TARGETS.contains(&index),
 };
 
+/// The Mod kit of the plugin FM6: the LFO of the synth is LFO 1, all
+/// envelopes are kit envelopes.
+pub static FM6_KIT: SynthKit = SynthKit {
+    first_lfo: sounder_fm6::FIRST_KIT_LFO,
+    first_envelope: sounder_fm6::FIRST_KIT_ENVELOPE,
+    envelopes: &[],
+    singles: &COMMON_SOURCES,
+    macros: false,
+    is_target: |index| sounder_fm6::MOD_TARGETS.contains(&index),
+};
+
 /// Give the Mod kit of an instrument of `kind` with the plugin `plugin`, or
 /// `None` for an instrument without the kit.
 pub fn synth_kit(kind: InstrumentKind, plugin: Option<&PluginRef>) -> Option<&'static SynthKit> {
@@ -148,6 +160,7 @@ pub fn synth_kit(kind: InstrumentKind, plugin: Option<&PluginRef>) -> Option<&'s
         (InstrumentKind::Synth2, None) => Some(&SYNTH2_KIT),
         (_, Some(sounder_supernova::ID)) => Some(&SUPERNOVA_KIT),
         (_, Some(sounder_mono::ID)) => Some(&MONO_KIT),
+        (_, Some(sounder_fm6::ID)) => Some(&FM6_KIT),
         _ => None,
     }
 }
@@ -530,7 +543,7 @@ impl Controller {
         };
         let kit = synth_kit(kind, plugin).ok_or_else(|| {
             format!(
-                "The instrument of the {owner} has no Mod kit. Synth v2, Supernova and Mono have it."
+                "The instrument of the {owner} has no Mod kit. Synth v2, Supernova, Mono and FM6 have it."
             )
         })?;
         let mods = match plugin {
@@ -566,7 +579,9 @@ impl Controller {
         // Fast changes of the values of the same routes give one undo step.
         let merge = (mods.routes.len() == place.mods.routes.len()).then(|| format!("mods {owner}"));
         if let Some(plugin) = place.plugin {
-            let state = self.plugin_kit_state(plugin, &mods)?;
+            let state = self
+                .plugin_state_with(plugin, |state| replace_kit(state, &mods))
+                .map_err(|e| format!("The plugin cannot load the routes: {e}."))?;
             self.checkpoint("Modulation", merge.as_deref());
             if let Some(plugin_ref) = self.plugin_ref_mut(plugin) {
                 plugin_ref.state = Some(state);
@@ -607,29 +622,39 @@ impl Controller {
         Ok(())
     }
 
-    /// Give the state of the plugin of `plugin` with the patch `mods`, and
-    /// load it into the plugin if the plugin runs.
+    /// Give the state of the plugin of `plugin` with the change `edit` (a
+    /// new kit or wavetable line), and load it into the plugin if the
+    /// plugin runs.
     ///
     /// The state comes from the running plugin (it has the newest values),
     /// else from the model.
-    fn plugin_kit_state(&mut self, plugin: Owner, mods: &ModPatch) -> Result<Vec<u8>, String> {
+    ///
+    /// # Errors
+    ///
+    /// Gives the message of the plugin if it cannot load the new state.
+    pub(super) fn plugin_state_with(
+        &mut self,
+        plugin: Owner,
+        edit: impl FnOnce(&str) -> String,
+    ) -> Result<Vec<u8>, String> {
         let running = self.plugins.status(plugin).is_some();
         let state = running
             .then(|| self.plugins.current_state(plugin))
             .flatten()
             .or_else(|| self.plugin_ref(plugin).and_then(|p| p.state.clone()))
             .unwrap_or_else(|| sounder_synths::params::STATE_HEADER.as_bytes().to_vec());
-        let state = replace_kit(&String::from_utf8_lossy(&state), mods).into_bytes();
+        let state = edit(&String::from_utf8_lossy(&state)).into_bytes();
         if running {
             self.plugins
                 .load_preset_state(plugin, &state)
-                .map_err(|e| format!("The plugin cannot load the routes: {e}."))?;
+                .map_err(|e| e.to_string())?;
         }
         Ok(state)
     }
 
-    /// Load the Mod kit patch of the model into each running plugin with the
-    /// kit whose patch is not the same (after an undo or a redo).
+    /// Load the Mod kit patch and the wavetables of the model into each
+    /// running plugin whose kit or tables are not the same (after an undo
+    /// or a redo).
     pub(super) fn sync_plugin_kits(&mut self) {
         let mut owners = Vec::new();
         for track in self.project.tracks() {
@@ -649,14 +674,20 @@ impl Controller {
                 continue;
             };
             let mods = place.mods.into_owned();
-            let live = self
-                .plugins
-                .current_state(plugin)
-                .map(|state| decode_kit(&String::from_utf8_lossy(&state)));
-            if live.is_some_and(|live| live != mods)
-                && let Err(error) = self.plugin_kit_state(plugin, &mods)
-            {
-                self.notice(super::NoticeKind::Error, error);
+            let waves = self.waves(owner).map(Cow::into_owned).unwrap_or_default();
+            let Some(live) = self.plugins.current_state(plugin) else {
+                continue;
+            };
+            let live = String::from_utf8_lossy(&live);
+            if decode_kit(&live) == mods && decode_waves(&live) == waves {
+                continue;
+            }
+            let edit = |state: &str| replace_waves(&replace_kit(state, &mods), &waves);
+            if let Err(error) = self.plugin_state_with(plugin, edit) {
+                self.notice(
+                    super::NoticeKind::Error,
+                    format!("The plugin cannot load the routes and the tables: {error}."),
+                );
             }
         }
     }

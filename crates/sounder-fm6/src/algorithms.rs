@@ -1,12 +1,23 @@
-//! The 32 operator routings (algorithms) of the reference and the sine table.
+//! The 32 operator routings (algorithms) of the reference, the free routing
+//! of eight operators and the sine table.
 //!
 //! The routing of each algorithm is public data (the algorithm chart of the
 //! reference manual). Operators are 0 to 5 here (operator 1 to 6). In every
 //! algorithm a modulator has a higher number than the operator it modulates,
 //! so the operators render from 6 down to 1 in one pass. Only the feedback can
 //! go to a higher operator (algorithms 4 and 6): it uses the last output.
+//!
+//! The free routing ([`Routing`], phase 110) has eight operators and any
+//! modulation from any operator to any operator with a level. The operators
+//! render from 8 down to 1: a modulation from a higher operator reads its
+//! output of this sample, a modulation from the same or a lower operator
+//! (feedback) reads the mean of its last two outputs, as the feedback of
+//! the algorithms. Each operator can play a built-in wavetable of Synth v2
+//! in place of the sine ([`OpWave`]).
 
 use std::sync::LazyLock;
+
+use sounder_dsp::wavetable::Wavetable;
 
 /// The routing of one algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +220,166 @@ impl Operators {
     }
 }
 
+/// The number of operators of the free routing.
+pub const OPERATORS: usize = 8;
+
+/// A free routing of the operators. See the module documentation.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Routing {
+    /// `amounts[to][from]`: the modulation of operator `to` by operator
+    /// `from` (from 0). 1 is a phase change of [`MODULATION_INDEX`] cycles
+    /// for an output of 1.
+    amounts: [[f32; OPERATORS]; OPERATORS],
+    /// The output level of each operator (0: not a carrier).
+    outs: [f32; OPERATORS],
+    /// For each operator, a bit mask of the operators that modulate it.
+    sources: [u8; OPERATORS],
+    /// A bit mask of the operators that sound or modulate: the others do not run.
+    used: u8,
+}
+
+impl Routing {
+    /// Make a routing from the modulation `amounts` (`amounts[to][from]`)
+    /// and the output levels `outs`.
+    pub fn new(amounts: [[f32; OPERATORS]; OPERATORS], outs: [f32; OPERATORS]) -> Self {
+        let mask = |values: &[f32; OPERATORS]| {
+            values
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| **value != 0.0)
+                .fold(0_u8, |mask, (op, _)| mask | 1 << op)
+        };
+        let sources = amounts.each_ref().map(mask);
+        let carriers = mask(&outs);
+        // An operator runs when it sounds or modulates an operator that runs.
+        let mut used = carriers;
+        loop {
+            let more = (0..OPERATORS)
+                .filter(|op| used & 1 << op != 0)
+                .fold(used, |all, op| all | sources[op]);
+            if more == used {
+                break;
+            }
+            used = more;
+        }
+        Self {
+            amounts,
+            outs,
+            sources,
+            used,
+        }
+    }
+
+    /// Give the routing of `algorithm` with the feedback amount `feedback`
+    /// (see [`feedback_amount`]) on operators 1 to 6.
+    pub fn of_algorithm(algorithm: &Algorithm, feedback: f32) -> Self {
+        let mut amounts = [[0.0; OPERATORS]; OPERATORS];
+        for (to, row) in amounts.iter_mut().enumerate().take(6) {
+            for (from, amount) in row.iter_mut().enumerate().take(6) {
+                if algorithm.modulators[to] & 1 << from != 0 {
+                    *amount = 1.0;
+                }
+            }
+        }
+        let (from, to) = algorithm.feedback;
+        amounts[to][from] += feedback / MODULATION_INDEX;
+        let outs = std::array::from_fn(|op| f32::from(algorithm.carriers >> op & 1));
+        Self::new(amounts, outs)
+    }
+
+    /// Give the modulation of operator `to` by operator `from` (both from 0).
+    pub fn amount(&self, from: usize, to: usize) -> f32 {
+        self.amounts[to][from]
+    }
+
+    /// Give the output level of operator `op` (from 0).
+    pub fn out(&self, op: usize) -> f32 {
+        self.outs[op]
+    }
+
+    /// A bit mask of the operators with an output level: the carriers.
+    pub fn carriers(&self) -> u8 {
+        self.outs
+            .iter()
+            .enumerate()
+            .filter(|(_, out)| **out != 0.0)
+            .fold(0, |mask, (op, _)| mask | 1 << op)
+    }
+}
+
+/// The wave of an operator: the sine or a built-in wavetable at a position.
+#[derive(Clone, Copy)]
+pub enum OpWave<'a> {
+    /// The sine of [`sine_table`].
+    Sine,
+    /// A built-in table and the position in it (0 to 1).
+    Table(&'a Wavetable, f32),
+}
+
+/// The state of the eight operators of one voice for the free routing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FreeOperators {
+    /// The phase of each operator in cycles, from 0 to 1.
+    pub phases: [f32; OPERATORS],
+    /// The last two outputs of each operator, for the feedback.
+    last: [[f32; 2]; OPERATORS],
+}
+
+impl FreeOperators {
+    /// Render one sample of `routing` and give the sum of the carriers.
+    ///
+    /// `sine` is the table of [`sine_table`], `waves` the wave of each
+    /// operator, `increments` the phase steps in cycles (below 0.5) and
+    /// `gains` the output gains of the operators.
+    #[inline]
+    pub fn next(
+        &mut self,
+        sine: &[f32],
+        routing: &Routing,
+        waves: &[OpWave<'_>; OPERATORS],
+        increments: &[f32; OPERATORS],
+        gains: &[f32; OPERATORS],
+    ) -> f32 {
+        let mut outputs = [0.0_f32; OPERATORS];
+        let mut sum = 0.0;
+        for op in (0..OPERATORS).rev() {
+            if routing.used & 1 << op == 0 {
+                continue;
+            }
+            let mut modulation = 0.0;
+            let mut mask = routing.sources[op];
+            while mask != 0 {
+                let source = mask.trailing_zeros() as usize;
+                let value = if source > op {
+                    outputs[source]
+                } else {
+                    0.5 * (self.last[source][0] + self.last[source][1])
+                };
+                modulation += routing.amounts[op][source] * value;
+                mask &= mask - 1;
+            }
+            let mut phase = self.phases[op] + increments[op];
+            if phase >= 1.0 {
+                phase -= 1.0;
+            }
+            self.phases[op] = phase;
+            let at = phase + MODULATION_INDEX * modulation;
+            let wave = match waves[op] {
+                OpWave::Sine => sine_in(sine, at),
+                OpWave::Table(table, position) => {
+                    table.sample(at - at.floor(), position, increments[op])
+                }
+            };
+            outputs[op] = gains[op] * wave;
+            sum += routing.outs[op] * outputs[op];
+        }
+        for (last, output) in self.last.iter_mut().zip(outputs) {
+            *last = [output, last[0]];
+        }
+        sum
+    }
+}
+
 /// Give the feedback amount (phase change in cycles for an average output of 1) for feedback 0 to 7.
 pub fn feedback_amount(feedback: f32) -> f32 {
     let feedback = feedback.round().clamp(0.0, 7.0);
@@ -248,6 +419,45 @@ mod tests {
                 "algorithm {}",
                 number + 1
             );
+        }
+    }
+
+    #[test]
+    fn an_algorithm_becomes_a_routing_with_its_feedback() {
+        // Algorithm 4: 3>2>1, 6>5>4, carriers 1 and 4, feedback from 4 into 6.
+        let routing = Routing::of_algorithm(&ALGORITHMS[3], feedback_amount(7.0));
+        assert_eq!(routing.amount(1, 0), 1.0);
+        assert_eq!(routing.amount(5, 4), 1.0);
+        assert_eq!(routing.amount(3, 5), 0.5);
+        assert_eq!(routing.amount(0, 1), 0.0);
+        assert_eq!(routing.carriers(), 0b1001);
+        assert_eq!(routing.used, 0b11_1111);
+        // An operator that modulates no carrier does not run.
+        let mut amounts = [[0.0; OPERATORS]; OPERATORS];
+        amounts[0][7] = 0.5;
+        amounts[3][6] = 0.5;
+        let routing = Routing::new(amounts, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(routing.used, 0b1000_0001);
+    }
+
+    #[test]
+    fn the_free_routing_plays_an_algorithm_like_the_fixed_one() {
+        let table = sine_table();
+        for (number, algorithm) in ALGORITHMS.iter().enumerate() {
+            let feedback = feedback_amount(6.0);
+            let routing = Routing::of_algorithm(algorithm, feedback);
+            let mut fixed = Operators::default();
+            let mut free = FreeOperators::default();
+            let increments6 = [0.010, 0.020, 0.0151, 0.030, 0.0072, 0.041];
+            let gains6 = [0.9, 0.7, 0.8, 0.6, 0.5, 0.4];
+            let increments = std::array::from_fn(|op| increments6.get(op).copied().unwrap_or(0.0));
+            let gains = std::array::from_fn(|op| gains6.get(op).copied().unwrap_or(0.0));
+            let waves = [OpWave::Sine; OPERATORS];
+            for _ in 0..2_000 {
+                let a = fixed.next(table, algorithm, &increments6, &gains6, feedback);
+                let b = free.next(table, &routing, &waves, &increments, &gains);
+                assert!((a - b).abs() < 1e-4, "algorithm {}: {a} {b}", number + 1);
+            }
         }
     }
 

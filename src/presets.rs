@@ -76,49 +76,8 @@ pub fn encode_values(params: &[ParamInfo], values: &[f32]) -> Vec<u8> {
         .into_bytes()
 }
 
-/// The first word of the state line of the wavetables of a Synth v2 preset.
-pub const WAVES_WORD: &str = "waves";
-
-/// The version of the wavetable line with a factory table by its name
-/// (version 1 lines have only samples). A load ignores a line of another
-/// version.
-pub const WAVES_VERSION: u32 = 2;
-
-/// The version of a wavetable line without factory tables: older builds read it.
-const WAVES_SAMPLES_VERSION: u32 = 1;
-
-/// Give the state line of the wavetables and the remap curves `waves` with
-/// its line end, or an empty text for an empty patch. The samples are Base64
-/// text in the RON line.
-pub fn encode_waves(waves: &sounder_core::wave::WavePatch) -> String {
-    if waves.is_empty() {
-        return String::new();
-    }
-    // A patch has only names, Base64 text and numbers: the RON text does not fail.
-    let text = ron::to_string(waves).unwrap_or_default();
-    let factory = waves.tables.iter().flatten().any(|t| t.is_factory());
-    let version = if factory {
-        WAVES_VERSION
-    } else {
-        WAVES_SAMPLES_VERSION
-    };
-    format!("{WAVES_WORD} {version} {text}\n")
-}
-
-/// Read the wavetable line of a state text. A state without a line, with a
-/// line of another version or with a bad line gives an empty patch.
-pub fn decode_waves(state: &str) -> sounder_core::wave::WavePatch {
-    state
-        .lines()
-        .find_map(|line| {
-            let rest = line.strip_prefix(WAVES_WORD)?.strip_prefix(' ')?;
-            let (version, text) = rest.split_once(' ')?;
-            matches!(version.parse(), Ok(WAVES_SAMPLES_VERSION | WAVES_VERSION)).then_some(text)
-        })
-        .and_then(|text| ron::from_str::<sounder_core::wave::WavePatch>(text).ok())
-        .map(sounder_core::wave::WavePatch::normalized)
-        .unwrap_or_default()
-}
+/// The wavetable line of a Synth v2 preset is the line of the plugin states.
+pub use sounder_synths::waves::{WAVES_WORD, decode_waves, encode_waves};
 
 /// The first word of the state line of the voice route of a Synth v2 preset.
 pub const ROUTE_WORD: &str = "route";

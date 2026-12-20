@@ -10,8 +10,11 @@
 //!   their knobs.
 //! - `mods` (Synth v2, Supernova, Mono): the Mod kit routes by names
 //!   (`"LFO 3"` → `"Filter 1 cutoff"`) and the kit LFOs, envelopes and lanes.
-//! - `waves` (Synth v2): the user wavetable and the remap curve of each
-//!   oscillator.
+//! - `waves` (Synth v2, Supernova): the user wavetable and the remap curve
+//!   of each oscillator (Supernova: one oscillator, its wavetable oscillator).
+//! - `fm_routing` (FM6): the routing (an algorithm of the reference or the
+//!   matrix of eight operators), the matrix links by operator numbers and
+//!   the output levels.
 //! - `route` (Synth v2): the links of the voice route by node names and the
 //!   drawn filter responses.
 //! - `patch` and `patch_params` (Sounder Patch): the patch (modules, cables,
@@ -44,7 +47,6 @@ use super::tools::{
 use crate::controller::Controller;
 use crate::controller::mods::{ModOwner, Modulator, SynthKit, describe_route, parse_target};
 use crate::controller::synth_edit::{SynthEdit, SynthOwner};
-use crate::controller::user_table_params;
 
 /// The plugins whose full state the tools read and write.
 const SYNTH_PLUGINS: [&str; 5] = [
@@ -89,6 +91,9 @@ struct Synth<'a> {
     kit: Option<(&'static SynthKit, ModPatch)>,
     /// The patch of a Sounder Patch, or `None`.
     patch: Option<Patch>,
+    /// The wavetables and the number of oscillators with a user table, or
+    /// `None` for a synth without wavetables.
+    waves: Option<(WavePatch, usize)>,
 }
 
 impl Synth<'_> {
@@ -102,6 +107,13 @@ impl Synth<'_> {
     /// Give the value of parameter `index`.
     fn value(&self, index: usize) -> f32 {
         self.values.get(index).copied().unwrap_or_default()
+    }
+
+    /// Tell if the synth is the plugin FM6: it has the routing part.
+    fn is_fm6(&self) -> bool {
+        self.instrument
+            .and_then(|i| i.plugin.as_ref())
+            .is_some_and(|p| p.id == sounder_fm6::ID)
     }
 }
 
@@ -152,6 +164,12 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
             let patch = (instrument.kind == InstrumentKind::Patch)
                 .then(|| c.patch(crate::controller::PatchOwner::Track(track)))
                 .transpose()?;
+            let owner = ModOwner::Track(track);
+            let waves = c
+                .waves(owner)
+                .ok()
+                .map(std::borrow::Cow::into_owned)
+                .zip(c.wave_oscillators(owner).ok());
             Ok(Synth {
                 name,
                 infos,
@@ -159,6 +177,7 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
                 instrument: Some(instrument),
                 kit,
                 patch,
+                waves,
             })
         }
         SynthOwner::Device(id) => {
@@ -175,6 +194,7 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
                 instrument: None,
                 kit: None,
                 patch: Some(c.patch(crate::controller::PatchOwner::Device(id))?),
+                waves: None,
             })
         }
     }
@@ -262,11 +282,21 @@ pub fn read(c: &Controller, args: &SynthReadArgs) -> Result<Value, String> {
         answer.insert("kit".into(), kit_json(kit));
         parts.push(format!("{} modulation routes", mods.routes.len()));
     }
-    if let Some(instrument) = synth.instrument.filter(|_| synth.is_synth2()) {
+    if let Some((waves, oscillators)) = &synth.waves {
         let samples = args.samples.unwrap_or(false);
-        answer.insert("waves".into(), waves_json(&instrument.waves, samples));
-        let tables = instrument.waves.tables.iter().flatten().count();
+        answer.insert("waves".into(), waves_json(waves, *oscillators, samples));
+        let tables = waves.tables.iter().flatten().count();
         parts.push(format!("{tables} user wavetables"));
+    }
+    if synth.is_fm6() {
+        let routing = fm_routing_json(&synth);
+        parts.push(format!(
+            "the routing {}",
+            routing["routing"].as_str().unwrap_or_default()
+        ));
+        answer.insert("fm_routing".into(), routing);
+    }
+    if let Some(instrument) = synth.instrument.filter(|_| synth.is_synth2()) {
         answer.insert("route".into(), route_json(c, owner, &instrument.route)?);
         if !instrument.route.links.is_empty() {
             parts.push(format!(
@@ -405,10 +435,42 @@ fn kit_json(kit: &SynthKit) -> Value {
     })
 }
 
-/// Give the wavetables and remap curves of the oscillators. `samples` adds
-/// the samples of each table.
-fn waves_json(waves: &WavePatch, samples: bool) -> Value {
-    let oscillators: Vec<Value> = (0..OSCILLATORS)
+/// Give the routing of an FM6: the routing step, the algorithm, the
+/// matrix links that are not 0 (`from` modulates `to`, the same number is
+/// the feedback) and the output levels that are not 0.
+fn fm_routing_json(synth: &Synth<'_>) -> Value {
+    use sounder_fm6::algorithms::OPERATORS;
+    use sounder_fm6::index;
+
+    let matrix = synth.value(index::ROUTING) >= 0.5;
+    let mut links = Vec::new();
+    let mut outputs = Vec::new();
+    for to in 1..=OPERATORS {
+        for from in 1..=OPERATORS {
+            let level = synth.value(index::fm(from, to));
+            if level != 0.0 {
+                links.push(json!({ "from": from, "to": to, "level": level }));
+            }
+        }
+        let level = synth.value(index::OUT1 + to - 1);
+        if level != 0.0 {
+            outputs.push(json!({ "op": to, "level": level }));
+        }
+    }
+    let algorithm = synth.infos[index::ALGORITHM].format(synth.value(index::ALGORITHM));
+    json!({
+        "routing": if matrix { "Matrix" } else { "Algorithm" },
+        "algorithm": algorithm,
+        "links": links,
+        "outputs": outputs,
+        "help": "Write {\"links\": [{\"from\": 2, \"to\": 1, \"level\": 0.5}], \"outputs\": [{\"op\": 1, \"level\": 1}]} for the matrix of 8 operators (a link or output that the write does not name is 0), {\"algorithm\": 5} for an algorithm of the reference, or {\"copy_algorithm\": true} to copy the algorithm into the matrix. The links and outputs play in the routing \"Matrix\" only.",
+    })
+}
+
+/// Give the wavetables and remap curves of the first `count` oscillators.
+/// `samples` adds the samples of each table.
+fn waves_json(waves: &WavePatch, count: usize, samples: bool) -> Value {
+    let oscillators: Vec<Value> = (0..count.min(OSCILLATORS))
         .map(|osc| {
             let table = waves.tables[osc].as_ref().map(|table| {
                 let mut value = json!({
@@ -527,6 +589,7 @@ fn plan(c: &Controller, owner: SynthOwner, patch: &Value) -> Result<Plan, Vec<St
             "fx_chain",
             "mods",
             "waves",
+            "fm_routing",
             "route",
             "patch",
             "patch_params",
@@ -539,21 +602,43 @@ fn plan(c: &Controller, owner: SynthOwner, patch: &Value) -> Result<Plan, Vec<St
         }
     }
     if let Some(value) = parts.get("waves") {
-        match synth.instrument.filter(|_| synth.is_synth2()) {
-            Some(instrument) => {
+        match (&synth.waves, owner) {
+            (Some((old, oscillators)), SynthOwner::Track(track)) => {
+                let table_params = |osc| {
+                    c.user_table_changes(ModOwner::Track(track), osc)
+                        .unwrap_or_default()
+                };
+                let place = WavePlace {
+                    old,
+                    oscillators: *oscillators,
+                    table_params: &table_params,
+                };
                 if let Some((waves, table_params)) =
-                    plan_waves(&instrument.waves, value, &mut errors, &mut changes)
+                    plan_waves(&place, value, &mut errors, &mut changes)
                 {
                     params.extend(table_params);
-                    if waves != instrument.waves {
+                    if waves != *old {
                         edit.waves = Some(waves);
                     }
                 }
             }
-            None => errors.add(
+            _ => errors.add(
                 "waves",
-                format!("{} has no user wavetables. Synth v2 has them.", synth.name),
+                format!(
+                    "{} has no user wavetables. Synth v2 and Supernova have them.",
+                    synth.name
+                ),
             ),
+        }
+    }
+    if let Some(value) = parts.get("fm_routing") {
+        if synth.is_fm6() {
+            plan_fm_routing(&synth, value, &mut params, &mut errors);
+        } else {
+            errors.add(
+                "fm_routing",
+                format!("{} has no operator routing. FM6 has one.", synth.name),
+            );
         }
     }
     if let Some(value) = parts.get("params") {
@@ -588,7 +673,7 @@ fn plan(c: &Controller, owner: SynthOwner, patch: &Value) -> Result<Plan, Vec<St
             None => errors.add(
                 "mods",
                 format!(
-                    "{} has no Mod kit. Synth v2, Supernova and Mono have it.",
+                    "{} has no Mod kit. Synth v2, Supernova, Mono and FM6 have it.",
                     synth.name
                 ),
             ),
@@ -990,15 +1075,134 @@ fn points(path: &str, value: &Value, most: usize, errors: &mut Errors) -> Option
     Some(points)
 }
 
+/// The wavetables of a synth for [`plan_waves`].
+struct WavePlace<'a> {
+    /// The tables now.
+    old: &'a WavePatch,
+    /// The number of oscillators with a user table.
+    oscillators: usize,
+    /// The parameter changes that make an oscillator play its user table.
+    table_params: &'a dyn Fn(usize) -> Vec<(usize, f32)>,
+}
+
+/// Read `fm_routing` of an FM6 into `params`: `links` and `outputs` (the
+/// full matrix, the routing "Matrix"), `algorithm` (1 to 32, the routing
+/// "Algorithm") or `copy_algorithm`.
+fn plan_fm_routing(
+    synth: &Synth<'_>,
+    value: &Value,
+    params: &mut BTreeMap<usize, f32>,
+    errors: &mut Errors,
+) {
+    use sounder_fm6::algorithms::OPERATORS;
+    use sounder_fm6::index;
+
+    let Value::Object(map) = value else {
+        errors.add(
+            "fm_routing",
+            "give an object with `links` and `outputs`, `algorithm` or `copy_algorithm`.",
+        );
+        return;
+    };
+    let operator = |path: &str, item: &Value, key: &str, errors: &mut Errors| match item
+        .get(key)
+        .and_then(Value::as_u64)
+    {
+        Some(op @ 1..=8) => Some(op as usize),
+        _ => {
+            errors.add(
+                &format!("{path}.{key}"),
+                format!("give an operator 1 to {OPERATORS}."),
+            );
+            None
+        }
+    };
+    let level = |path: &str, item: &Value, errors: &mut Errors| match item
+        .get("level")
+        .and_then(Value::as_f64)
+    {
+        Some(level) if (0.0..=1.0).contains(&level) => Some(level as f32),
+        _ => {
+            errors.add(&format!("{path}.level"), "give a level from 0 to 1.");
+            None
+        }
+    };
+    for key in map.keys() {
+        let known = [
+            "routing",
+            "algorithm",
+            "links",
+            "outputs",
+            "copy_algorithm",
+            "help",
+        ];
+        if !known.contains(&key.as_str()) {
+            errors.add(
+                &format!("fm_routing.{key}"),
+                format!("not a part of the routing. Use {}.", known[1..5].join(", ")),
+            );
+        }
+    }
+    if map.get("copy_algorithm").and_then(Value::as_bool) == Some(true) {
+        let algorithm = synth.value(index::ALGORITHM);
+        params.extend(sounder_fm6::matrix_values(
+            algorithm,
+            synth.value(index::FEEDBACK),
+        ));
+    }
+    if let Some(algorithm) = map.get("algorithm").filter(|v| !v.is_string()) {
+        match algorithm.as_u64() {
+            Some(number @ 1..=32) => {
+                params.insert(index::ALGORITHM, number as f32 - 1.0);
+                params.insert(index::ROUTING, 0.0);
+            }
+            _ => errors.add("fm_routing.algorithm", "give an algorithm 1 to 32."),
+        }
+    }
+    if !map.contains_key("links") && !map.contains_key("outputs") {
+        return;
+    }
+    let mut cells = [[0.0_f32; OPERATORS]; OPERATORS];
+    let mut outs = [0.0_f32; OPERATORS];
+    for (key, list) in [("links", map.get("links")), ("outputs", map.get("outputs"))] {
+        let Some(list) = list else { continue };
+        let Some(items) = list.as_array() else {
+            errors.add(&format!("fm_routing.{key}"), "give a list.");
+            continue;
+        };
+        for (i, item) in items.iter().enumerate() {
+            let path = format!("fm_routing.{key}[{i}]");
+            let level = level(&path, item, errors);
+            if key == "links" {
+                let from = operator(&path, item, "from", errors);
+                let to = operator(&path, item, "to", errors);
+                if let (Some(from), Some(to), Some(level)) = (from, to, level) {
+                    cells[to - 1][from - 1] = level;
+                }
+            } else if let (Some(op), Some(level)) = (operator(&path, item, "op", errors), level) {
+                outs[op - 1] = level;
+            }
+        }
+    }
+    params.insert(index::ROUTING, 1.0);
+    for (to, (row, out)) in cells.iter().zip(outs).enumerate() {
+        for (from, level) in row.iter().enumerate() {
+            params.insert(index::fm(from + 1, to + 1), *level);
+        }
+        params.insert(index::OUT1 + to, out);
+    }
+}
+
 /// Read `waves`: `{"oscillators": [{"osc": 1, "table": ..., "remap": [...]}]}`.
 /// Give the new patch and the parameter changes that make an oscillator
 /// with a new table play it.
 fn plan_waves(
-    waves: &WavePatch,
+    place: &WavePlace<'_>,
     value: &Value,
     errors: &mut Errors,
     changes: &mut Vec<String>,
 ) -> Option<(WavePatch, Vec<(usize, f32)>)> {
+    let waves = place.old;
     let Some(list) = value.get("oscillators").and_then(Value::as_array) else {
         errors.add(
             "waves",
@@ -1012,11 +1216,11 @@ fn plan_waves(
     for (i, item) in list.iter().enumerate() {
         let path = format!("waves.oscillators[{i}]");
         let osc = match item.get("osc").and_then(Value::as_u64) {
-            Some(osc @ 1..=3) => osc as usize - 1,
+            Some(osc) if (1..=place.oscillators as u64).contains(&osc) => osc as usize - 1,
             _ => {
                 errors.add(
                     &format!("{path}.osc"),
-                    format!("give the oscillator 1 to {OSCILLATORS}."),
+                    format!("give the oscillator 1 to {}.", place.oscillators),
                 );
                 continue;
             }
@@ -1039,7 +1243,7 @@ fn plan_waves(
                         table.name,
                         table.frame_count()
                     ));
-                    params.extend(user_table_params(osc));
+                    params.extend((place.table_params)(osc));
                     new.tables[osc] = Some(Arc::new(table));
                 }
             }

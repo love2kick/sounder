@@ -2374,6 +2374,52 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-034 Supernova wavetables and inserts, FM6 matrix of eight operators
+
+Source: phase 110 (part 1).
+
+Done by: automatic in part. The null tests `presets_null_against_reference` of
+Supernova and FM6 (with the voices of the `.syx` bank), the unit tests of the table
+oscillator, the inserts, the matrix and the operator waves, the plugin tests (no
+allocation) and the MCP tests check the data and the old sound. A person listens and
+looks.
+
+1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with "Supernova". Open the tab "Wave". Turn "Table mix" to 100 %
+   and play a note. Turn "Table position". Set "Table unison" to 16 and turn "Table
+   detune".
+3. Click "Factory" and select "Vowels AEIOU". Play a note and drag left and right on
+   the 3D view. Click "Edit…", draw on a frame, close the editor. Press Ctrl+Z.
+4. Open the tab "Insert". Set "Insert 1 type" to "Fold" and turn "Insert 1 amount".
+   Set "Insert 2 type" to "Comb" and turn "Insert 2 feedback".
+5. Drag the chip "LFO 3" onto "Table position". Play a held note.
+6. Load "Table Glass Pad", "Hyper Table Saw" and "Fold Table Bass" and play chords.
+7. Add a MIDI track with "FM6". Load "Tine Piano". Open the tab "Routing". Click "Edit
+   as matrix". Play a note. Drag the cell in row 1, column 8 up and the cell in row 8,
+   column "Out" up. On the tab "Op 8" set "Op 8 output level" to 80.
+8. Set "Op 1 wave" to "Pulse" and turn "Op 1 shape".
+9. Load "Matrix Bell 8", "Table Organ FM" and "Kit FM Growl" and play notes.
+10. Import `presets/org.sounder.fm6/FM6 Factory.syx` and play some voices.
+11. Save the project, close it and open it again.
+
+Expected:
+- Step 1: the song sounds as before phase 110.
+- Step 2: the table sound comes in. The position changes the timbre. 16 copies give a
+  wide, thick sound at the same loudness.
+- Step 3: "Table" goes to "User", the 3D view shows the vowel frames and its name. The
+  bright line follows the drag. Ctrl+Z takes the drawn frame back.
+- Step 4: the fold adds harmonics, the comb rings at the note pitch. No clicks.
+- Step 5: the timbre moves with the LFO without steps or zipper noise.
+- Step 6: the presets sound clean and in tune.
+- Step 7: "Edit as matrix" keeps the sound. The graph shows operator 8 above operator 1
+  and the second carrier 8. The new cells change the sound.
+- Step 8: the operator gets more harmonics.
+- Step 9: each preset sounds clean, "Kit FM Growl" wobbles.
+- Step 10: the voices sound as before phase 110.
+- Step 11: the user table of Supernova, the matrix and the waves of FM6 come back.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

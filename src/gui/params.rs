@@ -1001,7 +1001,8 @@ fn ceiling_is_true_peak(infos: &[ParamInfo], values: &[f32], index: usize) -> bo
 /// The rules use the parameter names, so they work for the built-in devices
 /// and for plugins with the same names:
 /// - `<x> time` or `<x> rate` while `<x> sync` follows the tempo (not step 0).
-/// - A detune while `Unison` is 1 voice.
+/// - A detune while `Unison` is 1 voice (`<x> detune`: while `<x> unison` is
+///   1 voice, if the synth has it).
 /// - `<x> …` while `<x> mode` is `Off`.
 /// - `<x> depth <n>` while `<x> warp <n>` is `Off` (a warp of Synth v2).
 /// - `Osc 2 …` while `Oscillators` is `Single`.
@@ -1027,8 +1028,12 @@ pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
             return true;
         }
     }
+    // `Table detune` follows `Table unison`, the other detunes follow `Unison`.
+    let own_unison = name
+        .strip_suffix("detune")
+        .and_then(|prefix| find(&format!("{prefix}unison")));
     if name.contains("detune")
-        && let Some((unison, value)) = find("unison")
+        && let Some((unison, value)) = own_unison.or_else(|| find("unison"))
         && unison
             .format(value)
             .parse::<f32>()
@@ -1123,6 +1128,12 @@ mod tests {
         let infos = [UNISON, DETUNE];
         assert!(inactive(&infos, &[0.0, 0.2], 1));
         assert!(!inactive(&infos, &[1.0, 0.2], 1));
+        // A detune with its own unison (the table of Supernova) follows it.
+        let table_unison = ParamInfo::stepped("Table unison", &["1", "2"], 0);
+        let table_detune = ParamInfo::linear("Table detune", 0.0, 100.0, 20.0, Unit::Cents);
+        let infos = [UNISON, table_unison, table_detune];
+        assert!(!inactive(&infos, &[0.0, 1.0, 20.0], 2));
+        assert!(inactive(&infos, &[1.0, 0.0, 20.0], 2));
     }
 
     #[test]

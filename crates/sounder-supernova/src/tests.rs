@@ -8,6 +8,7 @@ use sounder_synths::kit::replace_kit;
 use sounder_synths::testing::{
     engine_with, has_bad_samples, inharmonic_ratio, render, render_note,
 };
+use sounder_synths::waves::{WaveBanks, WavePatch, replace_waves};
 
 use super::*;
 use crate::osc::{SUPERSAW_OFFSETS, supersaw_detune};
@@ -384,7 +385,13 @@ fn factory_preset_files_match_the_code() {
     let with_kit = kit_presets().into_iter().map(|preset| PluginPreset {
         plugin_id: ID.to_owned(),
         name: preset.name.to_owned(),
-        state: Some(replace_kit(&preset_state(&preset.changes), &preset.kit).into_bytes()),
+        state: Some(
+            replace_waves(
+                &replace_kit(&preset_state(&preset.changes), &preset.kit),
+                &preset.waves,
+            )
+            .into_bytes(),
+        ),
         rack: None,
         tags: preset.tags.iter().map(|t| (*t).to_owned()).collect(),
     });
@@ -460,10 +467,19 @@ fn presets_null_against_reference() {
     let Ok(folder) = std::env::var("SOUNDER_PRESET_REF") else {
         return;
     };
-    let worst = sounder_synths::testing::null_against_reference::<Supernova>(
-        std::path::Path::new(&folder),
-        &PRESETS,
-    );
+    let folder = std::path::Path::new(&folder);
+    let plain = sounder_synths::testing::null_against_reference::<Supernova>(folder, &PRESETS);
+    let kits = kit_presets().into_iter().map(|preset| {
+        let values = sounder_synths::params::preset_values(&PARAMS, &preset.changes);
+        let render = sounder_synths::testing::render_values::<Supernova>(
+            48_000.0,
+            &values,
+            &preset.kit,
+            &preset.waves,
+        );
+        (preset.name.to_owned(), render)
+    });
+    let worst = plain.max(sounder_synths::testing::null_renders(folder, kits));
     println!("worst difference peak {worst:.1} dBFS");
     assert!(worst < -80.0, "difference peak {worst:.1} dBFS");
 }
@@ -515,4 +531,106 @@ fn the_release_velocity_reaches_the_kit() {
         render(&mut engine, 2_400).0
     };
     assert_ne!(tail(0.0), tail(1.0));
+}
+
+/// Only the wavetable oscillator with `changes` on top, an open filter.
+fn table_only(changes: &[(usize, f64)]) -> Vec<f64> {
+    let mut list = vec![(index::TABLE_MIX, 1.0)];
+    list.extend_from_slice(changes);
+    open(&list)
+}
+
+#[test]
+fn the_table_oscillator_plays_at_its_pitch_with_16_copies() {
+    // Basic table at position 0: a sine.
+    let mut one = engine_with::<Supernova>(RATE, &table_only(&[(index::TABLE_COARSE, 12.0)]));
+    let pitch = pitch_of(&mut one, 57);
+    assert!((pitch - 440.0).abs() < 0.5, "{pitch}");
+    let mut wide = engine_with::<Supernova>(
+        RATE,
+        &table_only(&[(index::TABLE_UNISON, 15.0), (index::TABLE_DETUNE, 10.0)]),
+    );
+    let out = render_note(&mut wide, 57, 1.0, 48_000, 0);
+    let single = render_note(&mut one, 45, 1.0, 48_000, 0);
+    // The power of the copies stays near the power of one copy.
+    let power = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32;
+    let ratio = power(&out[4_800..]) / power(&single[4_800..]);
+    assert!((0.3..3.0).contains(&ratio), "{ratio}");
+    assert!(!has_bad_samples(&out) && peak(&out) < 1.0);
+}
+
+#[test]
+fn the_user_table_plays_after_a_state_load() {
+    let values = table_only(&[(index::TABLE, table::USER_TABLE as f64)]);
+    let mut engine = engine_with::<Supernova>(RATE, &values);
+    // Without a user table the oscillator is silent.
+    let silent = render_note(&mut engine, 57, 1.0, 4_800, 0);
+    assert!(peak(&silent) < 1e-6, "{}", peak(&silent));
+    let mut waves = WavePatch::default();
+    waves.tables[0] = sounder_dsp::wavefactory::table("PWM").map(std::sync::Arc::new);
+    engine.swap_waves(&mut WaveBanks::new(&waves));
+    let pitch = pitch_of(&mut engine, 57);
+    assert!((pitch - 220.0).abs() < 0.5, "{pitch}");
+}
+
+#[test]
+fn a_kit_route_moves_the_table_position_and_the_mix_is_a_crossfade() {
+    use sounder_modkit::{Kit, LfoDef, ModPatch, Route};
+    use sounder_synths::testing::brightness_spread;
+
+    let values = table_only(&[(index::TABLE, 1.0)]);
+    let mut plain = engine_with::<Supernova>(RATE, &values);
+    let mut moved = engine_with::<Supernova>(RATE, &values);
+    moved.swap_kit(&mut Kit::new(&ModPatch {
+        routes: vec![Route::new(
+            Source::Lfo(2),
+            index::TABLE_POSITION as u16,
+            1.0,
+        )],
+        lfos: vec![LfoDef::default()],
+        ..ModPatch::default()
+    }));
+    let plain = render_note(&mut plain, 48, 1.0, 24_000, 0);
+    let moved = render_note(&mut moved, 48, 1.0, 24_000, 0);
+    let (plain, moved) = (
+        brightness_spread(&plain[6_000..], 3_000),
+        brightness_spread(&moved[6_000..], 3_000),
+    );
+    assert!(moved > 2.0 * plain, "{moved} {plain}");
+    // Mix 0 is the sound of the oscillators 1 and 2 alone.
+    let mut va = engine_with::<Supernova>(RATE, &open(&SAW));
+    let mut off =
+        engine_with::<Supernova>(RATE, &open(&[SAW[0], SAW[1], (index::TABLE_UNISON, 7.0)]));
+    assert_eq!(
+        render_note(&mut va, 50, 1.0, 4_800, 2_400),
+        render_note(&mut off, 50, 1.0, 4_800, 2_400)
+    );
+}
+
+#[test]
+fn inserts_shape_the_voice_after_the_filter() {
+    let sine = table_only(&[]);
+    let third = |changes: &[(usize, f64)]| {
+        let mut values = sine.clone();
+        for (index, value) in changes {
+            values[*index] = *value;
+        }
+        let mut engine = engine_with::<Supernova>(RATE, &values);
+        let out = render_note(&mut engine, 57, 1.0, 24_000, 0);
+        assert!(!has_bad_samples(&out) && peak(&out) < 1.0);
+        magnitude(&out[4_800..], 660.0, RATE) / magnitude(&out[4_800..], 220.0, RATE)
+    };
+    let clean = third(&[]);
+    let insert = |offset| index::insert(0, offset);
+    let folded = third(&[
+        (insert(sounder_dsp::synth2::INSERT_TYPE), 4.0),
+        (insert(sounder_dsp::synth2::INSERT_AMOUNT), 0.6),
+    ]);
+    assert!(folded > 0.1 && clean < 0.01, "{folded} {clean}");
+    // A comb with its delay line and a formant in the second slot stay bounded.
+    third(&[
+        (insert(sounder_dsp::synth2::INSERT_TYPE), 6.0),
+        (index::insert(1, sounder_dsp::synth2::INSERT_TYPE), 10.0),
+        (insert(sounder_dsp::synth2::INSERT_FEEDBACK), 0.9),
+    ]);
 }

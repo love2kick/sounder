@@ -3,10 +3,13 @@
 //! The functions drive a [`SynthEngine`] directly, without CLAP, at a fixed
 //! sample rate. The measurements come from [`sounder_dsp::analysis`].
 
+use sounder_core::wave::WavePatch;
 use sounder_dsp::TransportInfo;
 use sounder_dsp::analysis::{has_subnormal, magnitude};
+use sounder_modkit::{Kit, ModPatch};
 
 use crate::engine::{SynthDef, SynthEngine};
+use crate::waves::WaveBanks;
 
 /// The block size of the offline render, the same as a typical host block.
 pub const BLOCK: usize = 256;
@@ -78,7 +81,29 @@ pub fn render_note<E: SynthEngine>(
 /// the left and right samples one after the other.
 pub fn render_preset<D: SynthDef>(sample_rate: f32, changes: &[(u32, f64)]) -> Vec<f32> {
     let values = crate::params::preset_values(D::PARAMS, changes);
-    let mut engine = engine_with::<D>(sample_rate, &values);
+    render_values::<D>(
+        sample_rate,
+        &values,
+        &ModPatch::default(),
+        &WavePatch::default(),
+    )
+}
+
+/// Render the parameter `values`, the Mod kit `kit` and the wavetables
+/// `waves` of `D` like [`render_preset`].
+pub fn render_values<D: SynthDef>(
+    sample_rate: f32,
+    values: &[f64],
+    kit: &ModPatch,
+    waves: &WavePatch,
+) -> Vec<f32> {
+    let mut engine = engine_with::<D>(sample_rate, values);
+    if !kit.is_empty() {
+        engine.swap_kit(&mut Kit::new(kit));
+    }
+    if !waves.is_empty() {
+        engine.swap_waves(&mut WaveBanks::new(waves));
+    }
     engine.set_expression(&crate::Expression {
         bend: 0.1,
         modulation: 0.5,
@@ -126,10 +151,28 @@ pub fn null_against_reference<D: SynthDef>(
     folder: &std::path::Path,
     presets: &[(&str, &[(u32, f64)])],
 ) -> f32 {
+    null_renders(
+        folder,
+        presets
+            .iter()
+            .map(|(name, changes)| (name.to_string(), render_preset::<D>(48_000.0, changes))),
+    )
+}
+
+/// The null test of `renders` (a name and the samples of [`render_values`])
+/// against the files of an older build in `folder`, as
+/// [`null_against_reference`] does. Give the worst peak of the differences in dBFS.
+///
+/// # Panics
+///
+/// Panics if the folder cannot be written or a render has another length.
+pub fn null_renders(
+    folder: &std::path::Path,
+    renders: impl Iterator<Item = (String, Vec<f32>)>,
+) -> f32 {
     std::fs::create_dir_all(folder).expect("the reference folder");
     let mut worst = f32::NEG_INFINITY;
-    for (name, changes) in presets {
-        let render = render_preset::<D>(48_000.0, changes);
+    for (name, render) in renders {
         let path = folder.join(format!("{}.f32", name.replace(' ', "_")));
         let Ok(bytes) = std::fs::read(&path) else {
             let bytes: Vec<u8> = render.iter().flat_map(|s| s.to_le_bytes()).collect();

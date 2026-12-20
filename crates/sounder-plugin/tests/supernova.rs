@@ -175,3 +175,44 @@ fn kit_routes_load_with_the_state_and_play_without_allocation() {
     let saved = host.current_state(owner).expect("a state");
     assert_eq!(decode_kit(&String::from_utf8_lossy(&saved)), patch);
 }
+
+#[test]
+fn wavetables_and_inserts_load_with_the_state_and_play_without_allocation() {
+    use sounder_dsp::synth2::{INSERT_FEEDBACK, INSERT_TYPE};
+    use sounder_synths::waves::{decode_waves, replace_waves};
+
+    let mut host = host();
+    let model = instrument(&mut host);
+    let owner = Owner::Instrument(TrackId(1));
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    let presets = sounder_supernova::kit_presets();
+    let preset = presets
+        .iter()
+        .find(|p| p.name == "Table Glass Pad")
+        .expect("a table preset");
+    let state = replace_waves(
+        &replace_kit(
+            &sounder_supernova::preset_state(&preset.changes),
+            &preset.kit,
+        ),
+        &preset.waves,
+    );
+    host.load_preset_state(owner, state.as_bytes())
+        .expect("the state loads");
+    let mut peak = 0.0;
+    assert_no_alloc(|| {
+        synth.set_param(index::TABLE_UNISON, 15.0);
+        synth.set_param(index::insert(0, INSERT_TYPE), 6.0);
+        synth.set_param(index::insert(0, INSERT_FEEDBACK), 0.8);
+        synth.set_param(index::insert(1, INSERT_TYPE), 7.0);
+        for key in [48, 55, 60, 64] {
+            synth.note_on(key, 100);
+        }
+        peak = play(&mut synth, 0, 48_000);
+        synth.release_all();
+    });
+    // A chord of four notes through a comb with feedback: loud, but bounded.
+    assert!(peak > 0.02 && peak < 2.0, "{peak}");
+    let saved = host.current_state(owner).expect("a state");
+    assert_eq!(decode_waves(&String::from_utf8_lossy(&saved)), preset.waves);
+}

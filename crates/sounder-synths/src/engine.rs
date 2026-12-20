@@ -26,6 +26,10 @@ pub trait SynthDef: 'static {
     /// Tells if the synth has the Mod kit: its state then keeps the routes
     /// (see [`crate::kit`]) and the engine gets them in [`SynthEngine::swap_kit`].
     const KIT: bool = false;
+    /// Tells if the synth has user wavetables: its state then keeps the
+    /// tables (see [`crate::waves`]) and the engine gets their banks in
+    /// [`SynthEngine::swap_waves`].
+    const WAVES: bool = false;
     /// The sections of [`SynthDef::PARAMS`] for the host panel: the index of
     /// the first parameter of each section and its name, in the order of the
     /// list. A section goes to the start of the next one. Empty for no sections.
@@ -97,6 +101,11 @@ pub trait SynthEngine: Send + 'static {
     /// Exchange the Mod kit of the engine with `kit` (after a state load).
     /// Only a synth with [`SynthDef::KIT`] gets it. The default does nothing.
     fn swap_kit(&mut self, _kit: &mut sounder_modkit::Kit) {}
+
+    /// Exchange the wavetable banks of the engine with `banks` (after a
+    /// state load). Only a synth with [`SynthDef::WAVES`] gets them. The
+    /// default does nothing.
+    fn swap_waves(&mut self, _banks: &mut crate::waves::WaveBanks) {}
 
     /// Tell if the extra state changed since the last call: then the plugin copies it for a save.
     fn take_extra_state_change(&mut self) -> bool {

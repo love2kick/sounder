@@ -547,7 +547,8 @@ const POLYPHONY_COUNTS: [usize; 9] = [1, 2, 4, 6, 8, 12, 16, 24, 32];
 
 const OFF_ON: &[&str] = &["Off", "On"];
 const OCTAVES: &[&str] = &["-3", "-2", "-1", "0", "+1", "+2", "+3"];
-const UNISON_STEPS: &[&str] = &[
+/// The steps of a unison parameter: 1 to [`MAX_UNISON`] copies.
+pub const UNISON_STEPS: &[&str] = &[
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
 
@@ -3307,7 +3308,7 @@ fn run_copies_with_mod(
 
 /// Give the level of each unison copy: the center copies get `1 - blend`, the outer
 /// ones `blend`. The sum of the squared levels is 1, so the loudness stays the same.
-fn unison_weights(copies: usize, blend: f32) -> [f32; MAX_UNISON] {
+pub fn unison_weights(copies: usize, blend: f32) -> [f32; MAX_UNISON] {
     let mut weights = [0.0; MAX_UNISON];
     if copies <= 1 {
         weights[0] = 1.0;

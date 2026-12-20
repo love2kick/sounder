@@ -1,10 +1,19 @@
-//! FM6: a six-operator FM synth plugin.
+//! FM6: an FM synth plugin with six operators in the algorithms of the
+//! reference and eight operators in a free routing.
 //!
 //! The reference for the sound and the controls is a six-operator FM synth of
 //! the 1980s (see `dev_plan.md`, phase 21). FM6 has:
 //!
 //! - Six sine operators in the 32 algorithms of the reference, with feedback
 //!   ([`algorithms`]).
+//! - The routing "Matrix" (phase 110): eight operators with a modulation
+//!   level from each operator to each operator (the feedback of an operator
+//!   is its modulation of itself) and an output level of each operator. Each
+//!   operator plays the sine or a built-in wavetable at a position. A voice
+//!   of the reference is the routing "Algorithm" with operators 7 and 8 off.
+//! - The Mod kit ([`sounder_synths::kit`]): routes from the LFO, LFOs 2 to 8,
+//!   the kit envelopes, the lanes and the controllers to the parameters of
+//!   [`MOD_TARGETS`], per voice.
 //! - For each operator: ratio or fixed frequency, fine tune, detune, output
 //!   level, an envelope with 4 rates and 4 levels, keyboard level and rate
 //!   scaling, velocity and amplitude modulation sensitivity.
@@ -17,18 +26,24 @@
 //! [`tables`].
 
 pub mod algorithms;
+pub mod designs;
 pub mod patches;
 pub mod sysex;
 pub mod tables;
 
+use sounder_dsp::wavetable;
 use sounder_dsp::{SmoothedValue, TransportInfo};
+use sounder_modkit::{Kit, Source, SourceValues};
+use sounder_synths::kit::KitVoices;
 use sounder_synths::params::{ParamSpec, encode_extra, encode_state};
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain,
     note_frequency, set_smoothed,
 };
 
-use crate::algorithms::{ALGORITHMS, Operators, feedback_amount};
+use crate::algorithms::{
+    ALGORITHMS, FreeOperators, OPERATORS, OpWave, Operators, Routing, feedback_amount,
+};
 use crate::patches::Patch;
 use crate::sysex::{NAME_LENGTH, NAME_START, OPERATOR_SIZE, VOICE_SIZE, Voice};
 use crate::tables::{FULL_LEVEL, MIN_LEVEL};
@@ -40,7 +55,11 @@ pub const ID: &str = "org.sounder.fm6";
 pub const VOICES: usize = 16;
 
 /// The number of parameters.
-pub const PARAM_COUNT: usize = 152;
+pub const PARAM_COUNT: usize = 283;
+
+/// The number of parameters of the voice format of the reference (and of
+/// FM6 before phase 110).
+const VOICE_PARAMS: usize = 152;
 
 /// The parameter indices of FM6, in the order of [`PARAMS`]. The parameter ID is the index + 1.
 ///
@@ -50,9 +69,14 @@ pub mod index {
     /// The number of parameters of one operator.
     pub const OP_SIZE: usize = 21;
 
-    /// Give the index of parameter `field` (for example [`LEVEL`]) of operator `op` (1 to 6).
+    /// Give the index of parameter `field` (for example [`LEVEL`]) of operator `op` (1 to 8).
+    /// Operators 7 and 8 come after the parameters of the voice format.
     pub const fn op(op: usize, field: usize) -> usize {
-        (op - 1) * OP_SIZE + field
+        if op <= 6 {
+            (op - 1) * OP_SIZE + field
+        } else {
+            OP7 + (op - 7) * OP_SIZE + field
+        }
     }
 
     /// Envelope rate 1 of an operator. Rates 2 to 4 follow.
@@ -126,6 +150,24 @@ pub mod index {
     pub const OUTPUT: usize = 150;
     /// The volume in dB.
     pub const VOLUME: usize = 151;
+    /// The first parameter of operator 7. Operator 8 follows.
+    pub const OP7: usize = 152;
+    /// The routing: the algorithm of the reference or the free matrix.
+    pub const ROUTING: usize = 194;
+    /// The wave of operator 1 (see [`crate::OP_WAVES`]). Operators 2 to 8 follow.
+    pub const WAVE1: usize = 195;
+    /// The position in the table of operator 1, from 0 to 1. Operators 2 to 8 follow.
+    pub const SHAPE1: usize = 203;
+    /// The first modulation level of the matrix (see [`fm`]).
+    pub const MATRIX: usize = 211;
+    /// The output level of operator 1 in the matrix. Operators 2 to 8 follow.
+    pub const OUT1: usize = 275;
+
+    /// Give the index of the modulation level of operator `to` by operator
+    /// `from` (both 1 to 8) in the matrix: the feedback when they are the same.
+    pub const fn fm(from: usize, to: usize) -> usize {
+        MATRIX + (to - 1) * 8 + from - 1
+    }
 }
 
 /// Make the names of the parameters of operator `$n`.
@@ -157,14 +199,64 @@ macro_rules! op_names {
     };
 }
 
-const OP_NAMES: [[&str; index::OP_SIZE]; 6] = [
+const OP_NAMES: [[&str; index::OP_SIZE]; 8] = [
     op_names!(1),
     op_names!(2),
     op_names!(3),
     op_names!(4),
     op_names!(5),
     op_names!(6),
+    op_names!(7),
+    op_names!(8),
 ];
+
+/// Make the names of the modulation levels of operator `$to` by operators 1 to 8.
+macro_rules! fm_names {
+    ($to:literal) => {
+        [
+            concat!("FM 1 to ", $to),
+            concat!("FM 2 to ", $to),
+            concat!("FM 3 to ", $to),
+            concat!("FM 4 to ", $to),
+            concat!("FM 5 to ", $to),
+            concat!("FM 6 to ", $to),
+            concat!("FM 7 to ", $to),
+            concat!("FM 8 to ", $to),
+        ]
+    };
+}
+
+/// The names of the matrix levels, by the target operator.
+const FM_NAMES: [[&str; OPERATORS]; OPERATORS] = [
+    fm_names!(1),
+    fm_names!(2),
+    fm_names!(3),
+    fm_names!(4),
+    fm_names!(5),
+    fm_names!(6),
+    fm_names!(7),
+    fm_names!(8),
+];
+
+/// The names of the wave, shape and output parameters of each operator.
+const WAVE_NAMES: [[&str; 3]; OPERATORS] = [
+    ["Op 1 wave", "Op 1 shape", "Out 1"],
+    ["Op 2 wave", "Op 2 shape", "Out 2"],
+    ["Op 3 wave", "Op 3 shape", "Out 3"],
+    ["Op 4 wave", "Op 4 shape", "Out 4"],
+    ["Op 5 wave", "Op 5 shape", "Out 5"],
+    ["Op 6 wave", "Op 6 shape", "Out 6"],
+    ["Op 7 wave", "Op 7 shape", "Out 7"],
+    ["Op 8 wave", "Op 8 shape", "Out 8"],
+];
+
+/// The names of the waves of an operator: the sine, then the built-in tables.
+pub const OP_WAVES: [&str; 6] = ["Sine", "Basic", "Harmonics", "Vocal", "Pulse", "Organ"];
+
+const _: () = assert!(OP_WAVES.len() == wavetable::NAMES.len() + 1);
+
+/// The names of the routings.
+pub const ROUTINGS: [&str; 2] = ["Algorithm", "Matrix"];
 
 /// The names of the break points 0 to 99 (39 is C3, MIDI note 60).
 const NOTE_NAMES: [&str; 100] = [
@@ -205,7 +297,7 @@ const fn op_param(name: &'static str, field: usize, op: usize) -> ParamSpec {
 }
 
 /// The parameters after the operators, with the ID 0 (set later).
-const GLOBAL_PARAMS: [ParamSpec; PARAM_COUNT - 126] = [
+const GLOBAL_PARAMS: [ParamSpec; VOICE_PARAMS - 126] = [
     ParamSpec::new(0, "Pitch rate 1", 0.0, 99.0, 99.0, ""),
     ParamSpec::new(0, "Pitch rate 2", 0.0, 99.0, 99.0, ""),
     ParamSpec::new(0, "Pitch rate 3", 0.0, 99.0, 99.0, ""),
@@ -234,15 +326,28 @@ const GLOBAL_PARAMS: [ParamSpec; PARAM_COUNT - 126] = [
     ParamSpec::new(0, "Volume", -48.0, 6.0, -12.0, "dB"),
 ];
 
-/// Make the parameter list: the operators, then the other parameters. The ID is the index + 1.
+/// Make the parameter list: operators 1 to 6, the other parameters of the
+/// voice format, operators 7 and 8, the routing, the waves, the matrix and
+/// the outputs. The ID is the index + 1.
 const fn build_params() -> [ParamSpec; PARAM_COUNT] {
     let mut out = [ParamSpec::new(0, "", 0.0, 0.0, 0.0, ""); PARAM_COUNT];
     let mut op = 0;
-    while op < 6 {
+    while op < OPERATORS {
         let mut field = 0;
         while field < index::OP_SIZE {
-            out[op * index::OP_SIZE + field] = op_param(OP_NAMES[op][field], field, op + 1);
+            out[index::op(op + 1, field)] = op_param(OP_NAMES[op][field], field, op + 1);
             field += 1;
+        }
+        let [wave, shape, level] = WAVE_NAMES[op];
+        out[index::WAVE1 + op] = ParamSpec::stepped(0, wave, &OP_WAVES, 0);
+        out[index::SHAPE1 + op] = ParamSpec::new(0, shape, 0.0, 1.0, 0.0, "");
+        let default = if op == 0 { 1.0 } else { 0.0 };
+        out[index::OUT1 + op] = ParamSpec::new(0, level, 0.0, 1.0, default, "");
+        let mut from = 0;
+        while from < OPERATORS {
+            let name = FM_NAMES[op][from];
+            out[index::fm(from + 1, op + 1)] = ParamSpec::new(0, name, 0.0, 1.0, 0.0, "");
+            from += 1;
         }
         op += 1;
     }
@@ -251,6 +356,7 @@ const fn build_params() -> [ParamSpec; PARAM_COUNT] {
         out[126 + i] = GLOBAL_PARAMS[i];
         i += 1;
     }
+    out[index::ROUTING] = ParamSpec::stepped(0, "Routing", &ROUTINGS, 0);
     let mut i = 0;
     while i < PARAM_COUNT {
         out[i].id = i as u32 + 1;
@@ -261,6 +367,52 @@ const fn build_params() -> [ParamSpec; PARAM_COUNT] {
 
 /// The parameters of FM6. The IDs never change: projects and presets save them.
 pub static PARAMS: [ParamSpec; PARAM_COUNT] = build_params();
+
+/// The number of the first LFO of the Mod kit (LFO 2): LFO 1 is the LFO of the synth.
+pub const FIRST_KIT_LFO: usize = 1;
+
+/// The number of the first envelope of the Mod kit: all envelopes of the kit
+/// are DAHDSR envelopes (the operator envelopes are not sources).
+pub const FIRST_KIT_ENVELOPE: usize = 0;
+
+/// The parameters that the routes of the Mod kit can modulate: the output
+/// levels and the shapes of the operators, the matrix levels and the outputs.
+pub static MOD_TARGETS: [usize; 4 * OPERATORS + OPERATORS * OPERATORS] = mod_targets();
+
+/// Make [`MOD_TARGETS`].
+const fn mod_targets() -> [usize; 4 * OPERATORS + OPERATORS * OPERATORS] {
+    let mut out = [0; 4 * OPERATORS + OPERATORS * OPERATORS];
+    let mut op = 0;
+    while op < OPERATORS {
+        out[op] = index::op(op + 1, index::LEVEL);
+        out[OPERATORS + op] = index::SHAPE1 + op;
+        out[2 * OPERATORS + op] = index::OUT1 + op;
+        out[3 * OPERATORS + op] = index::op(op + 1, index::FINE);
+        op += 1;
+    }
+    let mut cell = 0;
+    while cell < OPERATORS * OPERATORS {
+        out[4 * OPERATORS + cell] = index::MATRIX + cell;
+        cell += 1;
+    }
+    out
+}
+
+/// Give the parameter changes that put the routing of algorithm step
+/// `algorithm` (0 to 31) with the feedback `feedback` (0 to 7) into the
+/// matrix and switch the routing to the matrix: (index, value).
+pub fn matrix_values(algorithm: f32, feedback: f32) -> Vec<(usize, f32)> {
+    let algorithm = &ALGORITHMS[(algorithm.round().max(0.0) as usize).min(31)];
+    let routing = Routing::of_algorithm(algorithm, feedback_amount(feedback));
+    let mut changes = vec![(index::ROUTING, 1.0)];
+    for to in 0..OPERATORS {
+        for from in 0..OPERATORS {
+            changes.push((index::fm(from + 1, to + 1), routing.amount(from, to)));
+        }
+        changes.push((index::OUT1 + to, routing.out(to)));
+    }
+    changes
+}
 
 /// Give the parameter index of byte `byte` of a voice, or `None` for a name byte.
 fn param_of_byte(byte: usize) -> Option<usize> {
@@ -380,8 +532,15 @@ impl SynthDef for Fm6 {
         (137, "LFO"),
         (144, "Voice"),
         (150, "Output"),
+        (index::OP7, "Operator 7"),
+        (index::OP7 + index::OP_SIZE, "Operator 8"),
+        (index::ROUTING, "Routing"),
+        (index::WAVE1, "Waves"),
+        (index::MATRIX, "Matrix"),
+        (index::OUT1, "Outputs"),
     ];
     const EXTRA_STATE: usize = NAME_LENGTH;
+    const KIT: bool = true;
     type Engine = Fm6Engine;
 
     fn engine(sample_rate: f32) -> Fm6Engine {
@@ -520,14 +679,23 @@ struct FmVoice {
     key: u8,
     velocity: f32,
     glide: Glide,
+    /// The six operators of the algorithms of the reference.
     operators: Operators,
-    envelopes: [OpEnvelope; 6],
+    /// The eight operators of the free routing.
+    free: FreeOperators,
+    envelopes: [OpEnvelope; OPERATORS],
     pitch: PitchEnvelope,
-    settings: [OpSettings; 6],
+    settings: [OpSettings; OPERATORS],
     /// The parameter generation of the settings.
     generation: u32,
     /// The gains of the operators at the end of the last control block.
-    gains: [f32; 6],
+    gains: [f32; OPERATORS],
+    /// A random value from -1 to 1 for each note (a source of the Mod kit).
+    random: f32,
+    /// Tells if the Mod kit must start the modulators of the voice.
+    kit_start: bool,
+    /// Tells if the Mod kit must release the modulators of the voice.
+    kit_release: bool,
 }
 
 impl Default for FmVoice {
@@ -538,11 +706,15 @@ impl Default for FmVoice {
             velocity: 1.0,
             glide: Glide::new(60.0),
             operators: Operators::default(),
-            envelopes: [OpEnvelope::default(); 6],
+            free: FreeOperators::default(),
+            envelopes: [OpEnvelope::default(); OPERATORS],
             pitch: PitchEnvelope::default(),
-            settings: [OpSettings::default(); 6],
+            settings: [OpSettings::default(); OPERATORS],
             generation: u32::MAX,
-            gains: [0.0; 6],
+            gains: [0.0; OPERATORS],
+            random: 0.0,
+            kit_start: false,
+            kit_release: false,
         }
     }
 }
@@ -616,12 +788,61 @@ pub struct Fm6Engine {
     lfo: GlobalLfo,
     volume: SmoothedValue,
     name: [f32; NAME_LENGTH],
+    /// The Mod kit of the voices.
+    kit: KitVoices<VOICES, PARAM_COUNT>,
+    /// The parameter values of each voice with the modulation of the Mod kit.
+    voice_values: Box<[[f32; PARAM_COUNT]; VOICES]>,
+    /// The LFO value of the last control block with its delay (a source of the Mod kit).
+    lfo_value: f32,
+    /// The release velocity of each key (0 to 1).
+    release_velocity: [f32; 128],
+    /// The state of the random numbers of the notes.
+    seed: u32,
+}
+
+/// The routing of one control block: what all voices share.
+struct BlockRouting {
+    /// Tells if the voices use the free routing (the matrix, or an
+    /// algorithm with a wave that is not the sine).
+    free: bool,
+    /// The free routing (the matrix, or the algorithm as a matrix).
+    routing: Routing,
+    /// The waves of the operators.
+    waves: [OpWave<'static>; OPERATORS],
+    /// Tells if each voice has its own routing (a Mod kit route on the matrix).
+    voice_routing: bool,
+    /// Tells if each voice has its own waves (a Mod kit route on a shape).
+    voice_waves: bool,
+    /// Tells if each voice calculates its settings in each block (a Mod kit
+    /// route on a level or a fine tune).
+    voice_settings: bool,
+}
+
+/// Give the free routing of the matrix parameters of `values`.
+fn matrix_routing(values: &[f32; PARAM_COUNT]) -> Routing {
+    let amounts =
+        std::array::from_fn(|to| std::array::from_fn(|from| values[index::fm(from + 1, to + 1)]));
+    Routing::new(amounts, std::array::from_fn(|op| values[index::OUT1 + op]))
+}
+
+/// Give the waves of the operators of `values`.
+fn op_waves(values: &[f32; PARAM_COUNT]) -> [OpWave<'static>; OPERATORS] {
+    let tables = wavetable::tables();
+    std::array::from_fn(|op| {
+        let step = values[index::WAVE1 + op].round().max(0.0) as usize;
+        match step.checked_sub(1).and_then(|table| tables.get(table)) {
+            Some(table) => OpWave::Table(table, values[index::SHAPE1 + op]),
+            None => OpWave::Sine,
+        }
+    })
 }
 
 impl Fm6Engine {
     /// Make the engine with the default parameters.
     pub fn new(sample_rate: f32) -> Self {
         algorithms::sine_table();
+        // The audio thread reads the built-in tables: make them here.
+        wavetable::tables();
         let values: [f32; PARAM_COUNT] = std::array::from_fn(|i| PARAMS[i].default as f32);
         Self {
             sample_rate,
@@ -639,6 +860,11 @@ impl Fm6Engine {
                 SmoothedValue::ramp_samples_for(RAMP_SECONDS, sample_rate),
             ),
             name: [0.0; NAME_LENGTH],
+            kit: KitVoices::new(FIRST_KIT_LFO, FIRST_KIT_ENVELOPE),
+            voice_values: Box::new([values; VOICES]),
+            lfo_value: 0.0,
+            release_velocity: [0.5; 128],
+            seed: 0xf8_5eed,
         }
     }
 
@@ -684,6 +910,7 @@ impl Fm6Engine {
                     envelope.gate_off();
                 }
                 voice.pitch.gate_off();
+                voice.kit_release = true;
             }
         }
     }
@@ -707,11 +934,19 @@ impl Fm6Engine {
         if retrigger || !voice.active {
             if sync {
                 voice.operators = Operators::default();
+                voice.free = FreeOperators::default();
             }
             for envelope in &mut voice.envelopes {
                 envelope.gate_on();
             }
             voice.pitch.gate_on(start_pitch);
+            self.seed = self
+                .seed
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223);
+            voice.random = (self.seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+            voice.kit_start = true;
+            voice.kit_release = false;
         }
         voice.active = true;
     }
@@ -754,14 +989,89 @@ impl Fm6Engine {
         }
     }
 
+    /// Give the routing of the current control block.
+    fn block_routing(&self) -> BlockRouting {
+        let v = &self.values;
+        let matrix = v[index::ROUTING] >= 0.5;
+        let waves = op_waves(v);
+        let sines = waves[..6].iter().all(|wave| matches!(wave, OpWave::Sine));
+        let free = matrix || !sines;
+        let routing = if !free {
+            Routing::default()
+        } else if matrix {
+            matrix_routing(v)
+        } else {
+            let algorithm = &ALGORITHMS[(v[index::ALGORITHM].round() as usize).min(31)];
+            Routing::of_algorithm(algorithm, feedback_amount(v[index::FEEDBACK]))
+        };
+        let kit = &self.kit;
+        let any = |first: usize, count: usize| (first..first + count).any(|i| kit.modulates(i));
+        let any_op = |field: usize| (1..=OPERATORS).any(|op| kit.modulates(index::op(op, field)));
+        BlockRouting {
+            free,
+            routing,
+            waves,
+            voice_routing: matrix
+                && kit.is_on()
+                && (any(index::MATRIX, OPERATORS * OPERATORS) || any(index::OUT1, OPERATORS)),
+            voice_waves: free && kit.is_on() && any(index::SHAPE1, OPERATORS),
+            voice_settings: kit.is_on() && (any_op(index::LEVEL) || any_op(index::FINE)),
+        }
+    }
+
+    /// Run the Mod kit for the active voices for the next control block of `seconds`.
+    fn update_kit(&mut self, transport: &TransportInfo, seconds: f32) {
+        let Self {
+            kit,
+            voices,
+            voice_values,
+            values,
+            expression,
+            lfo_value,
+            release_velocity,
+            ..
+        } = self;
+        for (n, voice) in voices.iter_mut().enumerate() {
+            if std::mem::take(&mut voice.kit_start) {
+                kit.start(n);
+            }
+            if std::mem::take(&mut voice.kit_release) {
+                kit.release(n);
+            }
+            if !voice.active || !kit.is_on() {
+                continue;
+            }
+            kit.run(n, transport, seconds, |sources: &mut SourceValues| {
+                let mut set = |source: Source, value: f32| sources[source.index()] = value;
+                set(Source::Lfo(0), *lfo_value);
+                set(Source::Velocity, voice.velocity);
+                set(
+                    Source::ReleaseVelocity,
+                    release_velocity[usize::from(voice.key)],
+                );
+                set(Source::Key, (f32::from(voice.key) - 64.0) / 64.0);
+                set(Source::ModWheel, expression.modulation);
+                set(Source::PitchBend, expression.bend);
+                set(Source::Aftertouch, expression.pressure);
+                set(Source::Random, voice.random);
+            });
+            kit.values(n, &PARAMS, values, &mut voice_values[n]);
+        }
+    }
+
     /// Add the voices for `out.len()` frames (at most [`CONTROL_FRAMES`]) to `out`.
-    fn render_block(&mut self, out: &mut [f32]) {
+    /// `transport` is the transport at the first frame.
+    fn render_block(&mut self, out: &mut [f32], transport: &TransportInfo) {
         let frames = out.len();
         let seconds = frames as f32 / self.sample_rate;
+        let (lfo, lfo_gain) = self.lfo.advance(&self.values, seconds);
+        self.lfo_value = lfo * lfo_gain;
+        self.update_kit(transport, seconds);
+        let block = self.block_routing();
+        let kit_on = self.kit.is_on();
         let v = &self.values;
         let algorithm = &ALGORITHMS[(v[index::ALGORITHM].round() as usize).min(31)];
         let feedback = feedback_amount(v[index::FEEDBACK]);
-        let (lfo, lfo_gain) = self.lfo.advance(v, seconds);
         let wheel = self.expression.modulation;
         let pitch_depth = (v[index::LFO_PITCH] + wheel * v[index::WHEEL_PITCH]).min(99.0) / 99.0;
         let amp_depth = (v[index::LFO_AMP] + wheel * v[index::WHEEL_AMP]).min(99.0) / 99.0;
@@ -777,15 +1087,22 @@ impl Fm6Engine {
             std::array::from_fn(|i| tables::pitch_level(v[index::PITCH_LEVEL1 + i]));
         let pitch_speeds: [f32; 4] =
             std::array::from_fn(|i| tables::pitch_speed(v[index::PITCH_RATE1 + i]));
+        // The algorithms of the reference have six operators.
+        let operators = if block.free { OPERATORS } else { 6 };
         let rate = self.sample_rate;
         let table = algorithms::sine_table();
         for (number, voice) in self.voices.iter_mut().enumerate() {
             if !voice.active {
                 continue;
             }
-            if voice.generation != self.generation {
+            let values = if kit_on {
+                &self.voice_values[number]
+            } else {
+                v
+            };
+            if voice.generation != self.generation || block.voice_settings {
                 voice.generation = self.generation;
-                Self::update_settings(v, voice);
+                Self::update_settings(values, voice);
             }
             let mut note = voice.glide.current();
             for _ in 0..frames {
@@ -794,9 +1111,9 @@ impl Fm6Engine {
             voice.pitch.advance(&pitch_targets, &pitch_speeds, seconds);
             let key_note = note + semitones + 12.0 * (voice.pitch.octaves + lfo_octaves);
             let key_frequency = note_frequency(key_note);
-            let mut increments = [0.0; 6];
-            let mut gains = [0.0; 6];
-            for op in 0..6 {
+            let mut increments = [0.0; OPERATORS];
+            let mut gains = [0.0; OPERATORS];
+            for op in 0..operators {
                 let settings = &voice.settings[op];
                 let frequency = if settings.fixed {
                     settings.frequency
@@ -812,16 +1129,40 @@ impl Fm6Engine {
             // The gains move in a line from the last block to this block.
             let start = voice.gains;
             let step = 1.0 / frames as f32;
-            for (frame, sample) in out.iter_mut().enumerate() {
-                let t = (frame + 1) as f32 * step;
-                let current: [f32; 6] =
-                    std::array::from_fn(|op| start[op] + (gains[op] - start[op]) * t);
-                *sample += voice
-                    .operators
-                    .next(table, algorithm, &increments, &current, feedback);
-            }
+            let mut carriers = if block.free {
+                let routing = if block.voice_routing {
+                    &matrix_routing(values)
+                } else {
+                    &block.routing
+                };
+                let waves = if block.voice_waves {
+                    &op_waves(values)
+                } else {
+                    &block.waves
+                };
+                for (frame, sample) in out.iter_mut().enumerate() {
+                    let t = (frame + 1) as f32 * step;
+                    let current: [f32; OPERATORS] =
+                        std::array::from_fn(|op| start[op] + (gains[op] - start[op]) * t);
+                    *sample += voice
+                        .free
+                        .next(table, routing, waves, &increments, &current);
+                }
+                routing.carriers()
+            } else {
+                let increments: [f32; 6] = std::array::from_fn(|op| increments[op]);
+                for (frame, sample) in out.iter_mut().enumerate() {
+                    let t = (frame + 1) as f32 * step;
+                    let current: [f32; 6] =
+                        std::array::from_fn(|op| start[op] + (gains[op] - start[op]) * t);
+                    *sample +=
+                        voice
+                            .operators
+                            .next(table, algorithm, &increments, &current, feedback);
+                }
+                algorithm.carriers
+            };
             voice.gains = gains;
-            let mut carriers = algorithm.carriers;
             let mut silent = true;
             while carriers != 0 {
                 let op = carriers.trailing_zeros() as usize;
@@ -830,7 +1171,7 @@ impl Fm6Engine {
             }
             if silent {
                 voice.active = false;
-                voice.gains = [0.0; 6];
+                voice.gains = [0.0; OPERATORS];
                 self.allocator.voice_ended(number);
             }
         }
@@ -869,14 +1210,25 @@ impl SynthEngine for Fm6Engine {
         self.allocate(|allocator, out| allocator.note_off(key, &mut &mut *out));
     }
 
+    fn set_release_velocity(&mut self, key: u8, velocity: f32) {
+        self.release_velocity[usize::from(key & 127)] = velocity;
+    }
+
+    fn swap_kit(&mut self, kit: &mut Kit) {
+        self.kit.swap(kit);
+        let values = self.values;
+        self.voice_values.fill(values);
+    }
+
     fn set_expression(&mut self, expression: &Expression) {
         self.expression = *expression;
     }
 
-    fn render(&mut self, left: &mut [f32], right: &mut [f32], _transport: &TransportInfo) {
+    fn render(&mut self, left: &mut [f32], right: &mut [f32], transport: &TransportInfo) {
         left.fill(0.0);
-        for block in left.chunks_mut(CONTROL_FRAMES) {
-            self.render_block(block);
+        for (n, block) in left.chunks_mut(CONTROL_FRAMES).enumerate() {
+            let now = transport.advanced((n * CONTROL_FRAMES) as u32);
+            self.render_block(block, &now);
         }
         let crush = self.values[index::OUTPUT] >= 0.5;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {

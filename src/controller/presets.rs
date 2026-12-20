@@ -259,7 +259,7 @@ impl Controller {
         if let Owner::Instrument(track) = owner
             && let Ok(waves) = self.waves(super::mods::ModOwner::Track(track))
         {
-            state.extend(presets::encode_waves(waves).into_bytes());
+            state.extend(presets::encode_waves(&waves).into_bytes());
         }
         if let Owner::Instrument(track) = owner
             && let Ok(route) = self.route(super::mods::ModOwner::Track(track))

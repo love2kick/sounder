@@ -3521,3 +3521,96 @@ fn supernova_shows_the_shared_synth_pages() {
     frames(&mut harness, 2);
     assert_eq!(overlaps(&texts_in(&harness, panel)), []);
 }
+
+/// Add a MIDI track with the Sounder synth plugin `id` and show its devices.
+fn plugin_track(harness: &mut Harness<'static, SounderApp>, id: &str) -> TrackId {
+    use crate::controller::{InstrumentChoice, NewTrack, register_builtin_synths};
+    register_builtin_synths();
+    let track = {
+        let controller = controller_mut(harness);
+        let empty = std::env::temp_dir().join(format!("sounder-w044-{}", std::process::id()));
+        controller.set_plugin_catalog(sounder_plugin::catalog::scan(
+            &[empty],
+            &sounder_plugin::Scanner::InProcess,
+            None,
+            false,
+        ));
+        controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Plugin(id.to_owned()))),
+                None,
+            )
+            .unwrap()
+    };
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(track));
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(harness, 4);
+    track
+}
+
+/// W-044: the routing page of FM6 copies the algorithm into the matrix, a
+/// drag changes an output level and a right-click clears a cell. The page of
+/// operator 8 and the Wave page of Supernova show their knobs and the user
+/// table buttons.
+#[test]
+fn the_fm6_matrix_and_the_supernova_wave_page_work() {
+    use sounder_fm6::index;
+
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_fm6::ID);
+    for tab in ["Routing", "Global", "Op 7", "Op 8", "Mod"] {
+        assert!(!rects_of(&harness, tab).is_empty(), "no tab {tab}");
+    }
+    click_label(&mut harness, "Edit as matrix");
+    frames(&mut harness, 2);
+    let values = instrument_values(&harness, track);
+    assert_eq!(values[index::ROUTING], 1.0);
+    // The init voice: operator 1 is the carrier, algorithm 1 has 2 into 1.
+    assert_eq!((values[index::OUT1], values[index::fm(2, 1)]), (1.0, 1.0));
+    let panel = Rect::from_min_max(egui::pos2(0.0, SIZE.y * 0.4), SIZE.to_pos2());
+    let out = texts_in(&harness, panel)
+        .into_iter()
+        .find(|(text, _)| text == "Out")
+        .map(|(_, rect)| rect.center())
+        .expect("the matrix header");
+    let cell =
+        |from: usize, to: usize| out + egui::vec2((from as f32 - 9.0) * 15.0, to as f32 * 15.0);
+    let out8 = cell(9, 8);
+    drag(&mut harness, out8, out8 - egui::vec2(0.0, 30.0));
+    frames(&mut harness, 2);
+    let level = instrument_values(&harness, track)[index::OUT1 + 7];
+    assert!(level > 0.1, "{level}");
+    play(
+        &mut harness,
+        ui_driver::click_events(cell(2, 1), PointerButton::Secondary, Modifiers::NONE, 1),
+    );
+    frames(&mut harness, 2);
+    assert_eq!(instrument_values(&harness, track)[index::fm(2, 1)], 0.0);
+    let op8 = nearest_rect(&harness, "Op 8", out);
+    click_at(&mut harness, op8.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(!rects_of(&harness, "Shape").is_empty());
+    assert_eq!(overlaps(&texts_in(&harness, panel)), []);
+
+    let nova = plugin_track(&mut harness, sounder_supernova::ID);
+    let osc = *rects_of(&harness, "Osc").last().unwrap();
+    let wave = nearest_rect(&harness, "Wave", osc.center());
+    click_at(&mut harness, wave.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    for label in ["Import…", "Edit…", "Table mix", "Position", "Blend"] {
+        assert!(!rects_of(&harness, label).is_empty(), "no {label}");
+    }
+    controller_mut(&mut harness)
+        .factory_wavetable(crate::controller::mods::ModOwner::Track(nova), 0, "PWM")
+        .unwrap();
+    frames(&mut harness, 2);
+    assert!(
+        texts_in(&harness, panel)
+            .iter()
+            .any(|(text, _)| text.starts_with("PWM · 32 frames")),
+        "the view names the user table"
+    );
+}

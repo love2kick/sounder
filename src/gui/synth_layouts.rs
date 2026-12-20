@@ -60,6 +60,31 @@ const SUPERNOVA: SynthLayout = SynthLayout {
             ],
         },
         Page {
+            name: "Wave",
+            blocks: &[
+                Block {
+                    title: "Wavetable",
+                    display: Display::Table {
+                        table: "Table",
+                        position: "Table position",
+                    },
+                    params: &["Table", "Table mix"],
+                },
+                Block {
+                    title: "Position, pitch and unison",
+                    display: Display::None,
+                    params: &[
+                        "Table position",
+                        "Table coarse",
+                        "Table fine",
+                        "Table unison",
+                        "Table detune",
+                        "Table blend",
+                    ],
+                },
+            ],
+        },
+        Page {
             name: "Filter",
             blocks: &[
                 Block {
@@ -212,6 +237,21 @@ const SUPERNOVA: SynthLayout = SynthLayout {
                     title: "Delay",
                     display: Display::None,
                     params: &["Delay sync", "Delay time", "Delay feedback", "Delay mix"],
+                },
+            ],
+        },
+        Page {
+            name: "Insert",
+            blocks: &[
+                Block {
+                    title: "Insert 1",
+                    display: Display::None,
+                    params: &["Insert 1 *"],
+                },
+                Block {
+                    title: "Insert 2",
+                    display: Display::None,
+                    params: &["Insert 2 *"],
                 },
             ],
         },
@@ -432,17 +472,38 @@ const SKETCH: SynthLayout = SynthLayout {
     ],
 };
 
-/// The page of one FM6 operator: the title is the start of its parameter
+/// The page of FM6 operator `$n`: its envelope, scaling, level and
+/// frequency, then its wave. The block title is the start of the parameter
 /// names, so the knobs show the rest (`Rate 1` for `Op 1 rate 1`).
 macro_rules! fm6_operator {
-    ($name:literal, $pattern:literal) => {
+    ($n:literal) => {
         Page {
-            name: $name,
-            blocks: &[Block {
-                title: $name,
-                display: Display::None,
-                params: &[$pattern],
-            }],
+            name: concat!("Op ", $n),
+            blocks: &[
+                Block {
+                    title: concat!("Op ", $n),
+                    display: Display::None,
+                    params: &[
+                        concat!("Op ", $n, " rate *"),
+                        concat!("Op ", $n, " level *"),
+                        concat!("Op ", $n, " break point"),
+                        concat!("Op ", $n, " left *"),
+                        concat!("Op ", $n, " right *"),
+                        concat!("Op ", $n, " amp mod sens"),
+                        concat!("Op ", $n, " velocity sens"),
+                        concat!("Op ", $n, " output level"),
+                        concat!("Op ", $n, " mode"),
+                        concat!("Op ", $n, " coarse"),
+                        concat!("Op ", $n, " fine"),
+                        concat!("Op ", $n, " detune"),
+                    ],
+                },
+                Block {
+                    title: "Wave",
+                    display: Display::None,
+                    params: &[concat!("Op ", $n, " wave"), concat!("Op ", $n, " shape")],
+                },
+            ],
         }
     };
 }
@@ -451,13 +512,23 @@ macro_rules! fm6_operator {
 const FM6: SynthLayout = SynthLayout {
     pages: &[
         Page {
-            name: "Global",
+            name: "Routing",
             blocks: &[
                 Block {
-                    title: "Algorithm",
-                    display: Display::None,
-                    params: &["Algorithm", "Feedback", "Osc key sync", "Transpose"],
+                    title: "Operators",
+                    display: Display::FmRouting,
+                    params: &[],
                 },
+                Block {
+                    title: "Routing",
+                    display: Display::None,
+                    params: &["Routing", "Algorithm", "Feedback"],
+                },
+            ],
+        },
+        Page {
+            name: "Global",
+            blocks: &[
                 Block {
                     title: "LFO",
                     display: Display::Lfo {
@@ -480,6 +551,8 @@ const FM6: SynthLayout = SynthLayout {
                     display: Display::None,
                     params: &[
                         "Voice mode",
+                        "Osc key sync",
+                        "Transpose",
                         "Glide",
                         "Bend range",
                         "Wheel to pitch",
@@ -498,12 +571,14 @@ const FM6: SynthLayout = SynthLayout {
                 params: &["Pitch rate *", "Pitch level *"],
             }],
         },
-        fm6_operator!("Op 1", "Op 1 *"),
-        fm6_operator!("Op 2", "Op 2 *"),
-        fm6_operator!("Op 3", "Op 3 *"),
-        fm6_operator!("Op 4", "Op 4 *"),
-        fm6_operator!("Op 5", "Op 5 *"),
-        fm6_operator!("Op 6", "Op 6 *"),
+        fm6_operator!(1),
+        fm6_operator!(2),
+        fm6_operator!(3),
+        fm6_operator!(4),
+        fm6_operator!(5),
+        fm6_operator!(6),
+        fm6_operator!(7),
+        fm6_operator!(8),
     ],
 };
 
@@ -723,7 +798,7 @@ mod tests {
             .pages
             .iter()
             .flat_map(|page| page.blocks)
-            .flat_map(|block| block.params.iter().copied())
+            .flat_map(|block| block.params.iter().chain(block.display.params()).copied())
             .collect();
         for spec in params {
             let count = names.iter().filter(|n| matches(n, spec.name)).count();

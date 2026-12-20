@@ -36,6 +36,7 @@ fn routes(source: Source, list: &[(usize, f32)]) -> Vec<Route> {
 pub fn kit_presets() -> Vec<KitPreset> {
     vec![
         KitPreset {
+            waves: Default::default(),
             name: "Kit Acid Bass",
             tags: &["bass", "acid", "kit"],
             changes: vec![
@@ -64,6 +65,7 @@ pub fn kit_presets() -> Vec<KitPreset> {
             },
         },
         KitPreset {
+            waves: Default::default(),
             name: "Kit Metal Lead",
             tags: &["lead", "metal", "kit"],
             changes: vec![
@@ -82,6 +84,7 @@ pub fn kit_presets() -> Vec<KitPreset> {
             },
         },
         KitPreset {
+            waves: Default::default(),
             name: "Kit Drift Drone",
             tags: &["drone", "dark", "kit"],
             changes: vec![
@@ -102,6 +105,7 @@ pub fn kit_presets() -> Vec<KitPreset> {
             },
         },
         KitPreset {
+            waves: Default::default(),
             name: "Kit Pulse Arp",
             tags: &["arp", "pwm", "kit"],
             changes: vec![
@@ -122,6 +126,7 @@ pub fn kit_presets() -> Vec<KitPreset> {
             },
         },
         KitPreset {
+            waves: Default::default(),
             name: "Kit Noise Snare",
             tags: &["drums", "snare", "kit"],
             changes: vec![

@@ -224,7 +224,8 @@ fn supernova_and_sounder_patch_states_are_read_and_written() {
         json!({ "track": nova }),
     ));
     assert_eq!(read["synth"], "Supernova", "{read}");
-    assert!(read.get("waves").is_none() && read.get("fx_chain").is_none());
+    assert!(read.get("route").is_none() && read.get("fx_chain").is_none());
+    assert_eq!(read["waves"]["oscillators"].as_array().unwrap().len(), 1);
     let cutoff = sounder_engine::instrument_model_params(
         c.project()
             .track(sounder_engine::TrackId(nova))
@@ -252,15 +253,35 @@ fn supernova_and_sounder_patch_states_are_read_and_written() {
     assert_eq!(read["mods"]["routes"][0]["bipolar"], true, "{read}");
     assert_eq!(read["mods"]["routes"][0]["amount"], -0.25);
     assert_eq!(read["mods"]["lfos"].as_array().unwrap().len(), 1);
-    // Supernova has no user wavetables.
+    // Supernova has one user wavetable: its wavetable oscillator plays it.
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": nova, "patch": { "waves": { "oscillators": [
+            { "osc": 1, "table": { "factory": true, "name": "Vowels AEIOU" } }
+        ] } } }),
+    ));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": nova }),
+    ));
+    assert_eq!(
+        read["waves"]["oscillators"][0]["table"]["name"],
+        "Vowels AEIOU"
+    );
+    assert_eq!(text_of(&read, "Table"), "User");
+    assert_eq!(text_of(&read, "Table mix"), "1.00");
     let error = error_of(call(
         &mut agent,
         &mut c,
         "synth_patch_write",
-        json!({ "track": nova, "patch": { "waves": { "oscillators": [] } } }),
+        json!({ "track": nova, "patch": { "waves": { "oscillators": [{ "osc": 2 }] } } }),
     ));
     assert!(
-        error.contains("waves: Supernova has no user wavetables"),
+        error.contains("waves.oscillators[0].osc: give the oscillator 1 to 1."),
         "{error}"
     );
 
@@ -558,4 +579,86 @@ fn a_measured_loop_brings_a_dark_lead_closer_to_a_bright_sample() {
     let near = after["difference"]["mfcc_distance"].as_f64().unwrap();
     assert!(near < far, "{far} -> {near}: {after}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_fm6_routing_is_read_and_written_by_operator_numbers() {
+    use sounder_fm6::index;
+
+    crate::controller::register_builtin_synths();
+    let mut c = offline_controller();
+    let empty = std::env::temp_dir().join(format!("sounder-test-fm6-tools-{}", std::process::id()));
+    c.set_plugin_catalog(sounder_plugin::catalog::scan(
+        &[empty],
+        &sounder_plugin::catalog::Scanner::InProcess,
+        None,
+        false,
+    ));
+    let mut agent = Agent::new(Roots::default());
+    let fm = track(&mut agent, &mut c, &format!("plugin:{}", sounder_fm6::ID));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": fm }),
+    ));
+    assert_eq!(read["fm_routing"]["routing"], "Algorithm", "{read}");
+    assert!(read["kit"].is_object(), "{read}");
+    // The matrix: operator 8 into 1, feedback on 8, two carriers.
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": fm, "patch": { "fm_routing": {
+            "links": [{ "from": 8, "to": 1, "level": 0.5 }, { "from": 8, "to": 8, "level": 0.25 }],
+            "outputs": [{ "op": 1, "level": 1 }, { "op": 7, "level": 0.5 }],
+        } } }),
+    ));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": fm }),
+    ));
+    let routing = &read["fm_routing"];
+    assert_eq!(routing["routing"], "Matrix");
+    assert_eq!(routing["links"].as_array().unwrap().len(), 2, "{routing}");
+    assert_eq!(routing["outputs"][1], json!({ "op": 7, "level": 0.5 }));
+    // An algorithm, then its copy into the matrix in one write.
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": fm, "patch": { "fm_routing": { "algorithm": 5 } } }),
+    ));
+    let params = |c: &Controller| {
+        c.project()
+            .track(sounder_engine::TrackId(fm))
+            .unwrap()
+            .instrument
+            .as_ref()
+            .unwrap()
+            .params
+            .clone()
+    };
+    assert_eq!(params(&c)[index::ROUTING], 0.0);
+    assert_eq!(params(&c)[index::ALGORITHM], 4.0);
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": fm, "patch": { "fm_routing": { "copy_algorithm": true } } }),
+    ));
+    let values = params(&c);
+    assert_eq!(values[index::ROUTING], 1.0);
+    assert_eq!(values[index::fm(2, 1)], 1.0);
+    assert_eq!(values[index::OUT1 + 4], 1.0);
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": fm, "patch": { "fm_routing": { "links": [{ "from": 9, "to": 1, "level": 2 }] } } }),
+    ));
+    assert!(error.contains("fm_routing.links[0].level"), "{error}");
+    assert!(error.contains("fm_routing.links[0].from"), "{error}");
 }

@@ -1,4 +1,4 @@
-//! The user wavetables and the remap curves of Synth v2.
+//! The user wavetables and the remap curves of Synth v2 and Supernova.
 //!
 //! A Synth v2 keeps a [`WavePatch`] in its instrument model: a user table
 //! and a remap curve for each oscillator. The tables come from a WAV file
@@ -7,7 +7,14 @@
 //! here, in the window thread. A change makes one undo step and a new
 //! render graph: the new synth gets its tables when the graph is made, the
 //! audio thread never loads a table.
+//!
+//! The plugin Supernova keeps the patch in its plugin state (see
+//! [`sounder_synths::waves`]): one user table for its wavetable oscillator
+//! (oscillator 1 here). A change loads the state with the new patch into
+//! the running plugin, which makes the band-limited copies in its main
+//! thread, and keeps the state in the plugin reference of the model.
 
+use std::borrow::Cow;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
@@ -18,7 +25,9 @@ use sounder_dsp::wavebank::{self, TableForm};
 use sounder_dsp::wavedit::{self, WaveEdit};
 use sounder_dsp::wavefactory;
 use sounder_engine::{InstrumentKind, TrackId};
-use sounder_model::{ClipId, ClipSource, RackOwner, TimelineContent};
+use sounder_model::{ClipId, ClipSource, PluginRef, RackOwner, TimelineContent};
+use sounder_plugin::Owner;
+use sounder_synths::waves::{decode_waves, replace_waves};
 
 use super::Controller;
 use super::mods::ModOwner;
@@ -29,14 +38,29 @@ const TABLE_WAVE: f32 = 4.0;
 /// The longest part of a clip that a table reads, in seconds.
 const MAX_CLIP_SECONDS: f64 = 20.0;
 
+/// The synth of an instrument with wavetables.
+enum WaveSynth<'a> {
+    /// A Synth v2 with its patch in the model.
+    Synth2(&'a WavePatch),
+    /// The plugin Supernova: its instance (`None` for a chain instrument
+    /// without an ID), its reference with the state and its parameter values.
+    Supernova(Option<Owner>, &'a PluginRef, &'a [f32]),
+}
+
+impl WaveSynth<'_> {
+    /// The number of oscillators with a user table.
+    fn oscillators(&self) -> usize {
+        match self {
+            Self::Synth2(_) => OSCILLATORS,
+            Self::Supernova(..) => 1,
+        }
+    }
+}
+
 impl Controller {
-    /// Give the wavetables and the remap curves of the Synth v2 of `owner`.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the instrument does not exist or is not a Synth v2.
-    pub fn waves(&self, owner: ModOwner) -> Result<&WavePatch, String> {
-        let (kind, plugin, waves) = match owner {
+    /// Give the synth with wavetables of the instrument of `owner`.
+    fn wave_synth(&self, owner: ModOwner) -> Result<WaveSynth<'_>, String> {
+        let (kind, plugin, waves, params, plugin_owner) = match owner {
             ModOwner::Track(track) => {
                 let instrument = self
                     .project
@@ -45,8 +69,10 @@ impl Controller {
                     .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
                 (
                     instrument.kind,
-                    instrument.plugin.is_some(),
+                    &instrument.plugin,
                     &instrument.waves,
+                    &instrument.params,
+                    Some(Owner::Instrument(track)),
                 )
             }
             ModOwner::Chain(track, chain) => {
@@ -58,26 +84,62 @@ impl Controller {
                     .ok_or_else(|| format!("The {owner} has no instrument."))?;
                 (
                     instrument.kind,
-                    instrument.plugin.is_some(),
+                    &instrument.plugin,
                     &instrument.waves,
+                    &instrument.params,
+                    instrument.id.map(Owner::Chain),
                 )
             }
         };
-        if kind != InstrumentKind::Synth2 || plugin {
-            return Err(format!(
-                "The instrument of the {owner} has no wavetables. Synth v2 has them."
-            ));
+        match plugin {
+            None if kind == InstrumentKind::Synth2 => Ok(WaveSynth::Synth2(waves)),
+            Some(plugin) if plugin.id == sounder_supernova::ID => {
+                Ok(WaveSynth::Supernova(plugin_owner, plugin, params))
+            }
+            _ => Err(format!(
+                "The {owner} has no wavetables. Synth v2 and Supernova have them."
+            )),
         }
-        Ok(waves)
     }
 
-    /// Replace the wavetables and the remap curves of the Synth v2 of
-    /// `owner` in one undo step. Then set the parameters `changes` (a
-    /// track instrument only) and make a new render graph.
+    /// Give the wavetables and the remap curves of the Synth v2 or the
+    /// Supernova of `owner`.
     ///
     /// # Errors
     ///
-    /// Gives a message if the instrument is not a Synth v2.
+    /// Gives a message if the instrument does not exist or has no wavetables.
+    pub fn waves(&self, owner: ModOwner) -> Result<Cow<'_, WavePatch>, String> {
+        Ok(match self.wave_synth(owner)? {
+            WaveSynth::Synth2(waves) => Cow::Borrowed(waves),
+            WaveSynth::Supernova(_, plugin, _) => Cow::Owned(
+                plugin
+                    .state
+                    .as_deref()
+                    .map(|state| decode_waves(&String::from_utf8_lossy(state)))
+                    .unwrap_or_default(),
+            ),
+        })
+    }
+
+    /// Give the number of oscillators with a user table of the instrument
+    /// of `owner`: 3 for Synth v2, 1 for Supernova.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the instrument does not exist or has no wavetables.
+    pub fn wave_oscillators(&self, owner: ModOwner) -> Result<usize, String> {
+        Ok(self.wave_synth(owner)?.oscillators())
+    }
+
+    /// Replace the wavetables and the remap curves of the Synth v2 or the
+    /// Supernova of `owner` in one undo step. Then set the parameters
+    /// `changes` and make a new render graph (Synth v2) or load the tables
+    /// into the plugin (Supernova).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the instrument has no wavetables or the plugin
+    /// cannot load them.
     pub fn set_waves(
         &mut self,
         owner: ModOwner,
@@ -98,6 +160,9 @@ impl Controller {
         let waves = waves.normalized();
         if *self.waves(owner)? == waves && changes.is_empty() {
             return Ok(());
+        }
+        if let WaveSynth::Supernova(plugin, ..) = self.wave_synth(owner)? {
+            return self.replace_plugin_waves(owner, plugin, &waves, changes, label);
         }
         self.checkpoint(label, None);
         match owner {
@@ -133,6 +198,81 @@ impl Controller {
         Ok(())
     }
 
+    /// Replace the wavetables of the Supernova of `owner` (instance
+    /// `plugin`) in one undo step: the plugin state of the model gets the
+    /// new line, the running plugin loads it. Then set the parameters `changes`.
+    fn replace_plugin_waves(
+        &mut self,
+        owner: ModOwner,
+        plugin: Option<Owner>,
+        waves: &WavePatch,
+        changes: &[(usize, f32)],
+        label: &str,
+    ) -> Result<(), String> {
+        let plugin =
+            plugin.ok_or_else(|| format!("The instrument of the {owner} does not run."))?;
+        let state = self
+            .plugin_state_with(plugin, |state| replace_waves(state, waves))
+            .map_err(|e| format!("The plugin cannot load the wavetable: {e}."))?;
+        self.checkpoint(label, None);
+        if let Some(plugin_ref) = self.plugin_ref_mut(plugin) {
+            plugin_ref.state = Some(state);
+        }
+        for &(index, value) in changes {
+            match owner {
+                ModOwner::Track(track) => {
+                    self.apply_instrument_param(track, index, value)?;
+                }
+                ModOwner::Chain(track, chain) => {
+                    if let Some(slot) = self
+                        .project
+                        .rack_mut(RackOwner::Instrument(track))
+                        .and_then(|r| r.chains.get_mut(chain))
+                        .and_then(|c| c.instrument.as_mut())
+                        .and_then(|i| i.params.get_mut(index))
+                    {
+                        *slot = value;
+                    }
+                    self.plugins.sync_param(plugin, index, value);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Give the parameter changes that make oscillator `osc` of the
+    /// instrument of `owner` play its user table.
+    pub(crate) fn user_table_changes(
+        &self,
+        owner: ModOwner,
+        osc: usize,
+    ) -> Result<Vec<(usize, f32)>, String> {
+        Ok(match self.wave_synth(owner)? {
+            WaveSynth::Synth2(_) => user_table_params(osc),
+            WaveSynth::Supernova(.., values) => {
+                use sounder_supernova::{index, table::USER_TABLE};
+                let mut changes = vec![(index::TABLE, USER_TABLE as f32)];
+                // A table that the mix leaves out is not heard: the mix goes to the table.
+                if values.get(index::TABLE_MIX).is_none_or(|mix| *mix <= 0.0) {
+                    changes.push((index::TABLE_MIX, 1.0));
+                }
+                changes
+            }
+        })
+    }
+
+    /// Check that `osc` is an oscillator with a user table of the instrument of `owner`.
+    fn check_osc(&self, owner: ModOwner, osc: usize) -> Result<(), String> {
+        let count = self.wave_oscillators(owner)?;
+        if osc < count {
+            Ok(())
+        } else if count == 1 {
+            Err("The synth has one wavetable oscillator: use oscillator 1.".into())
+        } else {
+            Err(format!("The oscillator must be 1 to {count}."))
+        }
+    }
+
     /// Put `table` on oscillator `osc` (0 to 2) of the Synth v2 of `owner`
     /// and switch the oscillator to its user table, in one undo step.
     ///
@@ -145,10 +285,10 @@ impl Controller {
         osc: usize,
         table: Option<TableData>,
     ) -> Result<(), String> {
-        check_osc(osc)?;
-        let mut waves = self.waves(owner)?.clone();
+        self.check_osc(owner, osc)?;
+        let mut waves = self.waves(owner)?.into_owned();
         let changes = if table.is_some() {
-            user_table_params(osc)
+            self.user_table_changes(owner, osc)?
         } else {
             Vec::new()
         };
@@ -170,12 +310,12 @@ impl Controller {
         osc: usize,
         edit: &WaveEdit,
     ) -> Result<(), String> {
-        check_osc(osc)?;
-        let mut waves = self.waves(owner)?.clone();
+        self.check_osc(owner, osc)?;
+        let mut waves = self.waves(owner)?.into_owned();
         let old = waves.tables[osc].take();
         let table = wavedit::apply(old.as_deref(), edit)?;
         let changes = if old.is_none() {
-            user_table_params(osc)
+            self.user_table_changes(owner, osc)?
         } else {
             Vec::new()
         };
@@ -196,8 +336,7 @@ impl Controller {
         osc: usize,
         name: &str,
     ) -> Result<(), String> {
-        check_osc(osc)?;
-        self.waves(owner)?;
+        self.check_osc(owner, osc)?;
         let table = wavefactory::table(name).ok_or_else(|| {
             format!("No factory wavetable '{name}'. Type `wavetable <TRACK> <OSC> factory` for the list.")
         })?;
@@ -218,8 +357,7 @@ impl Controller {
         path: &Path,
         form: TableForm,
     ) -> Result<(), String> {
-        check_osc(osc)?;
-        self.waves(owner)?;
+        self.check_osc(owner, osc)?;
         let file = sounder_io::wavetable::read_wavetable_file(path)
             .map_err(|e| format!("Cannot import {}: {e}.", path.display()))?;
         let name = path
@@ -271,8 +409,7 @@ impl Controller {
         part: Option<(f64, f64)>,
         form: TableForm,
     ) -> Result<(), String> {
-        check_osc(osc)?;
-        self.waves(owner)?;
+        self.check_osc(owner, osc)?;
         let (_, timeline) = self
             .project
             .clip(clip)
@@ -332,13 +469,13 @@ impl Controller {
         osc: usize,
         points: Vec<[f32; 2]>,
     ) -> Result<(), String> {
-        check_osc(osc)?;
+        self.check_osc(owner, osc)?;
         if points.len() > MAX_REMAP_POINTS {
             return Err(format!(
                 "A remap curve has at most {MAX_REMAP_POINTS} points."
             ));
         }
-        let mut waves = self.waves(owner)?.clone();
+        let mut waves = self.waves(owner)?.into_owned();
         waves.remaps[osc] = points;
         self.set_waves(owner, waves, &[])
     }
@@ -360,20 +497,11 @@ impl Controller {
 }
 
 /// Give the parameter changes that make oscillator `osc` play its user table.
-pub(crate) fn user_table_params(osc: usize) -> Vec<(usize, f32)> {
+fn user_table_params(osc: usize) -> Vec<(usize, f32)> {
     vec![
         (osc_param(osc, WAVE), TABLE_WAVE),
         (osc_param(osc, TABLE), USER_TABLE as f32),
     ]
-}
-
-/// Check that `osc` is an oscillator number from 0.
-fn check_osc(osc: usize) -> Result<(), String> {
-    if osc < OSCILLATORS {
-        Ok(())
-    } else {
-        Err(format!("The oscillator must be 1 to {OSCILLATORS}."))
-    }
 }
 
 /// Give the mean of the channels of frames `start` to `end` of `source`.
@@ -642,7 +770,7 @@ mod tests {
         c.redo().unwrap();
         assert_eq!(table(&c).unwrap().frame_count(), 2);
         // A wrong edit changes nothing.
-        let before = c.waves(owner).unwrap().clone();
+        let before = c.waves(owner).unwrap().into_owned();
         assert!(
             c.edit_wavetable(owner, 0, &WaveEdit::RemoveFrame(9))
                 .is_err()
@@ -703,5 +831,54 @@ mod tests {
             .unwrap()
             .name
             .clone()
+    }
+
+    #[test]
+    fn supernova_keeps_its_table_in_the_plugin_state() {
+        use sounder_plugin::catalog::{self, Scanner};
+        use sounder_supernova::{index, table::USER_TABLE};
+
+        crate::controller::register_builtin_synths();
+        let empty =
+            std::env::temp_dir().join(format!("sounder-test-plugin-waves-{}", std::process::id()));
+        let mut c = offline_controller();
+        c.plugins
+            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+        let track = c
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Plugin(sounder_supernova::ID.into()))),
+                None,
+            )
+            .unwrap();
+        let owner = ModOwner::Track(track);
+        assert_eq!(c.wave_oscillators(owner), Ok(1));
+        assert!(c.factory_wavetable(owner, 1, "PWM").is_err());
+        c.factory_wavetable(owner, 0, "PWM").unwrap();
+        let plugin = Owner::Instrument(track);
+        let state = c.plugin_ref(plugin).and_then(|p| p.state.clone()).unwrap();
+        let saved = decode_waves(&String::from_utf8_lossy(&state));
+        assert_eq!(table_name(&c, owner, 0), "PWM");
+        assert_eq!(saved, *c.waves(owner).unwrap());
+        // The oscillator plays the table.
+        let params = &c
+            .project
+            .track(track)
+            .unwrap()
+            .instrument
+            .as_ref()
+            .unwrap()
+            .params;
+        assert_eq!(params[index::TABLE], USER_TABLE as f32);
+        assert_eq!(params[index::TABLE_MIX], 1.0);
+        c.undo().unwrap();
+        assert!(c.waves(owner).unwrap().is_empty());
+        // FM6 has no wavetables.
+        let fm6 = c
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Plugin(sounder_fm6::ID.into()))),
+                None,
+            )
+            .unwrap();
+        assert!(c.waves(ModOwner::Track(fm6)).is_err());
     }
 }

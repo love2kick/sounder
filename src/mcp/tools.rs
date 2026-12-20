@@ -711,7 +711,7 @@ pub struct SynthWriteArgs {
     /// A Sounder Patch effect device to change (give `track` or `device`).
     pub device: Option<u32>,
     /// The new state: any parts of the shape of `synth_patch_read` (`params`,
-    /// `fx_chain`, `mods`, `waves`, `route`, `patch`, `patch_params`). Only
+    /// `fx_chain`, `mods`, `waves`, `fm_routing`, `route`, `patch`, `patch_params`). Only
     /// the given parts and parameters change. `params` can be an object
     /// `{"Filter 1 cutoff": "800 Hz"}`.
     pub patch: serde_json::Value,
@@ -779,9 +779,9 @@ pub enum MorphArg {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WavetableArgs {
-    /// The track with a Synth v2.
+    /// The track with a Synth v2 or a Supernova.
     pub track: u32,
-    /// The oscillator 1 to 3. It plays the new table.
+    /// The oscillator 1 to 3 (Supernova: 1). It plays the new table.
     pub osc: u8,
     /// A formula of `x` (the phase, 0 to 1) and `y` (the frame position, 0
     /// to 1), for example `sin(2*pi*x)*(1-y) + (2*x-1)*y`. Functions: sin cos
@@ -1432,7 +1432,7 @@ const ANSWER_FIELDS: [(&str, &str); 45] = [
     ),
     (
         "synth_patch_read",
-        "`synth`, `track` or `device`, `params` (list of `param`, `name`, `section`, `value`, `text`, `unit`), `fx_chain` (list of `fx`, `on`, `params`), `mods` (`routes` (list of `source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`, `text`), `lfos`, `envelopes`, `lanes`, `follower`), `kit`, `waves` (`oscillators`: list of `osc`, `table`, `remap`), `route` (`links`, `responses`), `patch`, `patch_params`, `patch_errors`",
+        "`synth`, `track` or `device`, `params` (list of `param`, `name`, `section`, `value`, `text`, `unit`), `fx_chain` (list of `fx`, `on`, `params`), `mods` (`routes` (list of `source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`, `text`), `lfos`, `envelopes`, `lanes`, `follower`), `kit`, `waves` (`oscillators`: list of `osc`, `table`, `remap`), `fm_routing` (`routing`, `algorithm`, `links`, `outputs`), `route` (`links`, `responses`), `patch`, `patch_params`, `patch_errors`",
     ),
     ("synth_patch_write", "`changes` (list of texts), `dry_run`"),
     (
@@ -1627,7 +1627,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<SynthReadArgs>(
             "synth_patch_read",
-            "Give the full state of a synth as JSON: Synth v2, Supernova, Mono, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It has each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names (\"LFO 3\" → \"Filter 1 cutoff\") with the kit LFOs, envelopes and lanes, the user wavetables of the oscillators (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch (modules, cables, Core code, panel) with the module parameters by names. Give any part of the same shape to `synth_patch_write`.",
+            "Give the full state of a synth as JSON: Synth v2, Supernova, Mono, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It has each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names (\"LFO 3\" → \"Filter 1 cutoff\") with the kit LFOs, envelopes and lanes, the user wavetables of the oscillators of Synth v2 and Supernova (name, factory or not, frames, and the samples only with `samples`), the operator routing of FM6 (an algorithm, or the matrix links by operator numbers and the outputs), the voice route by node names, and the patch of a Sounder Patch (modules, cables, Core code, panel) with the module parameters by names. Give any part of the same shape to `synth_patch_write`.",
         ),
         tool::<SynthWriteArgs>(
             "synth_patch_write",
@@ -1635,11 +1635,11 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<ModRouteArgs>(
             "mod_route",
-            "Add, change or remove one modulation route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (\"LFO 3\", \"Env 4\", \"Velocity\", \"Macro 1\") to a target parameter (\"Filter 1 cutoff\") or the amount of another route (\"route 2\"), with the amount, bipolar, curve and aux. `settings` sets the kit LFO, envelope or lane of the source (rate, shape, attack...). A new kit modulator gets the default settings. One undo step.",
+            "Add, change or remove one modulation route of the Mod kit of a Synth v2, Supernova, Mono or FM6 by names: a source (\"LFO 3\", \"Env 4\", \"Velocity\", \"Macro 1\") to a target parameter (\"Filter 1 cutoff\") or the amount of another route (\"route 2\"), with the amount, bipolar, curve and aux. `settings` sets the kit LFO, envelope or lane of the source (rate, shape, attack...). A new kit modulator gets the default settings. One undo step.",
         ),
         tool::<WavetableArgs>(
             "wavetable_make",
-            "Make a wavetable on oscillator 1, 2 or 3 of a Synth v2 and make the oscillator play it: from a formula of x (phase) and y (frame position), from harmonic levels (one list for each frame, or key frames with a spectral or crossfade morph), from a factory table by name, or from audio (an audio clip of the project or a part of it, or a file in an allowed folder). One undo step. `Osc N shape` is the position in the table: a `mod_route` to it sweeps the frames.",
+            "Make a wavetable on oscillator 1, 2 or 3 of a Synth v2 (or the wavetable oscillator of a Supernova: oscillator 1) and make the oscillator play it: from a formula of x (phase) and y (frame position), from harmonic levels (one list for each frame, or key frames with a spectral or crossfade morph), from a factory table by name, or from audio (an audio clip of the project or a part of it, or a file in an allowed folder). One undo step. `Osc N shape` (Supernova: `Table position`) is the position in the table: a `mod_route` to it sweeps the frames.",
         ),
         tool::<ModulationArgs>(
             "modulation_set",

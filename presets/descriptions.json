@@ -2073,6 +2073,15 @@
       "fm6"
     ]
   },
+  "org.sounder.fm6/Kit FM Growl": {
+    "description": "FM6. A deep, tonal sound with a sharp attack that holds while the key is down, a short tail of 180 ms, mono.",
+    "tags": [
+      "dark",
+      "tonal",
+      "sustained",
+      "fm6"
+    ]
+  },
   "org.sounder.fm6/Marimba": {
     "description": "FM6. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
@@ -2080,6 +2089,16 @@
       "dark",
       "tonal",
       "short",
+      "fm6"
+    ]
+  },
+  "org.sounder.fm6/Matrix Bell 8": {
+    "description": "FM6. A dark, tonal sound with a sharp attack that holds while the key is down, a long tail of 2.9 s, mono.",
+    "tags": [
+      "bell",
+      "dark",
+      "tonal",
+      "sustained",
       "fm6"
     ]
   },
@@ -2211,6 +2230,16 @@
       "lead",
       "warm",
       "tonal",
+      "fm6"
+    ]
+  },
+  "org.sounder.fm6/Table Organ FM": {
+    "description": "FM6. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 190 ms, mono.",
+    "tags": [
+      "keys",
+      "warm",
+      "tonal",
+      "sustained",
       "fm6"
     ]
   },
@@ -2705,6 +2734,25 @@
       "supernova"
     ]
   },
+  "org.sounder.supernova/Fold Table Bass": {
+    "description": "Supernova. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 190 ms, mono.",
+    "tags": [
+      "bass",
+      "dark",
+      "tonal",
+      "sustained",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Formant Drive Keys": {
+    "description": "Supernova. A warm, tonal sound with a sharp attack that fades while the key is down, a short tail of 210 ms, narrow stereo.",
+    "tags": [
+      "keys",
+      "warm",
+      "tonal",
+      "supernova"
+    ]
+  },
   "org.sounder.supernova/Gated Pad": {
     "description": "Supernova. A warm, tonal sound with a quick attack that is short like a pluck or a hit, a short tail of 280 ms, narrow stereo.",
     "tags": [
@@ -2730,6 +2778,15 @@
     "tags": [
       "lead",
       "warm",
+      "tonal",
+      "sustained",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Hyper Table Saw": {
+    "description": "Supernova. A bright, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.2 s, narrow stereo.",
+    "tags": [
+      "bright",
       "tonal",
       "sustained",
       "supernova"
@@ -2916,6 +2973,27 @@
   },
   "org.sounder.supernova/Sync Lead": {
     "description": "Supernova. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 190 ms, mono.",
+    "tags": [
+      "lead",
+      "bright",
+      "tonal",
+      "sustained",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Table Glass Pad": {
+    "description": "Supernova. A warm, tonal sound with a slow fade-in that holds while the key is down, a long tail of 1.1 s, wide stereo.",
+    "tags": [
+      "pad",
+      "warm",
+      "tonal",
+      "sustained",
+      "wide",
+      "supernova"
+    ]
+  },
+  "org.sounder.supernova/Table Vocal Lead": {
+    "description": "Supernova. A bright, tonal sound with a sharp attack that holds while the key is down, a long tail of 1.5 s, mono.",
     "tags": [
       "lead",
       "bright",

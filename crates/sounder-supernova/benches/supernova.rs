@@ -2,6 +2,7 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use sounder_dsp::TransportInfo;
+use sounder_dsp::synth2::INSERT_TYPE;
 use sounder_supernova::{PARAMS, Supernova, index};
 use sounder_synths::SynthEngine;
 use sounder_synths::testing::engine_with;
@@ -45,6 +46,31 @@ fn engine(c: &mut Criterion) {
         "supernova saw, 16 voices",
         16,
         &[(index::OSC1_WAVE, 5.0)],
+    );
+    bench_voices(
+        c,
+        "supernova table, 16 voices, 1 copy",
+        16,
+        &[(index::TABLE_MIX, 1.0), (index::TABLE, 1.0)],
+    );
+    bench_voices(
+        c,
+        "supernova table, 16 voices, 16 copies",
+        16,
+        &[
+            (index::TABLE_MIX, 1.0),
+            (index::TABLE, 1.0),
+            (index::TABLE_UNISON, 15.0),
+        ],
+    );
+    bench_voices(
+        c,
+        "supernova supersaw, 16 voices, fold and comb inserts",
+        16,
+        &[
+            (index::insert(0, INSERT_TYPE), 4.0),
+            (index::insert(1, INSERT_TYPE), 6.0),
+        ],
     );
 }
 

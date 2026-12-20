@@ -8,6 +8,7 @@ use sounder_synths::testing::{engine_with, has_bad_samples, render, render_note}
 
 use super::*;
 use crate::algorithms::{MODULATION_INDEX, NAMES, sine_table};
+use crate::designs::{design_presets, design_state};
 use crate::patches::{INIT, PATCHES};
 use crate::sysex::{BANK_VOICES, decode, encode_bank};
 
@@ -505,15 +506,22 @@ const FACTORY_BANK: &str = "FM6 Factory.syx";
 fn factory_files_match_the_code() {
     let folder = preset_folder();
     let write = std::env::var_os("SOUNDER_WRITE_PRESETS").is_some();
-    for patch in PATCHES.iter().chain([&INIT]) {
-        let preset = PluginPreset {
-            plugin_id: ID.to_owned(),
-            name: patch.name.to_owned(),
-            state: Some(patch_state(patch).into_bytes()),
-            rack: None,
-            tags: Vec::new(),
-        };
-        let path = folder.join(format!("{}.{PRESET_EXTENSION}", patch.name));
+    let patches = PATCHES.iter().chain([&INIT]).map(|patch| PluginPreset {
+        plugin_id: ID.to_owned(),
+        name: patch.name.to_owned(),
+        state: Some(patch_state(patch).into_bytes()),
+        rack: None,
+        tags: Vec::new(),
+    });
+    let designs = design_presets().into_iter().map(|preset| PluginPreset {
+        plugin_id: ID.to_owned(),
+        name: preset.name.to_owned(),
+        state: Some(design_state(&preset).into_bytes()),
+        rack: None,
+        tags: preset.tags.iter().map(|t| (*t).to_owned()).collect(),
+    });
+    for preset in patches.chain(designs) {
+        let path = folder.join(format!("{}.{PRESET_EXTENSION}", preset.name));
         if write {
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(&path, preset.to_ron().unwrap()).unwrap();
@@ -541,4 +549,145 @@ fn factory_files_match_the_code() {
 #[test]
 fn parameter_sections_cover_the_list() {
     sounder_synths::testing::assert_groups::<Fm6>();
+}
+
+/// The null test of the factory patches and of the voices of the factory
+/// `.syx` bank against reference renders of an older build. Set
+/// `SOUNDER_PRESET_REF` to a folder: a patch with no file there gets its
+/// render written, a patch with a file gets compared.
+#[test]
+#[ignore = "needs the reference folder in SOUNDER_PRESET_REF"]
+fn presets_null_against_reference() {
+    use sounder_synths::testing::{null_renders, render_values};
+
+    let Ok(folder) = std::env::var("SOUNDER_PRESET_REF") else {
+        return;
+    };
+    let bank: [_; BANK_VOICES] = std::array::from_fn(|n| PATCHES[n].voice());
+    let decoded = decode(&encode_bank(&bank)).unwrap();
+    let patches = std::iter::once(&INIT)
+        .chain(&PATCHES)
+        .map(|patch| (patch.name.to_owned(), patch.voice()));
+    let syx = decoded
+        .voices
+        .iter()
+        .enumerate()
+        .map(|(n, voice)| (format!("syx {n}"), *voice));
+    let renders = patches.chain(syx).map(|(name, voice)| {
+        let render = render_values::<Fm6>(
+            48_000.0,
+            &voice_values(&voice),
+            &Default::default(),
+            &Default::default(),
+        );
+        (name, render)
+    });
+    let worst = null_renders(std::path::Path::new(&folder), renders);
+    println!("worst difference peak {worst:.1} dBFS");
+    assert!(worst < -80.0, "difference peak {worst:.1} dBFS");
+}
+
+/// Give the values of `patch` with `changes` (index, value) on top.
+fn patch_with(patch: &Patch, changes: &[(usize, f32)]) -> Vec<f64> {
+    let mut values = voice_values(&patch.voice());
+    for (index, value) in changes {
+        values[*index] = f64::from(*value);
+    }
+    values
+}
+
+#[test]
+fn the_matrix_plays_each_algorithm_like_the_algorithm() {
+    for patch in PATCHES.iter().step_by(3) {
+        let algorithm = f32::from(patch.algorithm - 1);
+        let changes = matrix_values(algorithm, f32::from(patch.feedback));
+        let mut fixed = engine_with::<Fm6>(RATE, &voice_values(&patch.voice()));
+        let mut free = engine_with::<Fm6>(RATE, &patch_with(patch, &changes));
+        let a = render_note(&mut fixed, 60, 0.8, 12_000, 4_800);
+        let b = render_note(&mut free, 60, 0.8, 12_000, 4_800);
+        let diff = a
+            .iter()
+            .zip(&b)
+            .fold(0.0_f32, |m, (x, y)| m.max((x - y).abs()));
+        assert!(diff < 1e-3 * peak(&a).max(1e-3), "{}: {diff}", patch.name);
+    }
+}
+
+#[test]
+fn operators_7_and_8_sound_in_the_matrix() {
+    // Operator 8 alone at the ratio 2: an octave up.
+    let mut changes = vec![
+        (index::ROUTING, 1.0),
+        (index::OUT1, 0.0),
+        (index::OUT1 + 7, 1.0),
+        (index::op(8, index::LEVEL), 99.0),
+        (index::op(8, index::COARSE), 2.0),
+    ];
+    let mut engine = engine_with::<Fm6>(RATE, &values(&changes));
+    let pitch = pitch_of(&mut engine, 57);
+    assert!((pitch - 440.0).abs() < 1.0, "{pitch}");
+    // In the routing "Algorithm" operators 7 and 8 do not sound.
+    changes[0].1 = 0.0;
+    let mut engine = engine_with::<Fm6>(RATE, &values(&changes));
+    let pitch = pitch_of(&mut engine, 57);
+    assert!((pitch - 220.0).abs() < 1.0, "{pitch}");
+}
+
+#[test]
+fn feedback_and_table_waves_add_harmonics() {
+    let third = |changes: &[(usize, f64)]| {
+        let mut engine = engine_with::<Fm6>(RATE, &values(changes));
+        let out = render_note(&mut engine, 57, 1.0, 24_000, 0);
+        assert!(!has_bad_samples(&out) && peak(&out) < 1.0);
+        magnitude(&out[4_800..], 440.0, RATE) / magnitude(&out[4_800..], 220.0, RATE)
+    };
+    let sine = third(&[(index::ROUTING, 1.0)]);
+    let feedback = third(&[(index::ROUTING, 1.0), (index::fm(1, 1), 0.4)]);
+    let table = third(&[(index::WAVE1, 4.0), (index::SHAPE1, 0.5)]);
+    assert!(sine < 0.01, "{sine}");
+    assert!(feedback > 0.1, "{feedback}");
+    assert!(table > 0.05, "{table}");
+}
+
+#[test]
+fn a_kit_route_on_a_matrix_level_moves_the_brightness() {
+    use sounder_modkit::{Kit, LfoDef, ModPatch, Route, Source};
+    use sounder_synths::testing::brightness_spread;
+
+    let base = values(&[
+        (index::ROUTING, 1.0),
+        (index::fm(2, 1), 0.3),
+        (index::op(2, index::LEVEL), 90.0),
+    ]);
+    let mut plain = engine_with::<Fm6>(RATE, &base);
+    let mut moved = engine_with::<Fm6>(RATE, &base);
+    moved.swap_kit(&mut Kit::new(&ModPatch {
+        routes: vec![Route::new(Source::Lfo(1), index::fm(2, 1) as u16, 0.5)],
+        lfos: vec![LfoDef::default()],
+        ..ModPatch::default()
+    }));
+    let plain = render_note(&mut plain, 48, 1.0, 24_000, 0);
+    let moved = render_note(&mut moved, 48, 1.0, 24_000, 0);
+    let (plain, moved) = (
+        brightness_spread(&plain[6_000..], 3_000),
+        brightness_spread(&moved[6_000..], 3_000),
+    );
+    assert!(moved > 1.5 * plain, "{moved} {plain}");
+}
+
+#[test]
+fn design_presets_are_in_range_and_route_to_targets() {
+    for preset in design_presets() {
+        for (id, value) in &preset.changes {
+            let spec = &PARAMS[*id as usize - 1];
+            assert_eq!(spec.clamp(*value), *value, "{}: {}", preset.name, spec.name);
+        }
+        for route in &preset.kit.routes {
+            let sounder_modkit::Target::Param(index) = route.target else {
+                panic!("{}: a route on a route", preset.name);
+            };
+            assert!(MOD_TARGETS.contains(&usize::from(index)), "{}", preset.name);
+        }
+        assert!(PATCHES.iter().all(|patch| patch.name != preset.name));
+    }
 }

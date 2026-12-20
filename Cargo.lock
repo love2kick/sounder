@@ -4427,6 +4427,7 @@ dependencies = [
  "criterion",
  "sounder-dsp",
  "sounder-model",
+ "sounder-modkit",
  "sounder-synths",
 ]
 
@@ -4588,6 +4589,7 @@ dependencies = [
  "clack-extensions",
  "clack-plugin",
  "ron",
+ "sounder-core",
  "sounder-dsp",
  "sounder-modkit",
 ]

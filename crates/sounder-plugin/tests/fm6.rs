@@ -113,3 +113,36 @@ fn plugin_state_keeps_the_voice_and_its_name() {
     assert_eq!(voice, patch.voice());
     assert_eq!(voice.name(), patch.name);
 }
+
+#[test]
+fn the_matrix_table_waves_and_kit_routes_play_without_allocation() {
+    use sounder_fm6::designs::{design_presets, design_state};
+
+    let mut host = host();
+    let model = instrument(&mut host);
+    let owner = Owner::Instrument(TrackId(1));
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    for preset in design_presets() {
+        host.load_preset_state(owner, design_state(&preset).as_bytes())
+            .expect("the preset loads");
+        let mut peak = 0.0;
+        assert_no_alloc(|| {
+            synth.set_param(index::WAVE1 + 1, 2.0);
+            for key in [48, 55, 60, 64] {
+                synth.note_on(key, 100);
+            }
+            peak = play(&mut synth, 24_000);
+            synth.set_param(index::fm(8, 1), 0.5);
+            synth.set_param(index::OUT1 + 7, 0.5);
+            peak = play(&mut synth, 3_000).max(peak);
+            synth.release_all();
+            play(&mut synth, 48_000);
+        });
+        assert!(peak > 0.02 && peak < 2.0, "{}: {peak}", preset.name);
+        let saved = host.current_state(owner).expect("a state");
+        assert_eq!(
+            sounder_synths::kit::decode_kit(&String::from_utf8_lossy(&saved)),
+            preset.kit
+        );
+    }
+}

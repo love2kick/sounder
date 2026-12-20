@@ -342,6 +342,7 @@ where
 
     fn osc_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let waves = self.controller.waves(ModOwner::Track(self.track)).ok();
+        let waves = waves.as_deref();
         ui.horizontal_top(|ui| {
             for osc in 0..s2::OSCILLATORS {
                 if osc > 0 {
@@ -362,6 +363,7 @@ where
     /// the wave, the table row, the table, the position and the two warps.
     fn wave_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let waves = self.controller.waves(ModOwner::Track(self.track)).ok();
+        let waves = waves.as_deref();
         ui.horizontal_top(|ui| {
             for osc in 0..s2::OSCILLATORS {
                 if osc > 0 {

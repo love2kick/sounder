@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+sounder-core.workspace = true
 sounder-dsp.workspace = true
 sounder-modkit.workspace = true
 

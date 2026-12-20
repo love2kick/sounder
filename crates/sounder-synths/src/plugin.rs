@@ -32,13 +32,16 @@ use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
+use sounder_core::wave::WavePatch;
 use sounder_dsp::TransportInfo;
 use sounder_modkit::{Kit, ModPatch};
 
 use crate::engine::{SynthDef, SynthEngine};
 use crate::expression::{Expression, MidiAction};
 use crate::kit::{KitMailbox, decode_kit, encode_kit};
+use crate::mailbox::Mailbox;
 use crate::params::{Params, decode_extra, encode_extra};
+use crate::waves::{WaveBanks, decode_waves, encode_waves};
 
 /// The number of MIDI keys.
 const KEYS: usize = 128;
@@ -76,6 +79,13 @@ pub struct SynthShared {
     kit_patch: Mutex<ModPatch>,
     /// The new kits for the audio thread.
     kit: KitMailbox,
+    /// Tells if the synth has user wavetables ([`SynthDef::WAVES`]).
+    has_waves: bool,
+    /// The wavetables of the last state load, for the next save. Only the
+    /// main thread locks it.
+    wave_patch: Mutex<WavePatch>,
+    /// The new wavetable banks for the audio thread.
+    waves: Mailbox<WaveBanks>,
 }
 
 impl SynthShared {
@@ -88,6 +98,9 @@ impl SynthShared {
             has_kit: D::KIT,
             kit_patch: Mutex::new(ModPatch::default()),
             kit: KitMailbox::default(),
+            has_waves: D::WAVES,
+            wave_patch: Mutex::new(WavePatch::default()),
+            waves: Mailbox::default(),
         }
     }
 
@@ -107,6 +120,24 @@ impl SynthShared {
             .kit_patch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = patch;
+    }
+
+    /// Give the wavetables of the last state load.
+    fn wave_patch(&self) -> WavePatch {
+        // A panic of another main thread call cannot leave a half patch: use it.
+        self.wave_patch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Keep `waves` for the saves and give their banks to the audio thread.
+    fn set_wave_patch(&self, waves: WavePatch) {
+        self.waves.post(Box::new(WaveBanks::new(&waves)));
+        *self
+            .wave_patch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = waves;
     }
 
     fn extra_values(&self) -> Vec<f32> {
@@ -189,6 +220,9 @@ impl PluginStateImpl for SynthMainThread<'_> {
         if self.shared.has_kit {
             text += &encode_kit(&self.shared.kit_patch());
         }
+        if self.shared.has_waves {
+            text += &encode_waves(&self.shared.wave_patch());
+        }
         output
             .write_all(text.as_bytes())
             .map_err(|_| PluginError::Message("cannot write the state"))
@@ -213,6 +247,9 @@ impl PluginStateImpl for SynthMainThread<'_> {
         }
         if self.shared.has_kit {
             self.shared.set_kit_patch(decode_kit(&text));
+        }
+        if self.shared.has_waves {
+            self.shared.set_wave_patch(decode_waves(&text));
         }
         Ok(())
     }
@@ -431,6 +468,10 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
             // The new engine has no routes: the first block gets the kit of the state.
             shared.set_kit_patch(shared.kit_patch());
         }
+        if shared.has_waves {
+            // The new engine has no tables: the first block gets the tables of the state.
+            shared.set_wave_patch(shared.wave_patch());
+        }
         Ok(Self {
             shared,
             engine: D::engine(sample_rate),
@@ -465,6 +506,10 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
         if self.shared.has_kit {
             let engine = &mut self.engine;
             self.shared.kit.take(|kit| engine.swap_kit(kit));
+        }
+        if self.shared.has_waves {
+            let engine = &mut self.engine;
+            self.shared.waves.take(|banks| engine.swap_waves(banks));
         }
         let frames = (audio.frames_count() as usize).min(self.left.len());
         let mut start = 0;

@@ -29,6 +29,7 @@ mod dnd;
 mod drums;
 mod envelope;
 mod file;
+mod fm_routing;
 mod frame_stats;
 mod hardware;
 mod help;

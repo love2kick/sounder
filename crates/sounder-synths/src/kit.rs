@@ -4,16 +4,13 @@
 //!   ([`encode_kit`], [`decode_kit`]). The patch is RON text on one line. A
 //!   state without the line has no routes, so an old state sounds as before.
 //! - [`KitMailbox`] gives a new [`Kit`] from the main thread (a state load)
-//!   to the audio thread without a lock and without an allocation in the
-//!   audio thread.
+//!   to the audio thread (see [`crate::mailbox`]).
 //! - [`KitVoices`] runs the kit for the voices of an engine: the modulators
 //!   of each voice, the matrix, and the modulated parameter values.
 //!
 //! The amount of a route is a part of the range of the target (see
 //! [`sounder_modkit::Route`]). A parameter in Hz with a range above 0 (a
 //! cutoff) moves in octaves: amount 1 is all the octaves of its range.
-
-use std::sync::atomic::{AtomicPtr, Ordering};
 
 use sounder_dsp::TransportInfo;
 use sounder_modkit::{Kit, Matrix, ModPatch, SOURCE_COUNT, SourceValues, VoiceContext, VoiceMods};
@@ -73,63 +70,12 @@ pub struct KitPreset {
     pub changes: Vec<(u32, f64)>,
     /// The routes and the modulators.
     pub kit: ModPatch,
+    /// The wavetables (see [`crate::waves`]), empty for none.
+    pub waves: sounder_core::wave::WavePatch,
 }
 
 /// The hand-over of a [`Kit`] from the main thread to the audio thread.
-///
-/// The main thread posts a new kit ([`KitMailbox::post`]). The audio thread
-/// swaps it with its kit ([`KitMailbox::take`]) and keeps the old one in the
-/// mailbox. The next post frees the old kit in the main thread.
-#[derive(Debug, Default)]
-pub struct KitMailbox {
-    /// The new kit for the audio thread, or null.
-    pending: AtomicPtr<Kit>,
-    /// The old kit from the audio thread, or null. Only the audio thread sets it.
-    retired: AtomicPtr<Kit>,
-}
-
-impl KitMailbox {
-    /// Give `kit` to the audio thread. Main thread only: it frees the kits
-    /// that the audio thread is done with.
-    pub fn post(&self, kit: Box<Kit>) {
-        free(self.retired.swap(std::ptr::null_mut(), Ordering::AcqRel));
-        free(self.pending.swap(Box::into_raw(kit), Ordering::AcqRel));
-    }
-
-    /// Give a posted kit to `swap` (audio thread). `swap` exchanges it with
-    /// the kit of the engine. Nothing happens while the old kit of the last
-    /// swap waits for the main thread.
-    pub fn take(&self, swap: impl FnOnce(&mut Kit)) {
-        // Only this thread makes `retired` not null: the check stays true until the store.
-        if !self.retired.load(Ordering::Acquire).is_null() {
-            return;
-        }
-        let pointer = self.pending.swap(std::ptr::null_mut(), Ordering::AcqRel);
-        if pointer.is_null() {
-            return;
-        }
-        // SAFETY: `post` made the pointer with `Box::into_raw`, and the swap
-        // to null gave it to this thread alone.
-        swap(unsafe { &mut *pointer });
-        self.retired.store(pointer, Ordering::Release);
-    }
-}
-
-impl Drop for KitMailbox {
-    fn drop(&mut self) {
-        free(*self.pending.get_mut());
-        free(*self.retired.get_mut());
-    }
-}
-
-/// Free a kit of [`KitMailbox`], if the pointer is not null.
-fn free(pointer: *mut Kit) {
-    if !pointer.is_null() {
-        // SAFETY: the mailbox pointers come from `Box::into_raw`, and the
-        // caller took the pointer out of the mailbox: nobody else has it.
-        drop(unsafe { Box::from_raw(pointer) });
-    }
-}
+pub type KitMailbox = crate::mailbox::Mailbox<Kit>;
 
 /// Give `base` moved by the modulation `offset` (a part of the range of `spec`).
 #[inline]

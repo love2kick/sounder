@@ -20,21 +20,34 @@
 //!   envelopes (amp, filter, pitch), LFOs 3 to 8, envelopes 4 to 6, the lanes
 //!   and the controllers to the parameters of [`MOD_TARGETS`], per voice. The
 //!   routes are in the plugin state.
+//! - A wavetable oscillator next to the oscillators 1 and 2 with up to 16
+//!   unison copies ([`table`]): the built-in tables of Synth v2 or a user
+//!   table (a factory table or an import) in the plugin state.
+//! - Two insert effects in each voice after the filter, the inserts of
+//!   Synth v2 ([`sounder_dsp::synth2::insert`]).
 
 pub mod filter;
 mod kit_presets;
 pub mod motion;
 pub mod osc;
+pub mod table;
 
 use std::f32::consts::FRAC_PI_4;
 
 use sounder_dsp::effects::{chorus, echo};
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
+use sounder_dsp::synth2::insert::{
+    self, INSERT_TYPES, InsertFrame, InsertKind, InsertSide, InsertValues,
+};
+use sounder_dsp::synth2::{
+    INSERT_AMOUNT, INSERT_FEEDBACK, INSERT_FREQ, INSERT_KEY, INSERT_MIX, INSERT_TYPE, UNISON_STEPS,
+};
 use sounder_dsp::{Adsr, Chorus, Device, Echo, SmoothedValue, TransportInfo};
 use sounder_modkit::{Kit, Source, SourceValues};
 use sounder_synths::arp::{self, ArpEvent, ArpMode, ArpSettings, Arpeggiator, HeldKeys};
 use sounder_synths::kit::KitVoices;
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
+use sounder_synths::waves::WaveBanks;
 use sounder_synths::{
     Expression, Glide, SynthDef, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain,
     note_frequency, set_smoothed,
@@ -43,6 +56,7 @@ use sounder_synths::{
 use crate::filter::{FilterType, VoiceFilter};
 use crate::motion::MotionMode;
 use crate::osc::{Osc1, Osc1Settings, Osc1Wave, Osc2, Osc2Wave, SupersawShape};
+use crate::table::{TABLE_NAMES, Table, TableOsc, Unison};
 
 /// The plugin ID.
 pub const ID: &str = "org.sounder.supernova";
@@ -206,6 +220,34 @@ pub mod index {
     pub const DELAY_MIX: usize = 75;
     /// The output level in dB.
     pub const VOLUME: usize = 76;
+    /// The mix of the wavetable oscillator with the oscillators 1 and 2
+    /// (0: no table, 1: only the table).
+    pub const TABLE_MIX: usize = 77;
+    /// The table of the wavetable oscillator (see [`crate::table::TABLE_NAMES`]).
+    pub const TABLE: usize = 78;
+    /// The position in the table, from 0 to 1.
+    pub const TABLE_POSITION: usize = 79;
+    /// The pitch of the wavetable oscillator in semitones.
+    pub const TABLE_COARSE: usize = 80;
+    /// The fine tune of the wavetable oscillator in cents.
+    pub const TABLE_FINE: usize = 81;
+    /// The number of unison copies of the wavetable oscillator (step `n` is `n + 1`).
+    pub const TABLE_UNISON: usize = 82;
+    /// The detune of the outer unison copies in cents.
+    pub const TABLE_DETUNE: usize = 83;
+    /// The level of the outer unison copies against the center ones.
+    pub const TABLE_BLEND: usize = 84;
+    /// The first parameter of insert 1. Each insert has the parameters of
+    /// a Synth v2 insert: type, amount, freq, key track, feedback, mix.
+    pub const INSERT1: usize = 85;
+    /// The number of parameters of one insert.
+    pub const INSERT_PARAMS: usize = 6;
+
+    /// Give the index of parameter `offset` (for example
+    /// [`sounder_dsp::synth2::INSERT_AMOUNT`]) of insert `n` (0 or 1).
+    pub const fn insert(n: usize, offset: usize) -> usize {
+        INSERT1 + n * INSERT_PARAMS + offset
+    }
 }
 
 /// The names of the pitch envelope targets.
@@ -239,7 +281,10 @@ pub const MOTION_TARGETS: [usize; 8] = [
 ];
 
 /// The number of parameters.
-pub const PARAM_COUNT: usize = 77;
+pub const PARAM_COUNT: usize = 97;
+
+/// The number of insert effects of a voice.
+pub const INSERTS: usize = 2;
 
 /// The number of the first LFO of the Mod kit (LFO 3): LFO 1 and 2 are the
 /// LFOs of the synth.
@@ -253,8 +298,9 @@ pub const FIRST_KIT_ENVELOPE: usize = 3;
 pub const ENVELOPE_NAMES: [&str; 3] = ["Amp env", "Filter env", "Pitch env"];
 
 /// The parameters that the routes of the Mod kit can modulate: the voice
-/// settings that change while a note plays.
-pub const MOD_TARGETS: [usize; 18] = [
+/// settings that change while a note plays. The table position and the
+/// table mix move each sample (see [`table`]).
+pub const MOD_TARGETS: [usize; 31] = [
     index::OSC1_CTRL1,
     index::OSC1_CTRL2,
     index::OSC2_COARSE,
@@ -273,6 +319,19 @@ pub const MOD_TARGETS: [usize; 18] = [
     index::LFO2_PITCH,
     index::LFO2_CUTOFF,
     index::LFO2_AMP,
+    index::TABLE_MIX,
+    index::TABLE_POSITION,
+    index::TABLE_FINE,
+    index::TABLE_DETUNE,
+    index::TABLE_BLEND,
+    index::insert(0, INSERT_AMOUNT),
+    index::insert(0, INSERT_FREQ),
+    index::insert(0, INSERT_FEEDBACK),
+    index::insert(0, INSERT_MIX),
+    index::insert(1, INSERT_AMOUNT),
+    index::insert(1, INSERT_FREQ),
+    index::insert(1, INSERT_FEEDBACK),
+    index::insert(1, INSERT_MIX),
 ];
 
 /// The parameters of Supernova. The IDs never change: projects and presets save them.
@@ -354,6 +413,26 @@ pub static PARAMS: [ParamSpec; PARAM_COUNT] = [
     ParamSpec::new(75, "Delay feedback", 0.0, 0.95, 0.35, ""),
     ParamSpec::new(76, "Delay mix", 0.0, 1.0, 0.0, ""),
     ParamSpec::new(77, "Volume", -48.0, 6.0, -12.0, "dB"),
+    ParamSpec::new(78, "Table mix", 0.0, 1.0, 0.0, ""),
+    ParamSpec::stepped(79, "Table", &TABLE_NAMES, 0),
+    ParamSpec::new(80, "Table position", 0.0, 1.0, 0.0, ""),
+    ParamSpec::new(81, "Table coarse", -24.0, 24.0, 0.0, "st"),
+    ParamSpec::new(82, "Table fine", -50.0, 50.0, 0.0, "ct"),
+    ParamSpec::stepped(83, "Table unison", UNISON_STEPS, 0),
+    ParamSpec::new(84, "Table detune", 0.0, 100.0, 20.0, "ct"),
+    ParamSpec::new(85, "Table blend", 0.0, 1.0, 0.5, ""),
+    ParamSpec::stepped(86, "Insert 1 type", &INSERT_TYPES, 0),
+    ParamSpec::new(87, "Insert 1 amount", 0.0, 1.0, 0.5, ""),
+    ParamSpec::new(88, "Insert 1 freq", 20.0, 20_000.0, 261.63, "Hz"),
+    ParamSpec::new(89, "Insert 1 key track", 0.0, 1.0, 1.0, ""),
+    ParamSpec::new(90, "Insert 1 feedback", -1.0, 1.0, 0.5, ""),
+    ParamSpec::new(91, "Insert 1 mix", 0.0, 1.0, 1.0, ""),
+    ParamSpec::stepped(92, "Insert 2 type", &INSERT_TYPES, 0),
+    ParamSpec::new(93, "Insert 2 amount", 0.0, 1.0, 0.5, ""),
+    ParamSpec::new(94, "Insert 2 freq", 20.0, 20_000.0, 261.63, "Hz"),
+    ParamSpec::new(95, "Insert 2 key track", 0.0, 1.0, 1.0, ""),
+    ParamSpec::new(96, "Insert 2 feedback", -1.0, 1.0, 0.5, ""),
+    ParamSpec::new(97, "Insert 2 mix", 0.0, 1.0, 1.0, ""),
 ];
 
 /// Give a preset change for the parameter at `index`: (ID, value).
@@ -364,7 +443,7 @@ pub(crate) const fn p(index: usize, value: f64) -> (u32, f64) {
 use index as i;
 
 /// The supersaw pad settings that some presets share.
-const PAD: [(u32, f64); 5] = [
+pub(crate) const PAD: [(u32, f64); 5] = [
     p(i::AMP_ATTACK, 0.8),
     p(i::AMP_RELEASE, 1.8),
     p(i::FILTER_ENV_AMOUNT, 0.5),
@@ -855,9 +934,12 @@ impl SynthDef for Supernova {
         (62, "Motion"),
         (68, "Effects"),
         (76, "Output"),
+        (77, "Wavetable"),
+        (85, "Inserts"),
     ];
     const EXTRA_STATE: usize = EXTRA_STATE;
     const KIT: bool = true;
+    const WAVES: bool = true;
     type Engine = SupernovaEngine;
 
     fn engine(sample_rate: f32) -> SupernovaEngine {
@@ -931,6 +1013,14 @@ struct Voice {
     kit_release: bool,
     /// Tells if the voice must set its coefficients in the next frame (after a start).
     control_due: bool,
+    /// The wavetable oscillator.
+    table: TableOsc,
+    /// The state of the inserts.
+    inserts: [InsertSide; INSERTS],
+    /// The settings of the inserts in the current control block.
+    insert_frames: [InsertFrame; INSERTS],
+    /// Tells if the inserts must clear their state (after a start).
+    inserts_fresh: bool,
     active: bool,
 }
 
@@ -972,6 +1062,12 @@ pub struct SupernovaEngine {
     release_velocity: [f32; 128],
     /// The state of the random numbers of the notes.
     seed: u32,
+    /// The band-limited user tables of the state (see [`table`]).
+    banks: WaveBanks,
+    /// The delay lines of the inserts: [`INSERTS`] lines for each voice.
+    insert_lines: Box<[f32]>,
+    /// The length of one insert line.
+    line_length: usize,
 }
 
 impl SupernovaEngine {
@@ -1000,8 +1096,15 @@ impl SupernovaEngine {
             kit_start: false,
             kit_release: false,
             control_due: true,
+            table: TableOsc::new(0x7ab1_0000 + n),
+            inserts: [InsertSide::default(); INSERTS],
+            insert_frames: [InsertFrame::default(); INSERTS],
+            inserts_fresh: true,
             active: false,
         };
+        // The audio thread reads the built-in tables: make them here.
+        sounder_dsp::wavetable::tables();
+        let line_length = insert::line_length(sample_rate);
         let mut chorus_params = sounder_dsp::param::defaults(&chorus::PARAMS);
         chorus_params[chorus::MIX] = 0.0;
         let mut delay_params = sounder_dsp::param::defaults(&echo::PARAMS);
@@ -1034,6 +1137,9 @@ impl SupernovaEngine {
             lfo_values: [0.0; 2],
             release_velocity: [0.5; 128],
             seed: 0x5eed_1234,
+            banks: WaveBanks::default(),
+            insert_lines: vec![0.0; VOICES * INSERTS * line_length].into_boxed_slice(),
+            line_length,
         };
         engine.update_envelopes();
         engine.configure_voices();
@@ -1366,6 +1472,77 @@ impl SupernovaEngine {
             pitch2: pitch_target != 1,
             b_offset: v[index::B_TRANSPOSE].round() + v[index::B_DETUNE] / 100.0,
             b_gain: db_to_gain(v[index::B_LEVEL]),
+            table_on: v[index::TABLE_MIX] > 0.0 || self.kit.modulates(index::TABLE_MIX),
+            inserts_on: (0..INSERTS).any(|n| {
+                InsertKind::from_step(v[index::insert(n, INSERT_TYPE)]) != InsertKind::Off
+            }),
+        }
+    }
+
+    /// Set the wavetable oscillator and the inserts of each active voice for
+    /// the next `frames` frames.
+    fn update_voice_parts(&mut self, block: &BlockSettings, frames: usize) {
+        if !block.table_on && !block.inserts_on {
+            return;
+        }
+        let kit_on = self.kit.is_on();
+        let rate = self.sample_rate;
+        let length = self.line_length;
+        let Self {
+            voices,
+            voice_values,
+            effective,
+            insert_lines,
+            ..
+        } = self;
+        for ((n, voice), lines) in voices
+            .iter_mut()
+            .enumerate()
+            .zip(insert_lines.chunks_mut(INSERTS * length))
+        {
+            if !voice.active {
+                continue;
+            }
+            let v = if kit_on {
+                &voice_values[n]
+            } else {
+                &*effective
+            };
+            if block.table_on {
+                let copies = v[index::TABLE_UNISON].round() as usize + 1;
+                voice.table.unison =
+                    Unison::new(copies, v[index::TABLE_DETUNE], v[index::TABLE_BLEND]);
+                voice.table.set_targets(
+                    v[index::TABLE_POSITION],
+                    v[index::TABLE_MIX],
+                    frames as u32,
+                );
+            }
+            if block.inserts_on {
+                let fresh = std::mem::take(&mut voice.inserts_fresh);
+                let key = f32::from(voice.key) - 60.0;
+                let parts = voice.insert_frames.iter_mut().zip(&mut voice.inserts);
+                for (k, ((frame, side), line)) in parts.zip(lines.chunks_mut(length)).enumerate() {
+                    let at = |offset: usize| v[index::insert(k, offset)];
+                    let plain_hz = at(INSERT_FREQ);
+                    let kind = InsertKind::from_step(at(INSERT_TYPE));
+                    let values = InsertValues {
+                        kind,
+                        amount: at(INSERT_AMOUNT),
+                        hz: plain_hz * (at(INSERT_KEY) * key / 12.0).exp2(),
+                        plain_hz,
+                        feedback: at(INSERT_FEEDBACK),
+                        mix: at(INSERT_MIX),
+                    };
+                    *frame = InsertFrame::new(&values, rate);
+                    if fresh {
+                        *side = InsertSide::default();
+                        if kind.uses_line() {
+                            line.fill(0.0);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1382,16 +1559,24 @@ impl SupernovaEngine {
         let kit_on = self.kit.is_on();
         let kit_supersaw =
             self.kit.modulates(index::OSC1_CTRL1) || self.kit.modulates(index::OSC1_CTRL2);
+        let length = self.line_length;
         let Self {
             voices,
             effective,
             voice_values,
             expression,
             allocators,
+            banks,
+            insert_lines,
             ..
         } = self;
+        let table = Table::of(effective[index::TABLE], banks.banks[0].as_deref());
         let (mut sum_l, mut sum_r) = (0.0, 0.0);
-        for (n, voice) in voices.iter_mut().enumerate() {
+        for ((n, voice), lines) in voices
+            .iter_mut()
+            .enumerate()
+            .zip(insert_lines.chunks_mut(INSERTS * length))
+        {
             if !voice.active {
                 continue;
             }
@@ -1470,8 +1655,22 @@ impl SupernovaEngine {
                 // Oscillator 2 starts again where oscillator 1 started its new cycle.
                 voice.osc2.sync(after / increment1 * increment2);
             }
-            let mixed = (1.0 - balance) * out1 + balance * out2 + v[index::RING] * out1 * out2;
-            let filtered = voice.filter.process(mixed, block.kind.tap(), block.steep);
+            let mut mixed = (1.0 - balance) * out1 + balance * out2 + v[index::RING] * out1 * out2;
+            if block.table_on {
+                let offset = v[index::TABLE_COARSE].round() + v[index::TABLE_FINE] / 100.0;
+                let note = note + offset + if block.pitch1 { pitch_env } else { 0.0 };
+                let wave = voice.table.next_sample(table, note_frequency(note) / rate);
+                mixed += voice.table.mix.next_value() * (wave - mixed);
+            }
+            let mut filtered = voice.filter.process(mixed, block.kind.tap(), block.steep);
+            if block.inserts_on {
+                let parts = voice.inserts.iter_mut().zip(&voice.insert_frames);
+                for ((side, frame), line) in parts.zip(lines.chunks_mut(length)) {
+                    if frame.is_on() {
+                        filtered = side.process(filtered, line, frame);
+                    }
+                }
+            }
             let velocity_gain = 1.0 - v[index::VELOCITY_AMP] * (1.0 - voice.velocity);
             let tremolo = 1.0 - v[index::LFO1_AMP] * fade * 0.5 * (1.0 - now.lfo1);
             let layer_gain = if layer_b { block.b_gain } else { 1.0 };
@@ -1503,6 +1702,10 @@ struct BlockSettings {
     /// The pitch of layer B over layer A in semitones.
     b_offset: f32,
     b_gain: f32,
+    /// Tells if the wavetable oscillator plays.
+    table_on: bool,
+    /// Tells if an insert has a type.
+    inserts_on: bool,
 }
 
 /// The values of one frame that all voices share.
@@ -1578,6 +1781,8 @@ fn apply(voices: &mut [Voice; VOICES], action: VoiceAction, start: &StartContext
                 voice.osc1.start();
                 voice.osc2.start();
                 voice.filter.reset();
+                voice.table.start();
+                voice.inserts_fresh = true;
             }
             voice.layer = start.layer;
             voice.slot = slot;
@@ -1652,6 +1857,10 @@ impl SynthEngine for SupernovaEngine {
         self.voice_values.fill(values);
     }
 
+    fn swap_waves(&mut self, banks: &mut WaveBanks) {
+        std::mem::swap(&mut self.banks, banks);
+    }
+
     fn set_expression(&mut self, expression: &Expression) {
         self.expression = *expression;
     }
@@ -1667,6 +1876,7 @@ impl SynthEngine for SupernovaEngine {
             self.delay.set_tempo(block.tempo);
             let v = self.effective;
             let settings = self.block_settings();
+            self.update_voice_parts(&settings, end - start);
             let arp = self.arp_settings();
             let shape1 = LfoShape::from_step(v[index::LFO1_SHAPE]);
             let sync1 = lfo::sync_beats(v[index::LFO1_SYNC]);

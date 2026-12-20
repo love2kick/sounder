@@ -3414,9 +3414,33 @@ then through the chorus and the delay.
   chorus off. The delay follows the tempo with "Delay sync", or uses "Delay
   time" with "Delay sync" off. "Delay mix" 0 turns the delay off.
 - Pressure (aftertouch) opens the filter. Pitch bend uses "Bend range".
+- **Wavetable oscillator.** The page "Wave" has a third oscillator that
+  plays a wavetable. "Table mix" mixes it with oscillators 1 and 2: 0 is
+  only oscillators 1 and 2 (the sound of older projects), 1 is only the
+  table. "Table" selects a built-in table (Basic, Harmonics, Vocal, Pulse,
+  Organ) or "User". "Table position" moves through the frames of the table.
+  "Table coarse" and "Table fine" set the pitch. "Table unison" plays 1 to
+  16 copies, "Table detune" spreads them (in cents) and "Table blend" sets
+  the level of the outer copies against the center copies.
+  - The user table: click "Factory" for one of the 28 factory tables,
+    "Import…" for a WAV file, "Clip" for an audio clip of the project, or
+    "Edit…" for the wavetable editor. The table goes into the plugin state:
+    the project and the presets keep it. A new user table sets "Table" to
+    "User" and "Table mix" to 1 if the mix was 0. "✕" removes the table.
+  - A drag on the 3D view changes the position.
+  - "Table position" and "Table mix" are Mod kit targets that move at each
+    sample: a fast LFO on them gives no steps.
+- **Inserts.** The page "Insert" has two effects in each voice after the
+  filter, the inserts of Synth v2: soft, hard and tube drive, fold, crush,
+  comb, frequency shift, ring, delay and formant. Each insert has "type",
+  "amount", "freq", "key track", "feedback" and "mix". The amount, the
+  frequency, the feedback and the mix are Mod kit targets.
 
-Supernova has 39 factory presets: leads, pads, plucks, basses, arpeggios,
-and dual and split sounds. The 6 presets "Kit …" use the Mod kit.
+Supernova has 44 factory presets: leads, pads, plucks, basses, arpeggios,
+and dual and split sounds. The 6 presets "Kit …" use the Mod kit. "Table
+Vocal Lead", "Table Glass Pad", "Hyper Table Saw" and "Fold Table Bass" use
+the wavetable oscillator, "Fold Table Bass" and "Formant Drive Keys" use the
+inserts.
 
 ### FM6
 
@@ -3463,6 +3487,29 @@ The algorithm sets which operators are modulators and which are carriers.
   each note. "Transpose" (-24 to 24 semitones). "Voice mode" (poly, mono,
   legato) with "Glide". "Bend range" for the pitch bend. "Output" "12-bit"
   makes the output coarse, as a 12-bit converter does. FM6 has 16 voices.
+- **Matrix routing (8 operators).** The page "Routing" shows the operators
+  as a graph (the carriers in the bottom row, a modulator above the
+  operators that it modulates, a loop for the feedback) and the matrix.
+  - "Routing" "Algorithm" plays the algorithms with operators 1 to 6.
+    Operators 7 and 8 do not play. A voice of a `.syx` file uses this
+    routing.
+  - "Routing" "Matrix" plays eight operators. A row of the matrix is the
+    operator that gets the modulation, a column is the operator that gives
+    it ("FM 3 to 1": operator 3 modulates operator 1). A cell on the
+    diagonal is the feedback of the operator. The column "Out" sets the
+    output level of each operator: an operator with an output above 0 is a
+    carrier.
+  - Drag a cell up or down to change its level. A double-click sets 0 or
+    100 %, a right-click sets 0.
+  - "Edit as matrix" copies the algorithm and its feedback into the matrix
+    and switches to "Matrix". The sound stays the same.
+- **Operator waves.** "Op N wave" is the sine or a built-in wavetable
+  (Basic, Harmonics, Vocal, Pulse, Organ). "Op N shape" is the position in
+  the table. A wave other than the sine works in both routings.
+- **Mod kit.** FM6 has the Mod kit: LFO 1 is the LFO of FM6, LFO 2 to 8,
+  Env 1 to 6 and the lanes are kit modulators. The targets are the output
+  levels, the fine tune, the shapes, the matrix levels and the outputs of
+  the operators. Drag a source chip onto a knob, or use the page "Mod".
 
 **SysEx voices.** The parameters of FM6 have the values and the steps of the
 voice format of the reference synth. FM6 reads voice files (`.syx`) in this
@@ -3482,6 +3529,10 @@ In the console: `importsyx <TRACK> <FILE>` and `exportsyx <TRACK> <FILE>`.
 FM6 has 32 factory presets and "Init" (one sine). The file
 `presets/org.sounder.fm6/FM6 Factory.syx` has the 32 factory presets as a bank.
 Use it to try the import. Sounder does not include voices of other people.
+The presets "Matrix Bell 8" (eight operators), "Table Organ FM" (table
+waves) and "Kit FM Growl" (a kit LFO on a matrix level) use the new
+functions. A `.syx` file cannot keep them: "Export .syx…" saves operators 1
+to 6 and the algorithm only.
 
 ### Workstation
 
@@ -4621,8 +4672,9 @@ correct write: a write changes only the parts that it names.
 |------|--------|-------------|
 | `params` | All | Each parameter: `param` (the number), `name`, `section`, `value`, `text`, `unit`. A write takes an object `{"<name>": value}` or the list of the read. |
 | `fx_chain` | Synth v2 | The effects in their order, each with `fx`, `on` and `params`. A write puts the given effects first, in the given order. |
-| `mods` | Synth v2, Supernova, Mono | `routes` (`source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`), and the kit `lfos`, `envelopes`, `lanes` and `follower`. A given list replaces the list. |
-| `waves` | Synth v2 | `oscillators`: `osc`, `table` (`name`, `factory`, `frames`, and `samples` on request) and `remap`. `table: null` removes the table. |
+| `mods` | Synth v2, Supernova, Mono, FM6 | `routes` (`source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`), and the kit `lfos`, `envelopes`, `lanes` and `follower`. A given list replaces the list. |
+| `waves` | Synth v2, Supernova | `oscillators`: `osc`, `table` (`name`, `factory`, `frames`, and `samples` on request) and `remap`. `table: null` removes the table. Supernova has one oscillator with a table (its wavetable oscillator). |
+| `fm_routing` | FM6 | `routing` ("Algorithm" or "Matrix"), `algorithm`, `links` (`from`, `to`, `level` by operator numbers 1 to 8, the same number is the feedback) and `outputs` (`op`, `level`). A write with `links` or `outputs` sets the full matrix (a link that it does not name is 0) and the routing "Matrix". `{"algorithm": 5}` selects an algorithm, `{"copy_algorithm": true}` copies the algorithm into the matrix. |
 | `route` | Synth v2 | `links` (`from`, `to`, `level`, by node names such as `Osc 1` and `Filter 1`) and the drawn filter `responses`. No links is the fixed flow. |
 | `patch`, `patch_params` | Sounder Patch | The patch (modules, cables, Core code, panel), and the module parameters by module title: `{"Osc 2": {"Wave": "Saw"}}`. |
 

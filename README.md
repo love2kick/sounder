@@ -123,7 +123,12 @@ do not link, so the libraries must not call `export_synth!`.
    parameter), events at the exact frame, the sustain pedal, the transport.
    A synth can also save an extra state (`SynthDef::EXTRA_STATE`, lines
    `x <index> <value>`), for example the motion recordings of Supernova or
-   the voice name of FM6. A synth that has data files next to its plugin
+   the voice name of FM6. A synth with the Mod kit (`SynthDef::KIT`) keeps
+   its routes in the line `kit 1 <RON>`, a synth with user wavetables
+   (`SynthDef::WAVES`, Supernova) keeps its tables in the line `waves <N>
+   <RON>`. The main thread makes the band-limited tables, and the audio
+   thread gets the kit and the tables through a lock-free mailbox
+   (`sounder_synths::mailbox`). A synth that has data files next to its plugin
    file (the samples of Workstation) gets the plugin path from
    `SynthDef::set_bundle_path`. The MIDI channel of a note goes to
    `SynthEngine::note_on_channel` and `note_off_channel`.
@@ -251,8 +256,8 @@ only if `SOUNDER_WINDOWS` names it.
 | `sounder-synths` | Shared code of the Sounder synth plugins: CLAP glue, parameters and state, voice allocation, MIDI expression, glide, arpeggiator, test harness. |
 | `sounder-sketch` | Sketch: a small subtractive synth plugin, the example of `sounder-synths`. |
 | `sounder-mono`   | Mono: a monophonic analog type synth plugin with a multimode filter and an arpeggiator. |
-| `sounder-supernova` | Supernova: a polyphonic virtual analog synth plugin with a supersaw, dual and split modes, motion control and effects. |
-| `sounder-fm6`    | FM6: a six-operator FM synth plugin with 32 algorithms and the SysEx voice format of the reference. Sounder uses its `sysex` module for the SysEx import and export. |
+| `sounder-supernova` | Supernova: a polyphonic virtual analog synth plugin with a supersaw, a wavetable oscillator with 16 unison copies, two inserts in each voice, dual and split modes, motion control and effects. |
+| `sounder-fm6`    | FM6: an FM synth plugin with 32 algorithms of six operators, a free matrix of eight operators, wavetable waves, the Mod kit and the SysEx voice format of the reference. Sounder uses its `sysex` module for the SysEx import and export. |
 | `sounder-workstation` | Workstation: a sample-based synth plugin with multisamples, programs of one or two oscillators, two effects and combis of 8 timbres. |
 | `sounder-ui`     | User interface.                                               |
 

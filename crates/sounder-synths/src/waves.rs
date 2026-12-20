@@ -1,0 +1,122 @@
+//! The wavetables of a synth: the state line and the band-limited banks.
+//!
+//! - The tables and the remap curves ([`WavePatch`]) are one state line
+//!   `waves <version> <patch>` ([`encode_waves`], [`decode_waves`]). Synth v2
+//!   presets and the plugin states with [`crate::SynthDef::WAVES`] use the
+//!   same line. A state without the line has no tables.
+//! - [`WaveBanks`] are the band-limited copies of the tables of a patch. The
+//!   main thread makes them at a state load and gives them to the audio
+//!   thread through a [`crate::mailbox::Mailbox`]: the audio thread never
+//!   makes or frees a table.
+
+use std::sync::Arc;
+
+use sounder_core::wave::OSCILLATORS;
+pub use sounder_core::wave::WavePatch;
+use sounder_dsp::wavebank::{self, WaveBank};
+
+/// The first word of the state line of the wavetables.
+pub const WAVES_WORD: &str = "waves";
+
+/// The version of the wavetable line with a factory table by its name
+/// (version 1 lines have only samples). A load ignores a line of another
+/// version.
+pub const WAVES_VERSION: u32 = 2;
+
+/// The version of a wavetable line without factory tables: older builds read it.
+const WAVES_SAMPLES_VERSION: u32 = 1;
+
+/// Give the state line of the wavetables and the remap curves `waves` with
+/// its line end, or an empty text for an empty patch. The samples are Base64
+/// text in the RON line.
+pub fn encode_waves(waves: &WavePatch) -> String {
+    if waves.is_empty() {
+        return String::new();
+    }
+    // A patch has only names, Base64 text and numbers: the RON text does not fail.
+    let text = ron::to_string(waves).unwrap_or_default();
+    let factory = waves.tables.iter().flatten().any(|t| t.is_factory());
+    let version = if factory {
+        WAVES_VERSION
+    } else {
+        WAVES_SAMPLES_VERSION
+    };
+    format!("{WAVES_WORD} {version} {text}\n")
+}
+
+/// Read the wavetable line of a state text. A state without a line, with a
+/// line of another version or with a bad line gives an empty patch.
+pub fn decode_waves(state: &str) -> WavePatch {
+    state
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix(WAVES_WORD)?.strip_prefix(' ')?;
+            let (version, text) = rest.split_once(' ')?;
+            matches!(version.parse(), Ok(WAVES_SAMPLES_VERSION | WAVES_VERSION)).then_some(text)
+        })
+        .and_then(|text| ron::from_str::<WavePatch>(text).ok())
+        .map(WavePatch::normalized)
+        .unwrap_or_default()
+}
+
+/// Give `state` with the wavetable line of `waves` in place of its old line.
+pub fn replace_waves(state: &str, waves: &WavePatch) -> String {
+    let mut text: String = state
+        .lines()
+        .filter(|line| !line.starts_with(WAVES_WORD))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    text.push_str(&encode_waves(waves));
+    text
+}
+
+/// The band-limited tables of the oscillators of a synth, `None` for an
+/// oscillator without a user table.
+#[derive(Debug, Default, Clone)]
+pub struct WaveBanks {
+    /// The bank of each oscillator.
+    pub banks: [Option<Arc<WaveBank>>; OSCILLATORS],
+}
+
+impl WaveBanks {
+    /// Make the banks of the tables of `waves` (main thread: it can take
+    /// 0.1 s for a large table). Equal tables share one bank.
+    pub fn new(waves: &WavePatch) -> Self {
+        Self {
+            banks: waves
+                .tables
+                .each_ref()
+                .map(|table| table.as_deref().map(wavebank::bank)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_core::wavefactory;
+
+    use super::*;
+
+    #[test]
+    fn the_wave_line_reads_back_and_replaces_the_old_line() {
+        let mut waves = WavePatch::default();
+        waves.tables[0] = wavefactory::table("PWM").map(Arc::new);
+        let line = encode_waves(&waves);
+        assert!(
+            line.starts_with("waves 2 (") && line.ends_with('\n'),
+            "{line}"
+        );
+        // A factory table keeps only its name: the line is short.
+        assert!(line.len() < 200, "{}", line.len());
+        let state = format!("sounder-synth 1\n1 2\n{line}");
+        assert_eq!(decode_waves(&state), waves);
+        let empty = replace_waves(&state, &WavePatch::default());
+        assert_eq!(empty, "sounder-synth 1\n1 2\n");
+        assert!(decode_waves(&empty).is_empty());
+        assert!(decode_waves("waves 3 ()\n").is_empty());
+        assert_eq!(decode_waves(&replace_waves(&empty, &waves)), waves);
+        let banks = WaveBanks::new(&waves);
+        assert_eq!(banks.banks[0].as_ref().map(|b| b.frame_count()), Some(32));
+        assert!(banks.banks[1].is_none());
+    }
+}
