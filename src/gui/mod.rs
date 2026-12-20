@@ -61,6 +61,7 @@ mod step_sequencer;
 mod synth_header;
 mod synth_layouts;
 mod synth_panel;
+mod synth_skin;
 mod synth_ui;
 mod tabs;
 mod tools;

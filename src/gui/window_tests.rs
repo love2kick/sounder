@@ -4131,3 +4131,133 @@ fn each_kit_synth_shows_the_rail_and_makes_a_route_with_clicks() {
         );
     });
 }
+
+/// Give the rectangles of the knobs in the device panel.
+fn panel_knobs(harness: &Harness<'static, SounderApp>) -> Vec<Rect> {
+    let panel = harness.state().layout_rects.1;
+    harness
+        .query_all_by(|node| node.role() == egui::accesskit::Role::Slider)
+        .map(|node| node.rect())
+        // The knobs, not the slider of "Mutate".
+        .filter(|rect| panel.contains_rect(*rect) && rect.height() > 30.0)
+        .collect()
+}
+
+/// W-049: each synth panel has the fill of its skin and knob cells of its
+/// density in both themes. A drag turns a `Cap` knob (Synth classic) like
+/// a `Ring` knob: the style changes only the paint.
+#[test]
+fn each_synth_has_its_skin_and_a_cap_knob_turns() {
+    use super::synth_skin::{self, SkinColors};
+    for theme in [crate::settings::Theme::Dark, crate::settings::Theme::Light] {
+        let mut harness = window_with(|settings| settings.theme = theme);
+        each_synth(&mut harness, |harness, track, synth| {
+            let skin = {
+                let project = controller(harness).project();
+                let instrument = project.track(track).and_then(|t| t.instrument.as_ref());
+                synth_skin::instrument_skin(instrument.unwrap()).expect("a skin")
+            };
+            let colors = SkinColors::of(skin, &harness.ctx.global_style().visuals);
+            let filled = harness.output().shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::epaint::Shape::Rect(rect) if rect.fill == colors.panel)
+            });
+            assert!(filled, "{synth} ({theme:?}): the panel fill of the skin");
+            let cell = sounder_ui::knob::KNOB_CELL * skin.density;
+            for rect in &panel_knobs(harness) {
+                assert!(
+                    (rect.size() - cell).length() < 0.5,
+                    "{synth}: a knob of {:?}, not {cell:?}",
+                    rect.size()
+                );
+            }
+        });
+        // Synth (classic) has `Cap` knobs: a drag up turns one.
+        let track = builtin_track(&mut harness, InstrumentKind::Synth);
+        let before = instrument_values(&harness, track);
+        let knob = panel_knobs(&harness)[0];
+        drag(
+            &mut harness,
+            knob.center(),
+            knob.center() - Vec2::new(0.0, 40.0),
+        );
+        frames(&mut harness, 2);
+        assert_ne!(
+            instrument_values(&harness, track),
+            before,
+            "a drag turns the Cap knob"
+        );
+    }
+}
+
+/// W-049: the one page of Sketch fits 700 × 160 points: no tabs, all
+/// blocks in one row of two knob rows.
+#[test]
+fn the_sketch_panel_fits_700_by_160() {
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_sketch::ID);
+    assert!(
+        harness
+            .query_all_by(|node| node.role() == egui::accesskit::Role::Tab)
+            .all(|node| !harness.state().layout_rects.1.contains_rect(node.rect())),
+        "Sketch has no tabs"
+    );
+    let controls: Vec<Rect> = panel_knobs(&harness)
+        .into_iter()
+        .chain(
+            step_menus(&harness, track)
+                .into_iter()
+                .map(|(_, rect)| rect),
+        )
+        .collect();
+    let infos = sounder_sketch::PARAMS.len();
+    assert_eq!(controls.len(), infos, "all parameters on one page");
+    let all = controls
+        .iter()
+        .fold(Rect::NOTHING, |all, rect| all.union(*rect));
+    // The block titles take one line above the knobs.
+    assert!(
+        all.width() <= 700.0 && all.height() + 20.0 <= 160.0,
+        "Sketch takes {:?}",
+        all.size()
+    );
+}
+
+/// W-050 (D107): the Session, Arrangement and Mixer headers show the badge
+/// of the instrument of each track: its code in the accent of its synth.
+#[test]
+fn the_track_headers_show_the_instrument_badge() {
+    // The Session view shows a new track.
+    let mut harness = window();
+    plugin_track(&mut harness, sounder_supernova::ID);
+    let painted = |harness: &Harness<'static, SounderApp>, code: &str| {
+        let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+        texts_in(harness, all).iter().any(|(text, _)| text == code)
+    };
+    frames(&mut harness, 2);
+    assert!(painted(&harness, "SN"), "Session: the Supernova badge");
+    // The first track is in view in the Arrangement, the first MIDI track
+    // in the Mixer (its instrument line has the badge).
+    let (first, midi) = {
+        let tracks = controller(&harness).project().tracks();
+        let midi = tracks.iter().find(|t| t.is_midi()).unwrap();
+        let badge = super::synth_skin::badge;
+        (badge(&tracks[0]).0, badge(midi).0)
+    };
+    for (view, code) in [(View::Arrangement, first), (View::Mixer, midi)] {
+        harness.state_mut().view = view;
+        frames(&mut harness, 4);
+        assert!(painted(&harness, code), "{view:?}: the badge {code}");
+    }
+    let project = controller(&harness).project();
+    let model = project
+        .tracks()
+        .iter()
+        .find(|t| {
+            t.instrument
+                .as_ref()
+                .is_some_and(|i| i.name() == "Supernova")
+        })
+        .expect("the demo has Supernova");
+    let (code, skin) = super::synth_skin::badge(model);
+    assert_eq!((code, skin.map(|s| s.name)), ("SN", Some("Supernova")));
+}

@@ -1,0 +1,549 @@
+//! The skins of the synth panels: one look for each synth, on the same
+//! shared widgets.
+//!
+//! A [`SynthSkin`] is data: the accent colors for the dark and the light
+//! theme, the panel fill, the knob style, the knob density, the font of the
+//! numbers, the tabs and the header. [`apply`] puts the skin on a part of
+//! the window: the knobs, the tabs, the displays and the source rail take
+//! the accent from `visuals.selection`, so no widget has a copy for a skin.
+//!
+//! The colors that [`apply`] sets come from the accent: [`SkinColors::of`]
+//! moves the accent to a luminance that keeps a contrast of 3:1 between the
+//! panel, the knob arcs and the lines (see the tests).
+
+use eframe::egui::{self, Color32, Rgba, Stroke, Ui, Visuals};
+use sounder_model::{InstrumentKind, InstrumentModel, TrackModel};
+pub use sounder_ui::knob::KnobStyle;
+
+/// The tabs of the pages of a synth panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tabs {
+    /// One row of tabs.
+    Row,
+    /// The tabs in module groups with a separator between the groups, and
+    /// the signal path at the right (Synth v2).
+    Modules,
+    /// No tabs: the synth has one page.
+    None,
+}
+
+/// The preset header of a synth panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Header {
+    /// All buttons: presets, tags, Save, Init, Random, A/B, Mutate.
+    Full,
+    /// The presets, Save, Init and A/B only.
+    Compact,
+}
+
+/// The hero view of the first page of a synth (phase 114 shows them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hero {
+    /// The unison spread of Supernova.
+    UnisonSpread,
+    /// The one page of Mono with the module frames and the sequencer.
+    OnePage,
+    /// The operator graph of FM6 with the knobs of the selected operator.
+    FmRouting,
+    /// The program list, the zone map and the part strips of Workstation.
+    Rompler,
+}
+
+/// The fill and the frame of a synth panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelStyle {
+    /// A fill of its own (dark, light), or `None` for the panel fill of the
+    /// theme with a little of the accent.
+    pub fill: Option<(Color32, Color32)>,
+    /// A frame around each block of a page in place of the separator.
+    pub frames: bool,
+    /// A line in the accent color along the top of the panel.
+    pub top_line: bool,
+}
+
+/// The look of one synth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SynthSkin {
+    /// The name of the synth.
+    pub name: &'static str,
+    /// The code of the instrument badge in the track headers (2 or 3 letters).
+    pub code: &'static str,
+    /// The accent color (dark theme, light theme).
+    pub accent: (Color32, Color32),
+    /// The panel fill and frames.
+    pub panel: PanelStyle,
+    /// The style of the knobs.
+    pub knob: KnobStyle,
+    /// The scale of the knob cells (1.0: [`sounder_ui::knob::KNOB_CELL`]).
+    pub density: f32,
+    /// Show the knob values in the monospace font.
+    pub monospace: bool,
+    /// The page tabs.
+    pub tabs: Tabs,
+    /// The preset header.
+    pub header: Header,
+    /// The hero view of the first page, or `None`.
+    pub home: Option<Hero>,
+}
+
+/// Give a color from its hex code `0xRRGGBB`.
+const fn hex(code: u32) -> Color32 {
+    Color32::from_rgb((code >> 16) as u8, (code >> 8) as u8, code as u8)
+}
+
+/// The panel of a skin without a fill of its own.
+const PLAIN: PanelStyle = PanelStyle {
+    fill: None,
+    frames: false,
+    top_line: false,
+};
+
+/// The skin of the built-in synth (version 2): the workbench. The reference skin.
+pub const SYNTH_V2: SynthSkin = SynthSkin {
+    name: "Synth",
+    code: "S2",
+    accent: (hex(0x5A9BE6), hex(0x2F6FBF)),
+    panel: PLAIN,
+    knob: KnobStyle::Ring,
+    density: 1.0,
+    monospace: false,
+    tabs: Tabs::Modules,
+    header: Header::Full,
+    home: None,
+};
+
+/// The skin of Supernova: the wall of sound.
+pub const SUPERNOVA: SynthSkin = SynthSkin {
+    name: "Supernova",
+    code: "SN",
+    accent: (hex(0xC86BFF), hex(0x8A3FD1)),
+    panel: PanelStyle {
+        top_line: true,
+        ..PLAIN
+    },
+    knob: KnobStyle::Ring,
+    density: 1.0,
+    monospace: false,
+    tabs: Tabs::Row,
+    header: Header::Full,
+    home: Some(Hero::UnisonSpread),
+};
+
+/// The skin of Mono: the hardware.
+pub const MONO: SynthSkin = SynthSkin {
+    name: "Mono",
+    code: "MO",
+    accent: (hex(0xFFB03B), hex(0xC7730A)),
+    panel: PanelStyle {
+        fill: Some((hex(0x24201C), hex(0xF1E9DD))),
+        frames: true,
+        top_line: false,
+    },
+    knob: KnobStyle::Cap,
+    density: 0.9,
+    monospace: true,
+    tabs: Tabs::Row,
+    header: Header::Full,
+    home: Some(Hero::OnePage),
+};
+
+/// The skin of FM6: the algorithm.
+pub const FM6: SynthSkin = SynthSkin {
+    name: "FM6",
+    code: "FM",
+    accent: (hex(0x4FE3C1), hex(0x0E8C73)),
+    panel: PanelStyle {
+        fill: Some((hex(0x16202A), hex(0xE4EEF2))),
+        frames: false,
+        top_line: false,
+    },
+    knob: KnobStyle::Slim,
+    density: 1.0,
+    monospace: true,
+    tabs: Tabs::Row,
+    header: Header::Full,
+    home: Some(Hero::FmRouting),
+};
+
+/// The skin of Workstation: the rompler.
+pub const WORKSTATION: SynthSkin = SynthSkin {
+    name: "Workstation",
+    code: "WS",
+    accent: (hex(0x6FB7E8), hex(0x1F6F9F)),
+    panel: PLAIN,
+    knob: KnobStyle::Ring,
+    density: 0.9,
+    monospace: false,
+    tabs: Tabs::Row,
+    header: Header::Full,
+    home: Some(Hero::Rompler),
+};
+
+/// The skin of Sketch: one page for a fast idea.
+pub const SKETCH: SynthSkin = SynthSkin {
+    name: "Sketch",
+    code: "SK",
+    accent: (hex(0xB8E04A), hex(0x6E8F12)),
+    panel: PLAIN,
+    knob: KnobStyle::Slim,
+    density: 0.8,
+    monospace: false,
+    tabs: Tabs::None,
+    header: Header::Compact,
+    home: None,
+};
+
+/// The skin of the first built-in synth: the vintage.
+pub const CLASSIC: SynthSkin = SynthSkin {
+    name: "Synth (classic)",
+    code: "S1",
+    accent: (hex(0xD9B36C), hex(0x8A6420)),
+    panel: PLAIN,
+    knob: KnobStyle::Cap,
+    density: 1.0,
+    monospace: false,
+    tabs: Tabs::Row,
+    header: Header::Full,
+    home: None,
+};
+
+/// The skin of a Sounder Patch: the Sounder gray.
+pub const PATCH: SynthSkin = SynthSkin {
+    name: "Sounder Patch",
+    code: "PT",
+    accent: (hex(0x9AA4B0), hex(0x5B6673)),
+    panel: PLAIN,
+    knob: KnobStyle::Ring,
+    density: 1.0,
+    monospace: false,
+    tabs: Tabs::Row,
+    header: Header::Compact,
+    home: None,
+};
+
+/// All skins, for the tests.
+#[cfg(test)]
+pub const ALL: [&SynthSkin; 8] = [
+    &SYNTH_V2,
+    &SUPERNOVA,
+    &MONO,
+    &FM6,
+    &WORKSTATION,
+    &SKETCH,
+    &CLASSIC,
+    &PATCH,
+];
+
+/// Give the skin of the Sounder synth plugin `plugin_id`, or `None` for another plugin.
+pub fn plugin_skin(plugin_id: &str) -> Option<&'static SynthSkin> {
+    match plugin_id {
+        sounder_supernova::ID => Some(&SUPERNOVA),
+        sounder_mono::ID => Some(&MONO),
+        sounder_fm6::ID => Some(&FM6),
+        sounder_workstation::ID => Some(&WORKSTATION),
+        sounder_sketch::ID => Some(&SKETCH),
+        _ => None,
+    }
+}
+
+/// Give the skin of `instrument`, or `None` for an instrument without a synth panel.
+pub fn instrument_skin(instrument: &InstrumentModel) -> Option<&'static SynthSkin> {
+    match (&instrument.plugin, instrument.kind) {
+        (Some(plugin), _) => plugin_skin(&plugin.id),
+        (None, InstrumentKind::Synth2) => Some(&SYNTH_V2),
+        (None, InstrumentKind::Synth) => Some(&CLASSIC),
+        (None, InstrumentKind::Patch) => Some(&PATCH),
+        _ => None,
+    }
+}
+
+/// Give the badge of the instrument of `track`: its code (2 or 3 letters)
+/// and the skin for the color (`None`: the gray of the theme).
+pub fn badge(track: &TrackModel) -> (&'static str, Option<&'static SynthSkin>) {
+    let Some(instrument) = &track.instrument else {
+        return match () {
+            () if track.is_midi() => ("MI", None),
+            () if track.routing.group => ("GR", None),
+            () => ("AU", None),
+        };
+    };
+    if let Some(skin) = instrument_skin(instrument) {
+        return (skin.code, Some(skin));
+    }
+    let code = match instrument.kind {
+        InstrumentKind::Drums => "DR",
+        InstrumentKind::Sampler => "SM",
+        InstrumentKind::Rack => "RK",
+        InstrumentKind::External => "EX",
+        _ => "PL",
+    };
+    (code, None)
+}
+
+/// Show the badge of the instrument of `track`: its code on the accent
+/// color of its synth. The hover text is the caller's.
+pub fn show_badge(ui: &mut Ui, track: &TrackModel) -> egui::Response {
+    let size = badge_size(ui, track);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        paint_badge(ui, rect.left_center(), track, BADGE_FONT);
+    }
+    response
+}
+
+/// Give the size of the badge of the instrument of `track`.
+pub fn badge_size(ui: &Ui, track: &TrackModel) -> egui::Vec2 {
+    let (galley, _) = badge_text(ui, track, BADGE_FONT);
+    galley.size() + padding(BADGE_FONT)
+}
+
+/// Paint the badge of the instrument of `track` with its code at `font`
+/// points and its left edge in the middle at `left`. Give its rectangle.
+pub fn paint_badge(ui: &Ui, left: egui::Pos2, track: &TrackModel, font: f32) -> egui::Rect {
+    let (galley, fill) = badge_text(ui, track, font);
+    let size = galley.size() + padding(font);
+    let rect = egui::Rect::from_min_size(left - egui::vec2(0.0, size.y / 2.0), size);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, fill);
+    painter.galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    rect
+}
+
+/// The font size of the code of a badge in points.
+pub const BADGE_FONT: f32 = 9.0;
+
+/// Give the space around the code of a badge with the `font` size.
+fn padding(font: f32) -> egui::Vec2 {
+    egui::vec2(font * 0.5, 1.0)
+}
+
+/// Give the code of the badge of the instrument of `track` as text in its
+/// color and the fill of the badge.
+fn badge_text(ui: &Ui, track: &TrackModel, font: f32) -> (std::sync::Arc<egui::Galley>, Color32) {
+    let (code, skin) = badge(track);
+    let visuals = ui.visuals();
+    let fill = match skin {
+        Some(skin) => accent(skin, visuals.dark_mode),
+        None => visuals.widgets.inactive.bg_fill,
+    };
+    let text = match skin {
+        Some(_) => on_color(fill),
+        None => visuals.text_color(),
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(code.to_owned(), egui::FontId::monospace(font), text);
+    (galley, fill)
+}
+
+/// Give the accent of `skin` for the dark or the light theme.
+pub fn accent(skin: &SynthSkin, dark: bool) -> Color32 {
+    if dark { skin.accent.0 } else { skin.accent.1 }
+}
+
+/// Give black or white: the color with more contrast on `fill`.
+pub fn on_color(fill: Color32) -> Color32 {
+    if contrast(Color32::BLACK, fill) >= contrast(Color32::WHITE, fill) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// The contrast that [`SkinColors`] keeps between the panel, the fill and the line.
+const CONTRAST: f32 = 3.1;
+
+/// The part of the accent in the panel fill of a skin without a fill of its own.
+const TINT: (f32, f32) = (0.05, 0.05);
+
+/// The colors that a skin puts on the widgets in one theme.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkinColors {
+    /// The panel fill.
+    pub panel: Color32,
+    /// The fill of the knob arcs and the selected tabs (`selection.bg_fill`).
+    pub fill: Color32,
+    /// The lines of the displays and the text of the selected tabs (`selection.stroke`).
+    pub line: Color32,
+    /// The background of the source rail (`faint_bg_color`).
+    pub faint: Color32,
+}
+
+impl SkinColors {
+    /// Give the colors of `skin` on the theme `visuals`.
+    pub fn of(skin: &SynthSkin, visuals: &Visuals) -> Self {
+        let dark = visuals.dark_mode;
+        let accent = accent(skin, dark);
+        let panel = match skin.panel.fill {
+            Some((on_dark, on_light)) => {
+                if dark {
+                    on_dark
+                } else {
+                    on_light
+                }
+            }
+            None => {
+                let tint = if dark { TINT.0 } else { TINT.1 };
+                visuals.panel_fill.lerp_to_gamma(accent, tint)
+            }
+        };
+        let back = luminance(panel);
+        let (fill, line) = if dark {
+            // A dark fill that still stands out from the panel, a bright line.
+            let fill = (CONTRAST * (back + 0.05) - 0.05).max(0.18);
+            let line = (CONTRAST * (fill + 0.05) - 0.05).max(luminance(accent));
+            (fill, line)
+        } else {
+            // A fill that stands out from the light panel, a darker line.
+            let fill = ((back + 0.05) / CONTRAST - 0.05).min(0.25);
+            let line = ((fill + 0.05) / CONTRAST - 0.05).min(luminance(accent));
+            (fill, line)
+        };
+        Self {
+            panel,
+            fill: with_luminance(accent, fill),
+            line: with_luminance(accent, line),
+            faint: panel.lerp_to_gamma(accent, 2.0 * TINT.0),
+        }
+    }
+}
+
+/// Show `add` with `skin` (nothing changes for `None`): the panel fill, the
+/// accent in `visuals.selection` and the top line of the skin.
+pub fn apply<R>(ui: &mut Ui, skin: Option<&SynthSkin>, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let Some(skin) = skin else {
+        return add(ui);
+    };
+    let colors = SkinColors::of(skin, ui.visuals());
+    let shown = egui::Frame::new()
+        .fill(colors.panel)
+        .corner_radius(3)
+        .show(ui, |ui| {
+            let visuals = ui.visuals_mut();
+            visuals.selection.bg_fill = colors.fill;
+            visuals.selection.stroke.color = colors.line;
+            visuals.panel_fill = colors.panel;
+            visuals.faint_bg_color = colors.faint;
+            add(ui)
+        });
+    if skin.panel.top_line {
+        let rect = shown.response.rect;
+        ui.painter()
+            .hline(rect.x_range(), rect.top(), Stroke::new(2.0, colors.line));
+    }
+    shown.inner
+}
+
+/// Give the relative luminance of `color` (0 to 1, WCAG).
+fn luminance(color: Color32) -> f32 {
+    let rgba = Rgba::from(color);
+    0.2126 * rgba.r() + 0.7152 * rgba.g() + 0.0722 * rgba.b()
+}
+
+/// Give the contrast ratio of two colors (1 to 21, WCAG).
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Give `color` with the luminance `target`: darker in the same hue, or
+/// lighter to white.
+fn with_luminance(color: Color32, target: f32) -> Color32 {
+    let rgba = Rgba::from(color);
+    let now = luminance(color).max(1e-4);
+    let target = target.clamp(0.0, 1.0);
+    // Scale only the color: the alpha stays 1.
+    let (r, g, b) = (rgba.r(), rgba.g(), rgba.b());
+    let moved = if target <= now {
+        let k = target / now;
+        Rgba::from_rgb(r * k, g * k, b * k)
+    } else {
+        let t = (target - now) / (1.0 - now).max(1e-4);
+        let lift = |c: f32| c * (1.0 - t) + t;
+        Rgba::from_rgb(lift(r), lift(g), lift(b))
+    };
+    Color32::from(moved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The contrast rule: on the panel of each skin in both themes, the text
+    /// reaches 4.5:1, the lines, the knob arcs and the text of the selected
+    /// tabs 3:1, and the badge text 4.5:1 on the accent.
+    #[test]
+    fn each_skin_keeps_the_contrast_in_both_themes() {
+        for visuals in [Visuals::dark(), Visuals::light()] {
+            for skin in ALL {
+                let theme = if visuals.dark_mode { "dark" } else { "light" };
+                let colors = SkinColors::of(skin, &visuals);
+                let checks = [
+                    ("text on the panel", visuals.text_color(), colors.panel, 4.5),
+                    ("line on the panel", colors.line, colors.panel, 3.0),
+                    ("knob arc on the panel", colors.fill, colors.panel, 3.0),
+                    ("selected tab text", colors.line, colors.fill, 3.0),
+                    (
+                        "line on a display",
+                        colors.line,
+                        visuals.extreme_bg_color,
+                        3.0,
+                    ),
+                    ("line on the rail", colors.line, colors.faint, 3.0),
+                ];
+                for (what, a, b, least) in checks {
+                    let ratio = contrast(a, b);
+                    assert!(
+                        ratio >= least,
+                        "{} ({theme}): {what} {ratio:.2} < {least}",
+                        skin.name
+                    );
+                }
+                let fill = accent(skin, visuals.dark_mode);
+                let badge = contrast(on_color(fill), fill);
+                assert!(badge >= 4.5, "{} ({theme}): badge {badge:.2}", skin.name);
+            }
+        }
+    }
+
+    #[test]
+    fn each_skin_has_its_own_accent_code_and_plugin() {
+        for (n, a) in ALL.iter().enumerate() {
+            for b in &ALL[n + 1..] {
+                assert_ne!(a.accent, b.accent, "{} and {}", a.name, b.name);
+                assert_ne!(a.code, b.code, "{} and {}", a.name, b.name);
+            }
+            assert!((2..=3).contains(&a.code.len()), "{}", a.name);
+        }
+        for id in [
+            sounder_supernova::ID,
+            sounder_mono::ID,
+            sounder_fm6::ID,
+            sounder_workstation::ID,
+            sounder_sketch::ID,
+        ] {
+            assert!(plugin_skin(id).is_some(), "{id} has a skin");
+            assert!(
+                super::super::synth_layouts::plugin_layout(id).is_some(),
+                "{id} has a layout"
+            );
+        }
+        assert_eq!(plugin_skin("com.other.synth"), None);
+    }
+
+    #[test]
+    fn a_color_moves_to_the_target_luminance() {
+        let violet = hex(0xC86BFF);
+        for target in [0.05, 0.18, 0.6, 0.9] {
+            let moved = with_luminance(violet, target);
+            assert_eq!(moved.a(), 255, "{target}: opaque");
+            let moved = luminance(moved);
+            assert!((moved - target).abs() < 0.02, "{target}: {moved}");
+        }
+        assert!(contrast(Color32::BLACK, Color32::WHITE) > 20.0);
+    }
+}

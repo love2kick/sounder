@@ -27,7 +27,7 @@ use sounder_dsp::ParamInfo;
 use sounder_engine::DeviceId;
 use sounder_model::{MacroTarget, RackOwner};
 use sounder_plugin::Owner;
-use sounder_ui::knob::{self, KNOB_CELL, KnobText};
+use sounder_ui::knob::{self, KNOB_CELL, KnobStyle, KnobText};
 
 use super::actions::Action;
 use super::layouts::Layout as HandLayout;
@@ -111,7 +111,8 @@ pub struct ParamTarget<L, A> {
 /// `layout` is the hand-made layout of a built-in device, or `None` for the
 /// sections of the parameter groups. `values` has the current values (a
 /// missing value shows the default). `kit` is the Mod kit of a synth with
-/// the kit: its rings and chip drops go on the knobs.
+/// the kit: its rings and chip drops go on the knobs. `skin` is the look of
+/// the knobs of a synth (see [`Knobs::with_skin`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "the panel needs the parameters, their values, the layout and the targets of one device"
@@ -125,6 +126,7 @@ pub fn show_device<L, A>(
     layout: Option<HandLayout>,
     target: &ParamTarget<L, A>,
     kit: Option<&super::mod_kit::KitView<'_>>,
+    skin: Option<&super::synth_skin::SynthSkin>,
     actions: &mut Vec<Action>,
 ) where
     L: Fn(usize) -> Option<LearnTarget>,
@@ -133,7 +135,9 @@ pub fn show_device<L, A>(
     let all: Vec<f32> = (0..infos.len())
         .map(|index| values.get(index).copied().unwrap_or(infos[index].default))
         .collect();
-    let knobs = Knobs::new(controller, Id::unique(id_salt), infos, &all, target).with_kit(kit);
+    let knobs = Knobs::new(controller, Id::unique(id_salt), infos, &all, target)
+        .with_kit(kit)
+        .with_skin(skin);
     let sections = sections(infos, layout);
     if !target.favorites.is_empty() {
         let favorites = Section {
@@ -364,6 +368,29 @@ pub struct Knobs<'a, L, A> {
     kit: Option<&'a super::mod_kit::KitView<'a>>,
     /// The names that replace the parameter names (a Sounder Patch names its knobs).
     names: Option<&'a [String]>,
+    /// The knob style, the cell scale and the value font of the synth skin.
+    look: Look,
+}
+
+/// The look of the knobs of a [`Knobs`] (see [`super::synth_skin::SynthSkin`]).
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    style: KnobStyle,
+    scale: f32,
+    monospace: bool,
+    /// Each step menu takes one column (a short form of a long step name).
+    narrow_steps: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            style: KnobStyle::Ring,
+            scale: 1.0,
+            monospace: false,
+            narrow_steps: false,
+        }
+    }
 }
 
 impl<'a, L, A> Knobs<'a, L, A>
@@ -388,6 +415,34 @@ where
             extra_menu: None,
             kit: None,
             names: None,
+            look: Look::default(),
+        }
+    }
+
+    /// Paint the knobs in the style of `skin` and scale the knob cells by
+    /// its density (no change for `None`).
+    pub fn with_skin(mut self, skin: Option<&super::synth_skin::SynthSkin>) -> Self {
+        if let Some(skin) = skin {
+            self.look = Look {
+                style: skin.knob,
+                scale: skin.density,
+                monospace: skin.monospace,
+                narrow_steps: skin.tabs == super::synth_skin::Tabs::None,
+            };
+        }
+        self
+    }
+
+    /// Give the scale of the knob cells (1.0: [`KNOB_CELL`]).
+    pub fn scale(&self) -> f32 {
+        self.look.scale
+    }
+
+    /// Give the number of knob columns (1 or 2) of parameter `index` (see [`step_span`]).
+    pub fn span(&self, ui: &Ui, index: usize) -> usize {
+        match self.infos.get(index) {
+            Some(info) if !self.look.narrow_steps => step_span(ui, info, self.look.scale),
+            _ => 1,
         }
     }
 
@@ -511,8 +566,7 @@ where
         gap: f32,
         mut show: impl FnMut(&mut Ui, usize),
     ) {
-        let span =
-            |ui: &Ui, index: usize| self.infos.get(index).map_or(1, |info| step_span(ui, info));
+        let span = |ui: &Ui, index: usize| self.span(ui, index);
         let rows = params.len().div_ceil(columns.max(1)).max(1);
         let spans: usize = params.iter().map(|&index| span(ui, index)).sum();
         let columns = spans.div_ceil(rows).max(columns).max(1);
@@ -557,9 +611,9 @@ where
         // A knob out of view takes its place and its name for the window
         // tools, and skips the texts, the rules and the paint.
         let size = if info.steps.is_empty() {
-            KNOB_CELL
+            KNOB_CELL * self.look.scale
         } else {
-            cell_size(step_span(ui, info))
+            cell_size(self.span(ui, index), self.look.scale)
         };
         let cell = egui::Rect::from_min_size(ui.cursor().min, size);
         if !ui.is_rect_visible(cell) && ui.data(|d| d.get_temp::<String>(id.with("text")).is_none())
@@ -589,9 +643,18 @@ where
         let response = ui
             .add_enabled_ui(enabled, |ui| {
                 if info.steps.is_empty() {
-                    continuous(ui, id, info, &name, &mark, value, &action, actions)
+                    continuous(
+                        ui,
+                        id,
+                        info,
+                        (&name, &mark),
+                        self.look,
+                        value,
+                        &action,
+                        actions,
+                    )
                 } else {
-                    stepped(ui, id, info, &name, &mark, value, &action, actions)
+                    stepped(ui, id, info, &name, &mark, size, value, &action, actions)
                 }
             })
             .inner;
@@ -699,18 +762,19 @@ fn continuous(
     ui: &mut Ui,
     id: Id,
     info: &ParamInfo,
-    name: &str,
-    mark: &str,
+    (name, mark): (&str, &str),
+    look: Look,
     value: f32,
     action: &impl Fn(f32) -> Action,
     actions: &mut Vec<Action>,
 ) -> Response {
     if let Some(mut text) = ui.data(|d| d.get_temp::<String>(id.with("text"))) {
-        return cell(ui, KNOB_CELL, name, |ui| {
+        let size = KNOB_CELL * look.scale;
+        return cell(ui, size, name, |ui| {
             let response = ui.add(
                 TextEdit::singleline(&mut text)
                     .id(id.with("edit"))
-                    .desired_width(KNOB_CELL.x - 4.0),
+                    .desired_width(size.x - 4.0),
             );
             if !response.has_focus() && !response.lost_focus() {
                 response.request_focus();
@@ -730,15 +794,18 @@ fn continuous(
     }
 
     let position = info.to_normalized(value);
-    let response = knob::knob(
+    let response = knob::knob_scaled(
         ui,
+        look.scale,
         position,
         &KnobText {
             name,
             value: &info.format(value),
             mark,
+            monospace: look.monospace,
         },
         info.min < 0.0 && (info.min + info.max).abs() < f32::EPSILON,
+        &look.style,
     );
     let pending = id.with("pending click");
     if response.double_clicked() {
@@ -778,7 +845,7 @@ fn continuous(
     })
 }
 
-/// Show the menu of a stepped parameter in a knob cell.
+/// Show the menu of a stepped parameter in a knob cell of `size`.
 #[expect(
     clippy::too_many_arguments,
     reason = "one menu needs the parameter, its texts, its value and its action"
@@ -789,6 +856,7 @@ fn stepped(
     info: &ParamInfo,
     name: &str,
     mark: &str,
+    size: egui::Vec2,
     value: f32,
     action: &impl Fn(f32) -> Action,
     actions: &mut Vec<Action>,
@@ -799,7 +867,6 @@ fn stepped(
     } else {
         format!("{name} · {mark}")
     };
-    let size = cell_size(step_span(ui, info));
     cell(ui, size, &label, |ui| {
         let width = size.x - 4.0;
         ComboBox::from_id_salt(id)
@@ -834,11 +901,11 @@ fn step_text_width(ui: &Ui, width: f32) -> f32 {
 /// The space between two knob cells of a row in points.
 const CELL_GAP: f32 = 4.0;
 
-/// Give the number of knob columns (1 or 2) of the control of `info`: a
-/// step menu takes two when its longest step name does not fit into one
-/// column at the smallest font size.
-pub fn step_span(ui: &Ui, info: &ParamInfo) -> usize {
-    let width = step_text_width(ui, KNOB_CELL.x - 4.0);
+/// Give the number of knob columns (1 or 2) of the control of `info` in
+/// knob cells of `scale`: a step menu takes two when its longest step name
+/// does not fit into one column at the smallest font size.
+pub fn step_span(ui: &Ui, info: &ParamInfo, scale: f32) -> usize {
+    let width = step_text_width(ui, KNOB_CELL.x * scale - 4.0);
     let font = egui::FontId::proportional(STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1]);
     let wide = info.steps.iter().any(|step| {
         let galley =
@@ -849,10 +916,11 @@ pub fn step_span(ui: &Ui, info: &ParamInfo) -> usize {
     if wide { 2 } else { 1 }
 }
 
-/// Give the size of a knob cell that takes `span` knob columns.
-fn cell_size(span: usize) -> egui::Vec2 {
+/// Give the size of a knob cell of `scale` that takes `span` knob columns.
+fn cell_size(span: usize, scale: f32) -> egui::Vec2 {
     let span = span.max(1) as f32;
-    egui::vec2(KNOB_CELL.x * span + CELL_GAP * (span - 1.0), KNOB_CELL.y)
+    let cell = KNOB_CELL * scale;
+    egui::vec2(cell.x * span + CELL_GAP * (span - 1.0), cell.y)
 }
 
 /// The font sizes that a step menu tries, the largest first.

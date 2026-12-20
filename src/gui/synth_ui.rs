@@ -33,6 +33,7 @@ use super::actions::Action;
 use super::mod_kit::{self, KitView};
 use super::params::Knobs;
 use super::source_rail;
+use super::synth_skin::{SynthSkin, Tabs};
 use crate::controller::{Controller, LearnTarget, VoiceTime};
 use crate::gui::info::Hint;
 
@@ -78,6 +79,56 @@ pub fn tabs(ui: &mut Ui, page: &mut usize, pages: &[(usize, &str)]) {
         {
             *page = index;
         }
+    }
+}
+
+/// Show the page tabs in module groups (see [`tabs`]) with a separator
+/// between two groups.
+pub fn module_tabs(ui: &mut Ui, page: &mut usize, groups: &[Vec<(usize, &str)>]) {
+    for (n, group) in groups.iter().enumerate() {
+        if n > 0 {
+            ui.separator();
+        }
+        tabs(ui, page, group);
+    }
+}
+
+/// Show the signal path of a synth: the `modules` from the left with a line
+/// between them. Module `lit` (the module of the open page) has the accent
+/// color. The path shows only if the row has the room for it.
+pub fn signal_path(ui: &mut Ui, modules: &[&str], lit: Option<usize>) {
+    let font = egui::FontId::proportional(10.0);
+    let visuals = ui.visuals();
+    let (accent, weak) = (visuals.selection.stroke.color, visuals.weak_text_color());
+    let galleys: Vec<_> = modules
+        .iter()
+        .enumerate()
+        .map(|(n, name)| {
+            let color = if lit == Some(n) { accent } else { weak };
+            ui.painter()
+                .layout_no_wrap((*name).to_owned(), font.clone(), color)
+        })
+        .collect();
+    const DASH: f32 = 10.0;
+    let width: f32 = galleys.iter().map(|g| g.size().x + 2.0 * DASH).sum::<f32>() - DASH;
+    if ui.available_width() < width + 8.0 {
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 14.0), Sense::hover());
+    let painter = ui.painter();
+    let mut x = rect.left();
+    let y = rect.center().y;
+    for (n, galley) in galleys.into_iter().enumerate() {
+        if n > 0 {
+            painter.hline(x..=x + DASH * 1.5, y, egui::Stroke::new(1.0, weak));
+            x += 2.0 * DASH;
+        }
+        let size = galley.size();
+        if lit == Some(n) {
+            painter.circle_filled(pos2(x + size.x / 2.0, rect.bottom()), 1.5, accent);
+        }
+        painter.galley(pos2(x, y - size.y / 2.0), galley, accent);
+        x += size.x;
     }
 }
 
@@ -464,7 +515,8 @@ pub const MOD_PAGE_NAME: &str = "Mod";
 
 /// Show the panel of a synth plugin of `track` from `layout`: the page tabs,
 /// then the blocks of the page. A synth with the Mod kit (`kit`) gets the
-/// source rail at the left and a last page "Mod".
+/// source rail at the left and a last page "Mod". `skin` sets the frames of
+/// the blocks and the one-page form (see [`super::synth_skin::Tabs::None`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "the panel needs the synth, its parameters, its knobs and its kit"
@@ -477,6 +529,7 @@ pub fn plugin_panel<L, A>(
     infos: &[ParamInfo],
     knobs: &Knobs<'_, L, A>,
     kit: Option<&KitView<'_>>,
+    skin: Option<&SynthSkin>,
     actions: &mut Vec<Action>,
 ) where
     L: Fn(usize) -> Option<LearnTarget>,
@@ -497,17 +550,30 @@ pub fn plugin_panel<L, A>(
         page = layout.pages.len();
     }
     let voices = Voices::of(ui, controller, track);
+    let one_page = skin.is_some_and(|skin| skin.tabs == Tabs::None);
     source_rail::with_rail(ui, kit, Some(&voices), actions, |ui, actions, narrow| {
-        ui.horizontal(|ui| {
-            tabs(ui, &mut page, &names);
-            if let Some(kit) = kit.filter(|_| narrow) {
-                ui.separator();
-                source_rail::sources_button(ui, kit, Some(&voices), actions);
-            }
-        });
+        // A one-page synth has no tab row (the narrow rail keeps its button).
+        if !one_page || names.len() > 1 || (narrow && kit.is_some()) {
+            ui.horizontal(|ui| {
+                tabs(ui, &mut page, &names);
+                if let Some(kit) = kit.filter(|_| narrow) {
+                    ui.separator();
+                    source_rail::sources_button(ui, kit, Some(&voices), actions);
+                }
+            });
+        }
         match layout.pages.get(page) {
             Some(shown) => {
-                plugin_page(ui, controller, track, shown, infos, knobs, &voices, actions)
+                let view = PageView {
+                    controller,
+                    track,
+                    infos,
+                    knobs,
+                    voices: &voices,
+                    frames: skin.is_some_and(|skin| skin.panel.frames),
+                    one_page,
+                };
+                view.show(ui, shown, actions);
             }
             None => {
                 if let Some(kit) = kit {
@@ -519,62 +585,120 @@ pub fn plugin_panel<L, A>(
     keep_page(ui, id, page);
 }
 
-/// Show the blocks of page `shown` of a synth plugin panel.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the page needs the synth, its parameters, its knobs and its voices"
-)]
-fn plugin_page<L, A>(
-    ui: &mut Ui,
-    controller: &Controller,
+/// The parts of a synth plugin panel that its pages need.
+struct PageView<'a, 'k, L, A> {
+    controller: &'a Controller,
     track: TrackId,
-    shown: &Page,
-    infos: &[ParamInfo],
-    knobs: &Knobs<'_, L, A>,
-    voices: &Voices,
-    actions: &mut Vec<Action>,
-) where
+    infos: &'a [ParamInfo],
+    knobs: &'a Knobs<'k, L, A>,
+    voices: &'a Voices,
+    /// A frame around each block in place of the separator.
+    frames: bool,
+    /// The one-page form: the display of a block goes into a free knob cell.
+    one_page: bool,
+}
+
+impl<L, A> PageView<'_, '_, L, A>
+where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
-    ui.horizontal_top(|ui| {
-        for (n, block) in shown.blocks.iter().enumerate() {
-            if n > 0 {
-                ui.separator();
+    /// Show the blocks of page `shown`.
+    fn show(&self, ui: &mut Ui, shown: &Page, actions: &mut Vec<Action>) {
+        ui.horizontal_top(|ui| {
+            if self.one_page {
+                // One page keeps the blocks close and the step menus narrow.
+                let spacing = ui.spacing_mut();
+                spacing.item_spacing.x = 4.0;
+                spacing.button_padding.x = 2.0;
+                spacing.icon_width = 8.0;
+                spacing.icon_spacing = 2.0;
             }
-            let params = block_params(block, infos);
-            // The table view is tall: its knobs go in one row.
-            let rows = if matches!(block.display, Display::Table { .. }) {
-                1
-            } else {
-                2
-            };
-            // A wide step menu takes two columns (see `params::step_span`).
-            let spans: usize = params
-                .iter()
-                .map(|&i| super::params::step_span(ui, &infos[i]))
-                .sum();
-            let columns = spans.div_ceil(rows).clamp(1, MAX_COLUMNS);
-            let names: Vec<&str> = params.iter().map(|&i| infos[i].name).collect();
-            let prefix = common_words(&names);
-            let section = if prefix.is_empty() {
-                block.title
-            } else {
-                prefix.as_str()
-            };
-            ui.vertical(|ui| {
-                ui.label(RichText::new(block.title).small().strong());
-                let width = COLUMN * columns.max(2) as f32;
-                display(
-                    ui, controller, track, block, width, infos, knobs, voices, actions,
-                );
-                knobs.rows(ui, &params, columns, 2.0, |ui, index| {
+            for (n, block) in shown.blocks.iter().enumerate() {
+                if self.frames {
+                    egui::Frame::new()
+                        .stroke(egui::Stroke::new(1.0, ui.visuals().selection.bg_fill))
+                        .corner_radius(3)
+                        .inner_margin(3)
+                        .show(ui, |ui| self.block(ui, block, actions));
+                } else {
+                    if n > 0 {
+                        let gap = if self.one_page { 2.0 } else { 6.0 };
+                        ui.add(egui::Separator::default().spacing(gap));
+                    }
+                    self.block(ui, block, actions);
+                }
+            }
+        });
+    }
+
+    /// Show one block: its title, its display and its knobs.
+    fn block(&self, ui: &mut Ui, block: &Block, actions: &mut Vec<Action>) {
+        let (infos, knobs) = (self.infos, self.knobs);
+        let params = block_params(block, infos);
+        // The table view is tall: its knobs go in one row.
+        let rows = if matches!(block.display, Display::Table { .. }) {
+            1
+        } else {
+            2
+        };
+        // A wide step menu takes two columns (see `params::step_span`).
+        let spans: usize = params.iter().map(|&i| knobs.span(ui, i)).sum();
+        let columns = spans.div_ceil(rows).clamp(1, MAX_COLUMNS);
+        let names: Vec<&str> = params.iter().map(|&i| infos[i].name).collect();
+        let prefix = common_words(&names);
+        let section = if prefix.is_empty() {
+            block.title
+        } else {
+            prefix.as_str()
+        };
+        let cell = KNOB_CELL * knobs.scale();
+        ui.vertical(|ui| {
+            ui.label(RichText::new(block.title).small().strong());
+            // One page: a small display in the free cell after the knobs.
+            let small = self.one_page
+                && matches!(block.display, Display::Wave { .. } | Display::Lfo { .. })
+                && spans < rows * columns;
+            if !self.one_page {
+                let width = (cell.x + 4.0) * columns.max(2) as f32;
+                self.display(ui, block, vec2(width, DISPLAY_HEIGHT), actions);
+            }
+            let mut shown = params.clone();
+            if small {
+                shown.push(DISPLAY_CELL);
+            }
+            knobs.rows(ui, &shown, columns, 2.0, |ui, index| {
+                if index == DISPLAY_CELL {
+                    ui.allocate_ui(cell, |ui| {
+                        ui.add_space(cell.y * 0.2);
+                        self.display(ui, block, vec2(cell.x, cell.y * 0.6), actions);
+                    });
+                } else {
                     knobs.control(ui, index, section, actions);
-                });
+                }
             });
-        }
-    });
+        });
+    }
+
+    /// Show the display of `block` in `size`.
+    fn display(&self, ui: &mut Ui, block: &Block, size: egui::Vec2, actions: &mut Vec<Action>) {
+        display(
+            ui,
+            self.controller,
+            self.track,
+            block,
+            size,
+            self.infos,
+            self.knobs,
+            self.voices,
+            actions,
+        );
+    }
 }
+
+/// The parameter index that stands for the small display of a one-page
+/// block in [`Knobs::rows`] (no parameter has it).
+const DISPLAY_CELL: usize = usize::MAX;
 
 /// Give the words that all `names` start with (more than one name), for
 /// short knob labels: `Filter` for `Filter attack` and `Filter decay`.
@@ -624,7 +748,7 @@ fn lfo_shape(name: &str) -> LfoShape {
         .map_or(LfoShape::Sine, |step| LfoShape::from_step(step as f32))
 }
 
-/// Show the display of `block` in `width`.
+/// Show the display of `block` in `size` (a filter display is higher).
 #[expect(
     clippy::too_many_arguments,
     reason = "a display reads the synth, its parameters, its knobs and its voices"
@@ -634,7 +758,7 @@ fn display<L, A>(
     controller: &Controller,
     track: TrackId,
     block: &Block,
-    width: f32,
+    size: egui::Vec2,
     infos: &[ParamInfo],
     knobs: &Knobs<'_, L, A>,
     voices: &Voices,
@@ -651,7 +775,6 @@ fn display<L, A>(
             .copied()
             .unwrap_or_default()
     };
-    let size = vec2(width, DISPLAY_HEIGHT);
     match &block.display {
         Display::None => {}
         Display::Wave { wave, width } => {
@@ -759,7 +882,7 @@ fn display<L, A>(
                 moved: moved.as_ref().map(|m| m as &dyn Fn(f32) -> f32),
                 spectrum: level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32),
             };
-            let size = vec2(width.max(FILTER_SIZE[0] * 0.75), DISPLAY_HEIGHT * 1.5);
+            let size = vec2(size.x.max(FILTER_SIZE[0] * 0.75), size.y * 1.5);
             let id = Id::unique(("synth plugin filter", track.0, block.title));
             if let Some((new_hz, new_res)) = filter(ui, id, size, &view, hz, res) {
                 actions.push(Action::InstrumentParams(
@@ -777,7 +900,7 @@ fn display<L, A>(
                 position,
                 value: knobs.value(position),
             };
-            table_display(ui, controller, track, width, &place, actions);
+            table_display(ui, controller, track, size.x, &place, actions);
         }
         Display::FmRouting => {
             super::fm_routing::show(ui, track, &|index| knobs.value(index), actions);

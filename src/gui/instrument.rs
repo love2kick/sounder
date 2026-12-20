@@ -155,9 +155,32 @@ pub fn show(
         );
         return;
     }
+    // The skin of a synth colors its header and its panel.
+    let skin = super::synth_skin::instrument_skin(instrument);
+    super::synth_skin::apply(ui, skin, |ui| {
+        body(ui, controller, track, header, preset_favorites, actions);
+    });
+}
+
+/// Show the preset header, the inputs and the panel of the instrument of
+/// `track` (not collapsed). `header` tells if the synth has a preset header.
+fn body(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    header: bool,
+    preset_favorites: &[String],
+    actions: &mut Vec<Action>,
+) {
+    let Some(instrument) = &track.instrument else {
+        return;
+    };
+    let owner = Owner::Instrument(track.id);
+    let skin = super::synth_skin::instrument_skin(instrument);
     if header {
         // One row for the presets and the routes keeps the box low.
         ui.horizontal(|ui| {
+            let compact = skin.is_some_and(|s| s.header == super::synth_skin::Header::Compact);
             synth_header::show(
                 ui,
                 controller,
@@ -165,6 +188,7 @@ pub fn show(
                 instrument_model_params(instrument),
                 &instrument.params,
                 preset_favorites,
+                compact,
                 actions,
             );
             ui.separator();
@@ -273,7 +297,8 @@ pub fn show(
             &values,
             &target,
         )
-        .with_kit(kit.as_ref());
+        .with_kit(kit.as_ref())
+        .with_skin(skin);
         super::synth_ui::plugin_panel(
             ui,
             controller,
@@ -282,6 +307,7 @@ pub fn show(
             infos,
             &knobs,
             kit.as_ref(),
+            skin,
             actions,
         );
         return;
@@ -302,6 +328,7 @@ pub fn show(
                 mapping: None,
             },
             kit.as_ref(),
+            skin,
             actions,
         );
         if let Some(kit) = &kit {

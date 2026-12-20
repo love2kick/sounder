@@ -1000,6 +1000,59 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### W-049 The skin of each synth
+
+Source: phase 113 (the Fable review "synth identities").
+
+Done by: automatic in part. The window tests
+`each_synth_has_its_skin_and_a_cap_knob_turns` (W-049, both themes),
+`the_sketch_panel_fits_700_by_160` and the unit test
+`each_skin_keeps_the_contrast_in_both_themes` check the fills, the knob sizes, the
+drag of a `Cap` knob, the Sketch page and the contrast. A person checks the look.
+
+1. Open a project with one track of each synth: Synth, Supernova, Mono, FM6,
+   Workstation, Sketch, Synth (classic) and Sounder Patch. Use a 1400 × 860 window
+   and the dark theme.
+2. Select each track and look at its device panel.
+3. On Synth, click the tabs "Osc", "Filter", "Env" and "FX".
+4. On Synth (classic), drag a knob up. Double-click it.
+5. On Sketch, look at the panel and the header.
+6. Select the light theme in the settings. Do the step 2 again.
+
+Expected:
+- Step 2: each synth has its own accent color on the knob arcs, the selected tab and
+  the display lines. Mono has a warm panel and filled knobs with the names under
+  them. FM6 has a navy panel and thin knobs. Supernova has a violet line along the
+  top. Synth (classic) has filled knobs in sand.
+- Step 3: the tabs are in four groups with separators. The signal path at the right
+  lights "Osc", "Filter", "Amp" and "FX".
+- Step 4: the knob turns and goes back to the default, as a ring knob does.
+- Step 5: Sketch has one page without tabs. All knobs are in two rows. A small wave
+  shows next to the knobs of Osc and LFO. The header has no "Random" and no "Mutate".
+- Step 6: the same accents are darker, the text and the lines are easy to read.
+
+Result: date ____ · pass / fail · note ____
+
+### W-050 The instrument badge in the track headers
+
+Source: D107 follow-up (phase 113).
+
+Done by: automatic in part. The window test `the_track_headers_show_the_instrument_badge`
+(W-050) checks the badges in the three views. A person checks the look.
+
+1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder` in a 1400 × 860 window.
+2. Look at the track headers in the Session view.
+3. Look at the Arrangement view and the Mixer.
+
+Expected:
+- Step 2: each header shows a small badge at the end of the instrument line: "SN" in
+  violet for Supernova, "S2" in blue for Synth, "DR" in gray for the drum machine,
+  "AU" for an audio track. A long instrument name gets "…", the badge stays.
+- Step 3: the Arrangement header shows the badge after the name. The mixer strip shows
+  it in front of the instrument name.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### W-034 View tabs like a web browser

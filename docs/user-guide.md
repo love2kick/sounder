@@ -1721,8 +1721,10 @@ The instrument box of the synth has these rows:
    preset browser" below). The button with "In: … · Out: …" opens the MIDI
    input, the monitor and the MIDI output of the track. The mixer strip has
    the same controls.
-3. The page tabs (Osc, Wave, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod)
-   and the source chips of the Mod kit.
+3. The page tabs in module groups (Osc, Wave, Mix, Filter, Route | Env, LFO,
+   Matrix | FX, Voice | Mod). At the right of the tabs, the signal path
+   (Osc ─ Mix ─ Filter ─ Amp ─ FX) shows the module of the open page in the
+   accent color.
 4. The page.
 
 A step parameter (for example "Wave", "Octave" or "Target") has a menu in
@@ -1839,12 +1841,34 @@ The Sounder synth plugins use the same window style as Synth v2:
 |-------|-------|
 | Supernova | Osc (oscillators 1 and 2, mix, pitch envelope), Filter, Env, LFO, Voice (voice, layers), Arp (arpeggiator, motion), FX (chorus, delay), Mod |
 | Mono | Osc (the oscillator mixer, sub, envelope modulation), Filter, Env, LFO, Voice (voice, arpeggiator), Mod |
-| Sketch | Osc (oscillator, filter, envelope), LFO (LFO, voice) |
+| Sketch | One page without tabs: Osc, Filter, Env, LFO and Voice in one row. A small wave shows in the free knob cell of Osc and LFO. |
 | FM6 | Global (algorithm, LFO, voice), Pitch env, Op 1 to Op 6 |
 | Workstation | Osc, Filter, Env, LFO, FX, Combi (timbres 1 to 4), Combi 5-8 |
 
 Sounder Patch keeps its own panel (see "Sounder Patch" below) with the same
 knobs and tabs.
+
+#### The skin of each synth
+
+Each synth has its own skin, so you can tell the synths apart at a glance.
+The controls stay the same: only the colors and the paint of the knobs
+change. The skin has a color for the dark theme and one for the light theme.
+
+| Synth | Accent | Knobs | Other |
+|-------|--------|-------|-------|
+| Synth | Steel blue | Ring (an arc around the dial) | Tabs in module groups, the signal path |
+| Supernova | Violet | Ring | A line in the accent color along the top of the panel |
+| Mono | Amber on a warm panel | Cap (a filled dial with a pointer, the name under it) | Values in monospace, smaller knobs, a frame around each block |
+| FM6 | Teal on a navy panel | Slim (a thin arc and a large value) | Values in monospace |
+| Workstation | Cyan | Ring, smaller | |
+| Sketch | Lime | Slim, smaller | One page, a compact header |
+| Synth (classic) | Sand | Cap | |
+| Sounder Patch | Gray | Ring | A compact header |
+
+The accent colors the knob arcs, the selected tab, the lines of the
+displays and the instrument badge in the track headers. The panel fill
+has a little of the accent. A compact header has no tag chips, no "Random"
+and no "Mutate".
 
 The displays draw again only while a voice sounds or the transport plays.
 The voice dots come from the notes of the track: they are exact to about 30
@@ -2965,8 +2989,33 @@ Each track header shows the instrument of the track:
 - Session view: a small line under the track name ("Supernova", "Drum
   machine", "Synth"). An audio track shows "Audio", a group track "Group", a
   MIDI track without an instrument "No instrument".
-- Arrangement view: the instrument after the track name, if it fits.
-- Mixer: the instrument line of the strip.
+- Arrangement view: the badge and the instrument after the track name, if
+  they fit.
+- Mixer: the badge and the instrument in the instrument line of the strip.
+
+The badge is a short code in the accent color of the synth. You can read it
+also when the name is too long for the header:
+
+| Badge | Instrument |
+|-------|------------|
+| S2 | Synth (version 2) |
+| S1 | Synth (classic) |
+| SN | Supernova |
+| MO | Mono |
+| FM | FM6 |
+| WS | Workstation |
+| SK | Sketch |
+| PT | Sounder Patch |
+| DR | Drum machine |
+| SM | Sampler |
+| RK | Instrument rack |
+| EX | External instrument |
+| PL | Another plugin |
+| MI | A MIDI track without an instrument |
+| AU | An audio track |
+| GR | A group track |
+
+In the Session view the badge is at the end of the instrument line.
 
 Point at the instrument (or at the Arrangement header) to see the full
 instrument name and the preset.

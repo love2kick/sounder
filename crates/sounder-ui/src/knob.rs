@@ -10,7 +10,9 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 use egui::epaint::text::{LayoutJob, TextWrapping};
-use egui::{Align2, Color32, FontId, Galley, Pos2, Response, Sense, Shape, Stroke, Ui, Vec2, vec2};
+use egui::{
+    Align2, Color32, FontId, Galley, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, vec2,
+};
 
 /// The size of one knob cell (name, dial and value) in points.
 pub const KNOB_CELL: Vec2 = vec2(60.0, 64.0);
@@ -31,6 +33,23 @@ const START: f32 = 0.75 * PI;
 /// The angle from the lowest to the highest position: three quarters of a turn.
 const SWEEP: f32 = 1.5 * PI;
 
+/// The look of a knob. All styles have the same cell, the same response and
+/// the same dial center: only the paint differs. The rings of the
+/// modulations ([`modulation_ring`]) fit all styles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KnobStyle {
+    /// An arc around the dial and a hand (the default).
+    #[default]
+    Ring,
+    /// A filled hardware dial with a pointer line. The name is under the dial
+    /// like a printed legend, the value is above it.
+    Cap,
+    /// A thin arc with a dot at the value and a large value text.
+    Slim,
+    /// A vertical level bar in place of the dial.
+    Bar,
+}
+
 /// The text of a knob.
 pub struct KnobText<'a> {
     /// The parameter name.
@@ -39,14 +58,35 @@ pub struct KnobText<'a> {
     pub value: &'a str,
     /// A short mark at the top right, for example `CC 74`, or empty.
     pub mark: &'a str,
+    /// Show the value in the monospace font.
+    pub monospace: bool,
 }
 
-/// Show a knob at `position` (0 to 1). Give the response for the clicks and the drags.
+/// Show a knob at `position` (0 to 1) in a cell of [`KNOB_CELL`]. Give the
+/// response for the clicks and the drags.
 ///
 /// `centered` fills the arc from the middle, for a parameter with a center
 /// (for example pan). A disabled `ui` paints the knob gray.
-pub fn knob(ui: &mut Ui, position: f32, text: &KnobText<'_>, centered: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(KNOB_CELL, Sense::click_and_drag());
+pub fn knob(
+    ui: &mut Ui,
+    position: f32,
+    text: &KnobText<'_>,
+    centered: bool,
+    style: &KnobStyle,
+) -> Response {
+    knob_scaled(ui, 1.0, position, text, centered, style)
+}
+
+/// Show a knob as [`knob`] does, in a cell of [`KNOB_CELL`] times `scale`.
+pub fn knob_scaled(
+    ui: &mut Ui,
+    scale: f32,
+    position: f32,
+    text: &KnobText<'_>,
+    centered: bool,
+    style: &KnobStyle,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(KNOB_CELL * scale, Sense::click_and_drag());
     let enabled = ui.is_enabled();
     // The name for screen readers and for the window tools of agents.
     response.widget_info(|| {
@@ -61,23 +101,18 @@ pub fn knob(ui: &mut Ui, position: f32, text: &KnobText<'_>, centered: bool) -> 
     } else {
         visuals.weak_text_color()
     };
-    let fill = if enabled {
-        visuals.selection.bg_fill
-    } else {
-        visuals.widgets.inactive.bg_fill
+    // A ring fills its arc with the selection fill, the thin styles take
+    // the brighter selection line.
+    let fill = match (enabled, style) {
+        (false, _) => visuals.widgets.inactive.bg_fill,
+        (true, KnobStyle::Ring) => visuals.selection.bg_fill,
+        (true, _) => visuals.selection.stroke.color,
     };
     let track = visuals.widgets.inactive.bg_fill;
     let painter = ui.painter_at(rect);
-
-    let name = fitted(ui, text.name, 11.0, rect.width(), text_color);
-    painter.galley(
-        Pos2::new(rect.center().x - name.size().x / 2.0, rect.top()),
-        name,
-        text_color,
-    );
-    let center = Pos2::new(rect.center().x, rect.top() + 14.0 + RADIUS + 2.0);
-    let stroke = Stroke::new(3.0, track);
-    painter.add(arc(center, RADIUS, START, START + SWEEP, stroke));
+    let geometry = Geometry::of(rect);
+    let (center, radius) = (geometry.center, geometry.radius);
+    let font = (11.0 * geometry.scale).max(9.0);
     let position = position.clamp(0.0, 1.0);
     let from = if centered { 0.5 } else { 0.0 };
     let (low, high) = if position < from {
@@ -85,39 +120,118 @@ pub fn knob(ui: &mut Ui, position: f32, text: &KnobText<'_>, centered: bool) -> 
     } else {
         (from, position)
     };
-    painter.add(arc(
-        center,
-        RADIUS,
-        angle(low),
-        angle(high),
-        Stroke::new(3.0, fill),
-    ));
-    let hand = angle(position);
-    let pointer = Vec2::angled(hand);
-    painter.line_segment(
-        [center + pointer * 4.0, center + pointer * (RADIUS - 2.0)],
-        Stroke::new(2.0, text_color),
+
+    // The name above the dial, or under it for a cap (a printed legend).
+    let name = fitted(ui, text.name, font, rect.width(), text_color, false);
+    let value_font = match style {
+        KnobStyle::Slim => font + 1.0,
+        KnobStyle::Cap => font - 1.0,
+        _ => font,
+    };
+    let value = fitted(
+        ui,
+        text.value,
+        value_font,
+        rect.width(),
+        text_color,
+        text.monospace,
     );
+    let (top, bottom) = match style {
+        KnobStyle::Cap => (value, name),
+        _ => (name, value),
+    };
+    painter.galley(
+        Pos2::new(rect.center().x - top.size().x / 2.0, rect.top()),
+        top,
+        text_color,
+    );
+    painter.galley(
+        Pos2::new(
+            rect.center().x - bottom.size().x / 2.0,
+            rect.bottom() - bottom.size().y,
+        ),
+        bottom,
+        text_color,
+    );
+
+    let width = 3.0 * geometry.scale;
+    let pointer = Vec2::angled(angle(position));
+    match style {
+        KnobStyle::Ring => {
+            painter.add(arc(
+                center,
+                radius,
+                START,
+                START + SWEEP,
+                Stroke::new(width, track),
+            ));
+            painter.add(arc(
+                center,
+                radius,
+                angle(low),
+                angle(high),
+                Stroke::new(width, fill),
+            ));
+            painter.line_segment(
+                [center + pointer * 4.0, center + pointer * (radius - 2.0)],
+                Stroke::new(2.0, text_color),
+            );
+        }
+        KnobStyle::Cap => {
+            painter.add(arc(
+                center,
+                radius,
+                angle(low),
+                angle(high),
+                Stroke::new(2.0, fill),
+            ));
+            painter.circle(
+                center,
+                radius - 3.0,
+                visuals.widgets.inactive.weak_bg_fill,
+                Stroke::new(1.0, visuals.widgets.noninteractive.fg_stroke.color),
+            );
+            painter.line_segment(
+                [center + pointer * 2.0, center + pointer * (radius - 3.0)],
+                Stroke::new(2.0, text_color),
+            );
+        }
+        KnobStyle::Slim => {
+            painter.add(arc(
+                center,
+                radius,
+                START,
+                START + SWEEP,
+                Stroke::new(1.0, track),
+            ));
+            painter.add(arc(
+                center,
+                radius,
+                angle(low),
+                angle(high),
+                Stroke::new(2.0, fill),
+            ));
+            painter.circle_filled(center + pointer * radius, 2.5, text_color);
+        }
+        KnobStyle::Bar => {
+            let bar = Rect::from_center_size(center, vec2(10.0 * geometry.scale, 2.0 * radius));
+            painter.rect_filled(bar, 2.0, track);
+            let y = |p: f32| bar.bottom() - bar.height() * p;
+            let level = Rect::from_x_y_ranges(bar.x_range(), y(high)..=y(low));
+            painter.rect_filled(level, 2.0, fill);
+            painter.hline(bar.x_range(), y(position), Stroke::new(2.0, text_color));
+        }
+    }
     if response.hovered() || response.dragged() {
         painter.circle_stroke(
             center,
-            RADIUS + 3.0,
+            radius + 3.0,
             Stroke::new(1.0, visuals.widgets.hovered.fg_stroke.color),
         );
     }
-
-    let value = fitted(ui, text.value, 11.0, rect.width(), text_color);
-    painter.galley(
-        Pos2::new(
-            rect.center().x - value.size().x / 2.0,
-            rect.bottom() - value.size().y,
-        ),
-        value,
-        text_color,
-    );
     if !text.mark.is_empty() {
         painter.text(
-            rect.right_top() + vec2(0.0, 12.0),
+            rect.right_top() + vec2(0.0, 12.0 * geometry.scale),
             Align2::RIGHT_TOP,
             text.mark,
             FontId::proportional(9.0),
@@ -125,6 +239,25 @@ pub fn knob(ui: &mut Ui, position: f32, text: &KnobText<'_>, centered: bool) -> 
         );
     }
     response
+}
+
+/// The dial of a knob cell: its center, its radius and the scale of the cell.
+struct Geometry {
+    center: Pos2,
+    radius: f32,
+    scale: f32,
+}
+
+impl Geometry {
+    /// Give the dial of the knob cell `rect` (a cell of [`KNOB_CELL`] times a scale).
+    fn of(rect: Rect) -> Self {
+        let scale = rect.height() / KNOB_CELL.y;
+        Self {
+            center: Pos2::new(rect.center().x, rect.top() + (14.0 + RADIUS + 2.0) * scale),
+            radius: RADIUS * scale,
+            scale,
+        }
+    }
 }
 
 /// Paint the modulation range of a knob in `rect` (the rectangle of the
@@ -139,8 +272,8 @@ pub fn modulation_ring(
     color: Color32,
     ring: usize,
 ) {
-    let center = Pos2::new(rect.center().x, rect.top() + 14.0 + RADIUS + 2.0);
-    let radius = RADIUS + 4.0 + 2.5 * ring as f32;
+    let dial = Geometry::of(rect);
+    let (center, radius) = (dial.center, dial.radius + 4.0 + 2.5 * ring as f32);
     let from = position.clamp(0.0, 1.0);
     let to = (position + amount).clamp(0.0, 1.0);
     ui.painter_at(rect).add(arc(
@@ -156,8 +289,8 @@ pub fn modulation_ring(
 /// `ring` (see [`modulation_ring`]) at `position` (0 to 1), in the color of
 /// the source.
 pub fn modulation_dot(ui: &Ui, rect: egui::Rect, position: f32, color: Color32, ring: usize) {
-    let center = Pos2::new(rect.center().x, rect.top() + 14.0 + RADIUS + 2.0);
-    let radius = RADIUS + 4.0 + 2.5 * ring as f32;
+    let dial = Geometry::of(rect);
+    let (center, radius) = (dial.center, dial.radius + 4.0 + 2.5 * ring as f32);
     let point = center + Vec2::angled(angle(position)) * radius;
     ui.painter_at(rect).circle_filled(point, 2.5, color);
 }
@@ -185,8 +318,20 @@ fn arc(center: Pos2, radius: f32, from: f32, to: f32, stroke: Stroke) -> Shape {
 }
 
 /// Lay out one line of text that is cut with `…` at `width`.
-fn fitted(ui: &Ui, text: &str, size: f32, width: f32, color: Color32) -> Arc<Galley> {
-    let mut job = LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(size), color);
+fn fitted(
+    ui: &Ui,
+    text: &str,
+    size: f32,
+    width: f32,
+    color: Color32,
+    monospace: bool,
+) -> Arc<Galley> {
+    let font = if monospace {
+        FontId::monospace(size)
+    } else {
+        FontId::proportional(size)
+    };
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = TextWrapping::truncate_at_width(width);
     ui.painter().layout_job(job)
 }

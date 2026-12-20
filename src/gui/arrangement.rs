@@ -2662,6 +2662,10 @@ fn track_headers(
             .response
             .hint("Add an automation lane")
         });
+        // The badge of the instrument after the buttons, in a small font:
+        // the header is narrow.
+        let place = Pos2::new(row.left() + 136.0, buttons_y + 10.0);
+        super::synth_skin::paint_badge(ui, place, track, 8.0);
     }
 }
 

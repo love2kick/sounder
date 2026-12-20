@@ -942,12 +942,26 @@ fn header_contents(
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.add(Label::new(text).truncate().selectable(false))
             .hint(hover);
-        ui.add(
-            Label::new(RichText::new(menus::instrument_label(track)).small().weak())
-                .truncate()
-                .selectable(false),
-        )
-        .hint_with(|| menus::instrument_hover(controller, track));
+        // The instrument name and its badge after it: the badge stays
+        // readable when the name gets `…`.
+        let badge = super::synth_skin::badge_size(ui, track).x + 4.0;
+        let label = ui
+            .scope(|ui| {
+                ui.set_max_width((ui.available_width() - badge).max(0.0));
+                ui.add(
+                    Label::new(RichText::new(menus::instrument_label(track)).small().weak())
+                        .truncate()
+                        .selectable(false),
+                )
+            })
+            .inner
+            .hint_with(|| menus::instrument_hover(controller, track));
+        super::synth_skin::paint_badge(
+            ui,
+            label.rect.right_center() + eframe::egui::vec2(4.0, 0.0),
+            track,
+            super::synth_skin::BADGE_FONT,
+        );
     });
 }
 

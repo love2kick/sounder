@@ -63,8 +63,25 @@ const PAGES: [&str; 11] = [
     "Osc", "Mix", "Filter", "Env", "LFO", "Matrix", "FX", "Voice", "Mod", "Wave", "Route",
 ];
 
-/// The order of the page tabs: the indices of [`PAGES`].
-const TAB_ORDER: [usize; 11] = [0, WAVE_PAGE, 1, 2, ROUTE_PAGE, 3, 4, 5, 6, 7, 8];
+/// The page tabs in module groups: the indices of [`PAGES`] (sound,
+/// modulation, effects and voice, the Mod kit).
+const TAB_GROUPS: [&[usize]; 4] = [&[0, WAVE_PAGE, 1, 2, ROUTE_PAGE], &[3, 4, 5], &[6, 7], &[8]];
+
+/// The modules of the signal path of the synth, from the oscillators to the effects.
+const SIGNAL_PATH: [&str; 5] = ["Osc", "Mix", "Filter", "Amp", "FX"];
+
+/// Give the module of [`SIGNAL_PATH`] that page `page` (an index of
+/// [`PAGES`]) changes, or `None` for a modulation page.
+fn module_of(page: usize) -> Option<usize> {
+    match PAGES.get(page).copied() {
+        Some("Osc" | "Wave") => Some(0),
+        Some("Mix") => Some(1),
+        Some("Filter" | "Route") => Some(2),
+        Some("Env" | "Voice") => Some(3),
+        Some("FX") => Some(4),
+        _ => None,
+    }
+}
 
 /// The index of the matrix page: it has no source chips.
 const MATRIX_PAGE: usize = 5;
@@ -211,7 +228,8 @@ pub fn show(
         &target,
     )
     .with_menu(&menu)
-    .with_kit(kit.as_ref());
+    .with_kit(kit.as_ref())
+    .with_skin(Some(&super::synth_skin::SYNTH_V2));
     let panel = Panel {
         controller,
         track,
@@ -238,8 +256,12 @@ pub fn show(
         actions,
         |ui, actions, narrow| {
             ui.horizontal(|ui| {
-                let tabs: Vec<(usize, &str)> = TAB_ORDER.iter().map(|&n| (n, PAGES[n])).collect();
-                synth_ui::tabs(ui, &mut page, &tabs);
+                let groups: Vec<Vec<(usize, &str)>> = TAB_GROUPS
+                    .iter()
+                    .map(|group| group.iter().map(|&n| (n, PAGES[n])).collect())
+                    .collect();
+                synth_ui::module_tabs(ui, &mut page, &groups);
+                synth_ui::signal_path(ui, &SIGNAL_PATH, module_of(page));
                 if let Some(kit) = rail.filter(|_| narrow) {
                     ui.separator();
                     source_rail::sources_button(ui, kit, Some(&panel.voices), actions);

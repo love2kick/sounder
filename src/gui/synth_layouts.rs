@@ -434,64 +434,57 @@ const MONO: SynthLayout = SynthLayout {
     ],
 };
 
-/// The layout of Sketch.
+/// The layout of Sketch: one page (its skin has no tabs) with all blocks in one row.
 const SKETCH: SynthLayout = SynthLayout {
-    pages: &[
-        Page {
-            name: "Osc",
-            blocks: &[
-                Block {
-                    title: "Osc",
-                    display: Display::Wave {
-                        wave: "Wave",
-                        width: None,
-                    },
-                    params: &["Wave", "Unison", "Detune"],
+    pages: &[Page {
+        name: "Sketch",
+        blocks: &[
+            Block {
+                title: "Osc",
+                display: Display::Wave {
+                    wave: "Wave",
+                    width: None,
                 },
-                Block {
-                    title: "Filter",
-                    display: Display::Filter {
-                        kind: "",
-                        slope: None,
-                        cutoff: "Cutoff",
-                        resonance: "Resonance",
-                        envelope: Some(("Env amount", ["Attack", "Decay", "Sustain", "Release"])),
-                    },
-                    params: &["Cutoff", "Resonance", "Env amount", "Key track"],
+                params: &["Wave", "Unison", "Detune"],
+            },
+            Block {
+                title: "Filter",
+                display: Display::Filter {
+                    kind: "",
+                    slope: None,
+                    cutoff: "Cutoff",
+                    resonance: "Resonance",
+                    envelope: Some(("Env amount", ["Attack", "Decay", "Sustain", "Release"])),
                 },
-                Block {
-                    title: "Env",
-                    display: Display::Envelope(["Attack", "Decay", "Sustain", "Release"]),
-                    params: &["Attack", "Decay", "Sustain", "Release"],
+                params: &["Cutoff", "Resonance", "Env amount", "Key track"],
+            },
+            Block {
+                title: "Env",
+                display: Display::Envelope(["Attack", "Decay", "Sustain", "Release"]),
+                params: &["Attack", "Decay", "Sustain", "Release"],
+            },
+            Block {
+                title: "LFO",
+                display: Display::Lfo {
+                    shape: Some("LFO shape"),
+                    rate: "LFO rate",
+                    sync: Some("LFO sync"),
                 },
-            ],
-        },
-        Page {
-            name: "LFO",
-            blocks: &[
-                Block {
-                    title: "LFO",
-                    display: Display::Lfo {
-                        shape: Some("LFO shape"),
-                        rate: "LFO rate",
-                        sync: Some("LFO sync"),
-                    },
-                    params: &[
-                        "LFO shape",
-                        "LFO rate",
-                        "LFO sync",
-                        "LFO to cutoff",
-                        "Vibrato",
-                    ],
-                },
-                Block {
-                    title: "Voice",
-                    display: Display::None,
-                    params: &["Mode", "Glide", "Bend range", "Chorus", "Volume"],
-                },
-            ],
-        },
-    ],
+                params: &[
+                    "LFO shape",
+                    "LFO rate",
+                    "LFO sync",
+                    "LFO to cutoff",
+                    "Vibrato",
+                ],
+            },
+            Block {
+                title: "Voice",
+                display: Display::None,
+                params: &["Mode", "Glide", "Bend range", "Chorus", "Volume"],
+            },
+        ],
+    }],
 };
 
 /// The page of FM6 operator `$n`: its envelope, scaling, level and

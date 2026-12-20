@@ -202,7 +202,12 @@ fn edited(preset: &[f32], values: &[f32]) -> bool {
 }
 
 /// Show the synth header of the instrument of `owner` with the parameter
-/// `infos` and `values`. `favorites` are the favourite browser items of the settings.
+/// `infos` and `values`. `favorites` are the favourite browser items of the
+/// settings. A `compact` header leaves out the tags, Random and Mutate.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the header needs the synth, its parameters and the favourites"
+)]
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
@@ -210,6 +215,7 @@ pub fn show(
     infos: &[ParamInfo],
     values: &[f32],
     favorites: &[String],
+    compact: bool,
     actions: &mut Vec<Action>,
 ) {
     let current = current_preset(ui, controller, owner, infos);
@@ -237,7 +243,7 @@ pub fn show(
             popup = popup.open_memory(egui::SetOpenCommand::Bool(open));
         }
         popup.show(|ui| browser(ui, controller, owner, favorites, actions));
-        if let Some(c) = &current {
+        if let Some(c) = current.as_ref().filter(|_| !compact) {
             if let Some(category) = category {
                 chip(ui, &category_title(category), true);
             }
@@ -264,11 +270,13 @@ pub fn show(
             }
         }
         save_buttons(ui, current.as_ref(), owner, actions);
-        init_and_random(ui, controller, owner, infos, category, actions);
+        init_and_random(ui, controller, owner, infos, (category, compact), actions);
         ui.separator();
         compare(ui, controller, owner, actions);
-        ui.separator();
-        mutate(ui, owner, actions);
+        if !compact {
+            ui.separator();
+            mutate(ui, owner, actions);
+        }
         if controller.is_fm6(owner) {
             sysex_buttons(ui, owner, actions);
         }
@@ -318,13 +326,14 @@ fn save_buttons(
     }
 }
 
-/// Show Init (the "Init" preset or the defaults) and Random (a random preset of `category`).
+/// Show Init (the "Init" preset or the defaults) and Random (a random
+/// preset of `category`, not in a `compact` header).
 fn init_and_random(
     ui: &mut Ui,
     controller: &Controller,
     owner: Owner,
     infos: &[ParamInfo],
-    category: Option<&str>,
+    (category, compact): (Option<&str>, bool),
     actions: &mut Vec<Action>,
 ) {
     if ui
@@ -342,10 +351,11 @@ fn init_and_random(
             }
         }
     }
-    if ui
-        .small_button("Random")
-        .hint("Load a random preset of the same category")
-        .clicked()
+    if !compact
+        && ui
+            .small_button("Random")
+            .hint("Load a random preset of the same category")
+            .clicked()
     {
         let list = catalog(ui, controller, owner);
         let mut choices = in_category(&list, category);

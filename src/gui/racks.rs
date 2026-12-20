@@ -348,6 +348,7 @@ fn chain_instrument(
                     )),
                 },
                 kit.as_ref(),
+                None,
                 actions,
             );
             if let Some(kit) = &kit {
@@ -420,8 +421,10 @@ fn macro_row(
                     name: &name,
                     value: &text,
                     mark: "",
+                    monospace: false,
                 },
                 false,
+                &sounder_ui::knob::KnobStyle::Ring,
             )
             .hint("A macro of the rack. Drag to change it, double-click for 0. Right-click a knob of the instrument to map it.");
             if response.double_clicked() {

@@ -420,6 +420,8 @@ fn instrument_line(ui: &mut Ui, controller: &Controller, view: &TrackView<'_>, t
     ui.horizontal(|ui| {
         sounder_ui::widgets::activity_dot(ui, view.activity)
             .hint("MIDI activity: lights up when a note starts");
+        super::synth_skin::show_badge(ui, track)
+            .hint_with(|| menus::instrument_hover(controller, track));
         ui.label(RichText::new(menus::instrument_label(track)).italics())
             .hint_with(|| menus::instrument_hover(controller, track));
     });
