@@ -209,7 +209,7 @@ impl SynthKit {
     /// # Errors
     ///
     /// Gives a message for a parameter that the synth does not modulate.
-    fn check_target(&self, infos: &[ParamInfo], target: Target) -> Result<(), String> {
+    pub fn check_target(&self, infos: &[ParamInfo], target: Target) -> Result<(), String> {
         match target {
             Target::Param(param) if !self.is_target(usize::from(param)) => Err(format!(
                 "{} cannot have a modulation. Use a continuous parameter of the voice.",

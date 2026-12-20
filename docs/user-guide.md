@@ -4502,11 +4502,15 @@ during the call. The description of each tool names the main fields of
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. |
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). |
 | `automation_read`, `automation_write` | Read and write automation points. |
+| `synth_patch_read` | Read the full state of a synth as JSON: Synth v2, Supernova, Mono, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It gives each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names and the kit LFOs, envelopes and lanes, the user wavetables (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch with its module parameters by names. `only_changed` gives only the parameters that are not at their default. |
+| `synth_patch_write` | Change a synth with a JSON patch in the shape of `synth_patch_read`. Only the given parts and parameters change. `params` can be an object such as `{"Filter 1 cutoff": "800 Hz"}`. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`), and then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes, but changes nothing. |
+| `mod_route` | Add, change or remove one route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to a target (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with `amount`, `bipolar`, `curve` and `aux`. `settings` sets the kit LFO, envelope or lane of the source, for example `{"rate": 0.3, "shape": "sine"}`. |
+| `wavetable_make` | Make a wavetable on oscillator 1, 2 or 3 of a Synth v2, and make the oscillator play it. The sources: a `formula` of `x` (the phase) and `y` (the frame position), `harmonics` (one list of levels for each frame, or key frames with a `morph`), a `factory` table by name, an audio `clip` of the project (or a part of it with `start_seconds` and `seconds`), or an audio file (`path`) in an allowed folder. |
 | `modulation_set` | Make a parameter a target of a modulator (add one with `device_add` and `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`), change the amount (-1 to 1) or remove it. `project_info` lists the targets of each modulator. |
 | `render` | Render the song, a bar range, one track (`track`) or the session clips, and analyze the result. Options: `detail` (numbers for each bar and more, see below), `images` (a spectrogram and a loudness picture), `views` (the pictures to give: `spectrogram`, `loudness`, `low_end`, `stem_panel`), `stems` (one analysis for each track and return track). Sends progress messages, and stops when the agent cancels the call. |
 | `analyze_file` | Analyze an audio file, with the same `detail`, `images` and `views` options (no `stem_panel`). `start_bar` gives the bar of the project where the file starts. |
 | `render_diff` | Render a range now and in a second state, and give the difference in loudness, true peak and each band in dB: the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). A difference spectrogram shows where the sound is louder now (orange) or quieter now (blue). |
-| `render_variants` | Compare 2 to 6 tries of one change in one call: a parameter value (`change: "param"` with `device` or `track`, `param` and `values`), a preset (`"preset"`, the preset keys in `values`), a device on and bypassed (`"bypass"`), or a track volume (`"volume"`, dB in `values`). Each try renders on a copy, so the project does not change. Gives the loudness, the bands, how much of the changed track is heard and the difference to the current state of each try, with one picture of a spectrogram of each try. Only the tracks that the change reaches render for each try. The other tracks render one time and stay in `Agent/Cache`. |
+| `render_variants` | Compare 2 to 6 tries of one change in one call: a parameter value (`change: "param"` with `device` or `track`, `param` and `values`), a preset (`"preset"`, the preset keys in `values`), a device on and bypassed (`"bypass"`), a track volume (`"volume"`, dB in `values`), or a synth patch (`"patch"`, the patches of `synth_patch_write` in `values`). Each try renders on a copy, so the project does not change. With `reference` (a sample in an allowed folder), each try also gets the timbre distance of the changed track to the sample, and `closest` names the closest try. Gives the loudness, the bands, how much of the changed track is heard and the difference to the current state of each try, with one picture of a spectrogram of each try. Only the tracks that the change reaches render for each try. The other tracks render one time and stay in `Agent/Cache`. |
 | `mix_audit` | Tell for each track (also inside a group) how much of it is heard in the mix, with a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there. `track` puts the answer for one track first. |
 | `rhythm_check` | Render each drum part alone and check the groove: the timing of the hits against the 1/16 grid (mean and spread in ms), the swing, the punch of the hits (the first 30 ms against the body, the crest factor, the attack time), flams, and the side-chain depth of each ducked track in each bar. The drum parts are the tracks with a drum machine or a drum name (Kick, Snare, Hats), or the tracks in `tracks`. |
 | `repetition_check` | Render the mix and find the bars that repeat (audio and MIDI similarity), the longest stretch without a change (no part comes in or stops, no new note pattern, no automation), the moments that bring something new and the novelty of each bar, as a table and a picture with the columns of the song map. |
@@ -4516,7 +4520,7 @@ during the call. The description of each tool names the main fields of
 | `masking` | Render each track alone (also inside a group) and find the parts that sound in the same band at the same time, and how much each part ducks on the kick. The sound of a return track counts for the tracks that send to it, so a track never clashes with its own reverb or group. |
 | `sound_check` | Render one MIDI track alone and compare the sound with the notes: another octave, off pitch, a pitch that moves, a release that fills the rest, drum notes without a sound. A note with a formant or a strong overtone counts as written when its harmonics fit the note (`formant_notes`). A note with no single clear pitch (noise, two oscillators in an interval, an inharmonic sound) is not judged (`unclear_notes`). |
 | `reference_compare` | Compare the project with a reference track (an audio file in an allowed folder): loudness, loudness range, true peak, tempo, key, width and the tone balance, with a picture of both tone curves. |
-| `timbre_compare` | Compare the sound of a track (`track`, its render alone in `range`) or of one note of an instrument preset (`preset`, `note`) with a sample file in an allowed folder (`path`): brightness, attack, noise, stereo width, the spectral envelope (MFCC distance) and the tone balance, in words ("Lead sync is darker and softer than the reference sample"), with the parameters that most likely close the gap (filter cutoff, drive, attack, noise, unison) and a picture of both tone curves. Try the parameters with `render_variants`. |
+| `timbre_compare` | Compare the sound of a track (`track`, its render alone in `range`) or of one note of an instrument preset (`preset`, `note`) with a sample file in an allowed folder (`path`): brightness, attack, noise, stereo width, the spectral envelope (MFCC distance) and the tone balance, in words ("Lead sync is darker and softer than the reference sample"), with the parameters that most likely close the gap (filter cutoff, drive, attack, noise, unison) and a picture of both tone curves. For the synth of a track it also gives `moves`: concrete changes with values (patches of `synth_patch_write` and `mod_route` calls), and `try`, a ready `render_variants` call with the moves as variants and the sample as `reference`. |
 | `profile_build` | Make a genre profile from 3 to 10 reference tracks of yours (`paths`, or all audio files of `folder`, in allowed folders, at most 256 MB each). For each section (intro, drop, break, outro, found from the loudness of the bars) it keeps the loudness, the loudness range, the share of the length, the tone balance, the stereo width, the punch and the hits per second, and for the whole tracks the tempo, loudness, loudness range and true peak, each as the mean, the lowest and the highest value. The profile is a small JSON file in `agent/Profiles` of the data folder. The audio is not copied and does not leave your computer. |
 | `profile_compare` | Render the song and compare it with a profile (`profile`), section by section: the values outside the range of the references, the biggest difference first, each with a text ("Drop: quieter by 2.3 LU than the mean of the references") and a hint, and a picture of the loudness of each bar and of the tone curves of each section. Use it when you ask "make it sound more like my references". |
 | `preset_info` | Give the facts of a preset: the device, the tags, the description, and for built-in devices the values that differ from the defaults. |
@@ -4607,6 +4611,31 @@ The server also gives three resources (the project as JSON, the console
 commands and this guide) and three prompts ("make a drum pattern", "mix
 check", "explain the project").
 
+### Program the synths with an agent
+
+An agent reads and writes the full state of a synth with
+`synth_patch_read` and `synth_patch_write`. The JSON of a read is also a
+correct write: a write changes only the parts that it names.
+
+| Part | Synths | What it has |
+|------|--------|-------------|
+| `params` | All | Each parameter: `param` (the number), `name`, `section`, `value`, `text`, `unit`. A write takes an object `{"<name>": value}` or the list of the read. |
+| `fx_chain` | Synth v2 | The effects in their order, each with `fx`, `on` and `params`. A write puts the given effects first, in the given order. |
+| `mods` | Synth v2, Supernova, Mono | `routes` (`source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`), and the kit `lfos`, `envelopes`, `lanes` and `follower`. A given list replaces the list. |
+| `waves` | Synth v2 | `oscillators`: `osc`, `table` (`name`, `factory`, `frames`, and `samples` on request) and `remap`. `table: null` removes the table. |
+| `route` | Synth v2 | `links` (`from`, `to`, `level`, by node names such as `Osc 1` and `Filter 1`) and the drawn filter `responses`. No links is the fixed flow. |
+| `patch`, `patch_params` | Sounder Patch | The patch (modules, cables, Core code, panel), and the module parameters by module title: `{"Osc 2": {"Wave": "Saw"}}`. |
+
+A measured loop to make a sound like a sample:
+
+1. `timbre_compare` with `track` and the sample (`path`) gives the
+   distance (`mfcc_distance`) and the `moves`.
+2. `render_variants` with the `args` of `try` renders each move on a copy
+   and gives the distance of each try to the sample (`closest`).
+3. `synth_patch_write` with the `patch` of the closest try changes the
+   synth.
+4. Do step 1 again. Stop when the distance does not go down.
+
 ### Limits and safety
 
 - An agent can use files only in the project folder, the Sounder data folder
@@ -4667,9 +4696,13 @@ and calls no AI model itself.
 3. The agent panel opens with the form:
    - **Task:** a template (Master, Slice a sample, Bass line, Drum
      variations, Fix the mix, Tidy, Quantize a recording, Loop from a
-     selection) or your own text.
+     selection, Reese bass, Brighter lead, Pad like a sample) or your own
+     text. The three synth templates tell the agent to use the synth tools
+     (`synth_patch_read`, `synth_patch_write`, `mod_route`, `wavetable_make`)
+     and to measure the result.
    - **Scope:** the part that the agent can change. An edit on another track
-     is undone, and the agent gets a message. A new track is always allowed.
+     is undone, and the agent gets a message. A new track is always allowed,
+     and it stays in the scope of the task.
    - **Level:** "Read only" (a report and pictures, no change), "Suggest" (a
      proposal) or "Apply" (the edits stay, as one undo step).
 4. Click "Ask". The task waits until the agent takes it. The panel shows its
@@ -4678,7 +4711,9 @@ and calls no AI model itself.
 5. For a "Suggest" task the proposal bar shows above the views: "A Original"
    and "B Proposal" switch between the project before and after the proposal,
    also while the transport plays. "Keep" keeps the proposal as one undo step.
-   "Throw away" puts the project back.
+   "Throw away" puts the project back. When the agent changed a synth, the bar
+   shows "N synth changes". Hold the pointer on it to see each change, for
+   example `Filter 1 cutoff 250 Hz → 1.20 kHz`.
 6. At the end the agent gives a report: text, numbers before and after, and
    pictures (spectrograms, loudness curves). The report stays in the panel,
    and the finished tasks of a project go to `Agent/tasks.jsonl` in the
@@ -4701,7 +4736,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 70 tools.
+   `sounder` shows as connected with 74 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

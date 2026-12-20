@@ -3036,6 +3036,43 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-017 An agent programs the synths
+
+Source: phase 109.
+
+Done by: automatic in part. The tests of `mcp::synth` check the four synth tools and
+the measured loop (`a_measured_loop_brings_a_dark_lead_closer_to_a_bright_sample`).
+`a_synth_proposal_is_one_a_b_step_with_its_changes` checks the proposal. A person
+checks the sound and the agent panel with a real agent.
+
+1. Do steps 1 and 2 of G-002 with a copy of `demo/jcore/neon_sakura_overdrive.sounder`.
+   Put a short WAV sample of a pad or a lead in an allowed folder.
+2. Ask the agent: "Read the Supernova of the Hook saw track and the Synth v2 of the
+   bass." The agent calls `synth_patch_read` with `{"track": N}`.
+3. In the agent panel, select the template "Reese bass", set the level to "Suggest" and
+   click "Ask". Wait for the report.
+4. Click "A Original" and "B Proposal" while the song plays. Hold the pointer on
+   "N synth changes".
+5. Click "Keep". Open the device panel of the new track.
+6. Right-click the sample in the browser, click "Ask the agent…", select the template
+   "Pad like a sample" and click "Ask".
+7. Undo two times.
+
+Expected:
+- Step 2: the answer has the parameters with texts and units, the Mod kit routes by
+  names, and for Synth v2 the effect chain, the wavetables and the voice route.
+- Step 3: the agent makes a new Synth v2 track and uses `synth_patch_write`, `mod_route`
+  and `wavetable_make`. The report has numbers from `sound_check` or `render`.
+- Step 4: A plays the song without the new track, B with it. The list shows the
+  changes, for example `Unison voices 1 → 7`.
+- Step 5: the device panel shows the wavetable on an oscillator and a modulation ring
+  on the knob of the target of the LFO.
+- Step 6: the report gives the MFCC distance before and after. The distance after is
+  lower.
+- Step 7: each undo removes one proposal of the agent, not one tool call.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

@@ -1051,7 +1051,25 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      16 kHz in dB, each band at most 60 dB under the loudest band) and the
      third-octave tone curve. The words and the parameter suggestions come
      from the gaps: brightness from 15 %, attack from 10 ms and a factor of
-     1.5, flatness from 0.05, width from 5 points.
+     1.5, flatness from 0.05, width from 5 points. For the synth of a track
+     (`synth::move_base`) the gaps also give `moves` with values: a log
+     parameter moves by 0.5 to 3 octaves, a linear one by 10 % to 40 % of its
+     range, and the new features add the Distortion or Hyper of the effect
+     chain and a route from a new kit envelope to the cutoff. `try` is the
+     `render_variants` call with the moves (`change: "patch"`, `reference`).
+   - `mcp::synth` (`synth_patch_read`, `synth_patch_write`, `mod_route`,
+     `wavetable_make`) gives the state of Synth v2, the synth plugins of
+     Sounder and Sounder Patch as one JSON object (parameters by names, the
+     effect chain, the Mod kit by source and target names, the wavetables,
+     the voice route, the patch). A write reads the whole object first
+     (`plan`): each error gets its path, and the parts become one
+     `controller::synth_edit::SynthEdit`. `Controller::apply_synth_edit` calls
+     the setters of each part (`set_waves`, `set_route`, `set_mods`,
+     `set_instrument_params`, `set_patch`) in one undo step
+     (`Controller::in_one_step` undoes the parts before a part that fails).
+     `render_variants` puts each edit into a copy of the project
+     (`Controller::project_with_synth_edit`), and with a `reference` sample it
+     measures the track alone of each variant (`timbre::Timbre::distance`).
    - `mcp::profile` (`profile_build`, `profile_compare`) finds the sections
      of a file from the gated loudness of its bars: a bar at most 3 LU under
      the 90th percentile is loud, a run of fewer than 4 bars joins the bars
@@ -1201,6 +1219,11 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      the same time keeps its steps (the panel says so).
    - The reports go to `Agent/tasks.jsonl` in the project folder. The panel
      shows them with their numbers and pictures.
+   - A track that the agent makes in a task joins the scope of the task
+     (`Fingerprints::new_tracks`). The changes of the synth tools go into
+     the open proposal (`Companion::note_synth_change`), and the proposal
+     bar shows them. The templates "Reese bass", "Brighter lead" and "Pad
+     like a sample" name the synth tools.
 
 ### Plugin host
 
@@ -1693,7 +1716,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
-| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), companion mode (`companion.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
+| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), companion mode (`companion.rs`), synth tools (`synth.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
 | `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
 | `src/gui/window_tests.rs` | Window tests with `egui_kittest`: the real window, clicks, drags and keys |

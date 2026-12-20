@@ -592,6 +592,10 @@ pub enum VariantChange {
     Bypass,
     /// The volume of `track` in dB, with one value for each variant.
     Volume,
+    /// A change of the synth of `track` (or the Sounder Patch effect
+    /// `device`), with one `synth_patch_write` patch for each variant, for
+    /// example the `patch` of each move of `timbre_compare`.
+    Patch,
 }
 
 /// The input of `render_variants`.
@@ -613,9 +617,14 @@ pub struct VariantsArgs {
     pub param: Option<String>,
     /// 2 to 6 values, one for each variant: parameter values (a number in
     /// the unit of the parameter, or a text such as `800 Hz`), preset keys,
-    /// or volumes in dB (a number or a text such as `-6 dB`).
+    /// volumes in dB (a number or a text such as `-6 dB`), or patches of
+    /// `synth_patch_write` (objects, with an optional `label`).
     #[serde(default)]
     pub values: Vec<serde_json::Value>,
+    /// A reference sample (an audio file in an allowed folder): each variant
+    /// also gets the timbre distance of the changed track alone to it
+    /// (`reference_distance`, see `timbre_compare`).
+    pub reference: Option<String>,
     /// Also give one PNG picture with a spectrogram of each variant on one
     /// color scale (default true).
     pub images: Option<bool>,
@@ -677,6 +686,133 @@ pub struct TimbreArgs {
     pub image_width: Option<u32>,
     /// The height of the picture in pixels (240 to 1400, default 520).
     pub image_height: Option<u32>,
+}
+
+/// The input of `synth_patch_read`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SynthReadArgs {
+    /// The track whose instrument to read (give `track` or `device`).
+    pub track: Option<u32>,
+    /// A Sounder Patch effect device to read (give `track` or `device`).
+    pub device: Option<u32>,
+    /// Give only the parameters that differ from their defaults (default false).
+    pub only_changed: Option<bool>,
+    /// Also give the samples of the user wavetables (2048 for each frame, default false).
+    pub samples: Option<bool>,
+}
+
+/// The input of `synth_patch_write`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SynthWriteArgs {
+    /// The track whose instrument to change (give `track` or `device`).
+    pub track: Option<u32>,
+    /// A Sounder Patch effect device to change (give `track` or `device`).
+    pub device: Option<u32>,
+    /// The new state: any parts of the shape of `synth_patch_read` (`params`,
+    /// `fx_chain`, `mods`, `waves`, `route`, `patch`, `patch_params`). Only
+    /// the given parts and parameters change. `params` can be an object
+    /// `{"Filter 1 cutoff": "800 Hz"}`.
+    pub patch: serde_json::Value,
+    /// Check the patch and give the changes, but change nothing (default false).
+    pub dry_run: Option<bool>,
+}
+
+/// What `mod_route` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModAction {
+    /// Add a route from `source` to `target`.
+    Add,
+    /// Change the route `route`, or the route from `source` to `target`.
+    Change,
+    /// Remove the route `route`, or the route from `source` to `target`.
+    Remove,
+}
+
+/// The input of `mod_route`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModRouteArgs {
+    /// The track with a Synth v2, Supernova or Mono.
+    pub track: u32,
+    /// `add` (the default), `change` or `remove`.
+    pub action: Option<ModAction>,
+    /// The number of the route to change or remove (1 is the first).
+    pub route: Option<u32>,
+    /// The source by name, for example `LFO 3`, `Env 4`, `Velocity`, `Mod wheel`, `Macro 1`.
+    pub source: Option<String>,
+    /// The target: a parameter name such as `Filter 1 cutoff`, or `route N`
+    /// for the amount of route N.
+    pub target: Option<String>,
+    /// The amount from -1 to 1 of the target range (default 0.5 for a new route).
+    pub amount: Option<f64>,
+    /// Move the target to both sides of its knob value.
+    pub bipolar: Option<bool>,
+    /// The curve of the source value from -1 to 1 (0 is a straight line).
+    pub curve: Option<f64>,
+    /// The aux source that scales the route, or `off`.
+    pub aux: Option<String>,
+    /// Turn the route on or off.
+    pub on: Option<bool>,
+    /// Settings of the source when it is a kit LFO, envelope or lane, for
+    /// example `{"rate": 0.3, "shape": "sine"}` (LFO: rate, sync, phase,
+    /// delay, rise, mode, shape, points), `{"attack": 0.01, "decay": 0.4}`
+    /// (envelope: delay, attack, hold, decay, sustain, release and curves) or
+    /// `{"steps": "0,1,0.5"}` (lane).
+    pub settings: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// The morph between key frames of `wavetable_make`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphArg {
+    /// A crossfade of the samples.
+    Crossfade,
+    /// A crossfade of the level and the phase of each harmonic.
+    Spectral,
+}
+
+/// The input of `wavetable_make`. Give one source: `formula`, `harmonics`,
+/// `factory`, `clip` or `path`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WavetableArgs {
+    /// The track with a Synth v2.
+    pub track: u32,
+    /// The oscillator 1 to 3. It plays the new table.
+    pub osc: u8,
+    /// A formula of `x` (the phase, 0 to 1) and `y` (the frame position, 0
+    /// to 1), for example `sin(2*pi*x)*(1-y) + (2*x-1)*y`. Functions: sin cos
+    /// tan abs sign floor min max pow exp log sqrt select, names pi e rand.
+    pub formula: Option<String>,
+    /// Harmonic levels: one list for each frame, the level of harmonic 1, 2,
+    /// 3 and so on (1 to 256 levels). With `morph` or more `frames` than
+    /// lists, the lists are key frames.
+    pub harmonics: Option<Vec<Vec<f32>>>,
+    /// The name of a factory wavetable, for example `Basic Shapes`.
+    pub factory: Option<String>,
+    /// An audio clip of the project (the timeline clip number).
+    pub clip: Option<u32>,
+    /// An audio file in an allowed folder (a wavetable WAV or a sample).
+    pub path: Option<String>,
+    /// The number of frames of a formula table (default 64, 1 for a formula
+    /// without `y`) or of a harmonic table after the morph (default 64 with `morph`).
+    pub frames: Option<u32>,
+    /// The morph between the harmonic key frames (default `spectral` when
+    /// `frames` is more than the lists).
+    pub morph: Option<MorphArg>,
+    /// The start of the part of `clip` in seconds from the clip start (default 0).
+    pub start_seconds: Option<f64>,
+    /// The length of the part of `clip` in seconds (at most 20).
+    pub seconds: Option<f64>,
+    /// Audio of `clip` or `path`: frames of this number of samples (256 to 4096).
+    pub frame_size: Option<u32>,
+    /// Audio of `clip` or `path`: a sample with a pitch, cut into this number of one-cycle frames.
+    pub cut: Option<u32>,
+    /// The name of the new table (formula and harmonics).
+    pub name: Option<String>,
 }
 
 /// The input of `profile_build`.
@@ -1195,7 +1331,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 41] = [
+const ANSWER_FIELDS: [(&str, &str); 45] = [
     (
         "project_info",
         "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1252,7 +1388,7 @@ const ANSWER_FIELDS: [(&str, &str); 41] = [
     ),
     (
         "render_variants",
-        "`range`, `change`, `now`, `variants` (list of `variant`, `label`, `loudness_lufs`, `true_peak_dbtp`, `peak_dbfs`, `bands_db`, `track_audible_percent`, `track_mark`, `track_drowns_in`, `vs_now`), `table`, `note`, `pictures`",
+        "`range`, `change`, `now`, `variants` (list of `variant`, `label`, `loudness_lufs`, `true_peak_dbtp`, `peak_dbfs`, `bands_db`, `track_audible_percent`, `track_mark`, `track_drowns_in`, `vs_now`, `reference_distance`), `closest`, `table`, `note`, `pictures`",
     ),
     (
         "mix_audit",
@@ -1292,7 +1428,20 @@ const ANSWER_FIELDS: [(&str, &str); 41] = [
     ),
     (
         "timbre_compare",
-        "`subject` and `reference` (each `name`, `centroid_hz`, `attack_ms`, `flatness`, `width_percent`, `pitch`, `loudness_lufs`), `difference` (`brightness_percent`, `attack_ms`, `flatness`, `width_percent`, `mfcc_distance`, `bands_db`), `words`, `suggestions` (list of `param`, `device`, `track`, `now`, `direction`, `reason`), `pictures`",
+        "`subject` and `reference` (each `name`, `centroid_hz`, `attack_ms`, `flatness`, `width_percent`, `pitch`, `loudness_lufs`), `difference` (`brightness_percent`, `attack_ms`, `flatness`, `width_percent`, `mfcc_distance`, `bands_db`), `words`, `suggestions` (list of `param`, `device`, `track`, `now`, `direction`, `reason`), `moves` (list of `what`, `reason`, `tool`, `args`, `patch`), `try` (a `render_variants` call), `pictures`",
+    ),
+    (
+        "synth_patch_read",
+        "`synth`, `track` or `device`, `params` (list of `param`, `name`, `section`, `value`, `text`, `unit`), `fx_chain` (list of `fx`, `on`, `params`), `mods` (`routes` (list of `source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`, `text`), `lfos`, `envelopes`, `lanes`, `follower`), `kit`, `waves` (`oscillators`: list of `osc`, `table`, `remap`), `route` (`links`, `responses`), `patch`, `patch_params`, `patch_errors`",
+    ),
+    ("synth_patch_write", "`changes` (list of texts), `dry_run`"),
+    (
+        "mod_route",
+        "`route` (the number), `routes` (list of texts), `mods`",
+    ),
+    (
+        "wavetable_make",
+        "`osc`, `table` (`name`, `factory`, `frames`), `wave`",
     ),
     (
         "profile_build",
@@ -1476,6 +1625,22 @@ pub fn definitions() -> Vec<Tool> {
             "param_set",
             "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit.",
         ),
+        tool::<SynthReadArgs>(
+            "synth_patch_read",
+            "Give the full state of a synth as JSON: Synth v2, Supernova, Mono, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It has each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names (\"LFO 3\" → \"Filter 1 cutoff\") with the kit LFOs, envelopes and lanes, the user wavetables of the oscillators (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch (modules, cables, Core code, panel) with the module parameters by names. Give any part of the same shape to `synth_patch_write`.",
+        ),
+        tool::<SynthWriteArgs>(
+            "synth_patch_write",
+            "Change the state of a synth with a JSON patch of the shape of `synth_patch_read`: the given parts and parameters change, the others stay. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`): then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes without a change.",
+        ),
+        tool::<ModRouteArgs>(
+            "mod_route",
+            "Add, change or remove one modulation route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (\"LFO 3\", \"Env 4\", \"Velocity\", \"Macro 1\") to a target parameter (\"Filter 1 cutoff\") or the amount of another route (\"route 2\"), with the amount, bipolar, curve and aux. `settings` sets the kit LFO, envelope or lane of the source (rate, shape, attack...). A new kit modulator gets the default settings. One undo step.",
+        ),
+        tool::<WavetableArgs>(
+            "wavetable_make",
+            "Make a wavetable on oscillator 1, 2 or 3 of a Synth v2 and make the oscillator play it: from a formula of x (phase) and y (frame position), from harmonic levels (one list for each frame, or key frames with a spectral or crossfade morph), from a factory table by name, or from audio (an audio clip of the project or a part of it, or a file in an allowed folder). One undo step. `Osc N shape` is the position in the table: a `mod_route` to it sweeps the frames.",
+        ),
         tool::<ModulationArgs>(
             "modulation_set",
             "Make a parameter a target of a modulator, change its amount, or remove it. Add a modulator first with `device_add` and the key `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`. The envelope follower follows its input, or the side-chain of the device.",
@@ -1542,7 +1707,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<VariantsArgs>(
             "render_variants",
-            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, or a track volume. Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. A volume change on a track with volume automation moves the automation points by the same difference. The `note` tells when a change has no effect (a drum pad Decay with a sustain of 100 %, no audible difference in any variant).",
+            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, a track volume, or a synth patch (`change: \"patch\"`, `values` are patches of `synth_patch_write`, for example the `patch` of each move of `timbre_compare`). Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. A volume change on a track with volume automation moves the automation points by the same difference. The `note` tells when a change has no effect (a drum pad Decay with a sustain of 100 %, no audible difference in any variant). With `reference` (a sample in an allowed folder) each variant also gets the timbre distance of the changed track alone to the sample (`reference_distance`), and `closest` names the closest variant.",
         ),
         tool::<MixAuditArgs>(
             "mix_audit",
@@ -1582,7 +1747,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<TimbreArgs>(
             "timbre_compare",
-            "Compare the sound of a track (its render alone) or of an instrument preset (one note) with a reference sample in an allowed folder: brightness (spectral centroid), attack (rise time of the notes), noise (spectral flatness), stereo width, the spectral envelope (MFCC distance, loudness-free) and the tone balance in third octaves, in words (\"Lead sync is darker and softer than the reference\") with the parameters of the track or the preset that most likely close the gap (filter cutoff, drive, attack, noise, unison), and a PNG picture of both tone curves. Try the suggestions with `render_variants`. The project does not change.",
+            "Compare the sound of a track (its render alone) or of an instrument preset (one note) with a reference sample in an allowed folder: brightness (spectral centroid), attack (rise time of the notes), noise (spectral flatness), stereo width, the spectral envelope (MFCC distance, loudness-free) and the tone balance in third octaves, in words (\"Lead sync is darker and softer than the reference\") with the parameters of the track or the preset that most likely close the gap (filter cutoff, drive, attack, noise, unison), and a PNG picture of both tone curves. For the synth of a track it also gives concrete `moves` with values: patches of `synth_patch_write` (parameters, the effect chain of Synth v2) and `mod_route` calls (a kit envelope on the cutoff), and a ready `try` call of `render_variants` with the moves as variants and the sample as `reference`. The project does not change.",
         ),
         tool::<ProfileBuildArgs>(
             "profile_build",

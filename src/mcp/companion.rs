@@ -169,6 +169,9 @@ pub struct Proposal {
     pub side: Side,
     /// Tells if the proposal has edits.
     pub has_edits: bool,
+    /// The synth changes of the proposal for people, one line each (see
+    /// [`Companion::note_synth_change`]).
+    pub changes: Vec<String>,
 }
 
 /// A task template: a common task with its text and level.
@@ -183,7 +186,7 @@ pub struct Template {
 }
 
 /// The factory task templates.
-pub const TEMPLATES: [Template; 8] = [
+pub const TEMPLATES: [Template; 11] = [
     Template {
         name: "Master",
         text: "Master the song to -14 LUFS with a true peak at or under -1 dBTP. Keep the dynamics of the style.",
@@ -224,7 +227,25 @@ pub const TEMPLATES: [Template; 8] = [
         text: "Make a clean loop from this time selection: cut it to whole bars and remove clicks at the seam.",
         level: Level::Suggest,
     },
+    Template {
+        name: "Reese bass",
+        text: "Make a reese bass on a new Synth v2 track: two or three detuned saws with unison, a low-pass filter and a slow LFO on the detune or the cutoff. Use synth_patch_write, mod_route and wavetable_make. Check it with sound_check and render, and give the numbers.",
+        level: Level::Suggest,
+    },
+    Template {
+        name: "Brighter lead",
+        text: "Make this lead brighter but not harsh. Read it with synth_patch_read, try 2 to 6 patches with render_variants (change \"patch\"), and write the best one with synth_patch_write. Give the brightness before and after.",
+        level: Level::Suggest,
+    },
+    Template {
+        name: "Pad like a sample",
+        text: "Design a pad like this sample on a new Synth v2 track. Compare it with timbre_compare, try its moves with render_variants and the sample as reference, and repeat while the distance goes down. Give the MFCC distance before and after.",
+        level: Level::Suggest,
+    },
 ];
+
+/// The tools that change a synth: a proposal lists their changes.
+const SYNTH_TOOLS: [&str; 3] = ["synth_patch_write", "mod_route", "wavetable_make"];
 
 /// A tool call that waits in `task_next` for a task.
 struct Waiter {
@@ -265,8 +286,9 @@ pub const TOOLS: [&str; 8] = [
 ];
 
 /// The tools that read and never edit: no level or scope check.
-const READ_TOOLS: [&str; 6] = [
+const READ_TOOLS: [&str; 7] = [
     "project_info",
+    "synth_patch_read",
     "notes_read",
     "params_read",
     "automation_read",
@@ -454,12 +476,13 @@ impl Companion {
             return Ok(());
         }
         let (level, scope, text) = (task.level, task.scope.clone(), task.text.clone());
+        let after = Fingerprints::of(c.project());
         let refusal = if level == Level::ReadOnly {
             Some(format!(
                 "Task {id} is read only: `{tool}` changed the project, so Sounder undid it. Give your answer in task_done."
             ))
         } else {
-            Fingerprints::of(c.project())
+            after
                 .change_outside(before, scope.tracks.as_deref(), scope.buses)
                 .map(|what| {
                     format!(
@@ -482,6 +505,7 @@ impl Companion {
                 depth: guard.depth,
                 side: Side::Proposal,
                 has_edits: false,
+                changes: Vec::new(),
             });
             if proposal.task == id {
                 proposal.has_edits = true;
@@ -493,8 +517,33 @@ impl Companion {
         }
         if let Some(task) = self.task_mut(id) {
             task.agent_depth = c.history_depth();
+            // A track that the agent makes for the task stays in its scope.
+            if let Some(tracks) = &mut task.scope.tracks {
+                tracks.extend(after.new_tracks(before));
+            }
         }
         Ok(())
+    }
+
+    /// Add the synth changes of the answer `answer` of tool `tool` to the
+    /// open proposal of the active task, so that the person sees them next
+    /// to A and B. A dry run changes nothing.
+    pub fn note_synth_change(&mut self, tool: &str, answer: &Value) {
+        if !SYNTH_TOOLS.contains(&tool) || answer["dry_run"] == json!(true) {
+            return;
+        }
+        let active = self.active;
+        let Some(proposal) = self.proposal.as_mut().filter(|p| Some(p.task) == active) else {
+            return;
+        };
+        match answer["changes"].as_array() {
+            Some(list) => proposal
+                .changes
+                .extend(list.iter().filter_map(Value::as_str).map(str::to_owned)),
+            None => proposal
+                .changes
+                .extend(answer["summary"].as_str().map(str::to_owned)),
+        }
     }
 
     /// Give all tasks as JSON (`task_list`, the resource `sounder://tasks`).
@@ -580,6 +629,7 @@ impl Companion {
             depth: c.history_depth(),
             side: Side::Proposal,
             has_edits: false,
+            changes: Vec::new(),
         });
         Ok(json!(
             "The proposal is open: your edits are one undo step that the person keeps or throws away."
@@ -1159,6 +1209,55 @@ mod tests {
         assert_eq!(task.report.as_ref().unwrap().numbers["steps"], 2);
         // The task is in the agent history of the project.
         assert!(read_history(&c).iter().any(|t| t["text"] == "Rename"));
+    }
+
+    #[test]
+    fn a_synth_proposal_is_one_a_b_step_with_its_changes() {
+        let mut c = two_tracks();
+        let mut agent = Agent::new(Roots::default());
+        let id = take(&mut agent, &mut c, Level::Suggest);
+        let depth = c.history_depth();
+        let Answer::Json(added) = call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }))
+        else {
+            panic!("track_add");
+        };
+        let track = added["track"].as_u64().unwrap() as u32;
+        let cutoff = |c: &Controller| {
+            let instrument = c
+                .project()
+                .track(TrackId(track))
+                .unwrap()
+                .instrument
+                .clone();
+            instrument.unwrap().params[sounder_dsp::synth2::FILTER1 + sounder_dsp::synth2::CUTOFF]
+        };
+        let write = json!({ "track": track, "patch": { "params": { "Filter 1 cutoff": 700 } } });
+        call(&mut agent, &mut c, "synth_patch_write", write);
+        let route = json!({ "track": track, "source": "LFO 3", "target": "Filter 1 cutoff" });
+        call(&mut agent, &mut c, "mod_route", route);
+        assert_eq!(c.history_depth(), depth + 1, "the proposal is one step");
+        let changes = &agent.companion().proposal().unwrap().changes;
+        assert!(
+            changes.iter().any(|l| l.starts_with("Filter 1 cutoff")),
+            "{changes:?}"
+        );
+        assert!(changes.iter().any(|l| l.contains("LFO 3")), "{changes:?}");
+        call(
+            &mut agent,
+            &mut c,
+            "task_done",
+            json!({ "task": id, "report": "Done" }),
+        );
+        let companion = agent.companion_mut();
+        companion.listen(&mut c, Side::Original).unwrap();
+        assert!(
+            c.project().track(TrackId(track)).is_none(),
+            "A has no new synth"
+        );
+        companion.listen(&mut c, Side::Proposal).unwrap();
+        assert_eq!(cutoff(&c), 700.0, "B has the synth change");
+        companion.throw_away(&mut c).unwrap();
+        assert_eq!(c.history_depth(), depth);
     }
 
     #[test]

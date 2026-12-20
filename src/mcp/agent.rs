@@ -30,7 +30,9 @@ use super::companion::Companion;
 use super::paths::{Roots, agent_dir};
 use super::tools::{self, *};
 use super::{Answer, Call};
-use super::{audit, checks, ears, harmony, music, profile, repetition, rhythm, timbre, variants};
+use super::{
+    audit, checks, ears, harmony, music, profile, repetition, rhythm, synth, timbre, variants,
+};
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
@@ -315,7 +317,10 @@ impl Agent {
             Ok(value) => self
                 .companion
                 .after_call(controller, &guard, &prints, &tool)
-                .map(|()| value),
+                .map(|()| {
+                    self.companion.note_synth_change(&tool, &value);
+                    value
+                }),
             Err(message) => Err(message),
         };
         let notices = controller.take_notices();
@@ -467,6 +472,17 @@ impl Agent {
                 params_read(c, param_owner(device, track)?)
             }
             "param_set" => param_set(c, input(args)?),
+            "synth_patch_read" => synth::read(c, &input(args)?),
+            "synth_patch_write" => synth::write(c, &input(args)?),
+            "mod_route" => synth::mod_route(c, &input(args)?),
+            "wavetable_make" => {
+                let args: WavetableArgs = input(args)?;
+                let file = match &args.path {
+                    Some(path) => Some(self.path(c, path)?),
+                    None => None,
+                };
+                synth::wavetable_make(c, &args, file)
+            }
             "modulation_set" => modulation_set(c, input(args)?),
             "automation_read" => automation_read(c, &input(args)?),
             "automation_write" => automation_write(c, input(args)?),
@@ -651,7 +667,11 @@ impl Agent {
                         .collect::<Result<Vec<_>, String>>()?,
                     _ => Vec::new(),
                 };
-                variants::render_variants(c, args, presets)
+                let reference = match &args.reference {
+                    Some(path) => Some(self.path(c, path)?),
+                    None => None,
+                };
+                variants::render_variants(c, args, presets, reference)
             }
             "music_check" => harmony::music_check(c, input(args)?),
             "sound_check" => checks::sound_check(c, input(args)?),
@@ -2289,7 +2309,7 @@ fn preset_info(path: &Path) -> Result<Value, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use sounder_model::InstrumentKind;
 
     use super::*;
@@ -2417,7 +2437,7 @@ mod tests {
     }
 
     /// Run one tool call and give its answer.
-    fn call(agent: &mut Agent, c: &mut Controller, tool: &str, args: Value) -> Answer {
+    pub(crate) fn call(agent: &mut Agent, c: &mut Controller, tool: &str, args: Value) -> Answer {
         let (reply, answer) = tokio::sync::oneshot::channel();
         let Value::Object(args) = args else {
             panic!("the input is an object");
@@ -2893,7 +2913,7 @@ mod tests {
         }
     }
 
-    fn json_of(answer: Answer) -> Value {
+    pub(crate) fn json_of(answer: Answer) -> Value {
         match answer {
             Answer::Json(value) | Answer::Pictures(value, _) => {
                 value.get("result").cloned().unwrap_or(value)
@@ -4228,6 +4248,11 @@ mod tests {
             "preset_info": { "preset": preset },
             "preset_preview": { "preset": preset },
             "clip_warp": { "clip": clip, "bars": 1 },
+            "synth_patch_read": { "track": track, "only_changed": true },
+            "synth_patch_write": { "track": track,
+                "patch": { "params": { "Filter 1 cutoff": "900 Hz" } } },
+            "mod_route": { "track": track, "source": "LFO 3", "target": "Filter 1 cutoff" },
+            "wavetable_make": { "track": track, "osc": 1, "factory": "Basic Shapes" },
         });
         // The renders of a track run last: they change the track.
         let mut list = tools::definitions();
@@ -4286,7 +4311,7 @@ mod tests {
             answers += 1;
             c.tick();
         }
-        assert!(answers >= 36, "{answers} tools answered");
+        assert!(answers >= 40, "{answers} tools answered");
 
         // The stems are a list of objects, also each track inside a group.
         let group = c

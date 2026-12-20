@@ -34,6 +34,7 @@ pub mod repetition;
 pub mod rhythm;
 pub mod server;
 pub mod stdio;
+pub mod synth;
 pub mod timbre;
 pub mod tools;
 pub mod variants;

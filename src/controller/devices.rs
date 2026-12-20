@@ -547,7 +547,7 @@ impl Controller {
 
 /// Set parameter `index` of device `id` in `project`, and the parameters
 /// that it controls as a rack macro. Give the clamped value.
-fn store_device_param(
+pub(super) fn store_device_param(
     project: &mut sounder_model::Project,
     id: DeviceId,
     index: usize,

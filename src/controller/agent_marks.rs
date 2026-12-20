@@ -100,6 +100,15 @@ impl Fingerprints {
         prints
     }
 
+    /// Give the tracks that `self` has and `before` has not: the new tracks.
+    pub fn new_tracks(&self, before: &Self) -> Vec<TrackId> {
+        self.tracks
+            .keys()
+            .filter(|id| !before.tracks.contains_key(id))
+            .copied()
+            .collect()
+    }
+
     /// Give the first change from `before` to these prints that is outside
     /// a scope, or `None`.
     ///

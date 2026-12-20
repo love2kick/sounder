@@ -14,8 +14,10 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_dsp::fft::{Fft, hann};
 use sounder_dsp::onset;
 use sounder_dsp::param::ParamInfo;
+use sounder_dsp::synth2::Fx;
 use sounder_engine::TrackId;
 use sounder_model::InstrumentModel;
+use sounder_modkit::EnvDef;
 
 use super::analysis;
 use super::checks::{self, Preview, mono, side_percent, spectrum_shape, tilt};
@@ -23,6 +25,7 @@ use super::ears::{
     Export, Pictures, Task, cache_folder, cached_export, clock_at, range_of, rate_of, size_of,
 };
 use super::hearing::{self, BarClock};
+use super::synth::{self, MoveBase};
 use super::tools::TimbreArgs;
 use crate::controller::{Controller, Stem};
 use crate::project_io::{ExportContent, range_ticks};
@@ -100,6 +103,21 @@ pub fn measure(name: &str, buffer: &AudioBuffer, clock: BarClock) -> Option<Timb
         pitch_hz: a.pitch_hz,
         tilt: tilt(&hearing::listen(buffer, clock)),
     })
+}
+
+impl Timbre {
+    /// Give the MFCC distance to `other` (see [`mfcc_distance`]), or `None` if one is silent.
+    pub fn distance(&self, other: &Timbre) -> Option<f64> {
+        self.mfcc
+            .zip(other.mfcc)
+            .map(|(a, b)| r1(mfcc_distance(&a, &b)))
+    }
+
+    /// Give the brightness against `other` in percent: 0 is the same, -50
+    /// is half the spectral centroid.
+    pub fn brightness_percent(&self, other: &Timbre) -> f64 {
+        (self.centroid_hz.max(1.0) / other.centroid_hz.max(1.0) * 100.0 - 100.0).round()
+    }
 }
 
 /// Give the median rise time in ms of the notes of a sound: from 10 % to
@@ -522,6 +540,128 @@ fn suggestions(needs: &[(Need, f64)], knobs: &[Knob]) -> Vec<Value> {
     list
 }
 
+/// Change a parameter value in the direction of a need. `gap` is the size
+/// of the gap (in octaves of the spectral centroid for the brightness): a
+/// log parameter moves by the gap in octaves (0.5 to 3), a linear one by
+/// 10 % to 40 % of its range, a whole number or a step by at least one.
+fn nudge(info: &ParamInfo, value: f32, up: bool, gap: f32) -> f32 {
+    let sign = if up { 1.0 } else { -1.0 };
+    let new = if info.log && info.min > 0.0 {
+        value.max(info.min) * 2f32.powf(sign * gap.clamp(0.5, 3.0))
+    } else {
+        value + sign * (0.1 + 0.3 * gap.clamp(0.0, 1.0)) * (info.max - info.min)
+    };
+    let new = if info.steps.is_empty() && info.unit != sounder_dsp::param::Unit::Integer {
+        new
+    } else if up {
+        new.round().max(value + 1.0)
+    } else {
+        new.round().min(value - 1.0)
+    };
+    info.clamp(new)
+}
+
+/// The settings of the kit envelope that a "brighter" move puts on the
+/// cutoff: a fast attack and a short decay to a low sustain.
+const BRIGHT_ENVELOPE: EnvDef = EnvDef {
+    delay: 0.0,
+    attack: 0.003,
+    hold: 0.0,
+    decay: 0.35,
+    sustain: 0.25,
+    release: 0.3,
+    attack_curve: 0.0,
+    decay_curve: 0.0,
+    release_curve: 0.0,
+};
+
+/// The most moves of one answer: `render_variants` takes 6 variants.
+const MAX_MOVES: usize = 6;
+
+/// Give the concrete moves for the synth of a track that most likely close
+/// the gaps: for each need (the largest gap first) a new value of up to two
+/// fitting parameters, and the effect chain or a kit envelope route of the
+/// new synth features.
+fn moves(base: &MoveBase, needs: &[(Need, f64)]) -> Vec<Value> {
+    let knobs: Vec<(usize, Knob)> = base
+        .infos
+        .iter()
+        .enumerate()
+        .map(|(i, info)| {
+            let knob = Knob {
+                owner: Value::Null,
+                info,
+                value: base.value(i),
+                instrument: true,
+            };
+            (i, knob)
+        })
+        .collect();
+    let mut list = Vec::new();
+    for &(need, gap) in needs {
+        let (words, up) = need.params();
+        let fitting = words
+            .iter()
+            .flat_map(|word| knobs.iter().filter(move |(_, k)| knob_fits(k, word)))
+            .filter_map(|(i, k)| {
+                let value = nudge(k.info, k.value, up, gap as f32);
+                ((value - k.value).abs() > 1e-6).then_some((*i, value))
+            })
+            .take(2);
+        for (index, value) in fitting {
+            list.push(base.param_move(index, value, need.reason()));
+        }
+        let cutoff = knobs
+            .iter()
+            .find(|(_, k)| knob_fits(k, "cutoff"))
+            .map(|(i, _)| *i);
+        let extra = match need {
+            Need::Brighter => vec![
+                base.fx_move(Fx::Distortion, true, need.reason()),
+                cutoff.and_then(|i| base.envelope_move(i, 0.35, BRIGHT_ENVELOPE, need.reason())),
+            ],
+            Need::Darker => vec![base.fx_move(Fx::Distortion, false, need.reason())],
+            Need::Wider => vec![base.fx_move(Fx::Hyper, true, need.reason())],
+            Need::Narrower => vec![base.fx_move(Fx::Hyper, false, need.reason())],
+            _ => Vec::new(),
+        };
+        list.extend(extra.into_iter().flatten());
+    }
+    list.truncate(MAX_MOVES);
+    list
+}
+
+/// Add the moves for the synth of a track and a ready `render_variants`
+/// call with the moves as variants to the answer `value`.
+fn add_moves(
+    value: &mut Value,
+    base: &MoveBase,
+    needs: &[(Need, f64)],
+    reference: &str,
+    range: Option<&str>,
+) {
+    let moves = moves(base, needs);
+    if moves.is_empty() {
+        return;
+    }
+    let mut patches: Vec<Value> = moves.iter().map(|m| m["patch"].clone()).collect();
+    if patches.len() == 1 {
+        // `render_variants` needs two variants: the second one changes nothing.
+        patches.push(json!({ "label": "no change" }));
+    }
+    value["try"] = json!({
+        "tool": "render_variants",
+        "args": {
+            "change": "patch",
+            "track": base.track,
+            "range": range.unwrap_or("all"),
+            "values": patches,
+            "reference": reference,
+        },
+    });
+    value["moves"] = json!(moves);
+}
+
 /// Give the answer of `timbre_compare`. `one_note` tells that the subject
 /// is one note of a preset.
 fn answer(subject: &Timbre, reference: &Timbre, knobs: &[Knob], one_note: bool) -> Value {
@@ -607,6 +747,11 @@ pub fn timbre_compare(
     args: &TimbreArgs,
 ) -> Result<Task, String> {
     let one_note = preset.is_some();
+    let base = match (args.track, &preset) {
+        (Some(track), None) => synth::move_base(c, TrackId(track)),
+        _ => None,
+    };
+    let (reference_text, range_text) = (args.path.clone(), args.range.clone());
     let (export, name, knobs, clock): (Export, String, Vec<Knob>, BarClock) =
         match (args.track, preset) {
             (Some(track), None) => {
@@ -665,7 +810,18 @@ pub fn timbre_compare(
                     .png()?,
             ));
         }
-        Ok((answer(&subject, &reference, &knobs, one_note), pictures))
+        let mut value = answer(&subject, &reference, &knobs, one_note);
+        if let Some(base) = &base {
+            let needs = gaps(&subject, &reference).needs;
+            add_moves(
+                &mut value,
+                base,
+                &needs,
+                &reference_text,
+                range_text.as_deref(),
+            );
+        }
+        Ok((value, pictures))
     }))
 }
 

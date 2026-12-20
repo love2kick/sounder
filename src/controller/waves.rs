@@ -251,6 +251,26 @@ impl Controller {
         clip: ClipId,
         form: TableForm,
     ) -> Result<(), String> {
+        self.wavetable_from_clip_part(owner, osc, clip, None, form)
+    }
+
+    /// Make the table of oscillator `osc` like [`Self::wavetable_from_clip`]
+    /// from a part of the clip: `part` is the start in the clip and the
+    /// length, in seconds (`None`: from the clip start). The part reads at
+    /// most 20 s.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip is not an audio clip, the part is not in
+    /// the clip, its audio cannot be read, or the instrument is not a Synth v2.
+    pub fn wavetable_from_clip_part(
+        &mut self,
+        owner: ModOwner,
+        osc: usize,
+        clip: ClipId,
+        part: Option<(f64, f64)>,
+        form: TableForm,
+    ) -> Result<(), String> {
         check_osc(osc)?;
         self.waves(owner)?;
         let (_, timeline) = self
@@ -263,9 +283,19 @@ impl Controller {
         let name = timeline.name.clone();
         let rate = audio.clip.sample_rate;
         let params = &audio.clip.params;
-        let longest = (MAX_CLIP_SECONDS * f64::from(rate)) as u64;
-        let end = params.source_end.min(params.source_start + longest);
-        let samples = mono_samples(&audio.clip.source, params.source_start, end)?;
+        let (offset, length) = part.unwrap_or((0.0, MAX_CLIP_SECONDS));
+        if !(offset.is_finite() && length.is_finite() && offset >= 0.0 && length > 0.0) {
+            return Err("The part of the clip needs a start of 0 s or more and a length.".into());
+        }
+        let frames = |seconds: f64| (seconds * f64::from(rate)) as u64;
+        let start = params.source_start + frames(offset);
+        if start >= params.source_end {
+            return Err(format!("Clip {clip} is shorter than {offset} s."));
+        }
+        let end = params
+            .source_end
+            .min(start + frames(length.min(MAX_CLIP_SECONDS)));
+        let samples = mono_samples(&audio.clip.source, start, end)?;
         let table = wavebank::make_table(&name, &samples, rate as f32, form, None)
             .map_err(|e| format!("Cannot make a table from clip {clip}: {e}"))?;
         self.put_wavetable(owner, osc, table)
@@ -330,7 +360,7 @@ impl Controller {
 }
 
 /// Give the parameter changes that make oscillator `osc` play its user table.
-fn user_table_params(osc: usize) -> Vec<(usize, f32)> {
+pub(crate) fn user_table_params(osc: usize) -> Vec<(usize, f32)> {
     vec![
         (osc_param(osc, WAVE), TABLE_WAVE),
         (osc_param(osc, TABLE), USER_TABLE as f32),

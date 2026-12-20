@@ -35,6 +35,8 @@ use super::ears::{
 use super::hearing::{self, Hearing};
 use super::pictures::Canvas;
 use super::tools::{VariantChange, VariantsArgs};
+use super::{synth, timbre};
+use crate::controller::synth_edit::SynthOwner;
 use crate::controller::{
     Controller, Exporter, Stem, live_project, live_tracks, rest_project, stem_project,
 };
@@ -49,9 +51,9 @@ const PANEL_HEIGHT: u32 = 320;
 /// The variants of a change: a label and a copy of the project for each.
 type Variants = Vec<(String, Project)>;
 
-/// The render of one state: the mix, and the audible share of the changed
-/// track (`None` without a track).
-type Output = (Arc<AudioBuffer>, Option<Heard>);
+/// The render of one state: the mix, the audible share of the changed
+/// track and the track alone (`None` without a track).
+type Output = (Arc<AudioBuffer>, Option<Heard>, Option<Arc<AudioBuffer>>);
 
 /// One rendered state: the current state or a variant.
 struct Rendered {
@@ -60,12 +62,25 @@ struct Rendered {
     hearing: Hearing,
     /// The audible share of the changed track, or `None` without a track.
     track: Option<Heard>,
+    /// The timbre distance of the changed track alone (the mix without a
+    /// track) to the reference sample, or `None` without a reference.
+    distance: Option<Distance>,
+}
+
+/// The timbre distance of a state to the reference sample.
+#[derive(Debug, Clone, Copy)]
+struct Distance {
+    /// The MFCC distance in dB (see `timbre_compare`).
+    mfcc: Option<f64>,
+    /// The brightness against the reference in percent (0 is the same).
+    brightness_percent: f64,
 }
 
 /// Prepare `render_variants`: render the current state and 2 to 6 variants
 /// of one change on copies of the project and compare them.
 ///
 /// `presets` holds the preset file of each variant of a `preset` change.
+/// `reference` is the checked path of the reference sample, or `None`.
 ///
 /// # Errors
 ///
@@ -74,6 +89,7 @@ pub fn render_variants(
     c: &mut Controller,
     args: VariantsArgs,
     presets: Vec<PathBuf>,
+    reference: Option<PathBuf>,
 ) -> Result<Task, String> {
     let (range, range_name) = range_of(args.range.as_deref())?;
     let tail = tail_of(args.tail_seconds, 0.0)?;
@@ -114,7 +130,19 @@ pub fn render_variants(
     let images = args.images.unwrap_or(true);
     let (width, _) = size_of(args.image_width, None);
     let height = args.image_height.unwrap_or(PANEL_HEIGHT).clamp(240, 1_400) as usize;
+    let reference_clock = clock_at(c, 0.0);
     Ok(Box::new(move || {
+        let reference = match &reference {
+            Some(path) => {
+                let sample = analysis::read_file(path, &job.options)?;
+                let name = path.display().to_string();
+                Some(
+                    timbre::measure(&name, &sample, reference_clock)
+                        .ok_or_else(|| format!("{name} is silent: nothing to compare."))?,
+                )
+            }
+            None => None,
+        };
         let outputs = match plan {
             Some((t, live)) => job.live_renders(&states, t, &live)?,
             None => job.full_renders(&states)?,
@@ -122,11 +150,24 @@ pub fn render_variants(
         let rendered = outputs
             .into_iter()
             .zip(states)
-            .map(|((mix, track), (label, _))| Rendered {
-                label,
-                analysis: analysis::analyze(&mix),
-                hearing: hearing::listen(&mix, clock.clone()),
-                track,
+            .map(|((mix, track, alone), (label, _))| {
+                let distance = reference.as_ref().map(|reference| {
+                    let sound = alone.as_deref().unwrap_or(&mix);
+                    let timbre = timbre::measure(&label, sound, clock.clone());
+                    Distance {
+                        mfcc: timbre.as_ref().and_then(|t| t.distance(reference)),
+                        brightness_percent: timbre
+                            .as_ref()
+                            .map_or(-100.0, |t| t.brightness_percent(reference)),
+                    }
+                });
+                Rendered {
+                    label,
+                    analysis: analysis::analyze(&mix),
+                    hearing: hearing::listen(&mix, clock.clone()),
+                    track,
+                    distance,
+                }
             })
             .collect::<Vec<_>>();
         let mut pictures = Pictures::new();
@@ -197,6 +238,21 @@ fn variants_of(
                 .collect::<Result<Variants, String>>()?;
             let what = format!("the preset of {}", owner_text(owner));
             Ok((list, track_of(c, owner), what))
+        }
+        VariantChange::Patch => {
+            let owner = synth::owner_of(args.track, args.device)?;
+            let list = synth::variant_edits(c, owner, &args.values)?
+                .into_iter()
+                .map(|(label, edit)| Ok((label, c.project_with_synth_edit(owner, &edit)?)))
+                .collect::<Result<Variants, String>>()?;
+            let (what, track) = match owner {
+                SynthOwner::Track(t) => (format!("the synth of track {t}"), Some(t)),
+                SynthOwner::Device(id) => (
+                    format!("the patch of device {}", id.0),
+                    track_of(c, ParamOwner::Device(id)),
+                ),
+            };
+            Ok((list, track, what))
         }
         VariantChange::Bypass => {
             let id = DeviceId(args.device.ok_or("Give the `device` of a bypass change.")?);
@@ -468,7 +524,11 @@ impl Job {
             .chunks(2)
             .map(|pair| {
                 let track = heard(&band_power(&pair[1]), &masker);
-                (Arc::clone(&pair[0]), Some(track))
+                (
+                    Arc::clone(&pair[0]),
+                    Some(track),
+                    Some(Arc::clone(&pair[1])),
+                )
             })
             .collect())
     }
@@ -487,7 +547,7 @@ impl Job {
     fn full_renders(&self, states: &[(String, Project)]) -> Result<Vec<Output>, String> {
         states
             .iter()
-            .map(|(_, project)| Ok((self.cached(project)?, None)))
+            .map(|(_, project)| Ok((self.cached(project)?, None, None)))
             .collect()
     }
 }
@@ -521,7 +581,22 @@ fn numbers(state: &Rendered) -> Value {
         "track_audible_percent": percent,
         "track_mark": percent.map(audit::mark),
         "track_drowns_in": state.track.and_then(|h| h.drowns_in()).map(audit::band_name),
+        "reference_distance": state.distance.map(|d| json!({
+            "mfcc": d.mfcc,
+            "brightness_percent": d.brightness_percent,
+        })),
     })
+}
+
+/// Give the variant that is closest to the reference sample (the lowest
+/// MFCC distance) as `(variant number, distance)`, or `None` without a reference.
+fn closest(rendered: &[Rendered]) -> Option<(usize, f64)> {
+    rendered
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(i, r)| Some((i, r.distance?.mfcc?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// Give the answer of `render_variants`. `rendered` starts with the current state.
@@ -572,12 +647,25 @@ fn answer(rendered: &[Rendered], what: &str, range: &str, notes: &[String]) -> V
                 .to_owned(),
         );
     }
+    let mut summary = summary(rendered, what, range);
+    let best = closest(rendered);
+    if let (Some((variant, distance)), Some(now)) = (best, now.distance.and_then(|d| d.mfcc)) {
+        summary.push_str(&format!(
+            " Closest to the reference: variant {variant} ({}, MFCC distance {distance}, now {now}).",
+            rendered[variant].label
+        ));
+    }
     json!({
         "range": range,
         "change": what,
-        "summary": summary(rendered, what, range),
+        "summary": summary,
         "now": numbers(now),
         "variants": variants,
+        "closest": best.map(|(variant, distance)| json!({
+            "variant": variant,
+            "label": rendered[variant].label,
+            "mfcc_distance": distance,
+        })),
         "table": table,
         "note": notes.join(" "),
     })

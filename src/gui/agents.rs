@@ -595,6 +595,10 @@ impl AgentsUi {
                 ui.colored_label(MARK_COLOR, "●");
                 ui.strong(format!("Agent proposal (task {})", proposal.task));
                 ui.label(&text).hint(&text);
+                if !proposal.changes.is_empty() {
+                    ui.label(format!("{} synth changes", proposal.changes.len()))
+                        .hint(proposal.changes.join("\n"));
+                }
                 if !done {
                     ui.weak("The agent still works.");
                 }

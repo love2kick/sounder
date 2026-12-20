@@ -1,0 +1,561 @@
+use serde_json::{Value, json};
+use sounder_engine::InstrumentKind;
+
+use crate::controller::{Controller, InstrumentChoice, NewTrack, offline_controller};
+use crate::mcp::Answer;
+use crate::mcp::agent::Agent;
+use crate::mcp::agent::tests::{call, json_of};
+use crate::mcp::paths::Roots;
+
+/// Add a MIDI track with the instrument `instrument` and give its number.
+fn track(agent: &mut Agent, c: &mut Controller, instrument: &str) -> u32 {
+    let added = json_of(call(
+        agent,
+        c,
+        "track_add",
+        json!({ "kind": "midi", "instrument": instrument }),
+    ));
+    added["track"].as_u64().unwrap() as u32
+}
+
+/// Give the error text of an answer.
+fn error_of(answer: Answer) -> String {
+    match answer {
+        Answer::Error(text) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Give the text of parameter `name` in a read.
+fn text_of<'a>(read: &'a Value, name: &str) -> &'a str {
+    read["params"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .and_then(|p| p["text"].as_str())
+        .unwrap_or_else(|| panic!("no {name}"))
+}
+
+#[test]
+fn a_synth_v2_patch_is_read_and_written_in_one_undo_step() {
+    let mut c = offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    let t = track(&mut agent, &mut c, "synth");
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": t }),
+    ));
+    assert_eq!(read["synth"], "Synth v2", "{read}");
+    assert!(read["params"].as_array().unwrap().len() > 100);
+    assert_eq!(read["fx_chain"].as_array().unwrap().len(), 10);
+    assert_eq!(read["waves"]["oscillators"].as_array().unwrap().len(), 3);
+    assert!(read["mods"]["routes"].as_array().unwrap().is_empty());
+    assert!(!text_of(&read, "Filter 1 cutoff").is_empty());
+    let depth = c.history_depth();
+    let patch = json!({
+        "params": { "Filter 1 cutoff": "800 Hz", "Unison voices": "4" },
+        "fx_chain": [{ "fx": "distortion", "on": true }],
+        "mods": { "routes": [{ "source": "LFO 3", "target": "Filter 1 cutoff", "amount": 0.3 }] },
+        "waves": { "oscillators": [{ "osc": 1, "table": { "factory": true, "name": "Basic Shapes" } }] },
+        "route": { "links": [
+            { "from": "Osc 1", "to": "Filter 1" },
+            { "from": "Filter 1", "to": "Out", "level": 0.8 },
+        ] },
+    });
+    // A dry run checks and changes nothing.
+    let dry = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": t, "patch": patch, "dry_run": true }),
+    ));
+    assert!(dry["changes"].as_array().unwrap().len() >= 6, "{dry}");
+    assert_eq!(c.history_depth(), depth);
+    let written = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": t, "patch": patch }),
+    ));
+    assert!(
+        written["summary"]
+            .as_str()
+            .unwrap()
+            .contains("one undo step"),
+        "{written}"
+    );
+    assert_eq!(c.history_depth(), depth + 1);
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": t }),
+    ));
+    assert_eq!(text_of(&read, "Filter 1 cutoff"), "800 Hz");
+    assert_eq!(text_of(&read, "Unison voices"), "4");
+    assert_eq!(text_of(&read, "Osc 1 table"), "User");
+    assert_eq!(read["fx_chain"][0]["fx"], "Distortion", "{read}");
+    assert_eq!(read["fx_chain"][0]["on"], true);
+    let route = &read["mods"]["routes"][0];
+    assert_eq!(
+        (&route["source"], &route["target"]),
+        (&json!("LFO 3"), &json!("Filter 1 cutoff"))
+    );
+    assert_eq!(read["mods"]["lfos"][0]["name"], "LFO 3");
+    let table = &read["waves"]["oscillators"][0]["table"];
+    assert_eq!(
+        (&table["name"], &table["factory"]),
+        (&json!("Basic Shapes"), &json!(true))
+    );
+    assert_eq!(read["route"]["links"].as_array().unwrap().len(), 2);
+    // The read is a correct write: it changes nothing.
+    let same = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": t, "patch": read }),
+    ));
+    assert!(
+        same["summary"].as_str().unwrap().starts_with("No change"),
+        "{same}"
+    );
+    assert_eq!(c.history_depth(), depth + 1);
+    // The list form of `params` works as the object form.
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": t, "patch": { "params": [{ "name": "Filter 1 cutoff", "text": "2 kHz" }] } }),
+    ));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": t }),
+    ));
+    assert_eq!(text_of(&read, "Filter 1 cutoff"), "2.00 kHz");
+    call(&mut agent, &mut c, "undo", json!({}));
+    call(&mut agent, &mut c, "undo", json!({}));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": t, "only_changed": true }),
+    ));
+    assert!(
+        read["mods"]["routes"].as_array().unwrap().is_empty(),
+        "{read}"
+    );
+    assert!(read["params"].as_array().unwrap().is_empty(), "{read}");
+}
+
+#[test]
+fn a_wrong_patch_gives_each_error_with_its_path_and_changes_nothing() {
+    let mut c = offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    let t = track(&mut agent, &mut c, "synth");
+    let depth = c.history_depth();
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": t, "patch": {
+            "params": { "Filter 1 cutoff": "900 Hz", "Nothing": 1 },
+            "mods": { "routes": [{ "source": "LFO 99", "target": "Filter 1 cutoff" },
+                                 { "source": "LFO 3", "target": "Nowhere" }] },
+            "waves": { "oscillators": [{ "osc": 5 }] },
+            "route": { "links": [{ "from": "Out", "to": "Filter 1" }] },
+            "patch": { "name": "No" },
+            "colour": "red",
+        } }),
+    ));
+    for path in [
+        "params.Nothing:",
+        "mods.routes[0].source:",
+        "mods.routes[1].target:",
+        "waves.oscillators[0].osc:",
+        "route.links[0]:",
+        "patch:",
+        "colour:",
+    ] {
+        assert!(error.contains(path), "{path} in {error}");
+    }
+    assert!(
+        error.starts_with("The patch has 7 errors. Nothing changed."),
+        "{error}"
+    );
+    assert_eq!(c.history_depth(), depth);
+    // A drum machine is not a synth of the tools.
+    let drums = track(&mut agent, &mut c, "drums");
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": drums }),
+    ));
+    assert!(error.contains("Use params_read"), "{error}");
+}
+
+#[test]
+fn supernova_and_sounder_patch_states_are_read_and_written() {
+    crate::controller::register_builtin_synths();
+    let mut c = offline_controller();
+    let empty =
+        std::env::temp_dir().join(format!("sounder-test-synth-tools-{}", std::process::id()));
+    c.set_plugin_catalog(sounder_plugin::catalog::scan(
+        &[empty],
+        &sounder_plugin::catalog::Scanner::InProcess,
+        None,
+        false,
+    ));
+    let mut agent = Agent::new(Roots::default());
+    let nova = track(
+        &mut agent,
+        &mut c,
+        &format!("plugin:{}", sounder_supernova::ID),
+    );
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": nova }),
+    ));
+    assert_eq!(read["synth"], "Supernova", "{read}");
+    assert!(read.get("waves").is_none() && read.get("fx_chain").is_none());
+    let cutoff = sounder_engine::instrument_model_params(
+        c.project()
+            .track(sounder_engine::TrackId(nova))
+            .unwrap()
+            .instrument
+            .as_ref()
+            .unwrap(),
+    )[sounder_supernova::index::CUTOFF]
+        .name;
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": nova, "patch": {
+            "params": { cutoff: 1200 },
+            "mods": { "routes": [{ "source": "LFO 3", "target": cutoff, "amount": -0.25, "bipolar": true }] },
+        } }),
+    ));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": nova }),
+    ));
+    assert_eq!(read["mods"]["routes"][0]["bipolar"], true, "{read}");
+    assert_eq!(read["mods"]["routes"][0]["amount"], -0.25);
+    assert_eq!(read["mods"]["lfos"].as_array().unwrap().len(), 1);
+    // Supernova has no user wavetables.
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": nova, "patch": { "waves": { "oscillators": [] } } }),
+    ));
+    assert!(
+        error.contains("waves: Supernova has no user wavetables"),
+        "{error}"
+    );
+
+    let patch_track = c
+        .add_track(
+            NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Patch))),
+            None,
+        )
+        .unwrap()
+        .0;
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": patch_track }),
+    ));
+    assert_eq!(read["synth"], "Sounder Patch");
+    assert_eq!(read["patch_errors"], json!([]), "{read}");
+    let (module, params) = read["patch_params"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, p)| {
+            p.as_object()
+                .is_some_and(|p| p.values().any(Value::is_number))
+        })
+        .map(|(m, p)| (m.clone(), p.clone()))
+        .unwrap();
+    let (param, value) = params
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, v)| v.is_number())
+        .map(|(p, v)| (p.clone(), v.as_f64().unwrap()))
+        .unwrap();
+    let new = if value > 0.0 {
+        value / 2.0
+    } else {
+        value + 0.1
+    };
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": patch_track, "patch": {
+            "patch": { "name": "Mine", "voices": 4 },
+            "patch_params": { module.clone(): { param.clone(): new } },
+        } }),
+    ));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": patch_track }),
+    ));
+    assert_eq!(
+        (&read["patch"]["name"], &read["patch"]["voices"]),
+        (&json!("Mine"), &json!(4))
+    );
+    let now = read["patch_params"][&module][&param].as_f64().unwrap();
+    assert!((now - new).abs() < 1e-4, "{now} {new}");
+    // A cable to a module that does not exist does not compile.
+    let mut graph = read["patch"]["graph"].clone();
+    graph["cables"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "from": 999, "output": 0, "to": 1, "input": 0 }));
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": patch_track, "patch": { "patch": { "graph": graph } } }),
+    ));
+    assert!(error.contains("patch: "), "{error}");
+}
+
+#[test]
+fn mod_route_adds_changes_and_removes_a_route_by_names() {
+    let mut c = offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    let t = track(&mut agent, &mut c, "synth");
+    let depth = c.history_depth();
+    let added = json_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": t, "source": "LFO 3", "target": "Filter 1 cutoff", "amount": 0.4,
+                "settings": { "rate": 0.25, "shape": "sine" } }),
+    ));
+    assert_eq!(added["route"], 1, "{added}");
+    assert_eq!(added["mods"]["lfos"][0]["settings"]["rate"], 0.25);
+    assert_eq!(c.history_depth(), depth + 1);
+    let changed = json_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": t, "action": "change", "source": "LFO 3", "target": "Filter 1 cutoff",
+                "amount": -0.2, "bipolar": true }),
+    ));
+    let text = changed["routes"][0].as_str().unwrap();
+    assert!(
+        text.contains("LFO 3 → Filter 1 cutoff -20 %, bipolar"),
+        "{text}"
+    );
+    // An unknown source changes nothing, also not its settings.
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": t, "source": "LFO 77", "target": "Filter 1 cutoff" }),
+    ));
+    assert!(error.contains("is not a source"), "{error}");
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": t, "source": "Env 4", "target": "Filter 1 cutoff",
+                "settings": { "colour": 1 } }),
+    ));
+    assert!(error.contains("Unknown envelope setting"), "{error}");
+    assert_eq!(c.history_depth(), depth + 2);
+    let removed = json_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": t, "action": "remove", "route": 1 }),
+    ));
+    assert_eq!(removed["routes"], json!([]), "{removed}");
+}
+
+#[test]
+fn wavetable_make_makes_tables_from_formulas_harmonics_and_factory_names() {
+    let mut c = offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    let t = track(&mut agent, &mut c, "synth");
+    let formula = json_of(call(
+        &mut agent,
+        &mut c,
+        "wavetable_make",
+        json!({ "track": t, "osc": 1, "formula": "sin(2*pi*x)*(1-y)+(2*x-1)*y", "frames": 16,
+                "name": "Sine to saw" }),
+    ));
+    assert_eq!(formula["table"]["frames"], 16, "{formula}");
+    assert_eq!(formula["table"]["name"], "Sine to saw");
+    assert_eq!(formula["wave"], "Table");
+    let morph = json_of(call(
+        &mut agent,
+        &mut c,
+        "wavetable_make",
+        json!({ "track": t, "osc": 2, "harmonics": [[1.0], [1.0, 0.5, 0.33, 0.25, 0.2]],
+                "morph": "spectral", "frames": 32 }),
+    ));
+    assert_eq!(morph["table"]["frames"], 32, "{morph}");
+    let frames = json_of(call(
+        &mut agent,
+        &mut c,
+        "wavetable_make",
+        json!({ "track": t, "osc": 3, "harmonics": [[1.0, 0.0, 0.3], [0.0, 1.0]] }),
+    ));
+    assert_eq!(frames["table"]["frames"], 2, "{frames}");
+    let factory = json_of(call(
+        &mut agent,
+        &mut c,
+        "wavetable_make",
+        json!({ "track": t, "osc": 3, "factory": "Basic Shapes" }),
+    ));
+    assert_eq!(factory["table"]["factory"], true, "{factory}");
+    for (args, part) in [
+        (
+            json!({ "track": t, "osc": 1, "factory": "Basic Shapes", "formula": "x" }),
+            "Give one source",
+        ),
+        (
+            json!({ "track": t, "osc": 4, "factory": "Basic Shapes" }),
+            "`osc` must be",
+        ),
+        (
+            json!({ "track": t, "osc": 1, "factory": "Nothing" }),
+            "Basic Shapes",
+        ),
+        (
+            json!({ "track": t, "osc": 1, "formula": "sin(" }),
+            "The formula has an error",
+        ),
+        (
+            json!({ "track": t, "osc": 1, "harmonics": [[0.0]] }),
+            "silence",
+        ),
+    ] {
+        let error = error_of(call(&mut agent, &mut c, "wavetable_make", args));
+        assert!(error.contains(part), "{part} in {error}");
+    }
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": t }),
+    ));
+    let names: Vec<&Value> = read["waves"]["oscillators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| &o["table"]["name"])
+        .collect();
+    assert_eq!(
+        names,
+        [
+            &json!("Sine to saw"),
+            &json!("Harmonics"),
+            &json!("Basic Shapes")
+        ]
+    );
+}
+
+/// The loop of an agent: `timbre_compare` gives moves, `render_variants`
+/// measures them against the sample, the best goes in with
+/// `synth_patch_write`, and the distance to the sample goes down.
+#[test]
+fn a_measured_loop_brings_a_dark_lead_closer_to_a_bright_sample() {
+    let mut c = offline_controller();
+    let dir = std::env::temp_dir().join(format!("sounder-test-synth-loop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut agent = Agent::new(Roots {
+        allowed: vec![dir.clone()],
+    });
+    let t = track(&mut agent, &mut c, "synth");
+    let clip = json_of(call(
+        &mut agent,
+        &mut c,
+        "clip_create",
+        json!({ "track": t, "bar": 1, "bars": 1 }),
+    ));
+    call(
+        &mut agent,
+        &mut c,
+        "notes_write",
+        json!({ "clip": clip["clip"], "notes": [{ "pitch": 57, "start": 0.0, "length": 3.5 }] }),
+    );
+    let write = |agent: &mut Agent, c: &mut Controller, patch: Value| {
+        json_of(call(
+            agent,
+            c,
+            "synth_patch_write",
+            json!({ "track": t, "patch": patch }),
+        ))
+    };
+    write(
+        &mut agent,
+        &mut c,
+        json!({ "params": { "Filter 1 cutoff": "6 kHz" } }),
+    );
+    let render = json_of(call(
+        &mut agent,
+        &mut c,
+        "render",
+        json!({ "range": "1-1", "track": t, "tail_seconds": 0 }),
+    ));
+    let sample = dir.join("bright lead.wav");
+    std::fs::copy(render["files"][0]["file"].as_str().unwrap(), &sample).unwrap();
+    write(
+        &mut agent,
+        &mut c,
+        json!({ "params": { "Filter 1 cutoff": "250 Hz" } }),
+    );
+    let compare = |agent: &mut Agent, c: &mut Controller| {
+        json_of(call(
+            agent,
+            c,
+            "timbre_compare",
+            json!({ "path": sample, "track": t, "range": "1-1", "image": false }),
+        ))
+    };
+    let before = compare(&mut agent, &mut c);
+    let far = before["difference"]["mfcc_distance"].as_f64().unwrap();
+    let moves = before["moves"].as_array().unwrap();
+    assert!(moves.len() >= 2, "{before}");
+    assert!(
+        moves
+            .iter()
+            .any(|m| m["what"].as_str().unwrap().starts_with("Filter 1 cutoff")),
+        "{before}"
+    );
+    assert!(moves.iter().any(|m| m["tool"] == "mod_route"), "{before}");
+    let mut args = before["try"]["args"].clone();
+    args["images"] = json!(false);
+    let variants = json_of(call(&mut agent, &mut c, "render_variants", args.clone()));
+    let best = variants["closest"]["variant"].as_u64().unwrap() as usize;
+    let best_distance = variants["closest"]["mfcc_distance"].as_f64().unwrap();
+    let now = variants["now"]["reference_distance"]["mfcc"]
+        .as_f64()
+        .unwrap();
+    assert!(best_distance < now, "{variants}");
+    write(&mut agent, &mut c, args["values"][best - 1].clone());
+    let after = compare(&mut agent, &mut c);
+    let near = after["difference"]["mfcc_distance"].as_f64().unwrap();
+    assert!(near < far, "{far} -> {near}: {after}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

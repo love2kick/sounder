@@ -943,6 +943,370 @@
     }
   },
   {
+    "name": "synth_patch_read",
+    "description": "Give the full state of a synth as JSON: Synth v2, Supernova, Mono, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It has each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names (\"LFO 3\" → \"Filter 1 cutoff\") with the kit LFOs, envelopes and lanes, the user wavetables of the oscillators (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch (modules, cables, Core code, panel) with the module parameters by names. Give any part of the same shape to `synth_patch_write`. Answer `result`: `synth`, `track` or `device`, `params` (list of `param`, `name`, `section`, `value`, `text`, `unit`), `fx_chain` (list of `fx`, `on`, `params`), `mods` (`routes` (list of `source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`, `text`), `lfos`, `envelopes`, `lanes`, `follower`), `kit`, `waves` (`oscillators`: list of `osc`, `table`, `remap`), `route` (`links`, `responses`), `patch`, `patch_params`, `patch_errors`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `synth_patch_read`.",
+      "properties": {
+        "device": {
+          "description": "A Sounder Patch effect device to read (give `track` or `device`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "only_changed": {
+          "description": "Give only the parameters that differ from their defaults (default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "samples": {
+          "description": "Also give the samples of the user wavetables (2048 for each frame, default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track whose instrument to read (give `track` or `device`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "SynthReadArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "synth_patch_write",
+    "description": "Change the state of a synth with a JSON patch of the shape of `synth_patch_read`: the given parts and parameters change, the others stay. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`): then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes without a change. Answer `result`: `changes` (list of texts), `dry_run`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `synth_patch_write`.",
+      "properties": {
+        "device": {
+          "description": "A Sounder Patch effect device to change (give `track` or `device`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "dry_run": {
+          "description": "Check the patch and give the changes, but change nothing (default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "patch": {
+          "description": "The new state: any parts of the shape of `synth_patch_read` (`params`,\n`fx_chain`, `mods`, `waves`, `route`, `patch`, `patch_params`). Only\nthe given parts and parameters change. `params` can be an object\n`{\"Filter 1 cutoff\": \"800 Hz\"}`."
+        },
+        "track": {
+          "description": "The track whose instrument to change (give `track` or `device`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "patch"
+      ],
+      "title": "SynthWriteArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "mod_route",
+    "description": "Add, change or remove one modulation route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (\"LFO 3\", \"Env 4\", \"Velocity\", \"Macro 1\") to a target parameter (\"Filter 1 cutoff\") or the amount of another route (\"route 2\"), with the amount, bipolar, curve and aux. `settings` sets the kit LFO, envelope or lane of the source (rate, shape, attack...). A new kit modulator gets the default settings. One undo step. Answer `result`: `route` (the number), `routes` (list of texts), `mods`.",
+    "inputSchema": {
+      "$defs": {
+        "ModAction": {
+          "description": "What `mod_route` does.",
+          "oneOf": [
+            {
+              "const": "add",
+              "description": "Add a route from `source` to `target`.",
+              "type": "string"
+            },
+            {
+              "const": "change",
+              "description": "Change the route `route`, or the route from `source` to `target`.",
+              "type": "string"
+            },
+            {
+              "const": "remove",
+              "description": "Remove the route `route`, or the route from `source` to `target`.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `mod_route`.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`add` (the default), `change` or `remove`."
+        },
+        "amount": {
+          "description": "The amount from -1 to 1 of the target range (default 0.5 for a new route).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "aux": {
+          "description": "The aux source that scales the route, or `off`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bipolar": {
+          "description": "Move the target to both sides of its knob value.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "curve": {
+          "description": "The curve of the source value from -1 to 1 (0 is a straight line).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "on": {
+          "description": "Turn the route on or off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "route": {
+          "description": "The number of the route to change or remove (1 is the first).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "settings": {
+          "additionalProperties": true,
+          "description": "Settings of the source when it is a kit LFO, envelope or lane, for\nexample `{\"rate\": 0.3, \"shape\": \"sine\"}` (LFO: rate, sync, phase,\ndelay, rise, mode, shape, points), `{\"attack\": 0.01, \"decay\": 0.4}`\n(envelope: delay, attack, hold, decay, sustain, release and curves) or\n`{\"steps\": \"0,1,0.5\"}` (lane).",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "The source by name, for example `LFO 3`, `Env 4`, `Velocity`, `Mod wheel`, `Macro 1`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "The target: a parameter name such as `Filter 1 cutoff`, or `route N`\nfor the amount of route N.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track with a Synth v2, Supernova or Mono.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "title": "ModRouteArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "wavetable_make",
+    "description": "Make a wavetable on oscillator 1, 2 or 3 of a Synth v2 and make the oscillator play it: from a formula of x (phase) and y (frame position), from harmonic levels (one list for each frame, or key frames with a spectral or crossfade morph), from a factory table by name, or from audio (an audio clip of the project or a part of it, or a file in an allowed folder). One undo step. `Osc N shape` is the position in the table: a `mod_route` to it sweeps the frames. Answer `result`: `osc`, `table` (`name`, `factory`, `frames`), `wave`.",
+    "inputSchema": {
+      "$defs": {
+        "MorphArg": {
+          "description": "The morph between key frames of `wavetable_make`.",
+          "oneOf": [
+            {
+              "const": "crossfade",
+              "description": "A crossfade of the samples.",
+              "type": "string"
+            },
+            {
+              "const": "spectral",
+              "description": "A crossfade of the level and the phase of each harmonic.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `wavetable_make`. Give one source: `formula`, `harmonics`,\n`factory`, `clip` or `path`.",
+      "properties": {
+        "clip": {
+          "description": "An audio clip of the project (the timeline clip number).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cut": {
+          "description": "Audio of `clip` or `path`: a sample with a pitch, cut into this number of one-cycle frames.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "factory": {
+          "description": "The name of a factory wavetable, for example `Basic Shapes`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "formula": {
+          "description": "A formula of `x` (the phase, 0 to 1) and `y` (the frame position, 0\nto 1), for example `sin(2*pi*x)*(1-y) + (2*x-1)*y`. Functions: sin cos\ntan abs sign floor min max pow exp log sqrt select, names pi e rand.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame_size": {
+          "description": "Audio of `clip` or `path`: frames of this number of samples (256 to 4096).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "frames": {
+          "description": "The number of frames of a formula table (default 64, 1 for a formula\nwithout `y`) or of a harmonic table after the morph (default 64 with `morph`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "harmonics": {
+          "description": "Harmonic levels: one list for each frame, the level of harmonic 1, 2,\n3 and so on (1 to 256 levels). With `morph` or more `frames` than\nlists, the lists are key frames.",
+          "items": {
+            "items": {
+              "format": "float",
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "morph": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MorphArg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The morph between the harmonic key frames (default `spectral` when\n`frames` is more than the lists)."
+        },
+        "name": {
+          "description": "The name of the new table (formula and harmonics).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "osc": {
+          "description": "The oscillator 1 to 3. It plays the new table.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "An audio file in an allowed folder (a wavetable WAV or a sample).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seconds": {
+          "description": "The length of the part of `clip` in seconds (at most 20).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "start_seconds": {
+          "description": "The start of the part of `clip` in seconds from the clip start (default 0).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track with a Synth v2.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track",
+        "osc"
+      ],
+      "title": "WavetableArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "modulation_set",
     "description": "Make a parameter a target of a modulator, change its amount, or remove it. Add a modulator first with `device_add` and the key `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`. The envelope follower follows its input, or the side-chain of the device. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
@@ -2650,7 +3014,7 @@
   },
   {
     "name": "render_variants",
-    "description": "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, or a track volume. Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. A volume change on a track with volume automation moves the automation points by the same difference. The `note` tells when a change has no effect (a drum pad Decay with a sustain of 100 %, no audible difference in any variant). Answer `result`: `range`, `change`, `now`, `variants` (list of `variant`, `label`, `loudness_lufs`, `true_peak_dbtp`, `peak_dbfs`, `bands_db`, `track_audible_percent`, `track_mark`, `track_drowns_in`, `vs_now`), `table`, `note`, `pictures`.",
+    "description": "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, a track volume, or a synth patch (`change: \"patch\"`, `values` are patches of `synth_patch_write`, for example the `patch` of each move of `timbre_compare`). Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. A volume change on a track with volume automation moves the automation points by the same difference. The `note` tells when a change has no effect (a drum pad Decay with a sustain of 100 %, no audible difference in any variant). With `reference` (a sample in an allowed folder) each variant also gets the timbre distance of the changed track alone to the sample (`reference_distance`), and `closest` names the closest variant. Answer `result`: `range`, `change`, `now`, `variants` (list of `variant`, `label`, `loudness_lufs`, `true_peak_dbtp`, `peak_dbfs`, `bands_db`, `track_audible_percent`, `track_mark`, `track_drowns_in`, `vs_now`, `reference_distance`), `closest`, `table`, `note`, `pictures`.",
     "inputSchema": {
       "$defs": {
         "VariantChange": {
@@ -2674,6 +3038,11 @@
             {
               "const": "volume",
               "description": "The volume of `track` in dB, with one value for each variant.",
+              "type": "string"
+            },
+            {
+              "const": "patch",
+              "description": "A change of the synth of `track` (or the Sounder Patch effect\n`device`), with one `synth_patch_write` patch for each variant, for\nexample the `patch` of each move of `timbre_compare`.",
               "type": "string"
             }
           ]
@@ -2735,6 +3104,13 @@
             "null"
           ]
         },
+        "reference": {
+          "description": "A reference sample (an audio file in an allowed folder): each variant\nalso gets the timbre distance of the changed track alone to it\n(`reference_distance`, see `timbre_compare`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tail_seconds": {
           "description": "The tail after the range in seconds (0 to 10, default 0).",
           "format": "double",
@@ -2754,7 +3130,7 @@
         },
         "values": {
           "default": [],
-          "description": "2 to 6 values, one for each variant: parameter values (a number in\nthe unit of the parameter, or a text such as `800 Hz`), preset keys,\nor volumes in dB (a number or a text such as `-6 dB`).",
+          "description": "2 to 6 values, one for each variant: parameter values (a number in\nthe unit of the parameter, or a text such as `800 Hz`), preset keys,\nvolumes in dB (a number or a text such as `-6 dB`), or patches of\n`synth_patch_write` (objects, with an optional `label`).",
           "items": true,
           "type": "array"
         }
@@ -3074,7 +3450,7 @@
   },
   {
     "name": "timbre_compare",
-    "description": "Compare the sound of a track (its render alone) or of an instrument preset (one note) with a reference sample in an allowed folder: brightness (spectral centroid), attack (rise time of the notes), noise (spectral flatness), stereo width, the spectral envelope (MFCC distance, loudness-free) and the tone balance in third octaves, in words (\"Lead sync is darker and softer than the reference\") with the parameters of the track or the preset that most likely close the gap (filter cutoff, drive, attack, noise, unison), and a PNG picture of both tone curves. Try the suggestions with `render_variants`. The project does not change. Answer `result`: `subject` and `reference` (each `name`, `centroid_hz`, `attack_ms`, `flatness`, `width_percent`, `pitch`, `loudness_lufs`), `difference` (`brightness_percent`, `attack_ms`, `flatness`, `width_percent`, `mfcc_distance`, `bands_db`), `words`, `suggestions` (list of `param`, `device`, `track`, `now`, `direction`, `reason`), `pictures`.",
+    "description": "Compare the sound of a track (its render alone) or of an instrument preset (one note) with a reference sample in an allowed folder: brightness (spectral centroid), attack (rise time of the notes), noise (spectral flatness), stereo width, the spectral envelope (MFCC distance, loudness-free) and the tone balance in third octaves, in words (\"Lead sync is darker and softer than the reference\") with the parameters of the track or the preset that most likely close the gap (filter cutoff, drive, attack, noise, unison), and a PNG picture of both tone curves. For the synth of a track it also gives concrete `moves` with values: patches of `synth_patch_write` (parameters, the effect chain of Synth v2) and `mod_route` calls (a kit envelope on the cutoff), and a ready `try` call of `render_variants` with the moves as variants and the sample as `reference`. The project does not change. Answer `result`: `subject` and `reference` (each `name`, `centroid_hz`, `attack_ms`, `flatness`, `width_percent`, `pitch`, `loudness_lufs`), `difference` (`brightness_percent`, `attack_ms`, `flatness`, `width_percent`, `mfcc_distance`, `bands_db`), `words`, `suggestions` (list of `param`, `device`, `track`, `now`, `direction`, `reason`), `moves` (list of `what`, `reason`, `tool`, `args`, `patch`), `try` (a `render_variants` call), `pictures`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

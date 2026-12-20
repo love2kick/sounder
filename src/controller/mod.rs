@@ -67,6 +67,7 @@ mod sampler_warp;
 mod scenes;
 mod song;
 mod surfaces;
+pub mod synth_edit;
 mod timeline;
 mod tracks;
 mod warp_queue;
@@ -95,6 +96,7 @@ pub use route::RoutePreset;
 pub use routing::KEYBOARD_PORT_NAME;
 pub use surfaces::open_surface_index;
 pub use tracks::{InstrumentChoice, NewTrack};
+pub(crate) use waves::user_table_params;
 
 /// The time between two tries to open the output again after a device loss.
 const RESTART_INTERVAL: Duration = Duration::from_secs(2);

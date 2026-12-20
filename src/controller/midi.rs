@@ -629,7 +629,7 @@ fn sample_voice(instrument: &mut InstrumentModel, index: usize) {
 
 /// Set parameter `index` of the instrument of `track` in `project`, and the
 /// parameters that it controls as a rack macro. Give the clamped value.
-fn store_instrument_param(
+pub(super) fn store_instrument_param(
     project: &mut sounder_model::Project,
     track: TrackId,
     index: usize,

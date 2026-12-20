@@ -2777,7 +2777,7 @@ pub enum SynthFxCommand {
 }
 
 /// Read the name of an effect of the chain of a Synth v2.
-fn parse_synth_fx(word: &str) -> Result<sounder_dsp::synth2::Fx, String> {
+pub(crate) fn parse_synth_fx(word: &str) -> Result<sounder_dsp::synth2::Fx, String> {
     use sounder_dsp::synth2::Fx;
     let word = word.to_ascii_lowercase();
     let fx = match word.as_str() {
