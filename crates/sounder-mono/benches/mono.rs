@@ -42,6 +42,42 @@ fn engine(c: &mut Criterion) {
             (index::LFO1_CUTOFF, 1.0),
         ],
     );
+    bench_engine(
+        c,
+        "mono saw, filter 2 diode in parallel",
+        &[(index::FILTER2_TYPE, 11.0), (index::FILTER_ROUTING, 1.0)],
+    );
+    bench_engine(
+        c,
+        "mono saw, filter 2 vowel in series",
+        &[(index::FILTER2_TYPE, 16.0)],
+    );
+    bench_sequencer(c);
+}
+
+/// The preset "Seq Acid Line": the sequencer on a playing transport.
+fn bench_sequencer(c: &mut Criterion) {
+    let preset = sounder_mono::kit_presets()
+        .into_iter()
+        .find(|p| p.name == "Seq Acid Line")
+        .expect("a sequencer preset");
+    let values = sounder_synths::params::preset_values(&PARAMS, &preset.changes);
+    let mut engine = engine_with::<Mono>(RATE, &values);
+    engine.swap_kit(&mut sounder_modkit::Kit::new(&preset.kit));
+    engine.note_on(45, 0.8);
+    let mut left = vec![0.0; FRAMES];
+    let mut right = vec![0.0; FRAMES];
+    let mut transport = TransportInfo {
+        playing: true,
+        beats_per_frame: 2.0 / f64::from(RATE),
+        ..TransportInfo::default()
+    };
+    c.bench_function("mono sequencer (Seq Acid Line)", |b| {
+        b.iter(|| {
+            engine.render(&mut left, &mut right, &transport);
+            transport = transport.advanced(FRAMES as u32);
+        });
+    });
 }
 
 fn filter(c: &mut Criterion) {

@@ -1,0 +1,412 @@
+//! The page "Seq" of Mono: the steps of the note lane of the Mod kit
+//! (phase 110).
+//!
+//! Each step is a column: the note (semitones from the played key, a
+//! vertical drag), the gate length (a click is a note or a rest, a
+//! horizontal drag sets the length), the velocity (a vertical drag), and the
+//! switches slide (S) and accent (A). Up to 16 steps go in one row. A drag
+//! changes the lane at the release: one undo step for each drag.
+
+use eframe::egui::{
+    self, Align2, Color32, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
+use sounder_engine::TrackId;
+use sounder_modkit::performer::{MAX_NOTE, MAX_STEPS};
+use sounder_modkit::{LaneDef, LaneMode, LaneSettings, ModPatch, Step};
+
+use super::actions::Action;
+use super::mod_kit::source_color;
+use crate::controller::Controller;
+use crate::controller::mods::ModOwner;
+use crate::gui::info::Hint;
+
+/// The size of one step column in points.
+const STEP: [f32; 2] = [26.0, 130.0];
+
+/// The steps in one row.
+const ROW: usize = 16;
+
+/// The height of the note area of a step in points.
+const NOTE_HEIGHT: f32 = 60.0;
+
+/// The semitones of the note area: from -`SHOWN` to `SHOWN`.
+const SHOWN: f32 = 24.0;
+
+/// The height of the gate, velocity and switch cells in points.
+const CELL: f32 = 12.0;
+
+/// The step lengths of the lane, with their names: quarter notes per step.
+const SYNCS: [(f32, &str); 5] = [
+    (0.125, "1/32"),
+    (0.25, "1/16"),
+    (0.5, "1/8"),
+    (1.0, "1/4"),
+    (1.0 / 6.0, "1/16 T"),
+];
+
+/// The drag of one step value that waits for the release.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Drag {
+    step: usize,
+    step_value: Step,
+}
+
+/// Show the note sequencer of the Mono of `track`.
+pub fn show(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &mut Vec<Action>) {
+    let owner = ModOwner::Track(track);
+    let Ok(place) = controller.mods(owner) else {
+        return;
+    };
+    let mods = place.mods.into_owned();
+    let Some(index) = mods
+        .lanes
+        .iter()
+        .position(|l| l.settings.mode == LaneMode::Notes)
+    else {
+        no_lane(ui, owner, &mods, actions);
+        return;
+    };
+    settings(ui, owner, &mods, index, actions);
+    steps(ui, owner, &mods, index, actions);
+}
+
+/// Show the button that adds a note lane.
+fn no_lane(ui: &mut Ui, owner: ModOwner, mods: &ModPatch, actions: &mut Vec<Action>) {
+    ui.label(
+        RichText::new("No note lane. The sequencer plays the first Mod kit lane in the note mode.")
+            .small()
+            .weak(),
+    );
+    let full = mods.lanes.len() >= sounder_modkit::source::MAX_LANES;
+    let button = ui
+        .add_enabled(!full, egui::Button::new("Add a note lane").small())
+        .hint("Add a lane of 16 notes in 16th notes on the bars of the song, and switch the sequencer on");
+    if button.clicked() {
+        let mut new = mods.clone();
+        new.lanes.push(LaneDef {
+            settings: LaneSettings {
+                retrigger: false,
+                mode: LaneMode::Notes,
+                ..LaneSettings::default()
+            },
+            steps: vec![Step::note(0, 0.5, false, false); 16],
+        });
+        actions.push(Action::SetMods(owner, new));
+        if let ModOwner::Track(track) = owner {
+            actions.push(Action::InstrumentParam(
+                track,
+                sounder_mono::index::SEQUENCER,
+                1.0,
+            ));
+        }
+    }
+}
+
+/// Show the length, the step length and the song sync of lane `index`.
+fn settings(
+    ui: &mut Ui,
+    owner: ModOwner,
+    mods: &ModPatch,
+    index: usize,
+    actions: &mut Vec<Action>,
+) {
+    let lane = &mods.lanes[index];
+    let edit = |actions: &mut Vec<Action>, change: &dyn Fn(&mut LaneDef)| {
+        let mut new = mods.clone();
+        change(&mut new.lanes[index]);
+        actions.push(Action::SetMods(owner, new));
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("Lane {}", index + 1)).small().strong());
+        let mut length = usize::from(lane.settings.length);
+        if ui
+            .add(egui::DragValue::new(&mut length).range(1..=MAX_STEPS).suffix(" steps"))
+            .hint("The number of steps that play")
+            .changed()
+        {
+            edit(actions, &|l| {
+                l.settings.length = length as u8;
+                if l.steps.len() < length {
+                    l.steps.resize(length, Step::note(0, 0.5, false, false));
+                }
+            });
+        }
+        let sync = lane.settings.sync;
+        egui::ComboBox::from_id_salt(("seq sync", owner))
+            .selected_text(name_of(sync))
+            .width(64.0)
+            .show_ui(ui, |ui| {
+                for (beats, name) in SYNCS {
+                    if ui.selectable_label(name == name_of(sync), name).clicked() {
+                        edit(actions, &|l| l.settings.sync = beats);
+                    }
+                }
+            })
+            .response
+            .hint("The length of one step");
+        let mut song = !lane.settings.retrigger;
+        if ui
+            .checkbox(&mut song, "On the bars")
+            .hint("On: the steps follow the song position while the transport plays. Off: the first key starts the lane at step 1.")
+            .changed()
+        {
+            edit(actions, &|l| l.settings.retrigger = !song);
+        }
+    });
+}
+
+/// Give the name of the step length `sync` (see [`SYNCS`]).
+fn name_of(sync: f32) -> &'static str {
+    SYNCS
+        .iter()
+        .find(|(beats, _)| (beats - sync).abs() < 1e-4)
+        .map_or("Free", |(_, name)| name)
+}
+
+/// Show the steps of lane `index` in rows of [`ROW`].
+fn steps(ui: &mut Ui, owner: ModOwner, mods: &ModPatch, index: usize, actions: &mut Vec<Action>) {
+    let lane = &mods.lanes[index];
+    let length = usize::from(lane.settings.length);
+    let drag_id = Id::unique(("seq step drag", owner));
+    let mut drag = ui.data(|d| d.get_temp::<Drag>(drag_id));
+    let mut released = None;
+    let color = source_color(sounder_modkit::Source::Lane(index as u8));
+    for row in (0..length).step_by(ROW) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 1.0;
+            for i in row..(row + ROW).min(length) {
+                let saved = lane.steps.get(i).copied().unwrap_or_default();
+                let shown = drag.filter(|d| d.step == i).map_or(saved, |d| d.step_value);
+                let (rect, _) = ui.allocate_exact_size(vec2(STEP[0], STEP[1]), Sense::hover());
+                let outcome = step_column(ui, rect, (owner, i), shown, color);
+                match outcome {
+                    Outcome::None => {}
+                    Outcome::Dragging(step) => {
+                        drag = Some(Drag {
+                            step: i,
+                            step_value: step,
+                        })
+                    }
+                    Outcome::Released(step) | Outcome::Clicked(step) => {
+                        drag = None;
+                        if step != saved {
+                            released = Some((i, step));
+                        }
+                    }
+                }
+            }
+        });
+    }
+    ui.data_mut(|d| match drag {
+        Some(drag) => {
+            d.insert_temp(drag_id, drag);
+        }
+        None => d.remove::<Drag>(drag_id),
+    });
+    if let Some((i, step)) = released {
+        let mut new = mods.clone();
+        let steps = &mut new.lanes[index].steps;
+        if steps.len() <= i {
+            steps.resize(i + 1, Step::default());
+        }
+        steps[i] = step;
+        actions.push(Action::SetMods(owner, new));
+    }
+}
+
+/// What the user did with one step column.
+enum Outcome {
+    None,
+    /// A drag that goes on, with the step as it is now.
+    Dragging(Step),
+    /// The end of a drag.
+    Released(Step),
+    /// A click on a switch or the gate.
+    Clicked(Step),
+}
+
+/// Show one step in `rect` and take the clicks and drags.
+fn step_column(
+    ui: &mut Ui,
+    rect: Rect,
+    id: (ModOwner, usize),
+    step: Step,
+    color: Color32,
+) -> Outcome {
+    let painter = ui.painter_at(rect);
+    let visuals = ui.visuals();
+    let rest = step.gate <= 0.0;
+    let fill = if rest {
+        visuals.extreme_bg_color
+    } else {
+        visuals.faint_bg_color
+    };
+    painter.rect_filled(rect, 2.0, fill);
+    let beat = id.1.is_multiple_of(4);
+    painter.text(
+        rect.left_top() + vec2(2.0, 1.0),
+        Align2::LEFT_TOP,
+        (id.1 + 1).to_string(),
+        FontId::monospace(8.0),
+        if beat {
+            visuals.strong_text_color()
+        } else {
+            visuals.weak_text_color()
+        },
+    );
+    // The note area: 0 in the middle, a bar at the note.
+    let note_rect = Rect::from_min_size(
+        rect.left_top() + vec2(0.0, 10.0),
+        vec2(rect.width(), NOTE_HEIGHT),
+    );
+    let y_of =
+        |note: f32| note_rect.center().y - note.clamp(-SHOWN, SHOWN) / SHOWN * NOTE_HEIGHT * 0.5;
+    painter.hline(
+        note_rect.x_range(),
+        y_of(0.0),
+        Stroke::new(0.5, visuals.weak_text_color()),
+    );
+    let note_color = if rest {
+        visuals.weak_text_color()
+    } else {
+        color
+    };
+    let y = y_of(f32::from(step.note));
+    painter.rect_filled(
+        Rect::from_center_size(pos2(note_rect.center().x, y), vec2(rect.width() - 6.0, 5.0)),
+        1.0,
+        note_color,
+    );
+    painter.text(
+        pos2(note_rect.center().x, note_rect.bottom() - 1.0),
+        Align2::CENTER_BOTTOM,
+        format!("{:+}", step.note),
+        FontId::proportional(9.0),
+        visuals.text_color(),
+    );
+    let note = ui
+        .interact(note_rect, Id::unique(("seq note", id)), Sense::click_and_drag())
+        .hint("Drag up or down: the note in semitones from the key that plays the lane. Double-click: 0.");
+    // The cells under the note area.
+    let mut top = note_rect.bottom() + 2.0;
+    let mut cell = |height: f32| {
+        let r = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), height));
+        top += height + 2.0;
+        r
+    };
+    let gate_rect = cell(CELL);
+    let velocity_rect = cell(CELL + 2.0);
+    let slide_rect = cell(CELL);
+    let accent_rect = cell(CELL);
+    painter.rect_filled(
+        Rect::from_min_size(
+            gate_rect.left_top(),
+            vec2(gate_rect.width() * step.gate, gate_rect.height()),
+        ),
+        1.0,
+        note_color,
+    );
+    painter.rect_stroke(
+        gate_rect,
+        1.0,
+        Stroke::new(0.5, visuals.weak_text_color()),
+        StrokeKind::Inside,
+    );
+    let height = velocity_rect.height() * step.velocity;
+    painter.rect_filled(
+        Rect::from_min_max(
+            pos2(velocity_rect.left() + 6.0, velocity_rect.bottom() - height),
+            pos2(velocity_rect.right() - 6.0, velocity_rect.bottom()),
+        ),
+        1.0,
+        note_color.gamma_multiply(0.7),
+    );
+    for (r, on, text) in [
+        (slide_rect, step.glide, "S"),
+        (accent_rect, step.accent, "A"),
+    ] {
+        let fill = if on { color } else { visuals.extreme_bg_color };
+        painter.rect_filled(r.shrink(1.0), 2.0, fill);
+        painter.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(9.0),
+            if on {
+                Color32::BLACK
+            } else {
+                visuals.weak_text_color()
+            },
+        );
+    }
+    let gate = ui
+        .interact(gate_rect, Id::unique(("seq gate", id)), Sense::click_and_drag())
+        .hint("The note length. Click: a note or a rest. Drag left or right: the length as a part of the step.");
+    let velocity = ui
+        .interact(
+            velocity_rect,
+            Id::unique(("seq velocity", id)),
+            Sense::drag(),
+        )
+        .hint("The velocity of the note: drag up or down");
+    let slide = ui
+        .interact(slide_rect, Id::unique(("seq slide", id)), Sense::click())
+        .hint("Slide: the note glides into the next note without a new envelope start (\"Seq slide\" is the time)");
+    let accent = ui
+        .interact(accent_rect, Id::unique(("seq accent", id)), Sense::click())
+        .hint("Accent: a louder note with more filter envelope (\"Seq accent\" is the amount)");
+
+    let mut new = step;
+    if note.double_clicked() {
+        new.note = 0;
+        return Outcome::Clicked(new);
+    }
+    if note.dragged() || note.drag_stopped() {
+        let pointer_y = note.interact_pointer_pos().map_or(y, |p| p.y);
+        let semitones = ((y_of(0.0) - pointer_y) / (NOTE_HEIGHT * 0.5) * SHOWN).round();
+        new.note = (semitones as i8).clamp(-MAX_NOTE, MAX_NOTE);
+        if new.gate <= 0.0 {
+            new.gate = 0.5;
+        }
+        return if note.drag_stopped() {
+            Outcome::Released(new)
+        } else {
+            Outcome::Dragging(new)
+        };
+    }
+    if gate.clicked() {
+        new.gate = if rest { 0.5 } else { 0.0 };
+        return Outcome::Clicked(new);
+    }
+    if gate.dragged() || gate.drag_stopped() {
+        let x = gate
+            .interact_pointer_pos()
+            .map_or(gate_rect.left(), |p| p.x);
+        new.gate = ((x - gate_rect.left()) / gate_rect.width()).clamp(0.05, 1.0);
+        return if gate.drag_stopped() {
+            Outcome::Released(new)
+        } else {
+            Outcome::Dragging(new)
+        };
+    }
+    if velocity.dragged() || velocity.drag_stopped() {
+        let y = velocity
+            .interact_pointer_pos()
+            .map_or(velocity_rect.bottom(), |p| p.y);
+        new.velocity = ((velocity_rect.bottom() - y) / velocity_rect.height()).clamp(0.05, 1.0);
+        return if velocity.drag_stopped() {
+            Outcome::Released(new)
+        } else {
+            Outcome::Dragging(new)
+        };
+    }
+    if slide.clicked() {
+        new.glide = !new.glide;
+        return Outcome::Clicked(new);
+    }
+    if accent.clicked() {
+        new.accent = !new.accent;
+        return Outcome::Clicked(new);
+    }
+    Outcome::None
+}

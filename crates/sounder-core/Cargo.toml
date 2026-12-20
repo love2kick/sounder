@@ -9,12 +9,10 @@ publish.workspace = true
 
 [dependencies]
 base64.workspace = true
+ron.workspace = true
 rustfft.workspace = true
 rtrb.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
-ron.workspace = true
 
 [lints]
 workspace = true

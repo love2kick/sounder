@@ -15,6 +15,8 @@ use std::f64::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+use sounder_core::zones::ZoneMap;
+
 /// The names of the multisamples, in the order of the oscillator parameter steps.
 ///
 /// A name that is not in the sample map plays silence.
@@ -40,6 +42,21 @@ pub const MULTISAMPLES: [&str; 20] = [
     "Noise",
     "Drum Kit",
 ];
+
+/// The steps of the oscillator sample parameters: the multisamples, then
+/// "User" (the zones of the plugin state, see [`UserBank`]).
+pub const SAMPLE_STEPS: [&str; MULTISAMPLES.len() + 1] = {
+    let mut steps = ["User"; MULTISAMPLES.len() + 1];
+    let mut i = 0;
+    while i < MULTISAMPLES.len() {
+        steps[i] = MULTISAMPLES[i];
+        i += 1;
+    }
+    steps
+};
+
+/// The step of the user multisample in [`SAMPLE_STEPS`].
+pub const USER_SAMPLE: usize = MULTISAMPLES.len();
 
 /// The name of the sample folder next to the plugin file.
 pub const FOLDER_NAME: &str = "Workstation.samples";
@@ -230,8 +247,111 @@ impl SampleBank {
     }
 }
 
+/// A zone of the user multisample: a [`Zone`] with its gain and its round robin group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserZone {
+    /// The keys, the velocities, the root, the tune and the sample.
+    pub zone: Zone,
+    /// The linear gain.
+    pub gain: f32,
+    /// The round robin group.
+    pub group: u8,
+}
+
+/// The user multisample of a plugin state: the samples of its zones.
+///
+/// The main thread makes it at a state load (it reads the files) and gives
+/// it to the audio thread.
+#[derive(Debug, Default)]
+pub struct UserBank {
+    /// The sample data, one for each zone.
+    pub samples: Vec<Sample>,
+    /// The zones that loaded.
+    pub zones: Vec<UserZone>,
+    /// The problems of the load, for people (a missing file).
+    pub problems: Vec<String>,
+}
+
+impl UserBank {
+    /// Read the samples of the zones of `map`. A zone whose file does not
+    /// load is left out (see [`UserBank::problems`]).
+    pub fn load(map: &ZoneMap) -> Self {
+        let mut bank = Self::default();
+        for def in &map.zones {
+            let sample = match (&def.data, &def.file) {
+                (Some(data), _) => Ok(Sample {
+                    data: data.frames.clone(),
+                    rate: data.rate,
+                    looped: None,
+                }),
+                (None, Some(file)) => read_wav(Path::new(file)),
+                (None, None) => Err(format!("zone {} has no sample", def.name)),
+            };
+            let mut sample = match sample {
+                Ok(sample) if !sample.data.is_empty() && sample.rate > 0.0 => sample,
+                Ok(_) => {
+                    bank.problems.push(format!("{}: no audio", def.name));
+                    continue;
+                }
+                Err(problem) => {
+                    bank.problems.push(problem);
+                    continue;
+                }
+            };
+            if let Some((start, end)) = def.looped {
+                let (start, end) = (start as usize, end as usize);
+                if end > start + 1 && end <= sample.data.len() {
+                    sample.looped = Some((start, end));
+                }
+            }
+            bank.zones.push(UserZone {
+                zone: Zone {
+                    root: def.root,
+                    keys: def.keys,
+                    velocities: def.velocities,
+                    tune_cents: def.tune,
+                    sample: bank.samples.len(),
+                },
+                gain: 10.0_f32.powf(def.gain / 20.0),
+                group: def.group,
+            });
+            bank.samples.push(sample);
+        }
+        bank
+    }
+
+    /// Find the zone for a key and a velocity (1 to 127). The `count`-th
+    /// note (from 0) plays the round robin group at place `count` modulo
+    /// the number of groups with a fitting zone. Without a fitting zone the
+    /// zone with the nearest root plays.
+    pub fn pick(&self, key: u8, velocity: u8, count: u32) -> Option<&UserZone> {
+        let fits = |z: &&UserZone| {
+            (z.zone.keys.0..=z.zone.keys.1).contains(&key)
+                && (z.zone.velocities.0..=z.zone.velocities.1).contains(&velocity)
+        };
+        // The groups with a fitting zone, as bits: no allocation.
+        let groups = self
+            .zones
+            .iter()
+            .filter(fits)
+            .fold(0_u32, |bits, z| bits | 1 << z.group.min(31));
+        if groups == 0 {
+            return self.zones.iter().min_by_key(|z| z.zone.root.abs_diff(key));
+        }
+        let place = count % groups.count_ones();
+        let group = (0..32)
+            .filter(|g| groups & (1 << g) != 0)
+            .nth(place as usize)
+            .unwrap_or(0);
+        self.zones
+            .iter()
+            .filter(fits)
+            .find(|z| u32::from(z.group) == group)
+    }
+}
+
 /// Read a WAV file (integer or float, any number of channels) as one channel.
-fn read_wav(path: &Path) -> Result<Sample, String> {
+pub fn read_wav(path: &Path) -> Result<Sample, String> {
     let context = |e: hound::Error| format!("{}: {e}", path.display());
     let mut reader = hound::WavReader::open(path).map_err(context)?;
     let spec = reader.spec();
@@ -457,6 +577,46 @@ mod tests {
         // No loud zone for low keys: the nearest loud root.
         assert_eq!(bank.zone(0, 30, 120).map(|z| z.root), Some(62));
         assert_eq!(bank.zone(1, 30, 120), None);
+    }
+
+    #[test]
+    fn user_zones_play_velocity_layers_and_round_robin_groups() {
+        use sounder_core::zones::{EmbeddedSample, ZoneDef};
+        let zone = |name: &str, velocities, group| ZoneDef {
+            name: name.into(),
+            data: Some(EmbeddedSample {
+                rate: 48_000.0,
+                frames: vec![1; 100],
+            }),
+            keys: (36, 40),
+            velocities,
+            group,
+            ..ZoneDef::default()
+        };
+        let map = ZoneMap {
+            zones: vec![
+                zone("soft", (1, 64), 0),
+                zone("loud a", (65, 127), 0),
+                zone("loud b", (65, 127), 1),
+                ZoneDef {
+                    file: Some("/no/such/file.wav".into()),
+                    data: None,
+                    ..zone("missing", (1, 127), 0)
+                },
+            ],
+        };
+        let bank = UserBank::load(&map);
+        assert_eq!((bank.zones.len(), bank.problems.len()), (3, 1));
+        let sample_of = |velocity, count| bank.pick(38, velocity, count).map(|z| z.zone.sample);
+        assert_eq!(sample_of(30, 0), Some(0));
+        assert_eq!(sample_of(30, 1), Some(0));
+        assert_eq!(
+            [0, 1, 2, 3].map(|count| sample_of(100, count)),
+            [Some(1), Some(2), Some(1), Some(2)]
+        );
+        // No zone has the key: the nearest root plays.
+        assert!(bank.pick(90, 100, 0).is_some());
+        assert!(UserBank::default().pick(60, 100, 0).is_none());
     }
 
     #[test]

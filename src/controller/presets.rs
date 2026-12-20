@@ -581,9 +581,13 @@ mod tests {
         controller
             .plugins
             .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+        // D97: the presets of all four synth plugins, also with sample zones.
         for (id, preset) in [
             (sounder_supernova::ID, "Acid Saw"),
+            (sounder_mono::ID, "Seq Acid Line"),
+            (sounder_fm6::ID, "Matrix Bell 8"),
             (sounder_workstation::ID, "Bright Piano"),
+            (sounder_workstation::ID, "Demo Drum Kit"),
         ] {
             let choice = InstrumentChoice::Plugin(id.into());
             let track = controller

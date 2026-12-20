@@ -153,6 +153,27 @@ pub static FM6_KIT: SynthKit = SynthKit {
     is_target: |index| sounder_fm6::MOD_TARGETS.contains(&index),
 };
 
+/// The single sources of Workstation: the note and the controllers.
+const WORKSTATION_SOURCES: [Source; 6] = [
+    Source::Velocity,
+    Source::Key,
+    Source::ModWheel,
+    Source::Aftertouch,
+    Source::PitchBend,
+    Source::Random,
+];
+
+/// The Mod kit of the plugin Workstation: the routes modulate the voices of
+/// the Edit program.
+pub static WORKSTATION_KIT: SynthKit = SynthKit {
+    first_lfo: sounder_workstation::FIRST_KIT_LFO,
+    first_envelope: sounder_workstation::FIRST_KIT_ENVELOPE,
+    envelopes: &sounder_workstation::ENVELOPE_NAMES,
+    singles: &WORKSTATION_SOURCES,
+    macros: false,
+    is_target: |index| sounder_workstation::MOD_TARGETS.contains(&index),
+};
+
 /// Give the Mod kit of an instrument of `kind` with the plugin `plugin`, or
 /// `None` for an instrument without the kit.
 pub fn synth_kit(kind: InstrumentKind, plugin: Option<&PluginRef>) -> Option<&'static SynthKit> {
@@ -161,6 +182,7 @@ pub fn synth_kit(kind: InstrumentKind, plugin: Option<&PluginRef>) -> Option<&'s
         (_, Some(sounder_supernova::ID)) => Some(&SUPERNOVA_KIT),
         (_, Some(sounder_mono::ID)) => Some(&MONO_KIT),
         (_, Some(sounder_fm6::ID)) => Some(&FM6_KIT),
+        (_, Some(sounder_workstation::ID)) => Some(&WORKSTATION_KIT),
         _ => None,
     }
 }
@@ -543,7 +565,7 @@ impl Controller {
         };
         let kit = synth_kit(kind, plugin).ok_or_else(|| {
             format!(
-                "The instrument of the {owner} has no Mod kit. Synth v2, Supernova, Mono and FM6 have it."
+                "The instrument of the {owner} has no Mod kit. Synth v2, Supernova, Mono, FM6 and Workstation have it."
             )
         })?;
         let mods = match plugin {

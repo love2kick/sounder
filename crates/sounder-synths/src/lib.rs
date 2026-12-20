@@ -32,7 +32,7 @@ pub mod testing;
 pub mod voices;
 pub mod waves;
 
-pub use engine::{SynthDef, SynthEngine};
+pub use engine::{StateData, SynthDef, SynthEngine};
 pub use expression::Expression;
 pub use glide::Glide;
 pub use params::{ParamSpec, Params};

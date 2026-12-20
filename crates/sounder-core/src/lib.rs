@@ -16,3 +16,4 @@ pub mod wake;
 pub mod warp;
 pub mod wave;
 pub mod wavefactory;
+pub mod zones;

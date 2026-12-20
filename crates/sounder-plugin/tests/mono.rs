@@ -115,3 +115,45 @@ fn mono_plays_the_arpeggiator_on_the_host_transport_without_allocation() {
     });
     assert!(peak > 0.05 && peak < 1.0, "{peak}");
 }
+
+#[test]
+fn the_sequencer_and_filter_2_play_from_the_state_without_allocation() {
+    use sounder_plugin::Owner;
+    let mut host = host();
+    let model = instrument(&mut host);
+    let owner = Owner::Instrument(TrackId(1));
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    let preset = sounder_mono::kit_presets()
+        .into_iter()
+        .find(|p| p.name == "Seq Acid Line")
+        .expect("a sequencer preset");
+    let state =
+        sounder_synths::kit::replace_kit(&sounder_mono::preset_state(&preset.changes), &preset.kit);
+    host.load_preset_state(owner, state.as_bytes())
+        .expect("the state loads");
+    let transport = TransportInfo {
+        playing: true,
+        beats_per_frame: 2.0 / f64::from(RATE),
+        ..TransportInfo::default()
+    };
+    let mut peak: f32 = 0.0;
+    assert_no_alloc(|| {
+        synth.note_on(45, 100);
+        for frame in 0..RATE as usize {
+            if frame % 256 == 0 {
+                synth.set_transport(&transport.advanced(frame as u32));
+            }
+            if frame == 12_000 {
+                synth.set_param(index::FILTER2_TYPE, 11.0);
+                synth.set_param(index::FILTER_ROUTING, 1.0);
+            }
+            peak = peak.max(synth.next_frame().0.abs());
+        }
+        synth.release_all();
+    });
+    assert!(peak > 0.05 && peak < 1.0, "{peak}");
+    // The state keeps the note lane.
+    let saved = host.current_state(owner).expect("a state");
+    let kit = sounder_synths::kit::decode_kit(&String::from_utf8_lossy(&saved));
+    assert_eq!(kit.lanes, preset.kit.lanes);
+}

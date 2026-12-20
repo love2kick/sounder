@@ -598,8 +598,8 @@ impl ProjectFile {
                                     .map(|file| relative_path(file, base))
                             })
                             .collect(),
-                        plugin: instrument.plugin.clone(),
-                        rack: instrument.rack.clone(),
+                        plugin: plugin_paths(instrument.plugin.clone(), |f| relative_path(f, base)),
+                        rack: rack_paths(instrument.rack.clone(), |f| relative_path(f, base)),
                         pad_chains: instrument.pad_chains.clone(),
                         zones: instrument.zones.clone(),
                         sample_warps: if instrument.samples.iter().flatten().any(|s| s.warp.is_some())
@@ -826,8 +826,8 @@ impl ProjectFile {
                         kind: instrument.kind,
                         params: instrument.params,
                         samples: samples_of_track,
-                        plugin: instrument.plugin,
-                        rack: instrument.rack,
+                        plugin: plugin_paths(instrument.plugin, |f| resolve_path(f, base)),
+                        rack: rack_paths(instrument.rack, |f| resolve_path(f, base)),
                         pad_chains: instrument.pad_chains,
                         zones: instrument.zones,
                         mods: instrument.mods.normalized(),
@@ -1119,6 +1119,35 @@ pub fn relative_path(file: &Path, base: Option<&Path>) -> PathBuf {
         .collect();
     relative.extend(&file_parts[shared..]);
     relative
+}
+
+/// Give `plugin` with the sample file paths of its state (the zones of
+/// Workstation, see [`sounder_core::zones`]) changed by `change`.
+fn plugin_paths(plugin: Option<PluginRef>, change: impl Fn(&Path) -> PathBuf) -> Option<PluginRef> {
+    plugin.map(|mut plugin| {
+        if let Some(state) = plugin
+            .state
+            .as_deref()
+            .and_then(|state| sounder_core::zones::map_state_paths(state, &change))
+        {
+            plugin.state = Some(state);
+        }
+        plugin
+    })
+}
+
+/// Give `rack` with the sample file paths of the plugin states of its chain
+/// instruments changed by `change` (see [`plugin_paths`]).
+fn rack_paths(
+    rack: Option<Box<RackModel>>,
+    change: impl Fn(&Path) -> PathBuf,
+) -> Option<Box<RackModel>> {
+    rack.map(|mut rack| {
+        for instrument in rack.chains.iter_mut().filter_map(|c| c.instrument.as_mut()) {
+            instrument.plugin = plugin_paths(instrument.plugin.take(), &change);
+        }
+        rack
+    })
 }
 
 /// Give the full path of a path from a project file in the folder `base`,
@@ -1504,6 +1533,58 @@ mod tests {
         assert_eq!(project.new_clip_id(), crate::timeline::ClipId(3));
         let device = project.add_device(ChannelTarget::Master, DeviceKind::Filter, vec![]);
         assert_eq!(device, Some(DeviceId(4)));
+    }
+
+    #[test]
+    fn the_sample_zones_of_a_plugin_state_get_relative_paths() {
+        use sounder_core::zones::{ZoneDef, ZoneMap, decode_zones, replace_zones};
+        let base = Path::new("/music/song");
+        let map = ZoneMap {
+            zones: vec![ZoneDef {
+                file: Some("/music/drums/kick.wav".into()),
+                ..ZoneDef::default()
+            }],
+        };
+        let state = replace_zones("sounder-synth 1\n", &map).into_bytes();
+        let plugin = PluginRef {
+            id: "org.sounder.workstation".into(),
+            name: "Workstation".into(),
+            vendor: "Sounder".into(),
+            version: "1.0.0".into(),
+            params: Vec::new(),
+            state: Some(state.clone()),
+            favorites: Vec::new(),
+            isolated: false,
+            format: Default::default(),
+        };
+        let mut project = Project::new();
+        let track = project.add_midi_track(
+            "Sampler",
+            Some(InstrumentModel {
+                kind: InstrumentKind::Plugin,
+                params: Vec::new(),
+                samples: Vec::new(),
+                plugin: Some(plugin),
+                rack: None,
+                pad_chains: Vec::new(),
+                zones: Vec::new(),
+                mods: Default::default(),
+                waves: Default::default(),
+                route: Default::default(),
+                patch: None,
+            }),
+        );
+        let (file, _) = ProjectFile::new(&project, transport(), Some(base));
+        let saved = file.tracks[0].instrument.as_ref().unwrap();
+        let saved = saved.plugin.as_ref().unwrap().state.as_deref().unwrap();
+        let saved = decode_zones(std::str::from_utf8(saved).unwrap());
+        assert_eq!(saved.zones[0].file.as_deref(), Some("../drums/kick.wav"));
+        let loaded = ProjectFile::from_text(&file.to_text().unwrap())
+            .unwrap()
+            .into_project(Some(base))
+            .project;
+        let instrument = loaded.track(track).unwrap().instrument.as_ref().unwrap();
+        assert_eq!(instrument.plugin.as_ref().unwrap().state, Some(state));
     }
 
     #[test]

@@ -662,3 +662,222 @@ fn the_fm6_routing_is_read_and_written_by_operator_numbers() {
     assert!(error.contains("fm_routing.links[0].level"), "{error}");
     assert!(error.contains("fm_routing.links[0].from"), "{error}");
 }
+
+/// D98: "Voice mode" Legato through `param_set` keeps the track sounding.
+#[test]
+fn supernova_plays_in_legato_after_param_set() {
+    crate::controller::register_builtin_synths();
+    let mut c = offline_controller();
+    let empty = std::env::temp_dir().join(format!("sounder-test-legato-{}", std::process::id()));
+    c.set_plugin_catalog(sounder_plugin::catalog::scan(
+        &[empty],
+        &sounder_plugin::catalog::Scanner::InProcess,
+        None,
+        false,
+    ));
+    let mut agent = Agent::new(Roots::default());
+    let nova = track(
+        &mut agent,
+        &mut c,
+        &format!("plugin:{}", sounder_supernova::ID),
+    );
+    let clip = json_of(call(
+        &mut agent,
+        &mut c,
+        "clip_create",
+        json!({ "track": nova, "bar": 1, "bars": 1 }),
+    ));
+    call(
+        &mut agent,
+        &mut c,
+        "notes_write",
+        json!({ "clip": clip["clip"], "notes": [
+            { "pitch": 57, "start": 0.0, "length": 2.0 },
+            { "pitch": 60, "start": 1.5, "length": 2.0 },
+        ] }),
+    );
+    let mut levels = Vec::new();
+    for mode in ["Poly", "Mono", "Legato"] {
+        let set = json_of(call(
+            &mut agent,
+            &mut c,
+            "param_set",
+            json!({ "track": nova, "param": "Voice mode", "value": mode }),
+        ));
+        assert_eq!(set["text"], mode, "{set}");
+        let render = json_of(call(
+            &mut agent,
+            &mut c,
+            "render",
+            json!({ "range": "1-1", "track": nova, "tail_seconds": 0 }),
+        ));
+        let lufs = render["files"][0]["analysis"]["loudness_lufs"]
+            .as_f64()
+            .unwrap_or_else(|| panic!("a loudness: {render}"));
+        levels.push(lufs);
+    }
+    // The three modes play the same notes: the loudness stays within a few dB.
+    for lufs in &levels {
+        assert!(
+            (lufs - levels[0]).abs() < 4.0 && *lufs > -40.0,
+            "{levels:?}"
+        );
+    }
+}
+
+/// Give an offline controller with the synth plugins of Sounder in its catalog.
+fn plugin_controller(name: &str) -> Controller {
+    crate::controller::register_builtin_synths();
+    let mut c = offline_controller();
+    let empty = std::env::temp_dir().join(format!("sounder-test-{name}-{}", std::process::id()));
+    c.set_plugin_catalog(sounder_plugin::catalog::scan(
+        &[empty],
+        &sounder_plugin::catalog::Scanner::InProcess,
+        None,
+        false,
+    ));
+    c
+}
+
+#[test]
+fn the_mono_sequencer_and_filter_2_are_read_and_written() {
+    let mut c = plugin_controller("mono-seq");
+    let mut agent = Agent::new(Roots::default());
+    let mono = track(&mut agent, &mut c, &format!("plugin:{}", sounder_mono::ID));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": mono }),
+    ));
+    assert_eq!(read["sequencer"]["on"], false, "{read}");
+    assert!(read["sequencer"]["lane"].is_null());
+    let depth = c.history_depth();
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": mono, "patch": {
+            "sequencer": { "on": true, "steps": [
+                { "note": 0, "accent": true },
+                { "note": 12, "gate": 1.0, "slide": true },
+                { "note": 7, "velocity": 0.5 },
+                { "gate": 0 },
+            ] },
+            "params": { "Filter 2 type": "Diode", "Filter routing": "Parallel" },
+        } }),
+    ));
+    assert_eq!(c.history_depth(), depth + 1);
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": mono }),
+    ));
+    let sequencer = &read["sequencer"];
+    assert_eq!(sequencer["on"], true, "{read}");
+    assert_eq!(sequencer["lane"], "Lane 1");
+    assert_eq!(sequencer["steps"].as_array().unwrap().len(), 4);
+    assert_eq!(sequencer["steps"][1]["slide"], true);
+    assert_eq!(sequencer["steps"][2]["velocity"], 0.5);
+    assert_eq!(sequencer["steps"][3]["gate"], 0.0);
+    assert_eq!(text_of(&read, "Filter 2 type"), "Diode");
+    assert_eq!(read["mods"]["lanes"][0]["settings"]["mode"], "Notes");
+    // A route by names onto the cutoff of filter 2, from the note lane.
+    let added = json_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": mono, "source": "Lane 1", "target": "Filter 2 cutoff", "amount": 0.3 }),
+    ));
+    assert_eq!(added["route"], 1, "{added}");
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": mono, "patch": { "sequencer": { "steps": [{ "note": 99 }] } } }),
+    ));
+    assert!(error.contains("sequencer.steps[0].note"), "{error}");
+}
+
+#[test]
+fn the_workstation_zones_are_read_and_written_with_allowed_files() {
+    let mut c = plugin_controller("ws-zones");
+    let drums = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums");
+    let mut agent = Agent::new(Roots {
+        allowed: vec![drums.clone()],
+    });
+    let ws = track(
+        &mut agent,
+        &mut c,
+        &format!("plugin:{}", sounder_workstation::ID),
+    );
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": ws }),
+    ));
+    assert_eq!(read["zones"], json!([]), "{read}");
+    let kick = drums.join("kick.wav");
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": ws, "patch": { "zones": [
+            { "file": kick, "root": 36, "keys": [36, 36] },
+            { "file": drums.join("snare.wav"), "root": 38, "keys": [38, 38], "group": 0 },
+            { "file": drums.join("snare.wav"), "root": 38, "keys": [38, 38], "group": 1, "tune": 25 },
+        ] } }),
+    ));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": ws }),
+    ));
+    let zones = read["zones"].as_array().unwrap();
+    assert_eq!(zones.len(), 3, "{read}");
+    assert_eq!(zones[2]["group"], 1);
+    assert_eq!(text_of(&read, "Osc 1 sample"), "User");
+    // Keep the sample of zone 1 and move it; drop the others.
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": ws, "patch": { "zones": [{ "zone": 1, "keys": [35, 36], "gain": -3 }] } }),
+    ));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": ws }),
+    ));
+    assert_eq!(read["zones"][0]["keys"], json!([35, 36]), "{read}");
+    assert_eq!(read["zones"][0]["file"], kick.to_string_lossy().as_ref());
+    // A file outside the allowed folders is refused.
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": ws, "patch": { "zones": [{ "file": "/etc/passwd" }] } }),
+    ));
+    assert!(!error.is_empty());
+    // The Mod kit of Workstation by names.
+    let added = json_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": ws, "source": "LFO 2", "target": "Cutoff", "amount": 0.2 }),
+    ));
+    assert_eq!(added["route"], 1, "{added}");
+    // Another synth has no zones.
+    let mono = track(&mut agent, &mut c, &format!("plugin:{}", sounder_mono::ID));
+    let error = error_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": mono, "patch": { "zones": [] } }),
+    ));
+    assert!(error.contains("has no sample zones"), "{error}");
+}

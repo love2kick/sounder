@@ -719,6 +719,7 @@ fn an_envelope_and_a_lane_of_the_kit_play() {
             sync: 0.0,
             rate: 8.0,
             retrigger: true,
+            ..LaneSettings::default()
         },
         steps: vec![
             Step::new(0.0),

@@ -402,6 +402,14 @@ pub enum Action {
     OpenPluginParams(Owner),
     /// Open the file dialog for the user wavetable of oscillator `usize` (from 0) of a Synth v2.
     OpenWavetableDialog(TrackId, usize),
+    /// Open the file dialog for new sample zones of a Workstation, from a key.
+    OpenZoneDialog(TrackId, u8),
+    /// Add a sample zone for each file to a Workstation, from a key.
+    AddZoneFiles(TrackId, Vec<PathBuf>, u8),
+    /// Add a sample zone with the audio of a clip to a Workstation on a key.
+    AddZoneClip(TrackId, ClipId, u8),
+    /// Replace the sample zones of a Workstation.
+    SetZones(TrackId, sounder_core::zones::ZoneMap),
     /// Import a WAV file as the user wavetable of an oscillator of a Synth v2.
     ImportWavetable(TrackId, usize, PathBuf),
     /// Make the user wavetable of an oscillator of a Synth v2 from an audio clip.
@@ -785,6 +793,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenVstPresetDialog(..)
         | Action::OpenPluginParams(_)
         | Action::OpenWavetableDialog(..)
+        | Action::OpenZoneDialog(..)
         | Action::OpenWaveEditor(..)
         | Action::OpenSceneRename(_)
         | Action::SelectTrack(_)
@@ -985,6 +994,13 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::ClearWavetable(track, osc) => {
             controller.set_wavetable(ModOwner::Track(track), osc, None)?;
         }
+        Action::AddZoneFiles(track, files, key) => {
+            controller.add_zone_files(ModOwner::Track(track), &files, key)?;
+        }
+        Action::AddZoneClip(track, clip, key) => {
+            controller.add_zone_clip(ModOwner::Track(track), clip, key)?;
+        }
+        Action::SetZones(track, zones) => controller.set_zones(ModOwner::Track(track), zones)?,
         Action::EditWavetable(track, osc, edit) => {
             controller.edit_wavetable(ModOwner::Track(track), osc, &edit)?;
         }

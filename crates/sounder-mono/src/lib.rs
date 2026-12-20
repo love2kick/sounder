@@ -17,13 +17,20 @@
 //! amp and filter envelopes, LFOs 3 to 8, envelopes 3 to 6, the lanes and
 //! the controllers to the parameters of [`MOD_TARGETS`]. The routes are in
 //! the plugin state.
+//!
+//! Phase 110 adds a note sequencer ([`sequencer`]: a kit lane in the note
+//! mode plays the voice) and a second filter with all filter types of the
+//! synths ([`sounder_dsp::filter::kind`]), in series or parallel. Both are
+//! off in older states: the old sound stays.
 
 pub mod filter;
 mod kit_presets;
+pub mod sequencer;
 
 pub use sounder_synths::arp;
 pub mod osc;
 
+use sounder_dsp::filter::{FILTER_TYPES, FilterKind, FilterUnit};
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
 use sounder_dsp::{Adsr, Oversampler2x, SmoothedValue, TransportInfo};
 use sounder_modkit::{Kit, Source, SourceValues};
@@ -36,12 +43,13 @@ use sounder_synths::{
 use crate::arp::{ArpEvent, ArpMode, ArpSettings, Arpeggiator, HeldKeys, Priority};
 use crate::filter::{FilterMode, MonoFilter};
 use crate::osc::{OscSettings, Oscillator};
+use crate::sequencer::{SeqEvent, Sequencer, note_lane};
 
 /// The plugin ID.
 pub const ID: &str = "org.sounder.mono";
 
 /// The number of parameters.
-pub const PARAM_COUNT: usize = 54;
+pub const PARAM_COUNT: usize = 66;
 
 /// The number of the first LFO of the Mod kit (LFO 3): LFO 1 and 2 are the
 /// LFOs of the synth.
@@ -55,7 +63,7 @@ pub const FIRST_KIT_ENVELOPE: usize = 2;
 pub const ENVELOPE_NAMES: [&str; 2] = ["Amp env", "Filter env"];
 
 /// The parameters that the routes of the Mod kit can modulate.
-pub const MOD_TARGETS: [usize; 20] = [
+pub const MOD_TARGETS: [usize; 25] = [
     index::SAW,
     index::ULTRA,
     index::PULSE,
@@ -76,6 +84,11 @@ pub const MOD_TARGETS: [usize; 20] = [
     index::LFO1_CUTOFF,
     index::LFO1_AMP,
     index::VIBRATO,
+    index::FILTER2_CUTOFF,
+    index::FILTER2_RESONANCE,
+    index::FILTER2_MORPH,
+    index::FILTER_BALANCE,
+    index::SEQ_ACCENT,
 ];
 
 /// The frames of one control block of the Mod kit.
@@ -191,7 +204,42 @@ pub mod index {
     pub const PRESSURE_CUTOFF: usize = 52;
     /// The output level in dB.
     pub const VOLUME: usize = 53;
+    /// The note sequencer: off or on (phase 110).
+    pub const SEQUENCER: usize = 54;
+    /// Hold: the sequencer plays while the transport plays, also without keys.
+    pub const SEQ_HOLD: usize = 55;
+    /// The accent amount of the sequencer: more filter envelope and level.
+    pub const SEQ_ACCENT: usize = 56;
+    /// The glide time of a slide of the sequencer in seconds.
+    pub const SEQ_SLIDE: usize = 57;
+    /// The type of filter 2: off, then the filter types of the synths.
+    pub const FILTER2_TYPE: usize = 58;
+    /// Serial (filter 1 into filter 2) or parallel.
+    pub const FILTER_ROUTING: usize = 59;
+    /// The cutoff of filter 2 in Hz.
+    pub const FILTER2_CUTOFF: usize = 60;
+    /// The resonance of filter 2.
+    pub const FILTER2_RESONANCE: usize = 61;
+    /// The morph of filter 2 (the SVF morph, the comb damping, the vowel).
+    pub const FILTER2_MORPH: usize = 62;
+    /// The filter envelope amount on filter 2 in octaves.
+    pub const FILTER2_ENV: usize = 63;
+    /// The key tracking of filter 2.
+    pub const FILTER2_KEY_TRACK: usize = 64;
+    /// The parallel mix: 0 is filter 1, 1 is filter 2.
+    pub const FILTER_BALANCE: usize = 65;
 }
+
+/// The steps of filter 2: "Off", then the filter types of the synths.
+pub const FILTER2_TYPES: [&str; 18] = {
+    let mut names = ["Off"; 18];
+    let mut i = 0;
+    while i < FILTER_TYPES.len() {
+        names[i + 1] = FILTER_TYPES[i];
+        i += 1;
+    }
+    names
+};
 
 /// The parameters of Mono. The IDs never change: projects and presets save them.
 pub static PARAMS: [ParamSpec; PARAM_COUNT] = [
@@ -249,6 +297,18 @@ pub static PARAMS: [ParamSpec; PARAM_COUNT] = [
     ParamSpec::new(52, "Arp gate", 0.1, 1.0, 0.5, ""),
     ParamSpec::new(53, "Pressure to cutoff", 0.0, 4.0, 0.0, "oct"),
     ParamSpec::new(54, "Volume", -48.0, 6.0, -12.0, "dB"),
+    ParamSpec::stepped(55, "Sequencer", &["Off", "On"], 0),
+    ParamSpec::stepped(56, "Seq hold", &["Off", "On"], 0),
+    ParamSpec::new(57, "Seq accent", 0.0, 1.0, 0.5, ""),
+    ParamSpec::new(58, "Seq slide", 0.0, 1.0, 0.06, "s"),
+    ParamSpec::stepped(59, "Filter 2 type", &FILTER2_TYPES, 0),
+    ParamSpec::stepped(60, "Filter routing", &["Serial", "Parallel"], 0),
+    ParamSpec::new(61, "Filter 2 cutoff", 20.0, 20_000.0, 1_000.0, "Hz"),
+    ParamSpec::new(62, "Filter 2 resonance", 0.0, 1.0, 0.2, ""),
+    ParamSpec::new(63, "Filter 2 morph", 0.0, 1.0, 0.0, ""),
+    ParamSpec::new(64, "Filter 2 env", -6.0, 6.0, 0.0, "oct"),
+    ParamSpec::new(65, "Filter 2 key track", 0.0, 1.0, 0.5, ""),
+    ParamSpec::new(66, "Filter balance", 0.0, 1.0, 0.5, ""),
 ];
 
 /// Give a preset change for the parameter at `index`: (ID, value).
@@ -602,6 +662,8 @@ impl SynthDef for Mono {
         (43, "Voice"),
         (47, "Arpeggiator"),
         (52, "Output"),
+        (54, "Sequencer"),
+        (58, "Filter 2"),
     ];
     type Engine = MonoEngine;
 
@@ -660,6 +722,40 @@ pub struct MonoEngine {
     random: f32,
     /// The state of the random numbers of the notes.
     seed: u32,
+    /// The note sequencer.
+    sequencer: Sequencer,
+    /// The key that transposes the sequence while no key is held (hold).
+    seq_key: u8,
+    /// The accent of the note that plays (0, or the accent amount).
+    accent: f32,
+    /// Filter 2, at twice the sample rate.
+    filter2: FilterUnit,
+    /// The frames until the next coefficients of filter 2.
+    filter2_left: u32,
+}
+
+/// The default key of the sequencer before the first key (C3).
+const SEQ_KEY: u8 = 48;
+
+/// The extra filter envelope of an accent at the accent amount 1, in octaves.
+const ACCENT_OCTAVES: f32 = 2.0;
+
+/// The settings of filter 2 for one block.
+#[derive(Debug, Clone, Copy)]
+struct Filter2 {
+    kind: FilterKind,
+    parallel: bool,
+}
+
+impl Filter2 {
+    /// Give the settings of the values `v`, or `None` while filter 2 is off.
+    fn new(v: &[f32; PARAM_COUNT]) -> Option<Self> {
+        let step = v[index::FILTER2_TYPE].round() as usize;
+        (step > 0).then(|| Self {
+            kind: FilterKind::from_step(step - 1),
+            parallel: v[index::FILTER_ROUTING] >= 0.5,
+        })
+    }
 }
 
 /// The settings of the voice that come from the parameter values.
@@ -747,6 +843,11 @@ impl MonoEngine {
             release_velocity: [0.5; 128],
             random: 0.0,
             seed: 0x00b2_07e3,
+            sequencer: Sequencer::default(),
+            seq_key: SEQ_KEY,
+            accent: 0.0,
+            filter2: FilterUnit::new(2.0 * sample_rate),
+            filter2_left: 0,
         };
         engine.update_envelopes();
         engine
@@ -790,7 +891,11 @@ impl MonoEngine {
     ///
     /// A voice in the release always starts its envelopes again.
     fn play(&mut self, key: u8, velocity: f32, retrigger: bool) {
-        let glide = self.values[index::GLIDE];
+        self.play_with_glide(key, velocity, retrigger, self.values[index::GLIDE]);
+    }
+
+    /// Play `key` like [`Self::play`] with a glide of `glide` seconds.
+    fn play_with_glide(&mut self, key: u8, velocity: f32, retrigger: bool, glide: f32) {
         if self.active {
             self.glide
                 .set_target(f32::from(key), glide, self.sample_rate);
@@ -808,6 +913,7 @@ impl MonoEngine {
             self.random = (self.seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
             self.kit.start(0);
             self.kit_left = 0;
+            self.filter2_left = 0;
         }
         self.key = Some(key);
         self.active = true;
@@ -871,6 +977,54 @@ impl MonoEngine {
         }
     }
 
+    fn seq_on(&self) -> bool {
+        self.values[index::SEQUENCER] >= 0.5
+    }
+
+    /// Run one frame of the note sequencer at the transport `now`.
+    fn run_sequencer(&mut self, now: &TransportInfo) {
+        let Some(lane) = note_lane(self.kit.kit()).copied() else {
+            return;
+        };
+        let hold = self.values[index::SEQ_HOLD] >= 0.5 && now.playing;
+        if self.keys.is_empty() && !hold {
+            if self.sequencer.step().is_some() {
+                self.sequencer.restart();
+                self.release();
+            }
+            return;
+        }
+        let priority = Priority::from_step(self.values[index::PRIORITY]);
+        if let Some((key, _)) = self.keys.chosen(priority) {
+            self.seq_key = key;
+        }
+        match self
+            .sequencer
+            .next_event(&lane, self.seq_key, now, self.sample_rate)
+        {
+            Some(SeqEvent::Play {
+                key,
+                velocity,
+                accent,
+                slide,
+            }) => {
+                self.accent = if accent {
+                    self.values[index::SEQ_ACCENT]
+                } else {
+                    0.0
+                };
+                let glide = if slide {
+                    self.values[index::SEQ_SLIDE]
+                } else {
+                    0.0
+                };
+                self.play_with_glide(key, velocity, !slide, glide);
+            }
+            Some(SeqEvent::Release) => self.release(),
+            None => {}
+        }
+    }
+
     fn arp_settings(&self) -> ArpSettings {
         let v = &self.values;
         ArpSettings {
@@ -894,6 +1048,15 @@ impl SynthEngine for MonoEngine {
             index::CUTOFF => set_smoothed(&mut self.cutoff, value, !self.active),
             index::VOLUME => set_smoothed(&mut self.volume, db_to_gain(value), !self.active),
             index::FILTER_ATTACK..=index::AMP_RELEASE => self.update_envelopes(),
+            index::SEQUENCER if changed => {
+                // The notes of the sequencer and of the keys must not mix.
+                self.release();
+                self.sequencer.restart();
+                self.accent = 0.0;
+                if !self.seq_on() && !self.keys.is_empty() {
+                    self.follow_keys();
+                }
+            }
             index::ARP_MODE if changed => {
                 // The notes of the arpeggiator and of the keys must not mix.
                 self.release();
@@ -909,7 +1072,9 @@ impl SynthEngine for MonoEngine {
     fn note_on(&mut self, key: u8, velocity: f32) {
         let first = self.keys.is_empty();
         self.keys.press(key, velocity);
-        if self.arp_on() {
+        if self.seq_on() {
+            // The sequencer reads the keys at each frame.
+        } else if self.arp_on() {
             if first {
                 self.arp.restart();
             }
@@ -920,7 +1085,7 @@ impl SynthEngine for MonoEngine {
 
     fn note_off(&mut self, key: u8) {
         self.keys.release(key);
-        if !self.arp_on() {
+        if !self.arp_on() && !self.seq_on() {
             self.follow_keys();
         }
     }
@@ -945,11 +1110,15 @@ impl SynthEngine for MonoEngine {
         let oversampled_rate = 2.0 * rate;
         let arp = self.arp_settings();
         let kit_on = self.kit.is_on();
+        let seq_on = self.seq_on();
+        let filter2 = Filter2::new(&self.values);
         let mut settings = Settings::new(&v, &self.expression);
         let mut lfos = [0.0; 2];
         for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let now = transport.advanced(frame as u32);
-            if arp.mode != ArpMode::Off {
+            if seq_on {
+                self.run_sequencer(&now);
+            } else if arp.mode != ArpMode::Off {
                 let beats = now.playing.then_some(now.beats);
                 let clock = now.tempo / 60.0 / f64::from(rate);
                 match self.arp.next_event(&self.keys, &arp, beats, clock) {
@@ -1024,23 +1193,68 @@ impl SynthEngine for MonoEngine {
                 // The base cutoff has a ramp: the kit moves it in octaves.
                 octaves += (v[index::CUTOFF] / self.values[index::CUTOFF]).log2();
             }
+            if self.accent > 0.0 {
+                octaves += self.accent * ACCENT_OCTAVES * filter_level;
+            }
             let cutoff = base_cutoff * octaves.exp2();
-            let Self {
-                oversampler,
-                filter,
-                feedback,
-                ..
-            } = self;
-            let filtered = oversampler.process(mixed, |x| {
-                let input = (drive * (x + brute * *feedback)).tanh();
-                let out = filter.process(input, mode, cutoff, resonance, oversampled_rate);
-                *feedback = out.tanh();
-                out
-            });
+            let filtered = match filter2 {
+                None => {
+                    let Self {
+                        oversampler,
+                        filter,
+                        feedback,
+                        ..
+                    } = self;
+                    oversampler.process(mixed, |x| {
+                        let input = (drive * (x + brute * *feedback)).tanh();
+                        let out = filter.process(input, mode, cutoff, resonance, oversampled_rate);
+                        *feedback = out.tanh();
+                        out
+                    })
+                }
+                Some(second) => {
+                    if self.filter2_left == 0 {
+                        self.filter2_left = KIT_FRAMES;
+                        let octaves = filter_level * v[index::FILTER2_ENV]
+                            + v[index::FILTER2_KEY_TRACK] * (note - 60.0) / 12.0;
+                        self.filter2.set(
+                            second.kind,
+                            v[index::FILTER2_CUTOFF] * octaves.exp2(),
+                            v[index::FILTER2_RESONANCE],
+                            v[index::FILTER2_MORPH],
+                            oversampled_rate,
+                        );
+                    }
+                    self.filter2_left -= 1;
+                    let balance = v[index::FILTER_BALANCE];
+                    let Self {
+                        oversampler,
+                        filter,
+                        filter2,
+                        feedback,
+                        ..
+                    } = self;
+                    oversampler.process(mixed, |x| {
+                        let input = (drive * (x + brute * *feedback)).tanh();
+                        let first =
+                            filter.process(input, mode, cutoff, resonance, oversampled_rate);
+                        let out = if second.parallel {
+                            first * (1.0 - balance) + filter2.process(input) * balance
+                        } else {
+                            filter2.process(first)
+                        };
+                        *feedback = out.tanh();
+                        out
+                    })
+                }
+            };
 
             let velocity_gain = 1.0 - v[index::VELOCITY_AMP] * (1.0 - self.velocity);
             let tremolo = 1.0 - v[index::LFO1_AMP] * 0.5 * (1.0 - lfo1);
-            let out = filtered * amp_level * velocity_gain * tremolo * gain;
+            let mut out = filtered * amp_level * velocity_gain * tremolo * gain;
+            if self.accent > 0.0 {
+                out *= 1.0 + self.accent;
+            }
             *l = out;
             *r = out;
             if self.amp_env.is_idle() {
@@ -1052,6 +1266,9 @@ impl SynthEngine for MonoEngine {
     fn reset(&mut self) {
         self.keys.clear();
         self.arp.restart();
+        self.sequencer.restart();
+        self.accent = 0.0;
+        self.filter2.reset();
         self.filter_env.reset();
         self.amp_env.reset();
         self.filter.reset();

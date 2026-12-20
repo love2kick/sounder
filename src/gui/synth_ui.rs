@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Id, Rect, RichText, Sense, Ui, pos2, vec2};
 use sounder_dsp::ParamInfo;
-use sounder_dsp::filter::{StackedSvf, SvfTap};
+use sounder_dsp::filter::{FILTER_TYPES, FilterKind, StackedSvf, SvfTap, kind};
 use sounder_dsp::lfo::{Lfo, LfoShape};
 use sounder_engine::TrackId;
 use sounder_ui::graphs::{self, FrequencyAxes};
@@ -427,6 +427,12 @@ pub enum Display {
     /// The routing page of FM6 (see [`super::fm_routing`]): the operator
     /// graph and the matrix. It shows the parameters of [`Display::params`].
     FmRouting,
+    /// The note sequencer of Mono (see [`super::step_sequencer`]): the steps
+    /// of its note lane in the Mod kit.
+    Sequencer,
+    /// The sample zones of Workstation (see [`super::zones_page`]): the key
+    /// and velocity map and the settings of the selected zone.
+    Zones,
 }
 
 #[cfg(test)]
@@ -681,14 +687,28 @@ fn display<L, A>(
             let (Some(cutoff), Some(resonance)) = (find(cutoff), find(resonance)) else {
                 return;
             };
-            let tap = find(kind).map_or(SvfTap::Low, |index| filter_tap(step_name(index)));
+            let kind_name = find(kind).map_or("", step_name);
+            let tap = filter_tap(kind_name);
             let steep = slope
                 .and_then(find)
                 .is_some_and(|index| step_name(index).contains("24"));
+            // A type of the synth filters (phase 106) with its morph ("Filter
+            // 2 type" has "Filter 2 morph"), "Off" is flat.
+            let synth_type = FILTER_TYPES
+                .iter()
+                .position(|name| *name == kind_name)
+                .map(FilterKind::from_step);
+            let morph = find(&kind.replace("type", "morph")).map_or(0.0, |i| knobs.value(i));
+            let off = kind_name == "Off";
             let rate = controller.sample_rate().unwrap_or(48_000) as f32;
             let (hz, res) = (knobs.value(cutoff), knobs.value(resonance));
-            let curve =
-                |cut: f32| move |f: f32| StackedSvf::response_db(tap, steep, f, cut, res, rate);
+            let curve = |cut: f32| {
+                move |f: f32| match synth_type {
+                    _ if off => 0.0,
+                    Some(kind) => kind::response_db(kind, f, cut, res, morph, &[], rate),
+                    None => StackedSvf::response_db(tap, steep, f, cut, res, rate),
+                }
+            };
             let response = curve(hz);
             let moved_hz = envelope.and_then(|(amount, stages)| {
                 let amount = knobs.value(find(amount)?);
@@ -727,6 +747,8 @@ fn display<L, A>(
         Display::FmRouting => {
             super::fm_routing::show(ui, track, &|index| knobs.value(index), actions);
         }
+        Display::Sequencer => super::step_sequencer::show(ui, controller, track, actions),
+        Display::Zones => super::zones_page::show(ui, controller, track, actions),
     }
 }
 

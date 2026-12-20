@@ -7,6 +7,7 @@
 
 use sounder_core::route::RoutePatch;
 use sounder_core::wave::WavePatch;
+use sounder_core::zones::{ZoneMap, replace_zones};
 use sounder_engine::{DeviceId, TrackId};
 use sounder_model::Project;
 use sounder_modkit::ModPatch;
@@ -48,6 +49,8 @@ pub struct SynthEdit {
     pub route: Option<RoutePatch>,
     /// The new Sounder Patch.
     pub patch: Option<Patch>,
+    /// The new sample zones of a Workstation.
+    pub zones: Option<ZoneMap>,
 }
 
 impl SynthEdit {
@@ -112,6 +115,9 @@ impl Controller {
                 if let Some(mods) = edit.mods {
                     self.set_mods(kit, mods)?;
                 }
+                if let Some(zones) = edit.zones {
+                    self.set_zones(kit, zones)?;
+                }
                 if !edit.params.is_empty() {
                     self.set_instrument_params(track, &edit.params)?;
                 }
@@ -120,9 +126,13 @@ impl Controller {
                 }
             }
             SynthOwner::Device(id) => {
-                if edit.mods.is_some() || edit.waves.is_some() || edit.route.is_some() {
+                if edit.mods.is_some()
+                    || edit.waves.is_some()
+                    || edit.route.is_some()
+                    || edit.zones.is_some()
+                {
                     return Err(format!(
-                        "Device {id} has no Mod kit, wavetables or voice route."
+                        "Device {id} has no Mod kit, wavetables, voice route or sample zones."
                     ));
                 }
                 if let Some(patch) = edit.patch {
@@ -172,6 +182,14 @@ impl Controller {
                         }
                         None => instrument.mods = mods,
                     }
+                }
+                if let (Some(zones), Some(plugin)) = (&edit.zones, &mut instrument.plugin) {
+                    let state = plugin.state.as_deref().map_or_else(
+                        || sounder_synths::params::STATE_HEADER.to_owned(),
+                        |s| String::from_utf8_lossy(s).into_owned(),
+                    );
+                    plugin.state =
+                        Some(replace_zones(&state, &zones.clone().normalized()).into_bytes());
                 }
                 if let Some(waves) = &edit.waves {
                     instrument.waves = waves.clone().normalized();

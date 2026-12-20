@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sounder_dsp::param::ParamInfo;
+use sounder_model::project_file::{relative_path, resolve_path};
 use sounder_model::{PRESET_EXTENSION, PluginPreset};
 
 /// The name of the preset folder.
@@ -229,11 +230,24 @@ pub fn list(plugin_id: &str, factory: Option<&Path>, user: Option<&Path>) -> Vec
 /// # Errors
 ///
 /// Gives a message if the file cannot be read or is not a preset.
+///
+/// The sample files of the state (the zones of Workstation) get full paths:
+/// a relative path is in the folder of the preset file.
 pub fn read(path: &Path) -> Result<PluginPreset, String> {
     let text = fs::read_to_string(path)
         .map_err(|e| format!("Cannot read the preset {}: {e}.", path.display()))?;
-    PluginPreset::from_ron(&text)
-        .map_err(|e| format!("The file {} is not a preset: {e}.", path.display()))
+    let mut preset = PluginPreset::from_ron(&text)
+        .map_err(|e| format!("The file {} is not a preset: {e}.", path.display()))?;
+    let folder = path.parent();
+    preset.state = preset_paths(preset.state, |file| resolve_path(file, folder));
+    Ok(preset)
+}
+
+/// Give `state` with its sample file paths changed by `change` (see
+/// [`sounder_core::zones::map_state_paths`]).
+fn preset_paths(state: Option<Vec<u8>>, change: impl Fn(&Path) -> PathBuf) -> Option<Vec<u8>> {
+    let state = state?;
+    Some(sounder_core::zones::map_state_paths(&state, change).unwrap_or(state))
 }
 
 /// Write a preset into the user folder `root`. A preset with the same name is replaced.
@@ -250,6 +264,13 @@ pub fn save(root: &Path, preset: &PluginPreset) -> Result<PathBuf, String> {
     fs::create_dir_all(&folder)
         .map_err(|e| format!("Cannot make the folder {}: {e}.", folder.display()))?;
     let path = folder.join(format!("{name}.{PRESET_EXTENSION}"));
+    // The sample files of the state get paths relative to the preset folder (D96).
+    let preset = PluginPreset {
+        state: preset_paths(preset.state.clone(), |file| {
+            relative_path(file, Some(&folder))
+        }),
+        ..preset.clone()
+    };
     let text = preset
         .to_ron()
         .map_err(|e| format!("Cannot write the preset: {e}."))?;

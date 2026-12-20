@@ -19,6 +19,9 @@
 //!   drawn filter responses.
 //! - `patch` and `patch_params` (Sounder Patch): the patch (modules, cables,
 //!   Core code, panel) and the module parameters by names.
+//! - `sequencer` (Mono): the note sequencer, the steps of the first note
+//!   lane of the Mod kit ([`plugin_parts`]).
+//! - `zones` (Workstation): the sample zones ([`plugin_parts`]).
 //!
 //! The write reads the whole JSON first and gives each error with its path.
 //! Then it applies the parts with the setters of the controller in one undo
@@ -47,6 +50,9 @@ use super::tools::{
 use crate::controller::Controller;
 use crate::controller::mods::{ModOwner, Modulator, SynthKit, describe_route, parse_target};
 use crate::controller::synth_edit::{SynthEdit, SynthOwner};
+use sounder_core::zones::ZoneMap;
+
+mod plugin_parts;
 
 /// The plugins whose full state the tools read and write.
 const SYNTH_PLUGINS: [&str; 5] = [
@@ -94,6 +100,8 @@ struct Synth<'a> {
     /// The wavetables and the number of oscillators with a user table, or
     /// `None` for a synth without wavetables.
     waves: Option<(WavePatch, usize)>,
+    /// The sample zones of a Workstation, or `None`.
+    zones: Option<ZoneMap>,
 }
 
 impl Synth<'_> {
@@ -111,9 +119,19 @@ impl Synth<'_> {
 
     /// Tell if the synth is the plugin FM6: it has the routing part.
     fn is_fm6(&self) -> bool {
+        self.is_plugin(sounder_fm6::ID)
+    }
+
+    /// Tell if the synth is the plugin Mono: it has the sequencer part.
+    fn is_mono(&self) -> bool {
+        self.is_plugin(sounder_mono::ID)
+    }
+
+    /// Tell if the synth is the plugin with the ID `id`.
+    fn is_plugin(&self, id: &str) -> bool {
         self.instrument
             .and_then(|i| i.plugin.as_ref())
-            .is_some_and(|p| p.id == sounder_fm6::ID)
+            .is_some_and(|p| p.id == id)
     }
 }
 
@@ -178,6 +196,7 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
                 kit,
                 patch,
                 waves,
+                zones: c.zones(owner).ok(),
             })
         }
         SynthOwner::Device(id) => {
@@ -195,6 +214,7 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
                 kit: None,
                 patch: Some(c.patch(crate::controller::PatchOwner::Device(id))?),
                 waves: None,
+                zones: None,
             })
         }
     }
@@ -287,6 +307,17 @@ pub fn read(c: &Controller, args: &SynthReadArgs) -> Result<Value, String> {
         answer.insert("waves".into(), waves_json(waves, *oscillators, samples));
         let tables = waves.tables.iter().flatten().count();
         parts.push(format!("{tables} user wavetables"));
+    }
+    if let Some((_, mods)) = synth.kit.as_ref().filter(|_| synth.is_mono()) {
+        let sequencer = plugin_parts::sequencer_json(&synth.values, mods);
+        if let Some(steps) = sequencer["steps"].as_array() {
+            parts.push(format!("a sequence of {} steps", steps.len()));
+        }
+        answer.insert("sequencer".into(), sequencer);
+    }
+    if let Some(zones) = &synth.zones {
+        parts.push(format!("{} sample zones", zones.zones.len()));
+        answer.insert("zones".into(), plugin_parts::zones_json(zones));
     }
     if synth.is_fm6() {
         let routing = fm_routing_json(&synth);
@@ -593,6 +624,8 @@ fn plan(c: &Controller, owner: SynthOwner, patch: &Value) -> Result<Plan, Vec<St
             "route",
             "patch",
             "patch_params",
+            "sequencer",
+            "zones",
         ];
         if !known.contains(&key.as_str()) && !INFO_KEYS.contains(&key.as_str()) {
             errors.add(
@@ -673,9 +706,45 @@ fn plan(c: &Controller, owner: SynthOwner, patch: &Value) -> Result<Plan, Vec<St
             None => errors.add(
                 "mods",
                 format!(
-                    "{} has no Mod kit. Synth v2, Supernova, Mono and FM6 have it.",
+                    "{} has no Mod kit. Synth v2, Supernova, Mono, FM6 and Workstation have it.",
                     synth.name
                 ),
+            ),
+        }
+    }
+    if let Some(value) = parts.get("sequencer") {
+        match synth.kit.as_ref().filter(|_| synth.is_mono()) {
+            Some((_, mods)) => {
+                let base = edit.mods.clone().unwrap_or_else(|| mods.clone());
+                let mut switches = Vec::new();
+                if let Some(new) =
+                    plugin_parts::plan_sequencer(&base, value, &mut switches, &mut errors)
+                    && new != *mods
+                {
+                    changes.push("Sequencer: the note lane".to_owned());
+                    edit.mods = Some(new);
+                }
+                params.extend(switches);
+            }
+            None => errors.add(
+                "sequencer",
+                format!("{} has no note sequencer. Mono has one.", synth.name),
+            ),
+        }
+    }
+    if let Some(value) = parts.get("zones") {
+        match &synth.zones {
+            Some(old) => {
+                if let Some(map) = plugin_parts::plan_zones(old, value, &mut errors)
+                    && map != *old
+                {
+                    changes.push(format!("Sample zones: {} zones", map.zones.len()));
+                    edit.zones = Some(map);
+                }
+            }
+            None => errors.add(
+                "zones",
+                format!("{} has no sample zones. Workstation has them.", synth.name),
             ),
         }
     }

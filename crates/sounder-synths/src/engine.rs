@@ -1,5 +1,6 @@
 //! The interface between the shared plugin code and the sound of one synth.
 
+use std::any::Any;
 use std::ffi::CStr;
 
 use sounder_dsp::TransportInfo;
@@ -30,6 +31,10 @@ pub trait SynthDef: 'static {
     /// tables (see [`crate::waves`]) and the engine gets their banks in
     /// [`SynthEngine::swap_waves`].
     const WAVES: bool = false;
+    /// The data line of the state of the synth (Workstation: the sample
+    /// zones), or `None`. The engine gets the prepared data in
+    /// [`SynthEngine::swap_data`].
+    const DATA: Option<StateData> = None;
     /// The sections of [`SynthDef::PARAMS`] for the host panel: the index of
     /// the first parameter of each section and its name, in the order of the
     /// list. A section goes to the start of the next one. Empty for no sections.
@@ -49,6 +54,18 @@ pub trait SynthDef: 'static {
     /// The plugin calls it when the host activates the plugin, not in the
     /// audio thread: it can allocate.
     fn engine(sample_rate: f32) -> Self::Engine;
+}
+
+/// The data of a state line of one synth (see [`SynthDef::DATA`]).
+#[derive(Debug, Clone, Copy)]
+pub struct StateData {
+    /// The first word of the line.
+    pub word: &'static str,
+    /// Make the data for the audio thread from the line (with its first
+    /// word), or from an empty text for a state without the line. It runs
+    /// in the main thread at a state load: it can read files. A load with
+    /// the same line as the load before does not call it again.
+    pub prepare: fn(&str) -> Box<dyn Any + Send>,
 }
 
 /// The sound of a synth. All methods run in the audio thread: no allocation, no locks, no I/O.
@@ -106,6 +123,11 @@ pub trait SynthEngine: Send + 'static {
     /// state load). Only a synth with [`SynthDef::WAVES`] gets them. The
     /// default does nothing.
     fn swap_waves(&mut self, _banks: &mut crate::waves::WaveBanks) {}
+
+    /// Exchange the data of the state line of [`SynthDef::DATA`] with `data`
+    /// (after a state load). The engine keeps the old data in `data`: the
+    /// main thread frees it. The default does nothing.
+    fn swap_data(&mut self, _data: &mut Box<dyn Any + Send>) {}
 
     /// Tell if the extra state changed since the last call: then the plugin copies it for a save.
     fn take_extra_state_change(&mut self) -> bool {

@@ -2420,6 +2420,57 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-035 Mono note sequencer and filter 2, Workstation sample zones
+
+Source: phase 110 (part 2).
+
+Done by: automatic in part. The null tests `presets_null_against_reference` of Mono,
+Workstation and Synth v2, the unit tests of the sequencer, filter 2, the zones and the
+filter types, the plugin tests (no allocation), the MCP tests and the window test W-045
+check the data and the old sound. A person listens and looks.
+
+1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with "Mono". Open the tab "Seq" and click "Add a note lane". Start
+   the transport and hold C2. Drag some notes up and down, click some gates for rests,
+   click "S" on a step and "A" on another step.
+3. Switch "On the bars" off and on. Stop the transport and hold a key again. Set "Seq
+   hold" to "On" and start the transport without a key.
+4. Open the tab "Filter 2". Set "Filter 2 type" to "Diode" and turn "Filter 2 cutoff".
+   Set "Filter routing" to "Parallel" and turn "Filter balance".
+5. Load "Seq Acid Line", "Seq Vowel Pulse" and "Dual Filter Lead" and play them with
+   the transport on.
+6. Add a MIDI track with "Workstation". Open the tab "Zones". Drop the 8 files of
+   `demo/audio/drums` from the file manager on the map at C2. Drop a sample from the
+   browser on the map. Click "Clip" and select an audio clip of the project.
+7. Click a zone. Drag its right edge and drag the zone. Set "Group" of a second zone on
+   the same key to 1. Set the velocity ranges of two zones on one key to 1-80 and
+   81-127. Press Ctrl+Z.
+8. Set "Filter type" to "Comb +" and turn "Filter morph". Drag the chip "LFO 2" onto
+   "Cutoff" and play a held note.
+9. Load "Demo Drum Kit" and "Vocal Chop Keys" and play notes. Hit D2 (38) a few times.
+10. Save the project in a new folder next to `demo`, close it and open it again. Open
+    the project file in a text editor.
+
+Expected:
+- Step 1: the song sounds as before phase 110.
+- Step 2: the sequence plays on the bars of the song in the key of the held key. The
+  slide glides into the next note, the accent is louder and brighter. Rests are silent.
+- Step 3: without "On the bars" the first key starts step 1. With hold the sequence
+  plays without a key and stops with the transport.
+- Step 4: the second filter changes the sound. "Off" gives the old sound.
+- Step 5: the presets sound clean and in tune.
+- Step 6: a zone comes in for each file, one key each, and "Osc 1 sample" goes to
+  "User". The browser sample and the clip become zones and play.
+- Step 7: the map follows the drag. Round robin: the two zones play one after the
+  other. Velocity layers: soft and loud notes play their zones. Ctrl+Z takes the last
+  change back.
+- Step 8: the filter rings, the LFO moves the cutoff without steps.
+- Step 9: the drums play. The snare alternates between two sounds.
+- Step 10: the zones come back. The file has the sample paths relative to its folder
+  (`../audio/...`), the clip zone has its audio in the file.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

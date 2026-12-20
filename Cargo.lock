@@ -4618,9 +4618,11 @@ version = "0.5.0"
 dependencies = [
  "criterion",
  "hound",
+ "sounder-core",
  "sounder-dsp",
  "sounder-io",
  "sounder-model",
+ "sounder-modkit",
  "sounder-synths",
 ]
 

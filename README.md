@@ -255,10 +255,10 @@ only if `SOUNDER_WINDOWS` names it.
 | `sounder-test-plugins` | CLAP and VST3 test plugins for the tests and for a check by hand. |
 | `sounder-synths` | Shared code of the Sounder synth plugins: CLAP glue, parameters and state, voice allocation, MIDI expression, glide, arpeggiator, test harness. |
 | `sounder-sketch` | Sketch: a small subtractive synth plugin, the example of `sounder-synths`. |
-| `sounder-mono`   | Mono: a monophonic analog type synth plugin with a multimode filter and an arpeggiator. |
+| `sounder-mono`   | Mono: a monophonic analog type synth plugin with a multimode filter, a second filter, an arpeggiator and a note sequencer. |
 | `sounder-supernova` | Supernova: a polyphonic virtual analog synth plugin with a supersaw, a wavetable oscillator with 16 unison copies, two inserts in each voice, dual and split modes, motion control and effects. |
 | `sounder-fm6`    | FM6: an FM synth plugin with 32 algorithms of six operators, a free matrix of eight operators, wavetable waves, the Mod kit and the SysEx voice format of the reference. Sounder uses its `sysex` module for the SysEx import and export. |
-| `sounder-workstation` | Workstation: a sample-based synth plugin with multisamples, programs of one or two oscillators, two effects and combis of 8 timbres. |
+| `sounder-workstation` | Workstation: a sample-based synth plugin with multisamples, user sample zones, programs of one or two oscillators, two effects and combis of 8 timbres. |
 | `sounder-ui`     | User interface.                                               |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.

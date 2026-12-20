@@ -337,10 +337,19 @@ fn presets_null_against_reference() {
     let Ok(folder) = std::env::var("SOUNDER_PRESET_REF") else {
         return;
     };
-    let worst = sounder_synths::testing::null_against_reference::<Mono>(
-        std::path::Path::new(&folder),
-        &PRESETS,
-    );
+    let folder = std::path::Path::new(&folder);
+    let plain = sounder_synths::testing::null_against_reference::<Mono>(folder, &PRESETS);
+    let kits = kit_presets().into_iter().map(|preset| {
+        let values = sounder_synths::params::preset_values(&PARAMS, &preset.changes);
+        let render = sounder_synths::testing::render_values::<Mono>(
+            48_000.0,
+            &values,
+            &preset.kit,
+            &preset.waves,
+        );
+        (preset.name.to_owned(), render)
+    });
+    let worst = plain.max(sounder_synths::testing::null_renders(folder, kits));
     println!("worst difference peak {worst:.1} dBFS");
     assert!(worst < -80.0, "difference peak {worst:.1} dBFS");
 }
@@ -392,4 +401,106 @@ fn the_release_velocity_reaches_the_kit() {
         render(&mut engine, 2_400).0
     };
     assert_ne!(tail(0.0), tail(1.0));
+}
+
+/// A Mod kit with a note lane of `steps` (note, gate) in 16th notes that
+/// starts at step 1 with the first key.
+fn note_kit(steps: &[(i8, f32)]) -> sounder_modkit::Kit {
+    use sounder_modkit::{LaneDef, LaneMode, LaneSettings, ModPatch, Step};
+    sounder_modkit::Kit::new(&ModPatch {
+        lanes: vec![LaneDef {
+            settings: LaneSettings {
+                length: steps.len() as u8,
+                mode: LaneMode::Notes,
+                ..LaneSettings::default()
+            },
+            steps: steps
+                .iter()
+                .map(|&(note, gate)| Step::note(note, gate, false, false))
+                .collect(),
+        }],
+        ..ModPatch::default()
+    })
+}
+
+#[test]
+fn the_sequencer_plays_the_notes_of_its_lane_on_the_held_key() {
+    let triangle = open(&[
+        (index::SAW, 0.0),
+        (index::TRIANGLE, 1.0),
+        (index::SEQUENCER, 1.0),
+    ]);
+    let mut engine = engine_with::<Mono>(RATE, &triangle);
+    engine.swap_kit(&mut note_kit(&[(0, 1.0), (12, 1.0), (7, 1.0), (0, 0.0)]));
+    // 16th notes at 120 BPM: 6000 frames a step.
+    engine.note_on(57, 1.0);
+    let (out, _) = render(&mut engine, 24_000);
+    let pitch = |from: usize| zero_crossing_pitch(&out[from + 1_200..from + 5_800], RATE);
+    let pitches = [pitch(0), pitch(6_000), pitch(12_000)].map(Option::unwrap_or_default);
+    for (pitch, expected) in pitches.iter().zip([220.0, 440.0, 329.6]) {
+        assert!((pitch - expected).abs() < 2.0, "{pitches:?}");
+    }
+    // Step 4 is a rest: the release ends the note.
+    assert!(peak(&out[23_000..]) < 0.05 * peak(&out[..6_000]));
+    // Without a key and without hold the sequence stops.
+    engine.note_off(57);
+    let (quiet, _) = render(&mut engine, 24_000);
+    assert!(peak(&quiet[12_000..]) < 1e-4);
+}
+
+#[test]
+fn hold_plays_the_sequence_while_the_transport_plays() {
+    let mut values = open(&[(index::SEQUENCER, 1.0), (index::SEQ_HOLD, 1.0)]);
+    let mut engine = engine_with::<Mono>(RATE, &values);
+    engine.swap_kit(&mut note_kit(&[(0, 0.5), (3, 0.5)]));
+    let playing = sounder_dsp::TransportInfo {
+        playing: true,
+        beats_per_frame: 2.0 / f64::from(RATE),
+        ..sounder_dsp::TransportInfo::default()
+    };
+    let (mut left, mut right) = (vec![0.0; 12_000], vec![0.0; 12_000]);
+    engine.render(&mut left, &mut right, &playing);
+    assert!(peak(&left) > 0.05);
+    // The transport stops: the sequence stops too, after the release.
+    let (quiet, _) = render(&mut engine, 24_000);
+    assert!(peak(&quiet[12_000..]) < 1e-4);
+    // The sequencer off: a held key plays as before.
+    values[index::SEQUENCER] = 0.0;
+    let mut engine = engine_with::<Mono>(RATE, &values);
+    engine.swap_kit(&mut note_kit(&[(0, 0.0)]));
+    assert!(peak(&render_note(&mut engine, 57, 1.0, 4_800, 0)) > 0.05);
+}
+
+#[test]
+fn filter_2_in_series_and_parallel() {
+    let note = |changes: &[(usize, f64)]| {
+        let mut engine = engine_with::<Mono>(RATE, &open(changes));
+        render_note(&mut engine, 48, 1.0, 24_000, 0)
+    };
+    let plain = note(&[]);
+    // Parallel with the balance at filter 1 is the sound without filter 2.
+    let parallel_first = note(&[
+        (index::FILTER2_TYPE, 1.0),
+        (index::FILTER_ROUTING, 1.0),
+        (index::FILTER_BALANCE, 0.0),
+    ]);
+    assert_eq!(plain, parallel_first);
+    // A low pass at 200 Hz in series takes the highs away.
+    let dark = note(&[
+        (index::FILTER2_TYPE, 1.0),
+        (index::FILTER2_CUTOFF, 200.0),
+        (index::FILTER2_KEY_TRACK, 0.0),
+    ]);
+    // The brightness: the energy of the slope over the energy of the signal.
+    let bright = |x: &[f32]| {
+        x.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>()
+            / x.iter().map(|v| v * v).sum::<f32>()
+    };
+    assert!(bright(&dark) < 0.1 * bright(&plain));
+    // Each type plays clean.
+    for (step, name) in FILTER2_TYPES.iter().enumerate().skip(1) {
+        let out = note(&[(index::FILTER2_TYPE, step as f64)]);
+        assert!(!has_bad_samples(&out), "{name}");
+        assert!(peak(&out) > 0.01, "{name}");
+    }
 }

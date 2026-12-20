@@ -509,7 +509,7 @@ fn user_table_params(osc: usize) -> Vec<(usize, f32)> {
 /// # Errors
 ///
 /// Gives a message if a stream has no cache file or the file cannot be read.
-fn mono_samples(source: &ClipSource, start: u64, end: u64) -> Result<Vec<f32>, String> {
+pub(super) fn mono_samples(source: &ClipSource, start: u64, end: u64) -> Result<Vec<f32>, String> {
     let frames = end.saturating_sub(start) as usize;
     match source {
         ClipSource::Memory(buffer) => {

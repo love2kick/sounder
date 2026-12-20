@@ -72,11 +72,8 @@ use crate::approx;
 use crate::device::Device;
 use crate::effects::{Ramps, echo};
 use crate::envelope::Adsr;
-use crate::filter::{
-    Comb, CombCoefficients, Diode, DiodeCoefficients, Drawn, DrawnCoefficients, Formant, Ladder,
-    LadderCoefficients, Phaser, PhaserCoefficients, SallenKey, SallenKeyCoefficients, StackedSvf,
-    SvfTap, comb_line_length, morph_gains,
-};
+use crate::filter::kind::{Coefficients, FilterKind, MoreFilter, formant_vowel};
+use crate::filter::{Formant, Ladder, LadderCoefficients, StackedSvf, comb_line_length};
 use crate::glide::Glide;
 use crate::instrument::{self, Expression, Instrument, NoteState, Voice, velocity_gain};
 use crate::lfo::{self, Lfo, LfoShape};
@@ -485,27 +482,9 @@ pub use warp::{WARP_NAMES, WARP_SOURCES};
 /// The waves of the sub oscillator.
 pub const SUB_WAVES: &[&str] = &["Sine", "Square", "Triangle", "Saw"];
 
-/// The filter types, in the order of the steps of filter 1. The types after
-/// "Formant" come from phase 106: the steps of older projects stay.
-pub const FILTER_TYPES: &[&str] = &[
-    "Low 12",
-    "Low 24",
-    "High 12",
-    "High 24",
-    "Band 12",
-    "Band 24",
-    "Notch",
-    "Ladder",
-    "Formant",
-    "SVF morph",
-    "Diode",
-    "Sallen-Key",
-    "Comb +",
-    "Comb -",
-    "Phaser",
-    "Vowel",
-    "Drawn",
-];
+/// The filter types, in the order of the steps of filter 1 (see
+/// [`crate::filter::kind`]).
+pub use crate::filter::FILTER_TYPES;
 
 /// The filter types of filter 2: "Off", then [`FILTER_TYPES`].
 const FILTER2_TYPES: &[&str] = &[
@@ -1210,49 +1189,6 @@ fn table_basic() -> &'static Wavetable {
     &wavetable::tables()[0]
 }
 
-/// The type of a filter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FilterKind {
-    Svf(SvfTap, bool),
-    Ladder,
-    Formant,
-    /// A state variable filter with a morph of its outputs.
-    Morph,
-    Diode,
-    SallenKey,
-    /// A comb filter: `true` for the negative feedback.
-    Comb(bool),
-    Phaser,
-    /// A formant filter with the vowel from the morph.
-    Vowel,
-    Drawn,
-}
-
-impl FilterKind {
-    /// Give the type for a step of [`FILTER_TYPES`].
-    fn from_step(step: usize) -> Self {
-        match step {
-            1 => Self::Svf(SvfTap::Low, true),
-            2 => Self::Svf(SvfTap::High, false),
-            3 => Self::Svf(SvfTap::High, true),
-            4 => Self::Svf(SvfTap::Band, false),
-            5 => Self::Svf(SvfTap::Band, true),
-            6 => Self::Svf(SvfTap::Notch, false),
-            7 => Self::Ladder,
-            8 => Self::Formant,
-            9 => Self::Morph,
-            10 => Self::Diode,
-            11 => Self::SallenKey,
-            12 => Self::Comb(false),
-            13 => Self::Comb(true),
-            14 => Self::Phaser,
-            15 => Self::Vowel,
-            16 => Self::Drawn,
-            _ => Self::Svf(SvfTap::Low, false),
-        }
-    }
-}
-
 /// The state of one filter for one side of a voice.
 #[derive(Debug, Clone, Copy, Default)]
 struct FilterChannel {
@@ -1261,16 +1197,6 @@ struct FilterChannel {
     formant: Formant,
     /// The last input, for the interpolation of the oversampling.
     last: f32,
-}
-
-/// The state of the filter types of phase 106 for one side of a filter.
-#[derive(Debug, Clone, Copy, Default)]
-struct MoreFilter {
-    diode: Diode,
-    sallen_key: SallenKey,
-    phaser: Phaser,
-    comb: Comb,
-    drawn: Drawn,
 }
 
 /// The parts of a voice that only the filter types and the inserts of phase
@@ -1291,22 +1217,6 @@ struct VoiceMore {
 struct More<'a> {
     voice: &'a mut VoiceMore,
     lines: &'a mut [f32],
-}
-
-/// The coefficients of the filter types of phase 106, made once for each control block.
-#[derive(Debug, Clone, Copy, Default)]
-enum Coefficients {
-    #[default]
-    None,
-    /// The gains of the low, band and high outputs.
-    Morph([f32; 3]),
-    Diode(DiodeCoefficients),
-    SallenKey(SallenKeyCoefficients),
-    Comb(CombCoefficients),
-    Phaser(PhaserCoefficients),
-    /// The vowel and the shift of the formants.
-    Vowel(f32, f32),
-    Drawn(DrawnCoefficients),
 }
 
 /// The settings of one filter for one sample.
@@ -1352,8 +1262,7 @@ impl FilterChannel {
             FilterKind::Svf(tap, steep) => self.svf.process(input, tap, steep),
             FilterKind::Ladder => self.ladder.process_with(input, &f.ladder),
             FilterKind::Formant => {
-                // The cutoff on its log scale from 20 Hz to 20 kHz is the vowel.
-                let vowel = (f.cutoff / 20.0).max(1.0).log2() / 1_000.0_f32.log2();
+                let vowel = formant_vowel(f.cutoff);
                 self.formant.process(input, vowel, f.resonance, f.rate)
             }
             _ => self.step_more(input, f, more, slot),
@@ -1365,23 +1274,17 @@ impl FilterChannel {
     #[inline(never)]
     fn step_more(&mut self, input: f32, f: &FilterFrame, more: &mut More<'_>, slot: usize) -> f32 {
         let state = &mut more.voice.filters[slot / 2][slot % 2];
-        match &more.voice.coefficients[slot / 2] {
-            Coefficients::Morph(gains) => self.svf.process_mix(input, *gains),
-            Coefficients::Diode(c) => state.diode.process_with(input, c),
-            Coefficients::SallenKey(c) => state.sallen_key.process_with(input, c),
-            Coefficients::Comb(c) => {
-                let len = more.lines.len() / 4;
-                let line = &mut more.lines[slot * len..(slot + 1) * len];
-                state.comb.process_with(input, line, c)
-            }
-            Coefficients::Phaser(c) => state.phaser.process_with(input, c),
-            Coefficients::Vowel(vowel, shift) => {
-                self.formant
-                    .process_shifted(input, *vowel, f.resonance, *shift, f.rate)
-            }
-            Coefficients::Drawn(c) => state.drawn.process_with(input, c),
-            Coefficients::None => input,
-        }
+        let len = more.lines.len() / 4;
+        let line = &mut more.lines[slot * len..(slot + 1) * len];
+        state.process(
+            input,
+            &more.voice.coefficients[slot / 2],
+            &mut self.svf,
+            &mut self.formant,
+            line,
+            f.resonance,
+            f.rate,
+        )
     }
 }
 
@@ -1389,25 +1292,14 @@ impl FilterFrame {
     /// Give the coefficients of a type of phase 106 for the settings of this
     /// frame, the `morph` and the drawn band gains `drawn`.
     fn coefficients(&self, morph: f32, drawn: &[f32; crate::filter::DRAWN_BANDS]) -> Coefficients {
-        let (cutoff, resonance, rate) = (self.cutoff, self.resonance, self.rate);
-        match self.kind {
-            FilterKind::Svf(..) | FilterKind::Ladder | FilterKind::Formant => Coefficients::None,
-            FilterKind::Morph => Coefficients::Morph(morph_gains(morph)),
-            FilterKind::Diode => {
-                Coefficients::Diode(DiodeCoefficients::new(cutoff, resonance, rate))
-            }
-            FilterKind::SallenKey => {
-                Coefficients::SallenKey(SallenKeyCoefficients::new(cutoff, resonance, rate))
-            }
-            FilterKind::Comb(negative) => Coefficients::Comb(CombCoefficients::new(
-                cutoff, resonance, negative, morph, rate,
-            )),
-            FilterKind::Phaser => {
-                Coefficients::Phaser(PhaserCoefficients::new(cutoff, resonance, rate))
-            }
-            FilterKind::Vowel => Coefficients::Vowel(morph, (cutoff / 1_000.0).clamp(0.25, 4.0)),
-            FilterKind::Drawn => Coefficients::Drawn(DrawnCoefficients::new(cutoff, drawn, rate)),
-        }
+        Coefficients::new(
+            self.kind,
+            self.cutoff,
+            self.resonance,
+            morph,
+            drawn,
+            self.rate,
+        )
     }
 }
 

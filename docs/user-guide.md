@@ -3342,7 +3342,37 @@ through the drive and the filter to the amplifier.
   each second step later, "Arp gate" sets the note length.
 - Pressure (aftertouch) opens the filter ("Pressure to cutoff").
 
-Mono has 29 factory presets. The 5 presets "Kit …" use the Mod kit. Mono has no audio input: a MIDI track gives
+- **Filter 2.** The page "Filter 2" has a second filter with all filter
+  types of the synths ("Low 12" to "Drawn", see Synth v2). "Filter 2 type"
+  "Off" (the default) keeps the sound of one filter. "Filter routing":
+  "Serial" sends filter 1 into filter 2, "Parallel" mixes both with "Filter
+  balance" (0 is filter 1 only, 1 is filter 2 only). "Filter 2 cutoff",
+  "resonance", "morph" (the SVF morph, the comb damping, the vowel), "Filter
+  2 env" (the filter envelope in octaves) and "Filter 2 key track". The Mod
+  kit can move the cutoff, the resonance, the morph and the balance.
+- **Note sequencer.** The page "Seq" plays a note lane of the Mod kit.
+  Click "Add a note lane": a lane of 16 steps comes in, and "Sequencer" goes
+  on. Each step is a column:
+  - The note: drag up or down. The value is the semitones from the key that
+    you hold (double-click: 0).
+  - The gate: click for a note or a rest. Drag left or right for the note
+    length.
+  - The velocity: drag up or down.
+  - "S" (slide): the note glides into the next note without a new envelope
+    start ("Seq slide" is the glide time).
+  - "A" (accent): a louder note with more filter envelope ("Seq accent" is
+    the amount).
+
+  The lane has up to 64 steps (the steps field) and a step length (1/32,
+  1/16, 1/8, 1/4, 1/16 T). With "On the bars", the steps follow the song
+  position while the transport plays. Without it, the first key starts the
+  lane at step 1. The sequencer plays while you hold a key: the key
+  transposes the sequence. "Seq hold" lets the sequence play while the
+  transport plays, also without a key (with the last key). The arpeggiator
+  does not play while the sequencer is on. The lane is also a modulation
+  source ("Lane 1"): its step values can move any target.
+
+Mono has 32 factory presets. The presets "Kit …", "Seq Acid Line", "Seq Vowel Pulse" and "Dual Filter Lead" use the Mod kit. "Seq Acid Line" and "Seq Vowel Pulse" play the sequencer, "Dual Filter Lead" and "Seq Vowel Pulse" use filter 2. Mono has no audio input: a MIDI track gives
 no audio to its instrument.
 
 ### Supernova
@@ -3550,6 +3580,44 @@ file. A file plays at other keys with a changed pitch. Sustained sounds
 not stop. "Drum Kit" has one drum on each key from C2 (36): kick, rim, snare,
 clap, closed hat (42), open hat (46), crash (49) and ride (51).
 
+**Sample zones (your samples).** The step "User" of "Osc 1 sample" and
+"Osc 2 sample" plays the sample zones of the page "Zones". A zone is a
+sample with a key range, a velocity range, a root key, a tune (cents), a
+gain (dB), a loop (start and end frame, or none) and a round robin group.
+
+- The map shows the keys from left to right and the velocity from the
+  bottom up. Each zone is a box in the color of its group, with a dot at its
+  root key. Click a zone to select it: its fields show under the map. Drag
+  an edge of the selected zone to change its keys or velocities, or drag the
+  zone to move it with its root. Each change is one undo step.
+- Add zones: "Import…" (WAV files), drop WAV files from the file manager on
+  the map, or drop a sample from the browser on the map. The new zones start
+  at the key under the pointer. One file gets the keys an octave around its
+  root: a note name in the file name ("Piano C4.wav") is the root, else the
+  key. More files get one key each (a drum kit). "Clip" adds a zone with the
+  audio of a clip of the project (at most 20 s): the project keeps this
+  audio. The first zones set "Osc 1 sample" to "User".
+- Velocity layers: zones with the same keys and velocity ranges side by
+  side. Round robin: zones with the same keys and velocities in different
+  groups. Each new note plays the next group.
+- The plugin reads the files when it loads its state, not in the audio
+  thread. A project file keeps the paths relative to its folder (also with
+  `..`), like the audio clips. A preset file keeps them relative to the
+  preset folder.
+
+**Filter types.** "Filter type" selects "Classic" (the low pass of the older
+versions, the default) or one of the filter types of the synths ("Low 12" to
+"Drawn", see Synth v2). "Filter morph" sets the morph of the types with a
+morph.
+
+**Mod kit.** The page "Mod" has the Mod kit (see Synth v2): LFO 2 to 8, Env
+3 to 6 and the lanes of the kit, velocity, key, the mod wheel, the pitch
+bend, the pressure and a random value per note. The routes move the levels,
+the detune of oscillator 2, the cutoff, the resonance, the morph, the key
+tracking, the LFO amounts, the level and the pan of the voices of the Edit
+program (not of the factory programs of a combi). Env 1 is the amp envelope,
+Env 2 the filter envelope, LFO 1 the LFO of the program.
+
 **Program parameters.**
 
 - **Oscillators.** "Oscillators": single (oscillator 1) or double (both).
@@ -3602,8 +3670,12 @@ A note plays on all timbres whose zones and channel match it. In combi mode
 the effects of the plugin are the effects of the combi: the effects of the
 programs do not play.
 
-**Presets.** Workstation has "Init", 32 programs and 10 combis (the names
-start with "Combi"). Load them in the preset bar of the device panel.
+**Presets.** Workstation has "Init", 32 programs, 10 combis (the names
+start with "Combi") and 2 presets with sample zones from the demo folder:
+"Demo Drum Kit" (8 drums from C2 (36), two round robin snares, two velocity
+layers of the closed hat) and "Vocal Chop Keys" (3 vocal samples on C3 to C6
+through the "Vowel" filter with a kit LFO on the morph). Load them in the
+preset bar of the device panel.
 
 **Samples.** The samples are in `plugins/Workstation.samples` next to the
 program (in the package and after `scripts/build-plugins.sh`). If

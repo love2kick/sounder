@@ -46,7 +46,7 @@ pub use follower::{Follower, FollowerSettings};
 pub use lfo::{LfoDef, LfoMode, LfoSettings, Point, Shape};
 pub use matrix::{MAX_ROUTES, MAX_TARGETS, Matrix, Ramp};
 pub use patch::{Kit, ModEdit, ModPatch};
-pub use performer::{LaneDef, LaneSettings, Step};
+pub use performer::{Lane, LaneDef, LaneMode, LaneSettings, Step};
 pub use route::{Route, Target};
 pub use source::{SOURCE_COUNT, Source, SourceValues};
 pub use voice::{VoiceContext, VoiceMods};

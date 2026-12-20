@@ -129,6 +129,11 @@ impl<const V: usize, const P: usize> KitVoices<V, P> {
         }
     }
 
+    /// The kit of the voices: a synth with a note sequencer reads its lanes.
+    pub fn kit(&self) -> &Kit {
+        &self.kit
+    }
+
     /// Tell if a route plays. Without routes the engine skips the kit.
     #[inline]
     pub fn is_on(&self) -> bool {

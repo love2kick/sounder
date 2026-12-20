@@ -56,6 +56,7 @@ mod screenshot;
 mod session;
 mod settings;
 mod shortcuts;
+mod step_sequencer;
 mod synth_header;
 mod synth_layouts;
 mod synth_panel;
@@ -69,6 +70,7 @@ mod warp_view;
 mod wave_editor;
 #[cfg(test)]
 mod window_tests;
+mod zones_page;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -338,6 +340,8 @@ enum DialogTarget {
     VstPreset(sounder_plugin::Owner, bool),
     /// A WAV file for the user wavetable of an oscillator (from 0) of a Synth v2.
     Wavetable(TrackId, usize),
+    /// WAV files for new sample zones of a Workstation, from a key.
+    Zones(TrackId, u8),
 }
 
 /// The result of a file dialog: the files and the target.
@@ -1304,6 +1308,10 @@ impl SounderApp {
                     .set_title("Import a wavetable: frames of 256 to 4096 samples, one cycle or a sample")
                     .pick_file()
                     .map(|file| vec![file]),
+                DialogTarget::Zones(..) => rfd::FileDialog::new()
+                    .add_filter("WAV sample", &["wav", "wave"])
+                    .set_title("Import samples as zones: one file spans an octave, more files get one key each")
+                    .pick_files(),
                 DialogTarget::VstPreset(_, save) => {
                     let preset = rfd::FileDialog::new().add_filter("VST3 preset", &["vstpreset"]);
                     if *save {
@@ -1418,6 +1426,11 @@ impl SounderApp {
             DialogTarget::VstPreset(owner, false) => controller.import_vstpreset(owner, &first),
             DialogTarget::Wavetable(track, osc) => {
                 actions.push(Action::ImportWavetable(track, osc, first));
+                Ok(())
+            }
+            DialogTarget::Zones(track, key) => {
+                files.insert(0, first);
+                actions.push(Action::AddZoneFiles(track, files, key));
                 Ok(())
             }
         };
@@ -3049,6 +3062,17 @@ impl eframe::App for SounderApp {
         {
             actions.push(Action::LoadSample(dropped.remove(0), track, pad));
         }
+        // WAV files dropped on the zone map of a Workstation become zones.
+        if let Some((track, key)) =
+            drop_position.and_then(|position| zones_page::zones_at(&ctx, position))
+            && !dropped.is_empty()
+        {
+            actions.push(Action::AddZoneFiles(
+                track,
+                std::mem::take(&mut dropped),
+                key,
+            ));
+        }
         if let Some(track) =
             drop_position.and_then(|position| instrument::sampler_at(&ctx, position))
             && !dropped.is_empty()
@@ -3206,6 +3230,10 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenWavetableDialog(track, osc) => {
                     self.open_file_dialog(&ctx, DialogTarget::Wavetable(track, osc));
+                    continue;
+                }
+                Action::OpenZoneDialog(track, key) => {
+                    self.open_file_dialog(&ctx, DialogTarget::Zones(track, key));
                     continue;
                 }
                 Action::OpenTab(tab) => {

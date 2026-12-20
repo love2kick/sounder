@@ -330,6 +330,20 @@ const MONO: SynthLayout = SynthLayout {
             ],
         },
         Page {
+            name: "Filter 2",
+            blocks: &[Block {
+                title: "Filter 2",
+                display: Display::Filter {
+                    kind: "Filter 2 type",
+                    slope: None,
+                    cutoff: "Filter 2 cutoff",
+                    resonance: "Filter 2 resonance",
+                    envelope: Some(("Filter 2 env", FILTER_ENV)),
+                },
+                params: &["Filter 2 *", "Filter routing", "Filter balance"],
+            }],
+        },
+        Page {
             name: "Env",
             blocks: &[Block {
                 title: "Amp",
@@ -408,6 +422,14 @@ const MONO: SynthLayout = SynthLayout {
                     ],
                 },
             ],
+        },
+        Page {
+            name: "Seq",
+            blocks: &[Block {
+                title: "Note sequencer",
+                display: Display::Sequencer,
+                params: &["Sequencer", "Seq hold", "Seq accent", "Seq slide"],
+            }],
         },
     ],
 };
@@ -623,20 +645,30 @@ const WORKSTATION: SynthLayout = SynthLayout {
             ],
         },
         Page {
+            name: "Zones",
+            blocks: &[Block {
+                title: "Sample zones",
+                display: Display::Zones,
+                params: &[],
+            }],
+        },
+        Page {
             name: "Filter",
             blocks: &[
                 Block {
                     title: "Filter",
                     display: Display::Filter {
-                        kind: "",
+                        kind: "Filter type",
                         slope: None,
                         cutoff: "Cutoff",
                         resonance: "Resonance",
                         envelope: Some(("Filter env amount", FILTER_ENV)),
                     },
                     params: &[
+                        "Filter type",
                         "Cutoff",
                         "Resonance",
+                        "Filter morph",
                         "Filter env amount",
                         "Key tracking",
                         "Velocity to cutoff",

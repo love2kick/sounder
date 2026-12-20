@@ -3614,3 +3614,80 @@ fn the_fm6_matrix_and_the_supernova_wave_page_work() {
         "the view names the user table"
     );
 }
+
+/// W-045: the page "Seq" of Mono adds a note lane and switches a slide, the
+/// page "Filter 2" shows the second filter, and the page "Zones" of
+/// Workstation shows the zones of dropped files and moves an edge.
+#[test]
+fn the_mono_sequencer_and_the_workstation_zones_work() {
+    use crate::controller::mods::ModOwner;
+    use sounder_modkit::LaneMode;
+
+    let mut harness = window();
+    let mono = plugin_track(&mut harness, sounder_mono::ID);
+    for tab in ["Seq", "Filter 2", "Mod"] {
+        assert!(!rects_of(&harness, tab).is_empty(), "no tab {tab}");
+    }
+    let tab = *rects_of(&harness, "Seq").last().unwrap();
+    click_at(&mut harness, tab.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    click_label(&mut harness, "Add a note lane");
+    frames(&mut harness, 3);
+    let lanes = |harness: &Harness<'static, SounderApp>| {
+        controller(harness)
+            .mods(ModOwner::Track(mono))
+            .unwrap()
+            .mods
+            .into_owned()
+            .lanes
+    };
+    let lane = &lanes(&harness)[0];
+    assert_eq!(lane.settings.mode, LaneMode::Notes);
+    assert_eq!(lane.steps.len(), 16);
+    assert_eq!(
+        instrument_values(&harness, mono)[sounder_mono::index::SEQUENCER],
+        1.0
+    );
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let painted = |harness: &Harness<'static, SounderApp>, text: &str| -> Vec<Rect> {
+        texts_in(harness, all)
+            .into_iter()
+            .filter(|(t, _)| t == text)
+            .map(|(_, rect)| rect)
+            .collect()
+    };
+    // The S switches of the steps sit in one row, 26 points apart.
+    let switches = painted(&harness, "S");
+    let row = switches.iter().map(|r| r.center().y).fold(0.0, f32::max);
+    let mut row: Vec<Rect> = switches
+        .into_iter()
+        .filter(|r| (r.center().y - row).abs() < 1.0)
+        .collect();
+    row.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    assert_eq!(row.len(), 16, "{row:?}");
+    let slide = row[1];
+    click_at(&mut harness, slide.center(), Modifiers::NONE);
+    frames(&mut harness, 3);
+    assert!(lanes(&harness)[0].steps[1].glide);
+
+    let ws = plugin_track(&mut harness, sounder_workstation::ID);
+    let tab = *rects_of(&harness, "Zones").last().unwrap();
+    click_at(&mut harness, tab.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    let clap = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums/clap.wav");
+    controller_mut(&mut harness)
+        .add_zone_files(ModOwner::Track(ws), &[clap], 60)
+        .unwrap();
+    frames(&mut harness, 3);
+    let name = *painted(&harness, "clap").last().expect("the zone name");
+    click_at(&mut harness, name.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(!rects_of(&harness, "Root").is_empty(), "the zone fields");
+    // The right edge of the zone (keys 48 to 72, 8 points a key).
+    let edge = egui::pos2(name.left() - 2.0 + 25.0 * 8.0 - 1.0, name.center().y + 10.0);
+    drag(&mut harness, edge, edge + egui::vec2(20.0, 0.0));
+    frames(&mut harness, 3);
+    let zones = controller(&harness).zones(ModOwner::Track(ws)).unwrap();
+    assert_eq!(zones.zones[0].keys.0, 48);
+    assert!(zones.zones[0].keys.1 > 72, "{:?}", zones.zones[0].keys);
+}

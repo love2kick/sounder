@@ -473,7 +473,11 @@ impl Agent {
             }
             "param_set" => param_set(c, input(args)?),
             "synth_patch_read" => synth::read(c, &input(args)?),
-            "synth_patch_write" => synth::write(c, &input(args)?),
+            "synth_patch_write" => {
+                let mut args: SynthWriteArgs = input(args)?;
+                self.check_zone_files(c, &mut args.patch)?;
+                synth::write(c, &args)
+            }
             "mod_route" => synth::mod_route(c, &input(args)?),
             "wavetable_make" => {
                 let args: WavetableArgs = input(args)?;
@@ -512,6 +516,23 @@ impl Agent {
     /// Check a path of the input.
     fn path(&self, c: &Controller, path: &str) -> Result<PathBuf, String> {
         self.roots.check(path, c.project_path())
+    }
+
+    /// Check the files of the sample zones of a synth patch (`zones[*].file`)
+    /// and put their full paths in place: only files in the allowed folders.
+    fn check_zone_files(&self, c: &Controller, patch: &mut Value) -> Result<(), String> {
+        let Some(zones) = patch.get_mut("zones").and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        for zone in zones {
+            if let Some(file) = zone.get_mut("file")
+                && let Some(path) = file.as_str()
+            {
+                let checked = self.path(c, path)?;
+                *file = Value::String(checked.to_string_lossy().into_owned());
+            }
+        }
+        Ok(())
     }
 
     /// Give the file of a preset from its browser key.
@@ -655,7 +676,10 @@ impl Agent {
             "rhythm_check" => rhythm::rhythm_check(c, input(args)?),
             "repetition_check" => repetition::repetition_check(c, input(args)?),
             "render_variants" => {
-                let args: VariantsArgs = input(args)?;
+                let mut args: VariantsArgs = input(args)?;
+                for value in &mut args.values {
+                    self.check_zone_files(c, value)?;
+                }
                 let presets = match args.change {
                     VariantChange::Preset => args
                         .values

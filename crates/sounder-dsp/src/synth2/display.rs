@@ -13,10 +13,6 @@ use super::{
     TARGET, TARGETS, USER_TABLE, WARP1_AMOUNT, WARP1_MODE, WARP2_AMOUNT, WARP2_MODE, WAVE, Wave,
     osc_param, slot_param, warp_param,
 };
-use crate::filter::{
-    CombCoefficients, Diode, DrawnCoefficients, Formant, Ladder, Phaser, SallenKey, StackedSvf,
-    drawn_gains, morph_gains,
-};
 use crate::lfo::{self, Lfo, LfoShape};
 use crate::wavetable;
 
@@ -112,44 +108,16 @@ fn one_filter_db(
     };
     let cutoff = value(params, first + super::CUTOFF);
     let resonance = value(params, first + RESONANCE);
-    Some(match FilterKind::from_step(step) {
-        FilterKind::Svf(tap, steep) => {
-            StackedSvf::response_db(tap, steep, hz, cutoff, resonance, rate)
-        }
-        FilterKind::Ladder => Ladder::response_db(hz, cutoff, resonance, rate),
-        FilterKind::Formant => {
-            // The same vowel as the voice: the cutoff on its log scale.
-            let vowel = (cutoff / 20.0).max(1.0).log2() / 1_000.0_f32.log2();
-            Formant::response_db(hz, vowel, resonance, rate)
-        }
-        kind => {
-            let morph = value(params, super::morph_param(first));
-            match kind {
-                FilterKind::Morph => {
-                    StackedSvf::response_mix_db(morph_gains(morph), hz, cutoff, resonance, rate)
-                }
-                FilterKind::Diode => Diode::response_db(hz, cutoff, resonance, rate),
-                FilterKind::SallenKey => SallenKey::response_db(hz, cutoff, resonance, rate),
-                FilterKind::Comb(negative) => {
-                    CombCoefficients::new(cutoff, resonance, negative, morph, rate)
-                        .response_db(hz, rate)
-                }
-                FilterKind::Phaser => Phaser::response_db(hz, cutoff, resonance, rate),
-                FilterKind::Vowel => {
-                    let shift = (cutoff / 1_000.0).clamp(0.25, 4.0);
-                    Formant::response_db_shifted(hz, morph, resonance, shift, rate)
-                }
-                _ => {
-                    let points = if drawn.is_empty() {
-                        &sounder_core::route::DEFAULT_RESPONSE[..]
-                    } else {
-                        drawn
-                    };
-                    DrawnCoefficients::new(cutoff, &drawn_gains(points), rate).response_db(hz, rate)
-                }
-            }
-        }
-    })
+    let morph = value(params, super::morph_param(first));
+    Some(crate::filter::kind::response_db(
+        FilterKind::from_step(step),
+        hz,
+        cutoff,
+        resonance,
+        morph,
+        drawn,
+        rate,
+    ))
 }
 
 /// Give the gain in dB at `hz` of both filters with their routing, without

@@ -10,6 +10,7 @@ use sounder_synths::testing::{engine_with, has_bad_samples, render, render_note}
 use super::*;
 use crate::programs::{COMBIS, PROGRAMS, factory_presets};
 use crate::samples::{Sample, SampleBank, sample_folder};
+use crate::zone_presets::{ZonePreset, zone_presets};
 
 const RATE: f32 = 48_000.0;
 
@@ -348,11 +349,187 @@ fn factory_preset_files_match_the_code() {
         let saved = PluginPreset::from_ron(&text).ok();
         assert_eq!(saved.as_ref(), Some(&preset), "{}", path.display());
     }
+    for preset in zone_presets() {
+        let file = PluginPreset {
+            plugin_id: ID.to_owned(),
+            name: preset.name.to_owned(),
+            state: Some(preset.state().into_bytes()),
+            rack: None,
+            tags: preset.tags.iter().map(|t| (*t).to_owned()).collect(),
+        };
+        let path = folder.join(format!("{}.{PRESET_EXTENSION}", preset.name));
+        if write {
+            std::fs::write(&path, file.to_ron().expect("RON")).expect("the preset file");
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            PluginPreset::from_ron(&text).ok(),
+            Some(file),
+            "{}",
+            path.display()
+        );
+    }
     let files = std::fs::read_dir(&folder).map(Iterator::count).unwrap_or(0);
-    assert_eq!(files, presets.len());
+    assert_eq!(files, presets.len() + zone_presets().len());
 }
 
 #[test]
 fn parameter_sections_cover_the_list() {
     sounder_synths::testing::assert_groups::<Workstation>();
+}
+
+/// The null test of the factory presets against reference renders of an
+/// older build. Set `SOUNDER_PRESET_REF` to a folder: a preset with no file
+/// there gets its render written, a preset with a file gets compared.
+#[test]
+#[ignore = "needs the reference folder in SOUNDER_PRESET_REF"]
+fn presets_null_against_reference() {
+    let Ok(folder) = std::env::var("SOUNDER_PRESET_REF") else {
+        return;
+    };
+    let worst = sounder_synths::testing::null_against_reference::<Workstation>(
+        std::path::Path::new(&folder),
+        &factory_presets(),
+    );
+    println!("worst difference peak {worst:.1} dBFS");
+    assert!(worst < -80.0, "difference peak {worst:.1} dBFS");
+}
+
+/// Give the engine of a zone preset with its zones (the paths in the
+/// preset folder) and its kit.
+fn zone_engine(preset: &ZonePreset) -> Engine {
+    use sounder_core::zones::map_state_paths;
+    let folder = preset_folder();
+    let state = preset.state();
+    let state = map_state_paths(state.as_bytes(), |file| folder.join(file)).expect("files");
+    let state = String::from_utf8(state).expect("text");
+    let values = sounder_synths::params::preset_values(&PARAMS, &preset.changes);
+    let mut engine = engine_with::<Workstation>(RATE, &values);
+    let prepare = Workstation::DATA.expect("the zones line").prepare;
+    let line = state
+        .lines()
+        .find(|l| l.starts_with("zones "))
+        .unwrap_or("");
+    engine.swap_data(&mut prepare(line));
+    engine.swap_kit(&mut sounder_modkit::Kit::new(&preset.kit));
+    engine
+}
+
+/// Give a zone preset by name.
+fn zone_preset(name: &str) -> ZonePreset {
+    zone_presets()
+        .into_iter()
+        .find(|p| p.name == name)
+        .expect("a zone preset")
+}
+
+#[test]
+fn the_demo_drum_kit_plays_its_zones_round_robin_and_velocity_layers() {
+    let mut engine = zone_engine(&zone_preset("Demo Drum Kit"));
+    let bank = engine.user_bank().expect("a user bank");
+    assert!(bank.problems.is_empty(), "{:?}", bank.problems);
+    assert_eq!(bank.zones.len(), 10);
+    let mut hit = |key: u8, velocity: f32| {
+        engine.note_on(key, velocity);
+        let (out, _) = render(&mut engine, 9_600);
+        engine.note_off(key);
+        render(&mut engine, 96_000);
+        out
+    };
+    let kick = hit(36, 1.0);
+    assert!(peak(&kick) > 0.05, "{}", peak(&kick));
+    // Two snare hits play the two round robin groups.
+    let (first, second) = (hit(38, 1.0), hit(38, 1.0));
+    assert!(peak(&first) > 0.05);
+    assert_ne!(first, second);
+    assert_eq!(hit(38, 1.0), first);
+    // The soft layer of the hat is quieter than the loud layer.
+    let (soft, loud) = (hit(42, 0.5), hit(42, 1.0));
+    assert!(
+        peak(&soft) < 0.6 * peak(&loud),
+        "{} {}",
+        peak(&soft),
+        peak(&loud)
+    );
+    // A key without a zone plays the nearest zone.
+    assert!(peak(&hit(90, 1.0)) > 0.0);
+}
+
+#[test]
+fn a_user_zone_plays_at_the_pitch_of_its_root_and_tune() {
+    use sounder_core::zones::{EmbeddedSample, ZoneDef, ZoneMap};
+    // A sine of 480 Hz (100 frames a cycle) at 48 kHz, looped.
+    let frames: Vec<i16> = (0..4_800)
+        .map(|i| crate::samples::to_i16(0.5 * (std::f32::consts::TAU * i as f32 / 100.0).sin()))
+        .collect();
+    let map = ZoneMap {
+        zones: vec![ZoneDef {
+            data: Some(EmbeddedSample {
+                rate: 48_000.0,
+                frames,
+            }),
+            root: 60,
+            tune: 1_200.0,
+            looped: Some((0, 4_800)),
+            ..ZoneDef::default()
+        }],
+    };
+    let mut values: Vec<f64> = PARAMS.iter().map(|p| p.default).collect();
+    values[index::OSC1_SAMPLE] = crate::samples::USER_SAMPLE as f64;
+    let mut engine = engine_with::<Workstation>(RATE, &values);
+    let prepare = Workstation::DATA.expect("the zones line").prepare;
+    let line = sounder_core::zones::encode_zones(&map);
+    engine.swap_data(&mut prepare(line.trim_end()));
+    // Key 72 is an octave above the root, the tune an octave below the file: 480 Hz.
+    let out = render_note(&mut engine, 72, 1.0, 24_000, 0);
+    let pitch = zero_crossing_pitch(&out[4_800..], RATE).unwrap_or(0.0);
+    assert!((pitch - 480.0).abs() < 1.0, "{pitch}");
+    // New zones stop the voices of the old ones.
+    engine.note_on(72, 1.0);
+    render(&mut engine, 480);
+    engine.swap_data(&mut prepare(""));
+    assert_eq!(engine.active_voices(), 0);
+}
+
+#[test]
+fn the_filter_types_and_a_kit_route_change_the_sound() {
+    use sounder_modkit::{Kit, LfoDef, ModPatch, Route, Source};
+    let piano = |changes: &[(usize, f64)], kit: Option<&ModPatch>| {
+        let mut values: Vec<f64> = PARAMS.iter().map(|p| p.default).collect();
+        values[index::CUTOFF] = 1_500.0;
+        values[index::RESONANCE] = 0.5;
+        for (i, v) in changes {
+            values[*i] = *v;
+        }
+        let mut engine = engine_with::<Workstation>(RATE, &values);
+        if let Some(kit) = kit {
+            engine.swap_kit(&mut Kit::new(kit));
+        }
+        render_note(&mut engine, 48, 1.0, 24_000, 0)
+    };
+    let classic = piano(&[], None);
+    for (step, name) in FILTER_STEPS.iter().enumerate().skip(1) {
+        let out = piano(&[(index::FILTER_TYPE, step as f64)], None);
+        assert!(!has_bad_samples(&out), "{name}");
+        assert!(peak(&out) > 0.001, "{name}");
+        assert_ne!(out, classic, "{name}");
+    }
+    let kit = ModPatch {
+        routes: vec![Route::new(
+            Source::Lfo(FIRST_KIT_LFO as u8),
+            index::CUTOFF as u16,
+            0.3,
+        )],
+        lfos: vec![LfoDef::default()],
+        ..ModPatch::default()
+    };
+    let moved = piano(&[], Some(&kit));
+    assert!(!has_bad_samples(&moved));
+    assert_ne!(moved, classic);
+    // A route on the level of a voice of the Edit program.
+    let quiet = ModPatch {
+        routes: vec![Route::new(Source::Velocity, index::LEVEL as u16, -0.5)],
+        ..ModPatch::default()
+    };
+    assert!(peak(&piano(&[], Some(&quiet))) < 0.5 * peak(&classic));
 }

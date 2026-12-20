@@ -2311,6 +2311,16 @@
       "mono"
     ]
   },
+  "org.sounder.mono/Dual Filter Lead": {
+    "description": "Mono. A bright, tonal sound with a soft attack that holds while the key is down, a short tail of 140 ms, mono.",
+    "tags": [
+      "lead",
+      "bright",
+      "tonal",
+      "sustained",
+      "mono"
+    ]
+  },
   "org.sounder.mono/Fold Bass": {
     "description": "Mono. A dark, tonal sound with a sharp attack that holds while the key is down, a short tail of 110 ms, mono.",
     "tags": [
@@ -2485,6 +2495,24 @@
       "warm",
       "tonal",
       "sustained",
+      "mono"
+    ]
+  },
+  "org.sounder.mono/Seq Acid Line": {
+    "description": "Mono. A dark, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "dark",
+      "tonal",
+      "short",
+      "mono"
+    ]
+  },
+  "org.sounder.mono/Seq Vowel Pulse": {
+    "description": "Mono. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "warm",
+      "tonal",
+      "short",
       "mono"
     ]
   },
@@ -3255,6 +3283,16 @@
       "workstation"
     ]
   },
+  "org.sounder.workstation/Demo Drum Kit": {
+    "description": "Workstation. A deep, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "drums",
+      "dark",
+      "tonal",
+      "short",
+      "workstation"
+    ]
+  },
   "org.sounder.workstation/Drawbar Organ": {
     "description": "Workstation. A deep, tonal sound with a sharp attack that holds while the key is down, a short tail of 510 ms, narrow stereo.",
     "tags": [
@@ -3500,6 +3538,15 @@
       "dark",
       "tonal",
       "sustained",
+      "workstation"
+    ]
+  },
+  "org.sounder.workstation/Vocal Chop Keys": {
+    "description": "Workstation. A dark, tonal sound with a soft attack that fades while the key is down, almost no tail, mono.",
+    "tags": [
+      "keys",
+      "dark",
+      "tonal",
       "workstation"
     ]
   }

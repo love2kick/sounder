@@ -14,6 +14,11 @@
 //! - A combi: up to 8 timbres, each a program with a key zone, a velocity
 //!   zone, a MIDI channel, a transpose, a level and a pan.
 //! - 16 to 64 voices.
+//! - Phase 110: the user multisample "User" (sample zones with key and
+//!   velocity ranges, round robin groups and loops in the plugin state, see
+//!   [`samples::UserBank`] and [`sounder_core::zones`]), the filter types of
+//!   the synths in place of the classic low pass, and the Mod kit for the
+//!   voices of the Edit program.
 //!
 //! Combi design: the parameters of the plugin are one program (the "Edit"
 //! program), the effects, the mode and 8 timbres. A timbre plays the Edit
@@ -25,16 +30,24 @@
 pub mod effects;
 pub mod programs;
 pub mod samples;
+pub mod zone_presets;
 
+use std::any::Any;
 use std::sync::Arc;
 
+use sounder_core::zones::{ZONES_WORD, decode_zones};
+use sounder_dsp::filter::{FILTER_TYPES, FilterKind, FilterUnit};
 use sounder_dsp::{Adsr, Lfo, LfoShape, TransportInfo, constant_power_pan};
+use sounder_modkit::{Kit, Source, SourceValues};
+use sounder_synths::kit::KitVoices;
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
-use sounder_synths::{Expression, SynthDef, SynthEngine, db_to_gain};
+use sounder_synths::{Expression, StateData, SynthDef, SynthEngine, db_to_gain};
 
 use crate::effects::{EFFECT_TYPES, EffectSlot, ROUTINGS, process_pair};
 use crate::programs::{PROGRAMS, TIMBRE_STEPS};
-use crate::samples::{MULTISAMPLES, SampleBank, SamplePlayer, shared_bank};
+use crate::samples::{
+    SAMPLE_STEPS, Sample, SampleBank, SamplePlayer, USER_SAMPLE, UserBank, shared_bank,
+};
 
 /// The plugin ID.
 pub const ID: &str = "org.sounder.workstation";
@@ -188,10 +201,57 @@ pub mod index {
     pub const fn timbre(timbre: usize, field: usize) -> usize {
         TIMBRE_START + timbre * TIMBRE_SIZE + field
     }
+
+    /// The filter type of the Edit program: "Classic" (the low pass of
+    /// phase 22), then the filter types of the synths (phase 110).
+    pub const FILTER_TYPE: usize = TIMBRE_START + super::TIMBRES * TIMBRE_SIZE;
+    /// The morph of the filter (the SVF morph, the comb damping, the vowel).
+    pub const FILTER_MORPH: usize = FILTER_TYPE + 1;
 }
 
+/// The number of parameters of the first version: the program, the effects,
+/// the mode and the timbres.
+const FIRST_PARAMS: usize = index::TIMBRE_START + TIMBRES * index::TIMBRE_SIZE;
+
 /// The number of parameters.
-pub const PARAM_COUNT: usize = index::TIMBRE_START + TIMBRES * index::TIMBRE_SIZE;
+pub const PARAM_COUNT: usize = FIRST_PARAMS + 2;
+
+/// The steps of the filter type: "Classic", then the filter types of the synths.
+pub const FILTER_STEPS: [&str; 18] = {
+    let mut names = ["Classic"; 18];
+    let mut i = 0;
+    while i < FILTER_TYPES.len() {
+        names[i + 1] = FILTER_TYPES[i];
+        i += 1;
+    }
+    names
+};
+
+/// The number of the first LFO of the Mod kit (LFO 2): LFO 1 is the LFO of the program.
+pub const FIRST_KIT_LFO: usize = 1;
+
+/// The number of the first envelope of the Mod kit (Env 3): Env 1 and 2 are
+/// the amp and filter envelopes of the program.
+pub const FIRST_KIT_ENVELOPE: usize = 2;
+
+/// The names of the envelopes of the synth for the Mod kit, from Env 1.
+pub const ENVELOPE_NAMES: [&str; 2] = ["Amp env", "Filter env"];
+
+/// The parameters that the routes of the Mod kit can modulate.
+pub const MOD_TARGETS: [usize; 12] = [
+    index::OSC1_LEVEL,
+    index::OSC2_LEVEL,
+    index::OSC2_DETUNE,
+    index::CUTOFF,
+    index::RESONANCE,
+    index::OSC2_CUTOFF,
+    index::LFO_PITCH,
+    index::LFO_FILTER,
+    index::LEVEL,
+    index::PAN,
+    index::FILTER_MORPH,
+    index::KEY_TRACK,
+];
 
 const OCTAVES: &[&str] = &["-2", "-1", "0", "+1", "+2"];
 const CHANNELS: &[&str] = &[
@@ -221,11 +281,11 @@ const TIMBRE_NAMES: [[&str; index::TIMBRE_SIZE]; TIMBRES] =
 /// The program and effect parameters, then the mode and the voices. The timbres follow in [`PARAMS`].
 const MAIN_PARAMS: [ParamSpec; index::TIMBRE_START] = [
     ParamSpec::stepped(1, "Oscillators", &["Single", "Double"], 0),
-    ParamSpec::stepped(2, "Osc 1 sample", &MULTISAMPLES, 0),
+    ParamSpec::stepped(2, "Osc 1 sample", &SAMPLE_STEPS, 0),
     ParamSpec::new(3, "Osc 1 level", -40.0, 0.0, 0.0, "dB"),
     ParamSpec::stepped(4, "Osc 1 octave", OCTAVES, 2),
     ParamSpec::new(5, "Osc 1 transpose", -12.0, 12.0, 0.0, "st"),
-    ParamSpec::stepped(6, "Osc 2 sample", &MULTISAMPLES, 1),
+    ParamSpec::stepped(6, "Osc 2 sample", &SAMPLE_STEPS, 1),
     ParamSpec::new(7, "Osc 2 level", -40.0, 0.0, 0.0, "dB"),
     ParamSpec::stepped(8, "Osc 2 octave", OCTAVES, 2),
     ParamSpec::new(9, "Osc 2 interval", -12.0, 12.0, 0.0, "st"),
@@ -278,7 +338,26 @@ const fn timbre_id(t: usize, field: usize) -> u32 {
     (index::timbre(t, field) + 1) as u32
 }
 
-/// Make the parameter list: the main parameters, then the parameters of the 8 timbres.
+/// The parameters of phase 110, after the timbres.
+const LATE_PARAMS: [ParamSpec; PARAM_COUNT - FIRST_PARAMS] = [
+    ParamSpec::stepped(
+        index::FILTER_TYPE as u32 + 1,
+        "Filter type",
+        &FILTER_STEPS,
+        0,
+    ),
+    ParamSpec::new(
+        index::FILTER_MORPH as u32 + 1,
+        "Filter morph",
+        0.0,
+        1.0,
+        0.0,
+        "",
+    ),
+];
+
+/// Make the parameter list: the main parameters, then the parameters of the
+/// 8 timbres, then the parameters of phase 110.
 const fn make_params() -> [ParamSpec; PARAM_COUNT] {
     let mut out = [MAIN_PARAMS[0]; PARAM_COUNT];
     let mut i = 0;
@@ -308,6 +387,11 @@ const fn make_params() -> [ParamSpec; PARAM_COUNT] {
             f += 1;
         }
         t += 1;
+    }
+    let mut late = 0;
+    while late < LATE_PARAMS.len() {
+        out[FIRST_PARAMS + late] = LATE_PARAMS[late];
+        late += 1;
     }
     out
 }
@@ -342,7 +426,13 @@ impl SynthDef for Workstation {
         (96, "Timbre 6"),
         (105, "Timbre 7"),
         (114, "Timbre 8"),
+        (index::FILTER_TYPE, "Filter types"),
     ];
+    const KIT: bool = true;
+    const DATA: Option<StateData> = Some(StateData {
+        word: ZONES_WORD,
+        prepare: |line| Box::new(UserBank::load(&decode_zones(line))),
+    });
 
     type Engine = Engine;
 
@@ -403,10 +493,13 @@ pub struct Program {
     pan: f32,
     bend_range: f32,
     pressure_cutoff: f32,
+    /// The filter type, `None` for the classic low pass.
+    filter: Option<FilterKind>,
+    filter_morph: f32,
 }
 
 impl Program {
-    /// Read a program from parameter values (at least [`index::PROGRAM_SIZE`] values).
+    /// Read a program from parameter values ([`PARAM_COUNT`] values).
     pub fn from_values(v: &[f32]) -> Self {
         use index::*;
         let octave = |step: f32| 12.0 * (step.round() - 2.0);
@@ -449,6 +542,11 @@ impl Program {
             pan: v[PAN],
             bend_range: v[BEND_RANGE],
             pressure_cutoff: v[PRESSURE_CUTOFF],
+            filter: match v[FILTER_TYPE].round() as usize {
+                0 => None,
+                step => Some(FilterKind::from_step(step - 1)),
+            },
+            filter_morph: v[FILTER_MORPH],
         }
     }
 
@@ -593,6 +691,12 @@ struct Voice {
     /// The gain of each oscillator (level, velocity, key scaling).
     osc_gain: [f32; 2],
     filters: [LowPass; 2],
+    /// The filters of the filter types of the synths (phase 110).
+    units: [FilterUnit; 2],
+    /// Tells if each oscillator plays a zone of the user multisample.
+    user: [bool; 2],
+    /// A random value from -1 to 1 for the note (a source of the Mod kit).
+    random: f32,
     amp: Adsr,
     filter_env: Adsr,
     pitch_env: PitchEnvelope,
@@ -621,6 +725,9 @@ impl Voice {
             steps: [0.0; 2],
             osc_gain: [0.0; 2],
             filters: [LowPass::default(); 2],
+            units: [FilterUnit::new(rate), FilterUnit::new(rate)],
+            user: [false; 2],
+            random: 0.0,
             amp: Adsr::new(rate, 0.0, 1.0, 1.0, 0.3),
             filter_env: Adsr::new(rate, 0.0, 1.0, 1.0, 0.3),
             pitch_env: PitchEnvelope::default(),
@@ -667,6 +774,38 @@ pub struct Engine {
     bend: f32,
     modulation: f32,
     pressure: f32,
+    /// The user multisample ([`UserBank`] from the zones line of the state).
+    user: Box<dyn Any + Send>,
+    /// The number of notes of each oscillator, for the round robin groups.
+    round_robin: [u32; 2],
+    /// The Mod kit of the voices of the Edit program.
+    kit: Box<KitVoices<POOL, PARAM_COUNT>>,
+    /// The state of the random numbers of the notes.
+    seed: u32,
+}
+
+/// The settings of [`Engine::render_voice`] that all voices share.
+struct RenderContext<'a> {
+    edit: &'a Program,
+    factory: &'a [Program],
+    bank: &'a SampleBank,
+    user: Option<&'a UserBank>,
+    expression: (f32, f32, f32),
+    rate: f32,
+    transport: &'a TransportInfo,
+    /// The parameter values (the base of the modulation of the Mod kit).
+    values: &'a [f32; PARAM_COUNT],
+}
+
+impl RenderContext<'_> {
+    /// Give the sample of oscillator `osc` of `voice`.
+    fn sample(&self, voice: &Voice, osc: usize) -> Option<&Sample> {
+        if voice.user[osc] {
+            self.user?.samples.get(voice.samples[osc])
+        } else {
+            self.bank.samples.get(voice.samples[osc])
+        }
+    }
 }
 
 impl Engine {
@@ -700,6 +839,10 @@ impl Engine {
             bend: 0.0,
             modulation: 0.0,
             pressure: 0.0,
+            user: Box::new(UserBank::default()),
+            round_robin: [0; 2],
+            kit: Box::new(KitVoices::new(FIRST_KIT_LFO, FIRST_KIT_ENVELOPE)),
+            seed: 0x0057_a710,
         };
         engine.update_effects();
         engine
@@ -708,6 +851,11 @@ impl Engine {
     /// Give the sample bank of the engine.
     pub fn bank(&self) -> &SampleBank {
         &self.bank
+    }
+
+    /// Give the user multisample.
+    pub fn user_bank(&self) -> Option<&UserBank> {
+        self.user.downcast_ref()
     }
 
     /// Give the number of voices that play now (also the voices that fade out).
@@ -751,8 +899,10 @@ impl Engine {
         let program = *program_of(&self.edit, &self.factory, start.program);
         let rate = self.rate;
         let bank = &self.bank;
+        let user = self.user.downcast_ref::<UserBank>();
         let velocity_step = (start.velocity * 127.0).round().clamp(1.0, 127.0) as u8;
         let voice = &mut self.voices[slot];
+        voice.user = [false; 2];
         voice.active = true;
         voice.released = false;
         voice.fade = 1.0;
@@ -775,17 +925,43 @@ impl Engine {
             let settings = program.osc[osc];
             let note = start.note + settings.semitones;
             let key = note.round().clamp(0.0, 127.0) as u8;
-            let Some(zone) = bank.zone(settings.multisample, key, velocity_step) else {
+            let found = if settings.multisample == USER_SAMPLE {
+                let count = self.round_robin[osc];
+                self.round_robin[osc] = count.wrapping_add(1);
+                user.and_then(|u| {
+                    let z = u.pick(key, velocity_step, count)?;
+                    Some((&z.zone, &u.samples[z.zone.sample], z.gain))
+                })
+            } else {
+                bank.zone(settings.multisample, key, velocity_step)
+                    .map(|zone| (zone, &bank.samples[zone.sample], 1.0))
+            };
+            let Some((zone, sample, zone_gain)) = found else {
                 continue;
             };
-            let sample = &bank.samples[zone.sample];
             let semitones = note - f32::from(zone.root) - zone.tune_cents / 100.0;
             voice.samples[osc] = zone.sample;
+            voice.user[osc] = settings.multisample == USER_SAMPLE;
             voice.steps[osc] =
                 f64::from((semitones / 12.0).exp2()) * f64::from(sample.rate) / f64::from(rate);
-            voice.osc_gain[osc] = settings.gain;
+            voice.osc_gain[osc] = if voice.user[osc] {
+                settings.gain * zone_gain
+            } else {
+                settings.gain
+            };
             voice.players[osc].start();
             voice.filters[osc] = LowPass::default();
+            if program.filter.is_some() {
+                voice.units[osc].reset();
+            }
+        }
+        self.seed = self
+            .seed
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        voice.random = (self.seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+        if start.program.is_none() {
+            self.kit.start(slot);
         }
         let [a, d, s, r] = program.amp_adsr;
         voice.amp.set(a, d, s, r);
@@ -802,18 +978,23 @@ impl Engine {
         voice.time = 0.0;
     }
 
-    /// Render one voice into the output, adding to it.
+    /// Render voice `slot` into the output, adding to it.
     fn render_voice(
+        slot: usize,
         voice: &mut Voice,
-        program: &Program,
-        bank: &SampleBank,
-        expression: (f32, f32, f32),
-        rate: f32,
+        kit: &mut KitVoices<POOL, PARAM_COUNT>,
+        context: &RenderContext<'_>,
         left: &mut [f32],
         right: &mut [f32],
     ) {
-        let (bend, modulation, pressure) = expression;
-        let (pan_left, pan_right) = constant_power_pan(voice.pan);
+        let (bend, modulation, pressure) = context.expression;
+        let edit = context.edit;
+        let rate = context.rate;
+        // The kit modulates the voices of the Edit program.
+        let kit_on = kit.is_on() && voice.program.is_none();
+        let mut program = *program_of(edit, context.factory, voice.program);
+        let (mut pan_left, mut pan_right) = constant_power_pan(voice.pan);
+        let mut kit_gain = 1.0;
         let transport = TransportInfo::default();
         for (left, right) in left.chunks_mut(CHUNK).zip(right.chunks_mut(CHUNK)) {
             let frames = left.len();
@@ -824,6 +1005,15 @@ impl Engine {
                 &transport,
                 rate / frames as f32,
             );
+            if kit_on {
+                let mut values = [0.0; PARAM_COUNT];
+                Self::run_kit(slot, voice, kit, context, lfo, frames, &mut values);
+                program = Program::from_values(&values);
+                // The level and the pan of the program are in the voice gain and pan.
+                kit_gain = program.gain / edit.gain.max(1e-9);
+                (pan_left, pan_right) =
+                    constant_power_pan((voice.pan + program.pan - edit.pan).clamp(-1.0, 1.0));
+            }
             let lfo_amount = if program.lfo_delay > 0.0 {
                 (voice.time / program.lfo_delay).min(1.0)
             } else {
@@ -839,19 +1029,41 @@ impl Engine {
                 + lfo * lfo_amount * program.lfo_filter
                 + pressure * program.pressure_cutoff;
             let cutoff = program.cutoff * octaves.exp2();
-            voice.filters[0].set(cutoff, program.resonance, rate);
-            voice.filters[1].set(cutoff * program.osc2_cutoff.exp2(), program.resonance, rate);
+            let cutoffs = [cutoff, cutoff * program.osc2_cutoff.exp2()];
+            match program.filter {
+                None => {
+                    for (filter, cutoff) in voice.filters.iter_mut().zip(cutoffs) {
+                        filter.set(cutoff, program.resonance, rate);
+                    }
+                }
+                Some(kind) => {
+                    for (unit, cutoff) in voice.units.iter_mut().zip(cutoffs) {
+                        unit.set(kind, cutoff, program.resonance, program.filter_morph, rate);
+                    }
+                }
+            }
             for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                 let mut sum = 0.0;
                 for osc in 0..program.oscillators() {
                     if voice.players[osc].is_active() {
-                        let sample = &bank.samples[voice.samples[osc]];
+                        let Some(sample) = context.sample(voice, osc) else {
+                            voice.players[osc].stop();
+                            continue;
+                        };
                         let x = voice.players[osc].next(sample, voice.steps[osc] * factor);
-                        sum += voice.osc_gain[osc] * voice.filters[osc].process(x);
+                        let filtered = if program.filter.is_some() {
+                            voice.units[osc].process(x)
+                        } else {
+                            voice.filters[osc].process(x)
+                        };
+                        sum += voice.osc_gain[osc] * filtered;
                     }
                 }
                 voice.filter_env.next_level();
-                let amp = voice.amp.next_level() * voice.gain * voice.fade;
+                let mut amp = voice.amp.next_level() * voice.gain * voice.fade;
+                if kit_on {
+                    amp *= kit_gain;
+                }
                 if voice.fade_step > 0.0 {
                     voice.fade = (voice.fade - voice.fade_step).max(0.0);
                 }
@@ -869,6 +1081,40 @@ impl Engine {
             }
         }
     }
+
+    /// Run the Mod kit of voice `slot` for one chunk of `frames` and write
+    /// the modulated parameter values into `values`. `lfo` is the value of
+    /// the LFO of the program.
+    fn run_kit(
+        slot: usize,
+        voice: &Voice,
+        kit: &mut KitVoices<POOL, PARAM_COUNT>,
+        context: &RenderContext<'_>,
+        lfo: f32,
+        frames: usize,
+        values: &mut [f32; PARAM_COUNT],
+    ) {
+        let (bend, modulation, pressure) = context.expression;
+        let seconds = frames as f32 / context.rate;
+        kit.run(
+            slot,
+            context.transport,
+            seconds,
+            |sources: &mut SourceValues| {
+                let mut set = |source: Source, value: f32| sources[source.index()] = value;
+                set(Source::Lfo(0), lfo);
+                set(Source::Env(0), voice.amp.level());
+                set(Source::Env(1), voice.filter_env.level());
+                set(Source::Velocity, voice.velocity);
+                set(Source::Key, (voice.note - 64.0) / 64.0);
+                set(Source::ModWheel, modulation);
+                set(Source::PitchBend, bend);
+                set(Source::Aftertouch, pressure);
+                set(Source::Random, voice.random);
+            },
+        );
+        kit.values(slot, &PARAMS, context.values, values);
+    }
 }
 
 impl SynthEngine for Engine {
@@ -885,6 +1131,7 @@ impl SynthEngine for Engine {
                 let step = (value.round().max(0.0) as usize).min(VOICE_COUNTS.len() - 1);
                 self.voice_limit = VOICE_COUNTS[step];
             }
+            i if i >= FIRST_PARAMS => self.edit = Program::from_values(&self.values),
             i => {
                 let t = (i - index::TIMBRE_START) / index::TIMBRE_SIZE;
                 self.timbres[t] = Timbre::from_values(&self.values, t);
@@ -897,8 +1144,11 @@ impl SynthEngine for Engine {
     }
 
     fn note_off(&mut self, key: u8) {
-        for voice in self.voices.iter_mut().filter(|v| v.active && v.key == key) {
-            Self::release(voice, &self.edit, &self.factory, self.rate);
+        for (slot, voice) in self.voices.iter_mut().enumerate() {
+            if voice.active && voice.key == key {
+                Self::release(voice, &self.edit, &self.factory, self.rate);
+                self.kit.release(slot);
+            }
         }
     }
 
@@ -934,12 +1184,11 @@ impl SynthEngine for Engine {
     }
 
     fn note_off_channel(&mut self, channel: u8, key: u8) {
-        for voice in self
-            .voices
-            .iter_mut()
-            .filter(|v| v.active && v.key == key && v.channel == channel)
-        {
-            Self::release(voice, &self.edit, &self.factory, self.rate);
+        for (slot, voice) in self.voices.iter_mut().enumerate() {
+            if voice.active && voice.key == key && voice.channel == channel {
+                Self::release(voice, &self.edit, &self.factory, self.rate);
+                self.kit.release(slot);
+            }
         }
     }
 
@@ -949,18 +1198,42 @@ impl SynthEngine for Engine {
         self.pressure = expression.pressure;
     }
 
-    fn render(&mut self, left: &mut [f32], right: &mut [f32], _transport: &TransportInfo) {
+    fn render(&mut self, left: &mut [f32], right: &mut [f32], transport: &TransportInfo) {
         left.fill(0.0);
         right.fill(0.0);
-        let expression = (self.bend, self.modulation, self.pressure);
-        for voice in self.voices.iter_mut().filter(|v| v.active) {
-            let program = program_of(&self.edit, &self.factory, voice.program);
-            Self::render_voice(
-                voice, program, &self.bank, expression, self.rate, left, right,
-            );
+        let context = RenderContext {
+            edit: &self.edit,
+            factory: &self.factory,
+            bank: &self.bank,
+            user: self.user.downcast_ref(),
+            expression: (self.bend, self.modulation, self.pressure),
+            rate: self.rate,
+            transport,
+            values: &self.values,
+        };
+        for (slot, voice) in self.voices.iter_mut().enumerate() {
+            if voice.active {
+                Self::render_voice(slot, voice, &mut self.kit, &context, left, right);
+            }
         }
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             (*l, *r) = process_pair(&mut self.effects, self.parallel, *l, *r);
+        }
+    }
+
+    fn swap_kit(&mut self, kit: &mut Kit) {
+        self.kit.swap(kit);
+    }
+
+    fn swap_data(&mut self, data: &mut Box<dyn Any + Send>) {
+        if data.is::<UserBank>() {
+            std::mem::swap(&mut self.user, data);
+            // The voices of the old user samples stop: their samples go with the old bank.
+            for voice in &mut self.voices {
+                if voice.user.iter().any(|u| *u) {
+                    voice.active = false;
+                }
+            }
         }
     }
 

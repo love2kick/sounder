@@ -98,3 +98,47 @@ fn workstation_plays_programs_and_combis_without_allocation() {
     });
     assert!(peak > 0.02 && peak < 1.0, "{peak}");
 }
+
+#[test]
+fn zones_and_kit_routes_load_with_the_state_and_play_without_allocation() {
+    use sounder_core::zones::{decode_zones, map_state_paths};
+    use sounder_workstation::zone_presets::zone_presets;
+    let mut host = host();
+    let model = instrument(&mut host);
+    let owner = Owner::Instrument(TrackId(1));
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../presets")
+        .join(ID);
+    for preset in zone_presets() {
+        let state = preset.state();
+        let state = map_state_paths(state.as_bytes(), |file| folder.join(file)).expect("files");
+        host.load_preset_state(owner, &state)
+            .expect("the state loads");
+        let mut peak = 0.0;
+        assert_no_alloc(|| {
+            for key in [36, 38, 42, 60, 64] {
+                synth.note_on(key, 100);
+            }
+            peak = play(&mut synth, 24_000);
+            synth.release_all();
+            play(&mut synth, 4_800);
+        });
+        assert!(peak > 0.02 && peak < 1.0, "{}: {peak}", preset.name);
+        // The state keeps the zones with their paths.
+        let saved = host.current_state(owner).expect("a state");
+        let zones = decode_zones(&String::from_utf8_lossy(&saved));
+        assert_eq!(
+            zones.zones.len(),
+            preset.zones.zones.len(),
+            "{}",
+            preset.name
+        );
+        assert!(
+            zones.zones[0]
+                .file
+                .as_deref()
+                .is_some_and(|f| f.starts_with('/'))
+        );
+    }
+}

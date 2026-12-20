@@ -1,7 +1,8 @@
 //! Voice filters: a state variable filter (topology-preserving transform,
 //! after A. Simper / Cytomic), two of them in series for 24 dB/octave, a
 //! ladder low-pass and a formant filter. [`more`] has the diode ladder, the
-//! Sallen-Key low pass, the phaser, comb and drawn filters.
+//! Sallen-Key low pass, the phaser, comb and drawn filters. [`kind`] has the
+//! filter types of the synths and one filter that runs any type.
 //!
 //! The filters stay stable when the cutoff changes at each sample, so an
 //! envelope can move them without clicks.
@@ -10,7 +11,9 @@ use std::f32::consts::PI;
 
 use crate::approx;
 
+pub mod kind;
 mod more;
+pub use kind::{FILTER_TYPES, FilterKind, FilterUnit};
 pub use more::{
     Comb, CombCoefficients, DRAWN_BANDS, DRAWN_RANGE_DB, Diode, DiodeCoefficients, Drawn,
     DrawnCoefficients, MIN_COMB_HZ, Phaser, PhaserCoefficients, SallenKey, SallenKeyCoefficients,

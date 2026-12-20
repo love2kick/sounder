@@ -36,7 +36,7 @@ use sounder_core::wave::WavePatch;
 use sounder_dsp::TransportInfo;
 use sounder_modkit::{Kit, ModPatch};
 
-use crate::engine::{SynthDef, SynthEngine};
+use crate::engine::{StateData, SynthDef, SynthEngine};
 use crate::expression::{Expression, MidiAction};
 use crate::kit::{KitMailbox, decode_kit, encode_kit};
 use crate::mailbox::Mailbox;
@@ -86,6 +86,13 @@ pub struct SynthShared {
     wave_patch: Mutex<WavePatch>,
     /// The new wavetable banks for the audio thread.
     waves: Mailbox<WaveBanks>,
+    /// The data line of the synth ([`SynthDef::DATA`]).
+    data_def: Option<StateData>,
+    /// The data line of the last state load (with its line end, empty for
+    /// none), for the next save. Only the main thread locks it.
+    data_line: Mutex<String>,
+    /// The new data for the audio thread.
+    data: Mailbox<Box<dyn std::any::Any + Send>>,
 }
 
 impl SynthShared {
@@ -101,7 +108,41 @@ impl SynthShared {
             has_waves: D::WAVES,
             wave_patch: Mutex::new(WavePatch::default()),
             waves: Mailbox::default(),
+            data_def: D::DATA,
+            data_line: Mutex::new(String::new()),
+            data: Mailbox::default(),
         }
+    }
+
+    /// Give the data line of the last state load.
+    fn data_line(&self) -> String {
+        // A panic of another main thread call cannot leave a half line: use it.
+        self.data_line
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Keep the data line of `state` for the saves and give its data to the
+    /// audio thread. The same line as before keeps the data, unless `force`.
+    fn set_data_line(&self, state: &str, force: bool) {
+        let Some(def) = self.data_def else {
+            return;
+        };
+        let line = state
+            .lines()
+            .find(|line| line.split(' ').next() == Some(def.word))
+            .map(|line| format!("{line}\n"))
+            .unwrap_or_default();
+        let mut kept = self
+            .data_line
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *kept == line && !force {
+            return;
+        }
+        self.data.post(Box::new((def.prepare)(line.trim_end())));
+        *kept = line;
     }
 
     /// Give the Mod kit patch of the last state load.
@@ -223,6 +264,7 @@ impl PluginStateImpl for SynthMainThread<'_> {
         if self.shared.has_waves {
             text += &encode_waves(&self.shared.wave_patch());
         }
+        text += &self.shared.data_line();
         output
             .write_all(text.as_bytes())
             .map_err(|_| PluginError::Message("cannot write the state"))
@@ -251,6 +293,7 @@ impl PluginStateImpl for SynthMainThread<'_> {
         if self.shared.has_waves {
             self.shared.set_wave_patch(decode_waves(&text));
         }
+        self.shared.set_data_line(&text, false);
         Ok(())
     }
 }
@@ -472,6 +515,8 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
             // The new engine has no tables: the first block gets the tables of the state.
             shared.set_wave_patch(shared.wave_patch());
         }
+        // The new engine has no data: the first block gets the data of the state.
+        shared.set_data_line(&shared.data_line(), true);
         Ok(Self {
             shared,
             engine: D::engine(sample_rate),
@@ -510,6 +555,10 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
         if self.shared.has_waves {
             let engine = &mut self.engine;
             self.shared.waves.take(|banks| engine.swap_waves(banks));
+        }
+        if self.shared.data_def.is_some() {
+            let engine = &mut self.engine;
+            self.shared.data.take(|data| engine.swap_data(data));
         }
         let frames = (audio.frames_count() as usize).min(self.left.len());
         let mut start = 0;
