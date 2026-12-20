@@ -56,6 +56,7 @@ mod screenshot;
 mod session;
 mod settings;
 mod shortcuts;
+mod source_rail;
 mod step_sequencer;
 mod synth_header;
 mod synth_layouts;
@@ -2841,6 +2842,13 @@ impl eframe::App for SounderApp {
                     self.devices
                         .show_channel(sounder_engine::ChannelTarget::Track(track));
                     self.show_detail(DetailTab::Devices);
+                }
+                if let (Some(rail), ClipRef::Slot(track, _)) = (&startup.kit_rail, clip) {
+                    let owner = crate::controller::mods::ModOwner::Track(track);
+                    match sounder_modkit::Source::parse(rail) {
+                        Some(source) => source_rail::arm(&ctx, owner, source),
+                        None => source_rail::set_folded(&ctx, owner, rail == "folded"),
+                    }
                 }
                 if let (Some(search), ClipRef::Slot(track, _)) = (&startup.presets, clip) {
                     let owner = sounder_plugin::Owner::Instrument(track);

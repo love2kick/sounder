@@ -965,6 +965,41 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### W-048 The source rail of the Mod kit
+
+Source: D106 (phase 112).
+
+Done by: automatic in part. The window tests
+`the_source_rail_arms_a_source_and_a_click_on_a_knob_makes_the_route` (W-048),
+`a_drag_from_the_source_rail_makes_a_route` and
+`each_kit_synth_shows_the_rail_and_makes_a_route_with_clicks` check the steps 3 to 6
+in all synths with the Mod kit. A person checks the look and the meters.
+
+1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder` in a 1400 × 860 window.
+   Select the track with Supernova. The detail area is at "M".
+2. Look at the "Sources" rail at the left of the page "Osc". Point at "LFO 1".
+3. Click "LFO 1". Open the page "Filter" and click the knob "Cutoff".
+4. Click "Amp env", then press Esc.
+5. Drag "LFO 2" onto the knob "Resonance". Right-click "LFO 2" in the rail.
+6. Click "◂" at the top of the rail. Click "▸".
+7. Add a kit LFO on the "Mod" page with a route to "Cutoff". Play a held note.
+8. Do the steps 3 and 5 with Synth v2, Mono, FM6 and Workstation.
+
+Expected:
+- Step 2: the groups have their colors and icons and a thin line between them. The
+  hover text names the routes and the clicks.
+- Step 3: the knobs that take a route get a halo in green. The click on "Cutoff" makes
+  a route with 50 %: the knob shows a ring, "LFO 1" shows "1", the halos go.
+- Step 4: the halos show in orange. Esc removes them. The value of "Cutoff" stays.
+- Step 5: the drag makes a route. The menu shows the route with its amount,
+  "Remove all routes" and "Edit...".
+- Step 6: the rail folds to a strip of color dots. The knobs keep their size. "▸"
+  opens it again.
+- Step 7: the meter of the kit LFO moves while the note sounds and stops after it.
+- Step 8: the same in each synth. The rail and the widest page fit in the panel.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### W-034 View tabs like a web browser
@@ -1984,8 +2019,9 @@ and the preset null tests of Supernova and Mono check the sound and the state. A
 drags, listens and checks the old projects.
 
 1. Open a copy of `demo/jcore/neon_sakura_overdrive.sounder` and play it.
-2. Add a MIDI track with Synth v2. Open the Filter page. Drag the chip "LFO 3" from the
-   row above the page onto the knob "Cutoff" of filter 1. Play a held chord.
+2. Add a MIDI track with Synth v2. Open the Filter page. Drag the source "LFO 3" from
+   the "Sources" rail at the left of the page onto the knob "Cutoff" of filter 1. Play a
+   held chord.
 3. Right-click the knob. Move the amount of the LFO 3 ring to -30 %, set "±" off and on,
    set "On" off and on.
 4. Open the "Mod" page. Select the tab "LFO 3". Set "Snap 8". Drag the second point down,
@@ -2037,7 +2073,7 @@ and the data. A person listens and checks the old projects.
    Serum with a `clm` chunk).
 3. Play a held chord in the middle of the keyboard. Drag the "Shape" knob of
    oscillator 1 from 0 % to 100 %.
-4. Drag the chip "LFO 1" onto "Shape" of oscillator 1. Play the chord.
+4. Drag the source "LFO 1" from the "Sources" rail onto "Shape" of oscillator 1. Play the chord.
 5. Set "Warp 1" to "Bend +" and "Depth 1" to 50 %. Then set "Warp 2" to
    "Spectral LP" with 30 %. Play notes from C1 to C7.
 6. Set "Warp 1" to "FM", "Source" to "Osc 2", "Depth 1" to 40 %. Set the level of
@@ -2093,7 +2129,7 @@ the data and the window. A person listens and looks.
 5. Select "Key frame" on frame 1. Go to frame 64, select "Key frame". Select
    "Spectral" and click "Morph". Play a held note and drag the shape.
 6. Type `sin(2*pi*x` into the formula field. Then type `)` at the end.
-7. Click "Factory" and select "Vowels AEIOU". Drag the chip "LFO 1" onto "Shape" of
+7. Click "Factory" and select "Vowels AEIOU". Drag the source "LFO 1" from the "Sources" rail onto "Shape" of
    oscillator 1. Play a held chord.
 8. Set "Warp 1" to "Remap" with a depth of 100 %. Drag on the empty remap square of the
    editor to add two points. Right-click one point.
@@ -2154,7 +2190,7 @@ listens.
    a note and drag "Filter 1 cutoff", "Filter 1 resonance" and "Filter 1 morph" on the
    Filter page or with `param`.
 7. Type `route N response 1 0:0.5,0.45:1,0.55:0,1:0.5` with filter 1 on "Drawn".
-8. Drag the chip "LFO 1" onto a knob, or type `mod N add "LFO 1" "FX 1 amount" 0.5`.
+8. Drag the source "LFO 1" from the "Sources" rail onto a knob, or type `mod N add "LFO 1" "FX 1 amount" 0.5`.
 9. Type `route N preset fx` and `route N preset parallel`. Press Ctrl+Z several times.
 10. Save the project, close it and open it again. Save a user preset of the synth and load
     it on a new Synth v2 track.
@@ -2204,7 +2240,7 @@ test check the data and the audio. A person listens.
 6. Open the "FX" page. Turn on "Compressor" and "Hyper". Drag the
    "Compressor" chip onto the "Hyper" chip. Play notes. Turn up "Up" of the
    compressor and the "Dimension" of hyper.
-7. Drag the chip "LFO 1" onto "Cutoff" of the filter effect (turn the filter on first).
+7. Drag the source "LFO 1" from the "Sources" rail onto "Cutoff" of the filter effect (turn the filter on first).
 8. Click "B", remove a link on the Route page and turn off the compressor. Click "A",
    then "B" again.
 9. Set filter 1 to "Drawn" on the Filter page. Draw a curve: a peak below the cutoff and
@@ -2371,7 +2407,7 @@ of the presets. A person listens and looks.
 6. Hold a chord of three notes and look at the pages Osc, Filter, Env and LFO. Release
    the chord. Then stop the transport and wait 10 seconds.
 7. Add a MIDI track with "Supernova". Go through its tabs. Drag the filter handle. Hold
-   a note on the Env page. Drag the chip "LFO 3" onto the cutoff knob, then open the
+   a note on the Env page. Drag the source "LFO 3" from the "Sources" rail onto the cutoff knob, then open the
    page "Mod". Load "Kit Wobble Bass" from the browser in the header.
 8. Add a MIDI track with each of Mono, FM6, Workstation and Sketch. Go through their
    tabs. Point at a knob, Shift+drag it, double-click it.
@@ -2425,7 +2461,7 @@ looks.
    the 3D view. Click "Edit…", draw on a frame, close the editor. Press Ctrl+Z.
 4. Open the tab "Insert". Set "Insert 1 type" to "Fold" and turn "Insert 1 amount".
    Set "Insert 2 type" to "Comb" and turn "Insert 2 feedback".
-5. Drag the chip "LFO 3" onto "Table position". Play a held note.
+5. Drag the source "LFO 3" from the "Sources" rail onto "Table position". Play a held note.
 6. Load "Table Glass Pad", "Hyper Table Saw" and "Fold Table Bass" and play chords.
 7. Add a MIDI track with "FM6". Load "Tine Piano". Open the tab "Routing". Click "Edit
    as matrix". Play a note. Drag the cell in row 1, column 8 up and the cell in row 8,
@@ -2478,7 +2514,7 @@ check the data and the old sound. A person listens and looks.
 7. Click a zone. Drag its right edge and drag the zone. Set "Group" of a second zone on
    the same key to 1. Set the velocity ranges of two zones on one key to 1-80 and
    81-127. Press Ctrl+Z.
-8. Set "Filter type" to "Comb +" and turn "Filter morph". Drag the chip "LFO 2" onto
+8. Set "Filter type" to "Comb +" and turn "Filter morph". Drag the source "LFO 2" from the "Sources" rail onto
    "Cutoff" and play a held note.
 9. Load "Demo Drum Kit" and "Vocal Chop Keys" and play notes. Hit D2 (38) a few times.
 10. Save the project in a new folder next to `demo`, close it and open it again. Open

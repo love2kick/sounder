@@ -20,6 +20,9 @@
 //!   synth of the track of the `SOUNDER_CLIP` slot clip. Synth v2 (from 0):
 //!   Osc, Mix, Filter, Env, LFO, Matrix, FX, Voice, Mod, Wave, Route. A
 //!   Sounder synth plugin: its tabs from the left.
+//! - `SOUNDER_KIT_RAIL=<source>` arms the Mod kit source `<source>` (for
+//!   example `LFO 3`) of the synth of that track. `folded` folds its source
+//!   rail.
 //! - `SOUNDER_PRESETS=<text>` opens the preset browser of the synth header
 //!   of that track with the text in its search field.
 //! - `SOUNDER_WAVE_EDITOR=<osc>` opens the wavetable editor of oscillator
@@ -154,6 +157,8 @@ pub struct Startup {
     pub play: bool,
     /// The synth page of `SOUNDER_SYNTH_PAGE`, or `None`.
     pub synth_page: Option<usize>,
+    /// The armed source or `folded` of `SOUNDER_KIT_RAIL`, or `None`.
+    pub kit_rail: Option<String>,
     /// The search of the preset browser of `SOUNDER_PRESETS`, or `None`.
     pub presets: Option<String>,
     /// The browser search of `SOUNDER_BROWSE`, or `None`.
@@ -176,6 +181,7 @@ impl Startup {
             .and_then(|page| page.parse().ok());
         let browse = std::env::var("SOUNDER_BROWSE").ok();
         let presets = std::env::var("SOUNDER_PRESETS").ok();
+        let kit_rail = std::env::var("SOUNDER_KIT_RAIL").ok();
         let wave_editor = std::env::var("SOUNDER_WAVE_EDITOR")
             .ok()
             .and_then(|osc| osc.parse::<usize>().ok()?.checked_sub(1));
@@ -188,6 +194,7 @@ impl Startup {
             clip,
             play,
             synth_page,
+            kit_rail,
             presets,
             browse,
             wave_editor,

@@ -16,6 +16,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use sounder_model::ClipId;
+use sounder_modkit::Source;
 
 use super::*;
 use crate::controller::offline_controller;
@@ -3944,4 +3945,189 @@ fn the_track_headers_show_the_instrument() {
         !in_view(&harness, &label).is_empty(),
         "the mixer strip names {label}"
     );
+}
+
+/// Give the rectangle of the cell of source `name` in the source rail of the Mod kit.
+fn rail_cell(harness: &Harness<'static, SounderApp>, name: &str) -> Option<Rect> {
+    harness
+        .query_all_by(|node| {
+            node.role() == egui::Role::Button && node.label().as_deref() == Some(name)
+        })
+        .map(|node| node.rect())
+        .find(|rect| rect.width() > 10.0 && rect.height() < 20.0)
+}
+
+/// Give the kit routes of the instrument of `track` as (source, parameter) pairs.
+fn kit_routes(harness: &Harness<'static, SounderApp>, track: TrackId) -> Vec<(Source, usize)> {
+    use crate::controller::mods::ModOwner;
+    use sounder_modkit::Target;
+    let place = controller(harness).mods(ModOwner::Track(track)).unwrap();
+    place
+        .mods
+        .routes
+        .iter()
+        .filter_map(|route| match route.target {
+            Target::Param(param) => Some((route.source, usize::from(param))),
+            Target::Route(_) => None,
+        })
+        .collect()
+}
+
+/// W-048 (D106): the source rail of Supernova lists LFO 1 and the amp
+/// envelope. A click arms LFO 1, a click on `Cutoff` makes the route and
+/// disarms. Esc disarms. The fold keeps the knobs and their width.
+#[test]
+fn the_source_rail_arms_a_source_and_a_click_on_a_knob_makes_the_route() {
+    use crate::controller::mods::ModOwner;
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_supernova::ID);
+    let owner = ModOwner::Track(track);
+    let lfo = rail_cell(&harness, "LFO 1").expect("the rail lists LFO 1");
+    assert!(
+        rail_cell(&harness, "Amp env").is_some(),
+        "the rail lists Amp env"
+    );
+    let osc = *rects_of(&harness, "Osc").last().unwrap();
+    let filter = nearest_rect(&harness, "Filter", osc.center());
+    assert!(
+        lfo.right() < osc.left(),
+        "the rail is at the left of the tabs"
+    );
+    click_at(&mut harness, filter.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    click_at(&mut harness, lfo.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(
+        source_rail::armed(&harness.ctx, owner),
+        Some(Source::Lfo(0))
+    );
+    let cutoff = rects_of(&harness, "Cutoff")[0];
+    click_at(&mut harness, cutoff.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    let index = sounder_supernova::PARAMS
+        .iter()
+        .position(|p| p.name == "Cutoff")
+        .unwrap();
+    assert_eq!(kit_routes(&harness, track), [(Source::Lfo(0), index)]);
+    assert_eq!(
+        source_rail::armed(&harness.ctx, owner),
+        None,
+        "one route disarms"
+    );
+    // Esc disarms.
+    click_at(&mut harness, lfo.center(), Modifiers::NONE);
+    frames(&mut harness, 1);
+    assert!(source_rail::armed(&harness.ctx, owner).is_some());
+    press_key(&mut harness, egui::Key::Escape, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(source_rail::armed(&harness.ctx, owner), None);
+    // The fold: the rail is a strip, the knobs keep their width.
+    let width = rects_of(&harness, "Cutoff")[0].width();
+    click_label(&mut harness, "◂");
+    frames(&mut harness, 3);
+    let folded = rail_cell(&harness, "LFO 1").expect("the folded rail keeps the dots");
+    assert!(folded.width() <= 20.0, "{folded:?}");
+    let cutoff = rects_of(&harness, "Cutoff")[0];
+    assert_eq!(cutoff.width(), width);
+    assert!(cutoff.left() > folded.right());
+    click_label(&mut harness, "▸");
+    frames(&mut harness, 3);
+    assert!(rail_cell(&harness, "LFO 1").unwrap().width() > 60.0);
+}
+
+/// A drag of a source from the rail of Synth v2 onto a knob makes a route,
+/// and `Remove all routes` of the right-click menu of the source removes it.
+#[test]
+fn a_drag_from_the_source_rail_makes_a_route() {
+    let mut harness = window();
+    let track = synth2_page(&mut harness, 0);
+    let lfo = rail_cell(&harness, "LFO 3").expect("the rail lists LFO 3");
+    let shape = rects_of(&harness, "Shape")[0];
+    drag(&mut harness, lfo.center(), shape.center());
+    frames(&mut harness, 2);
+    let routes = kit_routes(&harness, track);
+    assert_eq!(routes.len(), 1, "{routes:?}");
+    assert_eq!(routes[0].0, Source::Lfo(2));
+    play(
+        &mut harness,
+        ui_driver::click_events(lfo.center(), PointerButton::Secondary, Modifiers::NONE, 1),
+    );
+    frames(&mut harness, 2);
+    click_label(&mut harness, "Remove all routes");
+    frames(&mut harness, 2);
+    assert!(kit_routes(&harness, track).is_empty());
+}
+
+/// Each synth with the Mod kit shows the rail at the left of each page
+/// inside the device panel at 1400 × 860 with no text over another text,
+/// and a click on a source and then on a knob makes a route.
+#[test]
+fn each_kit_synth_shows_the_rail_and_makes_a_route_with_clicks() {
+    use crate::controller::mods::ModOwner;
+    let mut harness = window();
+    each_synth(&mut harness, |harness, track, synth| {
+        let Ok(place) = controller(harness).mods(ModOwner::Track(track)) else {
+            assert!(
+                rail_cell(harness, "Velocity").is_none(),
+                "{synth}: no kit, no rail"
+            );
+            return;
+        };
+        let (infos, kit) = (place.infos, place.kit);
+        let panel = harness.state().layout_rects.1;
+        let tabs: Vec<Rect> = harness
+            .query_all_by(|node| node.role() == egui::accesskit::Role::Tab)
+            .map(|node| node.rect())
+            .filter(|rect| panel.contains_rect(*rect))
+            .collect();
+        for tab in tabs {
+            click_at(harness, tab.center(), Modifiers::NONE);
+            frames(harness, 2);
+            let Some(rail) = rail_cell(harness, "Velocity") else {
+                continue; // The matrix page of Synth v2 has no rail.
+            };
+            assert!(
+                panel.contains_rect(rail),
+                "{synth}: the rail {rail:?} in {panel:?}"
+            );
+            assert!(
+                rail.right() < tab.left(),
+                "{synth}: the rail is left of the tabs"
+            );
+            let page = Rect::from_min_max(egui::pos2(panel.left(), tab.top()), panel.max);
+            assert_eq!(overlaps(&texts_in(harness, page)), [], "{synth}");
+        }
+        // The first page with a knob that takes a route.
+        let mut target = None;
+        for tab in 0..4 {
+            synth_ui::set_plugin_page(&harness.ctx, track, tab);
+            synth_panel::set_page(&harness.ctx, track, tab);
+            frames(harness, 2);
+            target = harness
+                .query_all_by(|node| node.role() == egui::Role::Slider)
+                .filter_map(|node| {
+                    let label = node.accesskit_node().label()?.to_lowercase();
+                    (0..infos.len()).find(|&i| {
+                        kit.is_target(i) && infos[i].name.to_lowercase().ends_with(&label)
+                    })?;
+                    Some((label, node.rect()))
+                })
+                .find(|(_, rect)| panel.contains_rect(*rect));
+            if target.is_some() {
+                break;
+            }
+        }
+        let (label, knob) = target.unwrap_or_else(|| panic!("{synth}: no target knob"));
+        let velocity = rail_cell(harness, "Velocity").unwrap();
+        click_at(harness, velocity.center(), Modifiers::NONE);
+        frames(harness, 1);
+        click_at(harness, knob.center(), Modifiers::NONE);
+        frames(harness, 2);
+        let routes = kit_routes(harness, track);
+        assert!(
+            matches!(routes[..], [(Source::Velocity, param)]
+                if infos[param].name.to_lowercase().ends_with(label.as_str())),
+            "{synth}: {label} {routes:?}"
+        );
+    });
 }

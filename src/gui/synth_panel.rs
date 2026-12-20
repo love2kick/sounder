@@ -50,6 +50,7 @@ use sounder_ui::knob;
 use super::actions::Action;
 use super::mod_kit::{self, KitView};
 use super::params::{Knobs, ParamTarget};
+use super::source_rail;
 use super::synth_ui::{self, COLUMN, DISPLAY_HEIGHT, DISPLAY_POINTS, FilterView, Voices};
 use super::{route_page, wave_editor};
 use crate::controller::mods::ModOwner;
@@ -222,30 +223,43 @@ pub fn show(
     };
     let page_id = page_id(track);
     let mut page = synth_ui::page(ui, page_id);
-    ui.horizontal(|ui| {
-        let tabs: Vec<(usize, &str)> = TAB_ORDER.iter().map(|&n| (n, PAGES[n])).collect();
-        synth_ui::tabs(ui, &mut page, &tabs);
-        if page != MATRIX_PAGE
-            && let Some(kit) = &kit
-        {
-            ui.separator();
-            ui.label(RichText::new("Drag to a knob:").small().weak());
-            mod_kit::chips(ui, kit, false);
-        }
-    });
-    match page {
-        0 => panel.osc_page(ui, actions),
-        1 => panel.mix_page(ui, actions),
-        2 => panel.filter_page(ui, actions),
-        3 => panel.env_page(ui, actions),
-        4 => panel.lfo_page(ui, actions),
-        MATRIX_PAGE => panel.matrix_page(ui, actions),
-        FX_PAGE => panel.fx_page(ui, actions),
-        MOD_PAGE => panel.mod_page(ui, actions),
-        WAVE_PAGE => panel.wave_page(ui, actions),
-        ROUTE_PAGE => panel.route_page(ui, actions),
-        _ => panel.voice_page(ui, actions),
+    if kit
+        .as_ref()
+        .is_some_and(|kit| source_rail::take_edit(ui, kit.owner))
+    {
+        page = MOD_PAGE;
     }
+    // The matrix page is wide and has its own source menus: no rail.
+    let rail = kit.as_ref().filter(|_| page != MATRIX_PAGE);
+    source_rail::with_rail(
+        ui,
+        rail,
+        Some(&panel.voices),
+        actions,
+        |ui, actions, narrow| {
+            ui.horizontal(|ui| {
+                let tabs: Vec<(usize, &str)> = TAB_ORDER.iter().map(|&n| (n, PAGES[n])).collect();
+                synth_ui::tabs(ui, &mut page, &tabs);
+                if let Some(kit) = rail.filter(|_| narrow) {
+                    ui.separator();
+                    source_rail::sources_button(ui, kit, Some(&panel.voices), actions);
+                }
+            });
+            match page {
+                0 => panel.osc_page(ui, actions),
+                1 => panel.mix_page(ui, actions),
+                2 => panel.filter_page(ui, actions),
+                3 => panel.env_page(ui, actions),
+                4 => panel.lfo_page(ui, actions),
+                MATRIX_PAGE => panel.matrix_page(ui, actions),
+                FX_PAGE => panel.fx_page(ui, actions),
+                MOD_PAGE => panel.mod_page(ui, actions),
+                WAVE_PAGE => panel.wave_page(ui, actions),
+                ROUTE_PAGE => panel.route_page(ui, actions),
+                _ => panel.voice_page(ui, actions),
+            }
+        },
+    );
     synth_ui::keep_page(ui, page_id, page);
 }
 

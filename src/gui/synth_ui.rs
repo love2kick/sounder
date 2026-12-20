@@ -32,6 +32,7 @@ use sounder_ui::knob::KNOB_CELL;
 use super::actions::Action;
 use super::mod_kit::{self, KitView};
 use super::params::Knobs;
+use super::source_rail;
 use crate::controller::{Controller, LearnTarget, VoiceTime};
 use crate::gui::info::Hint;
 
@@ -107,6 +108,8 @@ pub struct Voices {
     time: f64,
     /// Tells if the transport plays: a free LFO shows its dot then too.
     playing: bool,
+    /// The tempo in beats a minute, for the synced LFOs.
+    tempo: f64,
 }
 
 impl Voices {
@@ -121,7 +124,18 @@ impl Voices {
             notes,
             time: ui.input(|i| i.time),
             playing: controller.settings().playing,
+            tempo: controller.settings().tempo,
         }
+    }
+
+    /// Give the newest note, or `None` while no note sounds.
+    pub fn newest(&self) -> Option<VoiceTime> {
+        self.notes.last().copied()
+    }
+
+    /// Give the time of the window in seconds and the tempo in beats a minute.
+    pub fn clock(&self) -> (f64, f64) {
+        (self.time, self.tempo)
     }
 
     /// Give the place of each voice on an envelope display with the stage
@@ -334,13 +348,9 @@ fn moved_curve(ui: &Ui, axes: &FrequencyAxes, curve: &dyn Fn(f32) -> f32) {
         .add(egui::Shape::line(points, egui::Stroke::new(1.0, color)));
 }
 
-/// Show the Mod page: all source chips, the route list and the editors of
-/// the LFOs, envelopes and lanes of the Mod kit.
+/// Show the Mod page: the route list and the editors of the LFOs, envelopes
+/// and lanes of the Mod kit. The source rail is at its left.
 pub fn mod_page(ui: &mut Ui, kit: &KitView<'_>, actions: &mut Vec<Action>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("All sources:").small().weak());
-        mod_kit::chips(ui, kit, true);
-    });
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.label(RichText::new("Routes").small().strong());
@@ -452,9 +462,9 @@ impl Display {
 /// The page that shows the Mod kit routes and modulators in a plugin panel.
 pub const MOD_PAGE_NAME: &str = "Mod";
 
-/// Show the panel of a synth plugin of `track` from `layout`: the page tabs
-/// with the Mod kit chips, then the blocks of the page. A synth with the
-/// Mod kit (`kit`) gets a last page "Mod".
+/// Show the panel of a synth plugin of `track` from `layout`: the page tabs,
+/// then the blocks of the page. A synth with the Mod kit (`kit`) gets the
+/// source rail at the left and a last page "Mod".
 #[expect(
     clippy::too_many_arguments,
     reason = "the panel needs the synth, its parameters, its knobs and its kit"
@@ -483,22 +493,50 @@ pub fn plugin_panel<L, A>(
         names.push((layout.pages.len(), MOD_PAGE_NAME));
     }
     page = page.min(names.len().saturating_sub(1));
-    ui.horizontal(|ui| {
-        tabs(ui, &mut page, &names);
-        if let Some(kit) = kit {
-            ui.separator();
-            ui.label(RichText::new("Drag to a knob:").small().weak());
-            mod_kit::chips(ui, kit, false);
+    if kit.is_some_and(|kit| source_rail::take_edit(ui, kit.owner)) {
+        page = layout.pages.len();
+    }
+    let voices = Voices::of(ui, controller, track);
+    source_rail::with_rail(ui, kit, Some(&voices), actions, |ui, actions, narrow| {
+        ui.horizontal(|ui| {
+            tabs(ui, &mut page, &names);
+            if let Some(kit) = kit.filter(|_| narrow) {
+                ui.separator();
+                source_rail::sources_button(ui, kit, Some(&voices), actions);
+            }
+        });
+        match layout.pages.get(page) {
+            Some(shown) => {
+                plugin_page(ui, controller, track, shown, infos, knobs, &voices, actions)
+            }
+            None => {
+                if let Some(kit) = kit {
+                    mod_page(ui, kit, actions);
+                }
+            }
         }
     });
     keep_page(ui, id, page);
-    let Some(shown) = layout.pages.get(page) else {
-        if let Some(kit) = kit {
-            mod_page(ui, kit, actions);
-        }
-        return;
-    };
-    let voices = Voices::of(ui, controller, track);
+}
+
+/// Show the blocks of page `shown` of a synth plugin panel.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the page needs the synth, its parameters, its knobs and its voices"
+)]
+fn plugin_page<L, A>(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: TrackId,
+    shown: &Page,
+    infos: &[ParamInfo],
+    knobs: &Knobs<'_, L, A>,
+    voices: &Voices,
+    actions: &mut Vec<Action>,
+) where
+    L: Fn(usize) -> Option<LearnTarget>,
+    A: Fn(usize, f32) -> Action,
+{
     ui.horizontal_top(|ui| {
         for (n, block) in shown.blocks.iter().enumerate() {
             if n > 0 {
@@ -528,7 +566,7 @@ pub fn plugin_panel<L, A>(
                 ui.label(RichText::new(block.title).small().strong());
                 let width = COLUMN * columns.max(2) as f32;
                 display(
-                    ui, controller, track, block, width, infos, knobs, &voices, actions,
+                    ui, controller, track, block, width, infos, knobs, voices, actions,
                 );
                 knobs.rows(ui, &params, columns, 2.0, |ui, index| {
                     knobs.control(ui, index, section, actions);
@@ -982,6 +1020,7 @@ mod tests {
             notes: vec![note(5.0, Some(0.25)), note(0.05, None)],
             time: 0.0,
             playing: false,
+            tempo: 120.0,
         };
         let level = voices.newest_level([0.1, 0.2, 0.5], 0.6).unwrap();
         assert!((level - 0.5).abs() < 1e-5);
@@ -993,6 +1032,7 @@ mod tests {
             notes: Vec::new(),
             time: 0.0,
             playing: false,
+            tempo: 120.0,
         };
         assert!(quiet.lfo_phases(2.0, false).is_empty());
         assert!(quiet.newest_level([0.1, 0.2, 0.5], 0.6).is_none());

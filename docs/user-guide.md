@@ -1913,20 +1913,45 @@ Each change is one undo step. The synth plays on during the change. The
 project file keeps the routes and the modulators (format version 17). An older
 project opens with the same sound: the slots of the matrix play as before.
 
-**Routes in the window.** Above each page of the Synth v2 panel there is a
-row of source chips ("Drag to a knob:"). The row shows the LFOs and the
-envelopes that the synth has, the next new one of each kind, the first two
-macros, velocity, key, mod wheel and aftertouch. The "Mod" page shows all
-sources.
+**Routes in the window.** The "Sources" rail is at the left of the pages
+of the synth panel. It shows the sources of the synth in groups, each group
+in its color: LFOs (green), envelopes (orange), macros (yellow), lanes
+(cyan), the keys and the controllers (violet and blue: velocity, key, mod
+wheel, aftertouch), the note and random sources (pink) and the follower
+(gray). A thin line separates the groups. Each source has an icon, its name,
+a small meter and the number of its routes. A source without routes has
+pale text. Put the pointer on a source to see its routes.
 
-1. Drag a chip onto a knob. A new route modulates the knob with 50 %. A
-   route from a new kit modulator (for example LFO 3) adds the modulator.
-2. The knob shows a ring outside the dial in the color of the source: the
+The rail shows the LFOs and the envelopes that the synth has, the next new
+one of each kind, the first two macros, velocity, key, mod wheel,
+aftertouch and each source with a route. "+ more…" shows all sources, and
+"− less" shows the short list again. The meter shows the live value of the
+kit LFOs, the kit envelopes and the key for the newest note. The other
+sources show no meter. The matrix page of Synth v2 shows no rail.
+
+1. Click a source to arm it. The knobs that can take a route get a halo
+   in the color of the source. Click a knob: a new route modulates the knob
+   with 50 %, and the source disarms. Hold Shift for the click to keep the
+   source armed for more knobs. Press Esc or click the source again to
+   disarm it.
+2. Or drag a source onto a knob. The result is the same.
+3. A route from a new kit modulator (for example LFO 3) adds the modulator.
+4. The knob shows a ring outside the dial in the color of the source: the
    range of the modulation. A bipolar route (or a source from -1 to 1, such
    as an LFO) shows the ring to both sides. A route that is off shows a pale
    ring. The rings of the 16 slots are outside the rings of the routes.
-3. Right-click the knob. The menu shows each ring of the knob with its
+5. Right-click the knob. The menu shows each ring of the knob with its
    amount slider (double-click: 0), "±" (bipolar), "On" and a remove button.
+6. Right-click a source. The menu shows each route of the source with its
+   amount, "±", "On" and a remove button. "Remove all routes" removes the
+   routes of the source. "Edit..." shows the "Mod" page with the editor of
+   the kit LFO, envelope or lane.
+
+Click "◂" at the top of the rail to fold it to a strip of color dots. A
+filled dot has routes. Click "▸" to open the rail again. Each synth panel
+keeps its fold state while the program runs. A narrow panel shows the
+button "Sources ⏷" at the end of the tab row in place of the rail. The
+button opens the rail in a popup.
 
 The "Mod" page has the route list and the editors of the kit modulators:
 
@@ -1948,9 +1973,10 @@ The "Mod" page has the route list and the editors of the kit modulators:
   Right-click on a step for a glide to the next step. Above: the number of
   steps, the step length, the rate and "Retrigger".
 
-Supernova and Mono show the same chips and rings, and the route list and the
-editors on their "Mod" page. A Synth v2, Supernova or Mono in a chain of an
-instrument rack has a "Mod kit" section below its knobs. The routes of a synth in a rack chain
+Supernova, Mono, FM6 and Workstation show the same rail and rings, and the
+route list and the editors on their "Mod" page. A synth with the Mod kit in
+a chain of an instrument rack has a "Mod kit" section below its knobs, with
+the rail at the left of the route list. The routes of a synth in a rack chain
 make a new render graph at each change: a held note can stop.
 
 | Synth | Own sources | Kit LFOs and envelopes | Targets |

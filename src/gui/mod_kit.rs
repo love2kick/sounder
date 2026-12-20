@@ -1,7 +1,8 @@
 //! The Mod kit in the synth panels (Synth v2, Supernova and Mono).
 //!
-//! - The source chips: drag a chip onto a knob and a new route modulates the
-//!   knob with 50 % ([`chips`], [`knob`]).
+//! - The source rail ([`super::source_rail`]): drag a source onto a knob, or
+//!   click the source and then the knob, and a new route modulates the knob
+//!   with 50 % ([`knob`]).
 //! - The rings: each route on a knob shows an arc outside the dial in the
 //!   color of its source, to both sides for a bipolar route. A right-click
 //!   on the knob shows each ring with its amount, polarity, on switch and a
@@ -30,7 +31,7 @@ use crate::controller::mods::{ModOwner, ModPlace};
 use crate::gui::info::Hint;
 
 /// The amount of a route that a dropped chip makes.
-const NEW_AMOUNT: f32 = 0.5;
+pub(super) const NEW_AMOUNT: f32 = 0.5;
 
 /// The size of the LFO, envelope and lane editors in points.
 const EDITOR_SIZE: [f32; 2] = [320.0, 96.0];
@@ -54,7 +55,7 @@ const SYNCS: [(f32, &str); 9] = [
     (16.0, "4 bars"),
 ];
 
-/// The payload of a drag of a source chip.
+/// The payload of a drag of a source of the rail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KitSource(pub Source);
 
@@ -67,12 +68,12 @@ pub struct KitView<'a> {
 }
 
 impl KitView<'_> {
-    fn mods(&self) -> &ModPatch {
+    pub(super) fn mods(&self) -> &ModPatch {
         &self.place.mods
     }
 
     /// Push the action that replaces the patch with a copy that `change` changes.
-    fn edit(&self, actions: &mut Vec<Action>, change: impl FnOnce(&mut ModPatch)) {
+    pub(super) fn edit(&self, actions: &mut Vec<Action>, change: impl FnOnce(&mut ModPatch)) {
         let mut mods = self.mods().clone();
         change(&mut mods);
         actions.push(Action::SetMods(self.owner, mods));
@@ -88,7 +89,7 @@ impl KitView<'_> {
     }
 
     /// Give the name of `source` in this synth.
-    fn name(&self, source: Source) -> &'static str {
+    pub(super) fn name(&self, source: Source) -> &'static str {
         self.place.kit.source_name(source)
     }
 }
@@ -111,59 +112,16 @@ pub fn source_color(source: Source) -> Color32 {
     }
 }
 
-/// Show the source chips: drag one onto a knob to modulate it. `all` shows
-/// all sources, else the LFOs and the envelopes that the synth has and the
-/// most used sources.
-pub fn chips(ui: &mut Ui, view: &KitView<'_>, all: bool) {
-    let kit = view.place.kit;
-    let lfos = kit.first_lfo + view.mods().lfos.len();
-    let envelopes = kit.first_envelope + view.mods().envelopes.len();
-    let lanes = view.mods().lanes.len();
-    let shown = |source: Source| {
-        all || match source {
-            // The kit modulators that exist and the next one of each kind.
-            Source::Lfo(n) => usize::from(n) <= lfos,
-            Source::Env(n) => usize::from(n) <= envelopes,
-            Source::Lane(n) => usize::from(n) <= lanes,
-            Source::Macro(n) => n < 2,
-            other => matches!(
-                other,
-                Source::Velocity | Source::Key | Source::ModWheel | Source::Aftertouch
-            ),
-        }
-    };
-    for source in kit.sources().filter(|s| shown(*s)) {
-        chip(ui, view, source);
-    }
-}
-
-/// Show one source chip.
-fn chip(ui: &mut Ui, view: &KitView<'_>, source: Source) {
-    let name = view.name(source);
-    ui.dnd_drag_source(
-        Id::unique(("kit chip", view.owner, source.index())),
-        KitSource(source),
-        |ui| {
-            ui.label(
-                RichText::new(name)
-                    .small()
-                    .color(Color32::BLACK)
-                    .background_color(source_color(source)),
-            )
-        },
-    )
-    .response
-    .hint_with(|| format!("Drag {name} onto a knob: a new route modulates the knob with 50 %"));
-}
-
 /// Give the number of rings of the routes on the knob of parameter `index`.
 pub fn ring_count(view: &KitView<'_>, index: usize) -> usize {
     view.routes_on(index).count()
 }
 
-/// Paint the rings of the routes on the knob of parameter `index` and take a
-/// dropped source chip. `response` is the knob, `position` its value from 0
-/// to 1. Give the number of rings.
+/// Paint the rings of the routes on the knob of parameter `index`, take a
+/// dropped source and the click of an armed source (see
+/// [`super::source_rail::armed`]). `response` is the knob, `position` its
+/// value from 0 to 1. Tell if the click made a route: then the click does
+/// nothing else.
 pub fn knob(
     ui: &Ui,
     view: &KitView<'_>,
@@ -171,9 +129,8 @@ pub fn knob(
     index: usize,
     position: f32,
     actions: &mut Vec<Action>,
-) -> usize {
-    let mut rings = 0;
-    for (_, route) in view.routes_on(index) {
+) -> bool {
+    for (rings, (_, route)) in view.routes_on(index).enumerate() {
         let mut color = source_color(route.source);
         if !route.on {
             color = color.gamma_multiply(0.3);
@@ -182,10 +139,9 @@ pub fn knob(
         if route.bipolar || route.source.is_bipolar() {
             knob::modulation_ring(ui, response.rect, position, -route.amount, color, rings);
         }
-        rings += 1;
     }
     if !view.place.kit.is_target(index) {
-        return rings;
+        return false;
     }
     if response.dnd_hover_payload::<KitSource>().is_some() {
         ui.painter().rect_stroke(
@@ -201,7 +157,22 @@ pub fn knob(
             Route::new(source.0, index as u16, NEW_AMOUNT),
         ));
     }
-    rings
+    let Some(source) = super::source_rail::armed(ui.ctx(), view.owner) else {
+        return false;
+    };
+    super::source_rail::halo(ui, response.rect, source);
+    if !response.clicked() {
+        return false;
+    }
+    actions.push(Action::AddModRoute(
+        view.owner,
+        Route::new(source, index as u16, NEW_AMOUNT),
+    ));
+    // Shift keeps the source armed for more knobs.
+    if !ui.input(|i| i.modifiers.shift) {
+        super::source_rail::disarm(ui.ctx());
+    }
+    true
 }
 
 /// Show the rings of the knob of parameter `index` in its right-click menu:
@@ -227,7 +198,7 @@ pub fn knob_menu(ui: &mut Ui, view: &KitView<'_>, index: usize, actions: &mut Ve
 }
 
 /// Show the amount, the polarity, the on switch and the remove button of route `index`.
-fn route_controls(
+pub(super) fn route_controls(
     ui: &mut Ui,
     view: &KitView<'_>,
     index: usize,
@@ -278,7 +249,7 @@ fn route_controls(
 pub fn route_list(ui: &mut Ui, view: &KitView<'_>, actions: &mut Vec<Action>) {
     let routes = &view.mods().routes;
     if routes.is_empty() {
-        ui.weak("No routes. Drag a source chip onto a knob, or add a route here.");
+        ui.weak("No routes. Drag a source onto a knob, or add a route here.");
     }
     egui::ScrollArea::vertical()
         .id_salt(("kit routes", view.owner))
@@ -453,7 +424,7 @@ fn target_menu(
 
 /// The kind of kit modulator that the editor shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Editor {
+pub(super) enum Editor {
     Lfo(usize),
     Env(usize),
     Lane(usize),
@@ -464,7 +435,7 @@ enum Editor {
 pub fn modulators(ui: &mut Ui, view: &KitView<'_>, actions: &mut Vec<Action>) {
     let kit = view.place.kit;
     let mods = view.mods();
-    let id = Id::unique(("kit editor tab", view.owner));
+    let id = editor_id(view.owner);
     let mut tab = ui
         .data(|d| d.get_temp::<Editor>(id))
         .unwrap_or(Editor::Lfo(0));
@@ -502,9 +473,14 @@ pub fn modulators(ui: &mut Ui, view: &KitView<'_>, actions: &mut Vec<Action>) {
         Editor::Env(n) if n < mods.envelopes.len() => env_editor(ui, view, n, actions),
         Editor::Lane(n) if n < mods.lanes.len() => lane_editor(ui, view, n, actions),
         _ => {
-            ui.weak("Add an LFO, an envelope or a lane. A dropped chip adds them too.");
+            ui.weak("Add an LFO, an envelope or a lane. A route from the rail adds them too.");
         }
     }
+}
+
+/// Give the ID of the selected editor tab of the kit of `owner`.
+pub(super) fn editor_id(owner: ModOwner) -> Id {
+    Id::unique(("kit editor tab", owner))
 }
 
 /// Show the grid menu of an editor and give the grid (the number of parts, 0 for none).
@@ -806,7 +782,7 @@ fn mode_name(mode: LfoMode) -> &'static str {
 
 /// Give the level of a DAHDSR envelope at `t` seconds, with the note
 /// released at `hold` seconds.
-fn env_level(env: &EnvDef, t: f32, hold: f32) -> f32 {
+pub(super) fn env_level(env: &EnvDef, t: f32, hold: f32) -> f32 {
     let held = |t: f32| {
         let mut t = t - env.delay;
         if t < 0.0 {
@@ -1022,19 +998,16 @@ fn lane_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Acti
     }
 }
 
-/// Show the Mod kit section of a plugin panel: the chips, the route list and
-/// the modulator editors, in a section that the user can close.
+/// Show the Mod kit section of a plugin panel: the source rail, the route
+/// list and the modulator editors, in a section that the user can close.
 pub fn section(ui: &mut Ui, view: &KitView<'_>, actions: &mut Vec<Action>) {
     let routes = view.mods().routes.len();
     egui::CollapsingHeader::new(format!("Mod kit · {routes} routes"))
         .id_salt(("kit section", view.owner))
         .default_open(routes > 0)
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Drag to a knob:").small().weak());
-                chips(ui, view, true);
-            });
             ui.horizontal_top(|ui| {
+                super::source_rail::source_rail(ui, view, None, 240.0, actions);
                 ui.vertical(|ui| route_list(ui, view, actions));
                 ui.separator();
                 ui.vertical(|ui| modulators(ui, view, actions));

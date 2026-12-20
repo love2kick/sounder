@@ -410,8 +410,8 @@ where
         self
     }
 
-    /// Show the rings of the Mod kit routes on the knobs, take dropped
-    /// source chips and add the rings to the right-click menus.
+    /// Show the rings of the Mod kit routes on the knobs, take the dropped
+    /// and the armed sources of the rail and add the rings to the right-click menus.
     pub fn with_kit(mut self, kit: Option<&'a super::mod_kit::KitView<'a>>) -> Self {
         self.kit = kit;
         self
@@ -601,15 +601,17 @@ where
             .map(|owner| (owner, self.target.favorites.contains(&index)));
         if let Some(kit) = self.kit
             && info.steps.is_empty()
-        {
-            super::mod_kit::knob(
+            && super::mod_kit::knob(
                 ui,
                 kit,
                 &response,
                 index,
                 info.to_normalized(value),
                 actions,
-            );
+            )
+        {
+            // The click made a route: no text field after it.
+            ui.data_mut(|d| d.remove::<f64>(id.with("pending click")));
         }
         if let Some(learn) = learn
             && info.steps.is_empty()
