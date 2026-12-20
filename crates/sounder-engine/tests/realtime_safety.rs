@@ -371,6 +371,11 @@ fn midi_project() -> Project {
         for on in [DRIVE_ON, CHORUS_ON, DELAY_ON, REVERB_ON] {
             values[on] = 1.0;
         }
+        // The inserts of the route: fold, comb, delay, shift. Filter 1 is a comb.
+        for (n, kind) in [4.0, 6.0, 9.0, 7.0].into_iter().enumerate() {
+            values[insert_param(n, INSERT_TYPE)] = kind;
+        }
+        values[FILTER1 + FILTER_TYPE] = 12.0;
         values
     };
     let synth = project.add_midi_track(
@@ -385,6 +390,7 @@ fn midi_project() -> Project {
             zones: Vec::new(),
             mods: synth2_mods(),
             waves: synth2_waves(),
+            route: synth2_route(),
         }),
     );
     let sampler = project.add_midi_track(
@@ -414,6 +420,7 @@ fn midi_project() -> Project {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -440,6 +447,7 @@ fn midi_project() -> Project {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     // A sampler with zones: two velocity layers and a round-robin pair.
@@ -474,6 +482,7 @@ fn midi_project() -> Project {
             ],
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     // A layer track that plays the MIDI of the synth, and an external instrument.
@@ -489,6 +498,7 @@ fn midi_project() -> Project {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     project
@@ -506,6 +516,7 @@ fn midi_project() -> Project {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     project.add_return("pads");
@@ -638,6 +649,22 @@ fn midi_instruments_and_recording_need_no_allocation() {
             100 => {
                 // A structural change while notes play: the instruments move to the new graph.
                 project.add_scene("three");
+                handle
+                    .send(Command::SwapGraph(compile(&project, 48_000)))
+                    .unwrap();
+            }
+            105 | 110 => {
+                // A new route topology (the voices fade, the route swaps), then new levels only.
+                let instrument = project.track_mut(synth).unwrap().instrument.as_mut();
+                let route = &mut instrument.unwrap().route;
+                if i == 105 {
+                    route.links.push(sounder_core::route::Link::new(
+                        sounder_core::route::Node::Insert(2),
+                        sounder_core::route::Node::Out,
+                    ));
+                } else {
+                    route.links[0].level = 0.4;
+                }
                 handle
                     .send(Command::SwapGraph(compile(&project, 48_000)))
                     .unwrap();
@@ -1161,6 +1188,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                         sample: None,
                         mods: Default::default(),
                         waves: Default::default(),
+                        route: Default::default(),
                     });
                     chain.keys = sounder_model::Zone {
                         low: (index * 12) as u8,
@@ -1217,6 +1245,7 @@ fn racks_need_no_allocation() {
         zones: Vec::new(),
         mods: Default::default(),
         waves: Default::default(),
+        route: Default::default(),
     };
     let synth = project.add_midi_track("rack", Some(instrument));
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -1237,6 +1266,7 @@ fn racks_need_no_allocation() {
         zones: Vec::new(),
         mods: Default::default(),
         waves: Default::default(),
+        route: Default::default(),
     };
     let drum_track = project.add_midi_track("drums", Some(drums));
     engine.set_graph(compile(&project, 48_000));
@@ -1438,6 +1468,37 @@ fn synth2_waves() -> sounder_core::wave::WavePatch {
             Vec::new(),
             vec![[0.0, 0.0], [0.2, 0.7], [1.0, 1.0]],
         ],
+    }
+}
+
+/// The voice route of the synth version 2 of the real-time test: oscillator
+/// 1 through filter 1, a fold and filter 2, next to oscillator 2 through a
+/// comb, a loop from filter 2 back into filter 1, a delay and a shifter in
+/// series, and filter 1 into the phase of oscillator 3.
+fn synth2_route() -> sounder_core::route::RoutePatch {
+    use sounder_core::route::{Link, Node, RoutePatch};
+    RoutePatch {
+        links: vec![
+            Link::new(Node::Osc(0), Node::Filter(0)),
+            Link::new(Node::Filter(0), Node::Insert(0)),
+            Link::new(Node::Insert(0), Node::Filter(1)),
+            Link::new(Node::Filter(1), Node::Out),
+            Link::new(Node::Osc(1), Node::Insert(1)),
+            Link::new(Node::Insert(1), Node::Out),
+            Link {
+                level: 0.3,
+                ..Link::new(Node::Filter(1), Node::Filter(0))
+            },
+            Link::new(Node::Noise, Node::Insert(3)),
+            Link::new(Node::Insert(3), Node::Insert(2)),
+            Link::new(Node::Sub, Node::Insert(2)),
+            Link {
+                level: 0.5,
+                ..Link::new(Node::Filter(0), Node::Osc(2))
+            },
+            Link::new(Node::Osc(2), Node::Out),
+        ],
+        responses: [Vec::new(), vec![[0.0, 0.2], [0.5, 0.9], [1.0, 0.1]]],
     }
 }
 

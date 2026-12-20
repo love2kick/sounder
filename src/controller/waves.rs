@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(params[osc_param(1, TABLE)], USER_TABLE as f32);
         // The project file keeps the table.
         let text = c.project_file_text();
-        assert!(text.contains("version: 19") && text.contains("waves:"));
+        assert!(text.contains("version: 20") && text.contains("waves:"));
         c.undo().unwrap();
         assert!(c.waves(owner).unwrap().is_empty());
         let params = &c

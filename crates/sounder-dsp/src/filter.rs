@@ -1,6 +1,7 @@
 //! Voice filters: a state variable filter (topology-preserving transform,
 //! after A. Simper / Cytomic), two of them in series for 24 dB/octave, a
-//! ladder low-pass and a formant filter.
+//! ladder low-pass and a formant filter. [`more`] has the diode ladder, the
+//! Sallen-Key low pass, the phaser, comb and drawn filters.
 //!
 //! The filters stay stable when the cutoff changes at each sample, so an
 //! envelope can move them without clicks.
@@ -8,6 +9,14 @@
 use std::f32::consts::PI;
 
 use crate::approx;
+
+mod more;
+pub use more::{
+    Comb, CombCoefficients, DRAWN_BANDS, DRAWN_RANGE_DB, Diode, DiodeCoefficients, Drawn,
+    DrawnCoefficients, MIN_COMB_HZ, Phaser, PhaserCoefficients, SallenKey, SallenKeyCoefficients,
+    comb_line_length, drawn_gains,
+};
+pub(crate) use more::{read_line, write_line};
 
 /// The highest cutoff as a part of the sample rate. A higher cutoff makes the filter unstable.
 const MAX_CUTOFF_RATIO: f32 = 0.49;
@@ -202,6 +211,27 @@ impl StackedSvf {
         };
         tap.pick(self.second.process_with(input, &self.resonant))
     }
+
+    /// Filter one sample with the resonant stage only (12 dB/octave) and
+    /// give the mix of its outputs with the gains `[low, band, high]`.
+    pub fn process_mix(&mut self, input: f32, gains: [f32; 3]) -> f32 {
+        let out = self.second.process_with(input, &self.resonant);
+        gains[0] * out.low + gains[1] * out.band + gains[2] * out.high
+    }
+}
+
+/// Give the gains `[low, band, high]` of the morph of a state variable
+/// filter from 0 to 1: low pass, band pass, high pass, then notch (the low
+/// pass comes back next to the high pass).
+pub fn morph_gains(morph: f32) -> [f32; 3] {
+    let position = morph.clamp(0.0, 1.0) * 3.0;
+    let t = position.fract();
+    match position as usize {
+        0 => [1.0 - t, t, 0.0],
+        1 => [0.0, 1.0 - t, t],
+        2 => [t, 0.0, 1.0],
+        _ => [1.0, 0.0, 1.0],
+    }
 }
 
 /// The highest resonance feedback of the ladder: a little above the limit of self-oscillation (4).
@@ -310,6 +340,19 @@ impl Formant {
 
     /// Filter one sample. `vowel` goes from 0 (A) to 1 (U), `resonance` from 0 to 1.
     pub fn process(&mut self, input: f32, vowel: f32, resonance: f32, sample_rate: f32) -> f32 {
+        self.process_shifted(input, vowel, resonance, 1.0, sample_rate)
+    }
+
+    /// Filter one sample like [`Formant::process`] with the formant
+    /// frequencies times `shift` (1: the vowels as they are).
+    pub fn process_shifted(
+        &mut self,
+        input: f32,
+        vowel: f32,
+        resonance: f32,
+        shift: f32,
+        sample_rate: f32,
+    ) -> f32 {
         let position = vowel.clamp(0.0, 1.0) * (VOWELS.len() - 1) as f32;
         let index = (position as usize).min(VOWELS.len() - 2);
         let t = position - index as f32;
@@ -321,7 +364,7 @@ impl Formant {
             .iter_mut()
             .zip(VOWELS[index].iter().zip(&VOWELS[index + 1]))
         {
-            let frequency = a.0 + (b.0 - a.0) * t;
+            let frequency = (a.0 + (b.0 - a.0) * t) * shift;
             let level = a.1 + (b.1 - a.1) * t;
             let c = SvfCoefficients::fast(frequency, k, sample_rate);
             // The band-pass output has the gain `1 / k` at its center: the scale makes it 1.
@@ -390,6 +433,30 @@ impl StackedSvf {
     }
 }
 
+impl StackedSvf {
+    /// Give the gain in dB at `hz` of the resonant stage with the output
+    /// gains `gains` (see [`morph_gains`]).
+    pub fn response_mix_db(
+        gains: [f32; 3],
+        hz: f32,
+        cutoff: f32,
+        resonance: f32,
+        rate: f32,
+    ) -> f32 {
+        let w = warped(hz, cutoff, rate);
+        let k = f64::from(damping(resonance));
+        let mut sum = (0.0, 0.0);
+        for (tap, gain) in [SvfTap::Low, SvfTap::Band, SvfTap::High]
+            .into_iter()
+            .zip(gains)
+        {
+            let h = svf_response(tap, w, k);
+            sum = (sum.0 + h.0 * f64::from(gain), sum.1 + h.1 * f64::from(gain));
+        }
+        level_db(sum)
+    }
+}
+
 impl Ladder {
     /// Give the gain in dB at `hz` of the ladder with `cutoff` in Hz and
     /// `resonance` (0 to 1), without the soft clip.
@@ -406,13 +473,19 @@ impl Formant {
     /// Give the gain in dB at `hz` of the formant filter at `vowel` (0 to 1)
     /// with `resonance` (0 to 1).
     pub fn response_db(hz: f32, vowel: f32, resonance: f32, rate: f32) -> f32 {
+        Self::response_db_shifted(hz, vowel, resonance, 1.0, rate)
+    }
+
+    /// Give the gain in dB like [`Formant::response_db`] with the formant
+    /// frequencies times `shift`.
+    pub fn response_db_shifted(hz: f32, vowel: f32, resonance: f32, shift: f32, rate: f32) -> f32 {
         let position = vowel.clamp(0.0, 1.0) * (VOWELS.len() - 1) as f32;
         let index = (position as usize).min(VOWELS.len() - 2);
         let t = position - index as f32;
         let k = 1.0 / (4.0 + 16.0 * resonance.clamp(0.0, 1.0));
         let mut sum = (0.0, 0.0);
         for (a, b) in VOWELS[index].iter().zip(&VOWELS[index + 1]) {
-            let frequency = a.0 + (b.0 - a.0) * t;
+            let frequency = (a.0 + (b.0 - a.0) * t) * shift;
             let level = f64::from((a.1 + (b.1 - a.1) * t) * k * 4.0);
             let h = svf_response(SvfTap::Band, warped(hz, frequency, rate), f64::from(k));
             sum = (sum.0 + h.0 * level, sum.1 + h.1 * level);

@@ -556,6 +556,7 @@ mod tests {
                 zones: Vec::new(),
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             };
             let mut synth = host.instrument(TrackId(index as u32 + 1), &model, 48_000);
             synth.note_on(60, 110);
@@ -590,6 +591,7 @@ mod tests {
             sample: None,
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         };
         let mut synth = host.chain_instrument(DeviceId(900), &chain, 48_000);
         synth.note_on(48, 110);

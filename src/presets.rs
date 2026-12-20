@@ -120,6 +120,38 @@ pub fn decode_waves(state: &str) -> sounder_core::wave::WavePatch {
         .unwrap_or_default()
 }
 
+/// The first word of the state line of the voice route of a Synth v2 preset.
+pub const ROUTE_WORD: &str = "route";
+
+/// The version of the route line. A load ignores a line of another version.
+const ROUTE_VERSION: u32 = 1;
+
+/// Give the state line of the voice route `route` with its line end, or an
+/// empty text for an empty route (the fixed flow).
+pub fn encode_route(route: &sounder_core::route::RoutePatch) -> String {
+    if route.is_empty() {
+        return String::new();
+    }
+    // A route has only names and numbers: the RON text does not fail.
+    let text = ron::to_string(route).unwrap_or_default();
+    format!("{ROUTE_WORD} {ROUTE_VERSION} {text}\n")
+}
+
+/// Read the route line of a state text. A state without a line, with a
+/// line of another version or with a bad line gives the fixed flow.
+pub fn decode_route(state: &str) -> sounder_core::route::RoutePatch {
+    state
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix(ROUTE_WORD)?.strip_prefix(' ')?;
+            let (version, text) = rest.split_once(' ')?;
+            (version.parse() == Ok(ROUTE_VERSION)).then_some(text)
+        })
+        .and_then(|text| ron::from_str::<sounder_core::route::RoutePatch>(text).ok())
+        .map(sounder_core::route::RoutePatch::normalized)
+        .unwrap_or_default()
+}
+
 /// Read the state text of a built-in device into a full list of values.
 ///
 /// A parameter that the text does not name gets its default value, so a
@@ -134,11 +166,13 @@ pub fn decode_values(params: &[ParamInfo], state: &[u8]) -> Result<Vec<f32>, Str
     let text = std::str::from_utf8(state).map_err(|_| "The preset is not text.".to_owned())?;
     let mut values: Vec<f32> = params.iter().map(|info| info.default).collect();
     // The kit line of a synth preset has the routes (see [`sounder_synths::kit`]),
-    // the wavetable line has the tables (see [`encode_waves`]).
+    // the wavetable line has the tables (see [`encode_waves`]), the route
+    // line the voice route (see [`encode_route`]).
     let values_only = |line: &&str| {
         !line.is_empty()
             && !line.starts_with(sounder_synths::kit::KIT_WORD)
             && !line.starts_with(WAVES_WORD)
+            && !line.starts_with(&format!("{ROUTE_WORD} "))
     };
     for line in text.lines().map(str::trim).filter(values_only) {
         let (name, value) = line

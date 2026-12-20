@@ -818,6 +818,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Params(track) => views::print_params(controller.project(), track),
         ConsoleCommand::Mod(track, command) => run_mod(controller, track, command),
         ConsoleCommand::Wavetable(track, command) => run_wavetable(controller, track, command),
+        ConsoleCommand::Route(track, command) => run_route(controller, track, command),
         ConsoleCommand::Param(track, index, value) => controller
             .set_instrument_param(track, index, value)
             .map(|value| {
@@ -1838,10 +1839,103 @@ fn run_wavetable(
     Ok(())
 }
 
+/// Run a console `route` command and show the route of the track.
+fn run_route(
+    controller: &mut Controller,
+    track: TrackId,
+    command: console::RouteCommand,
+) -> Result<(), String> {
+    use console::RouteCommand;
+    use controller::mods::ModOwner;
+
+    let owner = ModOwner::Track(track);
+    match command {
+        RouteCommand::List => {}
+        RouteCommand::Preset(preset) => {
+            controller.route_preset(owner, preset)?;
+            say!("Route preset: {}.", preset.name());
+        }
+        RouteCommand::Link(from, to, level) => controller.link_nodes(owner, from, to, level)?,
+        RouteCommand::Unlink(from, to) => controller.unlink_nodes(owner, from, to)?,
+        RouteCommand::Response(filter, points) => {
+            controller.set_filter_response(owner, filter, points)?;
+        }
+    }
+    let route = controller.route(owner)?.clone();
+    let links = controller.route_links(owner)?;
+    let schedule =
+        sounder_dsp::synth2::route::Schedule::compile(&sounder_core::route::RoutePatch {
+            links: links.clone(),
+            ..Default::default()
+        });
+    let delayed = schedule.delayed_links();
+    if route.links.is_empty() {
+        say!("Fixed flow (no drawn links):");
+    }
+    for link in &links {
+        let note = if delayed.contains(&(link.from, link.to)) {
+            " (frame before)"
+        } else {
+            ""
+        };
+        say!("  {} -> {}  {:.2}{note}", link.from, link.to, link.level);
+    }
+    let order: Vec<&str> = schedule.order().iter().map(|n| n.name()).collect();
+    say!("Order: {}", order.join(", "));
+    for (filter, points) in route.responses.iter().enumerate() {
+        if !points.is_empty() {
+            let points: Vec<String> = points.iter().map(|[x, y]| format!("{x}:{y}")).collect();
+            say!("Filter {} response: {}", filter + 1, points.join(","));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::controller::offline_controller;
+
+    #[test]
+    fn route_lines_build_the_route_of_the_stop_condition() {
+        use sounder_core::route::Node;
+        let mut controller = offline_controller();
+        let track = controller
+            .add_track(
+                crate::controller::NewTrack::Midi(Some(
+                    crate::controller::InstrumentChoice::Builtin(
+                        sounder_engine::InstrumentKind::Synth2,
+                    ),
+                )),
+                None,
+            )
+            .unwrap();
+        // Osc 1 → filter 1 → fold → filter 2, next to osc 2 → comb.
+        for line in [
+            "route N unlink osc2 filter1",
+            "route N unlink filter1 filter2",
+            "route N link filter1 fx1",
+            "route N link fx1 filter2",
+            "route N link osc2 fx2",
+            "route N link fx2 out",
+            "param N 199 4",
+            "param N 205 6",
+        ] {
+            let line = line.replace('N', &track.to_string());
+            run_window_line(&mut controller, &line).unwrap();
+        }
+        let answer = run_window_line(&mut controller, &format!("route {track}")).unwrap();
+        assert!(
+            answer.contains("Order: Filter 1, FX 1, Filter 2, FX 2, Out"),
+            "{answer}"
+        );
+        assert!(answer.contains("FX 2 -> Out  1.00"), "{answer}");
+        let owner = crate::controller::mods::ModOwner::Track(track);
+        let route = controller.route(owner).unwrap();
+        assert_eq!(route.level(Node::Osc(1), Node::Filter(0)), None);
+        assert!(run_window_line(&mut controller, &format!("route {track} link out osc1")).is_err());
+        controller.shutdown();
+    }
 
     #[test]
     fn window_lines_run_commands_and_give_errors() {

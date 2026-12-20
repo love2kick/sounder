@@ -119,6 +119,12 @@ pub struct ChainInstrument {
         skip_serializing_if = "sounder_core::wave::WavePatch::is_empty"
     )]
     pub waves: sounder_core::wave::WavePatch,
+    /// The voice route and the drawn filter responses (Synth v2).
+    #[serde(
+        default,
+        skip_serializing_if = "sounder_core::route::RoutePatch::is_empty"
+    )]
+    pub route: sounder_core::route::RoutePatch,
 }
 
 impl ChainInstrument {
@@ -134,6 +140,7 @@ impl ChainInstrument {
             zones: Vec::new(),
             mods: self.mods.clone(),
             waves: self.waves.clone(),
+            route: self.route.clone(),
         }
     }
 

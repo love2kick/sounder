@@ -2091,6 +2091,61 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-029 Voice route, insert effects and new filter types of Synth v2
+
+Source: phase 106 (part 1).
+
+Done by: automatic in part. `the_classic_links_sound_like_the_fixed_flow`,
+`a_drawn_route_plays_filters_and_inserts_in_series_and_in_parallel`,
+`a_loud_feedback_loop_and_phase_links_stay_finite`,
+`each_new_filter_type_plays_and_stays_finite`, `a_swap_to_a_new_route_has_no_click`,
+`a_graph_swap_moves_a_new_voice_route_into_the_running_synth`, the insert and filter
+tests, the real-time test and the preset null test check the data and the audio. A person
+listens.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` and play it. Then open a copy of
+   `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with Synth v2 (track N). Open the console (or ask an agent for MCP
+   `console`). Type `route N`.
+3. Type these lines (the stop condition of phase 106):
+   `route N preset serial`, `route N unlink osc2 filter1`, `route N unlink filter1 filter2`,
+   `route N link filter1 fx1`, `route N link fx1 filter2`, `route N link osc2 fx2`,
+   `route N link fx2 out`, `param N 199 4` (FX 1 type: Fold), `param N 200 0.8`,
+   `param N 205 6` (FX 2 type: Comb), `param N 209 0.9` (FX 2 feedback). Then `route N`.
+4. Play held notes and chords on the computer keyboard while you type
+   `param N 200 0.2` and `param N 200 1`.
+5. While a chord plays, type `route N link filter2 filter1 0.5`, then
+   `route N link filter2 filter1 1.5`.
+6. Set filter 1 to each new type with `param N 36 <STEP>` (9 SVF morph, 10 Diode,
+   11 Sallen-Key, 12 Comb +, 13 Comb -, 14 Phaser, 15 Vowel, 16 Drawn). For each type play
+   a note and drag "Filter 1 cutoff", "Filter 1 resonance" and "Filter 1 morph" on the
+   Filter page or with `param`.
+7. Type `route N response 1 0:0.5,0.45:1,0.55:0,1:0.5` with filter 1 on "Drawn".
+8. Drag the chip "LFO 1" onto a knob, or type `mod N add "LFO 1" "FX 1 amount" 0.5`.
+9. Type `route N preset fx` and `route N preset parallel`. Press Ctrl+Z several times.
+10. Save the project, close it and open it again. Save a user preset of the synth and load
+    it on a new Synth v2 track.
+
+Expected:
+- Step 1: the songs sound as before phase 106.
+- Step 2: the console shows the links of the fixed flow and the order "Filter 1,
+  Filter 2, Out".
+- Step 3: the order is "Filter 1, FX 1, Filter 2, FX 2, Out" (or with FX 2 earlier). The
+  sound is oscillator 1 folded between the filters next to a metallic comb on
+  oscillator 2.
+- Step 4: more fold gives more high harmonics. No click while you type.
+- Step 5: the console marks the link from filter 2 to filter 1 as "(frame before)". The
+  loop adds a ring but stays in range. A change of the links gives a short dip (5 ms),
+  no click.
+- Step 6: each type plays. Diode and Sallen-Key scream at a high resonance. The combs
+  ring at the cutoff. The phaser makes notches. Vowel speaks with the morph.
+- Step 7: the drawn filter boosts below the cutoff and cuts above it.
+- Step 8: the fold moves with the LFO.
+- Step 9: each preset changes the sound. Each step undoes alone.
+- Step 10: the route and the inserts come back after the load and with the preset.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

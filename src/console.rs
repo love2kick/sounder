@@ -328,6 +328,19 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
                       frame N or remove it.
   wavetable <TRACK> <OSC> stretch <AMOUNT>  Stretch the distances between the harmonics
                       (-0.5 to 3) from 0 on the first frame to AMOUNT on the last frame.
+  route <TRACK>       Show the voice route of the Synth v2 of a track: the links, the order
+                      of the nodes and the links that read the frame before (feedback).
+  route <TRACK> preset serial|parallel|fx  Put a ready route: classic serial, parallel,
+                      or filter into FX (filter 1, filter 2, FX 1, FX 2).
+  route <TRACK> link <FROM> <TO> [LEVEL]  Link two nodes (level -2 to 2, default 1).
+                      Nodes: osc1 osc2 osc3 sub noise ring filter1 filter2 fx1 fx2 fx3
+                      fx4 out. A link into an oscillator modulates its phase. Set the
+                      inserts with `param`: \"FX 1 type\" (Soft drive, Hard drive, Tube
+                      drive, Fold, Crush, Comb, Shift, Ring, Delay, Formant) and so on.
+  route <TRACK> unlink <FROM> <TO>  Remove a link. No links: the fixed flow.
+  route <TRACK> response <1|2> <X:Y,...>|off  Set the response of the \"Drawn\" type of
+                      a filter: x from 4 octaves below to 4 above the cutoff, y from
+                      -24 dB to +24 dB (0.5 is 0 dB).
   mod <TRACK> lfo|env|lane <N> <NAME=VALUE>...  Change LFO 3 to 8, Env 4 to 6 or
                       lane 1 to 4, for example `mod 3 lfo 3 rate=4 shape=square`.
                       LFO: rate (Hz), sync (quarter notes, 0 is free), mode
@@ -804,6 +817,8 @@ pub enum ConsoleCommand {
     Mod(TrackId, ModCommand),
     /// Show or change the user wavetables of the Synth v2 of a track.
     Wavetable(TrackId, WavetableCommand),
+    /// Show or change the voice route of the Synth v2 of a track.
+    Route(TrackId, RouteCommand),
     /// Load a sample into the sampler of a track (index 0) or into a drum pad.
     Sample(TrackId, usize, PathBuf),
     /// Copy a MIDI slot clip to the timeline (track, scene index, bar, repeats).
@@ -1158,6 +1173,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
     }
     if let Some(rest) = line.trim_start().strip_prefix("wavetable ") {
         return parse_wavetable(rest).map(Some);
+    }
+    if let Some(rest) = line.trim_start().strip_prefix("route ") {
+        return parse_route(rest).map(Some);
     }
     // A path can have spaces: `loadslot` takes the rest of the line after the slot.
     if let Some(rest) = line.trim_start().strip_prefix("loadslot ") {
@@ -2388,6 +2406,80 @@ pub enum WavetableCommand {
     ),
 }
 
+/// A change of the voice route of a Synth v2 (console `route`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RouteCommand {
+    /// Show the route.
+    List,
+    /// Put a ready route.
+    Preset(crate::controller::RoutePreset),
+    /// Link two nodes with a level.
+    Link(sounder_core::route::Node, sounder_core::route::Node, f32),
+    /// Remove a link.
+    Unlink(sounder_core::route::Node, sounder_core::route::Node),
+    /// Set the drawn response of a filter (from 0, no points: the default).
+    Response(usize, Vec<[f32; 2]>),
+}
+
+/// Read the words after `route`.
+fn parse_route(rest: &str) -> Result<ConsoleCommand, String> {
+    use crate::controller::RoutePreset;
+    use sounder_core::route::Node;
+    let message = "Type `route <TRACK>`, `route <TRACK> preset serial|parallel|fx`, \
+                   `route <TRACK> link <FROM> <TO> [LEVEL]`, `route <TRACK> unlink <FROM> <TO>` \
+                   or `route <TRACK> response <1|2> <X:Y,...>|off`.";
+    let words = quoted_words(rest)?;
+    let node = |word: &str| {
+        Node::parse(word).ok_or_else(|| {
+            format!(
+                "`{word}` is not a node. Type osc1, osc2, osc3, sub, noise, ring, filter1, \
+                 filter2, fx1 to fx4 or out."
+            )
+        })
+    };
+    let (track, command) = match words.as_slice() {
+        [track] => (track, RouteCommand::List),
+        [track, preset, name] if preset == "preset" => (
+            track,
+            RouteCommand::Preset(RoutePreset::parse(name).ok_or_else(|| {
+                format!("`{name}` is not a route preset. Type serial, parallel or fx.")
+            })?),
+        ),
+        [track, link, from, to, level @ ..] if link == "link" && level.len() <= 1 => {
+            let level = level.first().map_or(Ok(1.0), |l| parse_number(l))?;
+            (track, RouteCommand::Link(node(from)?, node(to)?, level))
+        }
+        [track, unlink, from, to] if unlink == "unlink" => {
+            (track, RouteCommand::Unlink(node(from)?, node(to)?))
+        }
+        [track, response, filter, points] if response == "response" => {
+            let filter = match filter.as_str() {
+                "1" => 0,
+                "2" => 1,
+                _ => return Err(format!("`{filter}` is not a filter. Type 1 or 2.")),
+            };
+            (track, RouteCommand::Response(filter, parse_points(points)?))
+        }
+        _ => return Err(message.into()),
+    };
+    Ok(ConsoleCommand::Route(parse_track(track)?, command))
+}
+
+/// Read points `x:y,x:y,...`, or `off` for no points.
+fn parse_points(text: &str) -> Result<Vec<[f32; 2]>, String> {
+    if text == "off" {
+        return Ok(Vec::new());
+    }
+    text.split(',')
+        .map(|point| {
+            let (x, y) = point.trim().split_once(':').ok_or_else(|| {
+                format!("`{point}` is not a point. Type x:y, for example 0.5:0.8.")
+            })?;
+            Ok([parse_number(x)?, parse_number(y)?])
+        })
+        .collect()
+}
+
 /// Read the words after `wavetable`.
 fn parse_wavetable(rest: &str) -> Result<ConsoleCommand, String> {
     use sounder_dsp::wavebank::TableForm;
@@ -2429,22 +2521,10 @@ fn parse_wavetable(rest: &str) -> Result<ConsoleCommand, String> {
         [track, n, word, rest @ ..] if WAVE_EDITS.contains(&word.as_str()) => {
             (track, parse_wave_edit(osc(n)?, word, rest)?)
         }
-        [track, n, remap, points] if remap == "remap" => {
-            let points = if points == "off" {
-                Vec::new()
-            } else {
-                points
-                    .split(',')
-                    .map(|point| {
-                        let (x, y) = point.trim().split_once(':').ok_or_else(|| {
-                            format!("`{point}` is not a point. Type x:y, for example 0.5:0.8.")
-                        })?;
-                        Ok([parse_number(x)?, parse_number(y)?])
-                    })
-                    .collect::<Result<_, String>>()?
-            };
-            (track, WavetableCommand::Remap(osc(n)?, points))
-        }
+        [track, n, remap, points] if remap == "remap" => (
+            track,
+            WavetableCommand::Remap(osc(n)?, parse_points(points)?),
+        ),
         _ => return Err(message.into()),
     };
     Ok(ConsoleCommand::Wavetable(parse_track(track)?, command))
@@ -4349,6 +4429,51 @@ mod tests {
         assert_eq!(request.file_type, FileType::Mp3);
         assert!(parse("export 192 x.wav").is_err());
         assert!(parse("export wav 48k x").is_err());
+    }
+
+    #[test]
+    fn reads_route_commands() {
+        use super::RouteCommand;
+        use crate::controller::RoutePreset;
+        use sounder_core::route::Node;
+        let command = |words| match parse(words) {
+            Ok(Some(ConsoleCommand::Route(TrackId(3), command))) => command,
+            other => panic!("{words}: {other:?}"),
+        };
+        assert_eq!(command("route 3"), RouteCommand::List);
+        assert_eq!(
+            command("route 3 preset fx"),
+            RouteCommand::Preset(RoutePreset::FilterIntoFx)
+        );
+        assert_eq!(
+            command("route 3 link osc1 filter1"),
+            RouteCommand::Link(Node::Osc(0), Node::Filter(0), 1.0)
+        );
+        assert_eq!(
+            command("route 3 link fx2 \"Osc 3\" -0.5"),
+            RouteCommand::Link(Node::Insert(1), Node::Osc(2), -0.5)
+        );
+        assert_eq!(
+            command("route 3 unlink filter2 out"),
+            RouteCommand::Unlink(Node::Filter(1), Node::Out)
+        );
+        assert_eq!(
+            command("route 3 response 2 0:0.5,1:0.2"),
+            RouteCommand::Response(1, vec![[0.0, 0.5], [1.0, 0.2]])
+        );
+        assert_eq!(
+            command("route 3 response 1 off"),
+            RouteCommand::Response(0, Vec::new())
+        );
+        for bad in [
+            "route 3 link osc4 out",
+            "route 3 preset nope",
+            "route 3 response 3 off",
+            "route 3 link osc1",
+            "route 3 response 1 0.5",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

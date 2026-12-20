@@ -823,6 +823,9 @@ pub struct InstrumentModel {
     /// The user wavetables and the remap curves of the oscillators (Synth
     /// v2). Empty for the other kinds.
     pub waves: sounder_core::wave::WavePatch,
+    /// The voice route and the drawn filter responses (Synth v2). Empty for
+    /// the other kinds and for the fixed flow.
+    pub route: sounder_core::route::RoutePatch,
 }
 
 impl InstrumentModel {

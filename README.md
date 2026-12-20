@@ -821,7 +821,7 @@ limit: a first test with `alsa:null` (a device that never waits) got
   input of a track (MIDI input, computer keyboard, pad clicks). The clip
   notes go past it. The controller keeps one repeat track and sets it on
   each new graph.
-- The synth (`sounder_dsp::synth2`, `InstrumentKind::Synth2`) has 159
+- The synth (`sounder_dsp::synth2`, `InstrumentKind::Synth2`) has 222
   parameters in a fixed index order (constants in the module). The classic
   synth (`sounder_dsp::synth`, `InstrumentKind::Synth`) stays for old
   projects: `crates/sounder-engine/tests/classic_synth.rs` renders a version
@@ -841,8 +841,16 @@ limit: a first test with `alsa:null` (a device that never waits) got
   from the instrument scope queue (`Command::SetInstrumentScope`,
   `EngineHandle::read_instrument_scope`): one track at a time, lock-free.
 - The shared filters are in `sounder_dsp::filter`: `Svf`, `StackedSvf` (12
-  and 24 dB, also the filter of Supernova), `Ladder` and `Formant`. The
+  and 24 dB, also the filter of Supernova), `Ladder` and `Formant`, and in
+  `filter::more` `Diode`, `SallenKey`, `Phaser`, `Comb` and `Drawn`. The
   glide (`sounder_dsp::glide`) is shared with the synth plugins.
+- The voice route of the synth (`sounder_core::route::RoutePatch`, model
+  field `route`) compiles in the graph build into a flat `Schedule`
+  (`synth2::route`, fixed arrays). A graph swap moves the new route into the
+  running synth with `Instrument::voice_route` and `VoiceRoute::take_from`:
+  the boxes change places, the audio thread does not allocate. The insert
+  effects of a voice are in `synth2::insert`. An empty route is the fixed
+  flow: the voices take their older code.
 
 ### Racks
 

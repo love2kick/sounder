@@ -901,11 +901,12 @@ fn instrument_node(
     };
     let instrument: Box<dyn Instrument> = match model.kind {
         InstrumentKind::Synth => Box::new(Synth::new(rate, &model.params)),
-        InstrumentKind::Synth2 => Box::new(Synth2::with_patch(
+        InstrumentKind::Synth2 => Box::new(Synth2::with_route(
             rate,
             &model.params,
             &model.mods,
             &model.waves,
+            &model.route,
         )),
         InstrumentKind::Sampler if model.zones.is_empty() => {
             Box::new(Sampler::new(rate, &model.params, sample(0)))
@@ -1136,6 +1137,13 @@ impl RenderGraph {
                 && node.instrument.latency() == old_node.instrument.latency()
             {
                 std::mem::swap(&mut node.instrument, &mut old_node.instrument);
+                // The running synth takes the voice route of the new one.
+                if let (Some(running), Some(fresh)) = (
+                    node.instrument.voice_route(),
+                    old_node.instrument.voice_route(),
+                ) {
+                    running.take_from(fresh);
+                }
                 node.instrument.set_params(&node.params);
                 moved = true;
             }
@@ -3123,6 +3131,7 @@ mod tests {
                     zones: Vec::new(),
                     mods: Default::default(),
                     waves: Default::default(),
+                    route: Default::default(),
                 }),
             );
             let mut graph = compile(&project, RATE);
@@ -3426,6 +3435,7 @@ mod tests {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         };
         let keys = project.add_midi_track("Keys", Some(instrument));
         let gate = project
@@ -3784,12 +3794,64 @@ mod tests {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut graph = compile(&project, RATE);
         graph.track_note(track, 60, 100);
         let out = run(&mut graph, &mut playing_transport(), 4_000);
         assert!(out.iter().any(|s| s.abs() > 0.01));
+    }
+
+    #[test]
+    fn a_graph_swap_moves_a_new_voice_route_into_the_running_synth() {
+        use sounder_core::route::{Link, Node};
+        let mut project = Project::new();
+        let instrument = sounder_model::InstrumentModel {
+            kind: InstrumentKind::Synth2,
+            params: sounder_dsp::param::defaults(&sounder_dsp::synth2::PARAMS),
+            samples: Vec::new(),
+            plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
+            zones: Vec::new(),
+            mods: Default::default(),
+            waves: Default::default(),
+            route: Default::default(),
+        };
+        let track = project.add_midi_track("synth", Some(instrument));
+        let mut transport = playing_transport();
+        let mut old = compile(&project, RATE);
+        old.track_note(track, 57, 100);
+        run(&mut old, &mut transport, 4_800);
+        // Oscillator 2 only: the note keeps playing through the swap with the new route.
+        let route = &mut project
+            .track_mut(track)
+            .unwrap()
+            .instrument
+            .as_mut()
+            .unwrap()
+            .route;
+        route.links = vec![Link::new(Node::Osc(1), Node::Out)];
+        let mut new = compile(&project, RATE);
+        new.take_state_from(&mut old);
+        let out = run(&mut new, &mut transport, 4_800);
+        let quiet = out[230..250].iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        let after = out[2_400..].iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        assert!(
+            quiet < 0.5 * after,
+            "the voices fade around the swap: {quiet} {after}"
+        );
+        assert!(after > 0.01, "the note goes on: {after}");
+        let node = new.track_mut(track).unwrap().instrument.as_mut().unwrap();
+        let order = node
+            .instrument
+            .voice_route()
+            .unwrap()
+            .current()
+            .schedule()
+            .order();
+        assert_eq!(order, vec![Node::Out]);
     }
 
     #[test]
@@ -3833,6 +3895,7 @@ mod tests {
                 zones: Vec::new(),
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             };
             let mut project = Project::new();
             let track = project.add_midi_track("sampler", Some(instrument));
@@ -3886,6 +3949,7 @@ mod tests {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         };
         let track = project.add_midi_track("drums", Some(instrument));
         let peak = |project: &Project, note: u8| {

@@ -258,6 +258,7 @@ impl Controller {
             sample: None,
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         };
         self.put_chain_instrument(track, index, Some(instrument))
     }

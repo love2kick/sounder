@@ -82,6 +82,9 @@
 //! 19. Factory wavetables: an unedited factory table has its name and the
 //!     maker version (`factory`) instead of the samples. The load makes the
 //!     samples again. Tables with samples load as before.
+//! 20. Voice routes: instruments have the voice route and the drawn filter
+//!     responses of Synth v2 (`route`). An instrument of an older file has
+//!     none: the fixed flow. The new field has a default.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -119,7 +122,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 19;
+pub const FORMAT_VERSION: u32 = 20;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -326,6 +329,12 @@ pub struct InstrumentFile {
         skip_serializing_if = "sounder_core::wave::WavePatch::is_empty"
     )]
     pub waves: sounder_core::wave::WavePatch,
+    /// The voice route and the drawn filter responses of Synth v2 (version 20 and later).
+    #[serde(
+        default,
+        skip_serializing_if = "sounder_core::route::RoutePatch::is_empty"
+    )]
+    pub route: sounder_core::route::RoutePatch,
 }
 
 /// A track in a project file.
@@ -599,6 +608,7 @@ impl ProjectFile {
                         },
                         mods: instrument.mods.clone(),
                         waves: instrument.waves.clone(),
+                        route: instrument.route.clone(),
                     }),
                     armed: track.armed,
                     midi_out: false,
@@ -815,6 +825,7 @@ impl ProjectFile {
                         zones: instrument.zones,
                         mods: instrument.mods.normalized(),
                         waves: instrument.waves.normalized(),
+                        route: instrument.route.normalized(),
                     }
                 });
                 TrackModel {
@@ -1352,6 +1363,7 @@ mod tests {
                 zones: Vec::new(),
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             }),
         );
         let id = project.new_clip_id();
@@ -1521,6 +1533,7 @@ mod tests {
                 zones: Vec::new(),
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             }),
         );
         let device = project
@@ -1809,6 +1822,7 @@ mod tests {
                 zones: Vec::new(),
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             }),
         );
         let clip = project
@@ -1883,6 +1897,7 @@ mod tests {
                 }],
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             }),
         );
         project.set_midi_input_track(sampler, Some(source)).unwrap();
@@ -2349,6 +2364,7 @@ mod tests {
             sample: Some(3),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         });
         chain.keys = Zone { low: 10, high: 20 };
         let synth = project.add_midi_track(
@@ -2366,6 +2382,7 @@ mod tests {
                 zones: Vec::new(),
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             }),
         );
         let (file, _) = ProjectFile::new(&project, transport(), None);

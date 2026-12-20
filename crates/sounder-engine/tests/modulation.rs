@@ -81,6 +81,7 @@ fn synth_with_lfo(amount: f32) -> Project {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     let note = Note {

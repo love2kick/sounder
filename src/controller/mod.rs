@@ -59,6 +59,7 @@ mod presets;
 mod preview;
 mod project;
 mod racks;
+mod route;
 mod routing;
 mod sampler_warp;
 mod scenes;
@@ -86,6 +87,7 @@ pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, s
 pub use preview::{PREVIEW_TEMPO, PresetFacts};
 pub use project::{Exporter, engine_settings, export_text, read_project, transport_file};
 pub use racks::ChainChange;
+pub use route::RoutePreset;
 pub use routing::KEYBOARD_PORT_NAME;
 pub use surfaces::open_surface_index;
 pub use tracks::{InstrumentChoice, NewTrack};

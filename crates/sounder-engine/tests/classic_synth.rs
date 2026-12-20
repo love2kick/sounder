@@ -75,6 +75,7 @@ fn write_fixture() {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     let note = |start: f64, pitch: u8, velocity: u8| Note {

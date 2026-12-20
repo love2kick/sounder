@@ -1091,3 +1091,232 @@ fn the_tables_make_a_new_instance_key() {
     let again = Synth2::with_patch(RATE, &values, &mods, &sine_square());
     assert_eq!(with.instance_key(), again.instance_key());
 }
+
+/// Give the synth with the plain values `values` and the route `links`.
+fn routed(values: &[f32], links: Vec<sounder_core::route::Link>) -> Synth2 {
+    let route = RoutePatch {
+        links,
+        ..RoutePatch::default()
+    };
+    Synth2::with_route(
+        RATE,
+        values,
+        &ModPatch::default(),
+        &WavePatch::default(),
+        &route,
+    )
+}
+
+/// Give the peak of the difference of two renders in dB.
+fn difference_db(a: &[f32], b: &[f32]) -> f32 {
+    let diff = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0_f32, f32::max);
+    20.0 * diff.max(1e-12).log10()
+}
+
+/// The values of a full sound for the route tests: three oscillators, the
+/// sub, the noise, the ring, two resonant filters.
+fn full_values() -> Vec<f32> {
+    let mut values = defaults(&PARAMS);
+    values[osc_param(2, LEVEL)] = 0.4;
+    values[SUB_LEVEL] = 0.3;
+    values[NOISE_LEVEL] = 0.1;
+    values[RING] = 0.2;
+    values[FILTER2 + FILTER_TYPE] = 3.0;
+    values[FILTER2 + CUTOFF] = 300.0;
+    values[FILTER2 + RESONANCE] = 0.5;
+    values
+}
+
+#[test]
+fn the_classic_links_sound_like_the_fixed_flow() {
+    use sounder_core::route::RoutePatch as Patch;
+    for parallel in [false, true] {
+        let mut values = full_values();
+        values[FILTER_ROUTING] = f32::from(u8::from(parallel));
+        let fixed = note_57(&mut Synth2::new(RATE, &values));
+        let links = note_57(&mut routed(&values, Patch::classic_links(parallel)));
+        let db = difference_db(&fixed, &links);
+        // Only the order of the sums differs.
+        assert!(db < -100.0, "parallel {parallel}: {db} dB");
+        assert!(peak(&fixed) > 0.05);
+    }
+}
+
+#[test]
+fn a_drawn_route_plays_filters_and_inserts_in_series_and_in_parallel() {
+    use sounder_core::route::{Link, Node};
+    // Oscillator 1 into filter 1, a fold and filter 2, next to oscillator 2 into a comb.
+    let mut values = full_values();
+    values[insert_param(0, INSERT_TYPE)] = 4.0;
+    values[insert_param(0, INSERT_AMOUNT)] = 0.8;
+    values[insert_param(1, INSERT_TYPE)] = 6.0;
+    values[insert_param(1, INSERT_FEEDBACK)] = 0.9;
+    let links = vec![
+        Link::new(Node::Osc(0), Node::Filter(0)),
+        Link::new(Node::Filter(0), Node::Insert(0)),
+        Link::new(Node::Insert(0), Node::Filter(1)),
+        Link::new(Node::Filter(1), Node::Out),
+        Link::new(Node::Osc(1), Node::Insert(1)),
+        Link::new(Node::Insert(1), Node::Out),
+    ];
+    let mut synth = routed(&values, links.clone());
+    assert!(synth.route().schedule().is_graph());
+    let out = note_57(&mut synth);
+    assert!(out.iter().all(|s| s.is_finite()));
+    assert!(peak(&out) > 0.05);
+    let fixed = note_57(&mut Synth2::new(RATE, &values));
+    assert!(difference_db(&fixed, &out) > -20.0);
+    // Without the fold the sound has fewer high harmonics.
+    values[insert_param(0, INSERT_TYPE)] = 0.0;
+    let plain = note_57(&mut routed(&values, links));
+    assert!(difference_db(&plain, &out) > -20.0);
+}
+
+#[test]
+fn a_loud_feedback_loop_and_phase_links_stay_finite() {
+    use sounder_core::route::{Link, Node};
+    let mut values = full_values();
+    values[FILTER1 + RESONANCE] = 1.0;
+    values[insert_param(0, INSERT_TYPE)] = 1.0;
+    values[insert_param(0, INSERT_AMOUNT)] = 1.0;
+    let links = vec![
+        Link::new(Node::Osc(0), Node::Filter(0)),
+        Link::new(Node::Filter(0), Node::Insert(0)),
+        Link {
+            level: 2.0,
+            ..Link::new(Node::Insert(0), Node::Filter(0))
+        },
+        Link {
+            level: 2.0,
+            ..Link::new(Node::Insert(0), Node::Osc(0))
+        },
+        Link {
+            level: 2.0,
+            ..Link::new(Node::Filter(0), Node::Osc(1))
+        },
+        Link::new(Node::Osc(1), Node::Out),
+        Link::new(Node::Insert(0), Node::Out),
+    ];
+    let mut synth = routed(&values, links);
+    for note in [33, 57, 96] {
+        synth.note_on(note, 127);
+    }
+    let out = left(&mut synth, 48_000);
+    assert!(out.iter().all(|s| s.is_finite() && s.abs() < 4.0));
+    assert!(peak(&out) > 0.05);
+}
+
+#[test]
+fn each_new_filter_type_plays_and_stays_finite() {
+    for (step, name) in FILTER_TYPES.iter().enumerate().skip(9) {
+        for oversample in [0.0, 1.0] {
+            let mut values = full_values();
+            values[FILTER1 + FILTER_TYPE] = step as f32;
+            values[FILTER1 + RESONANCE] = 0.9;
+            values[FILTER1_MORPH] = 0.4;
+            values[FILTER2 + FILTER_TYPE] = step as f32 + 1.0;
+            values[FILTER2_MORPH] = 0.7;
+            values[OVERSAMPLE] = oversample;
+            let out = note_57(&mut Synth2::new(RATE, &values));
+            assert!(out.iter().all(|s| s.is_finite()), "{name}");
+            assert!(
+                peak(&out) > 0.005 && peak(&out) < 2.0,
+                "{name}: {}",
+                peak(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_morph_moves_the_svf_from_low_pass_to_high_pass() {
+    let brightness = |morph: f32| {
+        let values = plain(&[
+            (FILTER1 + FILTER_TYPE, 9.0),
+            (FILTER1 + CUTOFF, 500.0),
+            (FILTER1_MORPH, morph),
+        ]);
+        let out = note_57(&mut Synth2::new(RATE, &values));
+        magnitude(&out[4_800..], 3_520.0, RATE) / magnitude(&out[4_800..], 220.0, RATE)
+    };
+    assert!(brightness(0.66) > 10.0 * brightness(0.0));
+}
+
+#[test]
+fn a_comb_filter_starts_each_note_with_empty_lines() {
+    let values = plain(&[
+        (FILTER1 + FILTER_TYPE, 12.0),
+        (FILTER1 + RESONANCE, 1.0),
+        (AMP_ENV + RELEASE, 0.001),
+    ]);
+    let mut synth = Synth2::new(RATE, &values);
+    synth.note_on(57, 100);
+    left(&mut synth, 4_800);
+    synth.note_off(57);
+    left(&mut synth, 4_800);
+    synth.note_on(60, 100);
+    let mut again = Synth2::new(RATE, &values);
+    again.note_on(60, 100);
+    // Voice 1 plays the second note with fresh lines: the start matches a new synth.
+    let (a, b) = (left(&mut synth, 200), left(&mut again, 200));
+    assert!(difference_db(&a, &b) < -60.0, "{}", difference_db(&a, &b));
+}
+
+#[test]
+fn routes_can_move_the_inserts_and_the_morph() {
+    for index in [
+        FILTER1_MORPH,
+        FILTER2_MORPH,
+        insert_param(0, INSERT_AMOUNT),
+        insert_param(3, INSERT_FREQ),
+        insert_param(2, INSERT_FEEDBACK),
+        insert_param(1, INSERT_MIX),
+    ] {
+        assert!(is_mod_target(index), "{}", PARAMS[index].name);
+    }
+    assert!(!is_mod_target(insert_param(0, INSERT_TYPE)));
+    assert!(!is_mod_target(insert_param(0, INSERT_KEY)));
+    assert_eq!(PARAMS[insert_param(3, INSERT_MIX)].name, "FX 4 mix");
+    assert_eq!(PARAMS[FILTER2_MORPH].name, "Filter 2 morph");
+}
+
+#[test]
+fn a_swap_to_a_new_route_has_no_click() {
+    use sounder_core::route::{Link, Node};
+    let values = full_values();
+    let mut synth = routed(&values, RoutePatch::classic_links(false));
+    synth.note_on(45, 100);
+    let before = left(&mut synth, 9_600);
+    let mut fresh = routed(
+        &values,
+        vec![
+            Link::new(Node::Osc(0), Node::Filter(1)),
+            Link::new(Node::Filter(1), Node::Out),
+        ],
+    );
+    synth
+        .voice_route()
+        .unwrap()
+        .take_from(fresh.voice_route().unwrap());
+    let after = left(&mut synth, 4_800);
+    // The largest step between two samples in the fade stays as in the old and the new sound.
+    let step = |s: &[f32]| {
+        s.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    };
+    let steady = step(&before[4_800..]).max(step(&after[2_400..]));
+    assert!(
+        step(&after[..960]) < 1.2 * steady,
+        "{} {steady}",
+        step(&after[..960])
+    );
+    assert_eq!(
+        synth.route().schedule().order(),
+        vec![Node::Filter(1), Node::Out]
+    );
+}

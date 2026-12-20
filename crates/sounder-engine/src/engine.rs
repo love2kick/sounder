@@ -2002,6 +2002,7 @@ mod tests {
                 zones: Vec::new(),
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             }),
         );
         engine.set_graph(crate::graph::compile(&project, 48_000));
@@ -2187,6 +2188,7 @@ mod tests {
                 zones: Vec::new(),
                 mods: Default::default(),
                 waves: Default::default(),
+                route: Default::default(),
             }),
         );
         project.track_mut(track).unwrap().armed = true;

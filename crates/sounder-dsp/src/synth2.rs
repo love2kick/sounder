@@ -14,9 +14,19 @@
 //!   loop of [`noise`] with a pitch).
 //! - Unison: up to 16 copies of each oscillator with detune and a detune
 //!   curve, stereo spread, blend, a warp spread and a random start phase.
-//! - Two filters in series or in parallel: low, high and band pass with 12 or
-//!   24 dB/octave, notch, a ladder low pass and a formant filter, each with
-//!   drive, key tracking and an envelope amount.
+//! - Two filters: low, high and band pass with 12 or 24 dB/octave, notch, a
+//!   ladder low pass, a formant filter, a state variable filter with a morph
+//!   from low pass to notch, a diode ladder, a Sallen-Key low pass, comb
+//!   filters (+ and -), a phaser, a vowel filter with a morph and a filter
+//!   with a drawn response. Each has drive, key tracking and an envelope
+//!   amount.
+//! - Four insert effects ([`insert`]): drives, a wavefolder, a bit crusher,
+//!   a comb, a frequency shifter, a ring modulator, a small delay and a
+//!   formant filter.
+//! - The voice route ([`route`]): the links between the oscillators, the
+//!   sub, the noise, the ring modulation, the filters, the inserts and the
+//!   output, serial, parallel and with feedback. Without links the filters
+//!   run in series or in parallel ("Filter routing").
 //! - Three ADSR envelopes (amp, filter, mod) with a curve and a velocity amount.
 //! - Two LFOs with a free or a synced rate, a delay and a fade, per voice or
 //!   one for all voices.
@@ -40,7 +50,9 @@
 //!
 //! The user tables and the remap curves are a [`WavePatch`] (see
 //! [`Synth2::with_patch`]): the synth gets them when it is made, outside the
-//! audio thread.
+//! audio thread. The voice route is a [`RoutePatch`] (see
+//! [`Synth2::with_route`]): it compiles when the synth is made, and a graph
+//! swap moves it into the running synth.
 //!
 //! Parameter indices never change: the project files and the automation
 //! keep them. The 16 slots stay parameters, so older projects and presets
@@ -51,13 +63,18 @@ use std::sync::Arc;
 
 use sounder_core::level::db_to_gain;
 use sounder_core::midi::{ControlKind, MPE_BEND_RANGE};
+use sounder_core::route::{INSERTS, Node, RoutePatch};
 use sounder_core::wave::WavePatch;
 
 use crate::approx;
 use crate::device::Device;
 use crate::effects::{Ramps, chorus, echo, reverb};
 use crate::envelope::Adsr;
-use crate::filter::{Formant, Ladder, LadderCoefficients, StackedSvf, SvfTap};
+use crate::filter::{
+    Comb, CombCoefficients, Diode, DiodeCoefficients, Drawn, DrawnCoefficients, Formant, Ladder,
+    LadderCoefficients, Phaser, PhaserCoefficients, SallenKey, SallenKeyCoefficients, StackedSvf,
+    SvfTap, comb_line_length, morph_gains,
+};
 use crate::glide::Glide;
 use crate::instrument::{self, Expression, Instrument, NoteState, Voice, velocity_gain};
 use crate::lfo::{self, Lfo, LfoShape};
@@ -171,7 +188,9 @@ pub const FILTER1: usize = 35;
 pub const FILTER2: usize = 41;
 /// Filter parameter offset: the type (see [`FILTER_TYPES`]; filter 2 has "Off" first).
 pub const FILTER_TYPE: usize = 0;
-/// Filter parameter offset: the cutoff in Hz. The formant filter reads it as the vowel.
+/// Filter parameter offset: the cutoff in Hz. The formant filter reads it as
+/// the vowel, the comb filters as their pitch, the vowel filter as the shift
+/// of the formants (1 kHz: no shift).
 pub const CUTOFF: usize = 1;
 /// Filter parameter offset: the resonance from 0 to 1.
 pub const RESONANCE: usize = 2;
@@ -330,8 +349,48 @@ pub const NOISE_KEY_TRACK: usize = UNISON_CURVE + 4;
 /// Parameter index: the octave of the sub oscillator (one or two octaves below oscillator 1).
 pub const SUB_OCTAVE: usize = UNISON_CURVE + 5;
 
+/// Parameter index: the morph of filter 1, from 0 to 1. The "SVF morph"
+/// type goes from low pass to band pass, high pass and notch, the "Vowel"
+/// type from A to U, the comb filters damp their high harmonics.
+pub const FILTER1_MORPH: usize = SUB_OCTAVE + 1;
+/// Parameter index: the morph of filter 2.
+pub const FILTER2_MORPH: usize = SUB_OCTAVE + 2;
+
+/// Give the index of the morph parameter of the filter with the first parameter `first`.
+pub const fn morph_param(first: usize) -> usize {
+    if first == FILTER1 {
+        FILTER1_MORPH
+    } else {
+        FILTER2_MORPH
+    }
+}
+
+/// Parameter index: the first parameter of insert 1. The parameters of
+/// inserts 2 to 4 follow (see [`insert_param`]).
+pub const INSERT1: usize = SUB_OCTAVE + 3;
+/// The number of parameters of one insert.
+pub const INSERT_PARAMS: usize = 6;
+/// Insert parameter offset: the type (see [`INSERT_TYPES`]).
+pub const INSERT_TYPE: usize = 0;
+/// Insert parameter offset: the amount from 0 to 1 (see [`insert::InsertValues::amount`]).
+pub const INSERT_AMOUNT: usize = 1;
+/// Insert parameter offset: the frequency in Hz (the comb and delay pitch,
+/// the crusher rate, the ring and shift frequency).
+pub const INSERT_FREQ: usize = 2;
+/// Insert parameter offset: the key tracking of the frequency from 0 to 1.
+pub const INSERT_KEY: usize = 3;
+/// Insert parameter offset: the feedback from -1 to 1 (the formant: the resonance).
+pub const INSERT_FEEDBACK: usize = 4;
+/// Insert parameter offset: the mix from 0 to 1.
+pub const INSERT_MIX: usize = 5;
+
+/// Give the index of parameter `offset` of insert `n` (0 to 3).
+pub const fn insert_param(n: usize, offset: usize) -> usize {
+    INSERT1 + n * INSERT_PARAMS + offset
+}
+
 /// The number of parameters.
-pub const PARAM_COUNT: usize = SUB_OCTAVE + 1;
+pub const PARAM_COUNT: usize = INSERT1 + INSERTS * INSERT_PARAMS;
 
 /// The waves of an oscillator.
 pub const WAVES: &[&str] = &["Saw", "Pulse", "Triangle", "Sine", "Table"];
@@ -350,16 +409,53 @@ pub use warp::{WARP_NAMES, WARP_SOURCES};
 /// The waves of the sub oscillator.
 pub const SUB_WAVES: &[&str] = &["Sine", "Square", "Triangle", "Saw"];
 
-/// The filter types, in the order of the steps of filter 1.
+/// The filter types, in the order of the steps of filter 1. The types after
+/// "Formant" come from phase 106: the steps of older projects stay.
 pub const FILTER_TYPES: &[&str] = &[
-    "Low 12", "Low 24", "High 12", "High 24", "Band 12", "Band 24", "Notch", "Ladder", "Formant",
+    "Low 12",
+    "Low 24",
+    "High 12",
+    "High 24",
+    "Band 12",
+    "Band 24",
+    "Notch",
+    "Ladder",
+    "Formant",
+    "SVF morph",
+    "Diode",
+    "Sallen-Key",
+    "Comb +",
+    "Comb -",
+    "Phaser",
+    "Vowel",
+    "Drawn",
 ];
 
 /// The filter types of filter 2: "Off", then [`FILTER_TYPES`].
 const FILTER2_TYPES: &[&str] = &[
-    "Off", "Low 12", "Low 24", "High 12", "High 24", "Band 12", "Band 24", "Notch", "Ladder",
+    "Off",
+    "Low 12",
+    "Low 24",
+    "High 12",
+    "High 24",
+    "Band 12",
+    "Band 24",
+    "Notch",
+    "Ladder",
     "Formant",
+    "SVF morph",
+    "Diode",
+    "Sallen-Key",
+    "Comb +",
+    "Comb -",
+    "Phaser",
+    "Vowel",
+    "Drawn",
 ];
+
+const _: () = assert!(FILTER2_TYPES.len() == FILTER_TYPES.len() + 1);
+
+pub use insert::INSERT_TYPES;
 
 /// The voice modes.
 pub const VOICE_MODES: &[&str] = &["Poly", "Mono", "Legato"];
@@ -473,9 +569,15 @@ pub fn source_name(source: Source) -> &'static str {
 }
 
 /// Tell if a route can modulate parameter `index`: the targets of the slots
-/// ([`TARGETS`]), the key tracking of the filters, the warp amounts, the
-/// warp spread and the noise pitch.
+/// ([`TARGETS`]), the key tracking and the morph of the filters, the warp
+/// amounts, the warp spread, the noise pitch and the amount, frequency,
+/// feedback and mix of the inserts.
 pub fn is_mod_target(index: usize) -> bool {
+    let insert = (INSERT1..PARAM_COUNT).contains(&index)
+        && matches!(
+            (index - INSERT1) % INSERT_PARAMS,
+            INSERT_AMOUNT | INSERT_FREQ | INSERT_FEEDBACK | INSERT_MIX
+        );
     let warp_amount = (OSC_WARPS..UNISON_CURVE).contains(&index)
         && matches!(
             (index - OSC_WARPS) % WARP_PARAMS,
@@ -487,6 +589,9 @@ pub fn is_mod_target(index: usize) -> bool {
         || warp_amount
         || index == UNISON_WARP_SPREAD
         || index == NOISE_PITCH
+        || index == FILTER1_MORPH
+        || index == FILTER2_MORPH
+        || insert
 }
 
 /// The parameters that the routes of the patch modulate sample by sample.
@@ -637,6 +742,18 @@ const fn target(name: &'static str, default: u8) -> ParamInfo {
 
 const fn warp_mode(name: &'static str, group: &'static str) -> ParamInfo {
     ParamInfo::stepped(name, &WARP_NAMES, 0).in_group(group)
+}
+
+const fn insert_type(name: &'static str, group: &'static str) -> ParamInfo {
+    ParamInfo::stepped(name, &INSERT_TYPES, 0).in_group(group)
+}
+
+const fn insert_freq(name: &'static str, group: &'static str) -> ParamInfo {
+    ParamInfo::log(name, 20.0, 20_000.0, 261.63, Unit::Hertz).in_group(group)
+}
+
+const fn insert_feedback(name: &'static str, group: &'static str) -> ParamInfo {
+    ParamInfo::linear(name, -1.0, 1.0, 0.5, Unit::Percent).in_group(group)
 }
 
 const fn slot_on(name: &'static str) -> ParamInfo {
@@ -874,6 +991,33 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     ParamInfo::linear("Noise pitch", -48.0, 48.0, 0.0, Unit::Semitones).in_group("Mixer"),
     part("Noise key track", 0.0, "Mixer"),
     ParamInfo::stepped("Sub octave", &["-1", "-2"], 0).in_group("Mixer"),
+    // The filter morphs and the inserts (phase 106).
+    part("Filter 1 morph", 0.0, "Filter 1"),
+    part("Filter 2 morph", 0.0, "Filter 2"),
+    insert_type("FX 1 type", "FX 1"),
+    part("FX 1 amount", 0.5, "FX 1"),
+    insert_freq("FX 1 freq", "FX 1"),
+    part("FX 1 key track", 1.0, "FX 1"),
+    insert_feedback("FX 1 feedback", "FX 1"),
+    part("FX 1 mix", 1.0, "FX 1"),
+    insert_type("FX 2 type", "FX 2"),
+    part("FX 2 amount", 0.5, "FX 2"),
+    insert_freq("FX 2 freq", "FX 2"),
+    part("FX 2 key track", 1.0, "FX 2"),
+    insert_feedback("FX 2 feedback", "FX 2"),
+    part("FX 2 mix", 1.0, "FX 2"),
+    insert_type("FX 3 type", "FX 3"),
+    part("FX 3 amount", 0.5, "FX 3"),
+    insert_freq("FX 3 freq", "FX 3"),
+    part("FX 3 key track", 1.0, "FX 3"),
+    insert_feedback("FX 3 feedback", "FX 3"),
+    part("FX 3 mix", 1.0, "FX 3"),
+    insert_type("FX 4 type", "FX 4"),
+    part("FX 4 amount", 0.5, "FX 4"),
+    insert_freq("FX 4 freq", "FX 4"),
+    part("FX 4 key track", 1.0, "FX 4"),
+    insert_feedback("FX 4 feedback", "FX 4"),
+    part("FX 4 mix", 1.0, "FX 4"),
 ];
 
 /// The wave of an oscillator.
@@ -942,6 +1086,16 @@ enum FilterKind {
     Svf(SvfTap, bool),
     Ladder,
     Formant,
+    /// A state variable filter with a morph of its outputs.
+    Morph,
+    Diode,
+    SallenKey,
+    /// A comb filter: `true` for the negative feedback.
+    Comb(bool),
+    Phaser,
+    /// A formant filter with the vowel from the morph.
+    Vowel,
+    Drawn,
 }
 
 impl FilterKind {
@@ -956,6 +1110,14 @@ impl FilterKind {
             6 => Self::Svf(SvfTap::Notch, false),
             7 => Self::Ladder,
             8 => Self::Formant,
+            9 => Self::Morph,
+            10 => Self::Diode,
+            11 => Self::SallenKey,
+            12 => Self::Comb(false),
+            13 => Self::Comb(true),
+            14 => Self::Phaser,
+            15 => Self::Vowel,
+            16 => Self::Drawn,
             _ => Self::Svf(SvfTap::Low, false),
         }
     }
@@ -969,6 +1131,50 @@ struct FilterChannel {
     formant: Formant,
     /// The last input, for the interpolation of the oversampling.
     last: f32,
+}
+
+/// The state of the filter types of phase 106 for one side of a filter.
+#[derive(Debug, Clone, Copy, Default)]
+struct MoreFilter {
+    diode: Diode,
+    sallen_key: SallenKey,
+    phaser: Phaser,
+    comb: Comb,
+    drawn: Drawn,
+}
+
+/// The parts of a voice that only the filter types and the inserts of phase
+/// 106 use. They stay out of [`SynthVoice`]: the voice loop keeps its size.
+#[derive(Debug, Clone, Copy, Default)]
+struct VoiceMore {
+    filters: [[MoreFilter; 2]; 2],
+    /// The coefficients of each filter for this control block.
+    coefficients: [Coefficients; 2],
+    /// The settings of the inserts that the route runs.
+    inserts: [InsertFrame; INSERTS],
+}
+
+/// The phase 106 parts of a voice for one filter step: the state of the
+/// voice and its four comb lines.
+struct More<'a> {
+    voice: &'a mut VoiceMore,
+    lines: &'a mut [f32],
+}
+
+/// The coefficients of the filter types of phase 106, made once for each control block.
+#[derive(Debug, Clone, Copy, Default)]
+enum Coefficients {
+    #[default]
+    None,
+    /// The gains of the low, band and high outputs.
+    Morph([f32; 3]),
+    Diode(DiodeCoefficients),
+    SallenKey(SallenKeyCoefficients),
+    Comb(CombCoefficients),
+    Phaser(PhaserCoefficients),
+    /// The vowel and the shift of the formants.
+    Vowel(f32, f32),
+    Drawn(DrawnCoefficients),
 }
 
 /// The settings of one filter for one sample.
@@ -992,8 +1198,9 @@ impl FilterChannel {
     }
 
     /// Filter one sample. The state variable filter must have its coefficients
-    /// (see [`filter_pair`]).
-    fn process(&mut self, input: f32, f: &FilterFrame) -> f32 {
+    /// (see [`filter_pair`]). The types of phase 106 use the state of `more`
+    /// for `slot` (the filter times 2 plus the side).
+    fn process(&mut self, input: f32, f: &FilterFrame, more: &mut More<'_>, slot: usize) -> f32 {
         let input = if f.drive > 0.0 {
             approx::tanh(input * (1.0 + 9.0 * f.drive))
         } else {
@@ -1002,13 +1209,13 @@ impl FilterChannel {
         if f.oversample {
             let middle = 0.5 * (self.last + input);
             self.last = input;
-            0.5 * (self.step(middle, f) + self.step(input, f))
+            0.5 * (self.step(middle, f, more, slot) + self.step(input, f, more, slot))
         } else {
-            self.step(input, f)
+            self.step(input, f, more, slot)
         }
     }
 
-    fn step(&mut self, input: f32, f: &FilterFrame) -> f32 {
+    fn step(&mut self, input: f32, f: &FilterFrame, more: &mut More<'_>, slot: usize) -> f32 {
         match f.kind {
             FilterKind::Svf(tap, steep) => self.svf.process(input, tap, steep),
             FilterKind::Ladder => self.ladder.process_with(input, &f.ladder),
@@ -1017,13 +1224,64 @@ impl FilterChannel {
                 let vowel = (f.cutoff / 20.0).max(1.0).log2() / 1_000.0_f32.log2();
                 self.formant.process(input, vowel, f.resonance, f.rate)
             }
+            _ => self.step_more(input, f, more, slot),
+        }
+    }
+
+    /// Filter one sample with a type of phase 106. Not inlined: the older
+    /// types keep a small loop.
+    #[inline(never)]
+    fn step_more(&mut self, input: f32, f: &FilterFrame, more: &mut More<'_>, slot: usize) -> f32 {
+        let state = &mut more.voice.filters[slot / 2][slot % 2];
+        match &more.voice.coefficients[slot / 2] {
+            Coefficients::Morph(gains) => self.svf.process_mix(input, *gains),
+            Coefficients::Diode(c) => state.diode.process_with(input, c),
+            Coefficients::SallenKey(c) => state.sallen_key.process_with(input, c),
+            Coefficients::Comb(c) => {
+                let len = more.lines.len() / 4;
+                let line = &mut more.lines[slot * len..(slot + 1) * len];
+                state.comb.process_with(input, line, c)
+            }
+            Coefficients::Phaser(c) => state.phaser.process_with(input, c),
+            Coefficients::Vowel(vowel, shift) => {
+                self.formant
+                    .process_shifted(input, *vowel, f.resonance, *shift, f.rate)
+            }
+            Coefficients::Drawn(c) => state.drawn.process_with(input, c),
+            Coefficients::None => input,
+        }
+    }
+}
+
+impl FilterFrame {
+    /// Give the coefficients of a type of phase 106 for the settings of this
+    /// frame, the `morph` and the drawn band gains `drawn`.
+    fn coefficients(&self, morph: f32, drawn: &[f32; crate::filter::DRAWN_BANDS]) -> Coefficients {
+        let (cutoff, resonance, rate) = (self.cutoff, self.resonance, self.rate);
+        match self.kind {
+            FilterKind::Svf(..) | FilterKind::Ladder | FilterKind::Formant => Coefficients::None,
+            FilterKind::Morph => Coefficients::Morph(morph_gains(morph)),
+            FilterKind::Diode => {
+                Coefficients::Diode(DiodeCoefficients::new(cutoff, resonance, rate))
+            }
+            FilterKind::SallenKey => {
+                Coefficients::SallenKey(SallenKeyCoefficients::new(cutoff, resonance, rate))
+            }
+            FilterKind::Comb(negative) => Coefficients::Comb(CombCoefficients::new(
+                cutoff, resonance, negative, morph, rate,
+            )),
+            FilterKind::Phaser => {
+                Coefficients::Phaser(PhaserCoefficients::new(cutoff, resonance, rate))
+            }
+            FilterKind::Vowel => Coefficients::Vowel(morph, (cutoff / 1_000.0).clamp(0.25, 4.0)),
+            FilterKind::Drawn => Coefficients::Drawn(DrawnCoefficients::new(cutoff, drawn, rate)),
         }
     }
 }
 
 /// Set the coefficients of the state variable filters of both sides of a filter.
 fn filter_pair(pair: &mut [FilterChannel; 2], f: &FilterFrame) {
-    if let FilterKind::Svf(..) = f.kind {
+    if let FilterKind::Svf(..) | FilterKind::Morph = f.kind {
         let [first, second] = pair;
         first.svf.set_fast(f.cutoff, f.resonance, f.rate);
         second.svf.copy_coefficients(&first.svf);
@@ -1118,6 +1376,8 @@ struct SynthVoice {
     warp_noise: Noise,
     /// The read place in the noise loop, in samples.
     noise_place: f32,
+    /// Tells if the next frame clears the comb lines and the route state: a new note.
+    fresh_route: bool,
 }
 
 impl SynthVoice {
@@ -1150,6 +1410,7 @@ impl Voice for SynthVoice {
             filter.reset();
         }
         self.filter_cache = [(f32::NAN, 0.0, 0.0); 2];
+        self.fresh_route = true;
         self.filter_env.gate_on();
         self.mod_env.gate_on();
     }
@@ -1387,6 +1648,10 @@ struct Frame<'a> {
     remaps: &'a [Remap; OSCILLATORS],
     /// The loops of the noise oscillator.
     noise_tables: &'static NoiseTables,
+    /// The schedule, the link gains and the drawn responses of the voice route.
+    route: RouteView<'a>,
+    /// Tells if a filter is a comb filter: a new note clears its lines.
+    comb_filters: bool,
 }
 
 impl Frame<'_> {
@@ -1475,6 +1740,14 @@ pub struct Synth2 {
     /// The key of the [`WavePatch`]: 0 without one.
     waves_key: u64,
     noise_tables: &'static NoiseTables,
+    /// The voice route.
+    route: VoiceRoute,
+    /// The delay lines of the comb filters: for each voice, each filter and each side.
+    filter_lines: Box<[f32]>,
+    /// The phase 106 filter and insert state of each voice.
+    more: Box<[VoiceMore]>,
+    /// Tells if a filter is a comb filter.
+    comb_filters: bool,
 }
 
 impl Synth2 {
@@ -1499,6 +1772,19 @@ impl Synth2 {
         values: &[f32],
         mods: &ModPatch,
         waves: &WavePatch,
+    ) -> Self {
+        Self::with_route(sample_rate, values, mods, waves, &RoutePatch::default())
+    }
+
+    /// Make a synth like [`Synth2::with_patch`] with the voice route `route`.
+    /// The route compiles here (see [`route::Schedule::compile`]): call it
+    /// outside the audio thread.
+    pub fn with_route(
+        sample_rate: f32,
+        values: &[f32],
+        mods: &ModPatch,
+        waves: &WavePatch,
+        route: &RoutePatch,
     ) -> Self {
         let ramps = Ramps::new(&PARAMS, values, sample_rate);
         let base: [f32; PARAM_COUNT] = std::array::from_fn(|i| ramps.target(i));
@@ -1550,6 +1836,7 @@ impl Synth2 {
             last_mono: [0.0; OSCILLATORS],
             warp_noise: Noise::new(1),
             noise_place: 0.0,
+            fresh_route: false,
         };
         let mut voices = [voice; VOICES];
         for (index, voice) in voices.iter_mut().enumerate() {
@@ -1623,6 +1910,12 @@ impl Synth2 {
             remaps: waves.remaps.each_ref().map(|points| Remap::new(points)),
             waves_key: waves.key(),
             noise_tables: noise::tables(),
+            route: VoiceRoute::new(route, VOICES, sample_rate),
+            // The oversampling can come on at any time: the lines fit twice the rate.
+            filter_lines: vec![0.0; VOICES * 4 * comb_line_length(2.0 * sample_rate)]
+                .into_boxed_slice(),
+            more: vec![VoiceMore::default(); VOICES].into_boxed_slice(),
+            comb_filters: false,
         };
         for index in DRIVE_ON..=REVERB_MIX {
             synth.update_effect(index);
@@ -1883,6 +2176,10 @@ impl Synth2 {
         self.copies = std::array::from_fn(|osc| Copies::new(osc, &v));
         self.oscs = std::array::from_fn(|osc| OscPlan::new(osc, &self.base, &self.matrix));
         self.filters = std::array::from_fn(|f| FilterPlan::new(f, &self.base, &self.matrix));
+        self.comb_filters = self
+            .filters
+            .iter()
+            .any(|plan| matches!(plan.kind, Some(FilterKind::Comb(_))));
         self.generation = self.generation.wrapping_add(1);
         let base = &self.base;
         let matrix = &self.matrix;
@@ -2047,10 +2344,51 @@ struct VoiceControl {
 }
 
 impl SynthVoice {
-    /// Give the next stereo frame of the voice.
-    fn render(&mut self, frame: &Frame<'_>, scratch: &mut Scratch) -> (f32, f32) {
+    /// Give the next stereo frame of the voice. `lines` has the comb lines of
+    /// the filters of this voice, `more` its phase 106 filter and insert
+    /// state, `route` its route state (`None` for the fixed flow).
+    fn render(
+        &mut self,
+        frame: &Frame<'_>,
+        scratch: &mut Scratch,
+        lines: &mut [f32],
+        more: &mut VoiceMore,
+        route: Option<VoiceState<'_>>,
+    ) -> (f32, f32) {
+        match route {
+            Some(state) => self.render_with::<true>(frame, scratch, lines, more, Some(state)),
+            None => self.render_with::<false>(frame, scratch, lines, more, None),
+        }
+    }
+
+    /// Give the next stereo frame like [`SynthVoice::render`]. `ROUTE` tells
+    /// if `route` is a drawn route: the fixed flow keeps a loop without its steps.
+    #[inline(always)]
+    fn render_with<const ROUTE: bool>(
+        &mut self,
+        frame: &Frame<'_>,
+        scratch: &mut Scratch,
+        lines: &mut [f32],
+        more: &mut VoiceMore,
+        mut route: Option<VoiceState<'_>>,
+    ) -> (f32, f32) {
+        if self.fresh_route {
+            self.fresh_route = false;
+            more.filters = Default::default();
+            if frame.comb_filters {
+                lines.fill(0.0);
+            }
+            if let Some(route) = &mut route {
+                route.clear();
+            }
+        }
+        // The phase modulation of the links into the oscillators: the outputs of the frame before.
+        let phase_in: [f32; OSCILLATORS] = match &route {
+            Some(state) if ROUTE => std::array::from_fn(|osc| state.phase_input(&frame.route, osc)),
+            _ => [0.0; OSCILLATORS],
+        };
         if self.countdown == 0 {
-            self.control(frame, scratch);
+            self.control(frame, scratch, more);
             self.countdown = frame.control_frames;
         }
         self.countdown -= 1;
@@ -2078,6 +2416,7 @@ impl SynthVoice {
         let mut osc1_mono = 0.0;
         let mut osc2_mono = 0.0;
         let mut monos = [0.0; OSCILLATORS];
+        let mut sides_out = [[0.0; 2]; OSCILLATORS];
         let mut noise_source = None;
         let mut wrapped = [None::<f32>; MAX_UNISON];
         for (osc, o) in ctl.oscs.iter().enumerate() {
@@ -2088,6 +2427,11 @@ impl SynthVoice {
                 fm * FM_DEPTH * osc1_mono
             } else {
                 0.0
+            };
+            let phase_shift = if ROUTE {
+                phase_shift + phase_in[osc] * FM_DEPTH
+            } else {
+                phase_shift
             };
             let modulation = CopyMod {
                 osc,
@@ -2159,6 +2503,9 @@ impl SynthVoice {
             };
             left += l;
             right += r;
+            if ROUTE {
+                sides_out[osc] = [l, r];
+            }
             monos[osc] = mono;
             if osc == 0 {
                 osc1_mono = mono;
@@ -2167,7 +2514,9 @@ impl SynthVoice {
             }
         }
         self.last_mono = monos;
-        let mut center = ring * osc1_mono * osc2_mono;
+        let ring_out = ring * osc1_mono * osc2_mono;
+        let mut center = ring_out;
+        let (mut sub_out, mut noise_out) = (0.0, 0.0);
         if ctl.sub > 0.0 {
             let increment = ctl.osc1_increment * ctl.sub_ratio;
             let t = self.sub_phase;
@@ -2179,7 +2528,8 @@ impl SynthVoice {
                 _ => Wave::Saw.sample(t, increment, 0.0, basic),
             };
             self.sub_phase = (t + increment).fract();
-            center += value * ctl.sub;
+            sub_out = value * ctl.sub;
+            center += sub_out;
         }
         if ctl.noise > 0.0 {
             let value = match base[NOISE_TYPE] as usize {
@@ -2191,32 +2541,38 @@ impl SynthVoice {
                     ctl.noise_step,
                 ),
             };
-            center += value * ctl.noise;
+            noise_out = value * ctl.noise;
+            center += noise_out;
         }
-        left += center;
-        right += center;
-
-        // The filters.
-        let [first, second] = &ctl.filters;
         let sides = if frame.stereo { 2 } else { 1 };
-        let mut out = [left, right];
-        for (side, sample) in out.iter_mut().enumerate().take(sides) {
-            let input = *sample;
-            let a = first
-                .as_ref()
-                .map_or(input, |f| self.filters[0][side].process(input, f));
-            *sample = match (second, frame.parallel) {
-                (None, _) => a,
-                (Some(f), false) => self.filters[1][side].process(a, f),
-                (Some(f), true) => {
-                    let b = self.filters[1][side].process(input, f);
-                    a * (1.0 - ctl.balance) + b * ctl.balance
-                }
-            };
-        }
-        if !frame.stereo {
-            out[1] = out[0];
-        }
+        let out = if let (true, Some(state)) = (ROUTE, &mut route) {
+            let outs = &mut state.voice.outs;
+            outs[..OSCILLATORS].copy_from_slice(&sides_out);
+            outs[Node::Sub.index()] = [sub_out; 2];
+            outs[Node::Noise.index()] = [noise_out; 2];
+            outs[Node::Ring.index()] = [ring_out; 2];
+            state.run(
+                &frame.route,
+                &self.block,
+                &mut self.filters,
+                lines,
+                more,
+                sides,
+            )
+        } else {
+            left += center;
+            right += center;
+            let filters = &mut self.filters;
+            fixed_filters(
+                filters,
+                ctl,
+                frame.parallel,
+                [left, right],
+                sides,
+                lines,
+                more,
+            )
+        };
 
         // The amplifier.
         let gain = if ctl.audio_rate {
@@ -2244,7 +2600,7 @@ impl SynthVoice {
     /// Make the settings of the next control block: the sources, the matrix,
     /// the LFOs, the pitch, the oscillators and the filters. Move the filter and
     /// mod envelopes, the glide and the note bend over the block.
-    fn control(&mut self, frame: &Frame<'_>, scratch: &mut Scratch) {
+    fn control(&mut self, frame: &Frame<'_>, scratch: &mut Scratch, more: &mut VoiceMore) {
         let base = frame.base;
         let matrix = frame.matrix;
         let frames = frame.control_frames;
@@ -2461,12 +2817,22 @@ impl SynthVoice {
                 oversample: frame.oversample,
                 ladder,
             };
+            if !matches!(
+                kind,
+                FilterKind::Svf(..) | FilterKind::Ladder | FilterKind::Formant
+            ) {
+                let morph = v.get(morph_param(plan.first));
+                more.coefficients[filter] = f.coefficients(morph, &frame.route.drawn[filter]);
+            }
             let key = (f.cutoff, f.resonance, f.rate);
             if self.filter_cache[filter] != key {
                 self.filter_cache[filter] = key;
                 filter_pair(&mut self.filters[filter], &f);
             }
             self.block.filters[filter] = Some(f);
+        }
+        if frame.route.schedule.is_graph() {
+            next_inserts(&mut more.inserts, frame, &v, key);
         }
 
         let control = &mut self.block;
@@ -2494,7 +2860,31 @@ impl SynthVoice {
             0.0
         };
     }
+}
 
+/// Make the settings `inserts` of the inserts that the route runs with the
+/// values of `v` and the key `key` in semitones from middle C.
+fn next_inserts(inserts: &mut [InsertFrame; INSERTS], frame: &Frame<'_>, v: &Values<'_>, key: f32) {
+    for (n, out) in inserts.iter_mut().enumerate() {
+        if !frame.route.schedule.runs_insert(n) {
+            continue;
+        }
+        let at = |offset: usize| v.get(insert_param(n, offset));
+        let plain_hz = at(INSERT_FREQ);
+        let key_track = frame.base[insert_param(n, INSERT_KEY)];
+        let values = InsertValues {
+            kind: InsertKind::from_step(frame.base[insert_param(n, INSERT_TYPE)]),
+            amount: at(INSERT_AMOUNT),
+            hz: plain_hz * approx::exp2(key_track * key / 12.0),
+            plain_hz,
+            feedback: at(INSERT_FEEDBACK),
+            mix: at(INSERT_MIX),
+        };
+        *out = InsertFrame::new(&values, frame.rate);
+    }
+}
+
+impl SynthVoice {
     /// Set the ramps of the audio-rate targets to the modulation of this block.
     fn next_ramps(&mut self, frame: &Frame<'_>, audio: &[f32; PARAM_COUNT]) {
         let fresh = std::mem::replace(&mut self.fresh, false);
@@ -2544,6 +2934,41 @@ impl SynthVoice {
                 );
         }
     }
+}
+
+/// Run the filters of the fixed flow on the frame `out`: filter 2 after
+/// filter 1 or next to it (`parallel`). `lines` has the comb lines of the
+/// voice, `more` its phase 106 filter state.
+#[inline(always)]
+fn fixed_filters(
+    filters: &mut [[FilterChannel; 2]; 2],
+    ctl: &VoiceControl,
+    parallel: bool,
+    mut out: [f32; 2],
+    sides: usize,
+    lines: &mut [f32],
+    more: &mut VoiceMore,
+) -> [f32; 2] {
+    let [first, second] = &ctl.filters;
+    let more = &mut More { voice: more, lines };
+    for (side, sample) in out.iter_mut().enumerate().take(sides) {
+        let input = *sample;
+        let a = first
+            .as_ref()
+            .map_or(input, |f| filters[0][side].process(input, f, more, side));
+        *sample = match (second, parallel) {
+            (None, _) => a,
+            (Some(f), false) => filters[1][side].process(a, f, more, 2 + side),
+            (Some(f), true) => {
+                let b = filters[1][side].process(input, f, more, 2 + side);
+                a * (1.0 - ctl.balance) + b * ctl.balance
+            }
+        };
+    }
+    if sides == 1 {
+        out[1] = out[0];
+    }
+    out
 }
 
 /// Run the unison copies of oscillator `osc` without warps for one frame.
@@ -2835,6 +3260,10 @@ impl Instrument for Synth2 {
         self.note_off(pitch);
     }
 
+    fn voice_route(&mut self) -> Option<&mut VoiceRoute> {
+        Some(&mut self.route)
+    }
+
     fn edit_mods(&mut self, edit: &ModEdit) {
         if self.kit.apply(edit) {
             self.build_matrix();
@@ -2924,6 +3353,7 @@ impl Instrument for Synth2 {
                 );
             }
         }
+        let route_gain = self.route.next_gain(self.voices_idle);
         if self.voices_idle {
             return self.voices_off();
         }
@@ -2942,6 +3372,8 @@ impl Instrument for Synth2 {
                 self.begin(index, from);
             }
         }
+        let comb_filters = self.comb_filters;
+        let (route, mut route_voices) = self.route.current_mut().split();
         let frame = Frame {
             base: &self.base,
             spans: &self.spans,
@@ -2979,7 +3411,10 @@ impl Instrument for Synth2 {
             banks: &self.banks,
             remaps: &self.remaps,
             noise_tables: self.noise_tables,
+            route,
+            comb_filters,
         };
+        let line = self.filter_lines.len() / VOICES;
         let (mut left, mut right) = (0.0, 0.0);
         let mut live = 0;
         let mut visit = self.live;
@@ -2994,9 +3429,16 @@ impl Instrument for Synth2 {
                 continue;
             }
             live |= 1 << index;
-            let (l, r) = voice.render(&frame, &mut self.scratch);
+            let lines = &mut self.filter_lines[index * line..(index + 1) * line];
+            let state = route_voices.voice(index);
+            let more = &mut self.more[index];
+            let (l, r) = voice.render(&frame, &mut self.scratch, lines, more, state);
             left += l;
             right += r;
+        }
+        if route_gain < 1.0 {
+            left *= route_gain;
+            right *= route_gain;
         }
         if self.matrix.uses(Source::Follower) {
             self.follower.process(0.5 * (left + right));
@@ -3101,6 +3543,13 @@ impl Device for Synth2 {
     }
 }
 
+impl Synth2 {
+    /// Give the voice route that plays (for tests and the window).
+    pub fn route(&self) -> &RouteData {
+        self.route.current()
+    }
+}
+
 /// Give the parameter values of synth version 2 with the sound of a classic synth
 /// ([`crate::synth`]) with the values `classic`, as close as the two synths allow.
 ///
@@ -3166,13 +3615,17 @@ pub fn classic_param_map(classic: usize) -> Option<usize> {
 }
 
 mod display;
+pub mod insert;
 pub mod noise;
+pub mod route;
 pub mod warp;
 pub use display::{
     Modulation, filter_response_db, free_slot, lfo_cycle_hz, lfo_value, modulations, target_step,
     wave_cycle, wave_cycle_with,
 };
+use insert::{InsertFrame, InsertKind, InsertValues};
 use noise::NoiseTables;
+use route::{RouteData, RouteView, VoiceRoute, VoiceState};
 use warp::{Remap, TableRef, Warp, Warper, WaveRead};
 
 #[cfg(test)]

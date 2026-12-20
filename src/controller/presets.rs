@@ -208,8 +208,9 @@ impl Controller {
 
     /// Give the preset state of the device of `owner`: the plugin state, or
     /// the values of a built-in device. A Synth v2 adds the kit line of its
-    /// routes (see [`sounder_synths::kit`]) and the line of its wavetables
-    /// (see [`presets::encode_waves`]).
+    /// routes (see [`sounder_synths::kit`]), the line of its wavetables
+    /// (see [`presets::encode_waves`]) and the line of its voice route (see
+    /// [`presets::encode_route`]).
     ///
     /// # Errors
     ///
@@ -247,6 +248,11 @@ impl Controller {
             && let Ok(waves) = self.waves(super::mods::ModOwner::Track(track))
         {
             state.extend(presets::encode_waves(waves).into_bytes());
+        }
+        if let Owner::Instrument(track) = owner
+            && let Ok(route) = self.route(super::mods::ModOwner::Track(track))
+        {
+            state.extend(presets::encode_route(route).into_bytes());
         }
         Ok(state)
     }
@@ -439,11 +445,13 @@ fn put_preset(
             && let Some(instrument) = project.track_mut(track).and_then(|t| t.instrument.as_mut())
             && instrument.kind == InstrumentKind::Synth2
         {
-            // A Synth v2 preset has its routes in the kit line and its tables in
-            // the wavetable line. A preset without them has none.
+            // A Synth v2 preset has its routes in the kit line, its tables in
+            // the wavetable line and its voice route in the route line. A
+            // preset without them has none.
             let state = String::from_utf8_lossy(preset.state.as_deref().unwrap_or_default());
             instrument.mods = sounder_synths::kit::decode_kit(&state);
             instrument.waves = presets::decode_waves(&state);
+            instrument.route = presets::decode_route(&state);
         }
     }
     if let (Some(rack_model), Some(owner)) = (preset.rack, rack) {

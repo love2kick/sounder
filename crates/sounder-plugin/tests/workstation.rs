@@ -41,6 +41,7 @@ fn instrument(host: &mut PluginHost) -> InstrumentModel {
         zones: Vec::new(),
         mods: Default::default(),
         waves: Default::default(),
+        route: Default::default(),
     }
 }
 

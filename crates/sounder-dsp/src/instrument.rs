@@ -44,6 +44,13 @@ pub trait Instrument: Device {
         let _ = edit;
     }
 
+    /// Give the voice route of an instrument with one (Synth v2). A graph
+    /// swap moves the route of the new instance into the running instance
+    /// (see [`crate::synth2::route::VoiceRoute::take_from`]). The default has none.
+    fn voice_route(&mut self) -> Option<&mut crate::synth2::route::VoiceRoute> {
+        None
+    }
+
     /// End all notes: the release stage starts for all voices.
     fn release_all(&mut self);
 

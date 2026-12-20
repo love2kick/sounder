@@ -1764,7 +1764,8 @@ The parameter groups of the synth:
 | Osc 1, 2, 3 | Wave (saw, pulse, triangle, sine, table), table (Basic, Harmonics, Vocal, Pulse, Organ, User), shape, octave, semi, fine, level, pan. Shape: the width of the pulse (50 % to 5 %) or the position in the wavetable. Warp 1 and warp 2 with depth 1 and depth 2, and the source of the FM, AM and RM warps (Osc 1, Osc 2, Osc 3, Noise). |
 | Mixer      | Hard sync (oscillator 2 restarts with oscillator 1), FM (oscillator 1 moves the phase of oscillator 2), ring mod (oscillator 1 × oscillator 2), sub level, wave (sine, square, triangle, saw) and octave (one or two octaves below oscillator 1), noise level and type (white, pink, brown, crackle, vinyl, digital, wind, metal, breath), noise pitch and noise key track. |
 | Unison     | Voices (1 to 16 copies of each oscillator), detune of the outer copies in cents, spread in stereo, blend (the level of the outer copies against the center copies), curve (the places of the copies between the center and the outer detune), warp spread (each copy gets another warp depth) and phase random (each note starts the copies at random phases). |
-| Filter 1, Filter 2 | Type (low, high and band pass with 12 or 24 dB/octave, notch, ladder, formant), cutoff, resonance, drive, key track, env (octaves of the filter envelope). Filter 2 is off by default. Routing: serial or parallel, with a balance for parallel. The formant filter reads the cutoff as the vowel: from A (low) to U (high). |
+| Filter 1, Filter 2 | Type (low, high and band pass with 12 or 24 dB/octave, notch, ladder, formant, SVF morph, diode, Sallen-Key, comb +, comb -, phaser, vowel, drawn), cutoff, resonance, drive, key track, env (octaves of the filter envelope), morph. Filter 2 is off by default. Routing: serial or parallel, with a balance for parallel. The formant filter reads the cutoff as the vowel: from A (low) to U (high). See "The voice route and the insert effects" for the new types. |
+| FX 1 to FX 4 | The insert effects of each voice: type, amount, freq, key track, feedback, mix. They play only when the voice route has a link through them. |
 | Amp, Filter env, Mod env | Attack, decay, sustain, release, curve (-1 slow to 1 fast), velocity (how much the velocity changes the level). The amp section also has the level. |
 | LFO 1, LFO 2 | Shape, rate in Hz, sync (a note value instead of the rate), delay and fade after the note start, mode: "Retrigger" (starts again with each note), "Free" (each voice runs on), "Mono" (one LFO for all voices). |
 | Matrix     | 16 slots: a source, a target and an amount (-100 % to 100 % of the target range). |
@@ -2075,6 +2076,83 @@ after the values). A factory table that you did not edit takes only its name
 in the file (format version 19, preset line `waves 2 …`): the load makes it
 again. After an edit the file has its samples. An older project or preset
 opens with the same sound.
+
+#### The voice route and the insert effects
+
+Each voice of Synth v2 has these blocks (nodes): Osc 1, Osc 2, Osc 3, Sub,
+Noise, Ring (oscillator 1 × oscillator 2), Filter 1, Filter 2, the insert
+effects FX 1 to FX 4, and Out (the amplifier). The voice route is a list of
+links between the nodes. Each link has a level from -2 to 2.
+
+- Without links the voice plays the fixed flow of the older synth: all
+  sources into filter 1, then filter 2 in series or in parallel ("Filter
+  routing"). Older projects and presets have no links: they keep their sound.
+- A node adds the signals of its links. A node can have links to many nodes:
+  the signal goes into all of them (parallel).
+- A link that closes a loop reads the output of the frame before (one sample
+  of delay) through a soft clip: feedback stays in range.
+- A link into an oscillator moves its phase (FM) with the signal of the frame
+  before.
+- When filter 1 and filter 2 both have a link into the same node, the
+  balance knob mixes them: filter 1 × (1 − balance), filter 2 × balance.
+- A filter with the type "Off" (filter 2) passes its input. An insert with
+  the type "Off" passes its input.
+- Nodes that reach neither Out nor an oscillator do not run.
+
+The routing page of the window comes in a later part of phase 106. Now the
+console and the MCP `console` set the route:
+
+```
+route 3                          (show the links, the order and the feedback links)
+route 3 preset serial            (the fixed flow, filter 2 after filter 1)
+route 3 preset parallel          (the fixed flow, both filters next to each other)
+route 3 preset fx                (sources → filter 1 → filter 2 → FX 1 → FX 2 → out)
+route 3 link osc1 filter1        (a link with level 1)
+route 3 link filter2 filter1 0.3 (a feedback loop)
+route 3 unlink filter2 out
+route 3 response 1 0:0.5,0.5:0.9,1:0.2   (the curve of the "Drawn" type of filter 1)
+param 3 199 4                    (FX 1 type: Fold)
+```
+
+The first `link` or `unlink` on a synth without links starts from the links
+of the fixed flow. A route without links plays the fixed flow again.
+
+The insert effects (parameters "FX N type", "amount", "freq", "key track",
+"feedback", "mix"; parameter 199 is "FX 1 type", each insert has 6 parameters):
+
+| Type | What it does |
+|------|--------------|
+| Soft drive, Hard drive, Tube drive | A soft clip, a hard clip, an asymmetric soft clip (even harmonics). Amount: the drive. |
+| Fold | A wavefolder: the signal bounces back at the top. Amount: the gain into the folder. |
+| Crush | Fewer bits (amount: 16 bits to 1 bit) and a lower sample rate (freq). |
+| Comb | A comb filter at freq with feedback (-1 to 1). Amount: the damping of the high harmonics. |
+| Shift | A frequency shifter: amount 50 % is no shift, 0 % shifts down by freq, 100 % shifts up by freq. |
+| Ring | A ring modulator with a sine at freq. Amount: the depth. |
+| Delay | A delay of 1 / freq (50 ms at 20 Hz) with feedback. Amount: the damping. Mix 50 % gives an echo. |
+| Formant | A formant filter: amount is the vowel (A to U), feedback the resonance, freq moves the formants (261.6 Hz: no move, without the key tracking). |
+
+"Key track" moves the frequency with the note: 100 % (the default) keeps the
+frequency at freq for middle C and one octave higher for each octave of the
+key. The Mod kit can move the amount, the freq, the feedback and the mix of
+each insert, and the morph of each filter.
+
+The filter types of phase 106:
+
+| Type | What it does |
+|------|--------------|
+| SVF morph | A 12 dB/octave state variable filter. Morph goes from low pass (0 %) to band pass, high pass and notch (100 %). |
+| Diode | A diode ladder low pass (24 dB/octave, the coupled stages of a TB-303 style filter). The resonance peak sits at the cutoff. Without resonance the slope starts lower and is softer than the ladder. |
+| Sallen-Key | A 12 dB/octave low pass with the saturation in the loop (MS-20 style). It screams at a high resonance. |
+| Comb +, Comb - | A comb filter at the cutoff: resonance is the feedback, morph the damping. Comb - has only the odd harmonics. The lowest pitch is 40 Hz. |
+| Phaser | Six all-pass stages at the cutoff: notches that move with the cutoff. Resonance is the feedback. |
+| Vowel | A formant filter: morph moves the vowel from A to U, the cutoff moves the formants (1 kHz: no move). |
+| Drawn | Eight bands one octave apart around the cutoff with the drawn response (`route N response`). The curve goes from 4 octaves below the cutoff to 4 above it, and from -24 dB to +24 dB. |
+
+A change of the route makes a new graph. A synth that plays takes the new
+route: with new links the voices fade out in 5 ms and fade in with the new
+route (no click). New levels glide. The project file keeps the route
+(format version 20, `route`). A Synth v2 preset keeps it too (a line `route 1
+…` after the values).
 
 **Release velocity.** The note end of a MIDI keyboard has a velocity. The
 source "Release velocity" gets it: in Synth v2, and through the CLAP note end

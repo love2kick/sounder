@@ -200,7 +200,55 @@ fn synth2_voices(c: &mut Criterion) {
         synth.note_on(pitch, 100);
     }
     bench_device(c, "synth2 32 voices unison 4 full kit", Box::new(synth));
+    synth2_heavy_route(c, &values);
     synth2_unison_16(c);
+}
+
+/// The full sound of [`synth2_voices`] with a heavy voice route: a diode
+/// ladder, oscillator 1 through filter 1, a fold and filter 2, oscillator 2
+/// through a comb, the noise through a shifter and a delay, a loop from
+/// filter 2 back into filter 1 and filter 1 into the phase of oscillator 3.
+fn synth2_heavy_route(c: &mut Criterion, values: &[f32]) {
+    use sounder_core::route::{Link, Node, RoutePatch};
+    use synth2::{FILTER_TYPE, FILTER1, INSERT_TYPE, NOISE_LEVEL, insert_param};
+    let mut values = values.to_vec();
+    values[FILTER1 + FILTER_TYPE] = 10.0;
+    values[NOISE_LEVEL] = 0.2;
+    for (n, kind) in [4.0, 6.0, 7.0, 9.0].into_iter().enumerate() {
+        values[insert_param(n, INSERT_TYPE)] = kind;
+    }
+    let link = |from, to, level| Link {
+        level,
+        ..Link::new(from, to)
+    };
+    let route = RoutePatch {
+        links: vec![
+            link(Node::Osc(0), Node::Filter(0), 1.0),
+            link(Node::Filter(0), Node::Insert(0), 1.0),
+            link(Node::Insert(0), Node::Filter(1), 1.0),
+            link(Node::Filter(1), Node::Out, 1.0),
+            link(Node::Osc(1), Node::Insert(1), 1.0),
+            link(Node::Insert(1), Node::Out, 1.0),
+            link(Node::Noise, Node::Insert(2), 1.0),
+            link(Node::Insert(2), Node::Insert(3), 1.0),
+            link(Node::Insert(3), Node::Out, 0.5),
+            link(Node::Filter(1), Node::Filter(0), 0.3),
+            link(Node::Filter(0), Node::Osc(2), 0.4),
+            link(Node::Osc(2), Node::Out, 1.0),
+        ],
+        ..RoutePatch::default()
+    };
+    let mut synth = Synth2::with_route(
+        RATE,
+        &values,
+        &sounder_modkit::ModPatch::default(),
+        &sounder_core::wave::WavePatch::default(),
+        &route,
+    );
+    for pitch in 40..72 {
+        synth.note_on(pitch, 100);
+    }
+    bench_device(c, "synth2 32 voices unison 4 heavy route", Box::new(synth));
 }
 
 /// The synth version 2 with 32 voices and 16 unison copies: the default

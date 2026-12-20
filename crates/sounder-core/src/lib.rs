@@ -1,5 +1,5 @@
-//! Shared types of Sounder: time, tempo map, warp settings, sample buffers, MIDI events, IDs, errors
-//! and the data of the user wavetables.
+//! Shared types of Sounder: time, tempo map, warp settings, sample buffers, MIDI events, IDs, errors,
+//! the data of the user wavetables and the voice route of Synth v2.
 //!
 //! All other crates of the workspace use this crate.
 
@@ -8,6 +8,7 @@ pub mod denormal;
 pub mod input;
 pub mod level;
 pub mod midi;
+pub mod route;
 pub mod stream;
 pub mod time;
 pub mod transport;

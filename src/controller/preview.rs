@@ -95,6 +95,7 @@ impl Controller {
                 let text = String::from_utf8_lossy(&state);
                 model.mods = sounder_synths::kit::decode_kit(&text);
                 model.waves = presets::decode_waves(&text);
+                model.route = presets::decode_route(&text);
             }
         }
         if let Some(rack) = preset.rack {

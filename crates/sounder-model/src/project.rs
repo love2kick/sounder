@@ -2606,6 +2606,7 @@ mod tests {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }
     }
 

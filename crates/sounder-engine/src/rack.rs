@@ -502,6 +502,10 @@ impl Rack {
             };
             if let Some(instrument) = &mut previous.instrument {
                 std::mem::swap(new, instrument);
+                if let (Some(running), Some(fresh)) = (new.voice_route(), instrument.voice_route())
+                {
+                    running.take_from(fresh);
+                }
                 new.set_params(&chain.instrument_params);
                 chain.held = previous.held;
             }
@@ -557,11 +561,12 @@ fn chain_instrument(
     let rate = sample_rate as f32;
     match model.kind {
         InstrumentKind::Synth => Some(Box::new(Synth::new(rate, &model.params))),
-        InstrumentKind::Synth2 => Some(Box::new(Synth2::with_patch(
+        InstrumentKind::Synth2 => Some(Box::new(Synth2::with_route(
             rate,
             &model.params,
             &model.mods,
             &model.waves,
+            &model.route,
         ))),
         InstrumentKind::Sampler => Some(Box::new(Sampler::new(rate, &model.params, sample))),
         InstrumentKind::Plugin => {
@@ -894,6 +899,7 @@ mod tests {
             sample: None,
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         };
         let mut low = RackChain::new("low");
         low.instrument = Some(synth.clone());
@@ -934,6 +940,7 @@ mod tests {
             sample: Some(1),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         };
         let mut chain = RackChain::new("sampler");
         chain.instrument = Some(sampler);
@@ -987,6 +994,7 @@ mod tests {
             sample: None,
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         });
         let model = RackModel {
             chains: vec![chain],

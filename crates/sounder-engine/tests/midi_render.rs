@@ -27,6 +27,7 @@ fn render_clip_at(tempo: f64, bar: f64) -> (f32, usize) {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     let note = Note {
@@ -113,6 +114,7 @@ fn render_gap(fill: bool) -> Vec<f32> {
             zones: Vec::new(),
             mods: Default::default(),
             waves: Default::default(),
+            route: Default::default(),
         }),
     );
     for device in [DeviceKind::Overdrive, DeviceKind::Compressor] {
