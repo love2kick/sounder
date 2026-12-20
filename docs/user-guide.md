@@ -511,6 +511,7 @@ While no row is selected, the line is one line, so the list gets the room.
 | Presets       | The factory presets and your presets, in one group for each device. Presets with tags are in one group for each category (the first tag), for example "Synth · Bass". |
 | Drum kits     | The kit files of Sounder and of your folders.                      |
 | Samples       | The audio and MIDI files of Sounder (the demo).                    |
+| Wavetables    | The factory wavetables of Synth v2, in groups. Double-click or drag one onto a track with Synth v2: oscillator 1 plays it. |
 | Your folders  | One section for each folder in the settings, with its subfolders.  |
 
 Use an item:
@@ -1734,7 +1735,7 @@ The instrument box of the synth has these rows:
 | Page   | What it shows |
 |--------|---------------|
 | Osc    | The three oscillators side by side. The picture shows one cycle of the wave with its warps. Drag left or right on it to change the shape (the pulse width or the table position). |
-| Wave   | For each oscillator: the user table ("Import…", "Clip", "✕"), the picture, the table, the position (shape) and the two warps (see "Wavetables and warps" below). |
+| Wave   | For each oscillator: the user table ("Import…", "Clip", "Factory", "Edit…", "✕"), the 3D view of the frames, the cycle with the warps, the table, the position (shape) and the two warps (see "Wavetables and warps" below). |
 | Mix    | The mixer (sync, FM, ring, sub, noise) and the unison. |
 | Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. |
 | Env    | The three envelopes with handles. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. Drag up or down inside the shape for the curve. |
@@ -1918,6 +1919,18 @@ Get a table:
      one cycle each, from the start to the end of the sample.
 - **An audio clip of the project.** Click "Clip" and select the clip. The
   import cuts the clip (up to 20 s) into 64 frames at its pitch.
+- **A factory table.** Click "Factory" and select a table. The program makes
+  28 tables of 32 frames each. No table comes from another product. The
+  groups are Basic (Basic Shapes, PWM, Skew Triangle), Harmonic (Harmonic
+  Sweep, Odd Harmonics, Even Harmonics, Partial Scan, Organ Drawbars, Comb
+  Sweep, Bell Bright), Vocal (Vowels AEIOU, Choir Ooh Aah, Formant Sweep,
+  Talk Yeah), FM (FM Sweep, FM 2 to 1, FM 3 to 1, FM Feedback), Sync (Sync
+  Saw, Sync Square, Sync Sine), Digital (Bit Crush, Sample Steps, Digital
+  Glitch), Noise (Noise Spectra, Noise Grit) and Drive (Wavefold, Phase
+  Distortion). The browser has them too, in the category "Wavetables". A
+  double-click or a drag onto a track with Synth v2 puts the table on
+  oscillator 1.
+- **The editor.** Click "Edit…" (see "The wavetable editor" below).
 
 The import sets the wave of the oscillator to "Table" and the table to
 "User". Each frame becomes 2048 samples without DC. The loudest frame gets a
@@ -1927,6 +1940,68 @@ synth again: notes that play stop.
 The synth makes band-limited copies of each frame. The oscillator reads the
 copy whose highest harmonic stays below half the sample rate, with a cubic
 interpolation. The aliasing stays under -95 dB from 30 Hz to 10 kHz.
+
+The Wave page shows two pictures for each oscillator. The left picture is
+the 3D view: the cycle over the full range of the shape (the frames of the
+table, or the pulse widths), the first frame in front. The bright line is
+the position now. The text names the user table. The right picture is one
+cycle with the warps. A drag left or right on a picture changes the shape.
+
+##### The wavetable editor
+
+Click "Edit…" above an oscillator on the Wave page. The editor window edits
+the user table of that oscillator. An oscillator without a table gets a new
+table at the first edit. Each edit is one undo step (Ctrl+Z). The synth
+makes the band-limited copies again after each edit: notes that play stop.
+
+- **Frame.** The arrows and the number select the frame that the canvas and
+  the bars edit. A click on the 3D view selects a frame too. "Add" puts a
+  sine frame after the frame, "Copy" puts a copy after it, "Remove" removes
+  it. "Normalize" brings the peak of each frame to 100 %. "Remove DC" removes
+  the mean of each frame.
+- **Draw, Line, Curve.** Drag on the canvas. "Draw" follows the mouse. "Line"
+  draws a straight line from the press to the mouse. "Curve" draws a curve
+  with the bend (above 0 slow at the start, below 0 slow at the end). The
+  edit goes into the table when you release the mouse button.
+- **Harmonics.** The bars under the canvas show the harmonics 1 to 64 of the
+  frame. The upper row is the level (a square root scale), the lower row is
+  the phase (-180° to 180°). Drag on a row to set the harmonics.
+- **Formula.** Type a formula and click "To frame" (this frame) or "New
+  table" (a new table with the number of frames next to the button). `x` is
+  the phase in the cycle (0 to 1), `y` is the position of the frame in the
+  table (0 to 1). The window shows an error with its place while you type.
+- **Key frames and morph.** Select "Key frame" on the frames that you want
+  to keep. "Morph" makes a table with the number of frames next to the
+  button: the key frames move to the same place in the table, and the frames
+  between them come from a morph. "Crossfade" mixes the samples. "Spectral"
+  mixes the level and the phase of each harmonic: the harmonics move from
+  one key frame to the next without a dip in the level.
+- **Stretch.** "Apply" stretches the distances between the harmonics:
+  harmonic `h` moves to `1 + (h - 1) × (1 + amount)`. The amount grows from 0
+  on the first frame to the slider value on the last frame, so the position
+  sweeps the stretch. A table of one frame first becomes 64 copies. An amount
+  of 1 turns a saw into a square on the last frame.
+- **Remap curve.** The square shows the curve of the "Remap" warp. Drag on an
+  empty place to add a point, drag a point to move it, right-click a point
+  to remove it. "Off" removes the curve.
+
+The formula language:
+
+| Part | Items |
+|------|-------|
+| Names | `x`, `y`, `pi`, `e`, `rand` (a random value from -1 to 1 for each sample, the same in each run) |
+| Functions | `sin cos tan abs sign floor min max pow exp log sqrt`, `select(c, a, b)` |
+| Operators | `+ - * / %`, `^` (power), `< <= > >= == !=` (1 or 0), `&& || !`, `c ? a : b` |
+
+Examples:
+
+```
+sin(2*pi*x)                                   (a sine)
+sin(2*pi*x) * (1 - y) + (2*x - 1) * y         (a sine that morphs into a saw)
+x < 0.5 - 0.45*y ? 1 : -1                     (a pulse that gets narrow)
+sin(2*pi*x + 4*y*sin(2*pi*x))                 (an FM sweep)
+floor(sin(2*pi*x) * 8) / 8                    (a sine with 16 steps)
+```
 
 Each oscillator has two warps. A warp changes the wave before you hear it.
 The depth goes from 0 (no change) to 100 %. Warp 1 comes before warp 2.
@@ -1940,7 +2015,7 @@ The depth goes from 0 (no change) to 100 %. Warp 1 comes before warp 2.
 | Flip | Turns the wave over from a point of the cycle to its end. |
 | Mirror | Plays the wave forward, then backward. |
 | Quantize | Fewer levels of the value: a rough, digital sound. |
-| Remap | Reads the wave through a drawn curve (the console sets the curve). |
+| Remap | Reads the wave through a drawn curve (draw it in the editor, or set it with the console). |
 | FM | Moves the phase with the signal of the source. |
 | AM, RM | Multiplies the level by the signal of the source (AM keeps a part of the wave). |
 | Phase dist | The phase distortion of Casio synths: a fast first half and a slow second half. |
@@ -1979,12 +2054,27 @@ wavetable 3 2 import "/home/me/odd.wav" frames=600 (frames of 600 samples)
 wavetable 3 2 clip c4                        (a table from audio clip 4)
 wavetable 3 2 clear                          (remove the table of oscillator 2)
 wavetable 3 1 remap 0:0,0.3:0.8,1:1          (the curve of the Remap warp)
+wavetable 3 1 factory                        (the list of the factory tables)
+wavetable 3 1 factory Vowels AEIOU           (a factory table)
+wavetable 3 2 formula "sin(2*pi*x)*(1-y)+(2*x-1)*y" frames=64
+wavetable 3 2 formula "x < 0.5 ? 1 : -1" frame=3   (change frame 3 only)
+wavetable 3 2 morph spectral keys=1,64 frames=32   (keep two key frames)
+wavetable 3 2 normalize                      (a peak of 1 for each frame)
+wavetable 3 2 dc                             (remove the DC of each frame)
+wavetable 3 2 frame copy 4                   (also: frame add 4, frame remove 4)
+wavetable 3 2 stretch 1                      (the harmonic stretch)
 param 3 176 2                                (Osc 1 warp 1: Bend +)
 ```
 
+A formula without `y` makes a table of one frame, a formula with `y` makes
+64 frames (without `frames=` or `frame=`).
+
 The project file keeps the tables (format version 18): the samples are
 Base64 text in the file. A Synth v2 preset keeps them too (a line `waves 1 …`
-after the values). An older project or preset opens with the same sound.
+after the values). A factory table that you did not edit takes only its name
+in the file (format version 19, preset line `waves 2 …`): the load makes it
+again. After an edit the file has its samples. An older project or preset
+opens with the same sound.
 
 **Release velocity.** The note end of a MIDI keyboard has a velocity. The
 source "Release velocity" gets it: in Synth v2, and through the CLAP note end

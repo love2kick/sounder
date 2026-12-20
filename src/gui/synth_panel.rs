@@ -10,8 +10,9 @@
 //!   on the picture changes the shape (the pulse width or the table
 //!   position).
 //! - Wave (the tab after Osc): the user table of each oscillator (import a
-//!   WAV file, make it from an audio clip, remove it), the table, the
-//!   position and the two warps.
+//!   WAV file, make it from an audio clip, a factory table, the editor
+//!   window of [`super::wave_editor`], remove it), a 3D view of the frames,
+//!   the cycle with the warps, the table, the position and the two warps.
 //! - Filter: the curve of both filters over the spectrum of the synth
 //!   output. The handle moves the cutoff and the resonance of filter 1.
 //! - Env: the envelopes with handles (see [`super::params::Knobs::envelope`]).
@@ -43,6 +44,7 @@ use sounder_ui::knob::{self, KNOB_CELL};
 use super::actions::Action;
 use super::mod_kit::{self, KitView};
 use super::params::{Knobs, ParamTarget};
+use super::wave_editor;
 use crate::browser::category_title;
 use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget};
@@ -72,6 +74,12 @@ const COLUMN: f32 = KNOB_CELL.x + 4.0;
 
 /// The height of the wave, envelope and LFO pictures in points.
 const PICTURE_HEIGHT: f32 = 36.0;
+
+/// The height of the 3D view and the cycle of the Wave page in points.
+const VIEW_HEIGHT: f32 = 56.0;
+
+/// The frames of the 3D view of the Wave page.
+const VIEW_SLICES: usize = 24;
 
 /// The size of the filter plot in points.
 const FILTER_PLOT: [f32; 2] = [240.0, 120.0];
@@ -368,7 +376,11 @@ where
                 let name = format!("Osc {}", osc + 1);
                 ui.vertical(|ui| {
                     self.table_row(ui, &name, osc, waves, actions);
-                    self.wave_picture(ui, osc, waves, actions);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        self.table_view(ui, osc, waves, actions);
+                        self.picture(ui, osc, waves, vec2(COLUMN * 2.0, VIEW_HEIGHT), actions);
+                    });
                     let params = [s2::TABLE, s2::SHAPE]
                         .map(|offset| s2::osc_param(osc, offset))
                         .into_iter()
@@ -414,6 +426,14 @@ where
             })
             .response
             .hint("Make the table from an audio clip of the project: 64 frames cut at its pitch");
+            wave_editor::factory_menu(ui, self.track, osc, actions);
+            if ui
+                .small_button("Edit…")
+                .hint("Open the wavetable editor: draw frames, formulas, harmonics, morph and the remap curve")
+                .clicked()
+            {
+                actions.push(Action::OpenWaveEditor(self.track, osc));
+            }
             if table.is_some()
                 && ui
                     .small_button("✕")
@@ -422,12 +442,6 @@ where
             {
                 actions.push(Action::ClearWavetable(self.track, osc));
             }
-            let text = table.map_or_else(
-                || "No user table".to_owned(),
-                |t| format!("{} · {} frames", t.name, t.frame_count()),
-            );
-            ui.add(egui::Label::new(RichText::new(text).small()).truncate())
-                .hint("The user table of the oscillator: the table step \"User\" plays it");
         });
     }
 
@@ -439,18 +453,96 @@ where
         waves: Option<&WavePatch>,
         actions: &mut Vec<Action>,
     ) {
+        self.picture(ui, osc, waves, vec2(COLUMN * 4.0, PICTURE_HEIGHT), actions);
+    }
+
+    /// Show one cycle of oscillator `osc` with its warps in `size`. A
+    /// horizontal drag changes its shape.
+    fn picture(
+        &self,
+        ui: &mut Ui,
+        osc: usize,
+        waves: Option<&WavePatch>,
+        size: egui::Vec2,
+        actions: &mut Vec<Action>,
+    ) {
         let mut samples = [0.0; PICTURE_POINTS];
         let table = waves.and_then(|w| w.tables[osc].as_deref());
         let remap = waves.map_or(&[][..], |w| &w.remaps[osc]);
         s2::wave_cycle_with(self.values, osc, table, remap, &mut samples);
+        let response = graphs::cycle(ui, size, &samples, None)
+            .hint("One cycle of the wave with the warps. Drag left or right: the shape (the pulse width or the table position).");
+        self.drag_shape(osc, &response, size.x, actions);
+    }
+
+    /// Change the shape of oscillator `osc` with a horizontal drag on `response` of `width`.
+    fn drag_shape(
+        &self,
+        osc: usize,
+        response: &egui::Response,
+        width: f32,
+        actions: &mut Vec<Action>,
+    ) {
         let shape = s2::osc_param(osc, s2::SHAPE);
-        let response = graphs::cycle(ui, vec2(COLUMN * 4.0, PICTURE_HEIGHT), &samples, None)
-            .hint("One cycle of the wave. Drag left or right: the shape (the pulse width or the table position).");
-        let delta = response.drag_delta().x / (COLUMN * 4.0);
+        let delta = response.drag_delta().x / width;
         if response.dragged() && delta != 0.0 {
             let value = (self.values[shape] + delta).clamp(0.0, 1.0);
             actions.push(Action::InstrumentParam(self.track, shape, value));
         }
+    }
+
+    /// Show the 3D view of oscillator `osc`: its cycle over the shape (the
+    /// frames of a table, the pulse widths) without the warps. The strong
+    /// line is the shape now. A drag changes the shape.
+    fn table_view(
+        &self,
+        ui: &mut Ui,
+        osc: usize,
+        waves: Option<&WavePatch>,
+        actions: &mut Vec<Action>,
+    ) {
+        let shared = waves.and_then(|w| w.tables[osc].as_ref());
+        let table = shared.map(|t| &**t);
+        let (wave, table_step) = (s2::osc_param(osc, s2::WAVE), s2::osc_param(osc, s2::TABLE));
+        let key = wave_editor::view_key([self.values[wave], self.values[table_step]], shared);
+        let slices = || {
+            let mut values = self.values.to_vec();
+            for mode in [s2::WARP1_MODE, s2::WARP2_MODE] {
+                values[s2::warp_param(osc, mode)] = 0.0;
+            }
+            (0..VIEW_SLICES)
+                .map(|n| {
+                    values[s2::osc_param(osc, s2::SHAPE)] = n as f32 / (VIEW_SLICES - 1) as f32;
+                    let mut samples = vec![0.0; PICTURE_POINTS / 2];
+                    s2::wave_cycle_with(&values, osc, table, &[], &mut samples);
+                    samples
+                })
+                .collect()
+        };
+        let shape = self.values[s2::osc_param(osc, s2::SHAPE)];
+        let response = wave_editor::table_view(
+            ui,
+            vec2(COLUMN * 2.0, VIEW_HEIGHT),
+            Id::unique(("synth2 table view", self.track.0, osc)),
+            key,
+            &slices,
+            Some(shape),
+            &[],
+        )
+        .interact(Sense::drag())
+        .hint("The frames of the wave over the shape, the first in front. The bright line is the shape now. Drag left or right: the shape. The text names the user table: the table step \"User\" plays it.");
+        let text = table.map_or_else(
+            || "No user table".to_owned(),
+            |t| format!("{} · {} frames", t.name, t.frame_count()),
+        );
+        ui.painter_at(response.rect).text(
+            response.rect.left_top() + vec2(3.0, 1.0),
+            egui::Align2::LEFT_TOP,
+            text,
+            egui::FontId::proportional(9.0),
+            ui.visuals().weak_text_color(),
+        );
+        self.drag_shape(osc, &response, COLUMN * 2.0, actions);
     }
 
     fn mix_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {

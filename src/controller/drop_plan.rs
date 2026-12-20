@@ -13,6 +13,7 @@ use sounder_model::ChainRef;
 use sounder_plugin::Owner;
 
 use super::browser::Place;
+use super::mods::ModOwner;
 use super::{Controller, DeviceChoice, InstrumentChoice};
 use crate::browser::{BrowserItem, instrument_name};
 use crate::presets;
@@ -47,6 +48,15 @@ impl Controller {
             BrowserItem::Preset { device, path } => self.plan_preset(device, path, place),
             BrowserItem::Kit(path) => Ok(self.plan_kit(&file_name(path), place)),
             BrowserItem::Sample(path) => self.plan_sample(path, place),
+            BrowserItem::Wavetable(name) => {
+                let track = super::browser::wavetable_track(place)?;
+                self.waves(ModOwner::Track(track))?;
+                let into = self.track_name(track);
+                Ok(DropPlan::new(
+                    format!("Put the wavetable {name} on oscillator 1 of {into}"),
+                    format!("Wavetable {name} put on oscillator 1 of {into}"),
+                ))
+            }
         }
     }
 
@@ -105,6 +115,7 @@ impl Controller {
             BrowserItem::Preset { path, .. }
             | BrowserItem::Kit(path)
             | BrowserItem::Sample(path) => file_name(path),
+            BrowserItem::Wavetable(name) => name.clone(),
         }
     }
 

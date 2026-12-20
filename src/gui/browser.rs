@@ -973,6 +973,7 @@ fn kind_color(kind: Kind) -> Color32 {
         Kind::Kit => Color32::from_rgb(164, 0, 0),
         Kind::Sample => Color32::from_rgb(6, 152, 154),
         Kind::MidiFile => Color32::from_rgb(136, 138, 133),
+        Kind::Wavetable => Color32::from_rgb(196, 160, 0),
     }
 }
 

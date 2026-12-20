@@ -13,6 +13,7 @@ use sounder_engine::{ChannelTarget, Command, DeviceKind, InstrumentKind, TrackId
 use sounder_model::ChainRef;
 use sounder_plugin::Owner;
 
+use super::mods::ModOwner;
 use super::{Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind};
 use crate::browser::BrowserItem;
 use crate::importer::ImportKind;
@@ -50,6 +51,22 @@ pub(super) struct PreviewState {
     buffers: Vec<Arc<AudioBuffer>>,
 }
 
+/// Give the track of a place that takes a wavetable: a track or its instrument.
+///
+/// # Errors
+///
+/// Gives a message for the other places.
+pub(super) fn wavetable_track(place: Place) -> Result<TrackId, String> {
+    match place {
+        Place::Track(track)
+        | Place::Timeline(track, _)
+        | Place::Slot(track, _)
+        | Place::Chain(ChannelTarget::Track(track), _)
+        | Place::Replace(Owner::Instrument(track)) => Ok(track),
+        _ => Err("Drop a wavetable on a track with Synth v2.".into()),
+    }
+}
+
 impl Controller {
     /// Put a browser item at a place. Instruments, effects, presets, kits and
     /// samples each find the fitting action: a new instrument, a new device,
@@ -82,6 +99,11 @@ impl Controller {
             }
             BrowserItem::Kit(path) => self.use_kit(path, place).map(|()| None),
             BrowserItem::Sample(path) => self.use_sample(path, place).map(|()| None),
+            BrowserItem::Wavetable(name) => {
+                let track = wavetable_track(place)?;
+                self.factory_wavetable(ModOwner::Track(track), 0, name)
+                    .map(|()| None)
+            }
         }
     }
 

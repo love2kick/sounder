@@ -311,6 +311,23 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
                       Make the table of oscillator OSC from audio clip CLIP (for example c3).
   wavetable <TRACK> <OSC> clear      Remove the table of oscillator OSC.
   wavetable <TRACK> <OSC> remap <X:Y,X:Y...>|off  Set the curve of the Remap warp.
+  wavetable <TRACK> <OSC> factory [NAME]
+                      Put a factory table on oscillator OSC. Without a name: the list.
+  wavetable <TRACK> <OSC> formula \"<EXPR>\" [frames=N|frame=N]
+                      Fill the table with a formula: x is the phase (0 to 1), y the
+                      frame position (0 to 1), for example \"sin(2*pi*x)*(1-y)+(2*x-1)*y\".
+                      Functions: sin cos tan abs sign floor min max pow exp log sqrt
+                      select, names pi e rand, operators + - * / % ^ < <= > >= == !=
+                      && || ! and c ? a : b. frames=N: a new table of N frames (default
+                      64, 1 if the formula has no y). frame=N: change frame N only.
+  wavetable <TRACK> <OSC> morph crossfade|spectral [keys=1,8,...] [frames=N]
+                      Keep the key frames (default: all) and make the frames between
+                      them. frames=N: the new number of frames (default: the same).
+  wavetable <TRACK> <OSC> normalize|dc  Bring each frame to a peak of 1, or remove its DC.
+  wavetable <TRACK> <OSC> frame add|copy|remove <N>  Add a sine after frame N, copy
+                      frame N or remove it.
+  wavetable <TRACK> <OSC> stretch <AMOUNT>  Stretch the distances between the harmonics
+                      (-0.5 to 3) from 0 on the first frame to AMOUNT on the last frame.
   mod <TRACK> lfo|env|lane <N> <NAME=VALUE>...  Change LFO 3 to 8, Env 4 to 6 or
                       lane 1 to 4, for example `mod 3 lfo 3 rate=4 shape=square`.
                       LFO: rate (Hz), sync (quarter notes, 0 is free), mode
@@ -2357,6 +2374,18 @@ pub enum WavetableCommand {
     Clear(usize),
     /// Set the remap curve of an oscillator (no points: none).
     Remap(usize, Vec<[f32; 2]>),
+    /// Put a factory table on an oscillator, or list the names (`None`).
+    Factory(usize, Option<String>),
+    /// Apply an editor edit to the table of an oscillator.
+    Edit(usize, sounder_dsp::wavedit::WaveEdit),
+    /// Morph between key frames (from 0, `None`: all frames) into a number
+    /// of frames (`None`: the same number).
+    Morph(
+        usize,
+        Option<Vec<usize>>,
+        Option<usize>,
+        sounder_dsp::wavedit::MorphMode,
+    ),
 }
 
 /// Read the words after `wavetable`.
@@ -2364,7 +2393,8 @@ fn parse_wavetable(rest: &str) -> Result<ConsoleCommand, String> {
     use sounder_dsp::wavebank::TableForm;
     let message = "Type `wavetable <TRACK>`, `wavetable <TRACK> <OSC> import <PATH>`, \
                    `wavetable <TRACK> <OSC> clip <CLIP>`, `wavetable <TRACK> <OSC> clear` \
-                   or `wavetable <TRACK> <OSC> remap <X:Y,...>|off`.";
+                   `wavetable <TRACK> <OSC> remap <X:Y,...>|off`, `factory`, `formula`, \
+                   `morph`, `normalize`, `dc`, `frame` or `stretch`.";
     let words = quoted_words(rest)?;
     let osc = |text: &str| match text.parse::<usize>() {
         Ok(n @ 1..=3) => Ok(n - 1),
@@ -2392,6 +2422,13 @@ fn parse_wavetable(rest: &str) -> Result<ConsoleCommand, String> {
             WavetableCommand::Clip(osc(n)?, parse_clip(id)?, form(options)?),
         ),
         [track, n, clear] if clear == "clear" => (track, WavetableCommand::Clear(osc(n)?)),
+        [track, n, factory, name @ ..] if factory == "factory" => (
+            track,
+            WavetableCommand::Factory(osc(n)?, (!name.is_empty()).then(|| name.join(" "))),
+        ),
+        [track, n, word, rest @ ..] if WAVE_EDITS.contains(&word.as_str()) => {
+            (track, parse_wave_edit(osc(n)?, word, rest)?)
+        }
         [track, n, remap, points] if remap == "remap" => {
             let points = if points == "off" {
                 Vec::new()
@@ -2411,6 +2448,80 @@ fn parse_wavetable(rest: &str) -> Result<ConsoleCommand, String> {
         _ => return Err(message.into()),
     };
     Ok(ConsoleCommand::Wavetable(parse_track(track)?, command))
+}
+
+/// The words of the editor edits of the console `wavetable`.
+const WAVE_EDITS: [&str; 6] = ["formula", "morph", "normalize", "dc", "frame", "stretch"];
+
+/// Read an editor edit of oscillator `osc`: the word `word` and the words `rest` after it.
+fn parse_wave_edit(osc: usize, word: &str, rest: &[String]) -> Result<WavetableCommand, String> {
+    use sounder_dsp::wavedit::{Expr, FormulaFrames, MorphMode, WaveEdit};
+    let frame_number = |text: &str| match parse_number::<usize>(text)? {
+        0 => Err("Frames count from 1.".to_owned()),
+        n => Ok(n - 1),
+    };
+    let edit = match (word, rest) {
+        ("formula", [text, options @ ..]) => {
+            let expr = Expr::parse(text).map_err(|e| format!("The formula has an error: {e}."))?;
+            let frames = match options {
+                [] => FormulaFrames::Table(if expr.uses_y() { 64 } else { 1 }),
+                [option] => match option.split_once('=') {
+                    Some(("frames", n)) => FormulaFrames::Table(parse_number(n)?),
+                    Some(("frame", n)) => FormulaFrames::One(frame_number(n)?),
+                    _ => return Err(format!("`{option}` is not frames=N or frame=N.")),
+                },
+                _ => return Err("Give one option: frames=N or frame=N.".into()),
+            };
+            WaveEdit::Formula {
+                text: text.clone(),
+                frames,
+            }
+        }
+        ("morph", [mode, options @ ..]) => {
+            let mode = match mode.as_str() {
+                "crossfade" => MorphMode::Crossfade,
+                "spectral" => MorphMode::Spectral,
+                _ => {
+                    return Err(format!(
+                        "`{mode}` is not a morph. Type crossfade or spectral."
+                    ));
+                }
+            };
+            let (mut keys, mut frames) = (None, None);
+            for option in options {
+                match option.split_once('=') {
+                    Some(("keys", list)) => {
+                        keys = Some(
+                            list.split(',')
+                                .map(|n| frame_number(n.trim()))
+                                .collect::<Result<_, _>>()?,
+                        );
+                    }
+                    Some(("frames", n)) => frames = Some(parse_number(n)?),
+                    _ => return Err(format!("`{option}` is not keys=N,N... or frames=N.")),
+                }
+            }
+            return Ok(WavetableCommand::Morph(osc, keys, frames, mode));
+        }
+        ("normalize", []) => WaveEdit::Normalize,
+        ("dc", []) => WaveEdit::RemoveDc,
+        ("frame", [what, n]) => {
+            let frame = frame_number(n)?;
+            match what.as_str() {
+                "add" => WaveEdit::AddFrame(frame),
+                "copy" => WaveEdit::DuplicateFrame(frame),
+                "remove" => WaveEdit::RemoveFrame(frame),
+                _ => return Err(format!("`{what}` is not add, copy or remove.")),
+            }
+        }
+        ("stretch", [amount]) => WaveEdit::Stretch(parse_number(amount)?),
+        _ => {
+            return Err(format!(
+                "Type `wavetable <TRACK> <OSC> {word} ...` as the help shows."
+            ));
+        }
+    };
+    Ok(WavetableCommand::Edit(osc, edit))
 }
 
 /// One setting of a route in a console `mod` line.
@@ -4270,7 +4381,55 @@ mod tests {
             command("wavetable 2 1 remap off"),
             WavetableCommand::Remap(0, Vec::new())
         );
+        use sounder_dsp::wavedit::{FormulaFrames, MorphMode, WaveEdit};
+        assert_eq!(
+            command("wavetable 2 1 factory Basic Shapes"),
+            WavetableCommand::Factory(0, Some("Basic Shapes".into()))
+        );
+        assert_eq!(
+            command("wavetable 2 1 factory"),
+            WavetableCommand::Factory(0, None)
+        );
+        assert_eq!(
+            command("wavetable 2 2 formula \"sin(2*pi*x) * y\""),
+            WavetableCommand::Edit(
+                1,
+                WaveEdit::Formula {
+                    text: "sin(2*pi*x) * y".into(),
+                    frames: FormulaFrames::Table(64)
+                }
+            )
+        );
+        assert_eq!(
+            command("wavetable 2 2 formula x frame=3"),
+            WavetableCommand::Edit(
+                1,
+                WaveEdit::Formula {
+                    text: "x".into(),
+                    frames: FormulaFrames::One(2)
+                }
+            )
+        );
+        assert_eq!(
+            command("wavetable 2 1 morph spectral keys=1,8 frames=32"),
+            WavetableCommand::Morph(0, Some(vec![0, 7]), Some(32), MorphMode::Spectral)
+        );
+        assert_eq!(
+            command("wavetable 2 1 frame copy 2"),
+            WavetableCommand::Edit(0, WaveEdit::DuplicateFrame(1))
+        );
+        assert_eq!(
+            command("wavetable 2 1 stretch 0.5"),
+            WavetableCommand::Edit(0, WaveEdit::Stretch(0.5))
+        );
+        assert_eq!(
+            command("wavetable 2 1 dc"),
+            WavetableCommand::Edit(0, WaveEdit::RemoveDc)
+        );
         for wrong in [
+            "wavetable 2 1 formula \"sin(\"",
+            "wavetable 2 1 morph blend",
+            "wavetable 2 1 frame remove 0",
             "wavetable 2 4 clear",
             "wavetable 2 1 import a.wav size=3",
             "wavetable 2 1 remap 0.5",

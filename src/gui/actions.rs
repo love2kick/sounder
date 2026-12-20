@@ -367,6 +367,14 @@ pub enum Action {
     WavetableFromClip(TrackId, usize, ClipId),
     /// Remove the user wavetable of an oscillator of a Synth v2.
     ClearWavetable(TrackId, usize),
+    /// Open the wavetable editor for an oscillator (from 0) of a Synth v2.
+    OpenWaveEditor(TrackId, usize),
+    /// Apply an editor edit to the user wavetable of an oscillator of a Synth v2.
+    EditWavetable(TrackId, usize, sounder_dsp::wavedit::WaveEdit),
+    /// Put a factory wavetable (by its name) on an oscillator of a Synth v2.
+    FactoryWavetable(TrackId, usize, String),
+    /// Set the remap curve of an oscillator of a Synth v2 (no points: none).
+    SetRemap(TrackId, usize, Vec<[f32; 2]>),
     /// Remove an effect device.
     RemoveDevice(DeviceId),
     /// Move an effect device to a position (from 0) in its chain.
@@ -736,6 +744,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenVstPresetDialog(..)
         | Action::OpenPluginParams(_)
         | Action::OpenWavetableDialog(..)
+        | Action::OpenWaveEditor(..)
         | Action::OpenSceneRename(_)
         | Action::SelectTrack(_)
         | Action::SelectDevice(..)
@@ -911,6 +920,15 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         )?,
         Action::ClearWavetable(track, osc) => {
             controller.set_wavetable(ModOwner::Track(track), osc, None)?;
+        }
+        Action::EditWavetable(track, osc, edit) => {
+            controller.edit_wavetable(ModOwner::Track(track), osc, &edit)?;
+        }
+        Action::FactoryWavetable(track, osc, name) => {
+            controller.factory_wavetable(ModOwner::Track(track), osc, &name)?;
+        }
+        Action::SetRemap(track, osc, points) => {
+            controller.set_remap(ModOwner::Track(track), osc, points)?;
         }
         Action::LoadSample(path, track, index) => controller.load_sample(track, index, path)?,
         Action::LoadSampleFolder(track, folder) => {

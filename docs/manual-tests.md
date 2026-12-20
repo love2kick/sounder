@@ -2038,6 +2038,59 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-028 Wavetable editor, 3D view and factory tables
+
+Source: phase 105 (part 2).
+
+Done by: automatic in part. `evaluates_operators_with_their_priorities`,
+`errors_tell_the_place`, `morph_fills_the_frames_between_the_keys`,
+`normalize_and_remove_dc_work_on_each_frame`, `each_editor_edit_is_one_undo_step`,
+`all_factory_tables_load_with_full_level_and_no_dc`,
+`the_wavetable_editor_draws_morphs_and_undoes` (W-036) and the preset null test check
+the data and the window. A person listens and looks.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` and play it. Then open a copy of
+   `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with Synth v2. Open the "Wave" page. Look at the 3D view and the
+   cycle of each oscillator. Drag left and right on the 3D view of oscillator 1.
+3. Click "Edit…" above oscillator 1. Keep the formula of the window and click "New
+   table". Play a held note and drag the "Shape" knob from 0 % to 100 %.
+4. Select frame 1. Select "Line" and drag on the canvas from the left to the right.
+   Select "Draw" and draw a wave by hand. Drag on the harmonic bars (level and phase).
+5. Select "Key frame" on frame 1. Go to frame 64, select "Key frame". Select
+   "Spectral" and click "Morph". Play a held note and drag the shape.
+6. Type `sin(2*pi*x` into the formula field. Then type `)` at the end.
+7. Click "Factory" and select "Vowels AEIOU". Drag the chip "LFO 1" onto "Shape" of
+   oscillator 1. Play a held chord.
+8. Set "Warp 1" to "Remap" with a depth of 100 %. Drag on the empty remap square of the
+   editor to add two points. Right-click one point.
+9. Set the stretch to 1 and click "Apply". Drag the shape.
+10. Press Ctrl+Z several times, then Ctrl+Shift+Z. Save the project, close it, open it
+    again.
+11. In the browser open "Wavetables" and double-click "FM Sweep" while the synth
+    track is selected.
+12. Ask an agent (MCP `console`) for `wavetable N 2 formula "sin(2*pi*x + 4*y*sin(2*pi*x))"`
+    and `wavetable N 2 morph crossfade keys=1,64 frames=16`.
+
+Expected:
+- Step 1: the songs sound as before phase 105.
+- Step 2: the 3D view shows the frames one behind the other. The bright line moves with
+  the drag. The cycle shows the warps.
+- Step 3: a table "Formula" with 64 frames: the sound goes from a sine to a saw.
+- Step 4: the canvas follows the mouse. The table changes when the mouse button goes up.
+  Each drag is one undo step.
+- Step 5: the frames between the keys morph. No dip in the level in the middle.
+- Step 6: the window shows an error with its place. The buttons are off. The error goes
+  away with the `)`.
+- Step 7: the timbre moves through the vowels with the LFO.
+- Step 8: the curve shows the points. The sound changes with each point.
+- Step 9: the harmonics spread apart over the table: a saw becomes hollow.
+- Step 10: each edit undoes alone. The tables are the same after the load.
+- Step 11: oscillator 1 plays the FM sweep.
+- Step 12: the agent gets the table list with 16 frames on oscillator 2.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

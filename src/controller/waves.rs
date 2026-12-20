@@ -15,6 +15,8 @@ use std::sync::Arc;
 use sounder_core::wave::{MAX_REMAP_POINTS, OSCILLATORS, TableData, WavePatch};
 use sounder_dsp::synth2::{TABLE, USER_TABLE, WAVE, osc_param};
 use sounder_dsp::wavebank::{self, TableForm};
+use sounder_dsp::wavedit::{self, WaveEdit};
+use sounder_dsp::wavefactory;
 use sounder_engine::{InstrumentKind, TrackId};
 use sounder_model::{ClipId, ClipSource, RackOwner, TimelineContent};
 
@@ -82,11 +84,22 @@ impl Controller {
         waves: WavePatch,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
+        self.replace_waves(owner, waves, changes, "Wavetable")
+    }
+
+    /// Replace the wavetables like [`Self::set_waves`] with the undo label `label`.
+    fn replace_waves(
+        &mut self,
+        owner: ModOwner,
+        waves: WavePatch,
+        changes: &[(usize, f32)],
+        label: &str,
+    ) -> Result<(), String> {
         let waves = waves.normalized();
         if *self.waves(owner)? == waves && changes.is_empty() {
             return Ok(());
         }
-        self.checkpoint("Wavetable", None);
+        self.checkpoint(label, None);
         match owner {
             ModOwner::Track(track) => {
                 if let Some(instrument) = self
@@ -135,15 +148,60 @@ impl Controller {
         check_osc(osc)?;
         let mut waves = self.waves(owner)?.clone();
         let changes = if table.is_some() {
-            vec![
-                (osc_param(osc, WAVE), TABLE_WAVE),
-                (osc_param(osc, TABLE), USER_TABLE as f32),
-            ]
+            user_table_params(osc)
         } else {
             Vec::new()
         };
         waves.tables[osc] = table.map(Arc::new);
         self.set_waves(owner, waves, &changes)
+    }
+
+    /// Apply the editor edit `edit` to the table of oscillator `osc` of the
+    /// Synth v2 of `owner` in one undo step. An oscillator without a table
+    /// gets a new table of one silent frame first, and switches to it.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the instrument is not a Synth v2, `osc` is out of
+    /// range or the edit does not fit the table (see [`wavedit::apply`]).
+    pub fn edit_wavetable(
+        &mut self,
+        owner: ModOwner,
+        osc: usize,
+        edit: &WaveEdit,
+    ) -> Result<(), String> {
+        check_osc(osc)?;
+        let mut waves = self.waves(owner)?.clone();
+        let old = waves.tables[osc].take();
+        let table = wavedit::apply(old.as_deref(), edit)?;
+        let changes = if old.is_none() {
+            user_table_params(osc)
+        } else {
+            Vec::new()
+        };
+        waves.tables[osc] = Some(Arc::new(table));
+        self.replace_waves(owner, waves, &changes, edit.label())
+    }
+
+    /// Put the factory table `name` (see [`wavefactory`]) on oscillator
+    /// `osc` of the Synth v2 of `owner` in one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if there is no factory table with this name or the
+    /// instrument is not a Synth v2.
+    pub fn factory_wavetable(
+        &mut self,
+        owner: ModOwner,
+        osc: usize,
+        name: &str,
+    ) -> Result<(), String> {
+        check_osc(osc)?;
+        self.waves(owner)?;
+        let table = wavefactory::table(name).ok_or_else(|| {
+            format!("No factory wavetable '{name}'. Type `wavetable <TRACK> <OSC> factory` for the list.")
+        })?;
+        self.put_wavetable(owner, osc, table)
     }
 
     /// Import a WAV file as the table of oscillator `osc` of the Synth v2
@@ -269,6 +327,14 @@ impl Controller {
             })
             .collect()
     }
+}
+
+/// Give the parameter changes that make oscillator `osc` play its user table.
+fn user_table_params(osc: usize) -> Vec<(usize, f32)> {
+    vec![
+        (osc_param(osc, WAVE), TABLE_WAVE),
+        (osc_param(osc, TABLE), USER_TABLE as f32),
+    ]
 }
 
 /// Check that `osc` is an oscillator number from 0.
@@ -397,7 +463,7 @@ mod tests {
         assert_eq!(params[osc_param(1, TABLE)], USER_TABLE as f32);
         // The project file keeps the table.
         let text = c.project_file_text();
-        assert!(text.contains("version: 18") && text.contains("waves:"));
+        assert!(text.contains("version: 19") && text.contains("waves:"));
         c.undo().unwrap();
         assert!(c.waves(owner).unwrap().is_empty());
         let params = &c
@@ -498,5 +564,111 @@ mod tests {
         assert!(c.waves(owner).unwrap().tables[0].is_none());
         assert!(!c.waves(owner).unwrap().is_empty());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn each_editor_edit_is_one_undo_step() {
+        use sounder_dsp::wavedit::{FormulaFrames, MorphMode};
+        let mut c = offline_controller();
+        let track = synth_track(&mut c);
+        let owner = ModOwner::Track(track);
+        let formula = WaveEdit::Formula {
+            text: "sin(2*pi*x) * (1 - y) + (2*x - 1) * y".into(),
+            frames: FormulaFrames::Table(2),
+        };
+        c.edit_wavetable(owner, 0, &formula).unwrap();
+        let params = |c: &Controller| {
+            c.project
+                .track(track)
+                .unwrap()
+                .instrument
+                .as_ref()
+                .unwrap()
+                .params
+                .clone()
+        };
+        assert_eq!(params(&c)[osc_param(0, TABLE)], USER_TABLE as f32);
+        let table = |c: &Controller| c.waves(owner).unwrap().tables[0].clone();
+        assert_eq!(table(&c).unwrap().frame_count(), 2);
+        let morph = WaveEdit::Morph {
+            keys: vec![0, 1],
+            frames: 16,
+            mode: MorphMode::Spectral,
+        };
+        c.edit_wavetable(owner, 0, &morph).unwrap();
+        c.edit_wavetable(owner, 0, &WaveEdit::RemoveFrame(3))
+            .unwrap();
+        assert_eq!(table(&c).unwrap().frame_count(), 15);
+        assert_eq!(c.undo().unwrap(), "Remove frame");
+        assert_eq!(table(&c).unwrap().frame_count(), 16);
+        assert_eq!(c.undo().unwrap(), "Morph frames");
+        assert_eq!(table(&c).unwrap().frame_count(), 2);
+        assert_eq!(c.undo().unwrap(), "Wave formula");
+        assert!(table(&c).is_none());
+        assert_eq!(params(&c)[osc_param(0, TABLE)], 0.0);
+        c.redo().unwrap();
+        assert_eq!(table(&c).unwrap().frame_count(), 2);
+        // A wrong edit changes nothing.
+        let before = c.waves(owner).unwrap().clone();
+        assert!(
+            c.edit_wavetable(owner, 0, &WaveEdit::RemoveFrame(9))
+                .is_err()
+        );
+        assert_eq!(*c.waves(owner).unwrap(), before);
+        // A factory table.
+        c.factory_wavetable(owner, 2, "pwm").unwrap();
+        assert_eq!(table_name(&c, owner, 2), "PWM");
+        assert!(c.factory_wavetable(owner, 2, "none").is_err());
+    }
+
+    #[test]
+    fn a_factory_table_keeps_the_project_and_the_preset_small() {
+        let mut c = offline_controller();
+        let track = synth_track(&mut c);
+        let owner = ModOwner::Track(track);
+        let empty = c.project_file_text().len();
+        c.factory_wavetable(owner, 0, "Vowels AEIOU").unwrap();
+        let factory = c.waves(owner).unwrap().tables[0].clone().unwrap();
+        let text = c.project_file_text();
+        assert!(
+            text.len() < empty + 1_000,
+            "{} bytes more",
+            text.len() - empty
+        );
+        // The project file gives the same table back.
+        let file = sounder_model::ProjectFile::from_text(&text).unwrap();
+        let back = file
+            .tracks
+            .iter()
+            .find_map(|t| t.instrument.as_ref()?.waves.tables[0].clone())
+            .unwrap();
+        assert_eq!(*back, *factory);
+        // The preset keeps the name only.
+        let state = c
+            .preset_state(sounder_plugin::Owner::Instrument(track))
+            .unwrap();
+        let state = String::from_utf8(state).unwrap();
+        assert!(
+            state.contains("\nwaves 2 (") && state.len() < 20_000,
+            "{}",
+            state.len()
+        );
+        assert_eq!(
+            presets::decode_waves(&state).tables[0].as_deref(),
+            Some(&*factory)
+        );
+        // An edit embeds the samples: the table is no longer the factory table.
+        c.edit_wavetable(owner, 0, &WaveEdit::Normalize).unwrap();
+        let edited = c.waves(owner).unwrap().tables[0].clone().unwrap();
+        assert!(!edited.is_factory());
+        assert!(c.project_file_text().len() > empty + 100_000);
+    }
+
+    fn table_name(c: &Controller, owner: ModOwner, osc: usize) -> String {
+        c.waves(owner).unwrap().tables[osc]
+            .as_ref()
+            .unwrap()
+            .name
+            .clone()
     }
 }

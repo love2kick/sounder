@@ -79,6 +79,9 @@
 //!     curves of the oscillators of Synth v2 (`waves`). The samples of a
 //!     table are Base64 text in the file. An instrument of an older file
 //!     has none. The new field has a default.
+//! 19. Factory wavetables: an unedited factory table has its name and the
+//!     maker version (`factory`) instead of the samples. The load makes the
+//!     samples again. Tables with samples load as before.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -116,7 +119,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 18;
+pub const FORMAT_VERSION: u32 = 19;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;

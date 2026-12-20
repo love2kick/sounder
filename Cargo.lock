@@ -4390,6 +4390,7 @@ dependencies = [
  "base64",
  "ron",
  "rtrb",
+ "rustfft",
  "serde",
 ]
 

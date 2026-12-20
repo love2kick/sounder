@@ -1122,6 +1122,109 @@ fn the_wave_page_shows_the_tables_and_the_warps() {
     assert_eq!(overlaps(&texts_in(&harness, panel)), []);
 }
 
+/// Give the rectangle with exactly the label `label` that is nearest to `near`.
+fn nearest_rect(harness: &Harness<'static, SounderApp>, label: &str, near: Pos2) -> Rect {
+    rects_of(harness, label)
+        .into_iter()
+        .min_by(|a, b| {
+            a.center()
+                .distance(near)
+                .total_cmp(&b.center().distance(near))
+        })
+        .unwrap_or_else(|| panic!("no widget {label}"))
+}
+
+/// W-036: the wavetable editor makes a table from a formula, draws a frame,
+/// morphs from a key frame, puts a factory table and draws a remap curve.
+/// Each edit is one undo step.
+#[test]
+fn the_wavetable_editor_draws_morphs_and_undoes() {
+    use crate::controller::mods::ModOwner;
+    use crate::controller::{InstrumentChoice, NewTrack};
+    let mut harness = window();
+    let track = harness
+        .state_mut()
+        .controller
+        .as_mut()
+        .unwrap()
+        .add_track(
+            NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2))),
+            None,
+        )
+        .unwrap();
+    let owner = ModOwner::Track(track);
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(track));
+    harness.state_mut().show_detail(DetailTab::Devices);
+    synth_panel::set_page(&harness.ctx, track, 9);
+    frames(&mut harness, 4);
+    assert_eq!(rects_of(&harness, "Edit…").len(), 3);
+    assert_eq!(rects_of(&harness, "Factory").len(), 3);
+    click_exact(&mut harness, "Edit…");
+    frames(&mut harness, 2);
+    assert_eq!(harness.state().wave_editor.target(), Some((track, 0)));
+    let table =
+        |h: &Harness<'static, SounderApp>| controller(h).waves(owner).unwrap().tables[0].clone();
+    let undo_label =
+        |h: &Harness<'static, SounderApp>| controller(h).undo_label().map(str::to_owned);
+    // The formula of a new window makes a table of 64 frames.
+    click_exact(&mut harness, "New table");
+    let formula = table(&harness).expect("the formula makes a table");
+    assert_eq!(
+        (formula.name.as_str(), formula.frame_count()),
+        ("Formula", 64)
+    );
+    assert_eq!(undo_label(&harness).as_deref(), Some("Wave formula"));
+    // A freehand drag on the canvas changes frame 1 in one undo step.
+    let line = rects_of(&harness, "Line")[0];
+    let draw = nearest_rect(&harness, "Draw", line.center());
+    let canvas = egui::pos2(draw.left() + 240.0, draw.bottom() + 90.0);
+    drag(
+        &mut harness,
+        canvas - egui::vec2(120.0, 0.0),
+        canvas + egui::vec2(120.0, -50.0),
+    );
+    let drawn = table(&harness).unwrap();
+    assert_ne!(drawn.frame(0), formula.frame(0));
+    assert_eq!(drawn.frame(1), formula.frame(1));
+    assert_eq!(undo_label(&harness).as_deref(), Some("Draw wave"));
+    // Frame 1 as the only key: the morph copies it to all 64 frames.
+    click_exact(&mut harness, "Key frame");
+    click_exact(&mut harness, "Morph");
+    let morphed = table(&harness).unwrap();
+    assert_eq!(morphed.frame_count(), 64);
+    assert_eq!(morphed.frame(40), drawn.frame(0));
+    assert_eq!(undo_label(&harness).as_deref(), Some("Morph frames"));
+    // A remap curve: a drag on the empty square adds a point.
+    let remap = rects_of(&harness, "Remap curve")[0];
+    let square = egui::pos2(remap.left() + 70.0, remap.bottom() + 74.0);
+    drag(&mut harness, square, square + egui::vec2(20.0, -30.0));
+    assert_eq!(
+        controller(&harness).waves(owner).unwrap().remaps[0].len(),
+        1
+    );
+    // The factory menu of the window.
+    let key = rects_of(&harness, "Key frame")[0];
+    let factory = nearest_rect(&harness, "Factory", key.center());
+    click_at(&mut harness, factory.center(), Modifiers::NONE);
+    let pwm = nearest_rect(&harness, "PWM", factory.center());
+    click_at(&mut harness, pwm.center(), Modifiers::NONE);
+    assert_eq!(table(&harness).unwrap().name, "PWM");
+    // Undo goes back one edit at a time.
+    let c = harness.state_mut().controller.as_mut().unwrap();
+    c.undo().unwrap();
+    assert_eq!(
+        c.waves(owner).unwrap().tables[0].as_deref(),
+        Some(&*morphed)
+    );
+    c.undo().unwrap();
+    assert!(c.waves(owner).unwrap().remaps[0].is_empty());
+    c.undo().unwrap();
+    assert_eq!(c.waves(owner).unwrap().tables[0].as_deref(), Some(&*drawn));
+}
+
 /// Quick win of the v5.4 review: `ui_find` also finds the texts of plain labels.
 #[test]
 fn agent_window_tools_find_plain_labels() {

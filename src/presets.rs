@@ -79,8 +79,13 @@ pub fn encode_values(params: &[ParamInfo], values: &[f32]) -> Vec<u8> {
 /// The first word of the state line of the wavetables of a Synth v2 preset.
 pub const WAVES_WORD: &str = "waves";
 
-/// The version of the wavetable line. A load ignores a line of another version.
-pub const WAVES_VERSION: u32 = 1;
+/// The version of the wavetable line with a factory table by its name
+/// (version 1 lines have only samples). A load ignores a line of another
+/// version.
+pub const WAVES_VERSION: u32 = 2;
+
+/// The version of a wavetable line without factory tables: older builds read it.
+const WAVES_SAMPLES_VERSION: u32 = 1;
 
 /// Give the state line of the wavetables and the remap curves `waves` with
 /// its line end, or an empty text for an empty patch. The samples are Base64
@@ -91,7 +96,13 @@ pub fn encode_waves(waves: &sounder_core::wave::WavePatch) -> String {
     }
     // A patch has only names, Base64 text and numbers: the RON text does not fail.
     let text = ron::to_string(waves).unwrap_or_default();
-    format!("{WAVES_WORD} {WAVES_VERSION} {text}\n")
+    let factory = waves.tables.iter().flatten().any(|t| t.is_factory());
+    let version = if factory {
+        WAVES_VERSION
+    } else {
+        WAVES_SAMPLES_VERSION
+    };
+    format!("{WAVES_WORD} {version} {text}\n")
 }
 
 /// Read the wavetable line of a state text. A state without a line, with a
@@ -102,7 +113,7 @@ pub fn decode_waves(state: &str) -> sounder_core::wave::WavePatch {
         .find_map(|line| {
             let rest = line.strip_prefix(WAVES_WORD)?.strip_prefix(' ')?;
             let (version, text) = rest.split_once(' ')?;
-            (version.parse() == Ok(WAVES_VERSION)).then_some(text)
+            matches!(version.parse(), Ok(WAVES_SAMPLES_VERSION | WAVES_VERSION)).then_some(text)
         })
         .and_then(|text| ron::from_str::<sounder_core::wave::WavePatch>(text).ok())
         .map(sounder_core::wave::WavePatch::normalized)

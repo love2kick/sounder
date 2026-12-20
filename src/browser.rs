@@ -47,13 +47,15 @@ pub enum Category {
     Kits,
     /// The audio and MIDI files of Sounder (the demo).
     Samples,
+    /// The factory wavetables of Synth v2.
+    Wavetables,
     /// The files of a user folder (index in [`Catalog::folders`]).
     Folder(usize),
 }
 
 impl Category {
     /// The categories that do not depend on the user folders, in the order of the browser.
-    pub const FIXED: [Self; 7] = [
+    pub const FIXED: [Self; 8] = [
         Self::Instruments,
         Self::MidiEffects,
         Self::AudioEffects,
@@ -61,6 +63,7 @@ impl Category {
         Self::Presets,
         Self::Kits,
         Self::Samples,
+        Self::Wavetables,
     ];
 
     /// The title for people. A user folder has the folder name as its title.
@@ -73,6 +76,7 @@ impl Category {
             Self::Presets => "Presets",
             Self::Kits => "Drum kits",
             Self::Samples => "Samples",
+            Self::Wavetables => "Wavetables",
             Self::Folder(_) => "Folder",
         }
     }
@@ -96,6 +100,9 @@ pub enum BrowserItem {
     Kit(PathBuf),
     /// An audio file or a MIDI file.
     Sample(PathBuf),
+    /// A factory wavetable (its name, see `sounder_dsp::wavefactory`) for
+    /// oscillator 1 of a Synth v2.
+    Wavetable(String),
 }
 
 impl BrowserItem {
@@ -111,6 +118,7 @@ impl BrowserItem {
             Self::Preset { path, .. } => format!("preset:{}", path.display()),
             Self::Kit(path) => format!("kit:{}", path.display()),
             Self::Sample(path) => format!("sample:{}", path.display()),
+            Self::Wavetable(name) => format!("wavetable:{name}"),
         }
     }
 
@@ -233,6 +241,8 @@ pub enum Kind {
     Sample,
     /// A MIDI file.
     MidiFile,
+    /// A factory wavetable.
+    Wavetable,
 }
 
 impl Kind {
@@ -246,6 +256,7 @@ impl Kind {
             Self::Kit => "KIT",
             Self::Sample => "WAV",
             Self::MidiFile => "MID",
+            Self::Wavetable => "WT",
         }
     }
 
@@ -259,6 +270,7 @@ impl Kind {
             Self::Kit => "Drum kit",
             Self::Sample => "Sample",
             Self::MidiFile => "MIDI file",
+            Self::Wavetable => "Wavetable",
         }
     }
 }
@@ -274,6 +286,7 @@ impl Entry {
             BrowserItem::Kit(_) => Kind::Kit,
             BrowserItem::Sample(path) if has_extension(path, MIDI_EXTENSIONS) => Kind::MidiFile,
             BrowserItem::Sample(_) => Kind::Sample,
+            BrowserItem::Wavetable(_) => Kind::Wavetable,
         }
     }
 }
@@ -404,6 +417,17 @@ pub fn scan(input: &ScanInput) -> Catalog {
         });
     }
     entries.extend(preset_entries(input));
+    for (name, group) in sounder_dsp::wavefactory::names() {
+        entries.push(Entry {
+            group: group.to_owned(),
+            ..builtin(
+                Category::Wavetables,
+                name,
+                "A factory wavetable for oscillator 1 of Synth v2",
+                BrowserItem::Wavetable(name.to_owned()),
+            )
+        });
+    }
     if let Some(demo) = &input.demo {
         for file in files(demo) {
             if let Some(entry) = file_entry(&file, demo, Category::Samples) {

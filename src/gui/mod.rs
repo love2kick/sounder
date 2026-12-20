@@ -58,6 +58,7 @@ mod transport;
 mod ui_driver;
 mod wake_watch;
 mod warp_view;
+mod wave_editor;
 #[cfg(test)]
 mod window_tests;
 
@@ -482,6 +483,8 @@ struct SounderApp {
     agents: agents::AgentsUi,
     /// The window with all parameters of a plugin.
     plugin_params: plugin_params::PluginParamsUi,
+    /// The wavetable editor window of Synth v2.
+    wave_editor: wave_editor::WaveEditorUi,
     /// The thread that wakes the window for the news of the engine, or
     /// `None` before the first frame.
     wake_watch: Option<wake_watch::WakeWatch>,
@@ -560,6 +563,7 @@ impl SounderApp {
             last_ui: Duration::ZERO,
             agents,
             plugin_params: plugin_params::PluginParamsUi::default(),
+            wave_editor: wave_editor::WaveEditorUi::default(),
             wake_watch: None,
         }
     }
@@ -2806,6 +2810,9 @@ impl eframe::App for SounderApp {
                     synth_panel::set_page(&ctx, track, page);
                     self.show_detail(DetailTab::Devices);
                 }
+                if let (Some(osc), ClipRef::Slot(track, _)) = (startup.wave_editor, clip) {
+                    self.wave_editor.open(track, osc);
+                }
                 if startup.clip_tab {
                     self.activate_tab(&controller, tabs::clip_tab(clip));
                 }
@@ -3088,6 +3095,7 @@ impl eframe::App for SounderApp {
         self.settings
             .show(&ctx, &mut controller, &self.agents.state_text());
         self.plugin_params.show(&ctx, &controller, &mut actions);
+        self.wave_editor.show(&ctx, &controller, &mut actions);
         if let Some(request) = file_request {
             self.file_request(&ctx, &mut controller, request);
         }
@@ -3151,6 +3159,7 @@ impl eframe::App for SounderApp {
                     self.open_file_dialog(&ctx, DialogTarget::VstPreset(owner, save));
                 }
                 Action::OpenPluginParams(owner) => self.plugin_params.open(owner),
+                Action::OpenWaveEditor(track, osc) => self.wave_editor.open(track, osc),
                 Action::OpenSysexDialog(owner, export) => {
                     self.open_file_dialog(&ctx, DialogTarget::Sysex(owner, export));
                     continue;

@@ -1799,6 +1799,27 @@ fn run_wavetable(
         }
         WavetableCommand::Clear(osc) => controller.set_wavetable(owner, osc, None)?,
         WavetableCommand::Remap(osc, points) => controller.set_remap(owner, osc, points)?,
+        WavetableCommand::Factory(osc, Some(name)) => {
+            controller.factory_wavetable(owner, osc, &name)?;
+        }
+        WavetableCommand::Factory(_, None) => {
+            for (name, group) in sounder_dsp::wavefactory::names() {
+                say!("{group}: {name}");
+            }
+            return Ok(());
+        }
+        WavetableCommand::Edit(osc, edit) => controller.edit_wavetable(owner, osc, &edit)?,
+        WavetableCommand::Morph(osc, keys, frames, mode) => {
+            let count = controller.waves(owner)?.tables[osc]
+                .as_ref()
+                .map_or(1, |t| t.frame_count());
+            let edit = sounder_dsp::wavedit::WaveEdit::Morph {
+                keys: keys.unwrap_or_else(|| (0..count).collect()),
+                frames: frames.unwrap_or(count),
+                mode,
+            };
+            controller.edit_wavetable(owner, osc, &edit)?;
+        }
     }
     let waves = controller.waves(owner)?;
     for (osc, (table, remap)) in waves.tables.iter().zip(&waves.remaps).enumerate() {

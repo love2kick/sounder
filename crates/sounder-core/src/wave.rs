@@ -7,6 +7,8 @@
 //! project (undo, the graph build) does not copy the samples.
 //!
 //! The samples are Base64 text of little-endian `f32` values in the files.
+//! An unedited factory table ([`crate::wavefactory`]) has its name and the
+//! maker version in the files instead: the load makes the samples again.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -26,13 +28,85 @@ pub const OSCILLATORS: usize = 3;
 pub const MAX_REMAP_POINTS: usize = 64;
 
 /// A user wavetable: frames of [`FRAME_SIZE`] samples from -1 to 1.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq)]
 pub struct TableData {
     /// The name for people, for example the name of the imported file.
     pub name: String,
     /// The samples of all frames, one frame after the other.
-    #[serde(with = "base64_samples")]
     samples: Vec<f32>,
+    /// The maker version of an unedited factory table (its name is the
+    /// factory name), or `None` for a table with its own samples.
+    factory: Option<u32>,
+}
+
+/// A table in a file: the samples, or the name and the maker version of a
+/// factory table (version 19 of the project format and later).
+#[derive(Serialize, Deserialize)]
+struct TableFile {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    factory: Option<u32>,
+    #[serde(
+        default,
+        with = "base64_samples",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    samples: Vec<f32>,
+}
+
+impl Serialize for TableData {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// The file form without a copy of the samples.
+        #[derive(Serialize)]
+        struct Out<'a> {
+            name: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            factory: Option<u32>,
+            #[serde(
+                serialize_with = "base64_samples::serialize",
+                skip_serializing_if = "<[f32]>::is_empty"
+            )]
+            samples: &'a [f32],
+        }
+        let samples: &[f32] = if self.factory.is_some() {
+            &[]
+        } else {
+            &self.samples
+        };
+        Out {
+            name: &self.name,
+            factory: self.factory,
+            samples,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TableData {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let file = TableFile::deserialize(deserializer)?;
+        let Some(version) = file.factory else {
+            if file.samples.is_empty() {
+                return Err(serde::de::Error::custom("the wavetable has no samples"));
+            }
+            return Ok(Self {
+                name: file.name,
+                samples: file.samples,
+                factory: None,
+            });
+        };
+        if version != crate::wavefactory::VERSION {
+            return Err(serde::de::Error::custom(format!(
+                "the factory wavetable '{}' has the maker version {version}: this Sounder has {}",
+                file.name,
+                crate::wavefactory::VERSION
+            )));
+        }
+        let (name, samples) = crate::wavefactory::samples(&file.name).ok_or_else(|| {
+            serde::de::Error::custom(format!("no factory wavetable '{}'", file.name))
+        })?;
+        Ok(Self::factory(name, samples))
+    }
 }
 
 impl std::fmt::Debug for TableData {
@@ -40,6 +114,7 @@ impl std::fmt::Debug for TableData {
         f.debug_struct("TableData")
             .field("name", &self.name)
             .field("frames", &self.frame_count())
+            .field("factory", &self.factory)
             .finish()
     }
 }
@@ -64,7 +139,23 @@ impl TableData {
         Some(Self {
             name: name.into(),
             samples,
+            factory: None,
         })
+    }
+
+    /// Make the unedited factory table `name` of the current maker version
+    /// from its full frames `samples`.
+    pub(crate) fn factory(name: &str, samples: Vec<f32>) -> Self {
+        Self {
+            name: name.to_owned(),
+            samples,
+            factory: Some(crate::wavefactory::VERSION),
+        }
+    }
+
+    /// Tell if the table is an unedited factory table: the files keep only its name.
+    pub fn is_factory(&self) -> bool {
+        self.factory.is_some()
     }
 
     /// The number of frames (1 to [`MAX_FRAMES`]).
@@ -168,6 +259,7 @@ mod base64_samples {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<f32>, D::Error> {
+        // A factory table has no samples in the file: `default` handles it.
         let text = String::deserialize(deserializer)?;
         let bytes = STANDARD.decode(text).map_err(serde::de::Error::custom)?;
         let (chunks, rest) = bytes.as_chunks::<4>();
@@ -238,6 +330,32 @@ mod tests {
         b.remaps[0] = vec![[0.0, 0.0], [1.0, 1.0]];
         assert_ne!(a.key(), b.key());
         assert_ne!(a.key(), 0);
+    }
+
+    #[test]
+    fn a_factory_table_is_saved_by_its_name() {
+        let table = crate::wavefactory::table("Vowels AEIOU").unwrap();
+        assert!(table.is_factory());
+        let patch = WavePatch {
+            tables: [Some(Arc::new(table.clone())), None, None],
+            ..WavePatch::default()
+        };
+        let text = ron::to_string(&patch).unwrap();
+        assert!(text.len() < 200, "{} bytes: {text}", text.len());
+        assert!(text.contains("factory:Some(1)"), "{text}");
+        let back: WavePatch = ron::from_str(&text).unwrap();
+        assert_eq!(back, patch);
+        assert_eq!(back.tables[0].as_ref().unwrap().samples(), table.samples());
+        // A table with its own samples (an old file) still loads.
+        let own = TableData::new("Own", table.samples().to_vec()).unwrap();
+        assert!(!own.is_factory());
+        let text = ron::to_string(&own).unwrap();
+        assert!(text.len() > 100_000);
+        assert_eq!(ron::from_str::<TableData>(&text).unwrap(), own);
+        // Unknown names and newer makers give an error, not a silent table.
+        assert!(ron::from_str::<TableData>("(name:\"None\",factory:Some(1))").is_err());
+        assert!(ron::from_str::<TableData>("(name:\"PWM\",factory:Some(99))").is_err());
+        assert!(ron::from_str::<TableData>("(name:\"PWM\")").is_err());
     }
 
     #[test]
