@@ -850,7 +850,18 @@ limit: a first test with `alsa:null` (a device that never waits) got
   running synth with `Instrument::voice_route` and `VoiceRoute::take_from`:
   the boxes change places, the audio thread does not allocate. The insert
   effects of a voice are in `synth2::insert`. An empty route is the fixed
-  flow: the voices take their older code.
+  flow: the voices take their older code. The Route page of the panel
+  (`src/gui/route_page.rs`) draws the route and sends one action for each
+  change (`Action::LinkNodes`, `UnlinkNodes`, `RoutePreset`, `ClearRoute`,
+  `FilterResponse`). `src/gui/point_editor.rs` is the point curve editor of
+  the drawn filter response and the remap curve.
+- The effect chain after the voices is `synth2::fx::Chain`: ten effects (the
+  Sounder ensemble, phaser, chorus, echo, reverb, EQ and filter, the older
+  drive with more modes and an OTT-style compressor) in the order of the
+  parameters "FX chain 1" to "FX chain 10". The chain keeps a list of the
+  effects that are on, so an empty chain costs one test for each frame. The
+  Mod kit moves the main knobs (`FX_TARGETS`) with the modulation of the
+  newest voice, once for each control block.
 
 ### Racks
 

@@ -14,10 +14,16 @@
 //!   window of [`super::wave_editor`], remove it), a 3D view of the frames,
 //!   the cycle with the warps, the table, the position and the two warps.
 //! - Filter: the curve of both filters over the spectrum of the synth
-//!   output. The handle moves the cutoff and the resonance of filter 1.
+//!   output. The handle moves the cutoff and the resonance of filter 1. A
+//!   filter of the type "Drawn" shows the editor of its response curve.
+//! - Route: the voice route as a graph (see [`super::route_page`]) with the
+//!   knobs of the selected block.
 //! - Env: the envelopes with handles (see [`super::params::Knobs::envelope`]).
 //! - LFO: the shape of each LFO with a moving dot while the transport plays.
 //! - Matrix: a table of the used slots: source, target, amount.
+//! - FX: the effect chain after the voices. The chips set the order (drag
+//!   a chip to a new place) and turn each effect on or off. The knobs of
+//!   the effects that are on (and of the selected chip) follow.
 //! - Mod: the routes of the Mod kit and the editors of its LFOs, envelopes
 //!   and lanes (see [`super::mod_kit`]).
 //!
@@ -29,10 +35,14 @@
 //! The preset header shows the preset name (a dot after it when the values
 //! differ from the preset), the category and the tags, and the buttons to
 //! step in the category, save, init, a random preset and the A/B compare.
+//! Init, Random and A/B change the whole state of a Synth v2: the values,
+//! the Mod kit routes and modulators, the tables, the voice route and the
+//! effect chain.
 
 use eframe::egui::{
     self, Button, Color32, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Ui, pos2, vec2,
 };
+use sounder_core::route::Node;
 use sounder_core::wave::WavePatch;
 use sounder_dsp::ParamInfo;
 use sounder_dsp::synth2::{self as s2, Modulation};
@@ -44,6 +54,7 @@ use sounder_ui::knob::{self, KNOB_CELL};
 use super::actions::Action;
 use super::mod_kit::{self, KitView};
 use super::params::{Knobs, ParamTarget};
+use super::route_page;
 use super::wave_editor;
 use crate::browser::category_title;
 use crate::controller::mods::ModOwner;
@@ -53,12 +64,12 @@ use crate::presets::{self, PresetEntry};
 
 /// The pages of the panel. New pages come at the end: `SOUNDER_SYNTH_PAGE`
 /// and the tests use the indices.
-const PAGES: [&str; 10] = [
-    "Osc", "Mix", "Filter", "Env", "LFO", "Matrix", "FX", "Voice", "Mod", "Wave",
+const PAGES: [&str; 11] = [
+    "Osc", "Mix", "Filter", "Env", "LFO", "Matrix", "FX", "Voice", "Mod", "Wave", "Route",
 ];
 
 /// The order of the page tabs: the indices of [`PAGES`].
-const TAB_ORDER: [usize; 10] = [0, WAVE_PAGE, 1, 2, 3, 4, 5, 6, 7, 8];
+const TAB_ORDER: [usize; 11] = [0, WAVE_PAGE, 1, 2, ROUTE_PAGE, 3, 4, 5, 6, 7, 8];
 
 /// The index of the matrix page: it has no source chips.
 const MATRIX_PAGE: usize = 5;
@@ -68,6 +79,15 @@ const MOD_PAGE: usize = 8;
 
 /// The index of the page of the user tables and the warps.
 const WAVE_PAGE: usize = 9;
+
+/// The index of the page of the voice route.
+pub const ROUTE_PAGE: usize = 10;
+
+/// The index of the page of the effect chain.
+pub const FX_PAGE: usize = 6;
+
+/// The size of the editor of a drawn filter response in points.
+const DRAWN_EDITOR: [f32; 2] = [200.0, 80.0];
 
 /// The width of a knob column in points (a knob and the grid spacing).
 const COLUMN: f32 = KNOB_CELL.x + 4.0;
@@ -249,9 +269,10 @@ pub fn show(
         3 => panel.env_page(ui, actions),
         4 => panel.lfo_page(ui, actions),
         MATRIX_PAGE => panel.matrix_page(ui, actions),
-        6 => panel.fx_page(ui, actions),
+        FX_PAGE => panel.fx_page(ui, actions),
         MOD_PAGE => panel.mod_page(ui, actions),
         WAVE_PAGE => panel.wave_page(ui, actions),
+        ROUTE_PAGE => panel.route_page(ui, actions),
         _ => panel.voice_page(ui, actions),
     }
     ui.data_mut(|d| d.insert_temp(page_id, page));
@@ -566,18 +587,115 @@ where
     fn filter_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal_top(|ui| {
             self.filter_plot(ui, actions);
+            let drawn: Vec<usize> = (0..2).filter(|f| self.is_drawn(*f)).collect();
+            if !drawn.is_empty() {
+                ui.separator();
+                ui.vertical(|ui| {
+                    for filter in drawn {
+                        self.drawn_editor(ui, filter, actions);
+                    }
+                });
+            }
             ui.separator();
             let first = s2::FILTER1;
-            self.section(ui, "Filter 1", first..first + s2::FILTER_PARAMS, 3, actions);
+            let params = (first..first + s2::FILTER_PARAMS).chain([s2::FILTER1_MORPH]);
+            self.section(ui, "Filter 1", params, 4, actions);
             ui.separator();
             let second = s2::FILTER2;
-            self.section(ui, "Filter 2", second..=s2::FILTER_BALANCE, 4, actions);
+            let params = (second..=s2::FILTER_BALANCE).chain([s2::FILTER2_MORPH]);
+            // Five columns keep the nine knobs in two rows.
+            self.section(ui, "Filter 2", params, 5, actions);
         });
+    }
+
+    /// Tell if filter `filter` (0 or 1) has the type "Drawn".
+    fn is_drawn(&self, filter: usize) -> bool {
+        let first = [s2::FILTER1, s2::FILTER2][filter];
+        // The steps of filter 2 start with "Off".
+        let step = self.values[first + s2::FILTER_TYPE] as usize;
+        let step = if filter == 0 {
+            Some(step)
+        } else {
+            step.checked_sub(1)
+        };
+        step.and_then(|step| s2::FILTER_TYPES.get(step)) == Some(&"Drawn")
+    }
+
+    /// Give the drawn responses of both filters (empty: the default response).
+    fn responses(&self) -> [Vec<[f32; 2]>; 2] {
+        self.controller
+            .route(ModOwner::Track(self.track))
+            .map(|route| route.responses.clone())
+            .unwrap_or_default()
+    }
+
+    /// Show the editor of the drawn response of filter `filter` (0 or 1):
+    /// the points from 4 octaves below the cutoff to 4 octaves above it and
+    /// from -24 dB to +24 dB, over the response of the eight bands that play.
+    fn drawn_editor(&self, ui: &mut Ui, filter: usize, actions: &mut Vec<Action>) {
+        let owner = ModOwner::Track(self.track);
+        let points = self.responses()[filter].clone();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Filter {} curve", filter + 1))
+                    .small()
+                    .strong(),
+            )
+            .hint("The response of the \"Drawn\" filter around its cutoff");
+            if ui
+                .add_enabled(!points.is_empty(), Button::new("Default").small())
+                .hint("Remove the points: the default curve, a low pass with a peak at the cutoff")
+                .clicked()
+            {
+                actions.push(Action::FilterResponse(owner, filter, Vec::new()));
+            }
+        });
+        let shown = if points.is_empty() {
+            sounder_core::route::DEFAULT_RESPONSE.to_vec()
+        } else {
+            points
+        };
+        let visuals = ui.visuals();
+        let grid = egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
+        let band = egui::Stroke::new(1.0, visuals.weak_text_color());
+        let center = egui::Stroke::new(1.0, visuals.widgets.active.bg_stroke.color);
+        let bands = sounder_dsp::filter::DrawnCoefficients::new(
+            1_000.0,
+            &sounder_dsp::filter::drawn_gains(&shown),
+            48_000.0,
+        );
+        let background = |painter: &egui::Painter, rect: Rect| {
+            super::point_editor::grid(painter, rect, 8, 4, grid);
+            painter.line_segment([rect.center_top(), rect.center_bottom()], center);
+            let line: Vec<egui::Pos2> = (0..=64)
+                .map(|n| {
+                    let x = n as f32 / 64.0;
+                    let db = bands.response_db(1_000.0 * 2_f32.powf(8.0 * x - 4.0), 48_000.0);
+                    let y =
+                        (0.5 + db / (2.0 * sounder_dsp::filter::DRAWN_RANGE_DB)).clamp(0.0, 1.0);
+                    pos2(
+                        rect.left() + x * rect.width(),
+                        rect.bottom() - y * rect.height(),
+                    )
+                })
+                .collect();
+            painter.add(egui::Shape::line(line, band));
+        };
+        let id = Id::unique(("synth2 drawn curve", self.track.0, filter));
+        let hint = "Drag to add or move a point, right-click a point to remove it. Left to right: 4 octaves below the cutoff to 4 octaves above it (the line in the middle). Bottom to top: -24 dB to +24 dB. The thin line is the response that plays.";
+        let size = vec2(DRAWN_EDITOR[0], DRAWN_EDITOR[1]);
+        let label = format!("Filter {} curve editor", filter + 1);
+        if let Some(points) =
+            super::point_editor::edit(ui, id, &label, size, &shown, hint, background)
+        {
+            actions.push(Action::FilterResponse(owner, filter, points));
+        }
     }
 
     /// Show the curve of the filters over the spectrum of the synth, with the handle of filter 1.
     fn filter_plot(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let rate = self.controller.sample_rate().unwrap_or(48_000) as f32;
+        let responses = self.responses();
         let spectrum = self.controller.instrument_spectrum(self.track);
         let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
         let level = level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32);
@@ -585,7 +703,9 @@ where
             ui,
             vec2(FILTER_PLOT[0], FILTER_PLOT[1]),
             FILTER_RANGE,
-            |hz| s2::filter_response_db(self.values, hz, rate),
+            |hz| {
+                s2::filter_response_db_with(self.values, &[&responses[0], &responses[1]], hz, rate)
+            },
             level,
         );
         let cutoff = s2::FILTER1 + s2::CUTOFF;
@@ -773,15 +893,109 @@ where
         }
     }
 
+    /// Show the effect chain: a chip for each effect in the order of the
+    /// chain (a drag moves it, the box turns it on or off, a click selects
+    /// it), the buttons that move the selected effect, and the knobs of the
+    /// effects that are on and of the selected effect.
     fn fx_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let order = s2::chain_order(self.values);
+        let selected_id = Id::unique(("synth2 fx selected", self.track.0));
+        let mut selected = ui
+            .data(|d| d.get_temp::<s2::Fx>(selected_id))
+            .unwrap_or(s2::Fx::Distortion);
+        let mut moved: Option<(usize, usize)> = None;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Chain").small().strong())
+                .hint("The effects after the voices, left to right. Drag a name to a new place.");
+            for (place, fx) in order.into_iter().enumerate() {
+                let on_index = fx.on_param();
+                let mut on = self.values[on_index] > 0.5;
+                if ui
+                    .checkbox(&mut on, "")
+                    .hint_with(|| format!("Turn {} on or off", fx.name()))
+                    .changed()
+                {
+                    let value = if on { 1.0 } else { 0.0 };
+                    actions.push(Action::InstrumentParam(self.track, on_index, value));
+                }
+                let response = ui
+                    .selectable_label(selected == fx, fx.name())
+                    .interact(Sense::drag())
+                    .hint("Click: show the knobs. Drag: move the effect in the chain.");
+                response.dnd_set_drag_payload(place);
+                if response.clicked() {
+                    selected = fx;
+                }
+                if let Some(from) = response.dnd_release_payload::<usize>() {
+                    moved = Some((*from, place));
+                }
+                ui.add_space(2.0);
+            }
+            ui.separator();
+            let at = order.iter().position(|fx| *fx == selected).unwrap_or(0);
+            if ui
+                .add_enabled(at > 0, Button::new("◀").small())
+                .hint("Move the selected effect one place to the left: it runs earlier")
+                .clicked()
+            {
+                moved = Some((at, at - 1));
+            }
+            if ui
+                .add_enabled(at + 1 < order.len(), Button::new("▶").small())
+                .hint("Move the selected effect one place to the right: it runs later")
+                .clicked()
+            {
+                moved = Some((at, at + 1));
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(selected_id, selected));
+        if let Some((from, to)) = moved
+            && from != to
+        {
+            actions.push(Action::InstrumentParams(
+                self.track,
+                order_changes(&order, from, to),
+            ));
+        }
+        ui.horizontal_wrapped(|ui| {
+            for fx in order {
+                let on = self.values[fx.on_param()] > 0.5;
+                if on || fx == selected {
+                    let (_, knobs) = s2::fx_controls(fx);
+                    let columns = if knobs.len() > 4 { 3 } else { 2 };
+                    let title = if on {
+                        fx_title(fx).to_owned()
+                    } else {
+                        format!("{} (off)", fx_title(fx))
+                    };
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).small().strong());
+                        // The knob names drop the name of the effect.
+                        let key = match fx {
+                            s2::Fx::Filter => "FX filter",
+                            s2::Fx::Distortion => "Drive",
+                            fx => fx.name(),
+                        };
+                        self.grid(ui, key, knobs.iter().copied(), columns, actions);
+                    });
+                    ui.separator();
+                }
+            }
+        });
+    }
+
+    /// Show the voice route: the preset buttons and the graph, with the
+    /// knobs of the selected block next to it.
+    fn route_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal_top(|ui| {
-            self.section(ui, "Drive", s2::DRIVE_ON..=s2::DRIVE_AMOUNT, 1, actions);
+            route_page::presets(ui, self.controller, self.track, actions);
+            route_page::graph(ui, self.controller, self.track, actions);
             ui.separator();
-            self.section(ui, "Chorus", s2::CHORUS_ON..=s2::CHORUS_MIX, 2, actions);
-            ui.separator();
-            self.section(ui, "Delay", s2::DELAY_ON..=s2::DELAY_MIX, 3, actions);
-            ui.separator();
-            self.section(ui, "Reverb", s2::REVERB_ON..=s2::REVERB_MIX, 2, actions);
+            let node = route_page::selected(ui, self.track);
+            let params = node_params(node);
+            // Two rows of knobs fit next to the graph.
+            let columns = params.len().div_ceil(2).max(1);
+            self.section(ui, node.name(), params, columns, actions);
         });
     }
 
@@ -816,6 +1030,54 @@ where
             let macros = s2::MACRO1..s2::MACRO1 + s2::MACROS;
             self.section(ui, "Macros", macros, 4, actions);
         });
+    }
+}
+
+/// Give the title of effect `fx` on the FX page.
+fn fx_title(fx: s2::Fx) -> &'static str {
+    match fx {
+        s2::Fx::Hyper => "Hyper/Dimension",
+        fx => fx.name(),
+    }
+}
+
+/// Give the parameter changes that move the effect in place `from` of
+/// `order` to place `to`: the order parameters that change.
+fn order_changes(order: &[s2::Fx; s2::FX_COUNT], from: usize, to: usize) -> Vec<(usize, f32)> {
+    let mut new = order.to_vec();
+    let fx = new.remove(from);
+    new.insert(to, fx);
+    new.iter()
+        .enumerate()
+        .filter(|(place, fx)| order[*place] != **fx)
+        .map(|(place, fx)| (s2::FX_SLOT1 + place, *fx as usize as f32))
+        .collect()
+}
+
+/// Give the knobs of a block of the voice route.
+fn node_params(node: Node) -> Vec<usize> {
+    match node {
+        Node::Osc(n) => (0..s2::OSC_PARAMS)
+            .map(|offset| s2::osc_param(usize::from(n), offset))
+            .collect(),
+        Node::Sub => vec![s2::SUB_LEVEL, s2::SUB_WAVE, s2::SUB_OCTAVE],
+        Node::Noise => vec![
+            s2::NOISE_LEVEL,
+            s2::NOISE_TYPE,
+            s2::NOISE_PITCH,
+            s2::NOISE_KEY_TRACK,
+        ],
+        Node::Ring => vec![s2::RING],
+        Node::Filter(n) => {
+            let first = [s2::FILTER1, s2::FILTER2][usize::from(n)];
+            (first..first + s2::FILTER_PARAMS)
+                .chain([s2::morph_param(first)])
+                .collect()
+        }
+        Node::Insert(n) => (0..s2::INSERT_PARAMS)
+            .map(|offset| s2::insert_param(usize::from(n), offset))
+            .collect(),
+        Node::Out => vec![s2::AMP_LEVEL, s2::FILTER_BALANCE, s2::VOLUME],
     }
 }
 
@@ -976,8 +1238,10 @@ fn edited(preset: &[f32], values: &[f32]) -> bool {
 struct Compare {
     /// Tells if B plays now.
     b: bool,
-    /// The values of the other state. `None` until the first swap: then B is a copy of A.
-    other: Option<Vec<f32>>,
+    /// The other state as a preset state (see [`Controller::builtin_state`]):
+    /// the values and for a Synth v2 the Mod kit, the tables, the voice route
+    /// and the effect chain. `None` until the first swap: then B is a copy of A.
+    other: Option<Vec<u8>>,
 }
 
 /// Show the preset header of a built-in instrument: the preset menu by
@@ -1055,21 +1319,22 @@ pub fn preset_header(
         }
         if ui
             .small_button("Init")
-            .hint("Load the default values")
+            .hint("Load the default sound: the default values, no Mod kit routes, no user tables, no voice route and the default effect chain")
             .clicked()
         {
             let list = catalog(ui, controller, owner);
             match list.iter().find(|(e, _)| e.factory && e.name == "Init") {
                 Some((entry, _)) => actions.push(Action::LoadPreset(owner, entry.path.clone())),
-                None => actions.push(Action::InstrumentParams(
-                    track,
-                    infos.iter().map(|p| p.default).enumerate().collect(),
-                )),
+                None => {
+                    let defaults: Vec<f32> = infos.iter().map(|p| p.default).collect();
+                    let state = presets::encode_values(infos, &defaults);
+                    actions.push(Action::ApplyState(owner, state, "Init".to_owned()));
+                }
             }
         }
         if ui
             .small_button("Random")
-            .hint("Load a random preset of the same category")
+            .hint("Load a random preset of the same category: its values, Mod kit routes, tables, voice route and effect chain")
             .clicked()
         {
             let list = catalog(ui, controller, owner);
@@ -1083,32 +1348,30 @@ pub fn preset_header(
                 ));
             }
         }
-        compare(ui, track, values, actions);
+        compare(ui, controller, owner, actions);
     });
 }
 
 /// Show the A/B compare: two buttons that swap the states and a copy button.
-fn compare(ui: &mut Ui, track: TrackId, values: &[f32], actions: &mut Vec<Action>) {
+fn compare(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
+    let Owner::Instrument(track) = owner else {
+        return;
+    };
     let id = Id::unique(("preset compare", track.0));
     let mut state = ui.data(|d| d.get_temp::<Compare>(id)).unwrap_or_default();
     for (b, text) in [(false, "A"), (true, "B")] {
         if ui
             .add(Button::new(text).small().selected(state.b == b))
-            .hint("A/B compare: two states of the synth. A click on the other one swaps them.")
+            .hint("A/B compare: two states of the synth (the values, the Mod kit, the tables, the voice route and the effect chain). A click on the other one swaps them.")
             .clicked()
             && state.b != b
         {
-            let other = state.other.take().unwrap_or_else(|| values.to_vec());
-            let changes: Vec<(usize, f32)> = other
-                .iter()
-                .enumerate()
-                .filter(|(index, value)| values.get(*index) != Some(value))
-                .map(|(index, value)| (index, *value))
-                .collect();
-            if !changes.is_empty() {
-                actions.push(Action::InstrumentParams(track, changes));
+            let current = controller.builtin_state(owner).unwrap_or_default();
+            let other = state.other.take().unwrap_or_else(|| current.clone());
+            if other != current {
+                actions.push(Action::ApplyState(owner, other, format!("A/B compare: {text}")));
             }
-            state.other = Some(values.to_vec());
+            state.other = Some(current);
             state.b = b;
         }
     }
@@ -1118,7 +1381,7 @@ fn compare(ui: &mut Ui, track: TrackId, values: &[f32], actions: &mut Vec<Action
         .hint_with(|| format!("Copy {from} to {to}"))
         .clicked()
     {
-        state.other = Some(values.to_vec());
+        state.other = controller.builtin_state(owner);
     }
     ui.data_mut(|d| d.insert_temp(id, state));
 }

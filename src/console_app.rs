@@ -819,6 +819,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Mod(track, command) => run_mod(controller, track, command),
         ConsoleCommand::Wavetable(track, command) => run_wavetable(controller, track, command),
         ConsoleCommand::Route(track, command) => run_route(controller, track, command),
+        ConsoleCommand::SynthFx(track, command) => run_synth_fx(controller, track, command),
         ConsoleCommand::Param(track, index, value) => controller
             .set_instrument_param(track, index, value)
             .map(|value| {
@@ -1840,6 +1841,72 @@ fn run_wavetable(
 }
 
 /// Run a console `route` command and show the route of the track.
+/// Run a `synthfx` command, then show the effect chain.
+fn run_synth_fx(
+    controller: &mut Controller,
+    track: TrackId,
+    command: console::SynthFxCommand,
+) -> Result<(), String> {
+    use console::SynthFxCommand;
+    use sounder_dsp::synth2::{self as s2, FX_SLOT1};
+
+    let values = controller
+        .project()
+        .track(track)
+        .and_then(|t| t.instrument.as_ref())
+        .filter(|i| i.kind == sounder_engine::InstrumentKind::Synth2 && i.plugin.is_none())
+        .map(|i| i.params.clone())
+        .ok_or_else(|| format!("Track {track} has no Synth v2."))?;
+    let order = s2::chain_order(&values);
+    match command {
+        SynthFxCommand::List => {}
+        SynthFxCommand::Order(first) => {
+            let rest = order.iter().filter(|fx| !first.contains(fx));
+            let changes: Vec<(usize, f32)> = first
+                .iter()
+                .chain(rest)
+                .enumerate()
+                .map(|(place, fx)| (FX_SLOT1 + place, *fx as usize as f32))
+                .collect();
+            controller.set_instrument_params(track, &changes)?;
+        }
+        SynthFxCommand::On(fx, on) => {
+            controller.set_instrument_param(track, fx.on_param(), f32::from(u8::from(on)))?;
+        }
+    }
+    let values = controller
+        .project()
+        .track(track)
+        .and_then(|t| t.instrument.as_ref())
+        .map(|i| i.params.clone())
+        .unwrap_or_default();
+    let value = |index: usize| {
+        values
+            .get(index)
+            .copied()
+            .unwrap_or(s2::PARAMS[index].default)
+    };
+    for (place, fx) in s2::chain_order(&values).into_iter().enumerate() {
+        let (on, knobs) = s2::fx_controls(fx);
+        let state = if value(on) > 0.5 { "on " } else { "off" };
+        let knobs: Vec<String> = knobs
+            .iter()
+            .map(|&index| {
+                let info = &s2::PARAMS[index];
+                format!("{} {}={}", index + 1, info.name, info.format(value(index)))
+            })
+            .collect();
+        say!(
+            "{:>2}. {:<10} {state} (param {})  {}",
+            place + 1,
+            fx.name(),
+            on + 1,
+            knobs.join(", ")
+        );
+    }
+    Ok(())
+}
+
 fn run_route(
     controller: &mut Controller,
     track: TrackId,

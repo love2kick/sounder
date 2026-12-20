@@ -630,10 +630,17 @@ fn store_instrument_param(
         .track_mut(track)
         .and_then(|t| t.instrument.as_mut())
         .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
-    let info = instrument_model_params(instrument)
+    let all = instrument_model_params(instrument);
+    let info = all
         .get(index)
         .ok_or_else(|| format!("Parameter {} is gone. Select another parameter.", index + 1))?;
     let value = info.clamp(value);
+    if instrument.plugin.is_none() && instrument.params.len() <= index {
+        // A built-in instrument of an older project has fewer parameters:
+        // the new ones start at their default values.
+        let missing = all[instrument.params.len()..].iter().map(|i| i.default);
+        instrument.params.extend(missing);
+    }
     if let Some(stored) = instrument.params.get_mut(index) {
         *stored = value;
     }

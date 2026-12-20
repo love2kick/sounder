@@ -24,14 +24,32 @@ fn one_pole(z: &mut f32, input: f32, alpha: f32) -> f32 {
 }
 
 /// The feedback of the diode ladder at the resonance 1: a little above
-/// self-oscillation (22.8 for the stage equations of [`DiodeCoefficients::new`]).
-const DIODE_MAX_FEEDBACK: f32 = 24.0;
+/// self-oscillation (6.36 for the stage equations of [`DIODE_STAGES`]).
+const DIODE_MAX_FEEDBACK: f32 = 6.8;
 
 /// The cutoff scale of the diode ladder: the loop of the coupled stages
-/// turns the phase by 180 degrees at 0.738 times the stage frequency. With
+/// turns the phase by 180 degrees at 1.024 times the stage frequency. With
 /// this scale the resonance peak sits at the cutoff. Without resonance the
-/// slope starts about 3 octaves below it: the soft knee of a diode ladder.
-const DIODE_CUTOFF_SCALE: f32 = 1.355;
+/// slope starts about 1.8 octaves below it (a Moog ladder: 1.2 octaves).
+const DIODE_CUTOFF_SCALE: f32 = 1.0 / 1.024;
+
+/// The load of each stage on the stage before it.
+const DIODE_LOAD: f32 = 0.3;
+
+/// The stage equations of the diode ladder: `y' = A y + b u` (b is the first
+/// unit vector). Each stage follows the stage before it and the load of the
+/// stage after it pulls it back.
+const DIODE_STAGES: [[f32; 4]; 4] = [
+    [-1.0 - DIODE_LOAD, DIODE_LOAD, 0.0, 0.0],
+    [1.0, -1.0 - DIODE_LOAD, DIODE_LOAD, 0.0],
+    [0.0, 1.0, -1.0 - DIODE_LOAD, DIODE_LOAD],
+    [0.0, 0.0, 1.0, -1.0],
+];
+
+/// The input and the output gain of the diode ladder for each unit of
+/// feedback: at the resonance 1 the bass keeps about half its level.
+const DIODE_INPUT_GAIN: f32 = 0.25;
+const DIODE_OUTPUT_GAIN: f32 = 0.0625;
 
 /// A diode ladder low pass (24 dB/octave, the coupled stages of a TB-303 style filter).
 ///
@@ -62,15 +80,8 @@ impl DiodeCoefficients {
     /// Make the coefficients for a `cutoff` in Hz and a `resonance` from 0 to 1.
     pub fn new(cutoff: f32, resonance: f32, sample_rate: f32) -> Self {
         let g = warp(cutoff * DIODE_CUTOFF_SCALE, sample_rate);
-        // The stage equations: y' = A y + b u (b = the first unit vector).
-        const A: [[f32; 4]; 4] = [
-            [-2.0, 1.0, 0.0, 0.0],
-            [0.5, -1.0, 0.5, 0.0],
-            [0.0, 0.5, -1.0, 0.5],
-            [0.0, 0.0, 0.5, -0.5],
-        ];
         let mut system = [[0.0; 4]; 4];
-        for (row, a) in system.iter_mut().zip(A) {
+        for (row, a) in system.iter_mut().zip(DIODE_STAGES) {
             for (cell, a) in row.iter_mut().zip(a) {
                 *cell = -g * a;
             }
@@ -84,8 +95,8 @@ impl DiodeCoefficients {
             m,
             p: m.map(|row| row[0] * g),
             k,
-            input_gain: 1.0 + 0.2 * k,
-            output_gain: 1.0 + 0.05 * k,
+            input_gain: 1.0 + DIODE_INPUT_GAIN * k,
+            output_gain: 1.0 + DIODE_OUTPUT_GAIN * k,
         }
     }
 }
@@ -139,13 +150,8 @@ impl Diode {
     /// and `resonance` (0 to 1), without the soft clip.
     pub fn response_db(hz: f32, cutoff: f32, resonance: f32, rate: f32) -> f32 {
         let w = warped(hz, cutoff * DIODE_CUTOFF_SCALE, rate);
-        // Solve (j w I - A) y = b for the last stage (A of `DiodeCoefficients::new`).
-        let a = [
-            [-2.0, 1.0, 0.0, 0.0],
-            [0.5, -1.0, 0.5, 0.0],
-            [0.0, 0.5, -1.0, 0.5],
-            [0.0, 0.0, 0.5, -0.5],
-        ];
+        // Solve (j w I - A) y = b for the last stage.
+        let a = DIODE_STAGES.map(|row| row.map(f64::from));
         let mut m: [[Complex; 5]; 4] = [[(0.0, 0.0); 5]; 4];
         for (i, row) in m.iter_mut().enumerate() {
             for (j, cell) in row.iter_mut().take(4).enumerate() {
@@ -171,7 +177,8 @@ impl Diode {
         }
         let stages = m[3][4];
         let k = f64::from(resonance.clamp(0.0, 1.0) * DIODE_MAX_FEEDBACK);
-        let gain = (1.0 + 0.2 * k) * (1.0 + 0.05 * k);
+        let gain =
+            (1.0 + f64::from(DIODE_INPUT_GAIN) * k) * (1.0 + f64::from(DIODE_OUTPUT_GAIN) * k);
         let h = div(
             (stages.0 * gain, stages.1 * gain),
             (1.0 + k * stages.0, k * stages.1),
@@ -558,6 +565,30 @@ mod tests {
             }
         }
         assert!(peak > 0.01, "{peak}");
+    }
+
+    #[test]
+    fn the_diode_resonance_peaks_at_the_cutoff_and_the_knee_is_near_it() {
+        let run = |hz: f32, resonance: f32| {
+            let c = DiodeCoefficients::new(1_000.0, resonance, RATE);
+            let mut filter = Diode::default();
+            gain_at(hz, |x| filter.process_with(x, &c))
+        };
+        // The loudest frequency of a resonant filter is within a third of an octave of the cutoff.
+        let peak = (0..=40)
+            .map(|n| 250.0 * 2_f32.powf(n as f32 / 10.0))
+            .max_by(|a, b| run(*a, 0.7).total_cmp(&run(*b, 0.7)))
+            .unwrap();
+        assert!((800.0..1_260.0).contains(&peak), "{peak}");
+        assert!(run(1_000.0, 0.7) > 2.0 * run(40.0, 0.7));
+        // Without resonance two octaves below the cutoff keep most of the level.
+        assert!(run(250.0, 0.0) > 0.6, "{}", run(250.0, 0.0));
+        // The response for the plot agrees with the filter.
+        for hz in [100.0, 1_000.0, 3_000.0] {
+            let db = Diode::response_db(hz, 1_000.0, 0.5, RATE);
+            let measured = 20.0 * run(hz, 0.5).log10();
+            assert!((db - measured).abs() < 1.5, "{hz}: {db} {measured}");
+        }
     }
 
     #[test]

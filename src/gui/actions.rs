@@ -220,6 +220,30 @@ pub enum Action {
     AddModRoute(crate::controller::mods::ModOwner, sounder_modkit::Route),
     /// Replace the Mod kit patch of an instrument: routes, LFOs, envelopes and lanes.
     SetMods(crate::controller::mods::ModOwner, sounder_modkit::ModPatch),
+    /// Link two nodes of the voice route of a Synth v2 with a level (or set the level of the link).
+    LinkNodes(
+        crate::controller::mods::ModOwner,
+        sounder_core::route::Node,
+        sounder_core::route::Node,
+        f32,
+    ),
+    /// Remove a link of the voice route of a Synth v2 (from, to).
+    UnlinkNodes(
+        crate::controller::mods::ModOwner,
+        sounder_core::route::Node,
+        sounder_core::route::Node,
+    ),
+    /// Put a ready route on a Synth v2.
+    RoutePreset(
+        crate::controller::mods::ModOwner,
+        crate::controller::RoutePreset,
+    ),
+    /// Remove all links of the voice route of a Synth v2: the fixed flow plays.
+    ClearRoute(crate::controller::mods::ModOwner),
+    /// Set the drawn response of filter 1 or 2 (0 or 1) of a Synth v2. No points: the default.
+    FilterResponse(crate::controller::mods::ModOwner, usize, Vec<[f32; 2]>),
+    /// Put a state of a built-in instrument (values, Mod kit, tables, route) in one undo step with a label.
+    ApplyState(sounder_plugin::Owner, Vec<u8>, String),
     /// Open the file dialog for a sample: the sampler of a track (index 0) or a drum pad.
     OpenSampleDialog(TrackId, usize),
     /// Open the file dialog for the sample of the sampler of a rack chain (track, chain index).
@@ -906,6 +930,18 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.add_mod_route(owner, route)?;
         }
         Action::SetMods(owner, mods) => controller.set_mods(owner, mods)?,
+        Action::LinkNodes(owner, from, to, level) => {
+            controller.link_nodes(owner, from, to, level)?;
+        }
+        Action::UnlinkNodes(owner, from, to) => controller.unlink_nodes(owner, from, to)?,
+        Action::RoutePreset(owner, preset) => controller.route_preset(owner, preset)?,
+        Action::ClearRoute(owner) => controller.clear_route_links(owner)?,
+        Action::FilterResponse(owner, filter, points) => {
+            controller.set_filter_response(owner, filter, points)?;
+        }
+        Action::ApplyState(owner, state, label) => {
+            controller.apply_builtin_state(owner, state, &label)?;
+        }
         Action::ImportWavetable(track, osc, path) => controller.import_wavetable(
             ModOwner::Track(track),
             osc,

@@ -29,6 +29,7 @@ use sounder_engine::TrackId;
 use sounder_ui::graphs;
 
 use super::actions::Action;
+use super::point_editor;
 use crate::controller::Controller;
 use crate::controller::mods::ModOwner;
 use crate::gui::info::Hint;
@@ -53,9 +54,6 @@ const VIEW_SLICES: usize = 48;
 
 /// The points of each frame line in a 3D view.
 const VIEW_POINTS: usize = 96;
-
-/// The distance in points from a remap point that grabs it.
-const GRAB: f32 = 7.0;
 
 /// The formula of a new window.
 const FIRST_FORMULA: &str = "sin(2*pi*x) * (1 - y) + (2*x - 1) * y";
@@ -97,8 +95,6 @@ pub struct WaveEditorUi {
     morph_frames: usize,
     stretch: f32,
     draft: Option<Draft>,
-    /// The remap points during a drag and the index of the moving point.
-    remap_draft: Option<(Vec<[f32; 2]>, usize)>,
 }
 
 impl Default for WaveEditorUi {
@@ -115,7 +111,6 @@ impl Default for WaveEditorUi {
             morph_frames: 64,
             stretch: 1.0,
             draft: None,
-            remap_draft: None,
         }
     }
 }
@@ -517,84 +512,15 @@ impl WaveEditorUi {
                 actions.push(Action::SetRemap(editor.track, editor.osc, Vec::new()));
             }
         });
-        let (rect, response) = ui.allocate_exact_size(REMAP, Sense::click_and_drag());
-        let response = response.hint(
-            "Drag on the square to add a point or move it. Right-click a point to remove it.",
-        );
-        let points = self
-            .remap_draft
-            .as_ref()
-            .map_or_else(|| remap.to_vec(), |(points, _)| points.clone());
-        let to_screen = |p: [f32; 2]| {
-            pos2(
-                rect.left() + p[0] * rect.width(),
-                rect.bottom() - p[1] * rect.height(),
-            )
+        let id = Id::unique(("remap editor", editor.track.0, editor.osc));
+        let hint =
+            "Drag on the square to add a point or move it. Right-click a point to remove it.";
+        let weak = Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
+        let diagonal = |painter: &egui::Painter, rect: Rect| {
+            painter.line_segment([rect.left_bottom(), rect.right_top()], weak);
         };
-        let to_curve = |pos: Pos2| {
-            [
-                ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0),
-                ((rect.bottom() - pos.y) / rect.height()).clamp(0.0, 1.0),
-            ]
-        };
-        let painter = ui.painter_at(rect);
-        let visuals = ui.visuals();
-        painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
-        let weak = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
-        painter.line_segment([rect.left_bottom(), rect.right_top()], weak);
-        let color = visuals.selection.stroke.color;
-        if let (Some(first), Some(last)) = (points.first(), points.last()) {
-            let line: Vec<Pos2> = std::iter::once([0.0, first[1]])
-                .chain(points.iter().copied())
-                .chain(std::iter::once([1.0, last[1]]))
-                .map(to_screen)
-                .collect();
-            painter.add(Shape::line(line, Stroke::new(1.5, color)));
-            for point in &points {
-                painter.circle_filled(to_screen(*point), 3.5, visuals.strong_text_color());
-            }
-        }
-        let nearest = |pos: Pos2| {
-            points
-                .iter()
-                .enumerate()
-                .map(|(n, p)| (n, to_screen(*p).distance(pos)))
-                .filter(|(_, distance)| *distance <= GRAB)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(n, _)| n)
-        };
-        if response.secondary_clicked()
-            && let Some(n) = response.interact_pointer_pos().and_then(nearest)
-        {
-            let mut points = points.clone();
-            points.remove(n);
-            actions.push(Action::SetRemap(editor.track, editor.osc, points));
-            return;
-        }
-        if response.drag_started()
-            && let Some(pos) = response.interact_pointer_pos()
-        {
-            let mut points = points.clone();
-            let index = nearest(pos).unwrap_or_else(|| {
-                let point = to_curve(pos);
-                let at = points.partition_point(|p| p[0] <= point[0]);
-                points.insert(at, point);
-                at
-            });
-            self.remap_draft = Some((points, index));
-        }
-        if response.dragged()
-            && let (Some(pos), Some((points, index))) =
-                (response.interact_pointer_pos(), &mut self.remap_draft)
-        {
-            // A point stays between its neighbors: the curve keeps the order of `x`.
-            let low = index.checked_sub(1).map_or(0.0, |n| points[n][0]);
-            let high = points.get(*index + 1).map_or(1.0, |p| p[0]);
-            let [x, y] = to_curve(pos);
-            points[*index] = [x.clamp(low, high), y];
-        }
-        if response.drag_stopped()
-            && let Some((points, _)) = self.remap_draft.take()
+        if let Some(points) =
+            point_editor::edit(ui, id, "Remap curve editor", REMAP, remap, hint, diagonal)
         {
             actions.push(Action::SetRemap(editor.track, editor.osc, points));
         }

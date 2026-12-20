@@ -1737,11 +1737,12 @@ The instrument box of the synth has these rows:
 | Osc    | The three oscillators side by side. The picture shows one cycle of the wave with its warps. Drag left or right on it to change the shape (the pulse width or the table position). |
 | Wave   | For each oscillator: the user table ("Import…", "Clip", "Factory", "Edit…", "✕"), the 3D view of the frames, the cycle with the warps, the table, the position (shape) and the two warps (see "Wavetables and warps" below). |
 | Mix    | The mixer (sync, FM, ring, sub, noise) and the unison. |
-| Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. |
+| Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. A filter with the type "Drawn" shows the editor of its response next to the curve (see "The voice route and the insert effects" below). |
+| Route  | The voice route as a graph: the blocks of a voice, the links between them with their levels, and the knobs of the selected block (see "The Route page" below). |
 | Env    | The three envelopes with handles. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. Drag up or down inside the shape for the curve. |
 | LFO    | The shape of each LFO. While the transport plays, a dot moves at the rate of the LFO. |
 | Matrix | The used slots of the matrix: an on/off box, source, target, amount and a trash button. A slot that is off keeps its settings: turn it off to hear the sound without it. "+ Slot" adds LFO 1 on the cutoff of filter 1. |
-| FX     | Drive, chorus, delay and reverb. |
+| FX     | The effect chain after the voices: hyper/dimension, distortion, flanger, phaser, chorus, delay, compressor (OTT style), reverb, EQ and filter, in the order that you set (see "The effect chain" below). |
 | Voice  | The voice mode, glide, polyphony, bend range, transpose, the output and the macros. |
 | Mod    | The routes of the Mod kit and the editors of its LFOs, envelopes and lanes (see "The Mod kit" below). |
 
@@ -1770,7 +1771,7 @@ The parameter groups of the synth:
 | LFO 1, LFO 2 | Shape, rate in Hz, sync (a note value instead of the rate), delay and fade after the note start, mode: "Retrigger" (starts again with each note), "Free" (each voice runs on), "Mono" (one LFO for all voices). |
 | Matrix     | 16 slots: a source, a target and an amount (-100 % to 100 % of the target range). |
 | Voice      | Mode (poly, mono, legato), glide (off, always, legato) and glide time, polyphony (1 to 32 voices), bend range, transpose. |
-| Effects    | Drive, chorus, delay (synced or free) and reverb, each with an on switch. |
+| Effects    | The effect chain: hyper/dimension, distortion (the older drive with the modes soft, tube, hard, fold and crush), flanger, phaser, chorus, delay (synced or free), compressor, reverb, EQ and filter, each with an on switch. "FX chain 1" to "FX chain 10" set the order. |
 | Output     | Oversample (the filters run two steps for each sample: a cleaner high resonance and drive), volume. |
 | Macros     | Macro 1 to 8: matrix sources. Map a rack macro or a MIDI controller to them. |
 
@@ -2099,8 +2100,8 @@ links between the nodes. Each link has a level from -2 to 2.
   the type "Off" passes its input.
 - Nodes that reach neither Out nor an oscillator do not run.
 
-The routing page of the window comes in a later part of phase 106. Now the
-console and the MCP `console` set the route:
+The Route page of the window shows the route (see "The Route page" below).
+The console and the MCP `console` set the route too:
 
 ```
 route 3                          (show the links, the order and the feedback links)
@@ -2141,12 +2142,102 @@ The filter types of phase 106:
 | Type | What it does |
 |------|--------------|
 | SVF morph | A 12 dB/octave state variable filter. Morph goes from low pass (0 %) to band pass, high pass and notch (100 %). |
-| Diode | A diode ladder low pass (24 dB/octave, the coupled stages of a TB-303 style filter). The resonance peak sits at the cutoff. Without resonance the slope starts lower and is softer than the ladder. |
+| Diode | A diode ladder low pass (24 dB/octave, four coupled stages in the style of a TB-303 filter). The resonance peak sits at the cutoff, as in the ladder. Without resonance the slope starts about 1.8 octaves below the cutoff (the ladder: 1.2 octaves) and is softer. |
 | Sallen-Key | A 12 dB/octave low pass with the saturation in the loop (MS-20 style). It screams at a high resonance. |
 | Comb +, Comb - | A comb filter at the cutoff: resonance is the feedback, morph the damping. Comb - has only the odd harmonics. The lowest pitch is 40 Hz. |
 | Phaser | Six all-pass stages at the cutoff: notches that move with the cutoff. Resonance is the feedback. |
 | Vowel | A formant filter: morph moves the vowel from A to U, the cutoff moves the formants (1 kHz: no move). |
-| Drawn | Eight bands one octave apart around the cutoff with the drawn response (`route N response`). The curve goes from 4 octaves below the cutoff to 4 above it, and from -24 dB to +24 dB. |
+| Drawn | Eight bands one octave apart around the cutoff with the drawn response. The curve goes from 4 octaves below the cutoff to 4 above it, and from -24 dB to +24 dB. Draw it on the Filter page or with `route N response`. |
+
+**The drawn response in the window.** Set a filter to "Drawn". The Filter
+page shows the editor of its curve next to the filter plot. The middle line
+is the cutoff. Left to right: 4 octaves below the cutoff to 4 octaves above
+it. Bottom to top: -24 dB to +24 dB. Drag on an empty place to add a point,
+drag a point to move it, right-click a point to remove it. The thin line is
+the response that plays (eight bands). "Default" removes the points. Each
+drag is one undo step. The filter plot shows the drawn curve.
+
+##### The Route page
+
+The Route page shows the route as a graph. The sources (Osc 1 to 3, Sub,
+Noise, Ring) are on the left, then Filter 1 and Filter 2, the inserts FX 1 to
+FX 4 and Out.
+
+- **Link.** Drag from the dot on the right edge of a box (its output) to
+  another box. The new link has the level 100 %. A link that exists keeps its
+  level.
+- **Level.** The level is on each link, off the boxes. Where many links
+  meet, a dot takes the place of the level: move the mouse onto the dot to
+  see the level. Drag the level (or the dot) up or down. A
+  double-click sets 100 %. A right-click gives the levels 200 %, 100 %, 50 %,
+  25 %, -50 % and -100 %, and "Remove link".
+- **Colors.** An orange link reads the frame before (feedback in a loop). A
+  violet link goes into an oscillator: it moves the phase (FM).
+- **Presets.** "Serial" and "Parallel" remove the links and set "Filter
+  routing": the fixed flow plays. "Filter → FX" links the sources, filter 1,
+  filter 2, FX 1 and FX 2 (FX 1 gets a soft drive and FX 2 a delay when they
+  are off). "Reset" removes the links and keeps "Filter routing".
+- **Knobs.** A click on a box selects it. The knobs of the block show next
+  to the graph: for example the type, amount, freq, key track, feedback and
+  mix of an insert.
+
+Each change is one undo step ("Voice route"). Without links the page shows
+the links of the fixed flow, and the first change starts from them.
+
+Example (the stop condition of phase 106): drag Osc 1 → Filter 1, Filter 1
+→ FX 1, FX 1 → Filter 2, Filter 2 → Out, Osc 2 → FX 2 and FX 2 → Out. Remove
+the other links with a right-click on their levels. Set FX 1 to "Fold" and FX
+2 to "Comb".
+
+##### The effect chain
+
+The FX page shows the effect chain after the voices. The row of chips is
+the order: the left chip plays first.
+
+- **On and off.** The box before each chip turns the effect on or off.
+- **Order.** Drag a chip onto another chip: the effect moves to that place.
+  Or select a chip and click "◀" or "▶".
+- **Knobs.** The knobs of each effect that is on show under the chips, in
+  the order of the chain. A click on a chip shows the knobs of that effect
+  too, also when it is off.
+
+| Effect | What it does |
+|--------|--------------|
+| Hyper/Dimension (the chip "Hyper") | Detuned copies (the ensemble of Sounder): rate, detune, dimension (the stereo width) and mix. |
+| Distortion | The drive of the older synth with modes: soft (the older drive), tube (even harmonics), hard, fold and crush (16 bits to 2 bits). Drive amount and mix. |
+| Flanger | A short delay that an LFO moves: rate, depth, feedback, mix. |
+| Phaser | All-pass stages that an LFO moves: rate, depth, freq, feedback, mix. |
+| Chorus | The chorus of the older synth: rate, depth, mix. |
+| Delay | The delay of the older synth: sync, time, feedback, mix. |
+| Compressor | Three bands (split at 120 Hz and 2.5 kHz) in the style of OTT: loud bands go down ("Down"), quiet bands go up ("Up", silence stays silent). Depth mixes it with the signal, time sets the attack and the release, gain is the output. |
+| Reverb | The reverb of the older synth: size, damping, mix. |
+| EQ | A low shelf and a high shelf: freq and gain of each. |
+| Filter | Low pass, high pass, band pass or notch: cutoff, resonance, mix. |
+
+The default order is the order of the table. The older synth had drive,
+chorus, delay and reverb in this order: older projects and presets sound the
+same. The Mod kit can move the main knobs: hyper detune and mix, drive
+amount, distortion mix, flanger depth and mix, phaser depth, freq and mix,
+chorus mix, delay feedback and mix, compressor depth, EQ gains, filter cutoff
+and resonance, and reverb mix. The chain runs once for all voices: the
+modulation of the newest voice moves it. The project and the presets keep
+the chain (it is in the parameters "FX chain 1" to "FX chain 10" and the
+knobs of the effects).
+
+The console shows and sets the chain too:
+
+```
+synthfx 3                         (the order, the effects that are on and their parameter numbers)
+synthfx 3 order ott dimension     (the compressor first, then hyper/dimension, then the others)
+synthfx 3 on compressor           (turn an effect on; also off)
+```
+
+**Init, Random and A/B.** In the preset header, "Init" loads the default
+sound (the default values, no Mod kit routes, no user tables, no voice route
+and the default effect chain). "Random" loads a preset of the category with
+all its parts. The A/B compare keeps two full states: the values, the Mod
+kit routes and modulators, the user tables, the voice route and the effect
+chain. A swap is one undo step.
 
 A change of the route makes a new graph. A synth that plays takes the new
 route: with new links the voices fade out in 5 ms and fade in with the new

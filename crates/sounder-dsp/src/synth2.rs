@@ -35,7 +35,9 @@
 //!   LFOs 3 to 8, envelopes 4 to 6, performer lanes and the audio follower of
 //!   a [`ModPatch`] (see [`Synth2::with_mods`]).
 //!
-//! After the voices: drive, chorus, delay and reverb (the Sounder effects).
+//! After the voices: the effect chain of [`fx`] (hyper/dimension,
+//! distortion, flanger, phaser, chorus, delay, an OTT-style compressor,
+//! reverb, EQ and filter) in an order that the user sets.
 //! Voice modes: poly (up to 32 voices), mono and legato, with glide.
 //!
 //! Each voice runs the matrix, the LFOs, the filter and mod envelopes, the
@@ -68,7 +70,7 @@ use sounder_core::wave::WavePatch;
 
 use crate::approx;
 use crate::device::Device;
-use crate::effects::{Ramps, chorus, echo, reverb};
+use crate::effects::{Ramps, echo};
 use crate::envelope::Adsr;
 use crate::filter::{
     Comb, CombCoefficients, Diode, DiodeCoefficients, Drawn, DrawnCoefficients, Formant, Ladder,
@@ -83,7 +85,6 @@ use crate::param::{ParamInfo, Unit};
 use crate::transport::TransportInfo;
 use crate::wavebank::{self, WaveBank};
 use crate::wavetable::{self, Wavetable};
-use crate::{Chorus, Echo, Reverb};
 use sounder_modkit::{
     Follower, Kit, Matrix, ModEdit, ModPatch, Ramp, Route, SOURCE_COUNT, Source, SourceValues,
     VoiceContext, VoiceMods,
@@ -389,8 +390,83 @@ pub const fn insert_param(n: usize, offset: usize) -> usize {
     INSERT1 + n * INSERT_PARAMS + offset
 }
 
+/// Parameter index: the effect in place 1 of the chain after the voices (a
+/// step of [`FX_NAMES`]). Places 2 to 10 follow. The steps start in the
+/// order of [`FX_NAMES`]: drive, chorus, delay and reverb keep the order of
+/// the older synth.
+pub const FX_SLOT1: usize = INSERT1 + INSERTS * INSERT_PARAMS;
+/// Parameter index: the hyper/dimension effect on or off.
+pub const HYPER_ON: usize = FX_SLOT1 + FX_COUNT;
+/// Parameter index: the rate of the hyper detune in Hz.
+pub const HYPER_RATE: usize = HYPER_ON + 1;
+/// Parameter index: the detune of the hyper copies from 0 to 1.
+pub const HYPER_DETUNE: usize = HYPER_ON + 2;
+/// Parameter index: the width (dimension) of the hyper copies from 0 to 1.
+pub const HYPER_WIDTH: usize = HYPER_ON + 3;
+/// Parameter index: the mix of the hyper effect from 0 to 1.
+pub const HYPER_MIX: usize = HYPER_ON + 4;
+/// Parameter index: the mode of the distortion (see [`DIST_MODES`]). The
+/// distortion is the older drive: [`DRIVE_ON`] and [`DRIVE_AMOUNT`].
+pub const DIST_MODE: usize = HYPER_ON + 5;
+/// Parameter index: the mix of the distortion from 0 to 1.
+pub const DIST_MIX: usize = HYPER_ON + 6;
+/// Parameter index: the flanger on or off.
+pub const FLANGER_ON: usize = HYPER_ON + 7;
+/// Parameter index: the LFO rate of the flanger in Hz.
+pub const FLANGER_RATE: usize = FLANGER_ON + 1;
+/// Parameter index: the depth of the flanger from 0 to 1.
+pub const FLANGER_DEPTH: usize = FLANGER_ON + 2;
+/// Parameter index: the feedback of the flanger.
+pub const FLANGER_FEEDBACK: usize = FLANGER_ON + 3;
+/// Parameter index: the mix of the flanger from 0 to 1.
+pub const FLANGER_MIX: usize = FLANGER_ON + 4;
+/// Parameter index: the phaser on or off.
+pub const PHASER_ON: usize = FLANGER_ON + 5;
+/// Parameter index: the LFO rate of the phaser in Hz.
+pub const PHASER_RATE: usize = PHASER_ON + 1;
+/// Parameter index: the depth of the phaser from 0 to 1.
+pub const PHASER_DEPTH: usize = PHASER_ON + 2;
+/// Parameter index: the center frequency of the phaser in Hz.
+pub const PHASER_FREQ: usize = PHASER_ON + 3;
+/// Parameter index: the feedback of the phaser.
+pub const PHASER_FEEDBACK: usize = PHASER_ON + 4;
+/// Parameter index: the mix of the phaser from 0 to 1.
+pub const PHASER_MIX: usize = PHASER_ON + 5;
+/// Parameter index: the multiband compressor (OTT style) on or off.
+pub const COMP_ON: usize = PHASER_ON + 6;
+/// Parameter index: the depth of the compressor from 0 to 1 (the mix).
+pub const COMP_DEPTH: usize = COMP_ON + 1;
+/// Parameter index: the time of the compressor from 0 (fast) to 1 (slow).
+pub const COMP_TIME: usize = COMP_ON + 2;
+/// Parameter index: the upward compression from 0 to 1.
+pub const COMP_UP: usize = COMP_ON + 3;
+/// Parameter index: the downward compression from 0 to 1.
+pub const COMP_DOWN: usize = COMP_ON + 4;
+/// Parameter index: the output gain of the compressor in dB.
+pub const COMP_GAIN: usize = COMP_ON + 5;
+/// Parameter index: the EQ on or off.
+pub const EQ_ON: usize = COMP_ON + 6;
+/// Parameter index: the frequency of the low shelf of the EQ in Hz.
+pub const EQ_LOW_FREQ: usize = EQ_ON + 1;
+/// Parameter index: the gain of the low shelf of the EQ in dB.
+pub const EQ_LOW_GAIN: usize = EQ_ON + 2;
+/// Parameter index: the frequency of the high shelf of the EQ in Hz.
+pub const EQ_HIGH_FREQ: usize = EQ_ON + 3;
+/// Parameter index: the gain of the high shelf of the EQ in dB.
+pub const EQ_HIGH_GAIN: usize = EQ_ON + 4;
+/// Parameter index: the filter effect on or off.
+pub const FX_FILTER_ON: usize = EQ_ON + 5;
+/// Parameter index: the type of the filter effect (low, high, band pass, notch).
+pub const FX_FILTER_TYPE: usize = FX_FILTER_ON + 1;
+/// Parameter index: the cutoff of the filter effect in Hz.
+pub const FX_FILTER_CUTOFF: usize = FX_FILTER_ON + 2;
+/// Parameter index: the resonance of the filter effect from 0 to 1.
+pub const FX_FILTER_RESONANCE: usize = FX_FILTER_ON + 3;
+/// Parameter index: the mix of the filter effect from 0 to 1.
+pub const FX_FILTER_MIX: usize = FX_FILTER_ON + 4;
+
 /// The number of parameters.
-pub const PARAM_COUNT: usize = INSERT1 + INSERTS * INSERT_PARAMS;
+pub const PARAM_COUNT: usize = FX_FILTER_MIX + 1;
 
 /// The waves of an oscillator.
 pub const WAVES: &[&str] = &["Saw", "Pulse", "Triangle", "Sine", "Table"];
@@ -455,6 +531,9 @@ const FILTER2_TYPES: &[&str] = &[
 
 const _: () = assert!(FILTER2_TYPES.len() == FILTER_TYPES.len() + 1);
 
+pub use fx::{
+    DIST_MODES, FX_COUNT, FX_FILTER_TYPES, FX_NAMES, FX_TARGETS, Fx, chain_order, fx_controls,
+};
 pub use insert::INSERT_TYPES;
 
 /// The voice modes.
@@ -592,6 +671,7 @@ pub fn is_mod_target(index: usize) -> bool {
         || index == FILTER1_MORPH
         || index == FILTER2_MORPH
         || insert
+        || FX_TARGETS.contains(&index)
 }
 
 /// The parameters that the routes of the patch modulate sample by sample.
@@ -754,6 +834,10 @@ const fn insert_freq(name: &'static str, group: &'static str) -> ParamInfo {
 
 const fn insert_feedback(name: &'static str, group: &'static str) -> ParamInfo {
     ParamInfo::linear(name, -1.0, 1.0, 0.5, Unit::Percent).in_group(group)
+}
+
+const fn fx_slot(name: &'static str, default: u8) -> ParamInfo {
+    ParamInfo::stepped(name, &FX_NAMES, default).in_group("FX chain")
 }
 
 const fn slot_on(name: &'static str) -> ParamInfo {
@@ -1018,6 +1102,51 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     part("FX 4 key track", 1.0, "FX 4"),
     insert_feedback("FX 4 feedback", "FX 4"),
     part("FX 4 mix", 1.0, "FX 4"),
+    // The effect chain after the voices (phase 106).
+    fx_slot("FX chain 1", 0),
+    fx_slot("FX chain 2", 1),
+    fx_slot("FX chain 3", 2),
+    fx_slot("FX chain 4", 3),
+    fx_slot("FX chain 5", 4),
+    fx_slot("FX chain 6", 5),
+    fx_slot("FX chain 7", 6),
+    fx_slot("FX chain 8", 7),
+    fx_slot("FX chain 9", 8),
+    fx_slot("FX chain 10", 9),
+    ParamInfo::stepped("Hyper", OFF_ON, 0).in_group("Effects"),
+    ParamInfo::log("Hyper rate", 0.05, 8.0, 0.6, Unit::Hertz).in_group("Effects"),
+    part("Hyper detune", 0.4, "Effects"),
+    part("Hyper dimension", 0.7, "Effects"),
+    part("Hyper mix", 0.5, "Effects"),
+    ParamInfo::stepped("Drive mode", &DIST_MODES, 0).in_group("Effects"),
+    part("Drive mix", 1.0, "Effects"),
+    ParamInfo::stepped("Flanger", OFF_ON, 0).in_group("Effects"),
+    ParamInfo::log("Flanger rate", 0.01, 10.0, 0.2, Unit::Hertz).in_group("Effects"),
+    part("Flanger depth", 0.6, "Effects"),
+    ParamInfo::linear("Flanger feedback", -0.95, 0.95, 0.5, Unit::None).in_group("Effects"),
+    part("Flanger mix", 0.5, "Effects"),
+    ParamInfo::stepped("Phaser", OFF_ON, 0).in_group("Effects"),
+    ParamInfo::log("Phaser rate", 0.01, 10.0, 0.3, Unit::Hertz).in_group("Effects"),
+    part("Phaser depth", 0.6, "Effects"),
+    ParamInfo::log("Phaser freq", 100.0, 8_000.0, 800.0, Unit::Hertz).in_group("Effects"),
+    ParamInfo::linear("Phaser feedback", -0.95, 0.95, 0.5, Unit::None).in_group("Effects"),
+    part("Phaser mix", 0.5, "Effects"),
+    ParamInfo::stepped("Compressor", OFF_ON, 0).in_group("Effects"),
+    part("Compressor depth", 1.0, "Effects"),
+    part("Compressor time", 0.3, "Effects"),
+    part("Compressor up", 0.5, "Effects"),
+    part("Compressor down", 0.5, "Effects"),
+    ParamInfo::linear("Compressor gain", -12.0, 12.0, 0.0, Unit::Decibels).in_group("Effects"),
+    ParamInfo::stepped("EQ", OFF_ON, 0).in_group("Effects"),
+    ParamInfo::log("EQ low freq", 20.0, 1_000.0, 100.0, Unit::Hertz).in_group("Effects"),
+    ParamInfo::linear("EQ low gain", -18.0, 18.0, 0.0, Unit::Decibels).in_group("Effects"),
+    ParamInfo::log("EQ high freq", 1_000.0, 20_000.0, 8_000.0, Unit::Hertz).in_group("Effects"),
+    ParamInfo::linear("EQ high gain", -18.0, 18.0, 0.0, Unit::Decibels).in_group("Effects"),
+    ParamInfo::stepped("FX filter", OFF_ON, 0).in_group("Effects"),
+    ParamInfo::stepped("FX filter type", &FX_FILTER_TYPES, 0).in_group("Effects"),
+    ParamInfo::log("FX filter cutoff", 20.0, 20_000.0, 2_000.0, Unit::Hertz).in_group("Effects"),
+    part("FX filter resonance", 0.2, "Effects"),
+    part("FX filter mix", 1.0, "Effects"),
 ];
 
 /// The wave of an oscillator.
@@ -1152,6 +1281,8 @@ struct VoiceMore {
     coefficients: [Coefficients; 2],
     /// The settings of the inserts that the route runs.
     inserts: [InsertFrame; INSERTS],
+    /// The modulation of the [`FX_TARGETS`] in the last control block.
+    fx_mods: [f32; FX_TARGETS.len()],
 }
 
 /// The phase 106 parts of a voice for one filter step: the state of the
@@ -1443,14 +1574,24 @@ impl Values<'_> {
         if self.mods[index] == 0.0 || !self.matrix.modulates(index) {
             return base;
         }
-        let info = &PARAMS[index];
-        let value = if info.log {
-            base * approx::exp2(self.mods[index] * self.spans[index])
-        } else {
-            base + self.mods[index] * self.spans[index]
-        };
-        value.clamp(info.min, info.max)
+        modulated_value(index, base, self.spans[index], self.mods[index])
     }
+}
+
+/// Give the value of parameter `index` at `base` with the modulation `m`
+/// (the part of `span`: the octaves of a log parameter, the range of a linear one).
+#[inline]
+fn modulated_value(index: usize, base: f32, span: f32, m: f32) -> f32 {
+    if m == 0.0 {
+        return base;
+    }
+    let info = &PARAMS[index];
+    let value = if info.log {
+        base * approx::exp2(m * span)
+    } else {
+        base + m * span
+    };
+    value.clamp(info.min, info.max)
 }
 
 /// The unison copies of one oscillator: the detune ratio and the left and
@@ -1652,6 +1793,8 @@ struct Frame<'a> {
     route: RouteView<'a>,
     /// Tells if a filter is a comb filter: a new note clears its lines.
     comb_filters: bool,
+    /// Tells if a route modulates a knob of the effect chain: the voices keep its modulation.
+    fx_mods: bool,
 }
 
 impl Frame<'_> {
@@ -1730,9 +1873,12 @@ pub struct Synth2 {
     dc: [(f32, f32); 2],
     /// The feedback of the DC blocker: a high pass at about 10 Hz.
     dc_pole: f32,
-    chorus: Chorus,
-    echo: Echo,
-    reverb: Reverb,
+    /// The effect chain after the voices.
+    chain: fx::Chain,
+    /// Tells if a route modulates a knob of the effect chain.
+    fx_modulated: bool,
+    /// The frames until the next modulation of the effect chain.
+    fx_countdown: u32,
     /// The user table of each oscillator.
     banks: [Option<Arc<WaveBank>>; OSCILLATORS],
     /// The remap curve of each oscillator.
@@ -1846,13 +1992,6 @@ impl Synth2 {
             voice.warp_noise = Noise::new(seed.rotate_left(16) ^ 0x5bd1_e995);
             voice.lfos = [Lfo::new(0.0, seed ^ 0x55), Lfo::new(0.0, seed ^ 0xaa)];
         }
-        let fx = |params: &[ParamInfo], changes: &[(usize, f32)]| {
-            let mut list = crate::param::defaults(params);
-            for (index, value) in changes {
-                list[*index] = *value;
-            }
-            list
-        };
         let mut expression = Expression::new(sample_rate);
         expression.set_bend_range(base[BEND_RANGE]);
         let kit = Box::new(Kit::new(mods));
@@ -1868,6 +2007,7 @@ impl Synth2 {
                 mods: [0.0; PARAM_COUNT],
                 audio: [0.0; PARAM_COUNT],
                 sources: [0.0; SOURCE_COUNT],
+                wrapped: [None; MAX_UNISON],
             },
             release_velocity: [0.5; 128],
             copies: [Copies::default(); OSCILLATORS],
@@ -1893,9 +2033,9 @@ impl Synth2 {
             volume: db_to_gain(base[VOLUME]),
             dc: [(0.0, 0.0); 2],
             dc_pole: 1.0 - std::f32::consts::TAU * 10.0 / sample_rate,
-            chorus: Chorus::new(sample_rate, &fx(&chorus::PARAMS, &[])),
-            echo: Echo::new(sample_rate, &fx(&echo::PARAMS, &[(echo::MIX, 1.0)])),
-            reverb: Reverb::new(sample_rate, &fx(&reverb::PARAMS, &[])),
+            chain: fx::Chain::new(sample_rate, &base),
+            fx_modulated: false,
+            fx_countdown: 0,
             ramps,
             base,
             spans,
@@ -1917,9 +2057,6 @@ impl Synth2 {
             more: vec![VoiceMore::default(); VOICES].into_boxed_slice(),
             comb_filters: false,
         };
-        for index in DRIVE_ON..=REVERB_MIX {
-            synth.update_effect(index);
-        }
         synth.build_matrix();
         synth.refresh();
         synth
@@ -1935,6 +2072,10 @@ impl Synth2 {
             audio_target,
         );
         self.envelope_mods = modulates_envelopes(&self.matrix);
+        self.fx_modulated = FX_TARGETS.iter().any(|index| self.matrix.modulates(*index));
+        if !self.fx_modulated {
+            self.chain.clear_mods(&params);
+        }
         self.audio_rate = AUDIO_TARGETS
             .iter()
             .any(|index| self.matrix.modulates_audio(*index));
@@ -1968,26 +2109,6 @@ impl Synth2 {
             set_env(&mut voice.state.amp, &p, AMP_ENV);
             set_env(&mut voice.filter_env, &p, FILTER_ENV);
             set_env(&mut voice.mod_env, &p, MOD_ENV);
-        }
-    }
-
-    /// Give a parameter of an effect to the effect.
-    fn update_effect(&mut self, index: usize) {
-        let value = self.ramps.target(index);
-        match index {
-            CHORUS_RATE => self.chorus.set_param(chorus::RATE, value),
-            CHORUS_DEPTH => self.chorus.set_param(chorus::DEPTH, value),
-            CHORUS_MIX => self.chorus.set_param(chorus::MIX, value),
-            DELAY_SYNC => self.echo.set_param(echo::SYNC, value),
-            DELAY_TIME => self.echo.set_param(echo::TIME, value),
-            DELAY_FEEDBACK => self.echo.set_param(echo::FEEDBACK, value),
-            REVERB_SIZE => self.reverb.set_param(reverb::SIZE, value),
-            REVERB_DAMPING => self.reverb.set_param(reverb::DAMPING, value),
-            REVERB_MIX => self.reverb.set_param(reverb::MIX, value),
-            CHORUS_ON => self.chorus.reset(),
-            DELAY_ON => self.echo.reset(),
-            REVERB_ON => self.reverb.reset(),
-            _ => {}
         }
     }
 
@@ -2189,28 +2310,26 @@ impl Synth2 {
         self.dirty = false;
     }
 
-    /// Process the effects after the voices.
-    fn effects(&mut self, mut left: f32, mut right: f32) -> (f32, f32) {
-        if self.base[DRIVE_ON] > 0.0 {
-            let gain = 1.0 + 15.0 * self.base[DRIVE_AMOUNT];
-            // A peak of 0.25 (a full voice) keeps its level.
-            let makeup = 0.25 / approx::tanh(0.25 * gain);
-            left = approx::tanh(left * gain) * makeup;
-            right = approx::tanh(right * gain) * makeup;
+    /// Give the modulation of the newest voice to the effect chain once for each control block.
+    fn modulate_chain(&mut self) {
+        if self.fx_countdown > 0 {
+            self.fx_countdown -= 1;
+            return;
         }
-        if self.base[CHORUS_ON] > 0.0 {
-            (left, right) = self.chorus.process(left, right);
+        self.fx_countdown = self.control_frames - 1;
+        let mut newest: Option<usize> = None;
+        let mut visit = self.live;
+        while visit != 0 {
+            let index = visit.trailing_zeros() as usize;
+            visit &= visit - 1;
+            if newest.is_none_or(|n| self.voices[index].age < self.voices[n].age) {
+                newest = Some(index);
+            }
         }
-        if self.base[DELAY_ON] > 0.0 {
-            let (l, r) = self.echo.process(left, right);
-            let mix = self.base[DELAY_MIX];
-            left += l * mix;
-            right += r * mix;
+        if let Some(index) = newest {
+            self.chain
+                .set_mods(&self.more[index].fx_mods, &self.base, &self.spans);
         }
-        if self.base[REVERB_ON] > 0.0 {
-            (left, right) = self.reverb.process(left, right);
-        }
-        (left, right)
     }
 }
 
@@ -2269,6 +2388,9 @@ struct Scratch {
     audio: [f32; PARAM_COUNT],
     /// The source values of the current voice.
     sources: SourceValues,
+    /// The places of the phase wraps of oscillator 1 in the current frame,
+    /// for the hard sync. Only a frame with the sync on clears and reads them.
+    wrapped: [Option<f32>; MAX_UNISON],
 }
 
 /// The settings of one oscillator of a voice for one control block.
@@ -2418,7 +2540,10 @@ impl SynthVoice {
         let mut monos = [0.0; OSCILLATORS];
         let mut sides_out = [[0.0; 2]; OSCILLATORS];
         let mut noise_source = None;
-        let mut wrapped = [None::<f32>; MAX_UNISON];
+        let wrapped = &mut scratch.wrapped;
+        if ctl.sync {
+            *wrapped = [None; MAX_UNISON];
+        }
         for (osc, o) in ctl.oscs.iter().enumerate() {
             if !o.needed {
                 continue;
@@ -2463,31 +2588,13 @@ impl SynthVoice {
                 // One loop for each kind of table: the reads need no switch.
                 match table {
                     TableRef::User(bank) => run_warped(
-                        bank,
-                        &settings,
-                        modulation,
-                        phases,
-                        increments,
-                        copies,
-                        &mut wrapped,
+                        bank, &settings, modulation, phases, increments, copies, wrapped,
                     ),
                     TableRef::Builtin(table) => run_warped(
-                        table,
-                        &settings,
-                        modulation,
-                        phases,
-                        increments,
-                        copies,
-                        &mut wrapped,
+                        table, &settings, modulation, phases, increments, copies, wrapped,
                     ),
                     TableRef::Raw(table) => run_warped(
-                        table,
-                        &settings,
-                        modulation,
-                        phases,
-                        increments,
-                        copies,
-                        &mut wrapped,
+                        table, &settings, modulation, phases, increments, copies, wrapped,
                     ),
                 }
             } else {
@@ -2498,7 +2605,7 @@ impl SynthVoice {
                     modulation,
                     &mut self.phases[osc],
                     &self.increments[osc],
-                    &mut wrapped,
+                    wrapped,
                 )
             };
             left += l;
@@ -2626,6 +2733,7 @@ impl SynthVoice {
             mods,
             audio,
             sources,
+            ..
         } = scratch;
         let mut set = |source: Source, value: f32| sources[source.index()] = value;
         set(Source::Env(0), amp);
@@ -2663,6 +2771,11 @@ impl SynthVoice {
         // The matrix.
         matrix.clear(mods, audio);
         let modulation = matrix.run(sources, base, mods, audio);
+        if frame.fx_mods {
+            for (m, index) in more.fx_mods.iter_mut().zip(FX_TARGETS) {
+                *m = mods[index];
+            }
+        }
         self.next_ramps(frame, audio);
         // Without a modulation now, the voice takes the values of the plans.
         let v = Values {
@@ -3221,9 +3334,7 @@ fn unison_weights(copies: usize, blend: f32) -> [f32; MAX_UNISON] {
 
 impl Instrument for Synth2 {
     fn can_sleep(&self) -> bool {
-        let effects_on = [CHORUS_ON, DELAY_ON, REVERB_ON]
-            .iter()
-            .any(|on| self.base[*on] > 0.0);
+        let effects_on = self.chain.has_tail();
         // The effects must sleep too (see `voices_off`): a reverb or an echo
         // can hold sound in its delay lines while the output is quiet.
         let quiet =
@@ -3413,6 +3524,7 @@ impl Instrument for Synth2 {
             noise_tables: self.noise_tables,
             route,
             comb_filters,
+            fx_mods: self.fx_modulated,
         };
         let line = self.filter_lines.len() / VOICES;
         let (mut left, mut right) = (0.0, 0.0);
@@ -3445,6 +3557,9 @@ impl Instrument for Synth2 {
         }
         self.live = live;
         self.voices_idle = live == 0;
+        if self.fx_modulated {
+            self.modulate_chain();
+        }
         self.output(left, right)
     }
 }
@@ -3490,7 +3605,7 @@ impl Synth2 {
             *input = *sample;
             *sample = *output;
         }
-        self.effects(out[0], out[1])
+        self.chain.process(out[0], out[1], &self.base)
     }
 }
 
@@ -3502,14 +3617,17 @@ impl Device for Synth2 {
         self.dirty = true;
         match index {
             i if (AMP_ENV..MOD_ENV + ENV_PARAMS).contains(&i) => self.update_envelopes(),
-            i if (MATRIX..VOICE_MODE).contains(&i) || (SLOT_ON1..PARAM_COUNT).contains(&i) => {
+            i if (MATRIX..VOICE_MODE).contains(&i) || (SLOT_ON1..FX_SLOT1).contains(&i) => {
                 self.build_matrix();
             }
             VOICE_MODE => self.release_all(),
             BEND_RANGE => self
                 .expression
                 .set_bend_range(self.ramps.target(BEND_RANGE)),
-            i if (DRIVE_ON..=REVERB_MIX).contains(&i) => self.update_effect(i),
+            i if fx::is_chain_param(i) => {
+                let params = self.params();
+                self.chain.set(i, params[i], &params);
+            }
             _ => {}
         }
     }
@@ -3521,19 +3639,17 @@ impl Device for Synth2 {
     }
 
     fn set_tempo(&mut self, bpm: f64) {
-        self.echo.set_tempo(bpm);
+        self.chain.set_tempo(bpm);
     }
 
     fn set_transport(&mut self, transport: &TransportInfo) {
         self.transport = *transport;
-        self.echo.set_tempo(transport.tempo);
+        self.chain.set_transport(transport);
     }
 
     fn reset(&mut self) {
         self.release_all();
-        self.chorus.reset();
-        self.echo.reset();
-        self.reverb.reset();
+        self.chain.reset();
     }
 
     /// The key of the user tables and the remap curves: a graph swap keeps
@@ -3615,13 +3731,14 @@ pub fn classic_param_map(classic: usize) -> Option<usize> {
 }
 
 mod display;
+pub mod fx;
 pub mod insert;
 pub mod noise;
 pub mod route;
 pub mod warp;
 pub use display::{
-    Modulation, filter_response_db, free_slot, lfo_cycle_hz, lfo_value, modulations, target_step,
-    wave_cycle, wave_cycle_with,
+    Modulation, filter_response_db, filter_response_db_with, free_slot, lfo_cycle_hz, lfo_value,
+    modulations, target_step, wave_cycle, wave_cycle_with,
 };
 use insert::{InsertFrame, InsertKind, InsertValues};
 use noise::NoiseTables;

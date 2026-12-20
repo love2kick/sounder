@@ -97,7 +97,13 @@ fn picture_warp<T: WaveRead>(
 
 /// Give the gain in dB of filter `first` (the first parameter of filter 1 or 2) at `hz`.
 /// `None` if the filter is off.
-fn one_filter_db(params: &[f32], first: usize, hz: f32, rate: f32) -> Option<f32> {
+fn one_filter_db(
+    params: &[f32],
+    first: usize,
+    drawn: &[[f32; 2]],
+    hz: f32,
+    rate: f32,
+) -> Option<f32> {
     let step = value(params, first + FILTER_TYPE) as usize;
     let step = if first == FILTER1 {
         step
@@ -133,13 +139,14 @@ fn one_filter_db(params: &[f32], first: usize, hz: f32, rate: f32) -> Option<f32
                     let shift = (cutoff / 1_000.0).clamp(0.25, 4.0);
                     Formant::response_db_shifted(hz, morph, resonance, shift, rate)
                 }
-                // The picture shows the default response: the drawn points are not in the parameters.
-                _ => DrawnCoefficients::new(
-                    cutoff,
-                    &drawn_gains(&sounder_core::route::DEFAULT_RESPONSE),
-                    rate,
-                )
-                .response_db(hz, rate),
+                _ => {
+                    let points = if drawn.is_empty() {
+                        &sounder_core::route::DEFAULT_RESPONSE[..]
+                    } else {
+                        drawn
+                    };
+                    DrawnCoefficients::new(cutoff, &drawn_gains(points), rate).response_db(hz, rate)
+                }
             }
         }
     })
@@ -148,8 +155,19 @@ fn one_filter_db(params: &[f32], first: usize, hz: f32, rate: f32) -> Option<f32
 /// Give the gain in dB at `hz` of both filters with their routing, without
 /// the drive, the key tracking and the envelope.
 pub fn filter_response_db(params: &[f32], hz: f32, rate: f32) -> f32 {
-    let first = one_filter_db(params, FILTER1, hz, rate).unwrap_or(0.0);
-    let Some(second) = one_filter_db(params, FILTER2, hz, rate) else {
+    filter_response_db_with(params, &[&[], &[]], hz, rate)
+}
+
+/// Give the gain in dB at `hz` of both filters like [`filter_response_db`]
+/// with the drawn response of each filter (no points: the default response).
+pub fn filter_response_db_with(
+    params: &[f32],
+    drawn: &[&[[f32; 2]]; 2],
+    hz: f32,
+    rate: f32,
+) -> f32 {
+    let first = one_filter_db(params, FILTER1, drawn[0], hz, rate).unwrap_or(0.0);
+    let Some(second) = one_filter_db(params, FILTER2, drawn[1], hz, rate) else {
         return first;
     };
     if value(params, FILTER_ROUTING) < 0.5 {

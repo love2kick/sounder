@@ -222,9 +222,14 @@ impl Controller {
                 .current_state(owner)
                 .ok_or_else(|| "The plugin does not run or cannot save its state.".to_owned());
         }
-        let params = self
-            .builtin_params(owner)
-            .ok_or("The device does not exist.")?;
+        self.builtin_state(owner)
+            .ok_or_else(|| "The device does not exist.".to_owned())
+    }
+
+    /// Give the state of the built-in device of `owner` as
+    /// [`Self::preset_state`] saves it, or `None` if it does not exist.
+    pub fn builtin_state(&self, owner: Owner) -> Option<Vec<u8>> {
+        let params = self.builtin_params(owner)?;
         let values = match owner {
             Owner::Device(id) => self.project.device(id).map(|d| d.params.as_slice()),
             Owner::Chain(id) => self
@@ -254,7 +259,41 @@ impl Controller {
         {
             state.extend(presets::encode_route(route).into_bytes());
         }
-        Ok(state)
+        Some(state)
+    }
+
+    /// Put the preset state `state` (as [`Self::builtin_state`] gives it)
+    /// into the built-in device of `owner` in one undo step `label`: the
+    /// values, and for a Synth v2 the Mod kit, the tables and the voice
+    /// route. The preset name stays.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device is not a built-in device or the state is not valid.
+    pub fn apply_builtin_state(
+        &mut self,
+        owner: Owner,
+        state: Vec<u8>,
+        label: &str,
+    ) -> Result<(), String> {
+        if self.owner_plugin_id(owner).is_some() {
+            return Err("A plugin keeps its own state.".into());
+        }
+        let params = self
+            .builtin_params(owner)
+            .ok_or("The device does not exist.")?;
+        let values = presets::decode_values(params, &state)?;
+        let preset = PluginPreset {
+            plugin_id: self.preset_id(owner).unwrap_or_default(),
+            name: String::new(),
+            state: Some(state),
+            rack: None,
+            tags: Vec::new(),
+        };
+        self.checkpoint(label, None);
+        put_preset(&mut self.project, owner, None, preset, values);
+        self.rebuild_graph();
+        Ok(())
     }
 
     /// Save the current state of the device of `owner` as the user preset

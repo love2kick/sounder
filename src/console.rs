@@ -341,6 +341,11 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   route <TRACK> response <1|2> <X:Y,...>|off  Set the response of the \"Drawn\" type of
                       a filter: x from 4 octaves below to 4 above the cutoff, y from
                       -24 dB to +24 dB (0.5 is 0 dB).
+  synthfx <TRACK>     Show the effect chain of the Synth v2 of a track: the order, the
+                      effects that are on and the numbers of their knobs for `param`.
+  synthfx <TRACK> order <FX>...  Put these effects first in this order (hyper, distortion,
+                      flanger, phaser, chorus, delay, compressor, reverb, eq, filter).
+  synthfx <TRACK> on|off <FX>  Turn an effect of the chain on or off.
   mod <TRACK> lfo|env|lane <N> <NAME=VALUE>...  Change LFO 3 to 8, Env 4 to 6 or
                       lane 1 to 4, for example `mod 3 lfo 3 rate=4 shape=square`.
                       LFO: rate (Hz), sync (quarter notes, 0 is free), mode
@@ -819,6 +824,8 @@ pub enum ConsoleCommand {
     Wavetable(TrackId, WavetableCommand),
     /// Show or change the voice route of the Synth v2 of a track.
     Route(TrackId, RouteCommand),
+    /// Show or change the effect chain of the Synth v2 of a track.
+    SynthFx(TrackId, SynthFxCommand),
     /// Load a sample into the sampler of a track (index 0) or into a drum pad.
     Sample(TrackId, usize, PathBuf),
     /// Copy a MIDI slot clip to the timeline (track, scene index, bar, repeats).
@@ -1176,6 +1183,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
     }
     if let Some(rest) = line.trim_start().strip_prefix("route ") {
         return parse_route(rest).map(Some);
+    }
+    if let Some(rest) = line.trim_start().strip_prefix("synthfx ") {
+        return parse_synthfx(rest).map(Some);
     }
     // A path can have spaces: `loadslot` takes the rest of the line after the slot.
     if let Some(rest) = line.trim_start().strip_prefix("loadslot ") {
@@ -2463,6 +2473,59 @@ fn parse_route(rest: &str) -> Result<ConsoleCommand, String> {
         _ => return Err(message.into()),
     };
     Ok(ConsoleCommand::Route(parse_track(track)?, command))
+}
+
+/// A change of the effect chain of a Synth v2 (console `synthfx`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SynthFxCommand {
+    /// Show the chain.
+    List,
+    /// Put these effects first, in this order. The others follow in their order.
+    Order(Vec<sounder_dsp::synth2::Fx>),
+    /// Turn an effect on (`true`) or off.
+    On(sounder_dsp::synth2::Fx, bool),
+}
+
+/// Read the name of an effect of the chain of a Synth v2.
+fn parse_synth_fx(word: &str) -> Result<sounder_dsp::synth2::Fx, String> {
+    use sounder_dsp::synth2::Fx;
+    let word = word.to_ascii_lowercase();
+    let fx = match word.as_str() {
+        "dimension" => Some(Fx::Hyper),
+        "drive" | "dist" => Some(Fx::Distortion),
+        "ott" | "comp" => Some(Fx::Compressor),
+        _ => Fx::ALL
+            .into_iter()
+            .find(|fx| fx.name().eq_ignore_ascii_case(&word)),
+    };
+    fx.ok_or_else(|| {
+        format!(
+            "`{word}` is not an effect of the chain. Type hyper, distortion, flanger, phaser, \
+             chorus, delay, compressor, reverb, eq or filter."
+        )
+    })
+}
+
+/// Read the words after `synthfx`.
+fn parse_synthfx(rest: &str) -> Result<ConsoleCommand, String> {
+    let message = "Type `synthfx <TRACK>`, `synthfx <TRACK> order <FX>...` or \
+                   `synthfx <TRACK> on|off <FX>`.";
+    let words = quoted_words(rest)?;
+    let (track, command) = match words.as_slice() {
+        [track] => (track, SynthFxCommand::List),
+        [track, order, names @ ..] if order == "order" && !names.is_empty() => {
+            let list = names
+                .iter()
+                .map(|name| parse_synth_fx(name))
+                .collect::<Result<_, _>>()?;
+            (track, SynthFxCommand::Order(list))
+        }
+        [track, on, name] if on == "on" || on == "off" => {
+            (track, SynthFxCommand::On(parse_synth_fx(name)?, on == "on"))
+        }
+        _ => return Err(message.into()),
+    };
+    Ok(ConsoleCommand::SynthFx(parse_track(track)?, command))
 }
 
 /// Read points `x:y,x:y,...`, or `off` for no points.
@@ -4429,6 +4492,28 @@ mod tests {
         assert_eq!(request.file_type, FileType::Mp3);
         assert!(parse("export 192 x.wav").is_err());
         assert!(parse("export wav 48k x").is_err());
+    }
+
+    #[test]
+    fn reads_synth_fx_commands() {
+        use super::SynthFxCommand;
+        use sounder_dsp::synth2::Fx;
+        let command = |words| match parse(words) {
+            Ok(Some(ConsoleCommand::SynthFx(TrackId(2), command))) => command,
+            other => panic!("{words}: {other:?}"),
+        };
+        assert_eq!(command("synthfx 2"), SynthFxCommand::List);
+        assert_eq!(
+            command("synthfx 2 order ott Dimension eq"),
+            SynthFxCommand::Order(vec![Fx::Compressor, Fx::Hyper, Fx::Eq])
+        );
+        assert_eq!(
+            command("synthfx 2 off reverb"),
+            SynthFxCommand::On(Fx::Reverb, false)
+        );
+        for bad in ["synthfx 2 order", "synthfx 2 on nope", "synthfx 2 up eq"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

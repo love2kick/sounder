@@ -60,7 +60,7 @@ const BANDS: [usize; 3] = [LOW, MID, HIGH];
 
 /// The crossover filters of one channel.
 #[derive(Debug, Clone, Copy, Default)]
-struct Crossover {
+pub(crate) struct Crossover {
     low: [Svf; 2],
     rest: [Svf; 2],
     mid: [Svf; 2],
@@ -70,7 +70,12 @@ struct Crossover {
 
 impl Crossover {
     /// Split one sample into the low, mid and high bands.
-    fn split(&mut self, x: f32, first: &SvfCoefficients, second: &SvfCoefficients) -> [f32; 3] {
+    pub(crate) fn split(
+        &mut self,
+        x: f32,
+        first: &SvfCoefficients,
+        second: &SvfCoefficients,
+    ) -> [f32; 3] {
         let low = self.low[0].process_with(x, first).low;
         let low = self.low[1].process_with(low, first).low;
         let rest = self.rest[0].process_with(x, first).high;

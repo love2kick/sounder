@@ -2146,6 +2146,57 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### L-030 Route page, effect chain and drawn filter curve of Synth v2
+
+Source: phase 106 (part 2).
+
+Done by: automatic in part. `the_route_page_draws_links_with_levels_and_undoes`,
+`the_fx_page_orders_the_chain_and_a_b_keeps_the_route`,
+`the_drawn_filter_curve_is_drawn_with_the_mouse` (window tests W-037 to W-039), the
+effect chain tests (`synth2::fx`), `a_kit_route_moves_a_knob_of_the_effect_chain`,
+`the_diode_resonance_peaks_at_the_cutoff_and_the_knee_is_near_it` and the preset null
+test check the data and the audio. A person listens.
+
+1. Open a copy of `demo/tbm/tbm_v2.sounder` and play it. Then open a copy of
+   `demo/jcore/neon_sakura_overdrive.sounder` and play it.
+2. Add a MIDI track with Synth v2. Open its panel and the "Route" page.
+3. Draw the stop condition: drag from the output dot of Osc 1 to Filter 1, Filter 1 to
+   FX 1, FX 1 to Filter 2, Osc 2 to FX 2 and FX 2 to Out. Right-click the level of each
+   other link of the fixed flow (Osc 2, Osc 3, Sub, Noise and Ring into Filter 1, Filter
+   1 into Filter 2) and click "Remove link". Click FX 1 and set its type to "Fold", click
+   FX 2 and set its type to "Comb".
+4. Play held notes and chords. Drag the level of the link FX 1 → Filter 2 up and down.
+   Right-click it and click "Level 50%".
+5. Drag from Filter 2 to Filter 1 (a feedback loop).
+6. Open the "FX" page. Turn on "Compressor" and "Hyper". Drag the
+   "Compressor" chip onto the "Hyper" chip. Play notes. Turn up "Up" of the
+   compressor and the "Dimension" of hyper.
+7. Drag the chip "LFO 1" onto "Cutoff" of the filter effect (turn the filter on first).
+8. Click "B", remove a link on the Route page and turn off the compressor. Click "A",
+   then "B" again.
+9. Set filter 1 to "Drawn" on the Filter page. Draw a curve: a peak below the cutoff and
+   a cut above it. Click "Default".
+10. Set filter 1 to "Diode". Play a note and turn up the resonance.
+11. Press Ctrl+Z several times. Save the project, close it and open it again. Save a user
+    preset and load it on a new Synth v2 track.
+
+Expected:
+- Step 1: the songs sound as before phase 106.
+- Step 3: the graph shows the links of the stop condition. The sound is oscillator 1
+  folded between the filters next to a metallic comb on oscillator 2.
+- Step 4: the level changes the sound without a click. The menu sets 50 %.
+- Step 5: the new link is orange (feedback).
+- Step 6: the compressor makes quiet parts loud and the hyper effect makes the sound
+  wide. The new order changes the sound a little.
+- Step 7: the filter effect moves with the LFO.
+- Step 8: "A" brings back the link and the compressor, "B" removes them again.
+- Step 9: the filter plot follows the drawn curve. The sound follows it.
+- Step 10: the resonance peaks at the cutoff and sings at a high resonance.
+- Step 11: each change undoes alone. The route, the curve and the chain come back after
+  the load and with the preset.
+
+Result: date ____ · pass / fail · note ____
+
 ## M: MIDI hardware
 
 ### M-001 MIDI keyboard

@@ -1320,3 +1320,62 @@ fn a_swap_to_a_new_route_has_no_click() {
         vec![Node::Filter(1), Node::Out]
     );
 }
+
+#[test]
+fn a_kit_route_moves_a_knob_of_the_effect_chain() {
+    // A saw through the filter effect at 200 Hz: the velocity opens it.
+    let fx = [
+        (FX_FILTER_ON, 1.0),
+        (FX_FILTER_CUTOFF, 200.0),
+        (FX_FILTER_RESONANCE, 0.0),
+    ];
+    let mods = ModPatch {
+        routes: vec![Route::new(Source::Velocity, FX_FILTER_CUTOFF as u16, 0.6)],
+        ..ModPatch::default()
+    };
+    let level = |velocity: u8, mods: &ModPatch| {
+        let mut synth = Synth2::with_mods(RATE, &plain(&fx), mods);
+        synth.note_on(45, velocity);
+        let (l, _) = render(&mut synth, 9_600);
+        rms(&l[4_800..])
+    };
+    let plain_level = level(127, &ModPatch::default());
+    let soft = level(1, &mods);
+    let loud = level(127, &mods);
+    assert!(
+        (soft - plain_level).abs() < 0.05 * plain_level,
+        "{soft} {plain_level}"
+    );
+    assert!(loud > 1.5 * soft, "{loud} {soft}");
+}
+
+#[test]
+fn the_old_effects_keep_their_order_and_sound_in_the_chain() {
+    // Drive, chorus, delay and reverb on: the chain runs them in the old order.
+    let on = [
+        (DRIVE_ON, 1.0),
+        (CHORUS_ON, 1.0),
+        (DELAY_ON, 1.0),
+        (REVERB_ON, 1.0),
+    ];
+    let mut old = synth(&on);
+    old.note_on(57, 100);
+    let (l, r) = render(&mut old, 4_800);
+    assert!(l.iter().chain(&r).all(|s| s.is_finite()));
+    assert_eq!(
+        chain_order(&old.params()),
+        Fx::ALL,
+        "the default order keeps drive, chorus, delay and reverb in that order"
+    );
+    assert!(
+        Fx::ALL.iter().position(|f| *f == Fx::Distortion)
+            < Fx::ALL.iter().position(|f| *f == Fx::Chorus)
+    );
+    // The reverb in front of the drive gives another sound.
+    let mut moved = on.to_vec();
+    moved.extend([(FX_SLOT1, 7.0), (FX_SLOT1 + 1, 1.0)]);
+    let mut other = synth(&moved);
+    other.note_on(57, 100);
+    let (l2, _) = render(&mut other, 4_800);
+    assert_ne!(l, l2);
+}

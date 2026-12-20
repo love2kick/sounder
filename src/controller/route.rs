@@ -184,6 +184,18 @@ impl Controller {
         self.set_route(owner, route, &changes)
     }
 
+    /// Remove all links of the Synth v2 of `owner` in one undo step: the
+    /// fixed flow plays ("Filter routing"). The drawn responses stay.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the instrument is not a Synth v2.
+    pub fn clear_route_links(&mut self, owner: ModOwner) -> Result<(), String> {
+        let mut route = self.route(owner)?.clone();
+        route.links.clear();
+        self.set_route(owner, route, &[])
+    }
+
     /// Link the output of `from` to the input of `to` with `level` on the
     /// Synth v2 of `owner` in one undo step. A link that exists gets the new
     /// level. A route without links starts from the links of the fixed flow.
@@ -398,5 +410,42 @@ mod tests {
             .project;
         let instrument = back.track(track).unwrap().instrument.as_ref().unwrap();
         assert_eq!(instrument.route, *c.route(owner).unwrap());
+    }
+
+    #[test]
+    fn an_older_synth_keeps_a_new_parameter_and_a_state_swaps_back() {
+        use sounder_dsp::synth2::{COMP_ON, PARAM_COUNT};
+        use sounder_plugin::Owner;
+        let mut c = offline_controller();
+        let track = synth_track(&mut c);
+        // A synth of an older project has fewer parameters.
+        if let Some(instrument) = c
+            .project
+            .track_mut(track)
+            .and_then(|t| t.instrument.as_mut())
+        {
+            instrument.params.truncate(196);
+        }
+        c.set_instrument_param(track, COMP_ON, 1.0).unwrap();
+        assert_eq!(params(&c, track).len(), PARAM_COUNT);
+        assert_eq!(params(&c, track)[COMP_ON], 1.0);
+        // A state with the route, the kit and the values goes back in one step.
+        let owner = Owner::Instrument(track);
+        let before = c.builtin_state(owner).unwrap();
+        c.link_nodes(
+            ModOwner::Track(track),
+            Node::Filter(1),
+            Node::Insert(0),
+            1.0,
+        )
+        .unwrap();
+        c.set_instrument_param(track, COMP_ON, 0.0).unwrap();
+        c.apply_builtin_state(owner, before.clone(), "A/B compare: A")
+            .unwrap();
+        assert!(c.route(ModOwner::Track(track)).unwrap().is_empty());
+        assert_eq!(params(&c, track)[COMP_ON], 1.0);
+        assert_eq!(c.builtin_state(owner).unwrap(), before);
+        assert_eq!(c.undo().unwrap(), "A/B compare: A");
+        assert_eq!(c.route(ModOwner::Track(track)).unwrap().links.len(), 9);
     }
 }
