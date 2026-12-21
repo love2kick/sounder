@@ -729,7 +729,7 @@ pub struct ExportRequest {
 }
 
 /// The settings of an MP3 export.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Mp3Options {
     /// The bit rate.
     pub bitrate: Mp3Bitrate,
@@ -743,7 +743,18 @@ pub struct Mp3Options {
     pub artist: String,
     /// The album tag. Empty writes no tag.
     pub album: String,
+    /// The margin in dB, from 0 to [`MAX_MP3_MARGIN_DB`]: the mix goes this
+    /// much lower into the encoder. The encoder adds peaks over the limiter
+    /// ceiling (D118). The margin keeps the true peak of the MP3 lower.
+    pub margin_db: f32,
 }
+
+/// The largest margin of an MP3 export in dB.
+pub const MAX_MP3_MARGIN_DB: f32 = 6.0;
+
+/// The true peak in dBTP over which a lossy file can clip in a player: an
+/// MP3 export over it, and over its own input, gets a warning.
+const LOSSY_TRUE_PEAK_DBTP: f32 = -1.0;
 
 impl Default for Mp3Options {
     fn default() -> Self {
@@ -753,6 +764,7 @@ impl Default for Mp3Options {
             title: String::new(),
             artist: String::new(),
             album: String::new(),
+            margin_db: 0.0,
         }
     }
 }
@@ -826,11 +838,37 @@ pub struct ExportSummary {
     /// The time that the export took, in seconds.
     pub elapsed: f64,
     /// The loudness of the mix file (integrated loudness and true peak), or
-    /// `None` for stems and session clips.
+    /// `None` for stems and session clips. For an MP3 it is the measure of the
+    /// decoded file (D127).
     pub loudness: Option<sounder_engine::Loudness>,
+    /// The loudness of an MP3 mix before the encoder (after the margin), or
+    /// `None` for other files.
+    pub encoder_input: Option<sounder_engine::Loudness>,
+    /// The margin of an MP3 export in dB (see [`Mp3Options::margin_db`]), 0 for other files.
+    pub margin_db: f32,
 }
 
 impl ExportSummary {
+    /// Give a warning when the encoder put the true peak of an MP3 mix over
+    /// -1 dBTP and over the true peak of the mix (the limiter ceiling), with
+    /// the margin that keeps that true peak (or -1 dBTP).
+    pub fn lossy_warning(&self) -> Option<String> {
+        let decoded = self.loudness?.true_peak;
+        let input = self.encoder_input?.true_peak;
+        // The true peak of the mix before the margin.
+        let target = (input + self.margin_db).min(LOSSY_TRUE_PEAK_DBTP);
+        if !(decoded > LOSSY_TRUE_PEAK_DBTP && decoded > target + 0.05) {
+            return None;
+        }
+        let margin = self.margin_db + ((decoded - target) * 10.0 - 0.01).ceil() / 10.0;
+        Some(format!(
+            "The MP3 true peak is {decoded:.1} dBTP: the encoder added {:.1} dB over its \
+             input ({input:.1} dBTP). Export again with margin={margin:.1} for a true peak \
+             near {target:.1} dBTP.",
+            decoded - input
+        ))
+    }
+
     /// The speed of the export as a multiple of real time.
     pub fn speed(&self) -> f64 {
         self.seconds / self.elapsed.max(1e-6)
@@ -912,6 +950,14 @@ pub fn export(
     // Only the mix gets a loudness: a stem alone does not tell the loudness of the song.
     let mut meter =
         (request.content == ExportContent::Mix).then(|| LoudnessMeter::new(sample_rate as f32));
+    // An MP3 goes into the encoder with its margin. Other files keep their samples.
+    let gain = match request.file_type {
+        FileType::Mp3 => {
+            sounder_core::level::db_to_gain(-request.mp3.margin_db.clamp(0.0, MAX_MP3_MARGIN_DB))
+        }
+        FileType::Wav | FileType::Flac => 1.0,
+    };
+    let mut scaled = Vec::new();
     for (index, job) in jobs.into_iter().enumerate() {
         let (memory, warnings) = memory_project(&job.project, settings.tempo, sample_rate, options);
         for warning in &warnings {
@@ -958,6 +1004,13 @@ pub fn export(
                 if progress.cancelled() {
                     return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
                 }
+                let block = if gain == 1.0 {
+                    block
+                } else {
+                    scaled.clear();
+                    scaled.extend(block.iter().map(|x| x * gain));
+                    &scaled
+                };
                 if let Some(meter) = &mut meter {
                     for [left, right] in block.as_chunks::<{ EXPORT_CHANNELS as usize }>().0 {
                         meter.process(*left, *right);
@@ -978,12 +1031,60 @@ pub fn export(
         file.finish().map_err(error)?;
         files.push(job.path);
     }
+    let input = meter.map(|m| m.loudness());
+    // The encoder changes the peaks: measure the MP3 that the user gets (D118).
+    let decoded = match (request.file_type, input, files.first()) {
+        (FileType::Mp3, Some(_), Some(path)) => {
+            match decoded_loudness(path, sample_rate, options) {
+                Ok(loudness) => Some(loudness),
+                Err(message) => {
+                    tracing::warn!(message, "Export");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
     Ok(ExportSummary {
         files,
         seconds,
         elapsed: started.elapsed().as_secs_f64(),
-        loudness: meter.map(|m| m.loudness()),
+        loudness: decoded.or(input),
+        encoder_input: decoded.and(input),
+        margin_db: match request.file_type {
+            FileType::Mp3 => request.mp3.margin_db.clamp(0.0, MAX_MP3_MARGIN_DB),
+            FileType::Wav | FileType::Flac => 0.0,
+        },
     })
+}
+
+/// Decode an exported file and measure its loudness and true peak.
+fn decoded_loudness(
+    path: &Path,
+    sample_rate: u32,
+    options: &ImportOptions,
+) -> Result<sounder_engine::Loudness, String> {
+    // The rate of the file: no resampler changes the peaks.
+    let options = ImportOptions {
+        sample_rate,
+        stream_threshold: u64::MAX,
+        ..options.clone()
+    };
+    let imported = import_audio_file(path, &options)
+        .map_err(|e| format!("Cannot measure {}: {e}", path.display()))?;
+    let ImportedSource::Memory(buffer) = imported.source else {
+        return Err(format!(
+            "Cannot measure {}: no audio in memory.",
+            path.display()
+        ));
+    };
+    let left = buffer.channel(0).unwrap_or_default();
+    let right = buffer.channel(1).unwrap_or(left);
+    Ok(LoudnessMeter::measure(
+        left,
+        right,
+        buffer.sample_rate() as f32,
+    ))
 }
 
 /// Give the range of an export in ticks.
@@ -1387,6 +1488,43 @@ mod tests {
         assert_eq!(path.file_name().unwrap(), "My _ set.sounder");
         assert!(path.starts_with(templates_dir()));
         assert_eq!(template_path("  ").file_name().unwrap(), "Template.sounder");
+    }
+
+    #[test]
+    fn an_mp3_over_its_input_and_over_minus_one_dbtp_gets_a_warning() {
+        let loudness = |true_peak| sounder_engine::Loudness {
+            true_peak,
+            ..Default::default()
+        };
+        let summary = |decoded, input: Option<f32>| ExportSummary {
+            files: Vec::new(),
+            seconds: 1.0,
+            elapsed: 1.0,
+            loudness: Some(loudness(decoded)),
+            encoder_input: input.map(loudness),
+            margin_db: 0.0,
+        };
+        // D118: the TBM v3 case, -1.1 dBTP into the encoder, -0.6 dBTP out.
+        let warning = summary(-0.6, Some(-1.1)).lossy_warning().unwrap();
+        assert!(
+            warning.contains("-0.6 dBTP") && warning.contains("margin=0.5"),
+            "{warning}"
+        );
+        // Without a limiter the margin goes to -1 dBTP.
+        let warning = summary(0.2, Some(-0.3)).lossy_warning().unwrap();
+        assert!(warning.contains("margin=1.2"), "{warning}");
+        assert_eq!(summary(-1.4, Some(-2.0)).lossy_warning(), None);
+        assert_eq!(summary(-0.6, None).lossy_warning(), None);
+        // A margin of 0.5 dB that is too small: the next try adds to it.
+        let small = ExportSummary {
+            margin_db: 0.5,
+            ..summary(-0.9, Some(-1.6))
+        };
+        let warning = small.lossy_warning().unwrap();
+        assert!(
+            warning.contains("margin=0.7") && warning.contains("near -1.1"),
+            "{warning}"
+        );
     }
 
     #[test]

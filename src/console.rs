@@ -17,7 +17,7 @@ use sounder_model::{
 };
 
 use crate::controller::{ChainChange, ClipRef, Generator, NoteTool};
-use crate::project_io::{ExportContent, ExportRange, ExportRequest, Mp3Options};
+use crate::project_io::{ExportContent, ExportRange, ExportRequest, MAX_MP3_MARGIN_DB, Mp3Options};
 use sounder_io::export::{FileType, WavFormat};
 use sounder_io::mp3::Mp3Bitrate;
 use sounder_model::ProjectScale;
@@ -424,7 +424,8 @@ Project (a project file has the extension .sounder):
   new                 Start a new empty project.
   collect <PATH>      Copy all audio files into the `audio` folder next to PATH, then save to PATH.
   export [wav|flac|mp3] [16|24|32f] [128|192|256|320|v0|v2] [44.1k|48k] [all|loop|A-B]
-         [dither] [tail=SECONDS] [stems|session] [title=T] [artist=A] [album=B] <PATH>
+         [dither] [tail=SECONDS] [stems|session] [title=T] [artist=A] [album=B]
+         [margin=DB] <PATH>
                       Render the arrangement (all), the loop range or bars A to B. The file
                       type word or the path extension `.wav`, `.flac` or `.mp3` gives the
                       file type. The default is 24-bit, all, a tail of 2 seconds. `dither`
@@ -435,6 +436,9 @@ Project (a project file has the extension .sounder):
                       the audio engine) and the tags. Put a tag with spaces in
                       quotes: artist=\"The Band\". The title of the mix is the project name
                       if not set. The file has the tempo and the key of the project.
+                      The answer gives the true peak of the decoded MP3. The encoder can
+                      put it over the limiter ceiling: `margin=0.5` sends the mix 0.5 dB
+                      lower into the encoder (0 to 6 dB).
   missing             Show the audio files that the last load did not find.
   relink <N> <PATH>   Use another file for missing file N.
   skip                Forget the missing files. Their clips stay silent.
@@ -1130,6 +1134,14 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
             request.content = ExportContent::SessionClips;
         } else if word == "dither" {
             request.dither = true;
+        } else if let Some(margin) = word.strip_prefix("margin=") {
+            request.mp3.margin_db = margin
+                .trim_end_matches("dB")
+                .parse::<f32>()
+                .ok()
+                .filter(|m| (0.0..=MAX_MP3_MARGIN_DB).contains(m))
+                .ok_or("The MP3 margin must be 0 to 6 dB, for example `margin=0.5`.")?;
+            mp3_option = Some(word);
         } else if let Some(seconds) = word.strip_prefix("tail=") {
             request.tail_seconds = seconds
                 .parse::<f64>()
@@ -4798,6 +4810,14 @@ mod tests {
             panic!("export must parse");
         };
         assert_eq!(request.file_type, FileType::Mp3);
+        assert_eq!(request.mp3.margin_db, 0.0);
+        // D118: a margin under the encoder.
+        let Ok(Some(ConsoleCommand::Export(request))) = parse("export margin=0.5 x.mp3") else {
+            panic!("export must parse");
+        };
+        assert_eq!(request.mp3.margin_db, 0.5);
+        assert!(parse("export margin=9 x.mp3").is_err());
+        assert!(parse("export margin=1 x.wav").is_err());
         assert!(parse("export 192 x.wav").is_err());
         assert!(parse("export wav 48k x").is_err());
         // D126: the error tells why WAV takes no sample rate.

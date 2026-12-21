@@ -14,9 +14,11 @@ use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::param::note_name;
 use sounder_engine::TrackId;
 use sounder_model::{InstrumentKind, Note, ProjectScale, TimelineContent, TrackModel};
+use sounder_modkit::{LaneDef, LaneMode};
 
 use crate::audio_edit::merge_midi;
 use crate::controller::Controller;
+use crate::controller::mods::ModOwner;
 use crate::project_io::{ExportRange, range_ticks};
 
 /// The shortest overlap of two notes that counts as "at the same time": a 1/32 note.
@@ -609,6 +611,9 @@ pub fn grid(notes: &[Note], drums: bool, length: f64, bar_ticks: f64, step: f64)
     text
 }
 
+/// The most notes that the sequencer of one part gives.
+const MAX_SEQUENCER_NOTES: usize = 100_000;
+
 /// The notes of the MIDI tracks and the bars of a range of the project.
 pub struct Range {
     /// The parts: one for each track with MIDI clips in the range.
@@ -619,15 +624,32 @@ pub struct Range {
     pub start: f64,
     /// The name of the range for people.
     pub name: String,
+    /// The notes for people about parts whose notes are not the MIDI notes,
+    /// for example a Mono with its note sequencer, with their track.
+    pub notices: Vec<(TrackId, String)>,
+    /// The starts of the notes of a Mono sequencer that slide from the note
+    /// before, for each track with a sequencer: their pitch glides.
+    pub slides: Vec<(TrackId, Vec<f64>)>,
 }
 
 /// Read the notes of all MIDI tracks in a range: `all`, `loop` or bars such
 /// as `5-8` (default `all`). Muted notes and notes of muted tracks do not count.
+/// A Mono with its note sequencer gives the notes of the steps (D116).
 ///
 /// # Errors
 ///
 /// Gives a message for an incorrect range or an empty arrangement.
 pub fn range_of(c: &Controller, text: Option<&str>) -> Result<Range, String> {
+    read_range(c, text, true)
+}
+
+/// Read a range as [`range_of`]. Without `sequencer` the parts keep the
+/// notes of their clips, also on a Mono with its note sequencer.
+///
+/// # Errors
+///
+/// Gives a message for an incorrect range or an empty arrangement.
+fn read_range(c: &Controller, text: Option<&str>, sequencer: bool) -> Result<Range, String> {
     let text = text.unwrap_or("all");
     let range = ExportRange::parse(text)
         .ok_or_else(|| format!("`{text}` is not a range. Use all, loop or bars such as 5-8."))?;
@@ -647,34 +669,181 @@ pub fn range_of(c: &Controller, text: Option<&str>) -> Result<Range, String> {
         bar += 1;
     }
     let tempo = c.settings().tempo;
-    let parts = c
-        .project()
-        .tracks()
-        .iter()
-        .filter(|t| !t.channel.mute)
-        .filter(|t| {
-            t.clips
-                .iter()
-                .any(|clip| matches!(clip.content, TimelineContent::Midi(_)))
-        })
-        .map(|t| Part {
-            track: t.id,
-            name: t.name.clone(),
-            drums: is_drum_track(t),
-            notes: merge_midi(&t.clips, start, end, tempo)
-                .notes()
-                .iter()
-                .filter(|n| !n.muted)
-                .copied()
-                .collect(),
-        })
-        .collect();
+    let mut notices = Vec::new();
+    let mut slides = Vec::new();
+    let parts =
+        c.project()
+            .tracks()
+            .iter()
+            .filter(|t| !t.channel.mute)
+            .filter(|t| {
+                t.clips
+                    .iter()
+                    .any(|clip| matches!(clip.content, TimelineContent::Midi(_)))
+            })
+            .map(|t| {
+                let held: Vec<Note> = merge_midi(&t.clips, start, end, tempo)
+                    .notes()
+                    .iter()
+                    .filter(|n| !n.muted)
+                    .copied()
+                    .collect();
+                let lane = if sequencer {
+                    sequencer_lane(c, t)
+                } else {
+                    None
+                };
+                let notes = match lane {
+                    Some(lane) => {
+                        let hold = param_on(t, sounder_mono::index::SEQ_HOLD);
+                        let (played, slid) = lane.as_ref().map_or_else(Default::default, |lane| {
+                            sequencer_notes(&held, lane, start, end - start, tempo, hold)
+                        });
+                        slides.push((t.id, slid));
+                        notices.push((t.id, format!(
+                        "{} plays a Mono with its note sequencer: the check reads the {} notes \
+                         of the sequencer steps, not the {} held notes.",
+                        t.name,
+                        played.len(),
+                        held.len()
+                    )));
+                        played
+                    }
+                    None => held,
+                };
+                Part {
+                    track: t.id,
+                    name: t.name.clone(),
+                    drums: is_drum_track(t),
+                    notes,
+                }
+            })
+            .collect();
     Ok(Range {
         parts,
         bars,
         start,
         name: text.to_owned(),
+        notices,
+        slides,
     })
+}
+
+/// Tell if the stepped parameter `index` of the instrument of a track is on.
+fn param_on(track: &TrackModel, index: usize) -> bool {
+    track
+        .instrument
+        .as_ref()
+        .and_then(|i| i.params.get(index))
+        .is_some_and(|v| *v >= 0.5)
+}
+
+/// Give the note lane of a Mono whose note sequencer is on (`Some(None)`
+/// for no note lane: the Mono is silent), or `None` if the track does not
+/// play a Mono with its sequencer (D116).
+fn sequencer_lane(c: &Controller, track: &TrackModel) -> Option<Option<LaneDef>> {
+    let mono = track
+        .instrument
+        .as_ref()
+        .and_then(|i| i.plugin.as_ref())
+        .is_some_and(|p| p.id == sounder_mono::ID);
+    if !mono || !param_on(track, sounder_mono::index::SEQUENCER) {
+        return None;
+    }
+    let place = c.mods(ModOwner::Track(track.id)).ok()?;
+    Some(
+        place
+            .mods
+            .lanes
+            .iter()
+            .find(|l| l.settings.mode == LaneMode::Notes)
+            .cloned(),
+    )
+}
+
+/// Give the notes that the note sequencer of a Mono plays for the held
+/// notes `held` (as the engine does in `sounder_mono::sequencer`).
+///
+/// `held` and the result have their start in ticks from the range start
+/// `offset` (in ticks of the project), `length` is the range length in
+/// ticks. A held key gives the base key. A lane without retrigger follows
+/// the song position, else it starts at step 1 with the first key. With
+/// `hold` the sequence plays on to the next key. Also gives the starts of
+/// the notes that slide from the note before: their pitch glides.
+pub fn sequencer_notes(
+    held: &[Note],
+    lane: &LaneDef,
+    offset: f64,
+    length: f64,
+    tempo: f64,
+    hold: bool,
+) -> (Vec<Note>, Vec<f64>) {
+    let settings = lane.settings.clamped();
+    let steps = usize::from(settings.length).max(1);
+    let q = f64::from(TICKS_PER_QUARTER);
+    let step_ticks = if settings.sync > 0.0 {
+        f64::from(settings.sync) * q
+    } else {
+        q * tempo / 60.0 / f64::from(settings.rate).max(0.01)
+    };
+    let follows_song = !settings.retrigger && settings.sync > 0.0;
+    let mut keys = held.to_vec();
+    keys.sort_by(|a, b| a.start.total_cmp(&b.start));
+    // The runs of held keys: the sequence starts again after a gap.
+    let mut runs: Vec<(f64, f64)> = Vec::new();
+    for n in &keys {
+        match runs.last_mut() {
+            Some(run) if n.start <= run.1 => run.1 = run.1.max(n.start + n.length),
+            _ => runs.push((n.start, n.start + n.length)),
+        }
+    }
+    if hold {
+        for i in 0..runs.len() {
+            runs[i].1 = runs.get(i + 1).map_or(length, |next| next.0);
+        }
+    }
+    let mut played = Vec::new();
+    let mut slides = Vec::new();
+    for (from, to) in runs {
+        // The note before slides into the next step (no new start).
+        let mut sliding = false;
+        let (first, mut at) = if follows_song {
+            let k = ((offset + from) / step_ticks + 1e-9).floor();
+            (k as usize, k * step_ticks - offset)
+        } else {
+            (0, from)
+        };
+        let mut index = first;
+        while at < to && played.len() < MAX_SEQUENCER_NOTES {
+            let step = lane.steps.get(index % steps).copied().unwrap_or_default();
+            let begin = at.max(from);
+            let end = if step.glide {
+                at + step_ticks
+            } else {
+                at + f64::from(step.gate) * step_ticks
+            }
+            .min(to);
+            // The key that plays the lane: the last key that started.
+            let base = keys
+                .iter()
+                .rfind(|n| n.start <= begin + 1e-6)
+                .map_or(60, |n| n.pitch);
+            if step.gate > 0.0 && end > begin {
+                let pitch = (i32::from(base) + i32::from(step.note)).clamp(0, 127) as u8;
+                let velocity = (step.velocity * 127.0).round().clamp(1.0, 127.0) as u8;
+                if sliding {
+                    slides.push(begin);
+                }
+                played.push(Note::new(begin, end - begin, pitch, velocity));
+                sliding = step.glide;
+            } else {
+                sliding = false;
+            }
+            index += 1;
+            at += step_ticks;
+        }
+    }
+    (played, slides)
 }
 
 /// Tell if a track name names a drum sound: a synth that plays a kick or a
@@ -716,7 +885,20 @@ pub fn check_tool(c: &Controller, range: Option<&str>) -> Result<Value, String> 
     };
     let mut value = music_check(&r.parts, &r.bars, c.project().song().scale, &place);
     value["range"] = json!(r.name);
+    let notices: Vec<String> = r.notices.into_iter().map(|(_, n)| n).collect();
+    add_notices(&mut value, &notices);
     Ok(value)
+}
+
+/// Add the notes about the parts to an answer: a `notices` list and the
+/// same text at the end of the `summary`.
+pub fn add_notices(value: &mut Value, notices: &[String]) {
+    if notices.is_empty() {
+        return;
+    }
+    let summary = value["summary"].as_str().unwrap_or_default();
+    value["summary"] = json!(format!("{summary} {}", notices.join(" ")).trim());
+    value["notices"] = json!(notices);
 }
 
 /// Read a grid step: `1/4`, `1/8`, `1/16` (the default) or `1/32`.
@@ -766,7 +948,8 @@ pub fn pattern_tool(
         Some(text) => text.to_owned(),
         None => first_bar().ok_or_else(|| format!("Track {track} has no MIDI clips."))?,
     };
-    let r = range_of(c, Some(&text))?;
+    // The grid shows the notes of the clips: the notes to edit.
+    let r = read_range(c, Some(&text), false)?;
     let part = r
         .parts
         .iter()
@@ -817,6 +1000,54 @@ mod tests {
             drums: false,
             notes,
         }
+    }
+
+    #[test]
+    fn the_mono_sequencer_gives_the_notes_of_its_steps() {
+        // D116: one held C3 plays the steps, not one long note.
+        use sounder_modkit::{LaneSettings, Step};
+        let q = f64::from(TICKS_PER_QUARTER);
+        let lane = |retrigger| LaneDef {
+            settings: LaneSettings {
+                length: 4,
+                sync: 0.25,
+                retrigger,
+                mode: LaneMode::Notes,
+                ..LaneSettings::default()
+            },
+            steps: vec![
+                Step::note(0, 0.5, false, false),
+                Step::note(12, 1.0, true, false),
+                Step::note(7, 0.5, false, false),
+                Step::new(0.0),
+            ],
+        };
+        let held = [Note::new(0.0, 2.0 * q, 48, 100)];
+        let (notes, slides) = sequencer_notes(&held, &lane(true), 0.0, 4.0 * q, 120.0, false);
+        let pitches: Vec<u8> = notes.iter().map(|n| n.pitch).collect();
+        assert_eq!(pitches, [48, 60, 55, 48, 60, 55]);
+        assert!((notes[0].length - q / 8.0).abs() < 1e-9);
+        // The slide holds step 2 to the start of step 3.
+        assert!((notes[1].length - q / 4.0).abs() < 1e-9);
+        assert!((notes[2].start - q / 2.0).abs() < 1e-9);
+        assert_eq!(slides, [q / 2.0, 3.0 * q / 2.0]);
+        // Without retrigger the lane follows the song: the range starts at step 2.
+        let (notes, _) = sequencer_notes(&held, &lane(false), q / 4.0, 4.0 * q, 120.0, false);
+        assert_eq!(notes[0].pitch, 60);
+        // `hold` plays on after the key to the range end.
+        let short = [Note::new(0.0, q / 4.0, 48, 100)];
+        assert_eq!(
+            sequencer_notes(&short, &lane(true), 0.0, q, 120.0, true)
+                .0
+                .len(),
+            3
+        );
+        assert_eq!(
+            sequencer_notes(&short, &lane(true), 0.0, q, 120.0, false)
+                .0
+                .len(),
+            1
+        );
     }
 
     #[test]

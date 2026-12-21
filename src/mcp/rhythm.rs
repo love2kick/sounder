@@ -52,6 +52,18 @@ const NO_PUNCH_DB: f64 = 1.5;
 const SOFT_DB: f64 = 4.0;
 /// The attack time in ms from which an attack is slow.
 const SLOW_ATTACK_MS: f64 = 15.0;
+/// The rise in dB of the level just before a hit over the level 250 ms
+/// earlier from which the hit ends a build (a reverse cymbal, a riser).
+const BUILD_DB: f64 = 6.0;
+/// The level in dB under the head of a hit down to which the last 10 ms
+/// before it count as a part of the same sound: the hit has no jump.
+const BUILD_GAP_DB: f64 = 6.0;
+/// The time in ms to 90 % of the peak (in 500 ms, at most to the next
+/// hit) from which a hit swells: an FX sound, not a drum hit.
+const SWELL_MS: f64 = 80.0;
+/// The largest gap in seconds between a hit of a MIDI part and a note
+/// start: a hit farther from all note starts is a part of a longer sound.
+const NOTE_HIT: f64 = 0.04;
 /// The swing in percent that differs from straight (50 %).
 const SWING_MIN: f64 = 3.0;
 /// The fewest hits on the even and on the odd 1/16 steps for a swing value.
@@ -289,11 +301,57 @@ fn r1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0 + 0.0
 }
 
+/// Tell if the level jumps at the hit at `at` seconds: the last 10 ms
+/// before it are more than [`BUILD_GAP_DB`] under its head.
+fn jumps(signal: &[f32], rate: f64, at: f64) -> bool {
+    level_at(signal, rate, at - 0.01, at) <= level_at(signal, rate, at, at + HEAD) - BUILD_GAP_DB
+}
+
+/// Tell if the hit at `at` seconds ends a build: the level rises into it
+/// with no jump at the hit (a reverse cymbal, a riser).
+fn ends_build(signal: &[f32], rate: f64, at: f64) -> bool {
+    let before = level_at(signal, rate, at - 0.01, at);
+    let earlier = level_at(signal, rate, at - 0.3, at - 0.25);
+    before > earlier + BUILD_DB && !jumps(signal, rate, at)
+}
+
+/// Tell if the hit at `at` seconds swells slowly to its peak before the
+/// next hit with a jump at `next`.
+fn swells(signal: &[f32], rate: f64, at: f64, next: Option<f64>) -> bool {
+    let end = (at + 0.5).min(next.unwrap_or(f64::MAX));
+    let a = ((at * rate) as usize).min(signal.len());
+    let part = &signal[a..((end * rate) as usize).clamp(a, signal.len())];
+    let top = part.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+    top > 0.0
+        && part
+            .iter()
+            .position(|x| x.abs() >= 0.9 * top)
+            .is_some_and(|p| p as f64 / rate * 1_000.0 >= SWELL_MS)
+}
+
+/// Tell if the hit at `at` seconds is an FX sound, not a hit on a beat
+/// (D117): it swells slowly to its peak, or it has no note start of its
+/// MIDI part (`notes`, in seconds) near it: a part of a longer sound such
+/// as a reverse cymbal or the tail of an impact. A part without notes (an
+/// audio track) has FX hits at the end of a build. FX hits do not count in
+/// the timing and the flams.
+fn is_fx_hit(signal: &[f32], rate: f64, at: f64, next: Option<f64>, notes: &[f64]) -> bool {
+    let fx = if notes.is_empty() {
+        ends_build(signal, rate, at)
+    } else {
+        !notes.iter().any(|s| (s - at).abs() <= NOTE_HIT)
+    };
+    fx || swells(signal, rate, at, next)
+}
+
 /// The check of one drum part.
 #[derive(Debug, Clone, PartialEq)]
 struct PartCheck {
     name: String,
     hits: Vec<f64>,
+    /// The FX hits: builds, swells and hits with no note, not in the timing
+    /// (see [`is_fx_hit`]).
+    fx_hits: Vec<f64>,
     timing: Timing,
     /// The median punch values of the hits with a body.
     punch: Option<Punch>,
@@ -356,6 +414,13 @@ impl PartCheck {
             1 => text.push_str(" (1 hit off the 1/16 grid)"),
             n => text.push_str(&format!(" ({n} hits off the 1/16 grid)")),
         }
+        match self.fx_hits.len() {
+            0 => {}
+            1 => text.push_str(" (1 FX hit is not in the timing: a build, a swell or no note)"),
+            n => text.push_str(&format!(
+                " ({n} FX hits are not in the timing: builds, swells or no note)"
+            )),
+        }
         if let (Some(p), Some(mark)) = (self.punch, self.punch_mark()) {
             let words = match mark {
                 "no punch" => format!(
@@ -381,7 +446,17 @@ impl PartCheck {
 fn check_part(name: String, buffer: &AudioBuffer, clock: &BarClock, notes: &[f64]) -> PartCheck {
     let signal = mono(buffer);
     let rate = f64::from(buffer.sample_rate());
-    let hits = hits(buffer, &signal);
+    let all = hits(buffer, &signal);
+    let (mut hits, mut fx_hits) = (Vec::new(), Vec::new());
+    let jump: Vec<bool> = all.iter().map(|t| jumps(&signal, rate, *t)).collect();
+    for (k, at) in all.iter().enumerate() {
+        let next = (k + 1..all.len()).find(|j| jump[*j]).map(|j| all[j]);
+        if is_fx_hit(&signal, rate, *at, next, notes) {
+            fx_hits.push(*at);
+        } else {
+            hits.push(*at);
+        }
+    }
     let punches: Vec<Punch> = hits
         .iter()
         .enumerate()
@@ -396,6 +471,7 @@ fn check_part(name: String, buffer: &AudioBuffer, clock: &BarClock, notes: &[f64
         name,
         timing: timing(&hits, clock, notes),
         hits,
+        fx_hits,
         punch,
     }
 }
@@ -684,6 +760,7 @@ fn answer(
             json!({
                 "part": p.name,
                 "hits": p.hits.len(),
+                "fx_hits": p.fx_hits.len(),
                 "off_grid_hits": t.off_grid(),
                 "mean_ms": t.mean_ms,
                 "spread_ms": t.spread_ms,
@@ -789,8 +866,12 @@ fn answer(
                  no flam). A hit more than a quarter of a 1/16 step from the median offset of \
                  its part is off the grid, unless a note of the part starts there (a written \
                  1/32 note, triplet or roll counts from its note). A hit off the grid does not \
-                 count in the mean. The side-chain depth is the level of a ducked \
-                 track between two kicks against its level in the 60 ms after a kick.",
+                 count in the mean. An FX hit (`fx_hits`) ends a build (the level rises 6 dB \
+                 into it with no jump at the hit: a reverse cymbal or a riser), swells 80 ms or \
+                 more to its peak, or has no note start of its MIDI part in 40 ms (a part of a \
+                 longer sound): it is not in the timing and makes no flam. The side-chain depth \
+                 is the level of a ducked track between two kicks against its level in the 60 \
+                 ms after a kick.",
     })
 }
 
@@ -897,6 +978,53 @@ mod tests {
         let value = answer(&[check], &[Vec::new()], &[], &clock(), "all");
         let summary = value["summary"].as_str().unwrap();
         assert!(summary.starts_with("The beat drags"), "{summary}");
+    }
+
+    #[test]
+    fn builds_and_swells_are_fx_hits_not_off_grid_hits_or_flams() {
+        // D117: hits on the beats, a reverse cymbal that swells for 1 s into
+        // beat 3 (it starts off the grid), and a slow swell at 2.81 s.
+        let times: Vec<f64> = (0..4).map(|k| f64::from(k) * 0.5).collect();
+        let mut signal = hits_at(&times, 0.02, 0.0).channel(0).unwrap().to_vec();
+        let noise = |i: usize| {
+            ((i as u32).wrapping_mul(2_654_435_761) >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0
+        };
+        let rate = f64::from(RATE);
+        let (from, to) = ((0.47 * rate) as usize, (1.47 * rate) as usize);
+        for (i, x) in signal.iter_mut().enumerate().take(to).skip(from) {
+            let t = (i - from) as f64 / rate;
+            *x += 0.7 * noise(i) * ((t - 1.0) / 0.2).exp() as f32;
+        }
+        let swell = (2.81 * rate) as usize;
+        let swell_end = swell + (0.4 * rate) as usize;
+        for (i, x) in signal.iter_mut().enumerate().take(swell_end).skip(swell) {
+            let t = (i - swell) as f64 / rate;
+            *x += 0.6 * noise(i) * (t / 0.3).min(1.0) as f32;
+        }
+        let buffer = AudioBuffer::new(RATE, vec![signal]);
+        let check = check_part("FX hits".into(), &buffer, &clock(), &[]);
+        assert!(!check.fx_hits.is_empty(), "{check:?}");
+        assert_eq!(check.timing.off_grid(), 0, "{check:?}");
+        assert!(check.timing.spread_ms < 3.0, "{check:?}");
+        assert!(
+            check.text().contains("not in the timing"),
+            "{}",
+            check.text()
+        );
+        // The end of the build is no flam with a kick on the beat.
+        let kick = check_part("Kick".into(), &hits_at(&times, 0.02, 0.0), &clock(), &[]);
+        assert!(part_flams(&check.hits, &kick.hits, &[], &[]).is_empty());
+        // A hit of a MIDI part with no note start near it is a part of a longer sound.
+        let mut with_tail = times.clone();
+        with_tail.push(1.8);
+        let check = check_part(
+            "FX hits".into(),
+            &hits_at(&with_tail, 0.02, 0.0),
+            &clock(),
+            &times,
+        );
+        assert_eq!(check.fx_hits.len(), 1, "{check:?}");
+        assert_eq!(check.timing.off_grid(), 0, "{check:?}");
     }
 
     #[test]

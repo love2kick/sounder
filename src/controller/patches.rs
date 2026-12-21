@@ -11,8 +11,10 @@
 use std::fmt;
 use std::path::Path;
 
+use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{DeviceId, DeviceKind, InstrumentKind, TrackId};
-use sounder_model::{ClipId, TimelineContent};
+use sounder_io::import::{ImportOptions, ImportedSource};
+use sounder_model::{ClipId, SamplerSample, TimelineContent};
 use sounder_patch::Patch;
 use sounder_patch::model::EditError;
 use sounder_plugin::Owner;
@@ -255,6 +257,48 @@ impl Controller {
         Ok(name)
     }
 
+    /// Give the warnings about the samples of the Granular modules of the
+    /// Sounder Patch instrument of a track (D123). Empty for other tracks.
+    pub fn grain_warnings(&self, track: TrackId) -> Vec<String> {
+        let Some(instrument) = self
+            .project
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+            .filter(|i| i.kind == InstrumentKind::Patch)
+        else {
+            return Vec::new();
+        };
+        let Ok(patch) = self.patch(PatchOwner::Track(track)) else {
+            return Vec::new();
+        };
+        // A sample of a project that is not loaded yet comes from its file.
+        let options = ImportOptions {
+            stream_threshold: u64::MAX,
+            ..self.import_options(48_000)
+        };
+        let samples: Vec<Option<SamplerSample>> = instrument
+            .samples
+            .iter()
+            .map(|sample| {
+                let sample = sample.as_ref()?;
+                if sample.buffer.frames() > 0 {
+                    return Some(sample.clone());
+                }
+                let file = sample.file.as_ref()?;
+                match sounder_io::import::import_audio_file(file, &options)
+                    .ok()?
+                    .source
+                {
+                    ImportedSource::Memory(buffer) => {
+                        Some(SamplerSample::new(buffer, Some(file.clone())))
+                    }
+                    ImportedSource::Stream(_) => None,
+                }
+            })
+            .collect();
+        grain_warnings(&patch, &samples)
+    }
+
     /// Save the patch of `owner` into a `.sounderpatch` file.
     ///
     /// # Errors
@@ -266,11 +310,131 @@ impl Controller {
     }
 }
 
+/// The share of a sample with sound under which a Granular module that
+/// reads it gets a warning: most of its grains are silent.
+const MIN_SOUND_SHARE: f64 = 0.5;
+
+/// The level under the peak of a sample in dB from which a part is silent.
+const SILENT_UNDER_PEAK_DB: f32 = 40.0;
+
+/// Give the warnings for the Granular modules of `patch` that read a
+/// sample of `samples` with long silent parts: the grains that start in
+/// the silence are silent (D123).
+pub fn grain_warnings(patch: &Patch, samples: &[Option<SamplerSample>]) -> Vec<String> {
+    use sounder_patch::ModuleKind;
+    use sounder_patch::library::GRAIN_SOURCE;
+    let mut warnings = Vec::new();
+    for module in patch
+        .graph
+        .modules
+        .iter()
+        .filter(|m| m.kind == ModuleKind::Grain)
+    {
+        let param = |index: usize| module.params.get(index).copied().unwrap_or_default();
+        let Some(index) = (param(GRAIN_SOURCE).round() as usize).checked_sub(1) else {
+            continue;
+        };
+        let Some(sample) = samples.get(index).and_then(Option::as_ref) else {
+            continue;
+        };
+        let buffer = &sample.buffer;
+        let seconds = buffer.frames() as f64 / f64::from(buffer.sample_rate().max(1));
+        let name = if module.name.is_empty() {
+            "Granular"
+        } else {
+            &module.name
+        };
+        let file = sample
+            .file
+            .as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(String::new, |f| format!(" ({})", f.display()));
+        let Some((first, last, share)) = sound_span(buffer) else {
+            warnings.push(format!(
+                "\"{name}\" reads sample {}{file}, which is silent.",
+                index + 1
+            ));
+            continue;
+        };
+        if share < MIN_SOUND_SHARE {
+            warnings.push(format!(
+                "\"{name}\" reads sample {}{file}: it has sound in only {:.0} % of its {seconds:.1} s \
+                 ({:.1} s to {:.1} s). The grains in the silent parts are silent (the position \
+                 is {:.0} %). If the track is silent, move the position into the sound, or use a \
+                 sample without silence.",
+                index + 1,
+                share * 100.0,
+                first * seconds,
+                last * seconds,
+                param(1) * 100.0
+            ));
+        }
+    }
+    warnings
+}
+
+/// Give the sound of a buffer in windows of 10 ms: the start and the end of
+/// the sound as parts of the length, and the share of the windows with
+/// sound. `None` for silence.
+fn sound_span(buffer: &AudioBuffer) -> Option<(f64, f64, f64)> {
+    let frames = buffer.frames();
+    let window = (buffer.sample_rate() as usize / 100).max(1);
+    let peaks: Vec<f32> = (0..frames.div_ceil(window))
+        .map(|w| {
+            let range = w * window..((w + 1) * window).min(frames);
+            (0..buffer.channel_count())
+                .filter_map(|c| buffer.channel(c))
+                .flat_map(|c| c[range.clone()].iter())
+                .fold(0.0_f32, |m, x| m.max(x.abs()))
+        })
+        .collect();
+    let peak = peaks.iter().fold(0.0_f32, |m, x| m.max(*x));
+    if peak <= 0.0 {
+        return None;
+    }
+    let floor = peak * 10.0_f32.powf(-SILENT_UNDER_PEAK_DB / 20.0);
+    let loud: Vec<usize> = (0..peaks.len()).filter(|w| peaks[*w] > floor).collect();
+    let count = peaks.len() as f64;
+    Some((
+        *loud.first()? as f64 / count,
+        (*loud.last()? + 1) as f64 / count,
+        loud.len() as f64 / count,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
     use sounder_patch::ModuleKind;
+
+    #[test]
+    fn a_granular_patch_on_a_short_word_warns() {
+        // D123: a word of 0.4 s in a file of 2 s. The grains at 40 % are silent.
+        let rate = 48_000;
+        let mut signal = vec![0.0_f32; 2 * rate as usize];
+        for (i, x) in signal.iter_mut().take(rate as usize * 2 / 5).enumerate() {
+            *x = 0.5 * (i as f32 * 0.05).sin();
+        }
+        let word = SamplerSample::new(
+            Arc::new(AudioBuffer::new(rate, vec![signal])),
+            Some("word.wav".into()),
+        );
+        let patch = sounder_patch::factory::granular();
+        let warnings = grain_warnings(&patch, &[Some(word)]);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("only 20 %"), "{warnings:?}");
+        assert!(warnings[0].contains("word.wav"), "{warnings:?}");
+        // A sample with sound in all its length, or no sample: no warning.
+        let full = SamplerSample::new(
+            Arc::new(AudioBuffer::new(rate, vec![vec![0.3; rate as usize]])),
+            None,
+        );
+        assert!(grain_warnings(&patch, &[Some(full)]).is_empty());
+        assert!(grain_warnings(&patch, &[]).is_empty());
+    }
 
     #[test]
     fn edits_of_a_patch_are_undo_steps() {

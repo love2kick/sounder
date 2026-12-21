@@ -1191,13 +1191,22 @@ pub fn export_text(summary: &ExportSummary) -> String {
         .collect();
     let loudness = summary.loudness.map_or_else(String::new, |l| {
         format!(
-            " Loudness {} LUFS, true peak {} dBTP.",
+            " Loudness {} LUFS, true peak {} dBTP{}.",
             loudness_text(l.integrated),
-            loudness_text(l.true_peak)
+            loudness_text(l.true_peak),
+            summary
+                .encoder_input
+                .map_or_else(String::new, |input| format!(
+                    " (the decoded MP3, {} dBTP before the encoder)",
+                    loudness_text(input.true_peak)
+                ))
         )
     });
+    let warning = summary
+        .lossy_warning()
+        .map_or_else(String::new, |w| format!(" {w}"));
     format!(
-        "Exported {} ({:.1} s of audio, {:.0}x real time).{loudness}",
+        "Exported {} ({:.1} s of audio, {:.0}x real time).{loudness}{warning}",
         files.join(", "),
         summary.seconds,
         summary.speed()
@@ -1848,7 +1857,7 @@ mod tests {
         controller.open_template(&demo, "Demo").unwrap();
         let dir = std::env::temp_dir().join(format!("sounder-test-mp3-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut export = |file_type, content, last_bar| {
+        let mut export = |file_type, content, last_bar, margin_db| {
             let request = ExportRequest {
                 path: dir.join("mix"),
                 file_type,
@@ -1859,13 +1868,14 @@ mod tests {
                 content,
                 mp3: crate::project_io::Mp3Options {
                     sample_rate: 48_000,
+                    margin_db,
                     ..Default::default()
                 },
             };
             controller.export_task(request, Arc::default())().unwrap()
         };
-        let wav = export(FileType::Wav, ExportContent::Mix, 4);
-        let mp3 = export(FileType::Mp3, ExportContent::Mix, 4);
+        let wav = export(FileType::Wav, ExportContent::Mix, 4, 1.0);
+        let mp3 = export(FileType::Mp3, ExportContent::Mix, 4, 0.0);
         assert_eq!(mp3.files, [dir.join("mix.mp3")]);
         let (wav_loudness, wav_frames) = file_loudness(&wav.files[0]);
         let (mp3_loudness, mp3_frames) = file_loudness(&mp3.files[0]);
@@ -1874,9 +1884,21 @@ mod tests {
         let difference = mp3_loudness.integrated - wav_loudness.integrated;
         assert!(difference.abs() < 0.3, "{difference:.2} LU");
         assert!(mp3_loudness.true_peak < 0.0, "{mp3_loudness:?}");
+        // D127: the answer gives the true peak of the decoded MP3, not of its input.
+        let reported = mp3.loudness.unwrap();
+        assert!((reported.true_peak - mp3_loudness.true_peak).abs() < 0.05);
+        assert!(mp3.encoder_input.is_some());
+        assert!(export_text(&mp3).contains("the decoded MP3"));
+        // The margin does not change a WAV. It lowers the MP3 by its value (D118).
+        assert_eq!(wav.encoder_input, None);
+        let wav_reported = wav.loudness.unwrap().integrated;
+        assert!((wav_reported - wav_loudness.integrated).abs() < 0.05);
+        let lower = export(FileType::Mp3, ExportContent::Mix, 4, 1.5);
+        let drop = reported.true_peak - lower.loudness.unwrap().true_peak;
+        assert!((drop - 1.5).abs() < 0.3, "{drop:.2} dB");
 
         // Stems of one bar and the tail: 48 kHz, 120 BPM in the demo.
-        let stems = export(FileType::Mp3, ExportContent::Stems, 3);
+        let stems = export(FileType::Mp3, ExportContent::Stems, 3, 0.0);
         assert!(stems.files.len() > 1);
         for file in &stems.files {
             assert_eq!(file.extension().unwrap(), "mp3");

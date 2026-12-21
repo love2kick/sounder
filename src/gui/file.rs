@@ -593,6 +593,19 @@ fn mp3_rows(ui: &mut Ui, mp3: &mut Mp3Options) {
         }
     });
     ui.end_row();
+    ui.label("Margin");
+    ui.add(
+        egui::DragValue::new(&mut mp3.margin_db)
+            .range(0.0..=crate::project_io::MAX_MP3_MARGIN_DB)
+            .speed(0.05)
+            .fixed_decimals(1)
+            .suffix(" dB"),
+    )
+    .hint(
+        "The mix goes this much lower into the encoder. The encoder adds peaks: \
+         a margin keeps the true peak of the MP3 under the limiter ceiling.",
+    );
+    ui.end_row();
     for (label, text, hint) in [
         (
             "Title",

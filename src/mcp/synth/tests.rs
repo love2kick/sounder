@@ -829,6 +829,25 @@ fn the_mono_sequencer_and_filter_2_are_read_and_written() {
         json!({ "track": mono, "patch": { "sequencer": { "steps": [{ "note": 99 }] } } }),
     ));
     assert!(error.contains("sequencer.steps[0].note"), "{error}");
+    // D116: the checks read the notes of the steps, not the held key.
+    let clip = json_of(call(
+        &mut agent,
+        &mut c,
+        "clip_create",
+        json!({ "track": mono, "bar": 1, "bars": 1 }),
+    ));
+    call(
+        &mut agent,
+        &mut c,
+        "notes_write",
+        json!({ "clip": clip["clip"], "notes": [{ "pitch": 48, "start": 0.0, "length": 1.0 }] }),
+    );
+    let range = crate::mcp::music::range_of(&c, None).unwrap();
+    let part = range.parts.iter().find(|p| p.track.0 == mono).unwrap();
+    let pitches: Vec<u8> = part.notes.iter().map(|n| n.pitch).collect();
+    assert_eq!(pitches, [48, 60, 55], "{:?}", part.notes);
+    assert_eq!(range.notices.len(), 1);
+    assert!(range.notices[0].1.contains("note sequencer"));
 }
 
 #[test]

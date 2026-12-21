@@ -525,6 +525,24 @@ fn answer(
     })
 }
 
+/// The fit of the notes in percent under which a part has no clear pitch.
+const UNPITCHED_FIT_PERCENT: f64 = 40.0;
+
+/// Give the names of the parts of an `audio` answer that have no clear
+/// pitch: a low fit to their notes and no shift that fits.
+fn unpitched_parts(audio: &Value) -> Vec<String> {
+    audio["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| {
+            p["fit_percent"].as_f64().unwrap_or(100.0) < UNPITCHED_FIT_PERCENT
+                && p["shift_semitones"].as_i64() == Some(0)
+        })
+        .filter_map(|p| p["part"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// Prepare `music_check`: the check of the notes, and with `audio` (the
 /// default) the chords of the render of each pitched MIDI track next to
 /// the chords of the notes.
@@ -533,13 +551,22 @@ fn answer(
 ///
 /// Gives a message for an incorrect range or a render that is too long.
 pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, String> {
-    let mut value = music::check_tool(c, args.range.as_deref())?;
+    let value = music::check_tool(c, args.range.as_deref())?;
     if !args.audio.unwrap_or(true) {
         return Ok(Box::new(move || Ok((value, Pictures::new()))));
     }
     let (range, _) = range_of(args.range.as_deref())?;
     super::agent::check_render_length(c, range, ExportContent::Mix, 0.0)?;
     let r = music::range_of(c, args.range.as_deref())?;
+    // The note check runs again without the parts that have no clear pitch.
+    let all_parts = r.parts.clone();
+    let notices: Vec<String> = r.notices.iter().map(|(_, n)| n.clone()).collect();
+    let range_name = r.name.clone();
+    let timeline = c.tempo_timeline(f64::from(crate::project_io::EXPORT_RATE));
+    let place = move |tick: f64| {
+        let p = timeline.position(r.start + tick);
+        format!("{}.{}", p.bar, p.beat)
+    };
     let parts: Vec<Part> = r
         .parts
         .into_iter()
@@ -564,6 +591,7 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
     let mut rate = f64::from(rate_of(c));
     let options = c.import_options(rate_of(c));
     Ok(Box::new(move || {
+        let mut value = value;
         let mut sounds = Vec::new();
         for (part, (_, summary)) in parts.into_iter().zip(super::ears::run_exports(exports)) {
             let summary = summary?;
@@ -576,11 +604,49 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
             });
         }
         let seconds = |tick: f64| clock.seconds_at(start + tick);
-        let audio = if sounds.is_empty() {
+        let mut audio = if sounds.is_empty() {
             json!({ "summary": "No pitched MIDI part plays in the range." })
         } else {
             audio_check(&sounds, rate, &bars, &seconds, scale)
         };
+        // D124: a part without a clear pitch (speech, noise) has notes that
+        // only trigger it. Its notes leave the key, chord and clash checks.
+        let unpitched = unpitched_parts(&audio);
+        if !unpitched.is_empty() {
+            let skipped: Vec<Value> = audio["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| unpitched.iter().any(|u| p["part"] == u.as_str()))
+                .cloned()
+                .collect();
+            sounds.retain(|s| !unpitched.contains(&s.part.name));
+            audio = if sounds.is_empty() {
+                json!({ "summary": "No pitched MIDI part plays in the range.", "parts": [] })
+            } else {
+                audio_check(&sounds, rate, &bars, &seconds, scale)
+            };
+            if let Some(list) = audio["parts"].as_array_mut() {
+                list.extend(skipped);
+            }
+            let kept: Vec<Part> = all_parts
+                .iter()
+                .filter(|p| !unpitched.contains(&p.name))
+                .cloned()
+                .collect();
+            value = music::music_check(&kept, &bars, scale, &place);
+            value["range"] = json!(range_name);
+            let mut notes = notices.clone();
+            notes.push(format!(
+                "{} {} no clear pitch in the render: {} notes are not in the key, chord and \
+                 clash checks.",
+                unpitched.join(", "),
+                if unpitched.len() == 1 { "has" } else { "have" },
+                if unpitched.len() == 1 { "its" } else { "their" },
+            ));
+            music::add_notices(&mut value, &notes);
+            value["unpitched_parts"] = json!(unpitched);
+        }
         let text = format!(
             "{} {}",
             value["summary"].as_str().unwrap_or_default(),
@@ -785,5 +851,37 @@ mod tests {
             v["differences"][0]["text"], "bar 1: the MIDI says C major, the audio is silent",
             "{v}"
         );
+    }
+
+    #[test]
+    fn a_noise_part_has_no_clear_pitch_and_a_tone_has() {
+        // D124: speech or noise shots on C4 notes. Their notes only trigger them.
+        let mut seed = 1_u32;
+        let noise: Vec<f32> = (0..(4.0 * RATE) as usize)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) as f32 / (1 << 24) as f32 * 0.4 - 0.2
+            })
+            .collect();
+        let mut vox = part(&[60], 2);
+        vox.name = "Vox".into();
+        let (bars, seconds) = bars(2);
+        let v = audio_check(
+            &[
+                PartSound {
+                    part: part(&[57, 60, 64], 2),
+                    signal: chord(&[57, 60, 64], 4.0),
+                },
+                PartSound {
+                    part: vox,
+                    signal: noise,
+                },
+            ],
+            RATE,
+            &bars,
+            &seconds,
+            None,
+        );
+        assert_eq!(unpitched_parts(&v), ["Vox"], "{v}");
     }
 }

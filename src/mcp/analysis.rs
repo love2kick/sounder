@@ -11,7 +11,9 @@ use std::sync::Arc;
 use serde::Serialize;
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::level::gain_to_db;
-use sounder_dsp::analysis::{detect_pitch, integrated_loudness, peak, rms};
+use sounder_dsp::analysis::{
+    LOUDNESS_FLOOR, detect_pitch, integrated_loudness, max_momentary_loudness, peak, rms,
+};
 use sounder_dsp::fft::{Fft, hann};
 use sounder_dsp::loudness::LoudnessMeter;
 use sounder_dsp::onset;
@@ -60,8 +62,15 @@ pub struct Analysis {
     pub peak_dbfs: f64,
     /// The RMS level of all channels in dBFS.
     pub rms_dbfs: f64,
-    /// The integrated loudness in LUFS (EBU R 128).
+    /// The integrated loudness in LUFS (EBU R 128). A file shorter than
+    /// 0.4 s has no block for it and gives -70: see `momentary_max_lufs`.
     pub loudness_lufs: f64,
+    /// The loudness of the loudest 400 ms in LUFS (the highest momentary
+    /// value). It is the loudness value for a one-shot such as a drum hit.
+    pub momentary_max_lufs: f64,
+    /// A note when the integrated loudness does not apply (a one-shot).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loudness_note: Option<String>,
     /// The true peak in dBTP: the peak of the 4 times oversampled signal
     /// (ITU-R BS.1770). Streaming services want it under -1 dBTP.
     pub true_peak_dbtp: f64,
@@ -176,13 +185,16 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
     let meter = LoudnessMeter::measure(left, right, rate as f32);
     let (band_list, under_100hz_percent) = bands(&mono, rate as f32);
     let tempo = onset::tempo(buffer);
+    let loudness_lufs = round(integrated_loudness(&channels, rate as f32), 1);
     Analysis {
         seconds: seconds(buffer.frames()),
         sample_rate: rate,
         channels: channels.len(),
         peak_dbfs: db(peak(&all)),
         rms_dbfs: db(rms(&all)),
-        loudness_lufs: round(integrated_loudness(&channels, rate as f32), 1),
+        loudness_lufs,
+        momentary_max_lufs: round(max_momentary_loudness(&channels, rate as f32), 1),
+        loudness_note: one_shot_note(loudness_lufs, buffer.frames(), rate, sound_start),
         true_peak_dbtp: if meter.true_peak.is_finite() {
             round(f64::from(meter.true_peak), 1)
         } else {
@@ -216,6 +228,17 @@ pub fn analyze(buffer: &AudioBuffer) -> Analysis {
         sound_start_seconds: sound_start.map(|f| round(seconds(f), 3)),
         sound_end_seconds: sound_end.map(|f| round(seconds(f), 3)),
     }
+}
+
+/// The note for a sound with no integrated loudness: a file shorter than one
+/// block of 400 ms, or a short hit in silence under the gate (D110).
+fn one_shot_note(lufs: f64, frames: usize, rate: u32, start: Option<usize>) -> Option<String> {
+    let short = (frames as f64) < 0.4 * f64::from(rate);
+    (start.is_some() && (short || lufs <= LOUDNESS_FLOOR)).then(|| {
+        "A one-shot: the integrated loudness needs 0.4 s of sound. Use momentary_max_lufs \
+         (the loudest 400 ms) and the peak."
+            .to_string()
+    })
 }
 
 /// The largest difference in percent between a tempo candidate and the
@@ -376,6 +399,25 @@ mod tests {
         (0..(seconds * RATE as f32) as usize)
             .map(|i| amplitude * (2.0 * PI * frequency * i as f32 / RATE as f32).sin())
             .collect()
+    }
+
+    #[test]
+    fn a_short_hit_gives_a_momentary_loudness_and_a_note() {
+        // D110: a hit of 0.15 s has no integrated loudness.
+        let mut hit = tone(1_000.0, 0.5, 0.15);
+        let fade = hit.len() as f32;
+        hit.iter_mut()
+            .enumerate()
+            .for_each(|(i, x)| *x *= 1.0 - i as f32 / fade);
+        let analysis = analyze(&AudioBuffer::new(RATE, vec![hit.clone(), hit]));
+        assert_eq!(analysis.loudness_lufs, -70.0);
+        assert!(analysis.momentary_max_lufs > -25.0, "{analysis:?}");
+        assert!(analysis.peak_dbfs > -7.0);
+        assert!(analysis.loudness_note.is_some());
+        let long = tone(1_000.0, 0.5, 2.0);
+        let analysis = analyze(&AudioBuffer::new(RATE, vec![long.clone(), long]));
+        assert!((analysis.momentary_max_lufs - analysis.loudness_lufs).abs() < 0.3);
+        assert_eq!(analysis.loudness_note, None);
     }
 
     #[test]

@@ -270,6 +270,7 @@ fn export_headless(
         mp3: Mp3Options {
             bitrate: cli.bitrate,
             sample_rate: cli.export_rate,
+            margin_db: cli.mp3_margin,
             title: project
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -308,6 +309,15 @@ fn export_headless(
             "Loudness: {:.1} LUFS integrated, {:.1} LU range, true peak {:.1} dBTP.",
             loudness.integrated, loudness.range, loudness.true_peak
         );
+    }
+    if let Some(input) = summary.encoder_input {
+        println!(
+            "The loudness is of the decoded MP3. True peak before the encoder: {:.1} dBTP.",
+            input.true_peak
+        );
+    }
+    if let Some(warning) = summary.lossy_warning() {
+        println!("Warning: {warning}");
     }
     Ok(())
 }

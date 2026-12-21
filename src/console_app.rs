@@ -1982,6 +1982,9 @@ fn sample_ready(
                 index + 1,
                 file.file_name().unwrap_or(file.as_os_str()).display()
             );
+            for warning in controller.grain_warnings(track) {
+                say!("Warning: {warning}");
+            }
             Ok(())
         }
         None => Err(format!("Sample {} did not load.", index + 1)),
@@ -2250,6 +2253,31 @@ mod tests {
         );
         assert_eq!(controller.sample_file(track, 1), Some(file.as_path()));
         assert_eq!(controller.pending_imports(), 0);
+    }
+
+    #[test]
+    fn a_granular_patch_on_a_short_word_warns_after_the_load() {
+        // D123: the grains read the silence after the word, with no warning.
+        let mut controller = offline_controller();
+        run_window_line(&mut controller, "miditrack patch").unwrap();
+        let track = controller.project().tracks().last().unwrap().id;
+        run_window_line(
+            &mut controller,
+            &format!("patch {track} load factory:Granular cloud"),
+        )
+        .unwrap();
+        let file =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/vocal_word_up.wav");
+        let answer = run_window_line(
+            &mut controller,
+            &format!("patch {track} sample 1 {}", file.display()),
+        )
+        .unwrap();
+        assert!(
+            answer.contains("Warning: \"Grains\" reads sample 1"),
+            "{answer}"
+        );
+        assert!(answer.contains("the position is 40 %"), "{answer}");
     }
 
     #[test]

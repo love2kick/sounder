@@ -159,6 +159,45 @@ pub fn integrated_loudness(channels: &[&[f32]], sample_rate: f32) -> f64 {
         .map_or(LOUDNESS_FLOOR, |power| loudness(power).max(LOUDNESS_FLOOR))
 }
 
+/// Give the highest momentary loudness of a signal in LUFS: the loudest block
+/// of 400 ms (EBU R 128), with blocks every 100 ms and no gate.
+///
+/// A signal shorter than one block gets silence at its end, so a drum hit of
+/// 0.1 s has a value (the integrated loudness of such a hit is the floor).
+/// Silence gives [`LOUDNESS_FLOOR`].
+pub fn max_momentary_loudness(channels: &[&[f32]], sample_rate: f32) -> f64 {
+    let frames = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+    let block = (0.4 * f64::from(sample_rate)) as usize;
+    let hop = (block / 4).max(1);
+    if channels.is_empty() || block == 0 || frames == 0 {
+        return LOUDNESS_FLOOR;
+    }
+    let length = frames.max(block);
+    let weighted: Vec<Vec<f64>> = channels
+        .iter()
+        .map(|c| {
+            let mut padded = c[..frames].to_vec();
+            padded.resize(length, 0.0);
+            k_weighting(&padded, f64::from(sample_rate))
+        })
+        .collect();
+    let power = (0..=(length - block) / hop)
+        .map(|k| {
+            weighted
+                .iter()
+                .map(|c| {
+                    c[k * hop..k * hop + block]
+                        .iter()
+                        .map(|x| x * x)
+                        .sum::<f64>()
+                })
+                .sum::<f64>()
+                / block as f64
+        })
+        .fold(0.0, f64::max);
+    (-0.691 + 10.0 * power.max(1e-20).log10()).max(LOUDNESS_FLOOR)
+}
+
 /// Filter a signal with the K-weighting of BS.1770 at any sample rate.
 fn k_weighting(signal: &[f32], rate: f64) -> Vec<f64> {
     let [shelf, high_pass] = k_weighting_coefficients(rate);
@@ -290,5 +329,19 @@ mod tests {
         // Only the blocks at the end of the sine lower the value a little.
         let lufs = integrated_loudness(&[&signal, &signal], RATE);
         assert!((lufs + 6.02).abs() < 1.0, "{lufs}");
+    }
+
+    #[test]
+    fn momentary_loudness_reads_a_short_hit() {
+        // A hit of 0.1 s: the integrated loudness is the floor, the momentary
+        // value is the hit in a block of 400 ms (a quarter of the power, -6 dB).
+        let signal = sine(1_000.0, 0.5);
+        let hit = &signal[..4_800];
+        assert_eq!(integrated_loudness(&[hit, hit], RATE), LOUDNESS_FLOOR);
+        let momentary = max_momentary_loudness(&[hit, hit], RATE);
+        assert!((momentary + 12.04).abs() < 0.5, "{momentary}");
+        let long = max_momentary_loudness(&[&signal, &signal], RATE);
+        assert!((long + 6.02).abs() < 0.2, "{long}");
+        assert_eq!(max_momentary_loudness(&[&[0.0; 100]], RATE), LOUDNESS_FLOOR);
     }
 }

@@ -79,6 +79,11 @@ pub struct Cli {
     #[arg(long, value_name = "RATE", default_value = "320", value_parser = parse_bitrate)]
     pub bitrate: Mp3Bitrate,
 
+    /// The margin of an MP3 export in dB (0 to 6): the mix goes this much lower
+    /// into the encoder, so the true peak of the MP3 stays under the limiter ceiling.
+    #[arg(long, value_name = "DB", default_value_t = 0.0, value_parser = parse_margin)]
+    pub mp3_margin: f32,
+
     /// The range of the export: all (the arrangement), loop, or bars A-B (for example 5-8).
     #[arg(long, value_name = "RANGE", default_value = "all", value_parser = parse_range)]
     pub range: ExportRange,
@@ -128,6 +133,16 @@ fn parse_format(value: &str) -> Result<WavFormat, String> {
 fn parse_bitrate(value: &str) -> Result<Mp3Bitrate, String> {
     Mp3Bitrate::parse(value)
         .ok_or_else(|| "the bit rate must be 128, 192, 256, 320, v0 or v2".to_owned())
+}
+
+fn parse_margin(value: &str) -> Result<f32, String> {
+    value
+        .trim_end_matches("dB")
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|m| (0.0..=crate::project_io::MAX_MP3_MARGIN_DB).contains(m))
+        .ok_or_else(|| "the MP3 margin must be 0 to 6 dB".to_owned())
 }
 
 fn parse_range(value: &str) -> Result<ExportRange, String> {

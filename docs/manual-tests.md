@@ -3379,6 +3379,40 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-019 The analysis of one-shots, sequencers, FX hits and MP3 files
+
+Source: phase 116 (D110, D116, D117, D118, D123, D124, D127, D129).
+
+Done by: automatic in part. Unit tests check each fix. A person checks the answers with a
+real agent and the console.
+
+1. Do steps 1 and 2 of G-002 with copies of `demo/tbm/tbm_v3.sounder` and
+   `demo/jcore/neon_sakura_overdrive.sounder`, and a copy of `demo/audio`.
+2. Ask the agent for `analyze_file` of `audio/drums/kicks/kick_tight.wav`.
+3. Ask the agent for `sound_check` of "Acid seq" (TBM) and "Mono arp" (J-Core).
+4. Ask the agent for `music_check` of both songs.
+5. Ask the agent for `rhythm_check` of "FX hits", "Kick" and "Snare" in both songs.
+6. In the console, type `export mp3 320 <PATH>.mp3`, then the same with `margin=0.7`.
+7. On a new Sounder Patch track, type `patch <T> load factory:Granular cloud`, then
+   `patch <T> sample 1 <demo/audio/vocal_word_up.wav>`.
+
+Expected:
+- Step 2: `loudness_lufs` is -70, `momentary_max_lufs` is about -21 LUFS, and
+  `loudness_note` tells to use it and the peak.
+- Step 3: the answer reads the notes of the sequencer steps and tells it in `notices`.
+  No note "moves 700 cents". The notes at the ends of a slide are not judged.
+- Step 4: the unisons count the notes of the steps, not the held F3. J-Core: "Vox
+  shots", "Cloud" and "Riser" are in `unpitched_parts`, with no clashes.
+- Step 5: the impacts and the reverse cymbals are `fx_hits`. No flams, no hits off the
+  grid in "FX hits".
+- Step 6: the message gives the true peak of the decoded MP3 (TBM about -0.6 dBTP) and
+  the true peak before the encoder, with a warning and a margin. With `margin=0.7` the
+  true peak is under -1 dBTP and the message has no warning. `analyze_file` of each MP3
+  gives the same true peak as the message.
+- Step 7: the console shows a warning: the sample has sound in only 44 % of its length.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

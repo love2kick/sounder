@@ -64,13 +64,14 @@ const SYNTH_PLUGINS: [&str; 5] = [
 ];
 
 /// The keys of a read that a write ignores: they tell, they do not set.
-const INFO_KEYS: [&str; 8] = [
+const INFO_KEYS: [&str; 9] = [
     "summary",
     "synth",
     "track",
     "device",
     "kit",
     "patch_errors",
+    "patch_warnings",
     "note",
     "label",
 ];
@@ -352,6 +353,13 @@ pub fn read(c: &Controller, args: &SynthReadArgs) -> Result<Value, String> {
             errors.len()
         ));
         answer.insert("patch_errors".into(), json!(errors));
+        if let SynthOwner::Track(track) = owner {
+            let warnings = c.grain_warnings(track);
+            if !warnings.is_empty() {
+                parts.push(format!("{} warnings", warnings.len()));
+                answer.insert("patch_warnings".into(), json!(warnings));
+            }
+        }
     }
     answer.insert(
         "summary".into(),

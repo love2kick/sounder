@@ -773,11 +773,35 @@ pub fn sound_check(c: &mut Controller, args: SoundCheckArgs) -> Result<Task, Str
         .ok_or_else(|| format!("Track {} does not exist.", args.track))?;
     let name = track.name.clone();
     let r = music::range_of(c, args.range.as_deref())?;
-    let part = r
+    // The note about the notes of this part, for example of a Mono sequencer (D116).
+    let mut notices: Vec<String> = r
+        .notices
+        .iter()
+        .filter(|(id, _)| id.0 == args.track)
+        .map(|(_, n)| n.clone())
+        .collect();
+    // A Granular module on a sample with long silence plays silent grains:
+    // the answer for a silent render tells the cause (D123).
+    let grain_warnings = c.grain_warnings(TrackId(args.track));
+    let mut part = r
         .parts
         .into_iter()
         .find(|p| p.name == name)
         .ok_or_else(|| format!("Track {} has no MIDI notes in the range.", args.track))?;
+    // The notes of a sequencer slide glide into the next note: their pitch
+    // moves (D129). The notes at both ends of a slide are not judged.
+    if let Some((_, slides)) = r.slides.iter().find(|(id, _)| id.0 == args.track) {
+        let count = part.notes.len();
+        let at_slide = |tick: f64| slides.iter().any(|s| (s - tick).abs() < 1e-6);
+        part.notes
+            .retain(|n| !at_slide(n.start) && !at_slide(n.start + n.length));
+        if part.notes.len() < count {
+            notices.push(format!(
+                "{} notes slide into or from the next step: their pitch is not judged.",
+                count - part.notes.len()
+            ));
+        }
+    }
     c.store_plugin_states();
     let project = c
         .stem_project(Stem::Track(TrackId(args.track)))
@@ -819,6 +843,11 @@ pub fn sound_check(c: &mut Controller, args: SoundCheckArgs) -> Result<Task, Str
         );
         value["track"] = json!(name);
         value["range"] = json!(range_name);
+        let mut notices = notices;
+        if signal.iter().all(|x| x.abs() < 0.001) {
+            notices.extend(grain_warnings);
+        }
+        music::add_notices(&mut value, &notices);
         Ok((value, Pictures::new()))
     }))
 }
