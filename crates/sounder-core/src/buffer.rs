@@ -4,11 +4,25 @@
 ///
 /// The engine shares a buffer through `Arc<AudioBuffer>`. The audio thread
 /// only reads it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct AudioBuffer {
     sample_rate: u32,
     channels: Box<[Box<[f32]>]>,
     frames: usize,
+}
+
+/// The debug text has the size, not the samples: the agent marks take a
+/// fingerprint of the debug text of the project at each tool call (D120).
+impl std::fmt::Debug for AudioBuffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "AudioBuffer({} Hz, {} channels, {} frames)",
+            self.sample_rate,
+            self.channels.len(),
+            self.frames
+        )
+    }
 }
 
 impl AudioBuffer {
@@ -74,6 +88,15 @@ impl AudioBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_text_has_the_size_not_the_samples() {
+        let buffer = AudioBuffer::new(48_000, vec![vec![0.25; 480_000]; 2]);
+        assert_eq!(
+            format!("{buffer:?}"),
+            "AudioBuffer(48000 Hz, 2 channels, 480000 frames)"
+        );
+    }
 
     #[test]
     fn uses_shortest_channel() {

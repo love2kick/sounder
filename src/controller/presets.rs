@@ -97,15 +97,25 @@ impl Controller {
     ///
     /// Gives a message if the file is not a preset of this device or a plugin does not run.
     pub fn load_preset(&mut self, owner: Owner, path: &Path) -> Result<(), String> {
-        let (preset, values) = self.preset_values(owner, path, true)?;
+        let (preset, values, kit) = self.preset_values(owner, path, true)?;
         self.checkpoint(&format!("Load preset {}", preset.name), None);
         let rack = self.rack_owner(owner);
         let name = preset.name.clone();
         put_preset(&mut self.project, owner, rack, preset, values);
         self.preset_names.insert(owner, name);
+        // A drum kit preset gives the samples of all pads (D121).
+        let files = match (owner, kit) {
+            (Owner::Instrument(track), Some(kit)) => {
+                Some((track, self.put_kit_samples(track, kit.samples)))
+            }
+            _ => None,
+        };
         // The new graph has the new values. A plugin instance or a built-in
         // device with its running state moves to it.
         self.rebuild_graph();
+        if let Some((track, files)) = files {
+            self.import_kit_samples(track, files);
+        }
         Ok(())
     }
 
@@ -122,7 +132,7 @@ impl Controller {
         owner: Owner,
         path: &Path,
     ) -> Result<(sounder_model::Project, String), String> {
-        let (preset, values) = self.preset_values(owner, path, false)?;
+        let (preset, values, _) = self.preset_values(owner, path, false)?;
         let mut project = self.project.clone();
         let name = preset.name.clone();
         put_preset(&mut project, owner, self.rack_owner(owner), preset, values);
@@ -133,12 +143,14 @@ impl Controller {
     /// A plugin preset loads into the running plugin when `live` and the
     /// plugin runs, else into a temporary instance. Without audio output no
     /// plugin runs: the state goes into the model and the next graph loads it.
+    /// A drum machine preset with a kit file or samples gives the kit
+    /// values and the pad samples too (see [`crate::kit::preset_kit`]).
     fn preset_values(
         &mut self,
         owner: Owner,
         path: &Path,
         live: bool,
-    ) -> Result<(PluginPreset, Vec<f32>), String> {
+    ) -> Result<(PluginPreset, Vec<f32>, Option<crate::kit::Kit>), String> {
         let id = self.preset_id(owner).ok_or("The device does not exist.")?;
         let preset = presets::read(path)?;
         if preset.plugin_id != id {
@@ -152,11 +164,21 @@ impl Controller {
             return Err(format!("The preset is for {device}."));
         }
         let state = preset.state.as_deref().ok_or("The preset has no state.")?;
+        let mut drum_kit = None;
         let values = if self.owner_plugin_id(owner).is_none() {
             let params = self
                 .builtin_params(owner)
                 .ok_or("The device does not exist.")?;
-            presets::decode_values(params, state)?
+            let kit = match owner {
+                Owner::Instrument(track) if self.pad_notes(track).is_some() => {
+                    crate::kit::preset_kit(&String::from_utf8_lossy(state))?
+                }
+                _ => None,
+            };
+            let base = kit.as_ref().map_or(&[][..], |kit| kit.params.as_slice());
+            let values = presets::decode_values_over(params, base, state)?;
+            drum_kit = kit;
+            values
         } else if live && self.plugins.status(owner).is_some() {
             self.plugins
                 .load_preset_state(owner, state)
@@ -167,7 +189,7 @@ impl Controller {
                 .map_err(|e| format!("Cannot load the preset: {e}."))?
                 .1
         };
-        Ok((preset, values))
+        Ok((preset, values, drum_kit))
     }
 
     /// Load the next (`step` = 1) or the previous (`step` = -1) preset of the list.
@@ -213,7 +235,8 @@ impl Controller {
     }
 
     /// Give the preset state of the device of `owner`: the plugin state, or
-    /// the values of a built-in device. A Synth v2 adds the kit line of its
+    /// the values of a built-in device. A drum machine adds the lines of its
+    /// pad samples (see [`crate::kit::encode_pad_samples`]). A Synth v2 adds the kit line of its
     /// routes (see [`sounder_synths::kit`]), the line of its wavetables
     /// (see [`presets::encode_waves`]) and the line of its voice route (see
     /// [`presets::encode_route`]). A Sounder Patch adds the line of its patch
@@ -229,8 +252,16 @@ impl Controller {
                 .current_state(owner)
                 .ok_or_else(|| "The plugin does not run or cannot save its state.".to_owned());
         }
-        self.builtin_state(owner)
-            .ok_or_else(|| "The device does not exist.".to_owned())
+        let mut state = self
+            .builtin_state(owner)
+            .ok_or_else(|| "The device does not exist.".to_owned())?;
+        // A drum machine preset keeps its samples (D121).
+        if let Owner::Instrument(track) = owner
+            && let Some(samples) = self.pad_samples(track)
+        {
+            state.extend(crate::kit::encode_pad_samples(&samples).into_bytes());
+        }
+        Ok(state)
     }
 
     /// Give the state of the built-in device of `owner` as

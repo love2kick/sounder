@@ -3413,6 +3413,30 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-020 Drum kits as presets and the speed of the agent tools
+
+Source: phase 117 (D119, D120, D121).
+
+Done by: automatic in part. Unit tests check each fix. A person checks the presets in
+the window and the speed with a real agent.
+
+1. Add a drum machine track. Load the presets "Industrial kit", "Hardcore kit",
+   "Electro kit" and "Acoustic-ish kit" one after the other. Play the pads.
+2. Save the drum machine as the user preset "My kit". Load "Tight", then "My kit".
+3. Run `demo/tbm/build_v3.py` on a copy of `demo/tbm` and measure the time.
+4. Open a copy of `demo/tbm/tbm_v3.sounder` with the agent. Call `project_info`,
+   `track_set` and `param_set` and measure the time of each call.
+5. Save the copy to a new file. Look at the zone paths of "Metal keys" in the file.
+
+Expected:
+- Step 1: each preset loads the samples of its kit in `demo/kits`. The pads play.
+- Step 2: "Tight" keeps the samples. "My kit" gives back the samples of step 1.
+- Step 3: the build takes less than 15 seconds (before phase 117: about 3.5 minutes).
+- Step 4: each call answers in less than 50 ms.
+- Step 5: the zones have paths relative to the project folder (`../audio/drums/...`).
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

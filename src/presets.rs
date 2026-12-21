@@ -151,14 +151,35 @@ pub fn decode_patch(state: &str) -> Option<sounder_patch::Patch> {
 ///
 /// Gives a message if the text is not UTF-8 or a line has no number.
 pub fn decode_values(params: &[ParamInfo], state: &[u8]) -> Result<Vec<f32>, String> {
+    let defaults: Vec<f32> = params.iter().map(|info| info.default).collect();
+    decode_values_over(params, &defaults, state)
+}
+
+/// Give the values of a preset state as [`decode_values`], but start from
+/// `base` (a value of `base` that is missing gets the default).
+///
+/// # Errors
+///
+/// Gives a message if the text is not UTF-8 or a line has no number.
+pub fn decode_values_over(
+    params: &[ParamInfo],
+    base: &[f32],
+    state: &[u8],
+) -> Result<Vec<f32>, String> {
     let text = std::str::from_utf8(state).map_err(|_| "The preset is not text.".to_owned())?;
-    let mut values: Vec<f32> = params.iter().map(|info| info.default).collect();
+    let mut values: Vec<f32> = params
+        .iter()
+        .enumerate()
+        .map(|(index, info)| info.clamp(base.get(index).copied().unwrap_or(info.default)))
+        .collect();
     // The kit line of a synth preset has the routes (see [`sounder_synths::kit`]),
     // the wavetable line has the tables (see [`encode_waves`]), the route
     // line the voice route (see [`encode_route`]), the patch line the patch
-    // of a Sounder Patch (see [`encode_patch`]).
+    // of a Sounder Patch (see [`encode_patch`]), the drum kit lines the kit
+    // file or the samples of a drum machine (see [`crate::kit::preset_kit`]).
     let values_only = |line: &&str| {
         !line.is_empty()
+            && !crate::kit::is_preset_kit_line(line)
             && !line.starts_with(sounder_synths::kit::KIT_WORD)
             && !line.starts_with(WAVES_WORD)
             && !line.starts_with(&format!("{ROUTE_WORD} "))
@@ -243,11 +264,16 @@ pub fn read(path: &Path) -> Result<PluginPreset, String> {
     Ok(preset)
 }
 
-/// Give `state` with its sample file paths changed by `change` (see
-/// [`sounder_core::zones::map_state_paths`]).
+/// Give `state` with its sample file paths changed by `change`: the zones
+/// (see [`sounder_core::zones::map_state_paths`]) and the drum kit lines
+/// (see [`crate::kit::map_preset_kit_paths`]).
 fn preset_paths(state: Option<Vec<u8>>, change: impl Fn(&Path) -> PathBuf) -> Option<Vec<u8>> {
     let state = state?;
-    Some(sounder_core::zones::map_state_paths(&state, change).unwrap_or(state))
+    let state = sounder_core::zones::map_state_paths(&state, &change).unwrap_or(state);
+    let kit = std::str::from_utf8(&state)
+        .ok()
+        .and_then(|text| crate::kit::map_preset_kit_paths(text, &change));
+    Some(kit.map_or(state, String::into_bytes))
 }
 
 /// Write a preset into the user folder `root`. A preset with the same name is replaced.

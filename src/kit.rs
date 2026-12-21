@@ -3,6 +3,9 @@
 //! A kit file (`.sounderkit`) is RON text. A sample in the folder of the kit
 //! file (or in a folder below it) gets a relative path. Other samples get an
 //! absolute path. See [`sounder_model::project_file::relative_path`].
+//!
+//! A drum machine preset can name a kit file (a `drumkit` line) or keep its
+//! samples (`padsample` lines). See [`preset_kit`].
 
 use std::path::{Path, PathBuf};
 
@@ -90,6 +93,97 @@ pub fn write_kit(path: &Path, kit: &Kit) -> Result<(), String> {
     write_atomic(path, &text).map_err(|error| format!("Cannot write {}: {error}", path.display()))
 }
 
+/// The first word of the line of a drum machine preset that names a kit file.
+pub const PRESET_KIT_WORD: &str = "drumkit";
+
+/// The first word of the line of a drum machine preset with the sample of one pad.
+pub const PRESET_SAMPLE_WORD: &str = "padsample";
+
+/// Tell if `line` of a preset state is a `drumkit` or a `padsample` line.
+pub fn is_preset_kit_line(line: &str) -> bool {
+    [PRESET_KIT_WORD, PRESET_SAMPLE_WORD].iter().any(|word| {
+        line.strip_prefix(word)
+            .is_some_and(|rest| rest.starts_with(' '))
+    })
+}
+
+/// Give the `padsample <pad> <path>` lines of the pads with a sample (pads count from 1).
+pub fn encode_pad_samples(samples: &[Option<PathBuf>]) -> String {
+    samples
+        .iter()
+        .enumerate()
+        .filter_map(|(pad, file)| {
+            let file = file.as_ref()?;
+            Some(format!(
+                "{PRESET_SAMPLE_WORD} {} {}\n",
+                pad + 1,
+                file.display()
+            ))
+        })
+        .collect()
+}
+
+/// Give the kit of a drum machine preset state: the kit file of its
+/// `drumkit` line, or a kit without parameters with the samples of its
+/// `padsample` lines. `None` if the state has none of these lines: the
+/// pads keep their samples. The paths must be full paths (see
+/// [`map_preset_kit_paths`]).
+///
+/// # Errors
+///
+/// Gives a message if the kit file cannot be read or a `padsample` line has no pad number.
+pub fn preset_kit(state: &str) -> Result<Option<Kit>, String> {
+    let mut samples: Vec<Option<PathBuf>> = Vec::new();
+    for line in state.lines() {
+        if let Some(path) = word_rest(line, PRESET_KIT_WORD) {
+            return read_kit(Path::new(path)).map(Some);
+        }
+        if let Some(rest) = word_rest(line, PRESET_SAMPLE_WORD) {
+            let (pad, path) = rest
+                .split_once(' ')
+                .and_then(|(pad, path)| Some((pad.parse::<usize>().ok()?.checked_sub(1)?, path)))
+                .ok_or_else(|| format!("The preset line `{line}` has no pad number."))?;
+            if samples.len() <= pad {
+                samples.resize(pad + 1, None);
+            }
+            samples[pad] = Some(PathBuf::from(path));
+        }
+    }
+    Ok((!samples.is_empty()).then_some(Kit {
+        params: Vec::new(),
+        samples,
+    }))
+}
+
+/// Give `state` with the path of each `drumkit` and `padsample` line
+/// changed by `change`, or `None` if it has no such line.
+pub fn map_preset_kit_paths(state: &str, change: impl Fn(&Path) -> PathBuf) -> Option<String> {
+    let mut changed = false;
+    let text = state
+        .lines()
+        .map(|line| {
+            let new = if let Some(path) = word_rest(line, PRESET_KIT_WORD) {
+                format!("{PRESET_KIT_WORD} {}", change(Path::new(path)).display())
+            } else if let Some((pad, path)) =
+                word_rest(line, PRESET_SAMPLE_WORD).and_then(|rest| rest.split_once(' '))
+            {
+                let path = change(Path::new(path));
+                format!("{PRESET_SAMPLE_WORD} {pad} {}", path.display())
+            } else {
+                return format!("{line}\n");
+            };
+            changed = true;
+            format!("{new}\n")
+        })
+        .collect();
+    changed.then_some(text)
+}
+
+/// Give the text after `word` and one space at the start of `line`.
+fn word_rest<'a>(line: &'a str, word: &str) -> Option<&'a str> {
+    line.strip_prefix(word)?.strip_prefix(' ')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +204,28 @@ mod tests {
         std::fs::write(&path, "(format: \"other\", version: 1, params: [])").unwrap();
         assert!(read_kit(&path).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn preset_lines_name_a_kit_or_keep_samples() {
+        let samples = vec![
+            Some(PathBuf::from("/s/kick.wav")),
+            None,
+            Some("/s/a b.wav".into()),
+        ];
+        let state = format!("Pad 1 Drive = 9\n{}", encode_pad_samples(&samples));
+        assert!(state.contains("padsample 3 /s/a b.wav\n"), "{state}");
+        let kit = preset_kit(&state).unwrap().unwrap();
+        assert!(kit.params.is_empty());
+        assert_eq!(kit.samples, samples);
+        let relative =
+            map_preset_kit_paths(&state, |p| p.strip_prefix("/s").unwrap().into()).unwrap();
+        assert!(relative.contains("padsample 1 kick.wav\n") && relative.starts_with("Pad 1"));
+        assert!(map_preset_kit_paths("Pad 1 Drive = 9\n", Path::to_path_buf).is_none());
+        assert!(preset_kit("Pad 1 Drive = 9\n").unwrap().is_none());
+        assert!(preset_kit("padsample x /a.wav").is_err());
+        assert!(preset_kit("drumkit /no/such.sounderkit").is_err());
+        assert!(is_preset_kit_line("drumkit a") && !is_preset_kit_line("kit 1 (routes:[])"));
     }
 
     #[test]

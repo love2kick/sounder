@@ -78,7 +78,6 @@ impl Controller {
     pub fn load_kit(&mut self, track: TrackId, path: &Path) -> Result<(), String> {
         self.pad_notes(track)
             .ok_or_else(|| format!("Track {track} has no drum machine."))?;
-        let rate = self.import_rate();
         let kit = kit::read_kit(path)?;
         self.checkpoint("Load kit", None);
         let infos = drums::params();
@@ -94,10 +93,30 @@ impl Controller {
             .enumerate()
             .map(|(index, info)| info.clamp(kit.params.get(index).copied().unwrap_or(info.default)))
             .collect();
-        // A pad keeps no old sample: the kit gives all samples.
+        let files = self.put_kit_samples(track, kit.samples);
+        self.rebuild_graph();
+        self.import_kit_samples(track, files);
+        Ok(())
+    }
+
+    /// Give the drum machine of a track the samples of a kit: a pad keeps
+    /// no old sample. The samples have no audio yet: give the files to
+    /// [`Self::import_kit_samples`] after the graph build.
+    pub(super) fn put_kit_samples(
+        &mut self,
+        track: TrackId,
+        samples: Vec<Option<PathBuf>>,
+    ) -> Vec<(usize, PathBuf)> {
+        let rate = self.import_rate();
+        let Some(instrument) = self
+            .project
+            .track_mut(track)
+            .and_then(|t| t.instrument.as_mut())
+        else {
+            return Vec::new();
+        };
         instrument.samples = vec![None; PADS];
-        let files: Vec<(usize, PathBuf)> = kit
-            .samples
+        let files: Vec<(usize, PathBuf)> = samples
             .into_iter()
             .take(PADS)
             .enumerate()
@@ -114,12 +133,28 @@ impl Controller {
                 }),
             );
         }
-        self.rebuild_graph();
+        files
+    }
+
+    /// Load the pad samples `files` of a track in the background (off the audio thread).
+    pub(super) fn import_kit_samples(&mut self, track: TrackId, files: Vec<(usize, PathBuf)>) {
+        let rate = self.import_rate();
         for (pad, file) in files {
             self.importer
                 .start(file, ImportKind::ReloadSample(track, pad), rate);
         }
-        Ok(())
+    }
+
+    /// Give the pad samples of the drum machine of a track as a kit gives
+    /// them, or `None` if the track has no drum machine.
+    pub(super) fn pad_samples(&self, track: TrackId) -> Option<Vec<Option<PathBuf>>> {
+        self.pad_notes(track)?;
+        let instrument = self.project.track(track)?.instrument.as_ref()?;
+        Some(
+            (0..PADS)
+                .map(|pad| instrument.sample(pad).and_then(|s| s.file.clone()))
+                .collect(),
+        )
     }
 
     /// Save the drum machine of a track as a kit file.
@@ -137,9 +172,7 @@ impl Controller {
             .ok_or_else(|| format!("Track {track} has no drum machine."))?;
         let kit = Kit {
             params: instrument.params.clone(),
-            samples: (0..PADS)
-                .map(|pad| instrument.sample(pad).and_then(|s| s.file.clone()))
-                .collect(),
+            samples: self.pad_samples(track).unwrap_or_default(),
         };
         kit::write_kit(path, &kit)?;
         self.notice(
@@ -315,6 +348,56 @@ mod tests {
                 .load_kit(track, Path::new("/no/such.sounderkit"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn factory_kit_presets_load_the_kit_samples_and_a_saved_preset_keeps_them() {
+        let mut controller = crate::controller::offline_controller();
+        let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
+        let track = controller
+            .add_track(NewTrack::Midi(Some(drums)), None)
+            .unwrap();
+        let owner = sounder_plugin::Owner::Instrument(track);
+        let root = crate::presets::factory_root().unwrap();
+        for name in ["Industrial", "Hardcore", "Electro", "Acoustic-ish"] {
+            let preset = root.join(format!("builtin.drums/{name} kit.sounderpreset"));
+            controller.load_preset(owner, &preset).unwrap();
+            let kit = kit::read_kit(
+                &Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("demo/kits/{}.sounderkit", name.to_lowercase())),
+            )
+            .unwrap();
+            let samples = controller.pad_samples(track).unwrap();
+            assert_eq!(samples, kit.samples, "{name}");
+            assert!(samples.iter().flatten().all(|f| f.is_file()), "{name}");
+            let instrument = controller.project.track(track).unwrap().instrument.as_ref();
+            assert_eq!(instrument.unwrap().params[..PADS], kit.params[..PADS]);
+        }
+        // A preset state keeps the samples with paths relative to the preset folder.
+        let state = controller.preset_state(owner).unwrap();
+        let user = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/test-drum-preset-{}", std::process::id()));
+        let preset = sounder_model::PluginPreset {
+            plugin_id: "builtin.drums".into(),
+            name: "Mine".into(),
+            state: Some(state),
+            rack: None,
+            tags: Vec::new(),
+        };
+        let path = crate::presets::save(&user, &preset).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let saved = sounder_model::PluginPreset::from_ron(&text).unwrap();
+        let saved = String::from_utf8(saved.state.unwrap()).unwrap();
+        assert!(
+            saved.contains("padsample 1 ../../../demo/audio/drums/"),
+            "{saved}"
+        );
+        let kept = controller.pad_samples(track);
+        controller.undo().unwrap();
+        assert_ne!(controller.pad_samples(track), kept);
+        controller.load_preset(owner, &path).unwrap();
+        assert_eq!(controller.pad_samples(track), kept);
+        std::fs::remove_dir_all(user).unwrap();
     }
 
     #[test]

@@ -1,0 +1,9 @@
+(
+    plugin_id: "builtin.drums",
+    name: "Hardcore kit",
+    state: Some("ZHJ1bWtpdCAuLi8uLi9kZW1vL2tpdHMvaGFyZGNvcmUuc291bmRlcmtpdAo="),
+    tags: [
+        "drums",
+        "kit",
+    ],
+)

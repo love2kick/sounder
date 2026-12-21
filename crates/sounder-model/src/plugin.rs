@@ -62,7 +62,7 @@ impl PluginFormat {
 }
 
 /// A reference to a plugin and its saved state.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginRef {
     /// The plugin ID, for example `com.example.reverb`.
     pub id: String,
@@ -92,6 +92,31 @@ pub struct PluginRef {
     /// The plugin format. Old projects have CLAP plugins only.
     #[serde(default, skip_serializing_if = "PluginFormat::is_clap")]
     pub format: PluginFormat,
+}
+
+/// The debug text has the size and a hash of the state, not its bytes: the
+/// agent marks take a fingerprint of the debug text of the project at each
+/// tool call, and a state can have megabytes (D120).
+impl std::fmt::Debug for PluginRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::hash::{Hash, Hasher};
+        let state = self.state.as_ref().map(|state| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            state.hash(&mut hasher);
+            format!("{} bytes, hash {:016x}", state.len(), hasher.finish())
+        });
+        f.debug_struct("PluginRef")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("vendor", &self.vendor)
+            .field("version", &self.version)
+            .field("params", &self.params)
+            .field("state", &state)
+            .field("favorites", &self.favorites)
+            .field("isolated", &self.isolated)
+            .field("format", &self.format)
+            .finish()
+    }
 }
 
 impl PluginRef {
@@ -205,6 +230,20 @@ mod tests {
             isolated: false,
             format: PluginFormat::Clap,
         }
+    }
+
+    #[test]
+    fn debug_text_has_a_hash_of_the_state_not_its_bytes() {
+        let mut a = plugin();
+        a.state = Some(vec![7; 1 << 20]);
+        let mut b = a.clone();
+        b.state.as_mut().unwrap()[1000] = 8;
+        let (text_a, text_b) = (format!("{a:?}"), format!("{b:?}"));
+        assert!(
+            text_a.len() < 1000 && text_a.contains("1048576 bytes"),
+            "{text_a}"
+        );
+        assert_ne!(text_a, text_b);
     }
 
     #[test]

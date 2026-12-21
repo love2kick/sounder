@@ -1,0 +1,9 @@
+(
+    plugin_id: "builtin.drums",
+    name: "Electro kit",
+    state: Some("ZHJ1bWtpdCAuLi8uLi9kZW1vL2tpdHMvZWxlY3Ryby5zb3VuZGVya2l0Cg=="),
+    tags: [
+        "drums",
+        "kit",
+    ],
+)

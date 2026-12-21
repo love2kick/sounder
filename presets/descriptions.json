@@ -291,10 +291,42 @@
       "delay"
     ]
   },
+  "builtin.drums/Acoustic-ish kit": {
+    "description": "Drum kit with an acoustic feel: 909 kick, rim and fat snares, a tight clap, toms, hats, shaker, crash and ride.",
+    "tags": [
+      "drums",
+      "kit",
+      "acoustic-ish"
+    ]
+  },
   "builtin.drums/Dirty": {
     "description": "Drums: Pad 1 Drive 9.0 dB, Pad 2 Drive 9.0 dB, Pad 3 Drive 9.0 dB, Pad 4 Drive 9.0 dB, Pad 5 Drive 9.0 dB, Pad 6 Drive 9.0 dB and 10 more.",
     "tags": [
       "drums"
+    ]
+  },
+  "builtin.drums/Electro kit": {
+    "description": "Drum kit for electro: short and long 808 kicks, 808 snare and clap, metal hats, cowbell, clave, laser and shaker.",
+    "tags": [
+      "drums",
+      "kit",
+      "electro"
+    ]
+  },
+  "builtin.drums/Hardcore kit": {
+    "description": "Drum kit for hardcore and gabber: two distorted kicks, fat and gated snares, a big clap, toms, hats, a zap, a crash and a reverse cymbal.",
+    "tags": [
+      "drums",
+      "kit",
+      "hardcore"
+    ]
+  },
+  "builtin.drums/Industrial kit": {
+    "description": "Drum kit: hard industrial kick, metal snares, dirty claps and hats, metal hits, china and impact.",
+    "tags": [
+      "drums",
+      "kit",
+      "industrial"
     ]
   },
   "builtin.drums/Init": {

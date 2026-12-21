@@ -1,0 +1,9 @@
+(
+    plugin_id: "builtin.drums",
+    name: "Acoustic-ish kit",
+    state: Some("ZHJ1bWtpdCAuLi8uLi9kZW1vL2tpdHMvYWNvdXN0aWMtaXNoLnNvdW5kZXJraXQK"),
+    tags: [
+        "drums",
+        "kit",
+    ],
+)

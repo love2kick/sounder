@@ -2836,6 +2836,9 @@ The pad view (device panel of a drum track):
 - "Load kit…" and "Save kit…" load and save all pads as a kit file
   (`.sounderkit`). The demo folder has a kit of CC0 samples:
   `demo/drums.sounderkit`.
+- The factory presets "Industrial kit", "Hardcore kit", "Electro kit" and
+  "Acoustic-ish kit" load the kits in `demo/kits`: the pad values and the
+  samples of all pads. The samples load in the background.
 - To play the pads with the computer keyboard, arm the drum track and press
   `Z` one time: the `A` key plays C2 (pad 1).
 
@@ -3428,7 +3431,11 @@ Presets:
   "Pluck" for the synth, "Drum punch" for the compressor, "Large hall" for
   the reverb, "Tight" for the drum machine. "Init" has the default values.
 - A preset of a built-in device keeps the parameter values, not the samples
-  of the sampler or the drum machine. A drum kit file keeps the samples.
+  of the sampler. A drum machine preset keeps the samples of its pads, with
+  paths relative to the preset folder. A drum preset can also name a kit
+  file (a `drumkit <PATH>` line in its state, relative to the preset
+  folder): the load gives the values and the samples of the kit. A drum
+  preset without samples (for example "Tight") keeps the samples of the pads.
 - A preset load is one undo step. The preset name shows in the menu until
   Sounder stops.
 
