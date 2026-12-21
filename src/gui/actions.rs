@@ -47,6 +47,8 @@ pub enum Action {
     Signature(TimeSignature),
     /// Turn the loop on or off.
     LoopEnabled(bool),
+    /// Set the loop range in ticks (start, end) and turn the loop on.
+    LoopTicks(f64, f64),
     /// Set the loop range in bars. The loop state (on or off) does not change.
     LoopRange {
         /// The first bar. Bars start at 1.
@@ -205,6 +207,14 @@ pub enum Action {
     LoadSlot(PathBuf, TrackId, usize),
     /// Put a copy of the timeline clip under the play head into a slot of its track.
     CopyArrangementToSlot(TrackId, usize),
+    /// Put a copy of a timeline clip into a slot (clip, track, scene index).
+    ClipToSlot(ClipId, TrackId, usize),
+    /// Copy the clip of a slot (track, scene index) to the timeline of a
+    /// track at a tick.
+    SlotToTrack((TrackId, usize), TrackId, f64),
+    /// Set the heights of the clip rows of tracks in the Arrangement view
+    /// (`None`: the default height). Not an undo step.
+    TrackHeights(Vec<(TrackId, Option<f32>)>),
     /// Empty a clip slot (track, scene index).
     ClearSlot(TrackId, usize),
     /// Copy a block of slots: the tracks and the scene rows.
@@ -778,6 +788,7 @@ fn new_slot_row(action: &Action) -> Option<usize> {
         | Action::MoveSlot(_, (_, scene), _)
         | Action::LoadSlot(_, _, scene)
         | Action::CopyArrangementToSlot(_, scene)
+        | Action::ClipToSlot(_, _, scene)
         | Action::UseItem(BrowserItem::Sample(_), Place::Slot(_, scene)) => Some(*scene),
         _ => None,
     }
@@ -792,6 +803,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::Tempo(bpm) => controller.set_tempo(bpm),
         Action::Signature(signature) => controller.set_signature(signature),
         Action::LoopEnabled(enabled) => controller.set_loop_enabled(enabled),
+        Action::LoopTicks(start, end) => controller.set_loop_ticks(start, end)?,
         Action::LoopRange { start_bar, bars } => {
             let enabled = controller.settings().loop_enabled;
             controller.set_loop_bars(start_bar, bars)?;
@@ -969,6 +981,13 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             let at = controller.settings().position;
             controller.copy_arrangement_to_slot(track, scene, at)?;
         }
+        Action::ClipToSlot(clip, track, scene) => {
+            controller.copy_clip_to_slot(clip, track, scene)?;
+        }
+        Action::SlotToTrack(from, track, at) => {
+            controller.copy_slot_to_track(from, track, at)?;
+        }
+        Action::TrackHeights(heights) => controller.set_track_heights(&heights),
         Action::ClearSlot(track, scene) => controller.clear_slot(track, scene)?,
         Action::CopySlots(tracks, rows) => controller.copy_slots(&tracks, rows)?,
         Action::CutSlots(tracks, rows) => controller.cut_slots(&tracks, rows)?,

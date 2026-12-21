@@ -1666,6 +1666,10 @@ the test program `sounder-plugin-host`.
   `tracks`, and its original track (with the same ID) is in `frozen`. An
   unfreeze puts the original back. The next IDs come after the IDs of the
   originals too. A version 15 build cannot open a version 16 file.
+- Version 22 (phase 121) adds the height of the clip row of a track in the
+  Arrangement view (`height` of the track, 24 to 200 points). A track of an
+  older file has the default height. The load puts a height out of the
+  limits at the limit. A version 21 build cannot open a version 22 file.
 
 ### Offline render and export
 

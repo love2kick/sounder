@@ -10,7 +10,7 @@ use std::sync::Arc;
 use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId};
 use sounder_model::{
-    AudioTimelineClip, AutomationLane, AutomationTarget, ClipLaunch, FollowAction, Project,
+    AudioTimelineClip, AutomationLane, AutomationTarget, ClipId, ClipLaunch, FollowAction, Project,
     SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel,
 };
 
@@ -539,7 +539,6 @@ impl Controller {
         scene: usize,
         at: f64,
     ) -> Result<(), String> {
-        self.check_slot(track, scene)?;
         let tempo = self.settings.tempo;
         let clip = self
             .project
@@ -549,7 +548,30 @@ impl Controller {
                     .iter()
                     .find(|c| c.start() <= at && at < c.end(tempo))
             })
+            .map(|c| c.id)
             .ok_or_else(|| format!("Track {track} has no clip at the play head."))?;
+        self.copy_clip_to_slot(clip, track, scene)
+    }
+
+    /// Put a copy of the timeline clip `clip` into the slot of `track` in
+    /// `scene`. The track can be another track of the same kind. A full slot
+    /// gets the copy in place of its clip. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip or the slot does not exist, or if the
+    /// clip does not fit the track (audio on a MIDI track).
+    pub fn copy_clip_to_slot(
+        &mut self,
+        clip: ClipId,
+        track: TrackId,
+        scene: usize,
+    ) -> Result<(), String> {
+        self.check_slot(track, scene)?;
+        let (_, clip) = self
+            .project
+            .clip(clip)
+            .ok_or_else(|| format!("Clip {clip} is gone. Select another clip."))?;
         let content = match &clip.content {
             TimelineContent::Audio(audio) => SlotClip::Audio(AudioTimelineClip {
                 stretched: None,
@@ -560,6 +582,7 @@ impl Controller {
         let mut slot = SlotModel::new(clip.name.clone(), clip.file.clone(), content);
         slot.color = clip.color;
         slot.envelopes = clip.envelopes.clone();
+        let slot = self.fitted_slot(slot, track)?;
         self.checkpoint("Copy from the arrangement", None);
         let _ = self.project.set_slot(track, scene, Some(slot));
         self.rebuild_graph();
@@ -598,7 +621,11 @@ impl Controller {
     /// Give the slot for a track: an audio clip needs an audio track, a MIDI
     /// clip a MIDI track. Clip envelopes for devices or an instrument that the
     /// track does not have go away.
-    fn fitted_slot(&self, mut slot: SlotModel, track: TrackId) -> Result<SlotModel, String> {
+    pub(super) fn fitted_slot(
+        &self,
+        mut slot: SlotModel,
+        track: TrackId,
+    ) -> Result<SlotModel, String> {
         let model = self
             .project
             .track(track)
@@ -881,6 +908,23 @@ mod tests {
         assert!(slot.clip.midi().is_some());
         controller.undo().unwrap();
         assert!(controller.project().slot(TrackId(2), 1).is_none());
+        // A drop of the clip on a slot of the audio track gives an error.
+        assert!(controller.copy_clip_to_slot(clip, TrackId(1), 1).is_err());
+        // The slot clip goes to the timeline of a track at bar 5, one undo step.
+        let steps = controller.history.len();
+        let id = controller
+            .copy_slot_to_track((TrackId(2), 0), TrackId(2), 4.0 * 3_840.0)
+            .unwrap();
+        assert_eq!(
+            controller.project().clip(id).unwrap().1.start(),
+            4.0 * 3_840.0
+        );
+        assert_eq!(controller.history.len(), steps + 1);
+        assert!(
+            controller
+                .copy_slot_to_track((TrackId(2), 0), TrackId(1), 0.0)
+                .is_err()
+        );
     }
 
     #[test]

@@ -7,7 +7,9 @@
 //! the panel under it and joins it. The other tabs are dim. A drag changes the
 //! order, a right-click gives the tab menu, a middle-click closes a tab. When
 //! the tabs do not fit, they get narrower down to [`MIN_TAB_WIDTH`], then the
-//! "»" menu lists the rest.
+//! "»" menu lists the rest. A drag of an item (a browser item, a device, a
+//! clip, a slot) that rests on a tab for [`DRAG_REST`] seconds makes the tab
+//! active, so the item can go to another view.
 
 use eframe::egui::{
     self, Color32, CornerRadius, CursorIcon, FontId, Rect, Role, Sense, Stroke, StrokeKind,
@@ -44,6 +46,10 @@ const CLOSE: f32 = 16.0;
 
 /// The radius of the top corners of a tab in points.
 const CORNER: u8 = 6;
+
+/// The time in seconds that a drag of an item rests on a tab before the tab
+/// becomes active.
+pub const DRAG_REST: f64 = 0.4;
 
 /// An open tab.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -332,9 +338,10 @@ impl Tabs {
         }
         let mut op = None;
         response.context_menu(|ui| op = tab_menu(ui, index, self.open.len(), closable));
+        let rested = !selected && drag_rests_on(ui, rect, tab_id(open.tab));
         if close.is_some_and(|close| close.clicked()) || (closable && response.middle_clicked()) {
             op = Some(Op::Close(index));
-        } else if response.clicked() || response.dragged() {
+        } else if response.clicked() || response.dragged() || rested {
             op = op.or(Some(Op::Activate(index)));
         }
         (rect, op)
@@ -392,6 +399,30 @@ pub fn tab_clip(tab: ViewTab) -> Option<ClipRef> {
         ViewTab::SlotClip(track, scene) => Some(ClipRef::Slot(track, scene)),
         _ => None,
     }
+}
+
+/// Tell if a drag of an item rested on `rect` for [`DRAG_REST`] seconds.
+/// `id` keeps the start time of the rest in the egui memory.
+fn drag_rests_on(ui: &Ui, rect: Rect, id: egui::Id) -> bool {
+    let ctx = ui.ctx();
+    let key = id.with("drag rest");
+    let over = egui::DragAndDrop::has_any_payload(ctx)
+        && ctx.pointer_hover_pos().is_some_and(|p| rect.contains(p));
+    if !over {
+        ctx.data_mut(|d| d.remove::<f64>(key));
+        return false;
+    }
+    let now = ui.input(|i| i.time);
+    let since = ctx.data_mut(|d| *d.get_temp_mut_or(key, now));
+    if now - since >= DRAG_REST {
+        ctx.data_mut(|d| d.remove::<f64>(key));
+        return true;
+    }
+    // No input comes while the pointer rests: ask for the frame of the end.
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+        DRAG_REST - (now - since),
+    ));
+    false
 }
 
 /// The ID of a tab: the same in each frame, also after a move.

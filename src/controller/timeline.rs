@@ -1501,8 +1501,6 @@ impl Controller {
         slots: &[(TrackId, usize)],
         at: f64,
     ) -> Result<Vec<ClipId>, String> {
-        let tempo = self.settings.tempo;
-        let at = at.max(0.0);
         let models: Vec<(TrackId, sounder_model::SlotModel)> = slots
             .iter()
             .filter_map(|&(track, scene)| Some((track, self.project.slot(track, scene)?.clone())))
@@ -1511,40 +1509,78 @@ impl Controller {
             return Err("The slot is empty. Select a slot with a clip.".into());
         }
         self.checkpoint("Copy to the arrangement", None);
-        let mut ids = Vec::new();
-        for (track, model) in models {
-            let (content, length) = match &model.clip {
-                SlotClip::Audio(clip) => {
-                    let mut audio = AudioTimelineClip {
-                        stretched: None,
-                        ..clip.clone()
-                    };
-                    audio.clip.params.start = at;
-                    let length = clip.content_ticks(tempo);
-                    (TimelineContent::Audio(audio), length)
-                }
-                SlotClip::Midi(clip) => {
-                    let length = clip.length().max(MIN_CLIP_TICKS);
-                    let content = TimelineContent::Midi(MidiArrangementClip {
-                        clip: Arc::clone(clip),
-                        start: at,
-                        length,
-                        offset: 0.0,
-                    });
-                    (content, length)
-                }
-            };
-            self.project.clear_range(track, at, at + length, tempo);
-            if let Some(id) =
-                self.project
-                    .add_clip(track, model.name.clone(), model.file.clone(), content)
-            {
-                ids.push(id);
-            }
-            self.capture_envelopes(track, &model, at, (at, at + length));
-        }
+        let ids = models
+            .into_iter()
+            .filter_map(|(track, model)| self.place_slot_clip(track, &model, at))
+            .collect();
         self.rebuild_graph();
         Ok(ids)
+    }
+
+    /// Copy the clip of the slot `(from, scene)` to the timeline of `track`
+    /// at the tick `at`, one pass, in one undo step. The track can be another
+    /// track of the same kind. The clip replaces the timeline clips in its
+    /// range. Give the ID of the new timeline clip.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the slot is empty or the clip does not fit the track.
+    pub fn copy_slot_to_track(
+        &mut self,
+        (from, scene): (TrackId, usize),
+        track: TrackId,
+        at: f64,
+    ) -> Result<ClipId, String> {
+        let model = self
+            .project
+            .slot(from, scene)
+            .cloned()
+            .ok_or("The slot is empty. Drag a slot with a clip.")?;
+        let model = self.fitted_slot(model, track)?;
+        self.checkpoint("Copy to the arrangement", None);
+        let id = self.place_slot_clip(track, &model, at);
+        self.rebuild_graph();
+        id.ok_or_else(|| format!("Track {track} is gone. Select another track."))
+    }
+
+    /// Put the clip of a session slot on the timeline of `track` at the
+    /// tick `at` (one pass) with its clip envelopes, without an undo step.
+    /// The clip replaces the timeline clips in its range.
+    fn place_slot_clip(
+        &mut self,
+        track: TrackId,
+        model: &sounder_model::SlotModel,
+        at: f64,
+    ) -> Option<ClipId> {
+        let tempo = self.settings.tempo;
+        let at = at.max(0.0);
+        let (content, length) = match &model.clip {
+            SlotClip::Audio(clip) => {
+                let mut audio = AudioTimelineClip {
+                    stretched: None,
+                    ..clip.clone()
+                };
+                audio.clip.params.start = at;
+                let length = clip.content_ticks(tempo);
+                (TimelineContent::Audio(audio), length)
+            }
+            SlotClip::Midi(clip) => {
+                let length = clip.length().max(MIN_CLIP_TICKS);
+                let content = TimelineContent::Midi(MidiArrangementClip {
+                    clip: Arc::clone(clip),
+                    start: at,
+                    length,
+                    offset: 0.0,
+                });
+                (content, length)
+            }
+        };
+        self.project.clear_range(track, at, at + length, tempo);
+        let id = self
+            .project
+            .add_clip(track, model.name.clone(), model.file.clone(), content)?;
+        self.capture_envelopes(track, model, at, (at, at + length));
+        Some(id)
     }
 
     /// Copy the clip envelopes of a session clip into the arrangement lanes of

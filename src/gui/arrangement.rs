@@ -28,6 +28,14 @@
 //!   closes the gap. With "Ripple" on, a clip delete or move on a track also
 //!   moves the later clips of the track.
 //! - Ctrl+click on S solos one track only.
+//! - A drag on the bottom edge of a track header changes the height of the
+//!   track. Alt and the wheel change all heights, "↕ Fit" fits all tracks
+//!   into the view. The automation lanes scale with the track.
+//! - Ctrl+Shift+L and "Loop this" set the loop to the time selection or the
+//!   selected clips on the grid.
+//! - A clip drag gives a [`ClipPayload`]: after a rest on the Session tab, a
+//!   slot takes a copy. A slot of the Session view dropped on a row puts its
+//!   clip there.
 //!
 //! The view gives actions. The edits apply when the mouse button is released.
 
@@ -70,11 +78,19 @@ const OVERVIEW_HEIGHT: f32 = 22.0;
 /// takes as an edge drag (a zoom).
 const OVERVIEW_EDGE: f32 = 5.0;
 
-/// The height of the clip row of a track in points.
+/// The default height of the clip row of a track in points.
 const ROW_HEIGHT: f32 = 56.0;
 
-/// The height of an automation lane in points.
+/// The height of an automation lane of a track with the default height, and
+/// of the lanes of the return tracks and the master, in points.
 const LANE_HEIGHT: f32 = 46.0;
+
+/// The smallest clip row height that shows the buttons of the track header.
+const BUTTONS_HEIGHT: f32 = 48.0;
+
+/// The height of the zone at the bottom edge of a track header that a drag
+/// takes as a change of the track height, in points.
+const EDGE_HEIGHT: f32 = 5.0;
 
 /// The width of the trim zone at each clip edge in points.
 const EDGE_WIDTH: f32 = 6.0;
@@ -86,6 +102,11 @@ const MAX_ZOOM: f32 = 400.0;
 
 /// The smallest distance in points between two drawn beat lines.
 const MIN_LINE_SPACING: f32 = 6.0;
+
+/// The payload of a clip drag: the Session view takes it into a slot as a
+/// copy, after the drag rests on the Session tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipPayload(pub ClipId);
 
 /// What a drag on a clip changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,6 +348,11 @@ pub struct ArrangementUi {
     ripple: bool,
     /// The tick of the last scrub of the ruler while Shift+drag runs.
     scrub: Option<f64>,
+    /// The clip row height of each track of the last frame, in the track order.
+    clip_rows: Vec<f32>,
+    /// A drag of the bottom edge of a track header: the track and its new
+    /// clip row height (not clamped yet).
+    height_drag: Option<(TrackId, f32)>,
 }
 
 /// A time selection on one or more tracks.
@@ -411,6 +437,8 @@ impl Default for ArrangementUi {
             overview_mesh: None,
             ripple: false,
             scrub: None,
+            clip_rows: Vec::new(),
+            height_drag: None,
         }
     }
 }
@@ -572,18 +600,58 @@ impl ArrangementUi {
 
     /// Zoom so that the selected clips fill the view. Without a selection, zoom to fit.
     pub fn zoom_to_selection(&mut self, controller: &Controller) {
-        let tempo = controller.settings().tempo;
-        let clips: Vec<&TimelineClip> = self
-            .selection()
-            .into_iter()
-            .filter_map(|id| controller.project().clip(id).map(|(_, c)| c))
-            .collect();
-        let start = clips.iter().map(|c| c.start()).reduce(f64::min);
-        let end = clips.iter().map(|c| c.end(tempo)).reduce(f64::max);
-        match (start, end) {
-            (Some(start), Some(end)) => self.zoom_to(start, end),
-            _ => self.zoom_to_fit(controller),
+        match clips_span(controller, &self.selection()) {
+            Some((start, end)) => self.zoom_to(start, end),
+            None => self.zoom_to_fit(controller),
         }
+    }
+
+    /// Give the loop range of "Loop this" (start and end in ticks): the time
+    /// selection, else the range of the selected clips, on the snap grid.
+    /// Gives `None` without a selection.
+    pub fn loop_this(&self, controller: &Controller) -> Option<(f64, f64)> {
+        let (start, end) = match &self.range {
+            Some(range) => (range.start, range.end),
+            None => clips_span(controller, &self.selection())?,
+        };
+        Some(self.loop_on_grid(start, end, controller.settings().time_signature))
+    }
+
+    /// Give the range from `start` to `end` (ticks) on the snap grid, at
+    /// least one grid step long.
+    fn loop_on_grid(&self, start: f64, end: f64, signature: TimeSignature) -> (f64, f64) {
+        let step = self.snap.ticks(signature).unwrap_or(1.0);
+        let start = self.snapped(start, signature);
+        (start, self.snapped(end, signature).max(start + step))
+    }
+
+    /// The height of the clip row of `track`: the height of a running edge
+    /// drag, the height of the track or the default height.
+    fn row_height(&self, track: &TrackModel) -> f32 {
+        match self.height_drag {
+            Some((id, height)) if id == track.id => height.clamp(
+                sounder_model::MIN_TRACK_HEIGHT,
+                sounder_model::MAX_TRACK_HEIGHT,
+            ),
+            _ => track.height.unwrap_or(ROW_HEIGHT),
+        }
+    }
+
+    /// The clip row height of the track at `index` in the last frame.
+    fn clip_row(&self, index: usize) -> f32 {
+        self.clip_rows.get(index).copied().unwrap_or(ROW_HEIGHT)
+    }
+
+    /// The clip row of `track` in the last frame (the header and the timeline),
+    /// for the window tests.
+    #[cfg(test)]
+    pub(super) fn row_rect(&self, track: TrackId) -> Option<Rect> {
+        let index = self.rows.iter().position(|(id, _)| *id == track)?;
+        let row = self.rows[index].1;
+        Some(Rect::from_min_size(
+            row.min,
+            Vec2::new(row.width(), self.clip_row(index)),
+        ))
     }
 
     /// The selected clips: the main selection and the clips that Ctrl+click added.
@@ -614,9 +682,10 @@ impl ArrangementUi {
     /// The rectangle of automation lane `lane` of a track, for the window tests.
     #[cfg(test)]
     pub(super) fn lane_rect(&self, track: TrackId, lane: usize) -> Option<Rect> {
-        let (_, row) = self.rows.iter().find(|(id, _)| *id == track)?;
+        let index = self.rows.iter().position(|(id, _)| *id == track)?;
+        let (top, row) = (self.rows[index].1.top(), self.clip_row(index));
         let (left, right) = (self.timeline.left(), self.timeline.right());
-        Some(lane_rect_at(row.top() + ROW_HEIGHT, lane, left, right))
+        Some(lane_rect_at(top + row, lane_height(row), lane, left, right))
     }
 
     /// The screen place of a point of an automation lane, for the window tests.
@@ -749,8 +818,13 @@ pub fn show(
             .any(|r| !r.automation.is_empty());
     let show_tempo = state.tempo_lane.unwrap_or(song.has_tempo_changes());
     let show_channels = state.channel_lanes.unwrap_or(channel_automation);
-    toolbar(ui, controller, state, (show_tempo, show_channels), actions);
+    let fit_tracks = toolbar(ui, controller, state, (show_tempo, show_channels), actions);
     ui.separator();
+    // A clip drag that left the view (a drop into the Session view after a
+    // tab change) ends without a release here.
+    if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
+        state.drag = None;
+    }
 
     let area = ui.available_rect_before_wrap();
     let response = ui.allocate_rect(area, Sense::click_and_drag());
@@ -768,7 +842,7 @@ pub fn show(
         ),
         area.max,
     );
-    handle_wheel(ui, &response, state);
+    let height_scale = handle_wheel(ui, &response, state);
     // The area is below all rows: a right-click on the empty part adds a track.
     response.context_menu(|ui| menus::add_menu(ui, controller, actions));
     // With Follow on, the play head stays in view while it plays, and after a
@@ -782,13 +856,15 @@ pub fn show(
 
     let project = controller.project();
     let tracks = project.tracks();
+    state.clip_rows = tracks.iter().map(|t| state.row_height(t)).collect();
     let heights: Vec<f32> = tracks
         .iter()
-        .map(|t| {
+        .zip(&state.clip_rows)
+        .map(|(t, row)| {
             if project.is_hidden(t.id) {
                 0.0
             } else {
-                track_height(t)
+                track_height(t, *row)
             }
         })
         .collect();
@@ -797,6 +873,22 @@ pub fn show(
         .iter()
         .map(|owner| channel_height(controller, *owner))
         .sum();
+    let visible: Vec<&TrackModel> = tracks.iter().filter(|t| !project.is_hidden(t.id)).collect();
+    if fit_tracks {
+        let height = fit_height(state.timeline.height() - channels_height, &visible);
+        actions.push(Action::TrackHeights(
+            visible.iter().map(|t| (t.id, Some(height))).collect(),
+        ));
+        state.track_scroll = 0.0;
+    }
+    if let Some(scale) = height_scale {
+        actions.push(Action::TrackHeights(
+            visible
+                .iter()
+                .map(|t| (t.id, Some(scaled_height(state.row_height(t), scale))))
+                .collect(),
+        ));
+    }
     let rows_height: f32 = heights.iter().sum::<f32>() + channels_height;
     let max_scroll = (rows_height - state.timeline.height()).max(0.0);
     state.track_scroll = state.track_scroll.clamp(0.0, max_scroll);
@@ -888,6 +980,7 @@ pub fn show(
                 )
             });
         super::browser::accept_drop(ui, &row, controller, place, actions);
+        slot_drop(ui, controller, &row, track, place, actions);
         // The insert position of a paste: a thin line in the selected row.
         if state.selected_track == Some(track.id)
             && let Some(insert) = state.insert
@@ -908,7 +1001,21 @@ pub fn show(
             state.menu_at = state.snapped(state.tick_of(position.x), settings.time_signature);
         }
         let menu_at = state.menu_at;
+        let range_loop = state
+            .range
+            .as_ref()
+            .filter(|range| range.tracks.contains(&track.id))
+            .map(|range| state.loop_on_grid(range.start, range.end, settings.time_signature));
         row.context_menu(|ui| {
+            if let Some((start, end)) = range_loop
+                && ui
+                    .add(Button::new("Loop this").shortcut_text("Ctrl+Shift+L"))
+                    .hint("Set the loop to the time selection and turn the loop on")
+                    .clicked()
+            {
+                actions.push(Action::LoopTicks(start, end));
+                ui.close();
+            }
             let can_paste = controller.has_clipboard();
             let bar = sounder_core::time::MusicalPosition::from_ticks(
                 menu_at,
@@ -967,7 +1074,8 @@ pub fn show(
             let color = clip.color.map_or(color, menus::palette_color);
             clip_block(ui, controller, state, track, index, clip, color, actions);
         }
-        let top = state.rows[index].1.top() + ROW_HEIGHT;
+        let row = state.clip_row(index);
+        let top = state.rows[index].1.top() + row;
         let owner = AutomationOwner::Track(track.id);
         automation_lanes(
             ui,
@@ -975,7 +1083,7 @@ pub fn show(
             state,
             owner,
             &track.automation,
-            top,
+            (top, lane_height(row)),
             color,
             actions,
         );
@@ -1021,15 +1129,17 @@ pub fn show(
 }
 
 /// The buttons above the timeline.
-/// `shown` tells if the tempo lane and the mixer lanes show now.
+/// `shown` tells if the tempo lane and the mixer lanes show now. Give `true`
+/// if the user clicked "↕ Fit" (fit the tracks).
 fn toolbar(
     ui: &mut Ui,
     controller: &Controller,
     state: &mut ArrangementUi,
     shown: (bool, bool),
     actions: &mut Vec<Action>,
-) {
+) -> bool {
     let settings = controller.settings();
+    let mut fit_tracks = false;
     ui.horizontal_wrapped(|ui| {
         let recording = controller.is_arrangement_recording();
         let record = Button::new(RichText::new("● Rec").color(if recording {
@@ -1088,6 +1198,13 @@ fn toolbar(
         {
             state.zoom_to_fit(controller);
         }
+        fit_tracks = ui
+            .button("↕ Fit")
+            .hint(
+                "Fit tracks: give all tracks one height that fills the view. Drag the bottom \
+                 edge of a track header for one track. Alt+wheel changes all heights.",
+            )
+            .clicked();
         ui.separator();
         let (mut tempo, mut channels) = shown;
         if ui
@@ -1137,6 +1254,7 @@ fn toolbar(
         ui.separator();
         selected_clip_controls(ui, controller, state, settings, actions);
     });
+    fit_tracks
 }
 
 /// The longest clip name in the toolbar, in characters.
@@ -1305,19 +1423,76 @@ pub(super) fn warp_factor(half: bool, double: bool) -> Option<f64> {
     }
 }
 
-/// Scroll and zoom with the mouse wheel.
-fn handle_wheel(ui: &Ui, response: &egui::Response, state: &mut ArrangementUi) {
-    if !response.contains_pointer() {
+/// Make the clip row `row` of `track` a target for a slot that the user
+/// drags from the Session view (the payload of the slot cell): a drop puts
+/// a copy of the slot clip at `place`.
+fn slot_drop(
+    ui: &Ui,
+    controller: &Controller,
+    row: &egui::Response,
+    track: &TrackModel,
+    place: Place,
+    actions: &mut Vec<Action>,
+) {
+    let Place::Timeline(_, tick) = place else {
         return;
+    };
+    super::dnd::target::<(TrackId, usize)>(ui, row, |&(from, scene)| {
+        let slot = controller
+            .project()
+            .slot(from, scene)
+            .ok_or("The slot is empty.")?;
+        if slot.clip.midi().is_some() != track.is_midi() {
+            return Err(format!(
+                "{} {} does not take this clip: MIDI clips go to MIDI tracks, audio clips to \
+                 audio tracks.",
+                track.id, track.name
+            ));
+        }
+        let at = MusicalPosition::from_ticks(tick, controller.settings().time_signature);
+        Ok(crate::controller::DropPlan {
+            doing: format!(
+                "Copy \"{}\" to {} {} at {at}",
+                slot.name, track.id, track.name
+            ),
+            done: format!("\"{}\" copied to {} {}", slot.name, track.id, track.name),
+        })
+    });
+    if let Some(from) = super::dnd::take::<(TrackId, usize)>(row) {
+        actions.push(Action::SlotToTrack(*from, track.id, tick));
     }
-    let (scroll, zoom, shift, pointer) = ui.input(|input| {
+}
+
+/// Give the range of the clips `ids` (start and end in ticks), or `None`
+/// if none of them exists.
+fn clips_span(controller: &Controller, ids: &[ClipId]) -> Option<(f64, f64)> {
+    let tempo = controller.settings().tempo;
+    ids.iter()
+        .filter_map(|id| controller.project().clip(*id).map(|(_, c)| c))
+        .map(|c| (c.start(), c.end(tempo)))
+        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+}
+
+/// Scroll and zoom with the mouse wheel. Give the factor for all track
+/// heights of Alt and the wheel, or `None`.
+fn handle_wheel(ui: &Ui, response: &egui::Response, state: &mut ArrangementUi) -> Option<f32> {
+    if !response.contains_pointer() {
+        return None;
+    }
+    let (scroll, zoom, shift, alt, pointer) = ui.input(|input| {
         (
             input.smooth_scroll_delta,
             input.zoom_delta(),
             input.modifiers.shift,
+            input.modifiers.alt,
             input.pointer.hover_pos(),
         )
     });
+    if alt {
+        let delta = scroll.y + scroll.x;
+        // 100 points of wheel make the tracks 1.5 times higher.
+        return (delta != 0.0).then(|| 1.5_f32.powf(delta / 100.0));
+    }
     if (zoom - 1.0).abs() > f32::EPSILON {
         // Zoom around the pointer: the tick under the pointer stays in place.
         let anchor_x = pointer.map_or(state.timeline.left(), |p| p.x.max(state.timeline.left()));
@@ -1326,7 +1501,7 @@ fn handle_wheel(ui: &Ui, response: &egui::Response, state: &mut ArrangementUi) {
         state.scroll = (anchor
             - f64::from(anchor_x - state.timeline.left()) / state.points_per_tick())
         .max(0.0);
-        return;
+        return None;
     }
     let horizontal = if shift { scroll.y + scroll.x } else { scroll.x };
     if horizontal != 0.0 {
@@ -1335,6 +1510,7 @@ fn handle_wheel(ui: &Ui, response: &egui::Response, state: &mut ArrangementUi) {
     if !shift && scroll.y != 0.0 {
         state.track_scroll -= scroll.y;
     }
+    None
 }
 
 /// Scroll the view one page when the play head leaves the visible range.
@@ -1345,21 +1521,54 @@ fn follow_play_head(state: &mut ArrangementUi, position: f64) {
     }
 }
 
-/// Give the timeline part of the row of track `index`.
 /// The clip row of track `index` in the timeline area.
 fn row_timeline_rect(state: &ArrangementUi, index: usize) -> Rect {
     let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
     Rect::from_min_max(
         Pos2::new(state.timeline.left(), top),
-        Pos2::new(state.timeline.right(), top + ROW_HEIGHT),
+        Pos2::new(state.timeline.right(), top + state.clip_row(index)),
     )
 }
 
-/// The height of a track: the clip row, the automation lanes and the take lanes.
-fn track_height(track: &TrackModel) -> f32 {
-    ROW_HEIGHT
-        + track.automation.len() as f32 * LANE_HEIGHT
-        + track.takes.len() as f32 * TAKE_HEIGHT
+/// The height of an automation lane of a track with the clip row height
+/// `row`: the lanes scale with the track.
+fn lane_height(row: f32) -> f32 {
+    LANE_HEIGHT * row / ROW_HEIGHT
+}
+
+/// The height of a track with the clip row height `row`: the clip row, the
+/// automation lanes and the take lanes.
+fn track_height(track: &TrackModel, row: f32) -> f32 {
+    row + track.automation.len() as f32 * lane_height(row) + track.takes.len() as f32 * TAKE_HEIGHT
+}
+
+/// Give the clip row height that makes `tracks` fill `room` (points), in
+/// the limits of a track height.
+fn fit_height(room: f32, tracks: &[&TrackModel]) -> f32 {
+    let lanes: usize = tracks.iter().map(|t| t.automation.len()).sum();
+    let takes: usize = tracks.iter().map(|t| t.takes.len()).sum();
+    // Each row counts one time, each lane its part of a row.
+    let rows = tracks.len() as f32 + lanes as f32 * LANE_HEIGHT / ROW_HEIGHT;
+    let height = (room - takes as f32 * TAKE_HEIGHT) / rows.max(1.0);
+    height.clamp(
+        sounder_model::MIN_TRACK_HEIGHT,
+        sounder_model::MAX_TRACK_HEIGHT,
+    )
+}
+
+/// Give the clip row height `height` times `scale` in the limits of a track
+/// height, at least one point away from `height` while the limit allows it.
+fn scaled_height(height: f32, scale: f32) -> f32 {
+    let new = height * scale;
+    let new = if scale > 1.0 {
+        new.max(height + 1.0)
+    } else {
+        new.min(height - 1.0)
+    };
+    new.clamp(
+        sounder_model::MIN_TRACK_HEIGHT,
+        sounder_model::MAX_TRACK_HEIGHT,
+    )
 }
 
 /// The height of a take lane.
@@ -1388,7 +1597,8 @@ fn take_lanes(
     let settings = controller.settings();
     let (tempo, signature) = (settings.tempo, settings.time_signature);
     let row_top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
-    let first = row_top + ROW_HEIGHT + track.automation.len() as f32 * LANE_HEIGHT;
+    let row = state.clip_row(index);
+    let first = row_top + row + track.automation.len() as f32 * lane_height(row);
     for (number, lane) in track.takes.iter().enumerate() {
         let top = first + number as f32 * TAKE_HEIGHT;
         let rect = Rect::from_min_max(
@@ -1473,12 +1683,13 @@ fn take_lanes(
     }
 }
 
-/// Give the rectangle of automation lane `lane` of lanes that start at `top`.
-fn lane_rect_at(top: f32, lane: usize, left: f32, right: f32) -> Rect {
-    let top = top + lane as f32 * LANE_HEIGHT;
+/// Give the rectangle of automation lane `lane` of lanes of the height
+/// `height` that start at `top`.
+fn lane_rect_at(top: f32, height: f32, lane: usize, left: f32, right: f32) -> Rect {
+    let top = top + lane as f32 * height;
     Rect::from_min_max(
         Pos2::new(left, top + 1.0),
-        Pos2::new(right, top + LANE_HEIGHT - 1.0),
+        Pos2::new(right, top + height - 1.0),
     )
 }
 
@@ -1527,7 +1738,7 @@ fn channel_lanes(
             state,
             owner,
             lanes,
-            rect.top() + CHANNEL_ROW,
+            (rect.top() + CHANNEL_ROW, LANE_HEIGHT),
             Color32::from_rgb(120, 160, 230),
             actions,
         );
@@ -1550,7 +1761,7 @@ fn channel_header(
         state,
         owner,
         lanes,
-        rect.top() + CHANNEL_ROW,
+        (rect.top() + CHANNEL_ROW, LANE_HEIGHT),
         column,
         actions,
     );
@@ -1602,7 +1813,8 @@ fn channel_header(
     });
 }
 
-/// Show automation lanes that start at `top` in the timeline area.
+/// Show automation lanes that start at `top` in the timeline area. Each
+/// lane is `height` points high.
 #[expect(
     clippy::too_many_arguments,
     reason = "the view state, the lanes and their place"
@@ -1613,7 +1825,7 @@ fn automation_lanes(
     state: &mut ArrangementUi,
     owner: AutomationOwner,
     lanes: &[AutomationLane],
-    top: f32,
+    (top, height): (f32, f32),
     color: Color32,
     actions: &mut Vec<Action>,
 ) {
@@ -1623,7 +1835,13 @@ fn automation_lanes(
     let map = state.tempo_map.clone();
     let snap = |tick: f64| snap_tick(map.as_deref(), snap_state.0, signature, tick);
     for (number, lane) in lanes.iter().enumerate() {
-        let rect = lane_rect_at(top, number, snap_state.1.left(), snap_state.1.right());
+        let rect = lane_rect_at(
+            top,
+            height,
+            number,
+            snap_state.1.left(),
+            snap_state.1.right(),
+        );
         if !rect.intersects(state.timeline) {
             continue;
         }
@@ -2460,6 +2678,7 @@ fn track_headers(
             continue;
         }
         let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
+        let height = state.clip_row(index);
         let owner = AutomationOwner::Track(track.id);
         lane_headers(
             ui,
@@ -2467,13 +2686,13 @@ fn track_headers(
             state,
             owner,
             &track.automation,
-            top + ROW_HEIGHT,
+            (top + height, lane_height(height)),
             column,
             actions,
         );
         let row = Rect::from_min_size(
             Pos2::new(column.left(), top),
-            Vec2::new(HEADER_WIDTH, ROW_HEIGHT),
+            Vec2::new(HEADER_WIDTH, height),
         );
         if !row.intersects(column) {
             continue;
@@ -2507,8 +2726,9 @@ fn track_headers(
             actions,
         );
         super::mixer::accept_track_drop(ui, &header, index, actions);
+        height_edge(ui, state, track.id, row, column, actions);
         ui.painter().rect_filled(
-            Rect::from_min_size(row.min, Vec2::new(4.0, ROW_HEIGHT)).intersect(column),
+            Rect::from_min_size(row.min, Vec2::new(4.0, height)).intersect(column),
             0.0,
             menus::track_color(track, index),
         );
@@ -2540,7 +2760,7 @@ fn track_headers(
             ui.scope_builder(egui::UiBuilder::new().max_rect(handle), |ui| {
                 super::mixer::drag_handle(ui, controller, track, actions);
             });
-            if track.routing.group {
+            if track.routing.group && height >= BUTTONS_HEIGHT {
                 let fold = Rect::from_min_size(
                     Pos2::new(row.right() - 26.0, row.top() + 26.0),
                     Vec2::new(22.0, 20.0),
@@ -2600,8 +2820,10 @@ fn track_headers(
                 );
             }
         }
+        // A low track shows only its name.
         let buttons_y = row.top() + 28.0;
-        if buttons_y < column.top() || buttons_y + 20.0 > column.bottom() {
+        if height < BUTTONS_HEIGHT || buttons_y < column.top() || buttons_y + 20.0 > column.bottom()
+        {
             continue;
         }
         let button = |x: f32| {
@@ -2645,7 +2867,51 @@ fn track_headers(
     }
 }
 
-/// Show the headers of automation lanes that start at `top`: the name and a remove button.
+/// Make the bottom edge of a track header (`row`, the header of the clip
+/// row) a drag zone for the height of the track. The new height applies at
+/// the release.
+fn height_edge(
+    ui: &Ui,
+    state: &mut ArrangementUi,
+    track: TrackId,
+    row: Rect,
+    column: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let zone = Rect::from_x_y_ranges(row.x_range(), row.bottom() - EDGE_HEIGHT..=row.bottom())
+        .intersect(column);
+    if !zone.is_positive() {
+        return;
+    }
+    let edge = ui
+        .interact(zone, Id::unique(("track height", track)), Sense::drag())
+        .hint("Drag to change the height of the track. Alt+wheel changes all tracks.");
+    if edge.hovered() || edge.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+    }
+    if edge.drag_started() {
+        state.height_drag = Some((track, row.height()));
+    }
+    if edge.dragged()
+        && let Some((id, height)) = &mut state.height_drag
+        && *id == track
+    {
+        *height += edge.drag_delta().y;
+    }
+    if edge.drag_stopped()
+        && let Some((id, height)) = state.height_drag.take()
+    {
+        let height = height.clamp(
+            sounder_model::MIN_TRACK_HEIGHT,
+            sounder_model::MAX_TRACK_HEIGHT,
+        );
+        actions.push(Action::TrackHeights(vec![(id, Some(height))]));
+    }
+}
+
+/// Show the headers of automation lanes of the height `height` that start
+/// at `top`: the name, the value and a remove button. A low lane has no
+/// room for the value.
 #[expect(
     clippy::too_many_arguments,
     reason = "the view state, the lanes and their place"
@@ -2656,13 +2922,13 @@ fn lane_headers(
     state: &ArrangementUi,
     owner: AutomationOwner,
     lanes: &[AutomationLane],
-    top: f32,
+    (top, height): (f32, f32),
     column: Rect,
     actions: &mut Vec<Action>,
 ) {
     let _ = state;
     for (number, lane) in lanes.iter().enumerate() {
-        let rect = lane_rect_at(top, number, column.left(), column.right());
+        let rect = lane_rect_at(top, height, number, column.left(), column.right());
         if rect.top() < column.top() || rect.bottom() > column.bottom() {
             continue;
         }
@@ -2687,7 +2953,7 @@ fn lane_headers(
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
         ui.painter()
             .galley(rect.left_top() + Vec2::new(10.0, 4.0), galley, color);
-        if let Some(info) = &info {
+        if let Some(info) = info.as_ref().filter(|_| rect.height() >= 40.0) {
             let position = controller.settings().position;
             let automated = (!lane.overridden)
                 .then(|| lane.envelope.value_at(position, info.scale.holds()))
@@ -2710,9 +2976,13 @@ fn lane_headers(
                 },
             );
         }
+        let size = Vec2::new(22.0, rect.height().min(20.0));
         let remove = Rect::from_min_size(
-            Pos2::new(rect.right() - 26.0, rect.top() + 20.0),
-            Vec2::new(22.0, 20.0),
+            Pos2::new(
+                rect.right() - 26.0,
+                (rect.top() + 20.0).min(rect.bottom() - size.y),
+            ),
+            size,
         );
         if ui
             .put(remove, Button::new("✕"))
@@ -2907,6 +3177,9 @@ fn clip_block(
             DragKind::Move | DragKind::TrimStart => clip.start(),
             DragKind::TrimEnd => clip.end(tempo),
         };
+        if kind == DragKind::Move {
+            egui::DragAndDrop::set_payload(ui.ctx(), ClipPayload(clip.id));
+        }
         state.drag = Some(ClipDrag {
             clip: clip.id,
             kind,
@@ -3044,6 +3317,13 @@ fn clip_block(
             } else {
                 Action::DeleteClips(ids.clone())
             });
+            ui.close();
+        }
+        if item(ui, "Loop this", "Ctrl+Shift+L") {
+            if let Some((start, end)) = clips_span(controller, &ids) {
+                let (start, end) = state.loop_on_grid(start, end, signature);
+                actions.push(Action::LoopTicks(start, end));
+            }
             ui.close();
         }
         ui.separator();
@@ -3546,7 +3826,7 @@ fn draw_new_clip(
     }
     let rect = Rect::from_x_y_ranges(
         state.x_of(start)..=state.x_of(start + length),
-        row.rect.top() + 2.0..=row.rect.top() + ROW_HEIGHT - 2.0,
+        row.rect.top() + 2.0..=row.rect.bottom() - 2.0,
     );
     ui.painter_at(state.timeline).rect_stroke(
         rect,
@@ -3569,12 +3849,13 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
         DragKind::TrimStart => (drag.value.min(drag.end - 1.0), drag.end),
         DragKind::TrimEnd => (drag.start, drag.value.max(drag.start + 1.0)),
     };
-    let Some((_, row)) = state.rows.iter().find(|(id, _)| *id == drag.track) else {
+    let Some(index) = state.rows.iter().position(|(id, _)| *id == drag.track) else {
         return;
     };
+    let top = state.rows[index].1.top();
     let rect = Rect::from_x_y_ranges(
         state.x_of(start)..=state.x_of(end),
-        row.top() + 2.0..=row.top() + ROW_HEIGHT - 2.0,
+        top + 2.0..=top + state.clip_row(index) - 2.0,
     );
     let painter = ui.painter_at(state.timeline);
     painter.rect_stroke(
@@ -3802,6 +4083,30 @@ fn nudge_keys(ui: &Ui, state: &ArrangementUi, signature: TimeSignature, actions:
 mod tests {
     use super::*;
     use crate::overview::PEAK_BLOCK;
+
+    #[test]
+    fn track_heights_scale_and_fit_in_the_limits() {
+        // Alt+wheel: at least one point for each step, never out of the limits.
+        assert_eq!(scaled_height(56.0, 1.5), 84.0);
+        assert_eq!(scaled_height(24.0, 1.01), 25.0);
+        assert_eq!(scaled_height(24.0, 0.5), 24.0);
+        assert_eq!(scaled_height(190.0, 2.0), 200.0);
+        // "Fit tracks": two plain tracks and one with a lane share 300 points.
+        let mut project = sounder_model::Project::new();
+        for name in ["a", "b", "c"] {
+            project.add_track(name);
+        }
+        let mut tracks: Vec<TrackModel> = project.tracks().to_vec();
+        tracks[2]
+            .automation
+            .push(AutomationLane::new(sounder_model::AutomationTarget::Volume));
+        let refs: Vec<&TrackModel> = tracks.iter().collect();
+        let height = fit_height(300.0, &refs);
+        let total: f32 = refs.iter().map(|t| track_height(t, height)).sum();
+        assert!((total - 300.0).abs() < 0.01, "{total}");
+        assert_eq!(fit_height(10_000.0, &refs), sounder_model::MAX_TRACK_HEIGHT);
+        assert_eq!(fit_height(10.0, &refs), sounder_model::MIN_TRACK_HEIGHT);
+    }
 
     #[test]
     fn paste_goes_to_the_insert_position_and_moves_it() {

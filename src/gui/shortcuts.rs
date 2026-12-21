@@ -21,6 +21,9 @@ pub enum Shortcut {
     Metronome,
     /// Turn the loop on or off.
     Loop,
+    /// Set the loop to the time selection, the selected clips or the
+    /// selected slot clip, and turn it on.
+    LoopThis,
     /// Show the next main view: Session, Arrangement, Mixer.
     NextView,
     /// Go to the next tab of the view tab bar.
@@ -222,6 +225,15 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::Metronome,
         "Ctrl+M",
         "Metronome on or off",
+    ),
+    // Ctrl+L turns the loop on or off since the first version: "Loop this"
+    // takes Ctrl+Shift+L.
+    bind(
+        CMD_SHIFT,
+        Key::L,
+        Shortcut::LoopThis,
+        "Ctrl+Shift+L",
+        "Loop this: the time selection, the selected clips or the selected slot clip",
     ),
     bind(CMD, Key::L, Shortcut::Loop, "Ctrl+L", "Loop on or off"),
     bind(
@@ -655,6 +667,26 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Solo this track only, also in the Session view and the Mixer (the other tracks lose the solo)",
     ),
     (
+        "Arrangement",
+        "Drag the bottom edge of a track header",
+        "Change the height of the track (24 to 200 points). Below 48 points the header shows only the name",
+    ),
+    (
+        "Arrangement",
+        "Alt+wheel, ↕ Fit",
+        "Change the height of all tracks, give all tracks the height that fills the view",
+    ),
+    (
+        "Arrangement",
+        "Right-click a clip or the time selection: Loop this",
+        "Set the loop to the clips or the time selection on the grid (Ctrl+Shift+L)",
+    ),
+    (
+        "All views",
+        "Drag an item and hold it on a tab for 0.4 s",
+        "The tab becomes active. A clip from the Arrangement goes into a slot as a copy, a slot goes onto a track row",
+    ),
+    (
         "Clip editor",
         "Click",
         "Give the keys to the editor (a click in the Session or Arrangement view gives them back)",
@@ -834,6 +866,7 @@ mod tests {
             Shortcut::AutomationWrite,
             Shortcut::Metronome,
             Shortcut::Loop,
+            Shortcut::LoopThis,
             Shortcut::NextView,
             Shortcut::NextTab,
             Shortcut::PreviousTab,

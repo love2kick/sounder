@@ -858,6 +858,23 @@ impl Controller {
         Ok(())
     }
 
+    /// Set the loop range from `start` to `end` (ticks) and turn the loop
+    /// on. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the range is empty or starts before 0.
+    pub fn set_loop_ticks(&mut self, start: f64, end: f64) -> Result<(), String> {
+        let range = LoopRange::new(start, end)
+            .ok_or("The loop needs a range with a length. Select a time range or a clip.")?;
+        self.transport_edit("Loop", "loop", |c| {
+            c.settings.loop_range = range;
+            c.send(Command::SetLoopRange(range));
+            c.apply_loop_enabled(true);
+        });
+        Ok(())
+    }
+
     /// Turn the loop on or off. One undo step.
     pub fn set_loop_enabled(&mut self, enabled: bool) {
         self.transport_edit("Loop", "loop", |c| c.apply_loop_enabled(enabled));

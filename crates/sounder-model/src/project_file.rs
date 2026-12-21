@@ -88,6 +88,9 @@
 //! 21. Sounder Patch: an instrument of the kind `Patch` and an effect device
 //!     of the kind `Patch` have their modules and cables (`patch`). Older
 //!     files have none. The new fields have defaults.
+//! 22. Track heights: tracks have the height of their clip row in the
+//!     Arrangement view (`height`). A track of an older file has the default
+//!     height. The new field has a default.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -125,7 +128,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 21;
+pub const FORMAT_VERSION: u32 = 22;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -398,6 +401,10 @@ pub struct TrackFile {
     /// The take lanes (version 8 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub takes: Vec<TakeLaneFile>,
+    /// The height of the clip row in the Arrangement view in points
+    /// (version 22 and later), or `None` for the default height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
 }
 
 /// A project file.
@@ -630,6 +637,7 @@ impl ProjectFile {
                     slots,
                     routing: track.routing.clone(),
                     takes,
+                    height: track.height,
                 }
             })
             .collect();
@@ -854,6 +862,7 @@ impl ProjectFile {
                     automation: track.automation,
                     routing: track.routing,
                     takes,
+                    height: track.height.and_then(crate::project::clamp_track_height),
                 }
             })
             .collect();
@@ -2091,6 +2100,37 @@ mod tests {
         assert!(!text.contains("patch"), "{text}");
         let read = ProjectFile::from_text(&text).unwrap();
         assert_eq!(read.version, FORMAT_VERSION);
+    }
+
+    #[test]
+    fn track_heights_round_trip_and_version_21_files_have_the_default() {
+        let mut project = Project::new();
+        let tall = project.add_track("tall");
+        let plain = project.add_track("plain");
+        let wrong = project.add_track("wrong");
+        project.track_mut(tall).unwrap().height = Some(120.0);
+        project.track_mut(wrong).unwrap().height = Some(900.0);
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let height = |id| loaded.project.track(id).unwrap().height;
+        assert_eq!(height(tall), Some(120.0));
+        assert_eq!(height(plain), None);
+        // A height out of the limits loads at the limit.
+        assert_eq!(height(wrong), Some(crate::MAX_TRACK_HEIGHT));
+
+        // A version 21 file has no heights.
+        let mut plain = Project::new();
+        plain.add_track("audio");
+        let (file, _) = ProjectFile::new(&plain, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 21");
+        assert!(!text.contains("height"), "{text}");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        assert_eq!(read.into_project(None).project.tracks()[0].height, None);
     }
 
     #[test]

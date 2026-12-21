@@ -151,6 +151,23 @@ pub struct TrackModel {
     pub routing: TrackRouting,
     /// The take lanes: the clips of each recording pass. They do not play.
     pub takes: Vec<TakeLane>,
+    /// The height of the clip row in the Arrangement view in points, from
+    /// [`MIN_TRACK_HEIGHT`] to [`MAX_TRACK_HEIGHT`]. `None` is the default
+    /// height of the view.
+    pub height: Option<f32>,
+}
+
+/// The smallest height of the clip row of a track in points.
+pub const MIN_TRACK_HEIGHT: f32 = 24.0;
+
+/// The largest height of the clip row of a track in points.
+pub const MAX_TRACK_HEIGHT: f32 = 200.0;
+
+/// Give `height` in the limits of a track height, or `None` if it is not a number.
+pub fn clamp_track_height(height: f32) -> Option<f32> {
+    height
+        .is_finite()
+        .then(|| height.clamp(MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT))
 }
 
 /// The MIDI input of a track: the port and the channel that it plays.
@@ -683,6 +700,7 @@ impl Project {
             automation: Vec::new(),
             routing: TrackRouting::default(),
             takes: Vec::new(),
+            height: None,
         });
         id
     }

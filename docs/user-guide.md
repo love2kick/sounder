@@ -298,6 +298,11 @@ The hover text of a tab shows its keys.
   closes a tab.
 - When the tabs do not fit, they get narrower. Then "»" at the right of the
   tabs lists the tabs that do not fit.
+- During a drag of an item (a browser item, a device, a clip or a slot),
+  hold the pointer on a tab for 0.4 s: the tab becomes active. Then drop the
+  item in that view. A clip from the Arrangement view goes into a Session
+  slot as a copy. A slot from the Session view goes onto a track row of the
+  Arrangement view (see [Arrangement view](#5-arrangement-view)).
 - "☰ Browser" and "?" are at the right end of the tab bar. "?" opens the
   Help window at the keys of the active tab.
 - Sounder keeps the open tabs and their order in the settings with the
@@ -834,6 +839,7 @@ transport cancel the scene follow action.
 | Ctrl+V                 | Paste the copy with its top left slot at the selected slot. The columns go to the next tracks. Free rows become scenes. The empty slots of the copy do not change the slots under them. |
 | Ctrl+D                 | Put a copy of the selected slots under them. If a slot there is full, new scenes under the rectangle get the copy. |
 | Delete                 | Clear the selected slots. Without a selected slot (a click on a track header or a scene), Delete removes the selected track. |
+| Ctrl+Shift+L           | Loop this: the transport loop keeps its start and gets the length of the clip of the selected slot (whole beats). The loop turns on. |
 
 Each edit of the selected slots is one undo step. The grid scrolls to the
 selected slot. A selected slot has a frame, also when it is empty. A click
@@ -861,6 +867,9 @@ connection on the old number.
 - A looped slot clip repeats until a stop. A slot clip that is not looped
   plays one time.
 - Drop an audio file on a clip slot to load it into the slot (looped).
+- Drop a clip from the Arrangement view on a slot to put a copy into the
+  slot: drag the clip, hold the pointer on the "Session" tab for 0.4 s, then
+  drop the clip on the slot. A full slot gets the copy in place of its clip.
   Files dropped elsewhere make new tracks.
 - The arrangement recording (Ctrl+R) records the session play: each clip
   that plays becomes a timeline clip, also the launches of follow actions. A
@@ -880,6 +889,7 @@ Toolbar, from left to right:
 | −, +             | Zoom out and in.                                                |
 | Follow           | Scroll with the play head.                                      |
 | Fit              | Zoom to the full arrangement (Ctrl+0). Ctrl+Shift+0 zooms to the selected clips. |
+| ↕ Fit            | Fit tracks: give all tracks one height that fills the view. |
 | Tempo            | Show the tempo lane under the ruler. It shows by default when the project has tempo changes. |
 | Mixer lanes      | Show the automation rows of the return tracks and the master. They show by default when one has lanes. |
 | ✏ Draw           | Draw mode: a drag on an automation lane draws points on the grid. |
@@ -926,6 +936,23 @@ Mouse:
   track and a small triangle in the ruler. Paste and Insert use it.
 - Drag "⠿" in a track header to move the track. "▾" and "▸" fold a group
   track: the tracks of a folded group do not show.
+- Track height: drag the bottom edge of a track header up or down (24 to 200
+  points). Alt and the mouse wheel change the height of all tracks. "↕ Fit"
+  gives all tracks the height that fills the view. The automation lanes of a
+  track change with it. Below 48 points the header shows only the name and
+  the instrument: make the track higher to see the buttons. The project file
+  keeps the heights (format version 22). A height is not an undo step.
+- Loop: "Loop this" in the menu of a clip sets the loop to the clip (or to
+  all selected clips) and turns the loop on. Right-click the time selection
+  for "Loop this" of the range. Ctrl+Shift+L does the same for the time
+  selection, else for the selected clips. The start and the end go to the
+  grid (Snap).
+- Drag a clip, hold the pointer on the "Session" tab for 0.4 s, and drop the
+  clip on a slot: the slot gets a copy of the clip. The clip on the timeline
+  does not move. Drag a slot of the Session view onto the "Arrangement" tab
+  in the same way, and drop it on a track row: a copy of the slot clip goes
+  there at the pointer (on the grid). It replaces the clips under it. A MIDI
+  clip needs a MIDI track, an audio clip an audio track.
 - Right-click a clip: "Split here", "Duplicate", "Copy", "Cut", "Delete".
   The menu shows the key of each item. With more selected clips, the items
   act on all of them.
@@ -934,7 +961,7 @@ Mouse:
 - Double-click an empty part of a track to go to that position.
 - Drop audio files on an audio track to put them there as new clips.
 - Mouse wheel: scroll the tracks. Shift and the wheel: scroll the time.
-  Ctrl and the wheel: zoom.
+  Ctrl and the wheel: zoom. Alt and the wheel: the height of all tracks.
 
 Keys (when no text field has the focus):
 
@@ -949,6 +976,7 @@ Keys (when no text field has the focus):
 | Ctrl+Delete     | Delete time: remove the time selection on all tracks and close the gap. The later clips, the take lanes, the automation of the tracks, the return tracks and the master, the locators, the tempo points and the time signature changes move earlier. Also in the ruler menu: "Delete time (close the gap)". |
 | Alt+Left, Alt+Right | Move the selected clips by one grid step (one 1/16 note with Snap off). With Shift: one bar. The first clip stops at the start. Fast nudges of one selection give one undo step. With "Ripple" on, the later clips of their tracks move too. |
 | Esc             | Clear the clip selection and the time selection.               |
+| Ctrl+Shift+L    | Loop this: set the loop to the time selection, else to the selected clips, on the grid, and turn the loop on. |
 | Ctrl+E          | Split the selected clip at the play position.                  |
 | S               | Split, like Ctrl+E. S works only when the computer keyboard does not play notes. |
 
@@ -4262,6 +4290,7 @@ the focus.
 | Ctrl+Shift+P   | Open the command palette: find and run any command. |
 | Ctrl+M         | Turn the metronome on or off.                    |
 | Ctrl+L         | Turn the loop on or off.                         |
+| Ctrl+Shift+L   | Loop this: the time selection or the selected clips of the Arrangement view, or the length of the selected slot clip in the Session view. |
 | Tab            | Show the next main view: Session, Arrangement, Mixer (the clip editor with the keys: the next note). |
 | Shift+Tab      | Switch the tab of the detail area: devices or clip (the clip editor with the keys: the previous note). |
 | Ctrl+Tab, Ctrl+Shift+Tab | Go to the next or the previous view tab. |

@@ -1993,6 +1993,30 @@ impl SounderApp {
         }
     }
 
+    /// Give the loop range of "Loop this" (start and end in ticks): the
+    /// selected slot clip in the Session view, else the time selection or
+    /// the selected clips of the Arrangement view.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if nothing that can loop is selected.
+    fn loop_this(&self, controller: &Controller) -> Result<(f64, f64), String> {
+        if self.shown_view() == Some(View::Session) {
+            let (track, scene) = self
+                .session
+                .selected_slot()
+                .ok_or("Loop this: select a slot with a clip first.")?;
+            let slot = controller
+                .project()
+                .slot(track, scene)
+                .ok_or("Loop this: the selected slot is empty.")?;
+            return Ok(session::slot_loop(controller, &slot.clip));
+        }
+        self.arrangement.loop_this(controller).ok_or_else(|| {
+            "Loop this: select a time range or a clip in the Arrangement first.".to_owned()
+        })
+    }
+
     /// Do the action of a global shortcut.
     fn shortcut(
         &mut self,
@@ -2020,6 +2044,13 @@ impl SounderApp {
             }
             Shortcut::Metronome => actions.push(Action::Metronome(!settings.metronome)),
             Shortcut::Loop => actions.push(Action::LoopEnabled(!settings.loop_enabled)),
+            Shortcut::LoopThis => match self.loop_this(controller) {
+                Ok((start, end)) => actions.push(Action::LoopTicks(start, end)),
+                Err(text) => self.add_notice(Notice {
+                    kind: NoticeKind::Info,
+                    text,
+                }),
+            },
             Shortcut::NextView => self.activate_tab(controller, self.view.next().tab()),
             Shortcut::NextTab | Shortcut::PreviousTab => {
                 let step = if shortcut == Shortcut::NextTab { 1 } else { -1 };

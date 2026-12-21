@@ -196,6 +196,11 @@ impl SessionUi {
         self.selected_slot.is_some()
     }
 
+    /// The selected slot (track, scene index), or `None`.
+    pub fn selected_slot(&self) -> Option<Cell> {
+        self.selected_slot
+    }
+
     /// The selected slot and the other corner of the rectangle selection.
     #[cfg(test)]
     pub fn selection(&self) -> (Option<Cell>, Option<Cell>) {
@@ -1451,6 +1456,7 @@ fn slot_cell(
     if whole.dnd_hover_payload::<Cell>().is_some() {
         drop_frame(ui, rect);
     }
+    clip_drop(ui, controller, &whole, track_model, scene, actions);
     super::browser::accept_drop(ui, &whole, controller, Place::Slot(track, scene), actions);
     // A device dropped on a slot goes to the end of the device chain of its track.
     super::dnd::device_target(
@@ -1463,6 +1469,39 @@ fn slot_cell(
     );
     whole.context_menu(|ui| slot_menu(ui, controller, track_model, scene, state, actions));
     (press, rect)
+}
+
+/// Make the slot cell `whole` a target for a clip that the user drags from
+/// the Arrangement view: a drop puts a copy of the clip into the slot.
+fn clip_drop(
+    ui: &Ui,
+    controller: &Controller,
+    whole: &Response,
+    track: &TrackModel,
+    scene: usize,
+    actions: &mut Vec<Action>,
+) {
+    use super::arrangement::ClipPayload;
+    super::dnd::target::<ClipPayload>(ui, whole, |&ClipPayload(id)| {
+        let (_, clip) = controller.project().clip(id).ok_or("The clip is gone.")?;
+        let midi = matches!(clip.content, sounder_model::TimelineContent::Midi(_));
+        if midi != track.is_midi() {
+            return Err(format!(
+                "{} {} does not take this clip: MIDI clips go to MIDI tracks, audio clips to \
+                 audio tracks.",
+                track.id, track.name
+            ));
+        }
+        let what = format!("\"{}\"", clip.name);
+        let place = format!("{} {}, scene {}", track.id, track.name, scene + 1);
+        Ok(crate::controller::DropPlan {
+            doing: format!("Copy {what} into the slot of {place}"),
+            done: format!("{what} copied to {place}"),
+        })
+    });
+    if let Some(payload) = super::dnd::take::<ClipPayload>(whole) {
+        actions.push(Action::ClipToSlot(payload.0, track.id, scene));
+    }
 }
 
 /// Show a full slot in `rect`: the launch area with the state mark, the
@@ -1702,6 +1741,20 @@ fn slot_label(slot: &sounder_model::SlotModel, style: &egui::Style) -> egui::tex
     };
     job.append(&slot_name(slot), 0.0, egui::TextFormat::simple(font, color));
     job
+}
+
+/// Give the loop range of "Loop this" for a slot clip (start and end in
+/// ticks): the loop keeps its start and gets the length of the clip,
+/// rounded to whole beats.
+pub(super) fn slot_loop(controller: &Controller, clip: &sounder_model::SlotClip) -> (f64, f64) {
+    let settings = controller.settings();
+    let length = match clip {
+        sounder_model::SlotClip::Midi(midi) => midi.length(),
+        sounder_model::SlotClip::Audio(audio) => audio.content_ticks(settings.tempo),
+    };
+    let beat = f64::from(settings.time_signature.ticks_per_beat());
+    let start = settings.loop_range.start();
+    (start, start + (length / beat).round().max(1.0) * beat)
 }
 
 /// Tell if `audio` has warp and streams from disk: it gets no render and

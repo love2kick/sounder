@@ -3593,3 +3593,48 @@ Expected:
 - Step 5: the grid scrolls, the selected slot stays in view.
 
 Result: date ____ · pass / fail · note ____
+
+### W-059 Arrangement navigation: loop this, track heights, drags between the views
+
+Source: phase 121 (U-5, U-7, U-9).
+
+Done by: automatic in part (`ctrl_shift_l_loops_the_time_selection_and_the_slot_clip`,
+`a_drag_on_the_bottom_edge_of_a_track_header_changes_its_height`,
+`fit_tracks_with_12_tracks_fills_the_timeline_height`,
+`a_drag_that_rests_on_a_tab_activates_it`,
+`clips_go_between_the_arrangement_and_the_session_by_a_drag`,
+`track_heights_scale_and_fit_in_the_limits`,
+`track_heights_round_trip_and_version_21_files_have_the_default`,
+`a_timeline_clip_at_the_play_head_goes_into_a_slot`). A person checks the look, the
+mouse cursor and the wheel.
+
+1. Open the demo. In the Arrangement view, drag on an empty part of a track from bar 3
+   to bar 5. Push Ctrl+Shift+L. Push Ctrl+L two times.
+2. Right-click a clip and click "Loop this". Right-click the time selection and click
+   "Loop this".
+3. Move the pointer to the bottom edge of a track header. Drag it down by about 40
+   points, then drag it up as far as it goes.
+4. Hold Alt and turn the mouse wheel over the tracks, up and then down.
+5. Click "↕ Fit". Save the project, close it and open it again.
+6. Drag a MIDI clip from the timeline to the "Session" tab. Hold it there for a short
+   time. Drop it on an empty slot of a MIDI track.
+7. Drag the new slot to the "Arrangement" tab, hold it there, and drop it on a MIDI
+   track at bar 9. Drop an audio slot on a MIDI track in the same way.
+
+Expected:
+- Step 1: the loop band on the ruler is blue from bar 3 to bar 5. Ctrl+L turns the loop
+  off and on again.
+- Step 2: the loop band covers the clip on the grid, then the time selection.
+- Step 3: the pointer is a vertical arrow on the edge. The track and its automation
+  lanes get higher during the drag. At the smallest height (24 points) the header shows
+  only the name and the instrument (no buttons).
+- Step 4: all tracks get higher, then lower, in small steps.
+- Step 5: the tracks fill the view (when they fit at 24 points or more). After the
+  open, the heights are the same.
+- Step 6: after about 0.4 s the Session view shows. The slots that take the clip have a
+  light frame, the slot under the pointer a strong frame and a label. The slot gets a
+  copy. The clip on the timeline stays.
+- Step 7: the Arrangement view shows. The copy lands at bar 9. The audio slot shows a
+  red frame and a reason, and the drop does nothing.
+
+Result: date ____ · pass / fail · note ____

@@ -4932,3 +4932,217 @@ fn a_block_of_slots_clears_as_one_undo_step_and_pastes() {
     assert_eq!(controller(&harness).project().scenes().len(), 4);
     assert_eq!(full(&harness, 2..4), 4);
 }
+
+/// Press the primary button at `from`, move to `rest` in steps, hold the
+/// button there for `hold` frames, then move to `to` and release.
+fn drag_with_rest(
+    harness: &mut Harness<'static, SounderApp>,
+    (from, rest, to): (Pos2, Pos2, Pos2),
+    hold: usize,
+) {
+    let mut events = ui_driver::drag_events(from, rest, Modifiers::NONE);
+    // Keep the press and the moves: the release comes at `to`.
+    let tail = events.split_off(events.len() - 2);
+    for _ in 0..hold {
+        events.push_back(Vec::new());
+    }
+    for step in 1..=4 {
+        events.push_back(vec![Event::PointerMoved(rest.lerp(to, step as f32 / 4.0))]);
+    }
+    events.extend(tail.into_iter().map(|frame| {
+        frame
+            .into_iter()
+            .map(|event| match event {
+                Event::PointerButton {
+                    button, modifiers, ..
+                } => Event::PointerButton {
+                    pos: to,
+                    button,
+                    pressed: false,
+                    modifiers,
+                },
+                other => other,
+            })
+            .collect()
+    }));
+    play(harness, events);
+}
+
+/// Phase 121 (U-5): Ctrl+Shift+L sets the loop to the time selection on the
+/// grid and turns it on. In the Session view it takes the length of the
+/// selected slot clip.
+#[test]
+fn ctrl_shift_l_loops_the_time_selection_and_the_slot_clip() {
+    let (mut harness, tracks) = midi_window();
+    controller_mut(&mut harness).set_loop_enabled(false);
+    let bar = 3840.0;
+    // Bars 3 and 4: from the start of bar 3 to the start of bar 5.
+    let row = harness
+        .state()
+        .arrangement
+        .timeline_rect(tracks[0], 2.0 * bar, 4.0 * bar)
+        .expect("the row shows");
+    drag(&mut harness, row.left_center(), row.right_center());
+    press_key(&mut harness, Key::L, Modifiers::COMMAND | Modifiers::SHIFT);
+    let settings = controller(&harness).settings();
+    assert_eq!(settings.loop_range.start(), 2.0 * bar);
+    assert_eq!(
+        settings.loop_range.end() - settings.loop_range.start(),
+        2.0 * bar
+    );
+    assert!(settings.loop_enabled);
+    // Ctrl+L still turns the loop off.
+    press_key(&mut harness, Key::L, Modifiers::COMMAND);
+    assert!(!controller(&harness).settings().loop_enabled);
+
+    // A slot clip of two bars in the Session view.
+    {
+        let controller = controller_mut(&mut harness);
+        controller.add_scenes_until(1);
+        controller.insert_midi_clip(tracks[1], 0).unwrap();
+        controller
+            .set_midi_clip_length(crate::controller::ClipRef::Slot(tracks[1], 0), 2.0 * bar)
+            .unwrap();
+    }
+    harness.state_mut().view = View::Session;
+    frames(&mut harness, 3);
+    press_key(&mut harness, Key::ArrowRight, Modifiers::NONE);
+    press_key(&mut harness, Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(harness.state().session.selection().0, Some((tracks[1], 0)));
+    press_key(&mut harness, Key::L, Modifiers::COMMAND | Modifiers::SHIFT);
+    let settings = controller(&harness).settings();
+    assert_eq!(settings.loop_range.start(), 2.0 * bar);
+    assert_eq!(settings.loop_range.end(), 4.0 * bar);
+    assert!(settings.loop_enabled);
+}
+
+/// Phase 121 (U-7): a drag on the bottom edge of a track header changes the
+/// height of the track, the project keeps it and the next track moves down.
+#[test]
+fn a_drag_on_the_bottom_edge_of_a_track_header_changes_its_height() {
+    let (mut harness, tracks) = midi_window();
+    let rect = |h: &Harness<'static, SounderApp>, track| {
+        h.state()
+            .arrangement
+            .row_rect(track)
+            .expect("the row shows")
+    };
+    let (first, second) = (rect(&harness, tracks[0]), rect(&harness, tracks[1]));
+    let edge = Pos2::new(first.left() + 60.0, first.bottom() - 2.0);
+    drag(&mut harness, edge, edge + Vec2::new(0.0, 30.0));
+    frames(&mut harness, 1);
+    let height = first.height() + 30.0;
+    assert_eq!(rect(&harness, tracks[0]).height(), height);
+    assert_eq!(rect(&harness, tracks[1]).top(), second.top() + 30.0);
+    let project = controller(&harness).project();
+    assert_eq!(project.track(tracks[0]).unwrap().height, Some(height));
+    assert_eq!(project.track(tracks[1]).unwrap().height, None);
+}
+
+/// Phase 121 (U-7): "Fit tracks" with 12 tracks fills the timeline height,
+/// and a low track shows only its name.
+#[test]
+fn fit_tracks_with_12_tracks_fills_the_timeline_height() {
+    let (mut harness, mut tracks) = {
+        let (harness, tracks) = midi_window();
+        (harness, tracks.to_vec())
+    };
+    for _ in 0..10 {
+        let controller = controller_mut(&mut harness);
+        let track = controller
+            .add_track(crate::controller::NewTrack::Midi(None), None)
+            .unwrap();
+        tracks.push(track);
+    }
+    // A low detail area: the 12 tracks need 288 points at the smallest height.
+    harness.state_mut().forced_panel_height = Some(MIN_PANEL_HEIGHT);
+    frames(&mut harness, 2);
+    click_exact(&mut harness, "↕ Fit");
+    frames(&mut harness, 1);
+    let arrangement = &harness.state().arrangement;
+    let rows: Vec<Rect> = tracks
+        .iter()
+        .map(|t| arrangement.row_rect(*t).expect("the row shows"))
+        .collect();
+    let total: f32 = rows.iter().map(Rect::height).sum();
+    let timeline = arrangement.timeline;
+    assert!(
+        (total - timeline.height()).abs() < 1.0,
+        "{total} {timeline:?}"
+    );
+    assert!((rows[0].top() - timeline.top()).abs() < 1.0);
+    // Each track is lower than the 48 points of the buttons: no "A" button shows.
+    assert!(rows[0].height() < 48.0, "{rows:?}");
+    assert!(rects_of(&harness, "A").is_empty());
+}
+
+/// Phase 121 (U-9): a browser drag that rests on the Mixer tab makes it active.
+#[test]
+fn a_drag_that_rests_on_a_tab_activates_it() {
+    let mut harness = window();
+    find_in_browser(&mut harness, "EQ");
+    let from = rects_of(&harness, "EQ")[0].center();
+    let mixer = rects_of(&harness, "Mixer")[0].center();
+    let away = rects_of(&harness, "EQ")[0].center();
+    drag_with_rest(&mut harness, (from, mixer, away), 30);
+    assert_eq!(harness.state().view, View::Mixer);
+}
+
+/// Phase 121 (U-9): a clip drag from the Arrangement into a Session slot
+/// makes a copy, and a slot drag onto an Arrangement track row puts the
+/// clip there. The drags rest on the view tabs.
+#[test]
+fn clips_go_between_the_arrangement_and_the_session_by_a_drag() {
+    let (mut harness, tracks) = midi_window();
+    controller_mut(&mut harness).add_scenes_until(2);
+    frames(&mut harness, 2);
+    let clip = controller(&harness).project().tracks()[0].clips[0].id;
+    let from = timeline_clip(&harness, clip).center();
+    let session = rects_of(&harness, "Session")[0].center();
+    // The slot of track 2 in scene 2: its place in the Session view.
+    harness.state_mut().view = View::Session;
+    frames(&mut harness, 2);
+    let slot = harness
+        .state()
+        .session
+        .slot_rect((tracks[1], 1))
+        .expect("the slot shows")
+        .center();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    drag_with_rest(&mut harness, (from, session, slot), 30);
+    assert_eq!(harness.state().view, View::Session);
+    let project = controller(&harness).project();
+    let copy = project.slot(tracks[1], 1).expect("the slot has the copy");
+    assert_eq!(copy.clip.midi().unwrap().length(), 3840.0);
+    // The arrangement clip stays.
+    assert_eq!(project.tracks()[0].clips.len(), 1);
+    assert_eq!(project.tracks()[0].clips[0].start(), 0.0);
+
+    // The slot back to bar 3 of track 1.
+    let arrangement = rects_of(&harness, "Arrangement")[0].center();
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let target = harness
+        .state()
+        .arrangement
+        .timeline_rect(tracks[0], 2.0 * 3840.0, 3.0 * 3840.0)
+        .expect("the row shows")
+        .left_center();
+    harness.state_mut().view = View::Session;
+    frames(&mut harness, 2);
+    let slot = harness
+        .state()
+        .session
+        .slot_rect((tracks[1], 1))
+        .expect("the slot shows")
+        .center();
+    drag_with_rest(&mut harness, (slot, arrangement, target), 30);
+    assert_eq!(harness.state().view, View::Arrangement);
+    let starts: Vec<f64> = controller(&harness).project().tracks()[0]
+        .clips
+        .iter()
+        .map(|c| c.start())
+        .collect();
+    assert_eq!(starts, [0.0, 2.0 * 3840.0]);
+}

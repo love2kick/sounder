@@ -250,6 +250,19 @@ impl Controller {
         }
     }
 
+    /// Set the heights of the clip rows of tracks in the Arrangement view
+    /// (`None`: the default height). A height goes into the limits of
+    /// [`sounder_model::MIN_TRACK_HEIGHT`] and
+    /// [`sounder_model::MAX_TRACK_HEIGHT`]. The project keeps the heights,
+    /// but a height is not an undo step, as a fold. A gone track is skipped.
+    pub fn set_track_heights(&mut self, heights: &[(TrackId, Option<f32>)]) {
+        for &(id, height) in heights {
+            if let Some(track) = self.project.track_mut(id) {
+                track.height = height.and_then(sounder_model::clamp_track_height);
+            }
+        }
+    }
+
     /// Arm or disarm all MIDI tracks inside a group track.
     ///
     /// # Errors
