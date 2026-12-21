@@ -3341,6 +3341,44 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### G-018 The MCP and console calls of the demo upgrades
+
+Source: phase 115 (D108, D109, D111 to D115, D122, D125, D126, D128).
+
+Done by: automatic in part. Unit tests check each fix. A person checks the calls with a
+real agent and the console.
+
+1. Do steps 1 and 2 of G-002 with a copy of `demo/tbm/tbm_v3.sounder`.
+2. Ask the agent to add the Supernova preset "Tri Mod Bell" to the Synth v2 track
+   "Bass table" with `device_add`.
+3. Ask the agent for `browser_search` with the category `kits`.
+4. Ask the agent to read the synth of "Bass table" with `synth_patch_read`, then to send
+   the LFO 3 object of the answer back as `settings` of `mod_route`.
+5. Add a Sounder Patch effect to a track. In the console, type
+   `patch d<N> load factory:Spectral smear` without quotes. Ask the agent for
+   `params_read` of the device.
+6. Ask the agent for `project_info` and for an `automation_write` point of
+   `"200 Hz"` on the filter cutoff of "Bass table".
+7. In the console, type `patch <T> sample 1 <FILE>` on a Sounder Patch instrument,
+   `exportsong "<PATH> with space.mid"` and `export wav 24 48k x.wav`.
+8. Ask the agent for `render_variants` with `change: "volume"` and the values
+   `"-3 dB change"` and `"+2 dB change"`.
+
+Expected:
+- Step 2: the answer names the new track and Supernova, with the changed parameters and
+  a `note`.
+- Step 3: each kit shows one time.
+- Step 4: the call succeeds. The LFO does not change.
+- Step 5: the patch loads. The answer gives the five knobs Blur, Shift, Freeze,
+  Whisper and Mix.
+- Step 6: "Drum bus" has `kind: "group"`. The point has the value 200.
+- Step 7: the console shows "Sample 1 is ready" when the import is done. The MIDI file
+  has the name without quotes. The export error tells that WAV uses the engine rate.
+- Step 8: the labels give the change and the new level, for example
+  `volume -3 dB: -5 dB`.
+
+Result: date ____ · pass / fail · note ____
+
 ## R: Release packages
 
 ### R-001 Linux package

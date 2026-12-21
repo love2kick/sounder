@@ -413,6 +413,37 @@ fn mod_route_adds_changes_and_removes_a_route_by_names() {
 }
 
 #[test]
+fn mod_route_takes_the_lfo_shape_of_synth_patch_read() {
+    // D111: `mode: "Free"` and `points` as a list of objects (the read
+    // shape) failed. Only the `x:y` text worked.
+    let mut c = offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    let t = track(&mut agent, &mut c, "synth");
+    let added = json_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": t, "source": "LFO 3", "target": "Filter 1 cutoff", "amount": 0.4,
+                "settings": { "mode": "Free", "rate": 0.5,
+                              "points": [{ "x": 0.0, "y": 0.0 }, { "x": 0.25, "y": 1.0, "curve": 0.5 },
+                                         { "x": 0.5, "y": 0.0, "step": true }] } }),
+    ));
+    let lfo = &added["mods"]["lfos"][0];
+    assert_eq!(lfo["settings"]["mode"], "Free", "{added}");
+    assert_eq!(lfo["points"][1]["curve"], 0.5, "{added}");
+    assert_eq!(lfo["points"][2]["step"], true, "{added}");
+    // The full read object of the LFO goes back in unchanged.
+    let again = json_of(call(
+        &mut agent,
+        &mut c,
+        "mod_route",
+        json!({ "track": t, "action": "change", "source": "LFO 3", "target": "Filter 1 cutoff",
+                "settings": lfo }),
+    ));
+    assert_eq!(&again["mods"]["lfos"][0], lfo, "{again}");
+}
+
+#[test]
 fn wavetable_make_makes_tables_from_formulas_harmonics_and_factory_names() {
     let mut c = offline_controller();
     let mut agent = Agent::new(Roots::default());
@@ -880,4 +911,30 @@ fn the_workstation_zones_are_read_and_written_with_allowed_files() {
         json!({ "track": mono, "patch": { "zones": [] } }),
     ));
     assert!(error.contains("has no sample zones"), "{error}");
+}
+
+#[test]
+fn a_preset_for_another_instrument_names_the_new_track() {
+    // D108: a Supernova preset on a Synth v2 track makes a new track, but
+    // the answer named the old track and its device with 0 changes.
+    let mut c = plugin_controller("preset-track");
+    let mut agent = Agent::new(Roots::default());
+    let t = track(&mut agent, &mut c, "synth");
+    let path = crate::presets::factory_root()
+        .expect("the factory presets")
+        .join("org.sounder.supernova/Tri Mod Bell.sounderpreset");
+    let answer = json_of(call(
+        &mut agent,
+        &mut c,
+        "device_add",
+        json!({ "key": format!("preset:{}", path.display()), "track": t }),
+    ));
+    let new = answer["new_tracks"][0].as_u64().expect("a new track");
+    assert_eq!(answer["preset"]["track"], new, "{answer}");
+    assert_eq!(answer["preset"]["device"], "Supernova", "{answer}");
+    assert!(
+        answer["preset"]["changed_count"].as_u64() > Some(0),
+        "{answer}"
+    );
+    assert!(answer["note"].as_str().is_some(), "{answer}");
 }

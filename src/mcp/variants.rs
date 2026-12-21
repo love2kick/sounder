@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use sounder_core::buffer::AudioBuffer;
-use sounder_core::level::db_to_gain;
+use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_dsp::drums;
 use sounder_engine::{ChannelTarget, DeviceId, EngineSettings, TrackId};
 use sounder_model::{AutomationPoint, AutomationTarget, Envelope, InstrumentKind, Project};
@@ -281,17 +281,21 @@ fn variants_of(
         }
         VariantChange::Volume => {
             let id = TrackId(args.track.ok_or("Give the `track` of a volume change.")?);
-            c.project()
-                .track(id)
-                .ok_or_else(|| format!("Track {id} does not exist."))?;
+            let current = gain_to_db(
+                c.project()
+                    .track(id)
+                    .ok_or_else(|| format!("Track {id} does not exist."))?
+                    .channel
+                    .volume,
+            );
             let list = args
                 .values
                 .iter()
                 .map(|value| {
-                    let db = volume_db(value)?;
+                    let (db, label) = volume_db(value, current)?;
                     let mut project = c.project().clone();
                     set_volume(&mut project, id, db);
-                    Ok((format!("volume {db} dB"), project))
+                    Ok((label, project))
                 })
                 .collect::<Result<Variants, String>>()?;
             Ok((list, Some(id), format!("the volume of track {id}")))
@@ -328,24 +332,41 @@ fn set_volume(project: &mut Project, id: TrackId, db: f32) {
     }
 }
 
-/// Read a volume in dB: a number or a text such as `-6 dB`.
-fn volume_db(value: &Value) -> Result<f32, String> {
-    let db = match value {
-        Value::Number(n) => n.as_f64(),
-        Value::String(text) => text
-            .trim()
-            .trim_end_matches(['d', 'D', 'b', 'B'])
-            .trim()
-            .parse()
-            .ok(),
-        _ => None,
+/// Read a volume in dB: a level (a number or a text such as `-6 dB`), or a
+/// change from the `current` level in dB (a text such as `-3 dB change`,
+/// D128). Gives the level and the label of the variant.
+fn volume_db(value: &Value, current: f32) -> Result<(f32, String), String> {
+    let error = || format!("`{value}` is not a volume in dB.");
+    let (text, change) = match value {
+        Value::Number(n) => (n.to_string(), false),
+        Value::String(text) => {
+            let text = text.trim().to_lowercase();
+            match text.strip_suffix("change") {
+                Some(rest) => (rest.trim().to_owned(), true),
+                None => (text, false),
+            }
+        }
+        _ => return Err(error()),
+    };
+    let db: f32 = text
+        .trim_end_matches("db")
+        .trim()
+        .parse()
+        .map_err(|_| error())?;
+    if !change {
+        return if (-70.0..=MAX_VOLUME_DB).contains(&db) {
+            Ok((db, format!("volume {db} dB")))
+        } else {
+            Err("The volume must be -70 to 6 dB.".into())
+        };
     }
-    .ok_or_else(|| format!("`{value}` is not a volume in dB."))?;
-    if (-70.0..=f64::from(MAX_VOLUME_DB)).contains(&db) {
-        Ok(db as f32)
-    } else {
-        Err("The volume must be -70 to 6 dB.".into())
+    if !db.is_finite() {
+        return Err(error());
     }
+    let level = (current + db).clamp(-70.0, MAX_VOLUME_DB);
+    // `+ 0.0` gives 0 for -0.
+    let level = (level * 10.0).round() / 10.0 + 0.0;
+    Ok((level, format!("volume {db:+} dB: {level} dB")))
 }
 
 /// Give the track of a parameter owner, or `None` for a device on a return
@@ -726,5 +747,27 @@ mod tests {
         params[pad + drums::SUSTAIN] = 1.0;
         params[pad + drums::MODE] = 0.0;
         assert!(pad_param_without_effect(&params, pad + drums::DECAY).is_none());
+    }
+
+    #[test]
+    fn a_volume_is_a_level_or_a_change_from_the_current_level() {
+        // D128: the values were levels only, and the help did not say it.
+        let (db, label) = volume_db(&json!(-6), -4.0).unwrap();
+        assert_eq!((db, label.as_str()), (-6.0, "volume -6 dB"));
+        let (db, _) = volume_db(&json!("-6 dB"), -4.0).unwrap();
+        assert_eq!(db, -6.0);
+        let (db, label) = volume_db(&json!("-3 dB change"), -4.0).unwrap();
+        assert_eq!((db, label.as_str()), (-7.0, "volume -3 dB: -7 dB"));
+        let (db, label) = volume_db(&json!("+2 dB change"), -4.0).unwrap();
+        assert_eq!((db, label.as_str()), (-2.0, "volume +2 dB: -2 dB"));
+        let (_, label) = volume_db(&json!("+4 dB change"), -4.0).unwrap();
+        assert_eq!(label, "volume +4 dB: 0 dB");
+        // A change stops at the top of the fader.
+        assert_eq!(
+            volume_db(&json!("+20 dB change"), 0.0).unwrap().0,
+            MAX_VOLUME_DB
+        );
+        assert!(volume_db(&json!(9), 0.0).is_err());
+        assert!(volume_db(&json!("loud change"), 0.0).is_err());
     }
 }

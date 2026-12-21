@@ -358,7 +358,8 @@ fn set_lfo(lfo: &mut LfoDef, settings: &[(String, String)]) -> Result<(), String
             "rise" => s.rise = number(key, value)?,
             "sustain" => s.sustain = number(key, value)?,
             "mode" => {
-                s.mode = match value.as_str() {
+                // The names of `synth_patch_read` (`Free`, `OneShot`) are correct too.
+                s.mode = match value.to_lowercase().as_str() {
                     "retrigger" => LfoMode::Retrigger,
                     "free" => LfoMode::Free,
                     "oneshot" => LfoMode::OneShot,

@@ -21,6 +21,8 @@ use crate::views;
 
 /// The time between two runs of the control loop.
 const TICK: Duration = Duration::from_millis(50);
+/// The longest wait for the import of a patch sample.
+const SAMPLE_WAIT: Duration = Duration::from_secs(60);
 
 /// Run the console until the user types `quit` or closes the console input.
 pub fn run(mut controller: Controller) {
@@ -1959,6 +1961,33 @@ fn run_route(
     Ok(())
 }
 
+/// Wait for the import of sample `index` of a track and tell when it is
+/// ready: a render right after the command must play the sample (D122).
+fn sample_ready(
+    controller: &mut Controller,
+    track: sounder_engine::TrackId,
+    index: usize,
+) -> Result<(), String> {
+    if !controller.wait_for_imports(SAMPLE_WAIT) {
+        say!(
+            "The import of sample {} takes long. It continues in the background.",
+            index + 1
+        );
+        return Ok(());
+    }
+    match controller.sample_file(track, index) {
+        Some(file) => {
+            say!(
+                "Sample {} is ready: {}.",
+                index + 1,
+                file.file_name().unwrap_or(file.as_os_str()).display()
+            );
+            Ok(())
+        }
+        None => Err(format!("Sample {} did not load.", index + 1)),
+    }
+}
+
 /// Give the track of an instrument patch, or an error for an effect: only
 /// an instrument has samples.
 fn patch_track(owner: controller::PatchOwner) -> Result<sounder_engine::TrackId, String> {
@@ -2163,14 +2192,14 @@ fn run_patch(
             return Ok(());
         }
         PatchCommand::Sample(index, path) => {
-            controller.load_sample(patch_track(owner)?, index, path)?;
-            say!("The import of sample {} started.", index + 1);
-            return Ok(());
+            let track = patch_track(owner)?;
+            controller.load_sample(track, index, path)?;
+            return sample_ready(controller, track, index);
         }
         PatchCommand::SampleClip(index, clip) => {
-            controller.load_sample_from_clip(patch_track(owner)?, index, clip)?;
-            say!("The import of sample {} started.", index + 1);
-            return Ok(());
+            let track = patch_track(owner)?;
+            controller.load_sample_from_clip(track, index, clip)?;
+            return sample_ready(controller, track, index);
         }
         PatchCommand::SampleClear(index) => {
             controller.clear_sample(patch_track(owner)?, index)?;
@@ -2200,6 +2229,28 @@ fn run_patch(
 mod tests {
     use super::*;
     use crate::controller::offline_controller;
+
+    #[test]
+    fn patch_sample_answers_when_the_sample_is_ready() {
+        // D122: the answer came at the start of the import, so a render right
+        // after the command played without the sample.
+        let mut controller = offline_controller();
+        run_window_line(&mut controller, "miditrack patch").unwrap();
+        let track = controller.project().tracks().last().unwrap().id;
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("demo/audio/bass_sounder_120.wav");
+        let answer = run_window_line(
+            &mut controller,
+            &format!("patch {track} sample 2 {}", file.display()),
+        )
+        .unwrap();
+        assert!(
+            answer.contains("Sample 2 is ready: bass_sounder_120.wav"),
+            "{answer}"
+        );
+        assert_eq!(controller.sample_file(track, 1), Some(file.as_path()));
+        assert_eq!(controller.pending_imports(), 0);
+    }
 
     #[test]
     fn patch_lines_build_an_instrument_and_an_effect() {

@@ -643,12 +643,29 @@ impl Agent {
             .map(|id| id.0)
             .collect();
         let mut answer = json!({ "new_devices": devices, "new_tracks": new_tracks });
-        if let (browser::BrowserItem::Preset { path, .. }, Some(owner), Some((infos, old))) =
-            (&item, preset_owner, values_before)
-            && let Ok((_, new)) = params_of(c, owner)
-            && devices.is_empty()
-        {
-            answer["preset"] = preset_answer(c, owner, path, infos, &old, &new);
+        let browser::BrowserItem::Preset { path, .. } = &item else {
+            return Ok(answer);
+        };
+        match (preset_owner, new_tracks.first()) {
+            // The preset is for another instrument: Sounder put it on a new
+            // track. Compare the new instrument with its start values.
+            (Some(ParamOwner::Instrument(_)), Some(&track)) => {
+                let owner = ParamOwner::Instrument(TrackId(track));
+                if let Ok((infos, new)) = params_of(c, owner) {
+                    let old: Vec<f32> = infos.iter().map(|i| i.default).collect();
+                    answer["preset"] = preset_answer(c, owner, path, infos, &old, &new);
+                    answer["note"] = json!(format!(
+                        "Track {} has another instrument. The preset is on the new track {track}.",
+                        args.track.unwrap_or_default()
+                    ));
+                }
+            }
+            (Some(owner), _) if devices.is_empty() => {
+                if let (Some((infos, old)), Ok((_, new))) = (values_before, params_of(c, owner)) {
+                    answer["preset"] = preset_answer(c, owner, path, infos, &old, &new);
+                }
+            }
+            _ => {}
         }
         Ok(answer)
     }
@@ -984,7 +1001,13 @@ fn project_info(c: &Controller) -> Value {
             let mut track = json!({
                 "track": t.id.0,
                 "name": t.name,
-                "kind": if t.is_midi() { "midi" } else { "audio" },
+                "kind": if t.routing.group {
+                    "group"
+                } else if t.is_midi() {
+                    "midi"
+                } else {
+                    "audio"
+                },
                 "instrument": instrument,
                 "armed": t.armed,
                 "frozen": c.is_frozen(t.id),
@@ -2012,14 +2035,20 @@ fn stored_params(
 
 fn params_read(c: &Controller, owner: ParamOwner) -> Result<Value, String> {
     let (infos, values) = params_of(c, owner)?;
+    let knobs = patch_knobs(c, owner);
     let list: Vec<Value> = infos
         .iter()
         .zip(values)
         .enumerate()
-        .map(|(i, (info, value))| {
-            json!({
+        .filter_map(|(i, (info, value))| {
+            // A Sounder Patch shows only the knobs that it uses, with their names.
+            let name = match knobs.as_ref().zip(knob_number(info.name)) {
+                Some((knobs, k)) => knobs.get(k)?.clone()?,
+                None => info.name.to_owned(),
+            };
+            Some(json!({
                 "param": i + 1,
-                "name": info.name,
+                "name": name,
                 "section": info.group,
                 "value": value,
                 "text": info.format(value),
@@ -2028,16 +2057,58 @@ fn params_read(c: &Controller, owner: ParamOwner) -> Result<Value, String> {
                 "default": info.default,
                 "unit": format!("{:?}", info.unit),
                 "steps": info.steps,
-            })
+            }))
         })
         .collect();
     Ok(json!(list))
 }
 
+/// Give the index of a panel knob parameter of a Sounder Patch (`Knob 3`
+/// gives 2), or `None`.
+fn knob_number(name: &str) -> Option<usize> {
+    name.strip_prefix("Knob ")?
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)
+}
+
+/// Give the names of the panel knobs of a Sounder Patch owner, `None` for
+/// a knob that the patch does not use and has no name (D113). Gives `None`
+/// for other owners.
+fn patch_knobs(c: &Controller, owner: ParamOwner) -> Option<Vec<Option<String>>> {
+    let patch_owner = match owner {
+        ParamOwner::Device(id) => crate::controller::PatchOwner::Device(id),
+        ParamOwner::Instrument(track) => crate::controller::PatchOwner::Track(track),
+    };
+    let patch = c.patch(patch_owner).ok()?;
+    let used = sounder_patch::panel::used_knobs(&patch);
+    Some(
+        used.iter()
+            .enumerate()
+            .map(|(k, used)| {
+                let named = patch.knobs.get(k).is_some_and(|n| !n.is_empty());
+                (*used || named).then(|| patch.knob_name(k))
+            })
+            .collect(),
+    )
+}
+
+/// Give the `Knob N` parameter name of a knob name of a Sounder Patch
+/// owner, so `param_set` takes the names of `params_read`.
+fn patch_param_name(c: &Controller, owner: ParamOwner, param: &str) -> Option<String> {
+    let knobs = patch_knobs(c, owner)?;
+    let k = knobs.iter().position(|name| {
+        name.as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(param.trim()))
+    })?;
+    Some(format!("Knob {}", k + 1))
+}
+
 fn param_set(c: &mut Controller, args: ParamSetArgs) -> Result<Value, String> {
     let owner = param_owner(args.device, args.track)?;
     let (infos, _) = params_of(c, owner)?;
-    let index = param_index(infos, &args.param)?;
+    let param = patch_param_name(c, owner, &args.param).unwrap_or_else(|| args.param.clone());
+    let index = param_index(infos, &param)?;
     let info = infos[index];
     let value = param_value(&info, &args.value)?;
     let set = match owner {
@@ -2175,6 +2246,11 @@ fn automation_write(c: &mut Controller, args: AutomationArgs) -> Result<Value, S
     if args.points.len() > MAX_NOTES {
         return Err(format!("At most {MAX_NOTES} points in one call."));
     }
+    // A device or instrument parameter takes the texts of param_set (D115).
+    let param = match c.target_info(owner.channel(), target).map(|i| i.scale) {
+        Some(crate::controller::ValueScale::Param(info)) => Some(info),
+        _ => None,
+    };
     let points = args
         .points
         .iter()
@@ -2184,7 +2260,10 @@ fn automation_write(c: &mut Controller, args: AutomationArgs) -> Result<Value, S
                     .as_f64()
                     .map(|v| v as f32)
                     .ok_or("The value is not a number.")?,
-                Value::String(text) => console::parse_automation_value(text)?,
+                Value::String(text) => match param {
+                    Some(info) => param_value(info, &p.value)?,
+                    None => console::parse_automation_value(text)?,
+                },
                 Value::Bool(on) => f32::from(u8::from(*on)),
                 _ => return Err("A value must be a number or a text.".to_owned()),
             };
@@ -2370,6 +2449,79 @@ pub(super) mod tests {
                 .all(|p| p["param"].is_string() && p["old"] != p["new"])
         );
         assert!(preset["changed_count"].as_u64().unwrap() >= changed.len() as u64);
+    }
+
+    #[test]
+    fn params_read_gives_the_used_knobs_of_a_patch_with_their_names() {
+        // D113: a Sounder Patch effect gave "Knob 1" to "Knob 16".
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        call(
+            &mut agent,
+            &mut c,
+            "device_add",
+            json!({ "key": "effect:patchfx", "track": 1 }),
+        );
+        let device = c.project().track(TrackId(1)).unwrap().devices[0].id;
+        let owner = crate::controller::PatchOwner::Device(device);
+        c.load_patch(owner, "factory:Spectral smear").unwrap();
+        let Answer::Json(read) = call(
+            &mut agent,
+            &mut c,
+            "params_read",
+            json!({ "device": device.0 }),
+        ) else {
+            panic!("params_read gives JSON");
+        };
+        let read = read.get("result").unwrap_or(&read);
+        let names: Vec<&str> = read
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(|p| p["name"].as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["Blur", "Shift", "Freeze", "Whisper", "Mix"],
+            "{read}"
+        );
+        // param_set takes the knob names.
+        let Answer::Json(set) = call(
+            &mut agent,
+            &mut c,
+            "param_set",
+            json!({ "device": device.0, "param": "Mix", "value": 0.25 }),
+        ) else {
+            panic!("param_set gives JSON");
+        };
+        let set = set.get("result").unwrap_or(&set);
+        assert_eq!(set["param"], 5, "{set}");
+    }
+
+    #[test]
+    fn project_info_names_a_group_track_a_group() {
+        // D114: a group track had `kind: "audio"`.
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "audio" }));
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        let group = c.group_tracks(&[TrackId(1), TrackId(2)]).unwrap();
+        let Answer::Json(info) = call(&mut agent, &mut c, "project_info", json!({})) else {
+            panic!("project_info gives JSON");
+        };
+        let info = info.get("result").unwrap_or(&info);
+        let kind = |id: TrackId| {
+            info["tracks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["track"] == id.0)
+                .map(|t| t["kind"].clone())
+        };
+        assert_eq!(kind(group), Some(json!("group")), "{info}");
+        assert_eq!(kind(TrackId(1)), Some(json!("audio")));
+        assert_eq!(kind(TrackId(2)), Some(json!("midi")));
     }
 
     #[test]
@@ -2693,6 +2845,47 @@ pub(super) mod tests {
         let clip = &c.project().tracks()[0].clips[0];
         assert_eq!(clip.envelopes.len(), 1);
         assert_eq!(clip.envelopes[0].envelope.points().len(), 2);
+    }
+
+    #[test]
+    fn automation_write_takes_the_parameter_texts_of_param_set() {
+        // D115: `"value": "200 Hz"` on an instrument parameter failed.
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        let Answer::Json(params) = call(&mut agent, &mut c, "params_read", json!({ "track": 1 }))
+        else {
+            panic!("params_read gives JSON");
+        };
+        let params = params.get("result").unwrap_or(&params);
+        let cutoff = params
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["unit"] == "Hertz")
+            .expect("a parameter in Hz");
+        let target = format!("inst:{}", cutoff["param"]);
+        let args = json!({
+            "owner": "1",
+            "target": target,
+            "points": [{ "beat": 0.0, "value": "200 Hz" }, { "beat": 4.0, "value": 2000 }],
+        });
+        let Answer::Json(answer) = call(&mut agent, &mut c, "automation_write", args) else {
+            panic!("automation_write takes `200 Hz`");
+        };
+        let answer = answer.get("result").unwrap_or(&answer);
+        let first = answer["points"][0]["value"].as_f64().unwrap();
+        assert!((first - 200.0).abs() < 0.5, "{answer}");
+        // A wrong text names the parameter.
+        let args = json!({
+            "owner": "1",
+            "target": target,
+            "points": [{ "beat": 0.0, "value": "loud" }],
+        });
+        let Answer::Error(error) = call(&mut agent, &mut c, "automation_write", args) else {
+            panic!("`loud` is not a frequency");
+        };
+        assert!(error.contains("is not a value of"), "{error}");
     }
 
     #[test]

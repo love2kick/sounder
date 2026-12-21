@@ -2733,7 +2733,8 @@ into a control input).
 
 Other commands: `remove`, `disconnect`, `code`, `name`, `voices`, `knob`
 (the name of a knob), `load <FILE>` or `load factory:<NAME>`, `arrange`. See
-`help`. The panel and the samples:
+`help`. A file or a factory name can have spaces. Quotes are optional:
+`patch d4 load factory:Spectral smear`. The panel and the samples:
 
 ```
 patch 3 panel                      (show the panel items)
@@ -2744,6 +2745,9 @@ patch 3 panel move 2 6,0 6x3       (move item 2 and size it)
 patch 3 panel remove 2             (or `panel clear`)
 patch 3 sample 1 loop.wav          (or `sample 1 clip 4`, `sample 1 clear`)
 ```
+
+The `sample` command waits for the import. Then it shows "Sample 1 is
+ready". A render after the command plays the sample.
 
 #### Files, presets and factory patches
 
@@ -4533,7 +4537,7 @@ POS is from the clip start: `1` is the clip start, `1.2` is its second beat):
 | `legato <CLIP>`                  | Make each note end at the start of the next note.         |
 | `humanize <CLIP> <TICKS> <VEL>`  | Move the notes and change the velocities by chance.       |
 | `exportmidi <CLIP> <PATH>`       | Write the clip as a standard MIDI file.                   |
-| `exportsong <PATH>`              | Write the MIDI clips of the arrangement as one MIDI file. |
+| `exportsong <PATH>`              | Write the MIDI clips of the arrangement as one MIDI file. A path in quotes is correct, as for `export`. |
 | `transform <CLIP> <TOOL> [ARGS] [notes=N,N]` | Change all notes, or the notes with these numbers of `notes`. Tools: `scale <STEPS>`, `invert`, `reverse`, `stretch <FACTOR>`, `humanize <TICKS> <VEL> [LEN%]`, `strum <TICKS>`, `arp <TICKS> up\|down\|updown\|random`, `chop <PARTS>`, `join`, `ramp <FROM> <TO>`, `spread <FACTOR>`, `length <TICKS>`, `mute on\|off`, `chance <PERCENT>`, `velrange <N>`. |
 | `generate <CLIP> <KIND> [ARGS] [from=POS] [to=POS] [add]` | Fill the clip (or the range) with new notes. `euclid <STEPS> <PULSES> <ROTATION> <PITCH> <STEP>`, `chords <DEG,DEG> triad\|seventh [inv=N] [oct=N] [len=TICKS]`, `melody <STEP> <LOW> <HIGH> [rests=%] [seed=N]`, `bass <CHORD_CLIP> <STEP> [oct=N]`. `add` keeps the old notes. |
 | `scale [<ROOT> <SCALE>\|off]`   | Show or set the project scale, for example `scale a minor`. |
@@ -4576,7 +4580,7 @@ Project:
 | `savetemplate <NAME>`      | Save the project as a template. `Default` starts each new project. |
 | `template <N>`             | Start a new project from template N.                      |
 | `collect <PATH>`           | Copy all audio files into the `audio` folder next to PATH, then save to PATH. |
-| `export [wav\|flac\|mp3] [16\|24\|32f] [128\|192\|256\|320\|v0\|v2] [44.1k\|48k] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] [title=T] [artist=A] [album=B] <PATH>` | Render to WAV, FLAC or MP3 (from the file type word or the extension of PATH). A bit rate or a sample rate word without a file type gives MP3. MP3 uses 320 kbps and 44.1 kHz if not set. Put a tag with spaces in quotes: `artist="The Band"`. Example: `export mp3 320 "song.mp3"`. `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. The export runs in the background. When the console input closes, Sounder waits for the end of the export. The `console` tool of an agent answers when the file is done. |
+| `export [wav\|flac\|mp3] [16\|24\|32f] [128\|192\|256\|320\|v0\|v2] [44.1k\|48k] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] [title=T] [artist=A] [album=B] <PATH>` | Render to WAV, FLAC or MP3 (from the file type word or the extension of PATH). A bit rate or a sample rate word without a file type gives MP3. MP3 uses 320 kbps and 44.1 kHz if not set. The sample rate words are for MP3 only. WAV and FLAC files use the sample rate of the audio engine. Put a tag with spaces in quotes: `artist="The Band"`. Example: `export mp3 320 "song.mp3"`. `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. The export runs in the background. When the console input closes, Sounder waits for the end of the export. The `console` tool of an agent answers when the file is done. |
 | `missing`                  | Show the files that the last load did not find.           |
 | `relink <N> <PATH>`        | Use another file for missing file N.                      |
 | `skip`                     | Forget the missing files. Their clips stay silent.        |
@@ -4741,7 +4745,7 @@ during the call. The description of each tool names the main fields of
 
 | Tool | Function |
 |------|----------|
-| `project_info` | Read the project: tempo, tracks, devices, clips, scenes, undo history. |
+| `project_info` | Read the project: tempo, tracks, devices, clips, scenes, undo history. The `kind` of a track is `midi`, `audio` or `group`. |
 | `project_new`, `project_open`, `project_save` | Make, open and save projects. |
 | `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |
@@ -4758,18 +4762,18 @@ during the call. The description of each tool names the main fields of
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
 | `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. |
-| `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. |
-| `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). |
-| `automation_read`, `automation_write` | Read and write automation points. |
+| `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |
+| `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
+| `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). |
 | `synth_patch_read` | Read the full state of a synth as JSON: Synth v2, Supernova, Mono, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It gives each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names and the kit LFOs, envelopes and lanes, the user wavetables (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch with its module parameters by names. `only_changed` gives only the parameters that are not at their default. |
 | `synth_patch_write` | Change a synth with a JSON patch in the shape of `synth_patch_read`. Only the given parts and parameters change. `params` can be an object such as `{"Filter 1 cutoff": "800 Hz"}`. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`), and then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes, but changes nothing. |
-| `mod_route` | Add, change or remove one route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to a target (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with `amount`, `bipolar`, `curve` and `aux`. `settings` sets the kit LFO, envelope or lane of the source, for example `{"rate": 0.3, "shape": "sine"}`. |
+| `mod_route` | Add, change or remove one route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to a target (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with `amount`, `bipolar`, `curve` and `aux`. `settings` sets the kit LFO, envelope or lane of the source, for example `{"rate": 0.3, "shape": "sine"}`. The shape of `synth_patch_read` is also correct (`"mode": "Free"`, `points` as a list of objects). |
 | `wavetable_make` | Make a wavetable on oscillator 1, 2 or 3 of a Synth v2, and make the oscillator play it. The sources: a `formula` of `x` (the phase) and `y` (the frame position), `harmonics` (one list of levels for each frame, or key frames with a `morph`), a `factory` table by name, an audio `clip` of the project (or a part of it with `start_seconds` and `seconds`), or an audio file (`path`) in an allowed folder. |
 | `modulation_set` | Make a parameter a target of a modulator (add one with `device_add` and `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`), change the amount (-1 to 1) or remove it. `project_info` lists the targets of each modulator. |
 | `render` | Render the song, a bar range, one track (`track`) or the session clips, and analyze the result. Options: `detail` (numbers for each bar and more, see below), `images` (a spectrogram and a loudness picture), `views` (the pictures to give: `spectrogram`, `loudness`, `low_end`, `stem_panel`), `stems` (one analysis for each track and return track). Sends progress messages, and stops when the agent cancels the call. |
 | `analyze_file` | Analyze an audio file, with the same `detail`, `images` and `views` options (no `stem_panel`). `start_bar` gives the bar of the project where the file starts. |
 | `render_diff` | Render a range now and in a second state, and give the difference in loudness, true peak and each band in dB: the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). A difference spectrogram shows where the sound is louder now (orange) or quieter now (blue). |
-| `render_variants` | Compare 2 to 6 tries of one change in one call: a parameter value (`change: "param"` with `device` or `track`, `param` and `values`), a preset (`"preset"`, the preset keys in `values`), a device on and bypassed (`"bypass"`), a track volume (`"volume"`, dB in `values`), or a synth patch (`"patch"`, the patches of `synth_patch_write` in `values`). Each try renders on a copy, so the project does not change. With `reference` (a sample in an allowed folder), each try also gets the timbre distance of the changed track to the sample, and `closest` names the closest try. Gives the loudness, the bands, how much of the changed track is heard and the difference to the current state of each try, with one picture of a spectrogram of each try. Only the tracks that the change reaches render for each try. The other tracks render one time and stay in `Agent/Cache`. |
+| `render_variants` | Compare 2 to 6 tries of one change in one call: a parameter value (`change: "param"` with `device` or `track`, `param` and `values`), a preset (`"preset"`, the preset keys in `values`), a device on and bypassed (`"bypass"`), a track volume (`"volume"`: fader levels in dB in `values`, such as `-6 dB`, or changes from the current level, such as `-3 dB change`), or a synth patch (`"patch"`, the patches of `synth_patch_write` in `values`). Each try renders on a copy, so the project does not change. With `reference` (a sample in an allowed folder), each try also gets the timbre distance of the changed track to the sample, and `closest` names the closest try. Gives the loudness, the bands, how much of the changed track is heard and the difference to the current state of each try, with one picture of a spectrogram of each try. Only the tracks that the change reaches render for each try. The other tracks render one time and stay in `Agent/Cache`. |
 | `mix_audit` | Tell for each track (also inside a group) how much of it is heard in the mix, with a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there. `track` puts the answer for one track first. |
 | `rhythm_check` | Render each drum part alone and check the groove: the timing of the hits against the 1/16 grid (mean and spread in ms), the swing, the punch of the hits (the first 30 ms against the body, the crest factor, the attack time), flams, and the side-chain depth of each ducked track in each bar. The drum parts are the tracks with a drum machine or a drum name (Kick, Snare, Hats), or the tracks in `tracks`. |
 | `repetition_check` | Render the mix and find the bars that repeat (audio and MIDI similarity), the longest stretch without a change (no part comes in or stops, no new note pattern, no automation), the moments that bring something new and the novelty of each bar, as a table and a picture with the columns of the song map. |

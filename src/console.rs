@@ -364,7 +364,7 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   patch <OWNER> voices <N>  Set the number of voices of an instrument (1 to 32).
   patch <OWNER> knob <N> <NAME>  Name panel knob N (1 to 16, the device parameters).
   patch <OWNER> load <FILE>|factory:<NAME>  Load a .sounderpatch file or a factory patch
-                      (\"factory:Classic subtractive\", \"factory:Dub delay\").
+                      (factory:Classic subtractive, factory:Dub delay). Quotes are optional.
   patch <OWNER> save <FILE>  Save the patch as a .sounderpatch file.
   patch <OWNER> clear  Put an empty patch.
   patch <OWNER> arrange  Put the modules in columns in the order of the signal.
@@ -431,7 +431,8 @@ Project (a project file has the extension .sounder):
                       adds TPDF dither to 16 and 24 bits. `stems` makes one file for each
                       track, `session` one file for each clip of the Session view.
                       MP3: the bit rate (default 320 kbps, `v0` and `v2` are VBR), the
-                      sample rate (default 44.1k) and the tags. Put a tag with spaces in
+                      sample rate (default 44.1k, MP3 only: WAV and FLAC use the rate of
+                      the audio engine) and the tags. Put a tag with spaces in
                       quotes: artist=\"The Band\". The title of the mix is the project name
                       if not set. The file has the tempo and the key of the project.
   missing             Show the audio files that the last load did not find.
@@ -1017,6 +1018,17 @@ fn path_after(line: &str, name: &str) -> Option<String> {
     )
 }
 
+/// Join the words of a path with spaces and remove the quotes around it, as
+/// `export` does (D125).
+fn joined_path(words: &[&str]) -> PathBuf {
+    PathBuf::from(
+        words
+            .join(" ")
+            .trim_matches(|c| c == '"' || c == '\'')
+            .to_owned(),
+    )
+}
+
 /// Read the project commands that take a path. Gives `None` for other lines.
 fn parse_project_command(line: &str) -> Option<Result<ConsoleCommand, String>> {
     let need_path = |name: &str| Err(format!("`{name}` needs a path."));
@@ -1146,7 +1158,8 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
         && request.file_type != FileType::Mp3
     {
         return Err(format!(
-            "`{word}` is for MP3 files: add `mp3` or use a path that ends in `.mp3`."
+            "`{word}` is for MP3 files: add `mp3` or use a path that ends in `.mp3`. \
+             WAV and FLAC files use the sample rate of the audio engine."
         ));
     }
     Ok(ConsoleCommand::Export(request))
@@ -1495,16 +1508,16 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::SavePreset(parse_plugin_owner(owner)?, name.join(" "))
         }
         ("importsyx", [owner, path @ ..]) if !path.is_empty() => {
-            ConsoleCommand::ImportSysex(parse_plugin_owner(owner)?, PathBuf::from(path.join(" ")))
+            ConsoleCommand::ImportSysex(parse_plugin_owner(owner)?, joined_path(path))
         }
         ("exportsyx", [owner, path @ ..]) if !path.is_empty() => {
-            ConsoleCommand::ExportSysex(parse_plugin_owner(owner)?, PathBuf::from(path.join(" ")))
+            ConsoleCommand::ExportSysex(parse_plugin_owner(owner)?, joined_path(path))
         }
         ("vstpreset", [owner, mode @ ("load" | "save"), path @ ..]) if !path.is_empty() => {
             ConsoleCommand::VstPreset(
                 parse_plugin_owner(owner)?,
                 *mode == "load",
-                PathBuf::from(path.join(" ")),
+                joined_path(path),
             )
         }
         ("mixer", []) => ConsoleCommand::Mixer,
@@ -1645,16 +1658,16 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             parse_midi_value(velocity)?,
         ),
         ("exportmidi", [clip, path @ ..]) if !path.is_empty() => {
-            ConsoleCommand::ExportMidi(parse_clip_ref(clip)?, PathBuf::from(path.join(" ")))
+            ConsoleCommand::ExportMidi(parse_clip_ref(clip)?, joined_path(path))
         }
         ("exportsong", path) if !path.is_empty() => {
-            ConsoleCommand::ExportSong(PathBuf::from(path.join(" ")))
+            ConsoleCommand::ExportSong(joined_path(path))
         }
         ("kit", [track, path @ ..]) if !path.is_empty() => {
-            ConsoleCommand::LoadKit(parse_track(track)?, PathBuf::from(path.join(" ")))
+            ConsoleCommand::LoadKit(parse_track(track)?, joined_path(path))
         }
         ("savekit", [track, path @ ..]) if !path.is_empty() => {
-            ConsoleCommand::SaveKit(parse_track(track)?, PathBuf::from(path.join(" ")))
+            ConsoleCommand::SaveKit(parse_track(track)?, joined_path(path))
         }
         ("captureslot", [slot]) => match parse_clip_ref(slot)? {
             ClipRef::Slot(track, scene) => ConsoleCommand::CaptureMidiToSlot(track, scene),
@@ -2742,8 +2755,13 @@ fn parse_patch(rest: &str) -> Result<ConsoleCommand, String> {
             }
             PatchCommand::Knob(number - 1, name.clone())
         }
-        [load, source] if load == "load" => PatchCommand::Load(source.clone()),
-        [save, path] if save == "save" => PatchCommand::Save(PathBuf::from(path)),
+        // A file or a factory name can have spaces: take the rest of the line (D112).
+        [load, source @ ..] if load == "load" && !source.is_empty() => {
+            PatchCommand::Load(source.join(" "))
+        }
+        [save, path @ ..] if save == "save" && !path.is_empty() => {
+            PatchCommand::Save(PathBuf::from(path.join(" ")))
+        }
         [clear] if clear == "clear" => PatchCommand::Clear,
         [arrange] if arrange == "arrange" => PatchCommand::Arrange,
         [panel, rest @ ..] if panel == "panel" => parse_panel(rest)?,
@@ -2756,7 +2774,7 @@ fn parse_patch(rest: &str) -> Result<ConsoleCommand, String> {
             match rest {
                 [clear] if clear == "clear" => PatchCommand::SampleClear(index),
                 [clip, id] if clip == "clip" => PatchCommand::SampleClip(index, parse_clip(id)?),
-                [path] => PatchCommand::Sample(index, PathBuf::from(path)),
+                [_, ..] => PatchCommand::Sample(index, PathBuf::from(rest.join(" "))),
                 _ => return Err(message.into()),
             }
         }
@@ -4782,6 +4800,48 @@ mod tests {
         assert_eq!(request.file_type, FileType::Mp3);
         assert!(parse("export 192 x.wav").is_err());
         assert!(parse("export wav 48k x").is_err());
+        // D126: the error tells why WAV takes no sample rate.
+        let error = parse("export wav 24 48k x.wav").unwrap_err();
+        assert!(error.contains("sample rate of the audio engine"), "{error}");
+        assert!(HELP.contains("MP3 only"));
+    }
+
+    #[test]
+    fn path_commands_take_quoted_paths_like_export() {
+        // D125: `exportsong "PATH"` kept the quotes in the path.
+        assert_eq!(
+            parse(r#"exportsong "/tmp/my song.mid""#),
+            Ok(Some(ConsoleCommand::ExportSong("/tmp/my song.mid".into())))
+        );
+        assert_eq!(
+            parse("exportsong /tmp/my song.mid"),
+            Ok(Some(ConsoleCommand::ExportSong("/tmp/my song.mid".into())))
+        );
+        assert!(matches!(
+            parse(r#"kit 2 "/tmp/a kit.sounderkit""#),
+            Ok(Some(ConsoleCommand::LoadKit(_, path))) if path == std::path::Path::new("/tmp/a kit.sounderkit")
+        ));
+    }
+
+    #[test]
+    fn patch_load_takes_a_factory_name_with_spaces() {
+        // D112: `patch d23 load factory:Spectral smear` failed without quotes.
+        use crate::controller::PatchOwner;
+        for line in [
+            "patch d23 load factory:Spectral smear",
+            r#"patch d23 load "factory:Spectral smear""#,
+        ] {
+            let Ok(Some(ConsoleCommand::Patch(PatchOwner::Device(_), PatchCommand::Load(name)))) =
+                parse(line)
+            else {
+                panic!("{line} must parse");
+            };
+            assert_eq!(name, "factory:Spectral smear");
+        }
+        assert!(matches!(
+            parse("patch 2 sample 1 /tmp/a word.wav"),
+            Ok(Some(ConsoleCommand::Patch(_, PatchCommand::Sample(0, path)))) if path == std::path::Path::new("/tmp/a word.wav")
+        ));
     }
 
     #[test]

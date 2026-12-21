@@ -194,8 +194,7 @@ pub fn free_cell(items: &[PanelItem], size: (u8, u8)) -> Option<(u8, u8)> {
 /// Give the panel that a patch without items shows: a knob for each panel
 /// knob that a knob module uses, in a row.
 pub fn auto_panel(patch: &Patch) -> Vec<PanelItem> {
-    let mut used = [false; KNOBS];
-    mark_knobs(&patch.graph, &mut used);
+    let used = used_knobs(patch);
     let mut items = Vec::new();
     for (index, _) in used.iter().enumerate().filter(|(_, used)| **used) {
         let mut item = PanelItem::new(Control::Knob);
@@ -207,6 +206,13 @@ pub fn auto_panel(patch: &Patch) -> Vec<PanelItem> {
         items.push(item);
     }
     items
+}
+
+/// Give the panel knobs that the knob modules of a patch and its sub-patches use.
+pub fn used_knobs(patch: &Patch) -> [bool; KNOBS] {
+    let mut used = [false; KNOBS];
+    mark_knobs(&patch.graph, &mut used);
+    used
 }
 
 /// Mark the knobs that the knob modules of `graph` and its sub-patches use.

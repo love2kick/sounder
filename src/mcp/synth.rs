@@ -1739,18 +1739,64 @@ fn modulator_settings(
             ));
         }
     };
-    let pairs: Vec<(String, String)> = settings
-        .iter()
-        .map(|(key, value)| {
-            let text = match value {
-                Value::String(text) => text.clone(),
-                Value::Bool(on) => if *on { "on" } else { "off" }.to_owned(),
-                other => other.to_string(),
-            };
-            (key.clone(), text)
-        })
-        .collect();
+    let mut pairs = Vec::new();
+    setting_pairs(settings, &mut pairs)?;
     c.set_mod_modulator(owner, modulator, number, &pairs)
+}
+
+/// Make the `key=value` pairs of the settings of a modulator. The shape of
+/// `synth_patch_read` is also correct (D111): a nested `settings` object,
+/// `points` and `steps` as lists of objects, and the `name` (not used).
+fn setting_pairs(
+    settings: &Map<String, Value>,
+    pairs: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    for (key, value) in settings {
+        let text = match (key.as_str(), value) {
+            ("name", _) => continue,
+            ("settings", Value::Object(inner)) => {
+                setting_pairs(inner, pairs)?;
+                continue;
+            }
+            ("points", Value::Array(points)) => points
+                .iter()
+                .map(point_text)
+                .collect::<Result<Vec<_>, _>>()?
+                .join(","),
+            ("steps", Value::Array(steps)) => steps
+                .iter()
+                .map(|step| match step.get("value").unwrap_or(step) {
+                    Value::Number(n) => Ok(n.to_string()),
+                    _ => Err(format!("Step `{step}` has no `value` number.")),
+                })
+                .collect::<Result<Vec<_>, _>>()?
+                .join(","),
+            (_, Value::String(text)) => text.clone(),
+            (_, Value::Bool(on)) => if *on { "on" } else { "off" }.to_owned(),
+            (_, other) => other.to_string(),
+        };
+        pairs.push((key.clone(), text));
+    }
+    Ok(())
+}
+
+/// Give the `x:y`, `x:y:curve` or `x:y:step` text of a point of an LFO
+/// shape: an object `{x, y, curve, step}` or a list `[x, y]`.
+fn point_text(point: &Value) -> Result<String, String> {
+    let field = |key: &str, index: usize| point.get(key).or_else(|| point.get(index));
+    let (Some(x), Some(y)) = (
+        field("x", 0).and_then(Value::as_f64),
+        field("y", 1).and_then(Value::as_f64),
+    ) else {
+        return Err(format!("Point `{point}` needs the numbers x and y."));
+    };
+    if point.get("step").and_then(Value::as_bool) == Some(true) {
+        return Ok(format!("{x}:{y}:step"));
+    }
+    match field("curve", 2).and_then(Value::as_f64) {
+        Some(curve) if curve != 0.0 => Ok(format!("{x}:{y}:{curve}")),
+        _ => Ok(format!("{x}:{y}")),
+    }
 }
 
 // ---------------------------------------------------------------------------

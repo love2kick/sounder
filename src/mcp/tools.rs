@@ -302,7 +302,8 @@ pub struct PointArgs {
     /// The time in beats from the song start (or the clip start for a slot or a clip owner).
     pub beat: f64,
     /// The value in the unit of the target: a gain for volume (or a text `-6db`),
-    /// -1 to 1 for pan, 0 or 1 for mute, the parameter unit for a device parameter.
+    /// -1 to 1 for pan, 0 or 1 for mute, the parameter unit for a device or
+    /// instrument parameter (or the texts of `param_set`: `200 Hz`, a step name).
     pub value: serde_json::Value,
 }
 
@@ -617,8 +618,10 @@ pub struct VariantsArgs {
     pub param: Option<String>,
     /// 2 to 6 values, one for each variant: parameter values (a number in
     /// the unit of the parameter, or a text such as `800 Hz`), preset keys,
-    /// volumes in dB (a number or a text such as `-6 dB`), or patches of
-    /// `synth_patch_write` (objects, with an optional `label`).
+    /// volumes in dB (the fader level, not a change: a number or a text such
+    /// as `-6 dB`, or a change from the current level such as `-3 dB change`
+    /// or `+2 dB change`), or patches of `synth_patch_write` (objects, with
+    /// an optional `label`).
     #[serde(default)]
     pub values: Vec<serde_json::Value>,
     /// A reference sample (an audio file in an allowed folder): each variant
@@ -761,7 +764,9 @@ pub struct ModRouteArgs {
     /// example `{"rate": 0.3, "shape": "sine"}` (LFO: rate, sync, phase,
     /// delay, rise, mode, shape, points), `{"attack": 0.01, "decay": 0.4}`
     /// (envelope: delay, attack, hold, decay, sustain, release and curves) or
-    /// `{"steps": "0,1,0.5"}` (lane).
+    /// `{"steps": "0,1,0.5"}` (lane). The shape of `synth_patch_read` is also
+    /// correct: `mode: "Free"`, `points` as a list of `{x, y, curve, step}`
+    /// and a full LFO object of `mods.lfos`.
     pub settings: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
@@ -1335,7 +1340,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 const ANSWER_FIELDS: [(&str, &str); 45] = [
     (
         "project_info",
-        "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
+        "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
     ),
     ("project_open", "the fields of `project_info`"),
     ("project_save", "`saved` (the path)"),
@@ -1355,7 +1360,7 @@ const ANSWER_FIELDS: [(&str, &str); 45] = [
     ),
     (
         "device_add",
-        "`new_devices` (list of `device`, `name`), `new_tracks`",
+        "`new_devices` (list of `device`, `name`), `new_tracks`, `preset`, `note`",
     ),
     (
         "params_read",
@@ -1614,7 +1619,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<DeviceAddArgs>(
             "device_add",
-            "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20).",
+            "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20). A preset for another instrument goes to a new track: `preset` names the new track and the changes from the start values, and `note` tells it.",
         ),
         tool::<DeviceArgs>("device_remove", "Remove a device."),
         tool::<DeviceArgs>("device_bypass", "Turn the bypass of a device on or off."),
@@ -1708,7 +1713,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<VariantsArgs>(
             "render_variants",
-            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, a track volume, or a synth patch (`change: \"patch\"`, `values` are patches of `synth_patch_write`, for example the `patch` of each move of `timbre_compare`). Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. A volume change on a track with volume automation moves the automation points by the same difference. The `note` tells when a change has no effect (a drum pad Decay with a sustain of 100 %, no audible difference in any variant). With `reference` (a sample in an allowed folder) each variant also gets the timbre distance of the changed track alone to the sample (`reference_distance`), and `closest` names the closest variant.",
+            "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, a track volume (a fader level such as `-6 dB`, or a change such as `-3 dB change`), or a synth patch (`change: \"patch\"`, `values` are patches of `synth_patch_write`, for example the `patch` of each move of `timbre_compare`). Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. A volume change on a track with volume automation moves the automation points by the same difference. The `note` tells when a change has no effect (a drum pad Decay with a sustain of 100 %, no audible difference in any variant). With `reference` (a sample in an allowed folder) each variant also gets the timbre distance of the changed track alone to the sample (`reference_distance`), and `closest` names the closest variant.",
         ),
         tool::<MixAuditArgs>(
             "mix_audit",

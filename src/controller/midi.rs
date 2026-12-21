@@ -248,6 +248,33 @@ impl Controller {
         Ok(())
     }
 
+    /// Wait until the imports in progress end, at most `timeout`, and put
+    /// their audio in the project. Tells if all imports ended.
+    pub fn wait_for_imports(&mut self, timeout: std::time::Duration) -> bool {
+        let end = std::time::Instant::now() + timeout;
+        while self.importer.pending() > 0 {
+            if let Some(done) = self.importer.poll() {
+                self.handle_import(done);
+            } else if std::time::Instant::now() >= end {
+                return false;
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        true
+    }
+
+    /// Give the file of sample `index` of the instrument of a track, or `None`.
+    pub fn sample_file(&self, track: TrackId, index: usize) -> Option<&std::path::Path> {
+        self.project
+            .track(track)?
+            .instrument
+            .as_ref()?
+            .sample(index)?
+            .file
+            .as_deref()
+    }
+
     /// Remove the sample of a sampler or of a drum machine pad.
     ///
     /// # Errors

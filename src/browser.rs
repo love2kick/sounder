@@ -462,12 +462,23 @@ pub fn scan(input: &ScanInput) -> Catalog {
             }
         }
     }
-    // The kits of user folders also show in the kit category.
+    // The kits of user folders also show in the kit category, each kit one
+    // time: the folders and the demo folder can hold the same file (D109).
+    let real = |e: &Entry| match &e.item {
+        BrowserItem::Kit(path) => fs::canonicalize(path).unwrap_or_else(|_| path.clone()),
+        _ => PathBuf::new(),
+    };
+    let mut kit_keys: std::collections::HashSet<PathBuf> = entries
+        .iter()
+        .filter(|e| e.category == Category::Kits)
+        .map(real)
+        .collect();
     let kits: Vec<Entry> = entries
         .iter()
         .filter(|e| {
             matches!(e.category, Category::Folder(_)) && matches!(e.item, BrowserItem::Kit(_))
         })
+        .filter(|e| kit_keys.insert(real(e)))
         .map(|e| Entry {
             category: Category::Kits,
             ..e.clone()
@@ -914,6 +925,13 @@ mod tests {
         assert!(!lead.item.can_preview());
         // The kit also shows in the kit category.
         assert!(catalog.category(Category::Kits).any(|e| e.name == "Mine"));
+        // D109: a kit in two folders (the MCP roots can overlap) shows one time.
+        let twice = scan(&ScanInput {
+            impulses: None,
+            folders: vec![root.clone(), root.clone()],
+            ..ScanInput::default()
+        });
+        assert_eq!(twice.category(Category::Kits).count(), 1);
     }
 
     #[test]
