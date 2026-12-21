@@ -14,6 +14,7 @@ use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, ReturnId, TrackId}
 use sounder_model::{
     AutomationOwner, AutomationTarget, ChannelModel, ReturnModel, TimelineContent, TrackModel,
 };
+use sounder_ui::cell;
 use sounder_ui::format::{db_text, reduction_text};
 use sounder_ui::widgets::{
     MeterSide, level_slider, pan_slider, reduction_meter, stereo_meter, volume_fader,
@@ -489,7 +490,9 @@ fn master_strip(
         );
         ui.horizontal(|ui| {
             reduction_meter(ui, limiter_gain, 40.0);
-            ui.label(format!("Limiter {}", reduction_text(limiter_gain)));
+            ui.label("Limiter");
+            // `-120.0 dB` at the most.
+            cell::value_text(ui, &reduction_text(limiter_gain), 9);
         });
         master_loudness(ui, controller, actions);
         cue_volume(ui, controller, actions);
@@ -503,20 +506,18 @@ fn cue_volume(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     };
     ui.horizontal(|ui| {
         ui.label(RichText::new("Cue").small());
-        let response = ui
-            .add(
-                eframe::egui::DragValue::new(&mut db)
-                    .range(-60.0..=12.0)
-                    .speed(0.2)
-                    .fixed_decimals(1)
-                    .suffix(" dB"),
-            )
-            .hint(if controller.cue_active() {
-                "The volume of the cue output: the browser preview on the outputs 3 and 4"
-            } else {
-                "The volume of the cue output. The output device has fewer than 4 channels: \
+        let drag = eframe::egui::DragValue::new(&mut db)
+            .range(-60.0..=12.0)
+            .speed(0.2)
+            .fixed_decimals(1)
+            .suffix(" dB");
+        // `-60.0 dB`.
+        let response = cell::drag_box(ui, drag, 8).hint(if controller.cue_active() {
+            "The volume of the cue output: the browser preview on the outputs 3 and 4"
+        } else {
+            "The volume of the cue output. The output device has fewer than 4 channels: \
                  the preview plays in the master"
-            });
+        });
         if response.changed() {
             actions.push(Action::CueVolume(db));
         }
@@ -597,7 +598,8 @@ fn channel_controls(
         let sides = meters.get(&target).copied().unwrap_or_default();
         stereo_meter(ui, &sides, fader_height);
     });
-    ui.label(db_text(auto_volume.unwrap_or(channel.volume)));
+    // `-inf dB` to `-59.9 dB`: 8 characters.
+    cell::value_text(ui, &db_text(auto_volume.unwrap_or(channel.volume)), 8);
 }
 
 /// Show the item that turns "solo safe" of a return track on or off.
@@ -720,13 +722,13 @@ fn routing_row(
     ui.horizontal(|ui| {
         let mut delay = track.routing.delay_ms;
         let limit = sounder_model::MAX_TRACK_DELAY_MS;
-        let response = ui
-            .add(
-                DragValue::new(&mut delay)
-                    .range(-limit..=limit)
-                    .speed(0.1)
-                    .suffix(" ms"),
-            )
+        let drag = DragValue::new(&mut delay)
+            .range(-limit..=limit)
+            .speed(0.1)
+            .fixed_decimals(1)
+            .suffix(" ms");
+        // `-500.0 ms`.
+        let response = cell::drag_box(ui, drag, 9)
             .hint("Track delay: a positive value plays later, a negative value earlier");
         if response.drag_stopped() || (response.changed() && !response.dragged()) {
             actions.push(Action::Routing(RoutingAction::Delay(track.id, delay)));

@@ -158,8 +158,10 @@ pub fn mix_sliders(
     width: f32,
     actions: &mut Vec<Action>,
 ) {
-    // The value text right of a slider takes about this width.
-    let slider = (width - 48.0).max(20.0);
+    // The value box of the level slider is the wider one: the pan slider
+    // takes the same width, so both sliders start and end in one column.
+    let value = sounder_ui::cell::box_width(ui, sounder_ui::widgets::LEVEL_CHARS);
+    let slider = (width - value - ui.spacing().item_spacing.x).max(20.0);
     let owner = AutomationOwner::of_channel(target);
     let mut volume = controller
         .automated_value(owner, AutomationTarget::Volume)

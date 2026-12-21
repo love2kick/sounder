@@ -2171,8 +2171,10 @@ fn launch_window(
             ui.horizontal(|ui| {
                 ui.label("Velocity");
                 let mut percent = launch.velocity * 100.0;
-                if ui
-                    .add(Slider::new(&mut percent, 0.0..=100.0).suffix(" %"))
+                let slider = Slider::new(&mut percent, 0.0..=100.0)
+                    .suffix(" %")
+                    .fixed_decimals(0);
+                if sounder_ui::cell::slider_box(ui, slider, 5)
                     .hint("How much the launch velocity (from a MIDI button) sets the clip volume")
                     .changed()
                 {
@@ -2219,10 +2221,10 @@ fn follow_editor(
             ui.end_row();
             ui.label("Chance of A");
             let mut percent = value.chance_a * 100.0;
-            if ui
-                .add(Slider::new(&mut percent, 0.0..=100.0).suffix(" %"))
-                .changed()
-            {
+            let slider = Slider::new(&mut percent, 0.0..=100.0)
+                .suffix(" %")
+                .fixed_decimals(0);
+            if sounder_ui::cell::slider_box(ui, slider, 5).changed() {
                 value.chance_a = percent / 100.0;
                 changed = true;
             }

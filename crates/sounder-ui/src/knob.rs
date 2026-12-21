@@ -58,8 +58,6 @@ pub struct KnobText<'a> {
     pub value: &'a str,
     /// A short mark at the top right, for example `CC 74`, or empty.
     pub mark: &'a str,
-    /// Show the value in the monospace font.
-    pub monospace: bool,
 }
 
 /// Show a knob at `position` (0 to 1) in a cell of [`KNOB_CELL`]. Give the
@@ -122,19 +120,25 @@ pub fn knob_scaled(
     };
 
     // The name above the dial, or under it for a cap (a printed legend).
-    let name = fitted(ui, text.name, font, rect.width(), text_color, false);
+    let name = fitted(
+        ui,
+        text.name,
+        FontId::proportional(font),
+        rect.width(),
+        text_color,
+    );
     let value_font = match style {
         KnobStyle::Slim => font + 1.0,
         KnobStyle::Cap => font - 1.0,
         _ => font,
     };
+    // Monospace digits: the value text does not jump while the knob turns.
     let value = fitted(
         ui,
         text.value,
-        value_font,
+        FontId::monospace(value_font),
         rect.width(),
         text_color,
-        text.monospace,
     );
     let (top, bottom) = match style {
         KnobStyle::Cap => (value, name),
@@ -318,19 +322,7 @@ fn arc(center: Pos2, radius: f32, from: f32, to: f32, stroke: Stroke) -> Shape {
 }
 
 /// Lay out one line of text that is cut with `…` at `width`.
-fn fitted(
-    ui: &Ui,
-    text: &str,
-    size: f32,
-    width: f32,
-    color: Color32,
-    monospace: bool,
-) -> Arc<Galley> {
-    let font = if monospace {
-        FontId::monospace(size)
-    } else {
-        FontId::proportional(size)
-    };
+fn fitted(ui: &Ui, text: &str, font: FontId, width: f32, color: Color32) -> Arc<Galley> {
     let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = TextWrapping::truncate_at_width(width);
     ui.painter().layout_job(job)

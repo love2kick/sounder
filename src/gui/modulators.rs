@@ -84,12 +84,11 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
             ui.add(egui::Label::new(RichText::new(&name).small()).truncate());
             ui.horizontal(|ui| {
                 let mut amount = route.amount * 100.0;
-                let slider = ui
-                    .add(
-                        Slider::new(&mut amount, -100.0..=100.0)
-                            .suffix(" %")
-                            .fixed_decimals(0),
-                    )
+                let slider = Slider::new(&mut amount, -100.0..=100.0)
+                    .suffix(" %")
+                    .fixed_decimals(0);
+                // `-100 %`.
+                let slider = sounder_ui::cell::slider_box(ui, slider, 6)
                     .hint_with(|| format!(
                         "The amount of the modulation of {name}. Negative values move the other way. \
                          Double-click for 50 %."

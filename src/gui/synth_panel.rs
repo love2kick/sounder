@@ -44,8 +44,9 @@ use sounder_core::route::Node;
 use sounder_core::wave::WavePatch;
 use sounder_dsp::synth2::{self as s2, Modulation};
 use sounder_engine::TrackId;
-use sounder_ui::graphs;
+use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 use sounder_ui::knob;
+use sounder_ui::{cell, graphs};
 
 use super::actions::Action;
 use super::mod_kit::{self, KitView};
@@ -883,14 +884,15 @@ where
         }
         let mut value = self.values[amount];
         ui.horizontal(|ui| {
-            let slider = ui.add(Slider::new(&mut value, -1.0..=1.0).show_value(false));
+            let text = signed_percent(value);
+            let slider = Slider::new(&mut value, -1.0..=1.0);
+            let slider = cell::slider_cell(ui, slider, &text, SIGNED_PERCENT_CHARS);
             if slider.changed() {
                 actions.push(Action::InstrumentParam(track, amount, value));
             }
             if slider.double_clicked() {
                 actions.push(Action::InstrumentParam(track, amount, 0.0));
             }
-            ui.label(format!("{:+.0} %", value * 100.0));
         });
         if ui.small_button("🗑").hint("Clear the slot").clicked() {
             actions.push(clear_slot(track, slot));

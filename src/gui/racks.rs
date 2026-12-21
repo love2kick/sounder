@@ -125,20 +125,22 @@ fn chain_list(
                     }
                 });
                 let mut volume = chain.volume_db;
-                if ui
-                    .add(
-                        DragValue::new(&mut volume)
-                            .range(-70.0..=6.0)
-                            .speed(0.2)
-                            .suffix(" dB"),
-                    )
-                    .changed()
-                {
+                let drag = DragValue::new(&mut volume)
+                    .range(-70.0..=6.0)
+                    .speed(0.2)
+                    .fixed_decimals(1)
+                    .suffix(" dB");
+                // `-70.0 dB`.
+                if sounder_ui::cell::drag_box(ui, drag, 8).changed() {
                     actions.push(change(ChainChange::Volume(volume)));
                 }
                 let mut pan = chain.pan;
-                if ui
-                    .add(DragValue::new(&mut pan).range(-1.0..=1.0).speed(0.01))
+                let drag = DragValue::new(&mut pan)
+                    .range(-1.0..=1.0)
+                    .speed(0.01)
+                    .fixed_decimals(2);
+                // `-1.00`.
+                if sounder_ui::cell::drag_box(ui, drag, 5)
                     .hint("Pan: -1 is left, 1 is right")
                     .changed()
                 {
@@ -421,7 +423,6 @@ fn macro_row(
                     name: &name,
                     value: &text,
                     mark: "",
-                    monospace: false,
                 },
                 false,
                 &sounder_ui::knob::KnobStyle::Ring,

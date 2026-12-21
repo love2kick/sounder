@@ -24,6 +24,15 @@ pub fn pan_text(pan: f32) -> String {
     }
 }
 
+/// The most characters of [`signed_percent`]: `-100 %`.
+pub const SIGNED_PERCENT_CHARS: usize = 6;
+
+/// Give an amount from -1 to 1 as a percent with its sign, for example
+/// `+50 %` or `-5 %`.
+pub fn signed_percent(amount: f32) -> String {
+    format!("{:+.0} %", amount * 100.0)
+}
+
 /// Give a gain reduction as text, for example `-3.5 dB`. No reduction gives `0.0 dB`.
 pub fn reduction_text(limiter_gain: f32) -> String {
     let db = gain_to_db(limiter_gain.clamp(0.0, 1.0));
@@ -61,6 +70,13 @@ mod tests {
         assert_eq!(pan_text(-0.5), "L50");
         assert_eq!(pan_text(0.25), "R25");
         assert_eq!(pan_text(3.0), "R100");
+    }
+
+    #[test]
+    fn signed_percent_values() {
+        assert_eq!(signed_percent(0.5), "+50 %");
+        assert_eq!(signed_percent(-1.0), "-100 %");
+        assert_eq!(signed_percent(-1.0).chars().count(), SIGNED_PERCENT_CHARS);
     }
 
     #[test]

@@ -112,8 +112,10 @@ The text names the development phase that added or measured a function
 - `sounder-ui` has the widgets (fader, pan slider, meters, the knob of
   `knob.rs`, device meter, gain reduction bar, activity mark), the graphs
   (`graphs.rs`: frequency plot, envelope) and the display logic (scales,
-  meter ballistics, text formats, the spectrum analyzer of `spectrum.rs`).
-  It depends only on `egui` and `sounder-core`. It has no engine types: the
+  meter ballistics, text formats, the spectrum analyzer of `spectrum.rs`)
+  and the fixed cells of `cell.rs` (value texts and value boxes with a width
+  from a number of characters, in the monospace font: a changed value does
+  not move the controls of its row). It depends only on `egui` and `sounder-core`. It has no engine types: the
   knob works with a position from 0 to 1, the caller maps it to the value.
 - `src/gui/params.rs` has the parameter controls of the device panel: knobs
   with drag, fine drag (Shift), typed values and a right-click menu (MIDI
@@ -1345,6 +1347,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/gui/curves.rs`   | Response curves of the EQ and the filter, with handles |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot and envelope graph |
+| `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
+| `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
 | `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |

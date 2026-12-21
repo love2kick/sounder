@@ -6,6 +6,7 @@ use sounder_core::midi::{NOTE_NAMES, Scale};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, MusicalPosition, TimeSignature};
 use sounder_engine::{EngineSettings, Quantization};
 use sounder_model::ProjectScale;
+use sounder_ui::cell;
 
 use super::actions::{Action, EditAction, loop_bars};
 use crate::gui::info::Hint;
@@ -81,24 +82,25 @@ pub fn show(
         ui.separator();
         let signature = settings.time_signature;
         // During a count-in the position shows the beats that are left: "3…".
+        // Padded to `999.32.959` in the monospace font: the bar keeps its place.
         let position = if automation.count_in_beats > 0 {
-            format!("{:>9}", format!("{}…", automation.count_in_beats))
+            format!("{}…", automation.count_in_beats)
         } else {
             MusicalPosition::from_ticks(settings.position, signature).to_string()
         };
+        let position = format!("{position:>10}");
         ui.label(RichText::new(position).monospace().size(20.0))
             .hint("Position: bar.beat.tick. During a count-in: the beats that are left.");
 
         ui.separator();
         let mut tempo = settings.tempo;
-        if ui
-            .add(
-                DragValue::new(&mut tempo)
-                    .range(MIN_TEMPO..=MAX_TEMPO)
-                    .speed(0.1)
-                    .fixed_decimals(1)
-                    .suffix(" BPM"),
-            )
+        let drag = DragValue::new(&mut tempo)
+            .range(MIN_TEMPO..=MAX_TEMPO)
+            .speed(0.1)
+            .fixed_decimals(1)
+            .suffix(" BPM");
+        // `999.0 BPM`: the transport keeps its place while the tempo changes.
+        if cell::drag_box(ui, drag, 9)
             .hint(
                 "Tempo. Drag or double-click to type. Clips with warp follow the tempo \
                  and keep their pitch. Clips without warp keep their speed.",
@@ -351,8 +353,8 @@ fn scale_menu(ui: &mut Ui, scale: Option<ProjectScale>, actions: &mut Vec<Action
 fn signature_controls(ui: &mut Ui, signature: TimeSignature, actions: &mut Vec<Action>) {
     let mut numerator = signature.numerator();
     let mut denominator = signature.denominator();
-    let mut changed = ui
-        .add(DragValue::new(&mut numerator).range(1..=TimeSignature::MAX_NUMERATOR))
+    let drag = DragValue::new(&mut numerator).range(1..=TimeSignature::MAX_NUMERATOR);
+    let mut changed = cell::drag_box(ui, drag, 2)
         .hint("Beats in one bar")
         .changed();
     ui.label("/");
@@ -383,22 +385,19 @@ fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Actio
         actions.push(Action::LoopEnabled(enabled));
     }
     let (mut start_bar, mut bars) = loop_bars(settings.loop_range, settings.time_signature);
-    let start_changed = ui
-        .add(
-            DragValue::new(&mut start_bar)
-                .range(1..=MAX_BAR)
-                .speed(0.1)
-                .prefix("bar "),
-        )
+    let start = DragValue::new(&mut start_bar)
+        .range(1..=MAX_BAR)
+        .speed(0.1)
+        .prefix("bar ");
+    // `bar 9999` and `1000 bars` (the ends of the ranges).
+    let start_changed = cell::drag_box(ui, start, 8)
         .hint("The first bar of the loop")
         .changed();
-    let length_changed = ui
-        .add(
-            DragValue::new(&mut bars)
-                .range(1..=MAX_LOOP_BARS)
-                .speed(0.1)
-                .suffix(" bars"),
-        )
+    let length = DragValue::new(&mut bars)
+        .range(1..=MAX_LOOP_BARS)
+        .speed(0.1)
+        .suffix(" bars");
+    let length_changed = cell::drag_box(ui, length, 9)
         .hint("The loop length")
         .changed();
     if start_changed || length_changed {

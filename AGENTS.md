@@ -179,6 +179,14 @@ measurements. Details are in [docs/development.md](docs/development.md#checks).
   text.
 - Give each control a hint (the `Hint` trait in `src/gui/info.rs`) for the
   tooltip and the info view.
+- Strict grids: a value that changes must not move a control. Put a value
+  text in a row into a fixed cell of `sounder_ui::cell` (`value_text`,
+  `small_value_text`, `fixed_label`). A slider in a panel hides the egui
+  value box (`slider_cell`). A slider or a drag value that keeps its value box
+  gets a fixed width (`slider_box`, `drag_box`). Values use the monospace
+  font. The lint test `window_sources_keep_the_grid_rules`
+  (`src/gui/layout_lint.rs`) and the window test
+  `controls_keep_their_rects_while_values_change` check these rules.
 - Put new keyboard shortcuts in `src/gui/shortcuts.rs`, so the Help list
   shows them.
 - For a screenshot of the window, use `SOUNDER_SCREENSHOT` (the window saves

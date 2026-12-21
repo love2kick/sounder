@@ -12,6 +12,7 @@ use sounder_model::{
     InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Note, Step, StepSettings, TrackId, euclid_row,
     fill_row, random_row, shift_row,
 };
+use sounder_ui::cell;
 
 use super::actions::Action;
 use super::layouts;
@@ -708,8 +709,10 @@ fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) -> u8 
         let mut swing = ui
             .data(|d| d.get_temp::<f32>(swing_id))
             .unwrap_or(settings.swing);
-        let response = ui.add(Slider::new(&mut swing, 0.0..=MAX_SWING).show_value(false));
-        ui.label(format!("{:.0} %", swing * 100.0));
+        // At most `50 %`.
+        let text = format!("{:.0} %", swing * 100.0);
+        let slider = Slider::new(&mut swing, 0.0..=MAX_SWING);
+        let response = cell::slider_cell(ui, slider, &text, 4);
         if response.dragged() {
             ui.data_mut(|d| d.insert_temp(swing_id, swing));
         } else {
@@ -1354,12 +1357,12 @@ fn step_cell(
         })
         .context_menu(|ui| {
             let mut changed = step;
-            ui.add(Slider::new(&mut changed.velocity, 1..=127).text("Velocity"));
-            ui.add(
-                Slider::new(&mut changed.nudge, 0.0..=MAX_NUDGE)
-                    .text("Nudge")
-                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
-            );
+            let velocity = Slider::new(&mut changed.velocity, 1..=127).text("Velocity");
+            cell::slider_box(ui, velocity, 3);
+            let nudge = Slider::new(&mut changed.nudge, 0.0..=MAX_NUDGE)
+                .text("Nudge")
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
+            cell::slider_box(ui, nudge, 4);
             ui.horizontal(|ui| {
                 ui.label("Chance");
                 for chance in [25, 50, 75, 100] {

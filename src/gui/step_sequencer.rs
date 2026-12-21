@@ -45,6 +45,9 @@ const SYNCS: [(f32, &str); 5] = [
     (1.0 / 6.0, "1/16 T"),
 ];
 
+/// The characters of the sync and length text of a lane: `1/16 T · 64 steps`.
+const SYNC_TEXT_CHARS: usize = 17;
+
 /// The drag of one step value that waits for the release.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Drag {
@@ -161,12 +164,8 @@ pub fn strip(
                 clicked = Some((i, new));
             }
         }
-        ui.label(
-            RichText::new(format!("{} · {} steps", name_of(lane.settings.sync), length))
-                .monospace()
-                .small()
-                .weak(),
-        );
+        let text = format!("{} · {} steps", name_of(lane.settings.sync), length);
+        sounder_ui::cell::small_value_text(ui, &text, SYNC_TEXT_CHARS);
         if let Some((i, step)) = clicked {
             let mut new = mods.clone();
             let steps = &mut new.lanes[index].steps;
@@ -230,8 +229,11 @@ fn settings(
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("Lane {}", index + 1)).small().strong());
         let mut length = usize::from(lane.settings.length);
-        if ui
-            .add(egui::DragValue::new(&mut length).range(1..=MAX_STEPS).suffix(" steps"))
+        let drag = egui::DragValue::new(&mut length)
+            .range(1..=MAX_STEPS)
+            .suffix(" steps");
+        // `64 steps`.
+        if sounder_ui::cell::drag_box(ui, drag, 8)
             .hint("The number of steps that play")
             .changed()
         {

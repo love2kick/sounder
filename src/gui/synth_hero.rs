@@ -84,8 +84,10 @@ pub fn operator_header(
         _ => format!("{} {}", shown("coarse"), shown("fine")),
     };
     ui.label(
+        // Padded fields in the monospace font: the readout keeps its width
+        // while a knob changes the ratio or the level.
         RichText::new(format!(
-            "OP {selected}  {ratio}  LVL {}",
+            "OP {selected}  {ratio:<14}  LVL {:>5}",
             shown("output level")
         ))
         .monospace()

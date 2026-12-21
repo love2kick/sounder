@@ -54,6 +54,10 @@ const DROP_GAP: f32 = 6.0;
 /// The width of the output meter in the title bar of a device, in points.
 const METER_WIDTH: f32 = 36.0;
 
+/// The characters of the CPU load cell of a device: `99.9 %`. A load of
+/// 100 % or more runs over the left edge of the cell.
+const LOAD_CHARS: usize = 6;
+
 /// The width of the gain reduction bar of the compressor, in points.
 const REDUCTION_WIDTH: f32 = 140.0;
 
@@ -907,7 +911,9 @@ pub(crate) fn device_box(
             ui.small("GR");
             sounder_ui::widgets::gain_reduction_bar(ui, reduction, REDUCTION_WIDTH)
                 .hint("The gain reduction of the device (0 to -24 dB)");
-            ui.small(format!("{reduction:.1} dB"));
+            // `-24.0 dB`.
+            let text = format!("{reduction:.1} dB");
+            sounder_ui::cell::small_value_text(ui, &text, 8);
         });
     }
     if curves::has_curve(device.kind) {
@@ -974,8 +980,7 @@ pub fn output_meter(ui: &mut Ui, peak: f32, load: f32) {
     };
     let hover = format!("Output peak: {level}\nCPU load: {}", percent(load));
     sounder_ui::widgets::device_meter(ui, peak, METER_WIDTH).hint(&hover);
-    ui.label(RichText::new(percent(load)).small().weak())
-        .hint(hover);
+    sounder_ui::cell::small_value_text(ui, &percent(load), LOAD_CHARS).hint(hover);
 }
 
 /// Show the plugins of the catalog (effects, or `instruments`) as menu buttons, and a rescan button.

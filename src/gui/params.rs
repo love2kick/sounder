@@ -377,7 +377,6 @@ pub struct Knobs<'a, L, A> {
 struct Look {
     style: KnobStyle,
     scale: f32,
-    monospace: bool,
     /// Each step menu takes one column (a short form of a long step name).
     narrow_steps: bool,
     /// A step parameter with 4 or fewer steps shows its steps as switches.
@@ -389,7 +388,6 @@ impl Default for Look {
         Self {
             style: KnobStyle::Ring,
             scale: 1.0,
-            monospace: false,
             narrow_steps: false,
             switches: false,
         }
@@ -429,7 +427,6 @@ where
             self.look = Look {
                 style: skin.knob,
                 scale: skin.density,
-                monospace: skin.monospace,
                 narrow_steps: skin.tabs == super::synth_skin::Tabs::None,
                 switches: skin.home == Some(super::synth_skin::Hero::OnePage),
             };
@@ -854,7 +851,6 @@ fn continuous(
             name,
             value: &info.format(value),
             mark,
-            monospace: look.monospace,
         },
         info.min < 0.0 && (info.min + info.max).abs() < f32::EPSILON,
         &look.style,
@@ -924,11 +920,11 @@ fn stepped(
         ComboBox::from_id_salt(id)
             .width(width)
             .truncate()
-            .selected_text(fit_step_text(
-                ui,
-                &info.format(value),
-                step_text_width(ui, width),
-            ))
+            .selected_text({
+                let text_width = step_text_width(ui, width);
+                let size = step_font_size(ui, info.steps, text_width);
+                fit_step_text(ui, &info.format(value), text_width, size)
+            })
             .show_ui(ui, |ui| {
                 for (n, step_name) in info.steps.iter().enumerate() {
                     if ui.selectable_value(&mut step, n, *step_name).changed() {
@@ -983,6 +979,7 @@ fn switches(
 ) -> Response {
     let step = value.max(0.0).round() as usize;
     let (columns, width) = switch_width(info, size);
+    let font_size = step_font_size(ui, info.steps, width - 2.0);
     cell(ui, size, name, |ui| {
         let spacing = ui.spacing_mut();
         spacing.item_spacing = egui::vec2(2.0, 1.0);
@@ -994,7 +991,7 @@ fn switches(
                 ui.add_space(2.0);
                 for (column, step_name) in names.iter().enumerate() {
                     let n = row * columns + column;
-                    let text = fit_step_text(ui, step_name, width - 2.0);
+                    let text = fit_step_text(ui, step_name, width - 2.0, font_size);
                     let response = ui
                         .add_sized(
                             [width, SWITCH_HEIGHT],
@@ -1050,27 +1047,49 @@ fn cell_size(span: usize, scale: f32) -> egui::Vec2 {
 /// The font sizes that a step menu tries, the largest first.
 const STEP_FONT_SIZES: [f32; 3] = [12.0, 11.0, 10.0];
 
-/// Give the text of a step menu that fits into `width` points: the full name
-/// at the largest size that fits, else a short form (see [`abbreviate_step`]).
-/// The menu shows the full names, and the tooltip too.
-fn fit_step_text(ui: &Ui, text: &str, width: f32) -> RichText {
-    let fits = |text: &str, size: f32| {
-        let galley = ui.painter().layout_no_wrap(
-            text.to_owned(),
-            egui::FontId::proportional(size),
-            egui::Color32::WHITE,
-        );
-        galley.size().x <= width
-    };
-    let short = abbreviate_step(text);
-    for candidate in [text, short.as_str()] {
-        for size in STEP_FONT_SIZES {
-            if fits(candidate, size) {
-                return RichText::new(candidate).size(size);
-            }
-        }
+/// Tell if `text` at the font `size` fits into `width` points.
+fn step_fits(ui: &Ui, text: &str, size: f32, width: f32) -> bool {
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(size),
+        egui::Color32::WHITE,
+    );
+    galley.size().x <= width
+}
+
+/// Give the font size of the step names of a parameter in `width` points:
+/// the largest of [`STEP_FONT_SIZES`] at which each name, or its short form,
+/// fits. One size for all values: the text does not change its size when
+/// the value changes. The window keeps the result for each list and width.
+fn step_font_size(ui: &Ui, steps: &'static [&'static str], width: f32) -> f32 {
+    let smallest = STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1];
+    let id = Id::unique(("step font size", steps.as_ptr() as usize, width.to_bits()));
+    if let Some(size) = ui.data(|d| d.get_temp::<f32>(id)) {
+        return size;
     }
-    RichText::new(short).size(STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1])
+    let size = STEP_FONT_SIZES
+        .into_iter()
+        .find(|&size| {
+            steps.iter().all(|step| {
+                step_fits(ui, step, size, width)
+                    || step_fits(ui, &abbreviate_step(step), size, width)
+            })
+        })
+        .unwrap_or(smallest);
+    ui.data_mut(|d| d.insert_temp(id, size));
+    size
+}
+
+/// Give the text of a step menu at the font `size` (see [`step_font_size`]):
+/// the full name if it fits into `width` points, else a short form (see
+/// [`abbreviate_step`]). The menu shows the full names, and the tooltip too.
+fn fit_step_text(ui: &Ui, text: &str, width: f32, size: f32) -> RichText {
+    if step_fits(ui, text, size, width) {
+        RichText::new(text)
+    } else {
+        RichText::new(abbreviate_step(text))
+    }
+    .size(size)
 }
 
 /// Give a short form of a step name: note values lose their spaces and long
@@ -1364,6 +1383,24 @@ mod tests {
     const ARP_RATE: ParamInfo = ParamInfo::stepped("Arp rate", &["1/8", "1/16"], 0);
     const OSCILLATORS: ParamInfo = ParamInfo::stepped("Oscillators", &["Single", "Double"], 0);
     const OSC2_LEVEL: ParamInfo = ParamInfo::linear("Osc 2 level", -48.0, 0.0, 0.0, Unit::Decibels);
+
+    #[test]
+    fn a_step_menu_has_one_font_size_for_all_values() {
+        const SHORT: &[&str] = &["Saw", "Square"];
+        const MIXED: &[&str] = &["Saw", "Square", "Supersaw"];
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // "Supersaw" fits at 10 points only (and its short form is the same).
+            let width = (10..=200)
+                .map(|w| w as f32)
+                .find(|&w| step_fits(ui, "Supersaw", STEP_FONT_SIZES[2], w))
+                .unwrap();
+            assert_eq!(step_font_size(ui, SHORT, width), STEP_FONT_SIZES[0]);
+            // A long name sets a smaller size for each value of its parameter.
+            assert_eq!(step_font_size(ui, MIXED, width), STEP_FONT_SIZES[2]);
+        });
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn main_knobs_take_favorites_then_names_then_the_first() {

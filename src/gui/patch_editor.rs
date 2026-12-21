@@ -1890,7 +1890,6 @@ fn param_knob(
             name: &spec.name,
             value: &text,
             mark: "",
-            monospace: false,
         },
         spec.min < 0.0 && (spec.min + spec.max).abs() < f32::EPSILON,
         &knob::KnobStyle::Ring,

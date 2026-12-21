@@ -196,6 +196,9 @@ const LOUDNESS_BOTTOM: f32 = -40.0;
 /// The highest loudness of the loudness bar in LUFS.
 const LOUDNESS_TOP: f32 = 0.0;
 
+/// The characters of a loudness value cell: `-100.0 LUFS`.
+const LOUDNESS_CHARS: usize = 11;
+
 /// Give a loudness value as text: one decimal, or a dash without a value.
 pub fn lufs_text(value: f32) -> String {
     if value.is_finite() {
@@ -252,18 +255,23 @@ fn loudness(ui: &mut Ui, values: &Loudness, target: f32) -> bool {
         .num_columns(4)
         .spacing([12.0, 2.0])
         .show(ui, |ui| {
+            // Fixed cells: the grid columns keep their width while the values change.
+            let text = format!("{} LUFS", lufs_text(values.integrated));
             ui.small("Integrated");
-            ui.strong(format!("{} LUFS", lufs_text(values.integrated)));
+            sounder_ui::cell::strong_value_text(ui, &text, LOUDNESS_CHARS);
             ui.small("Short-term");
-            ui.label(format!("{} LUFS", lufs_text(values.short_term)));
+            let text = format!("{} LUFS", lufs_text(values.short_term));
+            sounder_ui::cell::value_text(ui, &text, LOUDNESS_CHARS);
             ui.end_row();
             ui.small("True peak");
-            let peak = ui.label(format!("{} dBTP", lufs_text(values.true_peak)));
+            let text = format!("{} dBTP", lufs_text(values.true_peak));
+            let peak = sounder_ui::cell::value_text(ui, &text, LOUDNESS_CHARS);
             if values.true_peak > -1.0 {
                 peak.hint("The true peak is above -1 dBTP: lossy encoders can clip");
             }
             ui.small("Range");
-            ui.label(format!("{:.1} LU", values.range));
+            let text = format!("{:.1} LU", values.range);
+            sounder_ui::cell::value_text(ui, &text, LOUDNESS_CHARS);
             ui.end_row();
         });
     if ui

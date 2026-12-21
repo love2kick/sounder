@@ -26,7 +26,7 @@ use sounder_dsp::wavedit::{
 };
 use sounder_dsp::wavefactory;
 use sounder_engine::TrackId;
-use sounder_ui::graphs;
+use sounder_ui::{cell, graphs};
 
 use super::actions::Action;
 use super::point_editor;
@@ -298,10 +298,14 @@ impl WaveEditorUi {
                     self.tool = tool;
                 }
             }
-            ui.add_enabled(
-                self.tool == Tool::Curve,
-                Slider::new(&mut self.bend, -1.0..=1.0).text("Bend"),
-            )
+            ui.add_enabled_ui(self.tool == Tool::Curve, |ui| {
+                let bend = Slider::new(&mut self.bend, -1.0..=1.0)
+                    .text("Bend")
+                    .fixed_decimals(2);
+                // `-1.00`.
+                cell::slider_box(ui, bend, 5)
+            })
+            .inner
             .hint("The bend of the curve: above 0 slow at the start, below 0 slow at the end");
         });
     }
@@ -635,8 +639,11 @@ impl WaveEditorUi {
                 self.frame = 0;
             }
             ui.separator();
-            ui.add(Slider::new(&mut self.stretch, STRETCH_RANGE.0..=STRETCH_RANGE.1).text("Stretch"))
-                .hint("The harmonic stretch of the last frame");
+            let stretch = Slider::new(&mut self.stretch, STRETCH_RANGE.0..=STRETCH_RANGE.1)
+                .text("Stretch")
+                .fixed_decimals(2);
+            // `-0.50`.
+            cell::slider_box(ui, stretch, 5).hint("The harmonic stretch of the last frame");
             if ui
                 .add_enabled(editor.table.is_some(), egui::Button::new("Apply"))
                 .hint("Stretch the distances between the harmonics: from 0 on the first frame to the amount on the last frame. A table of one frame becomes 64 frames.")

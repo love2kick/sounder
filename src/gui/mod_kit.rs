@@ -24,6 +24,8 @@ use sounder_modkit::lfo::{LfoDef, LfoMode, MAX_POINTS, Point};
 use sounder_modkit::performer::{LaneDef, MAX_STEPS};
 use sounder_modkit::source::{MAX_ENVELOPES, MAX_LANES, MAX_LFOS};
 use sounder_modkit::{EnvDef, ModPatch, Route, Source, Target};
+use sounder_ui::cell;
+use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 use sounder_ui::knob;
 
 use super::actions::Action;
@@ -206,18 +208,18 @@ pub(super) fn route_controls(
     actions: &mut Vec<Action>,
 ) {
     let mut amount = route.amount;
-    let slider = ui
-        .add(
-            Slider::new(&mut amount, -1.0..=1.0)
-                .show_value(false)
-                .clamping(egui::SliderClamping::Always),
-        )
-        .hint("The amount: a part of the range of the knob. Double-click: 0.");
+    let slider = Slider::new(&mut amount, -1.0..=1.0).clamping(egui::SliderClamping::Always);
+    let slider = cell::slider_cell(
+        ui,
+        slider,
+        &signed_percent(route.amount),
+        SIGNED_PERCENT_CHARS,
+    )
+    .hint("The amount: a part of the range of the knob. Double-click: 0.");
     if slider.changed() || slider.double_clicked() {
         let amount = if slider.double_clicked() { 0.0 } else { amount };
         view.edit(actions, |m| m.routes[index].amount = amount);
     }
-    ui.label(format!("{:+.0} %", route.amount * 100.0));
     let mut bipolar = route.bipolar;
     if ui
         .checkbox(&mut bipolar, "±")
@@ -300,22 +302,31 @@ fn route_row(
     target_menu(ui, view, index, route.target, actions);
     ui.horizontal(|ui| {
         let mut amount = route.amount;
-        let slider = ui.add(Slider::new(&mut amount, -1.0..=1.0).show_value(false));
+        let text = signed_percent(route.amount);
+        let slider = cell::slider_cell(
+            ui,
+            Slider::new(&mut amount, -1.0..=1.0),
+            &text,
+            SIGNED_PERCENT_CHARS,
+        );
         if slider.changed() {
             view.edit(actions, |m| m.routes[index].amount = amount);
         }
         if slider.double_clicked() {
             view.edit(actions, |m| m.routes[index].amount = 0.0);
         }
-        ui.label(format!("{:+.0} %", route.amount * 100.0));
     });
     let mut bipolar = route.bipolar;
     if ui.checkbox(&mut bipolar, "").changed() {
         view.edit(actions, |m| m.routes[index].bipolar = bipolar);
     }
     let mut curve = route.curve;
-    if ui
-        .add(DragValue::new(&mut curve).range(-1.0..=1.0).speed(0.01))
+    let drag = DragValue::new(&mut curve)
+        .range(-1.0..=1.0)
+        .speed(0.01)
+        .fixed_decimals(2);
+    // `-1.00`.
+    if cell::drag_box(ui, drag, 5)
         .hint("The curve of the source: up from 0 moves fast at the start")
         .changed()
     {
@@ -712,15 +723,13 @@ fn lfo_settings(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Act
         });
         if settings.sync == 0.0 {
             let mut rate = settings.rate;
-            if ui
-                .add(
-                    DragValue::new(&mut rate)
-                        .range(0.01..=100.0)
-                        .speed(0.02)
-                        .suffix(" Hz"),
-                )
-                .changed()
-            {
+            let drag = DragValue::new(&mut rate)
+                .range(0.01..=100.0)
+                .speed(0.02)
+                .fixed_decimals(2)
+                .suffix(" Hz");
+            // `100.00 Hz`.
+            if cell::drag_box(ui, drag, 9).changed() {
                 view.edit(actions, |m| m.lfos[n].settings.rate = rate);
             }
         }
@@ -752,15 +761,13 @@ fn lfo_settings(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Act
         for (field, (name, value, max, suffix)) in fields.into_iter().enumerate() {
             ui.label(name);
             let mut value = value;
-            if ui
-                .add(
-                    DragValue::new(&mut value)
-                        .range(0.0..=max)
-                        .speed(0.005)
-                        .suffix(suffix),
-                )
-                .changed()
-            {
+            let drag = DragValue::new(&mut value)
+                .range(0.0..=max)
+                .speed(0.005)
+                .fixed_decimals(3)
+                .suffix(suffix);
+            // `30.000 s`.
+            if cell::drag_box(ui, drag, 8).changed() {
                 view.edit(actions, |m| {
                     let s = &mut m.lfos[n].settings;
                     *[&mut s.phase, &mut s.delay, &mut s.rise, &mut s.sustain][field] = value;
@@ -860,15 +867,13 @@ fn env_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Actio
             ui.label(name);
             let min = if field >= 6 { -1.0 } else { 0.0 };
             let mut value = value;
-            if ui
-                .add(
-                    DragValue::new(&mut value)
-                        .range(min..=max)
-                        .speed(0.005)
-                        .suffix(suffix),
-                )
-                .changed()
-            {
+            let drag = DragValue::new(&mut value)
+                .range(min..=max)
+                .speed(0.005)
+                .fixed_decimals(3)
+                .suffix(suffix);
+            // `30.000 s`.
+            if cell::drag_box(ui, drag, 8).changed() {
                 view.edit(actions, |m| {
                     let e = &mut m.envelopes[n];
                     *[
@@ -901,10 +906,7 @@ fn lane_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Acti
         grid = grid_menu(ui, id.with("grid"));
         ui.label("Steps");
         let mut steps = length;
-        if ui
-            .add(DragValue::new(&mut steps).range(1..=MAX_STEPS))
-            .changed()
-        {
+        if cell::drag_box(ui, DragValue::new(&mut steps).range(1..=MAX_STEPS), 2).changed() {
             view.edit(actions, |m| {
                 let lane = &mut m.lanes[n];
                 lane.settings.length = steps as u8;
@@ -924,15 +926,13 @@ fn lane_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Acti
         );
         if lane.settings.sync == 0.0 {
             let mut rate = lane.settings.rate;
-            if ui
-                .add(
-                    DragValue::new(&mut rate)
-                        .range(0.01..=100.0)
-                        .speed(0.05)
-                        .suffix(" /s"),
-                )
-                .changed()
-            {
+            let drag = DragValue::new(&mut rate)
+                .range(0.01..=100.0)
+                .speed(0.05)
+                .fixed_decimals(2)
+                .suffix(" /s");
+            // `100.00 /s`.
+            if cell::drag_box(ui, drag, 9).changed() {
                 view.edit(actions, |m| m.lanes[n].settings.rate = rate);
             }
         }

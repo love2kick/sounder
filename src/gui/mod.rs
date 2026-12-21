@@ -36,6 +36,8 @@ mod help;
 mod info;
 mod instrument;
 mod keyboard;
+#[cfg(test)]
+mod layout_lint;
 mod layouts;
 mod menus;
 mod messages;
@@ -2213,12 +2215,20 @@ impl SounderApp {
         }
         ui.separator();
         let load = controller.cpu_load();
-        let text = load.status_text(controller.threads());
-        let label = if load.peak >= HIGH_LOAD {
-            ui.colored_label(theme::Palette::of_ui(ui).error, text)
+        let threads = controller.threads();
+        let text = load.status_text(threads);
+        let color = if load.peak >= HIGH_LOAD {
+            theme::Palette::of_ui(ui).error
         } else {
-            ui.label(text)
+            ui.visuals().text_color()
         };
+        // A cell of the longest load text: the status texts after it stay in place.
+        let widest = if threads == 0 {
+            "CPU 100 %".to_owned()
+        } else {
+            format!("CPU 100 % · workers {threads} × 100 %")
+        };
+        let label = sounder_ui::cell::fixed_label(ui, &text, &widest, color);
         label.hint_with(|| {
             format!(
                 "The engine processing time as a part of the audio time: {} on \
@@ -2230,7 +2240,8 @@ impl SounderApp {
             )
         });
         ui.separator();
-        ui.label(format!("Underruns: {}", controller.xruns()));
+        let text = format!("Underruns: {}", controller.xruns());
+        sounder_ui::cell::fixed_label(ui, &text, "Underruns: 0000", ui.visuals().text_color());
         let pending = controller.pending_imports();
         if pending > 0 {
             ui.separator();
@@ -2269,7 +2280,8 @@ impl SounderApp {
         if let Some(progress) = controller.export_progress() {
             ui.separator();
             status_spinner(ui);
-            ui.label(format!("Export {:.0} %", progress * 100.0));
+            let text = format!("Export {:.0} %", progress * 100.0);
+            sounder_ui::cell::fixed_label(ui, &text, "Export 100 %", ui.visuals().text_color());
         }
         if controller.plugin_scan_running() {
             ui.separator();

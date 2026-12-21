@@ -317,18 +317,16 @@ fn lane_button_column(ui: &mut Ui, lane: Rect, state: &mut ClipEditorUi, midi: &
 
 /// The strength, swing and ends of the quantization.
 fn quantize_controls(ui: &mut Ui, state: &mut ClipEditorUi) {
-    ui.add(
-        Slider::new(&mut state.strength, 0.0..=1.0)
-            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-            .text("strength"),
-    )
-    .hint("How far the notes move toward the grid");
-    ui.add(
-        Slider::new(&mut state.swing, 0.0..=1.0)
-            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-            .text("swing"),
-    )
-    .hint("Move each second grid step later, up to half a step");
+    let percent = |v: f64, _| format!("{:.0} %", v * 100.0);
+    let strength = Slider::new(&mut state.strength, 0.0..=1.0)
+        .custom_formatter(percent)
+        .text("strength");
+    sounder_ui::cell::slider_box(ui, strength, 5).hint("How far the notes move toward the grid");
+    let swing = Slider::new(&mut state.swing, 0.0..=1.0)
+        .custom_formatter(percent)
+        .text("swing");
+    sounder_ui::cell::slider_box(ui, swing, 5)
+        .hint("Move each second grid step later, up to half a step");
     ui.checkbox(&mut state.ends, "Note ends")
         .hint("Also move the note ends to the grid");
 }

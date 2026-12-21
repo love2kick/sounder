@@ -23,6 +23,12 @@ use crate::gui::info::Hint;
 /// The size of the sample drop zone of the sampler in points.
 const DROP_SIZE: [f32; 2] = [260.0, 36.0];
 
+/// The characters of the voice count cell: `99 voices`.
+const VOICES_CHARS: usize = 9;
+
+/// The characters of the unison part of the voice count cell: ` · 16 unison`.
+const UNISON_CHARS: usize = 12;
+
 /// The drop zone of the sampler in the last frame, with the pass number of that frame.
 #[derive(Clone, Copy)]
 struct SamplerZone {
@@ -105,14 +111,17 @@ pub fn show(
         if instrument.plugin.is_none() {
             let voices = status.map_or(0, |s| s.voices);
             let mut text = crate::views::voices_text(voices);
+            let mut chars = VOICES_CHARS;
             if instrument.kind == InstrumentKind::Synth2 {
                 let unison = instrument
                     .params
                     .get(sounder_dsp::synth2::UNISON_VOICES)
                     .map_or(1, |step| *step as usize + 1);
                 text = format!("{text} · {unison} unison");
+                chars += UNISON_CHARS;
             }
-            ui.label(RichText::new(text).small().weak())
+            // A fixed cell: the keys after it do not move at each note.
+            sounder_ui::cell::small_value_text(ui, &text, chars)
                 .hint("The number of voices that make sound, and the unison copies of each voice");
         }
         super::devices::output_meter(

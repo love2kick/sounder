@@ -208,6 +208,13 @@ impl Controller {
         self.feedback.instruments.get(&track).copied()
     }
 
+    /// Keep `status` as a report of the engine for the instrument of `track`,
+    /// for window tests without an audio device.
+    #[cfg(test)]
+    pub(crate) fn report_instrument(&mut self, track: TrackId, status: InstrumentStatus) {
+        self.feedback.instrument(track, status);
+    }
+
     /// Give the notes of the instrument of `track` that sound now or ended a
     /// short time ago, the oldest first, for the voice playheads of the synth
     /// displays. Empty while nothing plays.

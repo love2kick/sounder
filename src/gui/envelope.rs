@@ -647,11 +647,11 @@ fn lane_point(
         ui.label(scale.format(point.value));
         if has_next {
             let mut curve = point.curve;
-            let slider = ui.add(
-                egui::Slider::new(&mut curve, -MAX_CURVE..=MAX_CURVE)
-                    .text("Curve")
-                    .fixed_decimals(2),
-            );
+            let slider = egui::Slider::new(&mut curve, -MAX_CURVE..=MAX_CURVE)
+                .text("Curve")
+                .fixed_decimals(2);
+            // `-0.95`.
+            let slider = sounder_ui::cell::slider_box(ui, slider, 5);
             if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
                 actions.push(Action::SetAutomationCurve(owner, target, index, curve));
             }

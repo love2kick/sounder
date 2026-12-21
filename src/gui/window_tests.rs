@@ -5220,3 +5220,202 @@ fn frame_budget() {
         .collect();
     assert!(over.is_empty(), "over the budget: {over:?}");
 }
+
+/// Give the controls inside `area` as (role and label, rectangle), in the
+/// order of the AccessKit tree. Texts are left out: their width follows
+/// their text, but no control may move with it.
+fn control_rects(harness: &Harness<'static, SounderApp>, area: Rect) -> Vec<(String, Rect)> {
+    use egui::accesskit::Role;
+    harness
+        .query_all_by(|node| !matches!(node.role(), Role::Label | Role::TextRun | Role::Window))
+        .filter(|node| node.accesskit_node().bounding_box().is_some())
+        .filter(|node| node.rect().is_positive() && area.contains_rect(node.rect()))
+        .map(|node| {
+            let label = node.accesskit_node().label().unwrap_or_default();
+            (
+                format!("{:?} '{label}'", node.accesskit_node().role()),
+                node.rect(),
+            )
+        })
+        .collect()
+}
+
+/// Check that the controls in `area` have the rectangles of `before`
+/// within 0.5 points.
+fn assert_same_rects(
+    harness: &Harness<'static, SounderApp>,
+    area: Rect,
+    before: &[(String, Rect)],
+    what: &str,
+) {
+    let after = control_rects(harness, area);
+    assert_eq!(before.len(), after.len(), "{what}: the number of controls");
+    let moved: Vec<String> = before
+        .iter()
+        .zip(&after)
+        .filter(|((_, a), (_, b))| (a.min - b.min).length() > 0.5 || (a.max - b.max).length() > 0.5)
+        .map(|((name, a), (_, b))| format!("{name}: {a:?} -> {b:?}"))
+        .collect();
+    assert!(moved.is_empty(), "{what}: {moved:#?}");
+}
+
+/// Give the horizontal sliders inside `area`, from the top.
+fn plain_sliders(harness: &Harness<'static, SounderApp>, area: Rect) -> Vec<Rect> {
+    let mut sliders: Vec<Rect> = controls(harness)
+        .into_iter()
+        .filter(|(_, role, rect)| {
+            *role == egui::Role::Slider
+                && rect.width() > rect.height() * 2.0
+                && area.contains_rect(*rect)
+        })
+        .map(|(_, _, rect)| rect)
+        .collect();
+    sliders.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    sliders
+}
+
+/// Phase 125 (L-0 to L-7): the controls of the device panel and of the
+/// mixer keep their rectangles while values change: a note on and off with
+/// the keys (voices, CPU load and peak change), a knob drag, a drag of a
+/// route amount, of a pan slider and of a send to `-inf`.
+#[test]
+fn controls_keep_their_rects_while_values_change() {
+    use crate::controller::mods::ModOwner;
+    use sounder_engine::InstrumentStatus;
+    use sounder_modkit::Route;
+
+    let quiet = InstrumentStatus {
+        peak: 0.0,
+        voices: 0,
+        notes: false,
+        load: 0.0,
+        display: 0.0,
+        held: 0,
+        started: 0,
+    };
+    let busy = InstrumentStatus {
+        peak: 0.9,
+        voices: 12,
+        notes: true,
+        load: 0.234,
+        held: 1 << 60,
+        started: 1 << 60,
+        ..quiet
+    };
+    let key = |pressed| Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let mut harness = window();
+    harness.state_mut().view = View::Mixer;
+    frames(&mut harness, 4);
+    let view = harness.state().layout_rects.0;
+    let strip = rects_of(&harness, "Routing and sends")[0];
+    click_at(&mut harness, strip.center(), Modifiers::NONE);
+    frames(&mut harness, 3);
+    let before = control_rects(&harness, view);
+    let column = Rect::from_x_y_ranges(strip.x_range().expand(8.0), view.y_range());
+    let sliders = plain_sliders(&harness, column);
+    let (send, pan) = (sliders[0], *sliders.last().expect("the pan slider"));
+    drag(
+        &mut harness,
+        pan.center(),
+        pan.left_center() - egui::vec2(40.0, 0.0),
+    );
+    frames(&mut harness, 3);
+    assert_same_rects(&harness, view, &before, "pan drag");
+    // The first track has no send: up to the top first, then down to `-inf`.
+    drag(&mut harness, send.center(), send.right_center());
+    frames(&mut harness, 3);
+    assert_same_rects(&harness, view, &before, "send drag up");
+    let level = |h: &Harness<'static, SounderApp>| {
+        let first = &controller(h).project().tracks()[0];
+        first.sends.first().map(|send| send.level)
+    };
+    assert!(level(&harness).is_some_and(|level| level > 1.0));
+    drag(
+        &mut harness,
+        send.right_center(),
+        send.left_center() - egui::vec2(40.0, 0.0),
+    );
+    frames(&mut harness, 3);
+    assert_same_rects(&harness, view, &before, "send drag to -inf");
+    assert_eq!(level(&harness), Some(0.0));
+    assert_eq!(controller(&harness).project().tracks()[0].channel.pan, -1.0);
+    harness.state_mut().view = View::Session;
+    let mut tracks = Vec::new();
+    for (id, cutoff) in [
+        (sounder_supernova::ID, sounder_supernova::index::CUTOFF),
+        (sounder_mono::ID, sounder_mono::index::CUTOFF),
+    ] {
+        let track = plugin_track(&mut harness, id);
+        tracks.push(track);
+        controller_mut(&mut harness)
+            .add_mod_route(
+                ModOwner::Track(track),
+                Route::new(Source::Lfo(0), cutoff as u16, 0.05),
+            )
+            .unwrap();
+        frames(&mut harness, 3);
+        let panel = harness.state().layout_rects.1;
+        let before = control_rects(&harness, panel);
+        assert!(before.len() > 20, "{id}: {before:?}");
+
+        harness.input_mut().events.push(key(true));
+        controller_mut(&mut harness).report_instrument(track, busy);
+        frames(&mut harness, 3);
+        assert_same_rects(&harness, panel, &before, &format!("{id}: note on"));
+        harness.input_mut().events.push(key(false));
+        controller_mut(&mut harness).report_instrument(track, quiet);
+        frames(&mut harness, 3);
+        assert_same_rects(&harness, panel, &before, &format!("{id}: note off"));
+
+        let knob = controls(&harness)
+            .into_iter()
+            .find(|(_, role, rect)| {
+                *role == egui::Role::Slider && rect.height() > 50.0 && panel.contains_rect(*rect)
+            })
+            .map(|(_, _, rect)| rect)
+            .expect("a knob");
+        drag(
+            &mut harness,
+            knob.center(),
+            knob.center() - egui::vec2(0.0, 40.0),
+        );
+        frames(&mut harness, 3);
+        assert_same_rects(&harness, panel, &before, &format!("{id}: knob drag"));
+    }
+
+    // The route list of the Mod page of Supernova.
+    harness
+        .state_mut()
+        .devices
+        .show_channel(sounder_engine::ChannelTarget::Track(tracks[0]));
+    frames(&mut harness, 3);
+    let mod_tab = *rects_of(&harness, "Mod").last().expect("the Mod tab");
+    click_at(&mut harness, mod_tab.center(), Modifiers::NONE);
+    frames(&mut harness, 3);
+    let panel = harness.state().layout_rects.1;
+    let before = control_rects(&harness, panel);
+    let amount = *plain_sliders(&harness, panel)
+        .last()
+        .expect("the route amount");
+    drag(
+        &mut harness,
+        amount.center(),
+        amount.right_center() + egui::vec2(40.0, 0.0),
+    );
+    frames(&mut harness, 3);
+    assert_same_rects(&harness, panel, &before, "route amount drag");
+    let nova = ModOwner::Track(tracks[0]);
+    let routes = controller(&harness)
+        .mods(nova)
+        .unwrap()
+        .mods
+        .into_owned()
+        .routes;
+    assert_eq!(routes[0].amount, 1.0);
+}

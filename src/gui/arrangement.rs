@@ -2602,9 +2602,16 @@ fn groove_menu(
                 }
             });
         }
-        ui.add(egui::Slider::new(&mut state.groove.timing, 0.0..=1.0).text("Timing"));
-        ui.add(egui::Slider::new(&mut state.groove.velocity, 0.0..=1.0).text("Velocity"));
-        ui.add(egui::Slider::new(&mut state.groove.quantize, 0.0..=1.0).text("Quantize"));
+        for (value, name) in [
+            (&mut state.groove.timing, "Timing"),
+            (&mut state.groove.velocity, "Velocity"),
+            (&mut state.groove.quantize, "Quantize"),
+        ] {
+            let slider = egui::Slider::new(value, 0.0..=1.0)
+                .text(name)
+                .fixed_decimals(2);
+            sounder_ui::cell::slider_box(ui, slider, 4);
+        }
         ui.separator();
         let sixteenth = f64::from(TICKS_PER_QUARTER) / 4.0;
         if ui
@@ -3371,11 +3378,11 @@ fn clip_block(
                 let mut settings = super::audio_panel::quantize_settings(ui.ctx());
                 let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
                 let mut percent = settings.strength * 100.0;
-                ui.add(
-                    egui::Slider::new(&mut percent, 0.0..=100.0)
-                        .suffix(" %")
-                        .text("Strength"),
-                );
+                let slider = egui::Slider::new(&mut percent, 0.0..=100.0)
+                    .suffix(" %")
+                    .fixed_decimals(0)
+                    .text("Strength");
+                sounder_ui::cell::slider_box(ui, slider, 5);
                 settings.strength = percent / 100.0;
                 super::audio_panel::set_quantize_settings(ui.ctx(), settings);
                 for (name, quarters) in super::audio_panel::GRIDS {

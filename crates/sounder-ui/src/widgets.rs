@@ -3,6 +3,7 @@
 use egui::{Align2, Color32, FontId, Rect, Response, Sense, Slider, Ui, Vec2, pos2, vec2};
 use sounder_core::level::gain_to_db;
 
+use crate::cell;
 use crate::format::pan_text;
 use crate::level::{
     FADER_MAX_DB, FADER_MIN_DB, METER_MIN_DB, MeterBallistics, fader_to_gain, gain_to_fader,
@@ -33,6 +34,13 @@ fn meter_background(ui: &Ui) -> Color32 {
 
 /// The largest gain reduction that the reduction meter shows, in dB.
 const MAX_REDUCTION_DB: f32 = 24.0;
+
+/// The characters of the value box of a level slider: `-59.9`, `-inf`
+/// and `12.0`.
+pub const LEVEL_CHARS: usize = 5;
+
+/// The characters of the value box of a pan slider: `L100`.
+const PAN_CHARS: usize = 4;
 
 /// The width of one meter bar in points.
 const BAR_WIDTH: f32 = 7.0;
@@ -71,17 +79,16 @@ pub fn level_slider(ui: &mut Ui, gain: &mut f32, width: f32) -> Response {
     let mut response = ui
         .scope(|ui| {
             ui.spacing_mut().slider_width = width;
-            ui.add(
-                Slider::new(&mut db, FADER_MIN_DB..=FADER_MAX_DB)
-                    .trailing_fill(true)
-                    .custom_formatter(|value, _| {
-                        if value <= f64::from(FADER_MIN_DB) {
-                            "-inf".to_owned()
-                        } else {
-                            format!("{value:.1}")
-                        }
-                    }),
-            )
+            let slider = Slider::new(&mut db, FADER_MIN_DB..=FADER_MAX_DB)
+                .trailing_fill(true)
+                .custom_formatter(|value, _| {
+                    if value <= f64::from(FADER_MIN_DB) {
+                        "-inf".to_owned()
+                    } else {
+                        format!("{value:.1}")
+                    }
+                });
+            cell::slider_box(ui, slider, LEVEL_CHARS)
         })
         .inner;
     if response.double_clicked() {
@@ -99,11 +106,10 @@ pub fn pan_slider(ui: &mut Ui, pan: &mut f32, width: f32) -> Response {
     let mut response = ui
         .scope(|ui| {
             ui.spacing_mut().slider_width = width;
-            ui.add(
-                Slider::new(pan, -1.0..=1.0)
-                    .custom_formatter(|value, _| pan_text(value as f32))
-                    .custom_parser(parse_pan),
-            )
+            let slider = Slider::new(pan, -1.0..=1.0)
+                .custom_formatter(|value, _| pan_text(value as f32))
+                .custom_parser(parse_pan);
+            cell::slider_box(ui, slider, PAN_CHARS)
         })
         .inner;
     if response.double_clicked() {
