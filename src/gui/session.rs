@@ -33,11 +33,21 @@
 //!
 //! A scene has the same two parts: the launch area launches the scene, the
 //! name selects it (click), renames it (double-click), moves it (drag) and
-//! opens the scene menu (right-click). The arrow keys select the scene above
-//! or below, Enter launches the selected scene.
+//! opens the scene menu (right-click).
+//!
+//! The keys move the selected slot: Left and Right over the visible tracks
+//! (left of the first track: the scene column), Up and Down over the rows
+//! (the selected scene follows). Shift and an arrow key make a rectangle of
+//! slots. Enter launches the selected slot, or the selected scene in the scene
+//! column. Delete, Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D act on the rectangle as
+//! one undo step.
 //!
 //! A click on a track header selects the track. A right-click on it opens the
-//! track menu. A right-click on the empty area adds a track.
+//! track menu. A right-click on the empty area adds a track. The header has
+//! the arm, mute and solo buttons of [`super::track_controls`]. The "Mixer
+//! row" check box shows a volume and a pan slider under each column.
+
+use std::ops::Range;
 
 use eframe::egui::{
     self, Button, Color32, ComboBox, DragValue, Key, Label, Pos2, Rect, Response, RichText,
@@ -51,6 +61,7 @@ use sounder_model::{
 
 use super::actions::Action;
 use super::menus;
+use super::track_controls;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 
@@ -82,6 +93,12 @@ const PICTURE_HEIGHT: f32 = 5.0;
 /// DAWs: the rows under the last scene are free rows.
 pub(super) const MIN_ROWS: usize = 8;
 
+/// The border of a selected full slot.
+const SELECTED_STROKE: Stroke = Stroke {
+    width: 2.0,
+    color: Color32::WHITE,
+};
+
 /// The time of one blink of a queued slot, in seconds.
 const BLINK_SECONDS: f64 = 0.25;
 
@@ -94,6 +111,12 @@ pub const RECENT_BUTTONS: usize = 3;
 /// A slot (track, scene index).
 type Cell = (TrackId, usize);
 
+/// A block of slots: the tracks in the grid order and the rows.
+type Block = (Vec<TrackId>, Range<usize>);
+
+/// The size of the arm, mute and solo buttons in a track header, in points.
+const KIT_BUTTON: egui::Vec2 = vec2(22.0, 16.0);
+
 /// The drag payload of a scene (scene index).
 struct SceneDrag(usize);
 
@@ -104,8 +127,18 @@ pub struct SessionUi {
     held: Option<Cell>,
     /// The slot cells of the last frame, for a file drop on a slot.
     slot_rects: Vec<(Rect, TrackId, usize)>,
-    /// The selected slot: the target of the slot keys.
+    /// The selected slot: the target of the slot keys. It can be empty.
     selected_slot: Option<Cell>,
+    /// The other corner of the rectangle selection, or `None` for one slot.
+    anchor: Option<Cell>,
+    /// The selected block of this frame: the rectangle of `selected_slot` and `anchor`.
+    block: Option<Block>,
+    /// The slot that the grid scrolls into view.
+    scroll_to_slot: Option<Cell>,
+    /// The slot that Enter pressed: the release of Enter releases it.
+    enter_held: Option<Cell>,
+    /// Tells if the mixer row with a volume and a pan slider shows under the grid.
+    pub mixer_row: bool,
     /// The scene of the open scene settings window.
     scene_window: Option<usize>,
     /// The slot of the open clip launch window.
@@ -162,6 +195,54 @@ impl SessionUi {
     pub fn has_selected_slot(&self) -> bool {
         self.selected_slot.is_some()
     }
+
+    /// The selected slot and the other corner of the rectangle selection.
+    #[cfg(test)]
+    pub fn selection(&self) -> (Option<Cell>, Option<Cell>) {
+        (self.selected_slot, self.anchor)
+    }
+
+    /// Select one slot: the rectangle selection ends.
+    fn select(&mut self, cell: Cell) {
+        self.selected_slot = Some(cell);
+        self.anchor = None;
+    }
+
+    /// Select no slot: the keys act on the selected scene.
+    fn select_none(&mut self) {
+        self.selected_slot = None;
+        self.anchor = None;
+    }
+
+    /// Tell if a slot is in the selected block.
+    fn is_selected(&self, (track, row): Cell) -> bool {
+        self.block
+            .as_ref()
+            .is_some_and(|(tracks, rows)| rows.contains(&row) && tracks.contains(&track))
+    }
+
+    /// Give the rectangle of `selected_slot` and `anchor` over the tracks in
+    /// `shown` (the grid order), or `None` without a selected slot.
+    fn make_block(&self, shown: &[TrackId]) -> Option<Block> {
+        let (track, row) = self.selected_slot?;
+        let (other, other_row) = self.anchor.unwrap_or((track, row));
+        let a = shown.iter().position(|&t| t == track)?;
+        let b = shown.iter().position(|&t| t == other)?;
+        Some((
+            shown[a.min(b)..=a.max(b)].to_vec(),
+            row.min(other_row)..row.max(other_row) + 1,
+        ))
+    }
+}
+
+/// Give the tracks that the grid shows: the tracks of folded groups do not show.
+fn shown_tracks(project: &Project) -> Vec<TrackId> {
+    project
+        .tracks()
+        .iter()
+        .filter(|t| !project.is_hidden(t.id))
+        .map(|t| t.id)
+        .collect()
 }
 
 /// Show the toolbar, the grid and the settings windows. Add the actions of the user to `actions`.
@@ -174,11 +255,17 @@ pub fn show(
 ) {
     // Without a selection the device panel shows the armed track: the hint follows it.
     state.selected_track = selected.or_else(|| controller.armed_track());
-    // A slot that is now empty or gone is not selected.
-    state.selected_slot = state
-        .selected_slot
-        .filter(|&(track, scene)| controller.project().slot(track, scene).is_some());
-    toolbar(ui, controller, actions);
+    // A slot of a track that is gone or hidden, or under the last row, is not selected.
+    let shown = shown_tracks(controller.project());
+    let rows = row_count(controller.project());
+    let valid = |cell: &Cell| shown.contains(&cell.0) && cell.1 < rows;
+    state.selected_slot = state.selected_slot.filter(valid);
+    state.anchor = state
+        .anchor
+        .filter(valid)
+        .filter(|_| state.selected_slot.is_some());
+    state.block = state.make_block(&shown);
+    toolbar(ui, controller, state, actions);
     ui.separator();
 
     state.slot_rects.clear();
@@ -241,7 +328,7 @@ pub fn show(
     }
     state.held = down_now;
 
-    keys(ui, controller, state, actions);
+    keys(ui, controller, state, &shown, actions);
     scene_window(ui.ctx(), controller, state, actions);
     launch_window(ui.ctx(), controller, state, actions);
 }
@@ -358,6 +445,10 @@ fn grid(
                     header.scroll_to_me(None);
                     state.scroll_to = None;
                 }
+                if header.clicked() {
+                    // The Delete key then removes the track, not the clips of a slot.
+                    state.select_none();
+                }
             }
             ui.end_row();
 
@@ -367,20 +458,35 @@ fn grid(
                 // grid costs only the rows that show.
                 let top = ui.cursor().min.y;
                 let held_here = state.held.is_some_and(|(_, row)| row == scene);
+                // The row of the slot that the keys selected: the grid scrolls to it.
+                let target_here = state.scroll_to_slot.is_some_and(|(_, row)| row == scene);
                 if (top > view.bottom() || top + CELL_HEIGHT < view.top()) && !held_here {
-                    ui.allocate_exact_size(vec2(1.0, CELL_HEIGHT), Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(vec2(1.0, CELL_HEIGHT), Sense::hover());
+                    if target_here {
+                        // The next frame shows the row and scrolls to the slot.
+                        ui.scroll_to_rect(rect, None);
+                    }
                     ui.end_row();
                     continue;
                 }
                 match project.scenes().get(scene) {
                     Some(model) => scene_cell(ui, controller, scene, model, time, state, actions),
-                    None => free_scene_cell(ui, scene, actions),
+                    None => free_scene_cell(ui, scene, state, actions),
                 }
                 for &track in &shown {
                     let cell = (track.id, scene);
                     // The slots right of the view: nothing of the row shows there.
-                    if ui.cursor().min.x > view.right() && state.held != Some(cell) {
+                    if ui.cursor().min.x > view.right() && state.held != Some(cell) && !target_here
+                    {
                         break;
+                    }
+                    if state.scroll_to_slot == Some(cell) {
+                        let place = egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            vec2(CELL_WIDTH, CELL_HEIGHT),
+                        );
+                        ui.scroll_to_rect(place, None);
+                        state.scroll_to_slot = None;
                     }
                     // A slot out of view keeps its place and skips its
                     // texts and widgets: a big grid costs only what shows.
@@ -429,7 +535,40 @@ fn grid(
                 }
                 ui.end_row();
             }
+            if state.mixer_row && !shown.is_empty() {
+                mixer_row(ui, controller, &shown, view, actions);
+            }
         });
+}
+
+/// Show the mixer row under the grid: a volume and a pan slider for each column.
+fn mixer_row(
+    ui: &mut Ui,
+    controller: &Controller,
+    shown: &[&TrackModel],
+    view: Rect,
+    actions: &mut Vec<Action>,
+) {
+    ui.label("Mixer");
+    for track in shown {
+        if ui.cursor().min.x > view.right() {
+            break;
+        }
+        ui.vertical(|ui| {
+            ui.set_width(CELL_WIDTH);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let target = ChannelTarget::Track(track.id);
+            track_controls::mix_sliders(
+                ui,
+                controller,
+                target,
+                &track.channel,
+                CELL_WIDTH,
+                actions,
+            );
+        });
+    }
+    ui.end_row();
 }
 
 /// Show the stop button of a track under the grid.
@@ -457,7 +596,7 @@ fn stop_cell(ui: &mut Ui, track: TrackId) -> Response {
 
 /// Show the toolbar in groups: the launch grid, launch and stop, record,
 /// scenes and tracks.
-fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         let label = ui.label("Launch grid");
         let mut quantization = controller.settings().launch_quantization;
@@ -529,13 +668,17 @@ fn toolbar(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         ui.menu_button("+ Track", |ui| menus::add_menu(ui, controller, actions))
             .response
             .hint("Add an audio track, a MIDI track or a return track. Right-click the empty area for the same menu.");
+        ui.separator();
+        ui.checkbox(&mut state.mixer_row, "Mixer row")
+            .hint("Show a volume and a pan slider under each track column");
     });
 }
 
 /// Show the scene keys and the MIDI learn items for the scene buttons.
 fn scene_keys_menu(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
-    ui.label("Up and Down: select the scene above or below.");
-    ui.label("Enter: launch the selected scene.");
+    ui.label("Up and Down: select the scene above or below (also with a selected slot).");
+    ui.label("Left and Right: select a slot. Left of the first track: the scene.");
+    ui.label("Enter: launch the selected slot, or the selected scene.");
     ui.separator();
     let targets = [
         (
@@ -577,9 +720,22 @@ pub(super) fn learn_items(
     super::params::key_items(ui, controller, target, actions);
 }
 
-/// The keys of the Session view: scene selection, scene launch and the
-/// selected slot (copy, paste, duplicate, clear, W for warp).
-fn keys(ui: &Ui, controller: &Controller, state: &SessionUi, actions: &mut Vec<Action>) {
+/// The keys of the Session view: the slot and scene selection, the launch,
+/// the edits of the selected block, W for warp. `shown` is the tracks of the
+/// grid in their order.
+fn keys(
+    ui: &Ui,
+    controller: &Controller,
+    state: &mut SessionUi,
+    shown: &[TrackId],
+    actions: &mut Vec<Action>,
+) {
+    // The release of Enter ends a gate or repeat launch, also after a focus change.
+    if ui.input(|i| i.key_released(Key::Enter))
+        && let Some((track, scene)) = state.enter_held.take()
+    {
+        actions.push(Action::ReleaseSlot(track, scene));
+    }
     if ui.ctx().egui_wants_keyboard_input() {
         return;
     }
@@ -596,42 +752,126 @@ fn keys(ui: &Ui, controller: &Controller, state: &SessionUi, actions: &mut Vec<A
         let clip = ClipRef::Slot(track, scene);
         actions.push(super::audio_panel::warp_action(clip, audio.warp.is_none()));
     }
-    let (up, down, enter, copy, paste, duplicate, delete) = ui.input(|input| {
-        let command = input.modifiers.command;
-        let plain = !input.modifiers.any();
-        (
-            plain && input.key_pressed(Key::ArrowUp),
-            plain && input.key_pressed(Key::ArrowDown),
-            plain && input.key_pressed(Key::Enter),
-            command && input.key_pressed(Key::C),
-            command && input.key_pressed(Key::V),
-            command && input.key_pressed(Key::D),
-            input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
-        )
+    let keys = ui.input(|input| {
+        let modifiers = input.modifiers;
+        // Shift is allowed: Shift and an arrow make a rectangle.
+        let arrows = !modifiers.command && !modifiers.alt;
+        let step =
+            |key: Key, step: (isize, isize)| (arrows && input.key_pressed(key)).then_some(step);
+        let command = |key: Key| modifiers.command && input.key_pressed(key);
+        SlotKeys {
+            step: step(Key::ArrowUp, (0, -1))
+                .or_else(|| step(Key::ArrowDown, (0, 1)))
+                .or_else(|| step(Key::ArrowLeft, (-1, 0)))
+                .or_else(|| step(Key::ArrowRight, (1, 0))),
+            extend: modifiers.shift,
+            enter: !modifiers.any() && input.key_pressed(Key::Enter),
+            copy: command(Key::C),
+            cut: command(Key::X),
+            paste: command(Key::V),
+            duplicate: command(Key::D),
+            delete: input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
+        }
     });
-    if up {
-        actions.push(Action::MoveSceneSelection(-1));
+    if let Some(step) = keys.step {
+        move_selection(controller, state, shown, step, keys.extend, actions);
     }
-    if down {
-        actions.push(Action::MoveSceneSelection(1));
+    if keys.enter {
+        match state.selected_slot {
+            Some((track, scene)) if scene < controller.project().scenes().len() => {
+                if let Some(model) = controller.project().track(track) {
+                    actions.push(press_action(controller, model, scene));
+                    state.enter_held = Some((track, scene));
+                }
+            }
+            Some(_) => {}
+            None => actions.push(Action::LaunchSelectedScene),
+        }
     }
-    if enter {
-        actions.push(Action::LaunchSelectedScene);
-    }
-    let Some((track, scene)) = state.selected_slot else {
+    let Some((tracks, rows)) = state.block.clone() else {
         return;
     };
-    if copy {
-        actions.push(Action::CopySlot(track, scene));
+    if keys.copy {
+        actions.push(Action::CopySlots(tracks.clone(), rows.clone()));
     }
-    if paste {
-        actions.push(Action::PasteSlot(track, scene));
+    if keys.cut {
+        actions.push(Action::CutSlots(tracks.clone(), rows.clone()));
     }
-    if duplicate {
-        actions.push(Action::DuplicateSlot(track, scene));
+    if keys.paste {
+        actions.push(Action::PasteSlot(tracks[0], rows.start));
     }
-    if delete {
-        actions.push(Action::ClearSlot(track, scene));
+    if keys.duplicate {
+        actions.push(Action::DuplicateSlots(tracks.clone(), rows.clone()));
+    }
+    if keys.delete {
+        actions.push(Action::ClearSlots(tracks, rows));
+    }
+}
+
+/// The Session keys that a frame got.
+struct SlotKeys {
+    /// The arrow key as a step (column, row), or `None`.
+    step: Option<(isize, isize)>,
+    /// Shift is down: the arrow key makes a rectangle.
+    extend: bool,
+    enter: bool,
+    copy: bool,
+    cut: bool,
+    paste: bool,
+    duplicate: bool,
+    delete: bool,
+}
+
+/// Move the selected slot by `step` (column, row) over the tracks in
+/// `shown` and the rows of the grid. Left of the first track is the scene
+/// column: then no slot is selected and Up and Down move the selected scene.
+/// With `extend`, the slot before the move stays the other corner of a
+/// rectangle. The selected scene follows the row, and the grid scrolls to the slot.
+fn move_selection(
+    controller: &Controller,
+    state: &mut SessionUi,
+    shown: &[TrackId],
+    (columns, rows): (isize, isize),
+    extend: bool,
+    actions: &mut Vec<Action>,
+) {
+    let project = controller.project();
+    let row_total = row_count(project);
+    let scenes = project.scenes().len();
+    if row_total == 0 {
+        return;
+    }
+    // The column -1 is the scene column.
+    let column = state
+        .selected_slot
+        .and_then(|(track, _)| shown.iter().position(|&t| t == track))
+        .map_or(-1, |index| index as isize);
+    let row = state
+        .selected_slot
+        .map_or(controller.selected_scene(), |(_, row)| row);
+    // A rectangle has no scene cells.
+    let first = if extend && column >= 0 { 0 } else { -1 };
+    let new_column = (column + columns).clamp(first, shown.len() as isize - 1);
+    if new_column < 0 {
+        state.select_none();
+        if rows != 0 {
+            actions.push(Action::MoveSceneSelection(rows));
+        } else if row < scenes {
+            actions.push(Action::SelectScene(row));
+        }
+        return;
+    }
+    let new_row = row.saturating_add_signed(rows).min(row_total - 1);
+    let cell = (shown[new_column as usize], new_row);
+    // The first Shift move keeps the slot before it as the other corner.
+    let corner = state.anchor.or(state.selected_slot);
+    state.select(cell);
+    if extend {
+        state.anchor = corner.filter(|&c| c != cell);
+    }
+    state.scroll_to_slot = Some(cell);
+    if new_row < scenes && new_row != controller.selected_scene() {
+        actions.push(Action::SelectScene(new_row));
     }
 }
 
@@ -723,6 +963,7 @@ fn scene_cell(
         actions.push(Action::OpenSceneRename(scene));
     } else if name.clicked() {
         actions.push(Action::SelectScene(scene));
+        state.select_none();
     }
     name.dnd_set_drag_payload(SceneDrag(scene));
     let whole = launch.union(name);
@@ -737,7 +978,7 @@ fn scene_cell(
 
 /// Show the scene button of a free row: a click on it makes the row a scene
 /// (with the free rows above it), and the launch area launches it.
-fn free_scene_cell(ui: &mut Ui, scene: usize, actions: &mut Vec<Action>) {
+fn free_scene_cell(ui: &mut Ui, scene: usize, state: &mut SessionUi, actions: &mut Vec<Action>) {
     let rect = cell_rect(ui);
     let (launch_rect, body) = cell_parts(rect);
     let id = egui::Id::unique(("session free scene", scene));
@@ -766,6 +1007,7 @@ fn free_scene_cell(ui: &mut Ui, scene: usize, actions: &mut Vec<Action>) {
     } else if name.clicked() {
         actions.push(Action::AddScenes(scene + 1));
         actions.push(Action::SelectScene(scene));
+        state.select_none();
     }
 }
 
@@ -888,7 +1130,8 @@ fn scene_menu(
     }
 }
 
-/// Show the header of a track: the color, the arm button and the name, with the track menu.
+/// Show the header of a track: the color, the name, the instrument, and the
+/// arm, mute and solo buttons, with the track menu.
 /// A selected header has the track color as its background. Give the response of the header.
 fn track_header(
     ui: &mut Ui,
@@ -921,9 +1164,9 @@ fn track_header(
             egui::Frame::new()
         };
         frame.show(ui, |ui| {
-            // Two lines: the color, the handle and the name on the full
-            // width, then the instrument, its badge, the arm button and the
-            // MIDI activity under the name.
+            // Three lines: the color, the handle and the name on the full
+            // width, then the instrument, its badge and the MIDI activity
+            // under the name, then the arm, mute and solo buttons.
             ui.vertical(|ui| {
                 ui.set_width(CELL_WIDTH - 2.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -953,7 +1196,14 @@ fn track_header(
                     .inner;
                 ui.horizontal(|ui| {
                     ui.add_space((name_left - ui.cursor().left()).max(0.0));
-                    header_contents(ui, controller, track, actions);
+                    header_contents(ui, controller, track);
+                });
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add_space((name_left - ui.cursor().left()).max(0.0));
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.spacing_mut().button_padding = vec2(1.0, 0.0);
+                    track_controls::buttons(ui, controller, track, true, KIT_BUTTON, actions);
                 });
             });
         });
@@ -973,16 +1223,11 @@ fn track_header(
     response
 }
 
-/// Show the instrument of a track with its badge, then the arm button and
-/// the MIDI activity of a MIDI track at the right end.
-fn header_contents(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: &TrackModel,
-    actions: &mut Vec<Action>,
-) {
-    // The arm button and the activity dot take this width at the right end.
-    let tail = if track.is_midi() { 26.0 } else { 0.0 };
+/// Show the instrument of a track with its badge, then the MIDI activity of
+/// a MIDI track at the right end.
+fn header_contents(ui: &mut Ui, controller: &Controller, track: &TrackModel) {
+    // The activity dot takes this width at the right end.
+    let tail = if track.is_midi() { 12.0 } else { 0.0 };
     let badge = super::synth_skin::badge_size(ui, track).x + 4.0;
     // A selectable label takes the clicks: the header background must get them.
     let label = ui
@@ -1004,19 +1249,6 @@ fn header_contents(
         super::synth_skin::BADGE_FONT,
     );
     if track.is_midi() {
-        ui.spacing_mut().button_padding = vec2(1.0, 0.0);
-        let arm = RichText::new("●").small().color(if track.armed {
-            Color32::from_rgb(230, 60, 60)
-        } else {
-            Color32::GRAY
-        });
-        if ui
-            .selectable_label(track.armed, arm)
-            .hint("Arm: the track records its MIDI input. Ctrl+click arms more than one track.")
-            .clicked()
-        {
-            actions.push(super::routing::arm_action(ui, track));
-        }
         sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
             .hint("MIDI activity: lights up when a note starts");
     }
@@ -1214,7 +1446,7 @@ fn slot_cell(
     if let Some(from) = super::dnd::take::<Cell>(&whole) {
         let copy = ui.input(|input| input.modifiers.command);
         actions.push(Action::MoveSlot(*from, cell, copy));
-        state.selected_slot = Some(cell);
+        state.select(cell);
     }
     if whole.dnd_hover_payload::<Cell>().is_some() {
         drop_frame(ui, rect);
@@ -1274,8 +1506,8 @@ fn full_slot(
         _ => slot_fill(slot_state, time).unwrap_or(Color32::from_gray(75)),
     };
     let mut plate = Plate::full(fill, launch.hovered() || name.hovered());
-    if state.selected_slot == Some(cell) {
-        plate.stroke = Stroke::new(2.0, Color32::WHITE);
+    if state.is_selected(cell) {
+        plate.stroke = SELECTED_STROKE;
     }
     paint_cell(ui, rect, plate, state_mark(slot_state), Color32::WHITE);
     paint_text(ui, text_area(body), slot_label(slot, ui.style()));
@@ -1292,7 +1524,7 @@ fn full_slot(
     if name.double_clicked() {
         actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
     } else if name.clicked() {
-        state.selected_slot = Some(cell);
+        state.select(cell);
         actions.push(Action::SelectClip(ClipRef::Slot(track, scene)));
     }
     name.dnd_set_drag_payload(cell);
@@ -1372,10 +1604,13 @@ fn empty_slot(
         || add.as_ref().is_some_and(Response::hovered)
         || record.as_ref().is_some_and(Response::hovered);
 
-    let plate = match slot_fill(slot_state, time) {
+    let mut plate = match slot_fill(slot_state, time) {
         Some(fill) => Plate::full(fill, hovered),
         None => Plate::empty(ui, hovered),
     };
+    if state.is_selected(cell) {
+        plate.stroke = Stroke::new(SELECTED_STROKE.width, ui.visuals().strong_text_color());
+    }
     paint_cell(ui, rect, plate, "■", mark_color(ui, stop.hovered()));
     if let Some(text) = &busy {
         paint_text(ui, text_area(body), plain_job(ui, text, Color32::WHITE));
@@ -1410,7 +1645,7 @@ fn empty_slot(
         if track_model.is_midi() {
             actions.push(Action::InsertMidiClip(track, scene));
             actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
-            state.selected_slot = Some(cell);
+            state.select(cell);
         } else {
             actions.push(Action::OpenSlotDialog(track, scene));
         }
@@ -1421,7 +1656,7 @@ fn empty_slot(
         actions.push(Action::CancelSlotRecord(track));
         actions.push(Action::InsertMidiClip(track, scene));
         actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
-        state.selected_slot = Some(cell);
+        state.select(cell);
     }
     let press = if stop.is_pointer_button_down_on() {
         Some(Action::PressSlot(track, scene))

@@ -239,7 +239,7 @@ Channel strip of a track, from top to bottom:
 |---------------|-------------------------------------------------------------------|
 | Color bar     | The track color. Select it in the track menu.                     |
 | ✕ and name    | Remove the track. Hold the pointer on the name to see the file path. A click on the strip selects the track. A right-click opens the track menu. |
-| ● Arm         | Arm the track for recording. See "Arrangement view".              |
+| ●             | Arm an audio track for recording. See "Arrangement view".         |
 | Info line     | The number of timeline clips and the storage. For a disk stream, the number of missed samples. |
 | CPU           | The processing time of the track as a part of the audio time.      |
 | r1, r2 ...    | The send level to each return track in dB. "pre" makes the send pre-fader. Double-click: off. |
@@ -673,7 +673,9 @@ button, the scene buttons and the track button.
 | Capture scene        | Capture and insert scene: a new scene below the selected scene gets a copy of each clip that plays now. |
 | Scene keys           | The keys for the scenes, and MIDI learn for the buttons "launch the selected scene", "scene up" and "scene down". |
 | + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
+| Mixer row            | Show a row under the grid with a small volume slider and a pan slider for each track column. Right-click a slider for MIDI learn. Double-click the pan slider: center. |
 | Track header         | Click: select the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
+| ● M S (track header) | Arm, mute and solo the track. Ctrl+click "S": solo this track only. Ctrl+click "●": arm one more MIDI track. Right-click "M" or "S": MIDI learn. The Arrangement view and the Mixer have the same buttons, colors and hints. |
 | ■ (last row)         | Stop the session clip of this track at the next grid step.   |
 
 ### Clip slots
@@ -823,12 +825,19 @@ transport cancel the scene follow action.
 
 | Keys                   | Function                                             |
 |------------------------|------------------------------------------------------|
-| Up, Down               | Select the scene above or below.                     |
-| Enter                  | Launch the selected scene.                           |
-| Ctrl+C                 | Copy the clip of the selected slot.                  |
-| Ctrl+V                 | Paste the copied clip into the selected slot.        |
-| Ctrl+D                 | Duplicate the clip of the selected slot into the slot below. |
-| Delete                 | Clear the selected slot. Without a selected slot, Delete removes the selected track. |
+| Left, Right            | Move the selected slot to the track on the left or on the right. Left of the first track is the scene column: then no slot is selected. |
+| Up, Down               | Move the selected slot to the row above or below. The selected scene follows. In the scene column: select the scene above or below. |
+| Shift+Left, Right, Up, Down | Select a rectangle of slots. The slot before the first Shift move is a corner. |
+| Enter                  | Launch the selected slot (an empty slot stops its track). In the scene column: launch the selected scene. |
+| Ctrl+C                 | Copy the selected slots. The empty slots of the rectangle stay in the copy. |
+| Ctrl+X                 | Copy the selected slots, then empty them.            |
+| Ctrl+V                 | Paste the copy with its top left slot at the selected slot. The columns go to the next tracks. Free rows become scenes. The empty slots of the copy do not change the slots under them. |
+| Ctrl+D                 | Put a copy of the selected slots under them. If a slot there is full, new scenes under the rectangle get the copy. |
+| Delete                 | Clear the selected slots. Without a selected slot (a click on a track header or a scene), Delete removes the selected track. |
+
+Each edit of the selected slots is one undo step. The grid scrolls to the
+selected slot. A selected slot has a frame, also when it is empty. A click
+on a clip name selects one slot.
 
 MIDI learn for scenes: "Scene keys" in the toolbar, and "MIDI learn: launch
 this scene" in the scene menu. Click the item, then press a button on your
@@ -990,7 +999,7 @@ Clip loop and warp:
 Arrangement recording ("● Rec" or `rec on` in the console):
 
 1. Arm the audio tracks that record the input ("●" in the track header or
-   "● Arm" in the mixer).
+   "●" in the mixer).
 2. Push "● Rec". If the transport is stopped, it starts.
 3. The audio input goes into a WAV file (32-bit float) in the recording
    folder. The session clips that you launch go to the timeline of their tracks.
@@ -1576,7 +1585,7 @@ output.
 
 Each MIDI track has these MIDI settings (mixer strip):
 
-- ● Arm: the track records its MIDI input. A click arms only this MIDI
+- ● (arm): the track records its MIDI input. A click arms only this MIDI
   track. Ctrl+click arms more than one track.
 - Monitor In / Auto / Off: the track plays its MIDI input always, only when
   it is armed (default), or never.

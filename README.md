@@ -1783,6 +1783,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
+| `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
 | `src/settings.rs`     | User settings file and platform folders       |
 | `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
 | `src/controller/presets.rs` | Load, step and save the presets of a device |

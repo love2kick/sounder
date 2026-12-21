@@ -66,6 +66,7 @@ mod synth_skin;
 mod synth_ui;
 mod tabs;
 mod tools;
+mod track_controls;
 mod transport;
 mod ui_driver;
 mod wake_watch;
@@ -3969,7 +3970,9 @@ fn idle_key_text(key: EditKey, clipboard: bool) -> Option<&'static str> {
         EditKey::Copy => {
             Some("Ctrl+C: nothing is selected. Select a clip, a slot or a device first.")
         }
-        EditKey::Cut => Some("Ctrl+X: nothing is selected. Select a clip or a device first."),
+        EditKey::Cut => {
+            Some("Ctrl+X: nothing is selected. Select a clip, a slot or a device first.")
+        }
         EditKey::Duplicate => Some("Ctrl+D: select a clip, a slot or a device first."),
         EditKey::Delete => Some("Delete: select a clip, a slot or a device first."),
     }

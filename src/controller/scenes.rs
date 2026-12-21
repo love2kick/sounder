@@ -4,6 +4,7 @@
 //! of the MIDI learn connections for scenes. Each scene and slot edit is an
 //! undo step.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use sounder_core::time::TimeSignature;
@@ -22,9 +23,13 @@ pub(super) struct SceneState {
     pub selected: usize,
     /// The last scene state from the engine.
     pub status: SceneStatus,
-    /// The copied clip slot.
-    pub clipboard: Option<SlotModel>,
+    /// The copied block of slots: one column for each track, one entry for
+    /// each row (`None` for an empty slot).
+    pub clipboard: Option<SlotBlock>,
 }
+
+/// A block of slots: one column for each track, one entry for each row.
+pub type SlotBlock = Vec<Vec<Option<SlotModel>>>;
 
 impl Controller {
     /// The scene state from the engine: the playing scene and the queued scene.
@@ -277,9 +282,59 @@ impl Controller {
     ///
     /// Gives a message if the slot is empty or does not exist.
     pub fn copy_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
-        let slot = self.slot_mut(track, scene)?.clone();
-        self.scenes.clipboard = Some(slot);
+        self.slot_mut(track, scene)?;
+        self.copy_slots(&[track], scene..scene + 1)
+    }
+
+    /// Copy the slots of `tracks` in the rows `rows`, with their empty slots.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if all these slots are empty.
+    pub fn copy_slots(&mut self, tracks: &[TrackId], rows: Range<usize>) -> Result<(), String> {
+        let block = self.slot_block(tracks, rows);
+        if block.iter().flatten().all(Option::is_none) {
+            return Err("The selected slots are empty. Select a clip first.".to_owned());
+        }
+        self.scenes.clipboard = Some(block);
         Ok(())
+    }
+
+    /// Copy the slots of `tracks` in the rows `rows`, then empty them. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if all these slots are empty.
+    pub fn cut_slots(&mut self, tracks: &[TrackId], rows: Range<usize>) -> Result<(), String> {
+        self.copy_slots(tracks, rows.clone())?;
+        self.clear_slots(tracks, rows);
+        Ok(())
+    }
+
+    /// Empty the slots of `tracks` in the rows `rows` as one undo step. Free
+    /// rows and empty slots are skipped. Give the number of removed clips.
+    pub fn clear_slots(&mut self, tracks: &[TrackId], rows: Range<usize>) -> usize {
+        let full: Vec<(TrackId, usize)> = tracks
+            .iter()
+            .flat_map(|&track| rows.clone().map(move |row| (track, row)))
+            .filter(|&(track, row)| self.project.slot(track, row).is_some())
+            .collect();
+        if full.is_empty() {
+            return 0;
+        }
+        self.checkpoint(
+            if full.len() == 1 {
+                "Clear slot"
+            } else {
+                "Clear slots"
+            },
+            None,
+        );
+        for &(track, row) in &full {
+            let _ = self.project.set_slot(track, row, None);
+        }
+        self.rebuild_graph();
+        full.len()
     }
 
     /// Tell if a slot clip is copied.
@@ -287,22 +342,68 @@ impl Controller {
         self.scenes.clipboard.is_some()
     }
 
-    /// Put the copied clip into a slot. The slot can be full: the copy replaces its clip.
+    /// The number of rows of the copied block of slots, 0 without a copy.
+    pub fn slot_clipboard_rows(&self) -> usize {
+        self.scenes
+            .clipboard
+            .as_ref()
+            .and_then(|block| block.first())
+            .map_or(0, Vec::len)
+    }
+
+    /// Put the copied block of slots with its top left slot at a slot, as one
+    /// undo step. The columns go to the next visible tracks, the copy replaces
+    /// full slots. Empty slots of the copy, rows under the last scene and
+    /// clips that do not fit a track are skipped.
     ///
     /// # Errors
     ///
-    /// Gives a message if nothing is copied, the slot does not exist or the
-    /// clip type does not fit the track.
+    /// Gives a message if nothing is copied, the slot does not exist or no
+    /// clip of the copy fits.
     pub fn paste_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
-        let slot = self
+        let block = self
             .scenes
             .clipboard
             .clone()
             .ok_or("No clip is copied. Copy a clip first.")?;
         self.check_slot(track, scene)?;
-        let slot = self.fitted_slot(slot, track)?;
-        self.checkpoint("Paste clip", None);
-        let _ = self.project.set_slot(track, scene, Some(slot));
+        let columns: Vec<TrackId> = self
+            .project
+            .tracks()
+            .iter()
+            .map(|t| t.id)
+            .skip_while(|&id| id != track)
+            .filter(|&id| !self.project.is_hidden(id))
+            .collect();
+        let scenes = self.project.scenes().len();
+        let mut fitted = Vec::new();
+        let mut error = None;
+        for (&target, column) in columns.iter().zip(block) {
+            for (offset, slot) in column.into_iter().enumerate() {
+                let row = scene + offset;
+                let Some(slot) = slot.filter(|_| row < scenes) else {
+                    continue;
+                };
+                match self.fitted_slot(slot, target) {
+                    Ok(slot) => fitted.push((target, row, slot)),
+                    Err(text) => error = error.or(Some(text)),
+                }
+            }
+        }
+        if fitted.is_empty() {
+            return Err(error.unwrap_or_else(|| "No clip of the copy fits here.".to_owned()));
+        }
+        self.checkpoint(
+            if fitted.len() == 1 {
+                "Paste clip"
+            } else {
+                "Paste clips"
+            },
+            None,
+        );
+        for (target, row, slot) in fitted {
+            let _ = self.project.set_slot(target, row, Some(slot));
+        }
         self.rebuild_graph();
         Ok(())
     }
@@ -314,22 +415,72 @@ impl Controller {
     ///
     /// Gives a message if the slot is empty or does not exist.
     pub fn duplicate_slot(&mut self, track: TrackId, scene: usize) -> Result<usize, String> {
-        let slot = self.slot_mut(track, scene)?.clone();
-        let below = scene + 1;
-        let free = below < self.project.scenes().len() && self.project.slot(track, below).is_none();
+        self.slot_mut(track, scene)?;
+        self.duplicate_slots(&[track], scene..scene + 1)
+    }
+
+    /// Put a copy of the slots of `tracks` in the rows `rows` under them, as
+    /// one undo step. If a slot there is full or does not exist, new scenes
+    /// under the rows get the copy. Give the first row of the copy.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if all these slots are empty.
+    pub fn duplicate_slots(
+        &mut self,
+        tracks: &[TrackId],
+        rows: Range<usize>,
+    ) -> Result<usize, String> {
+        let block = self.slot_block(tracks, rows.clone());
+        if block.iter().flatten().all(Option::is_none) {
+            return Err("The selected slots are empty. Select a clip first.".to_owned());
+        }
+        let below = rows.end;
+        let height = rows.len();
+        let free = below + height <= self.project.scenes().len()
+            && tracks.iter().all(|&track| {
+                (below..below + height).all(|row| self.project.slot(track, row).is_none())
+            });
         let map = scene_map(self.project.scenes().len(), |order| {
             if !free {
-                order.insert(below, None);
+                order.splice(below..below, std::iter::repeat_n(None, height));
             }
         });
-        self.checkpoint("Duplicate clip", None);
+        self.checkpoint(
+            if height * tracks.len() == 1 {
+                "Duplicate clip"
+            } else {
+                "Duplicate clips"
+            },
+            None,
+        );
         if !free {
-            let name = format!("Scene {}", self.project.scenes().len() + 1);
-            self.project.insert_scene(below, SceneModel::new(name));
+            for row in below..below + height {
+                let name = format!("Scene {}", self.project.scenes().len() + 1);
+                self.project.insert_scene(row, SceneModel::new(name));
+            }
         }
-        let _ = self.project.set_slot(track, below, Some(slot));
+        for (&track, column) in tracks.iter().zip(block) {
+            for (offset, slot) in column.into_iter().enumerate() {
+                if slot.is_some() {
+                    let _ = self.project.set_slot(track, below + offset, slot);
+                }
+            }
+        }
         self.rebuild_after_scene_change(map);
         Ok(below)
+    }
+
+    /// Give the slots of `tracks` in the rows `rows`: one column for each track.
+    fn slot_block(&self, tracks: &[TrackId], rows: Range<usize>) -> SlotBlock {
+        tracks
+            .iter()
+            .map(|&track| {
+                rows.clone()
+                    .map(|row| self.project.slot(track, row).cloned())
+                    .collect()
+            })
+            .collect()
     }
 
     /// Move the clip of a slot to another slot, also on another track. With
@@ -819,6 +970,57 @@ mod tests {
             .unwrap();
         assert!(controller.project().slot(TrackId(2), 0).is_some());
         assert!(controller.project().slot(TrackId(2), 2).is_some());
+    }
+
+    /// U-4: a block of slots copies, pastes, duplicates and clears as one undo step each.
+    #[test]
+    fn blocks_of_slots_copy_paste_duplicate_and_clear() {
+        let mut controller = setup();
+        controller
+            .add_track(
+                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth))),
+                None,
+            )
+            .unwrap();
+        let midi = [TrackId(2), TrackId(3)];
+        for (track, row, name) in [(midi[0], 1, "b"), (midi[1], 0, "c")] {
+            controller
+                .project
+                .set_slot(track, row, Some(midi_slot(name)))
+                .unwrap();
+        }
+        let full =
+            |c: &Controller, track: TrackId, row: usize| c.project().slot(track, row).is_some();
+        // An empty block copies nothing.
+        assert!(controller.copy_slots(&midi, 2..4).is_err());
+        controller.copy_slots(&midi, 0..2).unwrap();
+        assert_eq!(controller.slot_clipboard_rows(), 2);
+
+        // The two rows under the block do not exist: two new scenes get the copy.
+        assert_eq!(controller.duplicate_slots(&midi, 0..2), Ok(2));
+        assert_eq!(controller.project().scenes().len(), 4);
+        assert!(full(&controller, midi[0], 2) && full(&controller, midi[0], 3));
+        assert!(full(&controller, midi[1], 2) && !full(&controller, midi[1], 3));
+        controller.undo().unwrap();
+        assert_eq!(controller.project().scenes().len(), 2);
+
+        // The clear of the block is one undo step.
+        assert_eq!(controller.clear_slots(&midi, 0..2), 3);
+        assert!((0..2).all(|row| midi.iter().all(|&t| !full(&controller, t, row))));
+        assert_eq!(controller.clear_slots(&midi, 0..2), 0);
+        controller.undo().unwrap();
+        assert_eq!(controller.project().slot(midi[0], 1).unwrap().name, "b");
+        assert!(full(&controller, midi[1], 0));
+
+        // The paste starts at the audio track: the MIDI column does not fit
+        // and is skipped, the second column goes to track 2.
+        controller.paste_slot(TrackId(1), 0).unwrap();
+        assert!(!full(&controller, TrackId(1), 0));
+        assert_eq!(controller.project().slot(midi[0], 0).unwrap().name, "c");
+        controller.cut_slots(&midi, 0..1).unwrap();
+        assert!(!full(&controller, midi[0], 0) && !full(&controller, midi[1], 0));
+        controller.undo().unwrap();
+        assert!(full(&controller, midi[0], 0) && full(&controller, midi[1], 0));
     }
 
     #[test]

@@ -4724,3 +4724,211 @@ fn a_recent_project_button_opens_the_project() {
     assert_eq!(controller(&harness).project().tracks().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Give the first two tracks of the Session grid.
+fn first_two_tracks(harness: &Harness<'static, SounderApp>) -> [TrackId; 2] {
+    let project = controller(harness).project();
+    let shown: Vec<TrackId> = project
+        .tracks()
+        .iter()
+        .filter(|t| !project.is_hidden(t.id))
+        .map(|t| t.id)
+        .collect();
+    [shown[0], shown[1]]
+}
+
+/// Give the button `label` in the Session header of `track`: in the column
+/// of the track, above the first slot.
+fn session_header_button(
+    harness: &Harness<'static, SounderApp>,
+    label: &str,
+    track: TrackId,
+) -> Rect {
+    let slot = harness
+        .state()
+        .session
+        .slot_rect((track, 0))
+        .expect("the first slot shows");
+    rects_of(harness, label)
+        .into_iter()
+        .find(|r| slot.x_range().contains(r.center().x) && r.bottom() <= slot.top())
+        .unwrap_or_else(|| panic!("the Session header of {track} has {label}"))
+}
+
+/// U-3: S in a Session header solos the track, Ctrl+click on a second S
+/// leaves one solo, M mutes the track.
+#[test]
+fn session_header_solo_ctrl_click_and_mute() {
+    let mut harness = window();
+    let tracks = first_two_tracks(&harness);
+    let channel = |h: &Harness<'static, SounderApp>, track: TrackId| {
+        controller(h).project().track(track).unwrap().channel
+    };
+    let solo = session_header_button(&harness, "S", tracks[0]);
+    click_at(&mut harness, solo.center(), Modifiers::NONE);
+    assert!(channel(&harness, tracks[0]).solo);
+    let solo = session_header_button(&harness, "S", tracks[1]);
+    click_at(&mut harness, solo.center(), Modifiers::COMMAND);
+    assert!(!channel(&harness, tracks[0]).solo && channel(&harness, tracks[1]).solo);
+    let mute = session_header_button(&harness, "M", tracks[0]);
+    click_at(&mut harness, mute.center(), Modifiers::NONE);
+    assert!(channel(&harness, tracks[0]).mute);
+}
+
+/// U-3: the M buttons of the Session, Arrangement and Mixer views give one hint.
+#[test]
+fn the_three_views_give_the_same_mute_hint() {
+    let mut harness = window();
+    for view in [View::Session, View::Arrangement, View::Mixer] {
+        harness.state_mut().view = view;
+        frames(&mut harness, 3);
+        let area = harness.state().layout_rects.0;
+        let mute = rects_of(&harness, "M")
+            .into_iter()
+            .find(|r| area.contains(r.center()))
+            .unwrap_or_else(|| panic!("{view:?} has an M button"));
+        play(
+            &mut harness,
+            VecDeque::from([vec![Event::PointerMoved(mute.center())]]),
+        );
+        frames(&mut harness, 2);
+        assert_eq!(
+            harness.state().info_text.as_deref(),
+            Some(super::track_controls::MUTE_HINT),
+            "{view:?}"
+        );
+    }
+}
+
+/// U-3: the mixer row shows a volume slider under each column and keeps the
+/// column widths. A drag of the slider changes the volume of the track.
+#[test]
+fn the_mixer_row_keeps_the_columns_and_sets_the_volume() {
+    let mut harness = short_panel_window();
+    let tracks = first_two_tracks(&harness);
+    let before = harness.state().session.slot_rect((tracks[1], 0)).unwrap();
+    click_exact(&mut harness, "Mixer row");
+    frames(&mut harness, 2);
+    assert!(harness.state().session.mixer_row);
+    assert_eq!(
+        harness.state().session.slot_rect((tracks[1], 0)),
+        Some(before)
+    );
+    let column = harness.state().session.slot_rect((tracks[0], 0)).unwrap();
+    let area = harness.state().layout_rects.0;
+    let volume = |h: &Harness<'static, SounderApp>| {
+        controller(h)
+            .project()
+            .track(tracks[0])
+            .unwrap()
+            .channel
+            .volume
+    };
+    let old = volume(&harness);
+    let slider = harness
+        .query_all_by(|node| node.role() == egui::accesskit::Role::Slider)
+        .map(|node| node.rect())
+        .filter(|r| area.contains(r.center()) && r.top() > column.bottom())
+        .find(|r| column.x_range().contains(r.center().x))
+        .expect("a volume slider under the first column");
+    let from = slider.center();
+    play(
+        &mut harness,
+        ui_driver::drag_events(from, from - Vec2::new(30.0, 0.0), Modifiers::NONE),
+    );
+    frames(&mut harness, 2);
+    assert!(volume(&harness) < old, "{old} → {}", volume(&harness));
+}
+
+/// U-4: Right moves the selected slot to the next track and Enter launches
+/// it. Down moves the row and the selected scene follows. Left of the first
+/// track is the scene column: Enter launches the scene.
+#[test]
+fn arrow_keys_move_the_slot_and_enter_launches_it() {
+    let mut harness = window();
+    let tracks = first_two_tracks(&harness);
+    press_key(&mut harness, Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(
+        harness.state().session.selection(),
+        (Some((tracks[0], 0)), None)
+    );
+    press_key(&mut harness, Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(
+        harness.state().session.selection(),
+        (Some((tracks[1], 0)), None)
+    );
+    controller_mut(&mut harness).sent.clear();
+    press_key(&mut harness, Key::Enter, Modifiers::NONE);
+    let press = format!("{:?}", sounder_engine::Command::PressSlot(tracks[1], 0));
+    assert!(
+        controller(&harness).sent.contains(&press),
+        "{:?}",
+        controller(&harness).sent
+    );
+
+    press_key(&mut harness, Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(
+        harness.state().session.selection(),
+        (Some((tracks[1], 1)), None)
+    );
+    assert_eq!(controller(&harness).selected_scene(), 1);
+    press_key(&mut harness, Key::ArrowLeft, Modifiers::NONE);
+    press_key(&mut harness, Key::ArrowLeft, Modifiers::NONE);
+    assert_eq!(harness.state().session.selection(), (None, None));
+    controller_mut(&mut harness).sent.clear();
+    press_key(&mut harness, Key::Enter, Modifiers::NONE);
+    assert!(
+        controller(&harness)
+            .sent
+            .iter()
+            .any(|c| c.starts_with("LaunchScene(1,")),
+        "{:?}",
+        controller(&harness).sent
+    );
+}
+
+/// U-4: Shift and the arrow keys select 2 × 2 slots. Delete empties the
+/// four slots as one undo step, Ctrl+C and Ctrl+V copy the block to the
+/// free rows under it.
+#[test]
+fn a_block_of_slots_clears_as_one_undo_step_and_pastes() {
+    let (mut harness, tracks) = midi_window();
+    {
+        let controller = controller_mut(&mut harness);
+        controller.add_scenes_until(2);
+        for track in tracks {
+            for row in 0..2 {
+                controller.insert_midi_clip(track, row).unwrap();
+            }
+        }
+    }
+    harness.state_mut().view = View::Session;
+    frames(&mut harness, 3);
+    press_key(&mut harness, Key::ArrowRight, Modifiers::NONE);
+    press_key(&mut harness, Key::ArrowRight, Modifiers::SHIFT);
+    press_key(&mut harness, Key::ArrowDown, Modifiers::SHIFT);
+    assert_eq!(
+        harness.state().session.selection(),
+        (Some((tracks[1], 1)), Some((tracks[0], 0)))
+    );
+    let full = |h: &Harness<'static, SounderApp>, rows: std::ops::Range<usize>| {
+        rows.flat_map(|row| tracks.map(|track| (track, row)))
+            .filter(|&(track, row)| controller(h).project().slot(track, row).is_some())
+            .count()
+    };
+    press_key(&mut harness, Key::C, Modifiers::COMMAND);
+    press_key(&mut harness, Key::Delete, Modifiers::NONE);
+    assert_eq!(full(&harness, 0..2), 0);
+    press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(full(&harness, 0..2), 4);
+
+    press_key(&mut harness, Key::ArrowLeft, Modifiers::NONE);
+    press_key(&mut harness, Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(
+        harness.state().session.selection(),
+        (Some((tracks[0], 2)), None)
+    );
+    press_key(&mut harness, Key::V, Modifiers::COMMAND);
+    assert_eq!(controller(&harness).project().scenes().len(), 4);
+    assert_eq!(full(&harness, 2..4), 4);
+}

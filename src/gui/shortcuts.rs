@@ -527,17 +527,35 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Click + clip, + file…, ● rec, ■",
         "In an empty slot: make a MIDI clip, load a file, record, stop the track. A free row under the last scene becomes a scene",
     ),
-    ("Session", "Up, Down", "Select the scene above or below"),
-    ("Session", "Enter", "Launch the selected scene"),
     (
         "Session",
-        "Ctrl+C, Ctrl+V, Ctrl+D",
-        "Copy the selected clip, paste into the selected slot, duplicate the clip into the slot below",
+        "Left, Right, Up, Down",
+        "Move the selected slot. The scene follows. Left of the first track: the scene column",
+    ),
+    (
+        "Session",
+        "Shift+Left, Right, Up, Down",
+        "Select a rectangle of slots",
+    ),
+    (
+        "Session",
+        "Enter",
+        "Launch the selected slot, or the selected scene in the scene column",
+    ),
+    (
+        "Session",
+        "Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D",
+        "Copy, cut, paste or duplicate the selected slots (the duplicate goes under them)",
     ),
     (
         "Session",
         "Delete",
-        "Clear the selected slot (click a clip name to select it)",
+        "Clear the selected slots (one undo step)",
+    ),
+    (
+        "Session",
+        "Ctrl+click on S",
+        "Solo this track only (the other tracks lose the solo)",
     ),
     (
         "Arrangement",
@@ -634,7 +652,7 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     (
         "Arrangement",
         "Ctrl+click on S",
-        "Solo this track only, also in the Mixer (the other tracks lose the solo)",
+        "Solo this track only, also in the Session view and the Mixer (the other tracks lose the solo)",
     ),
     (
         "Clip editor",

@@ -3554,3 +3554,42 @@ Expected:
   the scan", then the plugin loads when the scan ends. No "does not run" notice comes.
 
 Result: date ____ · pass / fail · note ____
+
+### W-058 Session view with the keys, and the track buttons
+
+Source: phase 120 (U-3, U-4).
+
+Done by: automatic in part (`session_header_solo_ctrl_click_and_mute`,
+`the_three_views_give_the_same_mute_hint`,
+`the_mixer_row_keeps_the_columns_and_sets_the_volume`,
+`arrow_keys_move_the_slot_and_enter_launches_it`,
+`a_block_of_slots_clears_as_one_undo_step_and_pastes`,
+`blocks_of_slots_copy_paste_duplicate_and_clear`). A person checks the look and the
+sound.
+
+1. Open the demo. In the Session view, click "S" in the header of track 1. Ctrl+click
+   "S" of track 2. Click "M" of track 3. Look at the same tracks in the Arrangement view
+   and in the Mixer.
+2. Click "Mixer row" in the Session toolbar. Drag the volume and the pan slider of a
+   column while the demo plays.
+3. Click an empty part of the grid. Push Right two times, then Enter. Push Down, then
+   Enter. Push Left until no slot has a frame, then Enter.
+4. Push Right, then Shift+Right and Shift+Down. Push Ctrl+C, Delete, then Ctrl+Z.
+   Push Down two times and Ctrl+V. Push Ctrl+Z, then Ctrl+D.
+5. Make the window narrow. Push Right until the selected slot is out of view.
+
+Expected:
+- Step 1: "S" is blue, "M" is amber, "●" is red when on, in all three views. After the
+  Ctrl+click only track 2 has the solo. The hover text of "M" and of "S" is the same in
+  the three views.
+- Step 2: the columns keep their width. The track volume and pan change, and the mixer
+  strip shows the same values.
+- Step 3: the first Enter launches the slot of track 2, scene 1. Down selects scene 2
+  (the scene name is highlighted), Enter launches the slot of track 2 in scene 2. The
+  last Enter launches scene 2.
+- Step 4: a 2 × 2 frame shows. Delete empties the four slots, one Ctrl+Z gives them
+  back. Ctrl+V puts the four clips two rows lower: the free rows become scenes. Ctrl+D
+  puts a copy under the selected slots.
+- Step 5: the grid scrolls, the selected slot stays in view.
+
+Result: date ____ · pass / fail · note ____

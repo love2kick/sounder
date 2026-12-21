@@ -42,7 +42,7 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::{
     MAX_TEMPO, MIN_TEMPO, MusicalPosition, TICKS_PER_QUARTER, TempoTimeline, TimeSignature,
 };
-use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, EngineSettings, TrackId};
+use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId};
 use sounder_model::{
     AutomationLane, AutomationOwner, ClipId, ClipParams, GrooveAmounts, Quantization, TimelineClip,
     TimelineContent, TrackModel,
@@ -51,6 +51,7 @@ use sounder_model::{
 use super::actions::{Action, EditAction, RangeEdit};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::menus;
+use super::track_controls;
 use crate::audio_edit::SliceMode;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -2606,39 +2607,14 @@ fn track_headers(
         let button = |x: f32| {
             Rect::from_min_size(Pos2::new(row.left() + x, buttons_y), Vec2::new(28.0, 20.0))
         };
-        if ui
-            .put(button(10.0), Button::new("●").selected(track.armed))
-            .hint(if track.is_midi() {
-                "Arm: the track records its MIDI input. Ctrl+click arms more than one track."
-            } else {
-                "Arm: the arrangement recording records the audio input here"
-            })
-            .clicked()
-        {
-            actions.push(super::routing::arm_action(ui, track));
-        }
-        let target = ChannelTarget::Track(track.id);
-        if ui
-            .put(button(42.0), Button::new("M").selected(track.channel.mute))
-            .hint("Mute")
-            .clicked()
-        {
-            actions.push(Action::Channel(
-                target,
-                ChannelParam::Mute(!track.channel.mute),
-            ));
-        }
-        if ui
-            .put(button(74.0), Button::new("S").selected(track.channel.solo))
-            .hint("Solo. Ctrl+click: solo this track only.")
-            .clicked()
-        {
-            actions.push(if ui.input(|i| i.modifiers.command) {
-                Action::SoloExclusive(target)
-            } else {
-                Action::Channel(target, ChannelParam::Solo(!track.channel.solo))
+        let kit = Rect::from_min_max(button(10.0).min, button(74.0).max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(kit), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let size = Vec2::new(28.0, 20.0);
+                track_controls::buttons(ui, controller, track, true, size, actions);
             });
-        }
+        });
         ui.put(button(106.0), |ui: &mut Ui| {
             ui.menu_button("A", |ui| {
                 ui.label(RichText::new("Add an automation lane").strong());

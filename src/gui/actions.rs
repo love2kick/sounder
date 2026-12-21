@@ -4,6 +4,7 @@
 //! window applies the actions after the views. Thus the views need only a
 //! shared reference to the controller.
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use sounder_core::midi::ControlPoint;
@@ -206,6 +207,14 @@ pub enum Action {
     CopyArrangementToSlot(TrackId, usize),
     /// Empty a clip slot (track, scene index).
     ClearSlot(TrackId, usize),
+    /// Copy a block of slots: the tracks and the scene rows.
+    CopySlots(Vec<TrackId>, Range<usize>),
+    /// Copy a block of slots, then empty them (one undo step).
+    CutSlots(Vec<TrackId>, Range<usize>),
+    /// Empty a block of slots (one undo step).
+    ClearSlots(Vec<TrackId>, Range<usize>),
+    /// Put a copy of a block of slots under it (one undo step).
+    DuplicateSlots(Vec<TrackId>, Range<usize>),
     /// Set the launch mode of a clip slot (track, scene index).
     SlotMode(TrackId, usize, LaunchMode),
     /// Set if the clip of a slot repeats (track, scene index).
@@ -680,6 +689,18 @@ pub fn undo_text(project: &sounder_model::Project, action: &Action) -> Option<St
             )
         }
         Action::ClearSlot(track, scene) => format!("Slot {track}:{} cleared.", scene + 1),
+        Action::ClearSlots(tracks, rows) | Action::CutSlots(tracks, rows) => {
+            let full = tracks
+                .iter()
+                .flat_map(|&track| rows.clone().map(move |row| (track, row)))
+                .filter(|&(track, row)| project.slot(track, row).is_some())
+                .count();
+            match full {
+                0 => return None,
+                1 => "1 slot cleared.".to_owned(),
+                _ => format!("{full} slots cleared."),
+            }
+        }
         Action::RemoveDevice(id) => format!("{} deleted.", project.device(*id)?.name()),
         Action::DeleteClip(_) => "Clip deleted.".to_owned(),
         Action::DeleteClips(clips) if clips.len() == 1 => "Clip deleted.".to_owned(),
@@ -730,7 +751,12 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
 /// Add the scenes down to the free row of the slot that `action` fills with
 /// a clip. Give `true` if scenes were added.
 pub fn add_slot_row(controller: &mut Controller, action: &Action) -> bool {
-    new_slot_row(action).is_some_and(|scene| controller.add_scenes_until(scene + 1))
+    // A paste fills the rows of the copied block.
+    let rows = match action {
+        Action::PasteSlot(..) => controller.slot_clipboard_rows().max(1),
+        _ => 1,
+    };
+    new_slot_row(action).is_some_and(|scene| controller.add_scenes_until(scene + rows))
 }
 
 /// Remove the scenes of [`add_slot_row`] again after the action failed.
@@ -944,6 +970,14 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.copy_arrangement_to_slot(track, scene, at)?;
         }
         Action::ClearSlot(track, scene) => controller.clear_slot(track, scene)?,
+        Action::CopySlots(tracks, rows) => controller.copy_slots(&tracks, rows)?,
+        Action::CutSlots(tracks, rows) => controller.cut_slots(&tracks, rows)?,
+        Action::ClearSlots(tracks, rows) => {
+            controller.clear_slots(&tracks, rows);
+        }
+        Action::DuplicateSlots(tracks, rows) => {
+            controller.duplicate_slots(&tracks, rows)?;
+        }
         Action::SlotMode(track, scene, mode) => controller.set_slot_mode(track, scene, mode)?,
         Action::SlotLoop(track, scene, looped) => {
             controller.set_slot_looped(track, scene, looped)?;

@@ -22,6 +22,7 @@ use sounder_ui::widgets::{
 use super::actions::{Action, RoutingAction};
 use super::menus;
 use super::routing::{self, PortNames};
+use super::track_controls::{self, learn_menu};
 use crate::controller::{Controller, CpuLoad, LearnTarget, Place, percent};
 use crate::gui::info::Hint;
 
@@ -381,13 +382,7 @@ fn sends(ui: &mut Ui, track: &TrackModel, returns: &[ReturnModel], actions: &mut
 fn audio_controls(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Audio").italics());
-        if ui
-            .add(Button::new("● Arm").selected(track.armed))
-            .hint("The arrangement recording puts the audio input on this track")
-            .clicked()
-        {
-            actions.push(Action::Arm(track.id, !track.armed));
-        }
+        track_controls::arm(ui, track, Vec2::ZERO, actions);
     });
 }
 
@@ -578,43 +573,10 @@ fn channel_controls(
     }
     learn_menu(&response, controller, LearnTarget::Pan(target), actions);
     ui.horizontal(|ui| {
-        let response = ui
-            .add(Button::new("M").selected(channel.mute))
-            .hint("Mute. Right-click for MIDI learn.");
-        if response.clicked() {
-            actions.push(Action::Channel(target, ChannelParam::Mute(!channel.mute)));
-        }
-        learn_menu(&response, controller, LearnTarget::Mute(target), actions);
+        let size = Vec2::ZERO;
+        track_controls::mute(ui, controller, target, channel, size, actions);
         if has_solo {
-            let text = if channel.solo_safe { "S safe" } else { "S" };
-            let response =
-                ui.add(Button::new(text).selected(channel.solo))
-                    .hint(if channel.solo_safe {
-                        "Solo. Solo safe: plays while other return tracks are soloed. \
-                     Ctrl+click: solo this channel only. Right-click: solo safe, MIDI learn."
-                    } else {
-                        "Solo. Ctrl+click: solo this channel only. Right-click for MIDI learn."
-                    });
-            if response.clicked() {
-                actions.push(if ui.input(|i| i.modifiers.command) {
-                    Action::SoloExclusive(target)
-                } else {
-                    Action::Channel(target, ChannelParam::Solo(!channel.solo))
-                });
-            }
-            response.context_menu(|ui| {
-                if let ChannelTarget::Return(id) = target {
-                    solo_safe_item(ui, id, channel.solo_safe, actions);
-                    ui.separator();
-                }
-                super::session::learn_items(
-                    ui,
-                    controller,
-                    LearnTarget::Solo(target),
-                    "MIDI learn",
-                    actions,
-                );
-            });
+            track_controls::solo(ui, controller, target, channel, size, actions);
         }
     });
     ui.horizontal(|ui| {
@@ -649,18 +611,6 @@ pub fn solo_safe_item(ui: &mut Ui, id: ReturnId, safe: bool, actions: &mut Vec<A
         actions.push(Action::SoloSafe(id, checked));
         ui.close();
     }
-}
-
-/// Add a context menu with MIDI learn and key mapping to a control.
-fn learn_menu(
-    response: &Response,
-    controller: &Controller,
-    target: LearnTarget,
-    actions: &mut Vec<Action>,
-) {
-    response.context_menu(|ui| {
-        super::session::learn_items(ui, controller, target, "MIDI learn", actions);
-    });
 }
 
 /// Show the effects of a track as short lines with an on or off mark. A click
