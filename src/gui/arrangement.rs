@@ -59,6 +59,7 @@ use sounder_model::{
 use super::actions::{Action, EditAction, RangeEdit};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::menus;
+use super::theme::{Palette, on_color};
 use super::track_controls;
 use crate::audio_edit::SliceMode;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
@@ -1105,10 +1106,11 @@ pub fn show(
     // The play head over all rows.
     let x = state.x_of(settings.position);
     if (state.timeline.left()..=state.timeline.right()).contains(&x) {
+        let palette = Palette::of_ui(ui);
         let color = if controller.is_arrangement_recording() {
-            Color32::from_rgb(255, 70, 70)
+            palette.record
         } else {
-            Color32::from_rgb(255, 210, 90)
+            palette.playhead
         };
         painter.vline(x, state.ruler_top..=area.bottom(), Stroke::new(1.5, color));
     }
@@ -1142,13 +1144,14 @@ fn toolbar(
     let mut fit_tracks = false;
     ui.horizontal_wrapped(|ui| {
         let recording = controller.is_arrangement_recording();
+        let palette = Palette::of_ui(ui);
         let record = Button::new(RichText::new("● Rec").color(if recording {
-            Color32::WHITE
+            on_color(palette.cell_recording)
         } else {
-            Color32::from_rgb(230, 80, 80)
+            palette.record
         }))
         .fill(if recording {
-            Color32::from_rgb(190, 40, 40)
+            palette.cell_recording
         } else {
             ui.visuals().widgets.inactive.weak_bg_fill
         });
@@ -1643,7 +1646,7 @@ fn take_lanes(
                 Pos2::new(state.x_of(a), rect.top()),
                 Pos2::new(state.x_of(b), rect.bottom()),
             );
-            painter.rect_filled(marked, 0.0, Color32::from_white_alpha(40));
+            painter.rect_filled(marked, 0.0, Palette::of_ui(ui).ink(40));
             if response.drag_stopped() && b > a {
                 actions.push(Action::Edit(EditAction::Comp(track.id, number, a, b)));
             }
@@ -1739,7 +1742,7 @@ fn channel_lanes(
             owner,
             lanes,
             (rect.top() + CHANNEL_ROW, LANE_HEIGHT),
-            Color32::from_rgb(120, 160, 230),
+            Palette::of_ui(ui).loop_on,
             actions,
         );
     }
@@ -1879,18 +1882,19 @@ fn draw_grid(
     tempo: &TempoTimeline,
 ) {
     let timeline = state.timeline;
+    let palette = Palette::of_ctx(painter.ctx());
     for (index, (_, row)) in state.rows.iter().enumerate() {
         let rect = row.intersect(timeline);
         if row.height() <= 0.0 {
             continue;
         }
         if index % 2 == 1 && rect.is_positive() {
-            painter.rect_filled(rect, 0.0, Color32::from_white_alpha(6));
+            painter.rect_filled(rect, 0.0, palette.ink(6));
         }
         painter.hline(
             timeline.x_range(),
             row.bottom(),
-            Stroke::new(1.0, Color32::from_white_alpha(14)),
+            palette.stroke(1.0, palette.grid_line),
         );
     }
     let end = state.tick_of(timeline.right());
@@ -1910,7 +1914,7 @@ fn draw_grid(
                 painter.vline(
                     x,
                     timeline.top()..=timeline.bottom(),
-                    Stroke::new(1.0, Color32::from_white_alpha(alpha)),
+                    Stroke::new(1.0, palette.ink(alpha)),
                 );
             }
             if beat_points < MIN_LINE_SPACING {
@@ -2020,7 +2024,7 @@ fn overview(ui: &mut Ui, controller: &Controller, state: &mut ArrangementUi) {
     painter.vline(
         play,
         rect.y_range(),
-        Stroke::new(1.0, Color32::from_rgb(255, 210, 90)),
+        Stroke::new(1.0, Palette::of_ui(ui).playhead),
     );
 
     let response = ui
@@ -2125,7 +2129,7 @@ fn ruler(
         painter.vline(
             x,
             rect.bottom() - 8.0..=rect.bottom(),
-            Stroke::new(1.0, Color32::GRAY),
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
         );
         if (number - 1) % every == 0 {
             painter.text(
@@ -2161,8 +2165,8 @@ fn ruler(
                 Pos2::new(x + 3.0, rect.top() + 13.0),
                 Align2::LEFT_TOP,
                 format!("{}/{}", change.numerator, change.denominator),
-                FontId::proportional(10.0),
-                Color32::from_rgb(240, 200, 90),
+                super::label_font(ui.style()),
+                Palette::of_ui(ui).marker,
             );
         }
     }
@@ -2182,10 +2186,11 @@ fn ruler(
         rect.bottom() - 6.0..=rect.bottom(),
     );
     if band.is_positive() {
+        let palette = Palette::of_ui(ui);
         let color = if settings.loop_enabled || state.loop_drag.is_some() {
-            Color32::from_rgb(90, 140, 255)
+            palette.loop_on
         } else {
-            Color32::from_gray(90)
+            palette.loop_off
         };
         painter.rect_filled(band, 1.0, color);
     }
@@ -2371,16 +2376,16 @@ fn locators(
                 12.0,
             ),
         );
-        let color = Color32::from_rgb(110, 200, 140);
-        painter.rect_filled(flag, 2.0, color.gamma_multiply(0.85));
+        let color = Palette::of_ui(ui).locator;
+        painter.rect_filled(flag, 2.0, color);
         painter.vline(x, rect.y_range(), Stroke::new(1.5, color));
         let name: String = locator.name.chars().take(14).collect();
         painter.text(
             flag.left_center() + Vec2::new(3.0, 0.0),
             Align2::LEFT_CENTER,
             name,
-            FontId::proportional(10.0),
-            Color32::BLACK,
+            super::label_font(ui.style()),
+            on_color(color),
         );
         let response = ui
             .interact(
@@ -2479,7 +2484,7 @@ fn tempo_lane(
         line.push(Pos2::new(x, y_of(bpm)));
     }
     line.push(Pos2::new(rect.right(), y_of(bpm)));
-    let color = Color32::from_rgb(240, 200, 90);
+    let color = Palette::of_ui(ui).marker;
     painter.add(egui::Shape::line(line, Stroke::new(1.5, color)));
 
     let background = ui.interact(rect, Id::unique("tempo lane"), Sense::click());
@@ -2739,7 +2744,7 @@ fn track_headers(
             .lane_status(track.id)
             .is_some_and(|lane| !lane.arrangement);
         let name_color = if off_arrangement {
-            Color32::from_rgb(255, 170, 60)
+            Palette::of_ui(ui).warning
         } else {
             ui.visuals().strong_text_color()
         };
@@ -2792,8 +2797,8 @@ fn track_headers(
             let busy = controller.is_track_rendering(track.id) || controller.is_frozen(track.id);
             let galley = ui.painter().layout_no_wrap(
                 menus::instrument_label(track).to_owned(),
-                FontId::proportional(10.0),
-                ui.visuals().weak_text_color(),
+                super::label_font(ui.style()),
+                ui.visuals().text_color(),
             );
             let left = name.right() + 6.0;
             if !busy && left + galley.size().x <= row.right() - 44.0 {
@@ -2939,7 +2944,7 @@ fn lane_headers(
             .as_ref()
             .map_or_else(|| lane.target.to_string(), |info| info.name.clone());
         let color = if lane.overridden {
-            Color32::GRAY
+            ui.visuals().weak_text_color()
         } else {
             ui.visuals().text_color()
         };
@@ -2968,9 +2973,9 @@ fn lane_headers(
                 Pos2::new(rect.left() + 10.0, rect.top() + 24.0),
                 Align2::LEFT_TOP,
                 text,
-                FontId::proportional(10.0),
+                super::label_font(ui.style()),
                 if lane.overridden {
-                    Color32::GRAY
+                    ui.visuals().weak_text_color()
                 } else {
                     ui.visuals().strong_text_color()
                 },
@@ -3044,7 +3049,8 @@ fn clip_block(
         controller.missing_files(),
     );
     let stroke = if selected {
-        Stroke::new(2.0, Color32::WHITE)
+        let palette = Palette::of_ui(ui);
+        palette.stroke(2.0, palette.selected)
     } else {
         Stroke::new(1.0, Color32::from_black_alpha(120))
     };
@@ -3056,7 +3062,7 @@ fn clip_block(
             Align2::LEFT_TOP,
             &clip.name,
             FontId::proportional(11.0),
-            Color32::BLACK,
+            on_color(color),
         );
     // The "W" of a warped clip, where the name leaves room for it. It is
     // grey for a clip that streams from disk.
@@ -3532,7 +3538,7 @@ fn draw_content(
                     } else {
                         "loading…"
                     },
-                    FontId::proportional(10.0),
+                    super::label_font(&painter.ctx().global_style()),
                     ink,
                 );
                 return;
@@ -3828,10 +3834,11 @@ fn draw_new_clip(
         state.x_of(start)..=state.x_of(start + length),
         row.rect.top() + 2.0..=row.rect.bottom() - 2.0,
     );
+    let palette = Palette::of_ui(ui);
     ui.painter_at(state.timeline).rect_stroke(
         rect,
         3.0,
-        Stroke::new(2.0, Color32::WHITE),
+        palette.stroke(2.0, palette.selected),
         StrokeKind::Inside,
     );
 }
@@ -3858,10 +3865,11 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
         top + 2.0..=top + state.clip_row(index) - 2.0,
     );
     let painter = ui.painter_at(state.timeline);
+    let palette = Palette::of_ui(ui);
     painter.rect_stroke(
         rect,
         3.0,
-        Stroke::new(2.0, Color32::WHITE),
+        palette.stroke(2.0, palette.selected),
         StrokeKind::Inside,
     );
     let position = MusicalPosition::from_ticks(
@@ -3877,7 +3885,7 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
         Align2::LEFT_BOTTOM,
         position.to_string(),
         FontId::monospace(11.0),
-        Color32::WHITE,
+        palette.strong,
     );
 }
 

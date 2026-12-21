@@ -2023,6 +2023,17 @@ fn a_settings_change_applies_at_once() {
         crate::settings::Theme::Light
     );
     assert_eq!(harness.ctx.theme(), egui::Theme::Light);
+    // U-8: the high contrast theme is egui's dark theme with wide lines.
+    click_label(&mut harness, "High contrast");
+    frames(&mut harness, 2);
+    assert_eq!(
+        harness.state().settings.saved().theme,
+        crate::settings::Theme::HighContrast
+    );
+    assert_eq!(
+        super::theme::theme_of(&harness.ctx.global_style().visuals),
+        crate::settings::Theme::HighContrast
+    );
 }
 
 /// A-011: Settings → Controllers adds a surface. Without its ports it
@@ -4207,12 +4218,16 @@ fn panel_knobs(harness: &Harness<'static, SounderApp>) -> Vec<Rect> {
 }
 
 /// W-049: each synth panel has the fill of its skin and knob cells of its
-/// density in both themes. A drag turns a `Cap` knob (Synth classic) like
+/// density in the three themes. A drag turns a `Cap` knob (Synth classic) like
 /// a `Ring` knob: the style changes only the paint.
 #[test]
 fn each_synth_has_its_skin_and_a_cap_knob_turns() {
     use super::synth_skin::{self, SkinColors};
-    for theme in [crate::settings::Theme::Dark, crate::settings::Theme::Light] {
+    for theme in [
+        crate::settings::Theme::Dark,
+        crate::settings::Theme::Light,
+        crate::settings::Theme::HighContrast,
+    ] {
         let mut harness = window_with(|settings| settings.theme = theme);
         each_synth(&mut harness, |harness, track, synth| {
             let skin = {

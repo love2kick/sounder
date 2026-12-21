@@ -122,6 +122,12 @@ monitor of the start. The browser window does the same.
   the size too.
 - Settings → Window → "Larger text" makes all texts 1.5 points larger. The
   controls keep their size.
+- Settings → Theme has three themes: "Dark", "Light" and "High contrast". The
+  high contrast theme has a black background, white text, frames on all
+  buttons and lines of 1.5 points. In each theme, labels and values have a
+  contrast of 4.5:1 or more on their background. Grey (weak) text is only for
+  hints. The light theme has light slots, pads, steps and meters with black
+  text.
 
 The window has six parts:
 
@@ -1909,6 +1915,7 @@ knobs and tabs.
 Each synth has its own skin, so you can tell the synths apart at a glance.
 The controls stay the same: only the colors and the paint of the knobs
 change. The skin has a color for the dark theme and one for the light theme.
+The high contrast theme uses the dark color of the skin.
 
 | Synth | Accent | Knobs | Other |
 |-------|--------|-------|-------|
@@ -4200,7 +4207,7 @@ folder when you leave its field. "Defaults" sets the default settings.
 | Interface size           | The size of all controls and texts, 80 to 200 % in steps of 10 %. The keys are Ctrl+Alt+=, Ctrl+Alt+- and Ctrl+Alt+0 (100 %). |
 | Text                     | "Larger text": all texts are 1.5 points larger. |
 | At start                 | The project that opens when the command line has no files: "Last project" (the default), "Default template", "Demo" or "Empty". Without a last project, the default template opens. Without a default template, the demo opens. A toast names the last project when it opens. |
-| Theme                    | Dark or light.                                                  |
+| Theme                    | Dark, Light or High contrast (black background, white text, 1.5-point lines, no grey text under 4.5:1). |
 | Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. The default is the number of physical cores less one. Each worker keeps to its own core. Sounder uses the workers only while the project needs more than half of each block, so a light project costs one core at most. |
 | Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |

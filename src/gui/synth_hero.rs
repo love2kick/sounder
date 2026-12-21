@@ -157,7 +157,7 @@ pub fn unison(
             infos[p.spread].format(value(p.spread)),
         ),
         super::small_mono(ui.style()),
-        visuals.weak_text_color(),
+        visuals.text_color(),
     );
     let area = Rect::from_min_max(
         rect.left_top() + vec2(12.0, 20.0),
@@ -399,7 +399,7 @@ fn part_strips(
             pos2(rect.center().x, rect.top()),
             Align2::CENTER_TOP,
             format!("T{t}"),
-            FontId::monospace(10.0),
+            super::label_mono(ui.style()),
             visuals.text_color(),
         );
         // The level bar.

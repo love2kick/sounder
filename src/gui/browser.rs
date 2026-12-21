@@ -799,7 +799,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                     RichText::new(kind.label())
                         .small()
                         .monospace()
-                        .color(Color32::WHITE)
+                        .color(super::theme::on_color(kind_color(kind)))
                         .background_color(kind_color(kind)),
                 );
                 // A long name ends with "…": the panel keeps its width. The hover shows the name.

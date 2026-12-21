@@ -17,8 +17,19 @@ const YELLOW: Color32 = Color32::from_rgb(220, 200, 60);
 const RED: Color32 = Color32::from_rgb(230, 70, 60);
 /// The color of the limiter gain reduction.
 const ORANGE: Color32 = Color32::from_rgb(240, 150, 40);
-/// The background of a meter.
+/// The background of a meter in the dark themes.
 const METER_BACKGROUND: Color32 = Color32::from_rgb(45, 45, 50);
+/// The background of a meter in the light theme: no dark cells on a light panel.
+const METER_BACKGROUND_LIGHT: Color32 = Color32::from_rgb(200, 200, 206);
+
+/// Give the background of a meter in the theme of `ui`.
+fn meter_background(ui: &Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        METER_BACKGROUND
+    } else {
+        METER_BACKGROUND_LIGHT
+    }
+}
 
 /// The largest gain reduction that the reduction meter shows, in dB.
 const MAX_REDUCTION_DB: f32 = 24.0;
@@ -145,6 +156,8 @@ pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Respons
     // One mesh of plain rectangles: the meters change in each frame while
     // the transport plays, and a mesh costs less to draw than rounded shapes.
     let mut mesh = egui::Mesh::default();
+    let background = meter_background(ui);
+    let hold = ui.visuals().strong_text_color();
     // A horizontal line of `width` points at `y`, on the pixels that egui
     // gives to a line shape of the same width.
     let line = |mesh: &mut egui::Mesh, left: f32, right: f32, y: f32, width: f32, color| {
@@ -162,7 +175,7 @@ pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Respons
     for (index, side) in sides.iter().enumerate() {
         let left = rect.left() + index as f32 * (BAR_WIDTH + 3.0);
         let bar = Rect::from_min_size(pos2(left, rect.top()), vec2(BAR_WIDTH, height));
-        mesh.add_colored_rect(bar, METER_BACKGROUND);
+        mesh.add_colored_rect(bar, background);
         let rms_top = level_y(bar, side.rms.level_db);
         mesh.add_colored_rect(
             Rect::from_min_max(pos2(bar.left(), rms_top), bar.right_bottom()),
@@ -181,7 +194,7 @@ pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Respons
         }
         if side.peak.hold_db > METER_MIN_DB {
             let y = level_y(bar, side.peak.hold_db);
-            line(&mut mesh, bar.left(), bar.right(), y, 1.0, Color32::WHITE);
+            line(&mut mesh, bar.left(), bar.right(), y, 1.0, hold);
         }
     }
     let zero = level_y(rect, 0.0);
@@ -211,7 +224,7 @@ pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Respons
 pub fn reduction_meter(ui: &mut Ui, limiter_gain: f32, height: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(BAR_WIDTH, height), Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 1.0, METER_BACKGROUND);
+    painter.rect_filled(rect, 1.0, meter_background(ui));
     let reduction = (-gain_to_db(limiter_gain.clamp(0.0, 1.0))).clamp(0.0, MAX_REDUCTION_DB);
     let bottom = rect.top() + rect.height() * reduction / MAX_REDUCTION_DB;
     painter.rect_filled(
@@ -226,7 +239,7 @@ pub fn reduction_meter(ui: &mut Ui, limiter_gain: f32, height: f32) -> Response 
 pub fn device_meter(ui: &mut Ui, peak: f32, width: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 1.0, METER_BACKGROUND);
+    painter.rect_filled(rect, 1.0, meter_background(ui));
     let db = gain_to_db(peak);
     let right = rect.left() + rect.width() * meter_fraction(db);
     painter.rect_filled(
@@ -241,7 +254,7 @@ pub fn device_meter(ui: &mut Ui, peak: f32, width: f32) -> Response {
 pub fn gain_reduction_bar(ui: &mut Ui, reduction_db: f32, width: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 1.0, METER_BACKGROUND);
+    painter.rect_filled(rect, 1.0, meter_background(ui));
     let reduction = (-reduction_db).clamp(0.0, MAX_REDUCTION_DB);
     let left = rect.right() - rect.width() * reduction / MAX_REDUCTION_DB;
     painter.rect_filled(
@@ -255,7 +268,7 @@ pub fn gain_reduction_bar(ui: &mut Ui, reduction_db: f32, width: f32) -> Respons
 /// Show a small round mark that lights up while `on` (for example MIDI activity).
 pub fn activity_dot(ui: &mut Ui, on: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-    let color = if on { GREEN } else { METER_BACKGROUND };
+    let color = if on { GREEN } else { meter_background(ui) };
     ui.painter().circle_filled(rect.center(), 3.5, color);
     response
 }

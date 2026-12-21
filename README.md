@@ -69,8 +69,8 @@ Quick start:
   turns the full screen on or off. Ctrl+Alt+= and Ctrl+Alt+- change the
   interface size, Ctrl+Alt+0 sets 100 % (also in the View menu).
 - "Settings" in the status bar (Ctrl+,) selects the audio and MIDI devices,
-  the interface size, the project at the start, the theme and the worker
-  threads. Each change applies at once.
+  the interface size, the project at the start, the theme (Dark, Light or
+  High contrast) and the worker threads. Each change applies at once.
 - `cargo run --release -- --console` gives the text commands. Type `help`.
 - Right-click a track header, a mixer strip, a device box or an empty area
   to add or remove tracks, instruments and effects.

@@ -11,7 +11,7 @@
 //!
 //! The edits apply when the mouse button is released. Each edit is one undo step.
 
-use eframe::egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use sounder_core::midi::{BEND_CENTER, ControlKind, ControlPoint};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::MidiClip;
@@ -137,8 +137,8 @@ pub fn show(
         Pos2::new(rect.left() - LABEL_WIDTH + 4.0, rect.top() + 2.0),
         Align2::LEFT_TOP,
         kind.name(),
-        FontId::proportional(10.0),
-        ui.visuals().weak_text_color(),
+        super::label_font(ui.style()),
+        ui.visuals().text_color(),
     );
     let clip_points: Vec<ControlPoint> = midi
         .controls()

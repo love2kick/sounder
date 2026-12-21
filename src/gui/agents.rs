@@ -299,12 +299,12 @@ impl AgentsUi {
             "Agent: waiting".to_owned()
         };
         let color = match since {
-            _ if self.agent.paused() => Color32::from_rgb(230, 180, 60),
+            _ if self.agent.paused() => super::theme::Palette::of_ui(ui).warning,
             Some(since) if since < BLINK => {
                 ui.ctx().request_repaint_after(BLINK - since);
-                Color32::WHITE
+                ui.visuals().strong_text_color()
             }
-            _ if self.agent.connected() => Color32::LIGHT_GREEN,
+            _ if self.agent.connected() => super::theme::Palette::of_ui(ui).ok,
             _ => ui.visuals().weak_text_color(),
         };
         let renders = self.agent.renders_running();
@@ -409,7 +409,10 @@ impl AgentsUi {
             return;
         };
         if self.agent.companion().agent_waits() {
-            ui.colored_label(Color32::LIGHT_GREEN, "The agent waits for your task.");
+            ui.colored_label(
+                super::theme::Palette::of_ui(ui).ok,
+                "The agent waits for your task.",
+            );
         } else if !self.agent.connected() {
             ui.colored_label(
                 ui.visuals().warn_fg_color,

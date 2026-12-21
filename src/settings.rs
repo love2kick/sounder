@@ -33,6 +33,8 @@ pub enum Theme {
     Dark,
     /// Dark text on a light background.
     Light,
+    /// Bright text and 1.5-point lines on a black background.
+    HighContrast,
 }
 
 /// The tab of the detail area at the bottom of the window.

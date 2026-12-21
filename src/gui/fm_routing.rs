@@ -13,7 +13,7 @@
 //!   change: the button "Edit as matrix" copies the algorithm into the
 //!   matrix and switches the routing to it.
 
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use sounder_engine::TrackId;
 use sounder_fm6::algorithms::{ALGORITHMS, OPERATORS, Routing, feedback_amount};
 use sounder_fm6::{index, matrix_values};
@@ -180,7 +180,7 @@ fn graph(ui: &mut Ui, track: TrackId, shown: &Shown) {
             at,
             Align2::CENTER_CENTER,
             (op + 1).to_string(),
-            FontId::monospace(10.0),
+            super::label_mono(ui.style()),
             visuals.strong_text_color(),
         );
     }

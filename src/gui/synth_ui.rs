@@ -113,7 +113,7 @@ pub fn module_tabs(ui: &mut Ui, page: &mut usize, groups: &[Vec<(usize, &str)>])
 /// between them. Module `lit` (the module of the open page) has the accent
 /// color. The path shows only if the row has the room for it.
 pub fn signal_path(ui: &mut Ui, modules: &[&str], lit: Option<usize>) {
-    let font = egui::FontId::proportional(10.0);
+    let font = super::label_font(ui.style());
     let visuals = ui.visuals();
     let (accent, weak) = (visuals.selection.stroke.color, visuals.weak_text_color());
     let galleys: Vec<_> = modules
@@ -1298,7 +1298,7 @@ fn table_display(
         egui::Align2::LEFT_TOP,
         name,
         super::small_font(ui.style()),
-        ui.visuals().weak_text_color(),
+        ui.visuals().text_color(),
     );
     let delta = response.drag_delta().x / width;
     if response.dragged() && delta != 0.0 {

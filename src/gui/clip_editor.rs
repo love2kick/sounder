@@ -70,6 +70,7 @@ use sounder_model::{
 use super::actions::Action;
 use super::control_lane::{self, ControlDrag};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
+use super::theme::{KEY_BLACK, KEY_WHITE, Palette, on_color};
 use crate::controller::{ClipRef, Controller};
 use crate::gui::info::Hint;
 use edits::NoteEdit;
@@ -108,9 +109,6 @@ const RULER: f32 = 16.0;
 /// The largest number of clips whose zoom and scroll the editor keeps.
 const MAX_VIEWS: usize = 64;
 
-/// The color of the play position line.
-pub(super) const PLAY_COLOR: Color32 = Color32::from_rgb(120, 230, 120);
-
 /// The color of the loop brace.
 const BRACE_COLOR: Color32 = Color32::from_rgb(230, 170, 70);
 
@@ -131,17 +129,11 @@ const NEW_VELOCITY: u8 = 100;
 /// The pitch at the center of the view for a clip without notes (C4).
 const DEFAULT_PITCH: u8 = 60;
 
-/// The color of the notes.
-const NOTE_COLOR: Color32 = Color32::from_rgb(120, 180, 240);
-
 /// The color of the notes of the other clips of the track.
 const GHOST_COLOR: Color32 = Color32::from_gray(110);
 
 /// The color of the notes of the clips of the other tracks.
 const OTHER_TRACK_COLOR: Color32 = Color32::from_rgb(170, 120, 200);
-
-/// The color of a muted note.
-const MUTED_COLOR: Color32 = Color32::from_gray(85);
 
 /// The grid of the clip editor. The launch grid of the Session view is separate.
 ///
@@ -1232,7 +1224,7 @@ fn play_line(ui: &Ui, rect: Rect, axis: &TimeAxis, play: Option<f64>) {
     let x = axis.x_of(play);
     if rect.x_range().contains(x) {
         ui.painter_at(rect)
-            .vline(x, rect.y_range(), Stroke::new(1.5, PLAY_COLOR));
+            .vline(x, rect.y_range(), Stroke::new(1.5, Palette::of_ui(ui).play));
     }
 }
 
@@ -1306,7 +1298,7 @@ fn header(
             }
         }
         let color = controller.clip_color(clip);
-        let swatch = color.map_or(Color32::from_gray(90), super::menus::palette_color);
+        let swatch = color.map_or(ui.visuals().weak_text_color(), super::menus::palette_color);
         ui.menu_button(RichText::new("■").color(swatch), |ui| {
             super::menus::color_items(
                 ui,
@@ -1620,23 +1612,20 @@ fn ruler(
 ) {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+    let palette = Palette::of_ui(ui);
     let bar = f64::from(signature.ticks_per_bar());
     let first = (axis.tick_of(rect.left()) / bar).floor().max(0.0) as u64;
     let last = (axis.tick_of(rect.right()) / bar).ceil() as u64;
     if bar * axis.points_per_tick >= 16.0 {
         for index in first..=last {
             let x = axis.x_of(index as f64 * bar);
-            painter.vline(
-                x,
-                rect.y_range(),
-                Stroke::new(1.0, Color32::from_white_alpha(40)),
-            );
+            painter.vline(x, rect.y_range(), Stroke::new(1.0, palette.ink(40)));
             painter.text(
                 Pos2::new(x + 3.0, rect.top() + 1.0),
                 Align2::LEFT_TOP,
                 format!("{}", index + 1),
-                FontId::proportional(10.0),
-                Color32::from_white_alpha(150),
+                super::label_font(ui.style()),
+                palette.text,
             );
         }
     }
@@ -1738,7 +1727,7 @@ fn ruler(
     }
     let x = state.play.map(|play| axis.x_of(play));
     if let Some(x) = x.filter(|x| rect.x_range().contains(*x)) {
-        painter.vline(x, rect.y_range(), Stroke::new(1.5, PLAY_COLOR));
+        painter.vline(x, rect.y_range(), Stroke::new(1.5, Palette::of_ui(ui).play));
     }
 }
 
@@ -1809,7 +1798,8 @@ fn paint_notes(
     }
     for note in &state.painted {
         if let Some(rect) = grid.note_rect(note) {
-            painter.rect_stroke(rect, 2.0, Stroke::new(1.5, NOTE_COLOR), StrokeKind::Inside);
+            let note = Palette::of_ui(ui).note;
+            painter.rect_stroke(rect, 2.0, Stroke::new(1.5, note), StrokeKind::Inside);
         }
     }
     if (background.clicked() || background.drag_stopped()) && !state.painted.is_empty() {
@@ -2108,10 +2098,11 @@ fn note_area(
     }
     if let (Some(start), Some(pointer)) = (state.area_select, background.interact_pointer_pos()) {
         let area = Rect::from_two_pos(start, pointer);
+        let palette = Palette::of_ui(ui);
         painter.rect_stroke(
             area,
             0.0,
-            Stroke::new(1.0, Color32::WHITE),
+            palette.stroke(1.0, palette.selected),
             StrokeKind::Inside,
         );
         if background.drag_stopped() {
@@ -2269,7 +2260,7 @@ fn note_area(
                     Align2::LEFT_BOTTOM,
                     format!("vel {value}"),
                     FontId::proportional(11.0),
-                    Color32::WHITE,
+                    Palette::of_ui(ui).strong,
                 );
             }
             if drag.kind == NoteDragKind::Move {
@@ -2287,10 +2278,11 @@ fn note_area(
     if copying && let Some(moved) = &moved {
         for note in moved {
             if let Some(note_rect) = grid.note_rect(note) {
+                let palette = Palette::of_ui(ui);
                 painter.rect_stroke(
                     note_rect,
                     2.0,
-                    Stroke::new(1.5, Color32::WHITE),
+                    palette.stroke(1.5, palette.selected),
                     StrokeKind::Inside,
                 );
             }
@@ -2298,7 +2290,7 @@ fn note_area(
     }
 
     // The insert position. During the step input it is a band of one step.
-    let marker = Color32::from_rgb(255, 210, 90);
+    let marker = Palette::of_ui(ui).playhead;
     let x = grid.axis.x_of(state.insert);
     if state.step_input {
         let end = grid.axis.x_of(state.insert + state.new_length(signature));
@@ -2317,6 +2309,7 @@ fn note_area(
 /// rows of the scale notes are lighter and the rows of the root lighter still.
 fn draw_rows(painter: &egui::Painter, grid: &Grid, state: &ClipEditorUi) {
     let rect = grid.rect;
+    let palette = Palette::of_ctx(painter.ctx());
     for (row, &pitch) in grid.rows.pitches.iter().enumerate() {
         let y = grid.row_y(row);
         if y + grid.row < rect.top() || y > rect.bottom() {
@@ -2325,8 +2318,8 @@ fn draw_rows(painter: &egui::Painter, grid: &Grid, state: &ClipEditorUi) {
         let row_rect =
             Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), grid.row));
         let fill = match state.in_scale(pitch) {
-            Some(true) if pitch % 12 == state.root % 12 => Color32::from_white_alpha(22),
-            Some(true) => Color32::from_white_alpha(10),
+            Some(true) if pitch % 12 == state.root % 12 => palette.ink(22),
+            Some(true) => palette.ink(10),
             Some(false) => Color32::from_black_alpha(60),
             None if is_black(pitch) => Color32::from_black_alpha(40),
             None => Color32::TRANSPARENT,
@@ -2336,7 +2329,7 @@ fn draw_rows(painter: &egui::Painter, grid: &Grid, state: &ClipEditorUi) {
             painter.hline(
                 rect.x_range(),
                 y + grid.row,
-                Stroke::new(1.0, Color32::from_white_alpha(20)),
+                Stroke::new(1.0, palette.grid_line),
             );
         }
     }
@@ -2352,22 +2345,23 @@ fn draw_note(
     selected: bool,
     state: &ClipEditorUi,
 ) {
+    let palette = Palette::of_ui(ui);
     let shade = 0.45 + 0.55 * f32::from(note.velocity) / 127.0;
     let fill = if note.muted {
-        MUTED_COLOR
+        palette.muted
     } else {
-        NOTE_COLOR.gamma_multiply(shade)
+        palette.note.gamma_multiply(shade)
     };
     painter.rect_filled(rect, 2.0, fill);
     if note.muted {
         painter.hline(
             rect.x_range(),
             rect.center().y,
-            Stroke::new(1.0, Color32::from_gray(160)),
+            Stroke::new(1.0, palette.text),
         );
     }
     let stroke = if selected {
-        Stroke::new(1.5, Color32::WHITE)
+        palette.stroke(1.5, palette.selected)
     } else if state.in_scale(note.pitch) == Some(false) {
         Stroke::new(1.5, OUT_OF_SCALE)
     } else {
@@ -2551,6 +2545,7 @@ fn draw_beats(
     signature: TimeSignature,
     length: f64,
 ) {
+    let palette = Palette::of_ctx(painter.ctx());
     let single = [(0.0, 0.0, signature)];
     let parts: &[(f64, f64, TimeSignature)] = if meter.parts.is_empty() {
         &single
@@ -2575,7 +2570,7 @@ fn draw_beats(
             painter.vline(
                 grid.axis.x_of(tick),
                 grid.rect.y_range(),
-                Stroke::new(1.0, Color32::from_white_alpha(alpha)),
+                Stroke::new(1.0, palette.ink(alpha)),
             );
         }
     }
@@ -2612,11 +2607,7 @@ fn keys(ui: &mut Ui, grid: &Grid, pressed: &mut Option<u8>) -> KeyColumn {
             Vec2::new(KEY_WIDTH - 1.0, grid.row - 1.0),
         );
         let black = is_black(pitch);
-        let fill = if black {
-            Color32::from_gray(40)
-        } else {
-            Color32::from_gray(210)
-        };
+        let fill = if black { KEY_BLACK } else { KEY_WHITE };
         painter.rect_filled(key, 1.0, fill);
         if pitch % 12 == 0 || (all_names && !black) {
             painter.text(
@@ -2624,7 +2615,7 @@ fn keys(ui: &mut Ui, grid: &Grid, pressed: &mut Option<u8>) -> KeyColumn {
                 Align2::RIGHT_CENTER,
                 note_name(pitch),
                 font.clone(),
-                Color32::BLACK,
+                on_color(fill),
             );
         }
     }
@@ -2802,6 +2793,7 @@ fn value_lane(
     actions: &mut Vec<Action>,
 ) {
     let painter = ui.painter_at(rect);
+    let palette = Palette::of_ui(ui);
     painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
     let max = field.max();
     let value_at = |y: f32| {
@@ -2841,7 +2833,11 @@ fn value_lane(
             _ => field.get(note),
         };
         let top = rect.bottom() - rect.height() * f32::from(value) / f32::from(max);
-        let color = if selected { Color32::WHITE } else { NOTE_COLOR };
+        let color = if selected {
+            palette.selected
+        } else {
+            palette.note
+        };
         painter.line_segment(
             [Pos2::new(x, rect.bottom()), Pos2::new(x, top)],
             Stroke::new(2.0, color),
@@ -2862,18 +2858,18 @@ fn value_lane(
                 Align2::LEFT_CENTER,
                 field.text(value),
                 FontId::proportional(11.0),
-                Color32::WHITE,
+                palette.strong,
             );
         }
     }
     if let Some(ValueDrag::Line { from, to, .. }) = drag {
-        painter.line_segment([from, to], Stroke::new(1.0, Color32::WHITE));
+        painter.line_segment([from, to], Stroke::new(1.0, palette.strong));
         painter.text(
             to + Vec2::new(6.0, 0.0),
             Align2::LEFT_CENTER,
             field.text(value_at(to.y)),
             FontId::proportional(11.0),
-            Color32::WHITE,
+            palette.strong,
         );
     }
     play_line(ui, rect, &grid.axis, state.play);
@@ -2961,10 +2957,11 @@ fn lane_edge(ui: &mut Ui, grid: Rect, lane: Rect, state: &mut ClipEditorUi, lane
         .interact(edge, Id::unique("lane edge"), Sense::drag())
         .on_hover_cursor(CursorIcon::ResizeVertical)
         .hint("Drag to change the height of the lane");
+    let palette = Palette::of_ui(ui);
     let color = if response.hovered() || response.dragged() {
-        Color32::from_white_alpha(120)
+        palette.ink(120)
     } else {
-        Color32::from_white_alpha(30)
+        palette.ink(30)
     };
     ui.painter()
         .hline(edge.x_range(), edge.center().y, Stroke::new(1.0, color));

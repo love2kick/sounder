@@ -563,7 +563,7 @@ where
             egui::Align2::LEFT_TOP,
             text,
             super::small_font(ui.style()),
-            ui.visuals().weak_text_color(),
+            ui.visuals().text_color(),
         );
         self.drag_shape(osc, &response, COLUMN * 2.0, actions);
     }

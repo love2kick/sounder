@@ -1,6 +1,6 @@
 //! The windows of the mappings (MIDI learn and key map) and of the undo history.
 
-use eframe::egui::{self, Color32, RichText, Ui};
+use eframe::egui::{self, RichText, Ui};
 
 use super::actions::Action;
 use crate::controller::Controller;
@@ -57,7 +57,7 @@ fn waiting(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         (None, None) => return,
     };
     ui.horizontal(|ui| {
-        ui.colored_label(Color32::YELLOW, text);
+        ui.colored_label(super::theme::Palette::of_ui(ui).warning, text);
         if ui.button("Cancel").clicked() {
             actions.push(Action::CancelLearn);
         }

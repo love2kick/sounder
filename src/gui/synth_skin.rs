@@ -15,6 +15,9 @@ use eframe::egui::{self, Color32, Rgba, Ui, Visuals};
 use sounder_model::{InstrumentKind, InstrumentModel, TrackModel};
 pub use sounder_ui::knob::KnobStyle;
 
+pub use super::theme::on_color;
+use super::theme::{Palette, luminance};
+
 /// The tabs of the pages of a synth panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tabs {
@@ -338,14 +341,15 @@ fn padding(font: f32) -> egui::Vec2 {
 /// color and the fill of the badge.
 fn badge_text(ui: &Ui, track: &TrackModel, font: f32) -> (std::sync::Arc<egui::Galley>, Color32) {
     let (code, skin) = badge(track);
-    let visuals = ui.visuals();
-    let fill = match skin {
-        Some(skin) => accent(skin, visuals.dark_mode),
-        None => visuals.widgets.inactive.bg_fill,
-    };
-    let text = match skin {
-        Some(_) => on_color(fill),
-        None => visuals.text_color(),
+    let (fill, text) = match skin {
+        Some(skin) => {
+            let fill = accent(skin, ui.visuals().dark_mode);
+            (fill, on_color(fill))
+        }
+        None => {
+            let palette = Palette::of_ui(ui);
+            (palette.badge, palette.badge_text)
+        }
     };
     let galley = ui
         .painter()
@@ -356,15 +360,6 @@ fn badge_text(ui: &Ui, track: &TrackModel, font: f32) -> (std::sync::Arc<egui::G
 /// Give the accent of `skin` for the dark or the light theme.
 pub fn accent(skin: &SynthSkin, dark: bool) -> Color32 {
     if dark { skin.accent.0 } else { skin.accent.1 }
-}
-
-/// Give black or white: the color with more contrast on `fill`.
-pub fn on_color(fill: Color32) -> Color32 {
-    if contrast(Color32::BLACK, fill) >= contrast(Color32::WHITE, fill) {
-        Color32::BLACK
-    } else {
-        Color32::WHITE
-    }
 }
 
 /// The contrast that [`SkinColors`] keeps between the panel, the fill and the line.
@@ -464,18 +459,6 @@ pub fn apply<R>(ui: &mut Ui, skin: Option<&SynthSkin>, add: impl FnOnce(&mut Ui)
     shown.inner
 }
 
-/// Give the relative luminance of `color` (0 to 1, WCAG).
-fn luminance(color: Color32) -> f32 {
-    let rgba = Rgba::from(color);
-    0.2126 * rgba.r() + 0.7152 * rgba.g() + 0.0722 * rgba.b()
-}
-
-/// Give the contrast ratio of two colors (1 to 21, WCAG).
-pub fn contrast(a: Color32, b: Color32) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
 /// Give `color` with the luminance `target`: darker in the same hue, or
 /// lighter to white.
 fn with_luminance(color: Color32, target: f32) -> Color32 {
@@ -497,16 +480,22 @@ fn with_luminance(color: Color32, target: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::theme::contrast;
     use super::*;
 
-    /// The contrast rule: on the panel of each skin in both themes, the text
-    /// reaches 4.5:1, the lines, the knob arcs and the text of the selected
-    /// tabs 3:1, and the badge text 4.5:1 on the accent.
+    /// The contrast rule: on the panel of each skin in the three themes, the
+    /// text (and the weak text of the high contrast theme) reaches 4.5:1,
+    /// the lines, the knob arcs and the text of the selected tabs 3:1, and
+    /// the badge text 4.5:1 on the accent.
     #[test]
-    fn each_skin_keeps_the_contrast_in_both_themes() {
-        for visuals in [Visuals::dark(), Visuals::light()] {
+    fn each_skin_keeps_the_contrast_in_each_theme() {
+        for visuals in [
+            Visuals::dark(),
+            Visuals::light(),
+            super::super::theme::high_contrast_visuals(),
+        ] {
             for skin in ALL {
-                let theme = if visuals.dark_mode { "dark" } else { "light" };
+                let theme = super::super::theme::theme_of(&visuals);
                 let colors = SkinColors::of(skin, &visuals);
                 let checks = [
                     ("text on the panel", visuals.text_color(), colors.panel, 4.5),
@@ -521,17 +510,24 @@ mod tests {
                     ),
                     ("line on the rail", colors.line, colors.faint, 3.0),
                 ];
-                for (what, a, b, least) in checks {
+                // The high contrast theme has no weak text under 4.5:1.
+                let weak = (theme == crate::settings::Theme::HighContrast).then_some((
+                    "weak text on the panel",
+                    visuals.weak_text_color(),
+                    colors.panel,
+                    4.5,
+                ));
+                for (what, a, b, least) in checks.into_iter().chain(weak) {
                     let ratio = contrast(a, b);
                     assert!(
                         ratio >= least,
-                        "{} ({theme}): {what} {ratio:.2} < {least}",
+                        "{} ({theme:?}): {what} {ratio:.2} < {least}",
                         skin.name
                     );
                 }
                 let fill = accent(skin, visuals.dark_mode);
                 let badge = contrast(on_color(fill), fill);
-                assert!(badge >= 4.5, "{} ({theme}): badge {badge:.2}", skin.name);
+                assert!(badge >= 4.5, "{} ({theme:?}): badge {badge:.2}", skin.name);
             }
         }
     }

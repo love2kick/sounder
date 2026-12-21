@@ -3658,3 +3658,28 @@ Expected:
   highest).
 
 Result: date ____ · pass / fail · note ____
+
+### W-061 The three themes
+
+Source: phase 123 (U-8).
+
+Done by: a person (the look on a real screen).
+
+1. Start Sounder with the demo. Open Settings → Interface and processing → Theme.
+2. Select "Light". Look at the Session, Arrangement and Mixer views, the clip editor of a
+   MIDI clip, the steps of a drum clip and the device panel of a synth.
+3. Select "High contrast" and look at the same places.
+4. Select "Dark" and look at the same places.
+
+Expected:
+- Light: no dark cells on the light panels. The slots, the drum pads, the steps, the
+  velocity lane and the meters are light, with black text. The grid lines of the
+  Arrangement and the clip editor are visible.
+- High contrast: a black background, white text, frames on all buttons, lines of 1.5
+  points. The hint texts are light grey and easy to read.
+- Dark: the same look as before phase 123.
+- In each theme: the instrument label under each Session track name has the text
+  color, not grey. Each synth keeps its own accent color, and its texts are easy to read.
+- The theme stays after a restart.
+
+Result: date ____ · pass / fail · note ____

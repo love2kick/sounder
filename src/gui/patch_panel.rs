@@ -326,7 +326,7 @@ fn slider<L, A>(
         pos2(area.center().x, area.bottom()),
         Align2::CENTER_BOTTOM,
         format!("{:.0}%", value * 100.0),
-        FontId::proportional(10.0),
+        super::label_font(ui.style()),
         visuals.text_color(),
     );
     response.hint(format!(
@@ -384,7 +384,7 @@ fn value_display(ui: &mut Ui, name: &str, slot: Option<usize>, probes: &Probes) 
         area.left_center() + vec2(4.0, 0.0),
         Align2::LEFT_CENTER,
         name,
-        FontId::proportional(10.0),
+        super::label_font(ui.style()),
         visuals.weak_text_color(),
     );
     ui.painter().text(
@@ -440,7 +440,7 @@ fn scope_display(ui: &mut Ui, name: &str, slot: Option<usize>, probes: &Probes) 
         area.left_top() + vec2(4.0, 2.0),
         Align2::LEFT_TOP,
         format!("{name}  ±{}", value_text(largest)),
-        FontId::proportional(10.0),
+        super::label_font(ui.style()),
         visuals.weak_text_color(),
     );
     let response = ui.interact(area, ui.scope_id().with("scope"), Sense::hover());

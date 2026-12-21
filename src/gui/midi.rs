@@ -74,7 +74,7 @@ pub fn window(
 
 fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions: &mut Vec<Action>) {
     if let Some(error) = &ports.error {
-        ui.colored_label(egui::Color32::LIGHT_RED, error);
+        ui.colored_label(super::theme::Palette::of_ui(ui).error, error);
     }
     let open_inputs = controller.midi_input_ports();
     let open_outputs = controller.midi_output_ports();

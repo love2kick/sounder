@@ -5,8 +5,9 @@
 
 use std::collections::VecDeque;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
+use super::theme::Palette;
 use crate::controller::{Notice, NoticeKind};
 
 /// The largest number of lines in the log.
@@ -81,7 +82,7 @@ impl Log {
                         let mut empty = true;
                         for line in self.shown() {
                             empty = false;
-                            ui.label(line_text(line));
+                            ui.label(line_text(line, &Palette::of_ui(ui)));
                         }
                         if empty {
                             ui.weak(if self.errors_only {
@@ -95,11 +96,11 @@ impl Log {
     }
 }
 
-/// Give the text of a message: errors in red.
-pub fn notice_text(notice: &Notice) -> RichText {
+/// Give the text of a message: errors in the `error` color of `palette`.
+pub fn notice_text(notice: &Notice, palette: &Palette) -> RichText {
     match notice.kind {
         NoticeKind::Info => RichText::new(&notice.text),
-        NoticeKind::Error => RichText::new(&notice.text).color(Color32::LIGHT_RED),
+        NoticeKind::Error => RichText::new(&notice.text).color(palette.error),
     }
 }
 
@@ -113,15 +114,15 @@ fn count_text(count: usize, noun: &str) -> String {
 }
 
 /// Give the text of a log line, with the count when the message came more than once.
-fn line_text(line: &Line) -> RichText {
+fn line_text(line: &Line, palette: &Palette) -> RichText {
     if line.count > 1 {
         let notice = Notice {
             kind: line.notice.kind,
             text: format!("{} (×{})", line.notice.text, line.count),
         };
-        notice_text(&notice)
+        notice_text(&notice, palette)
     } else {
-        notice_text(&line.notice)
+        notice_text(&line.notice, palette)
     }
 }
 

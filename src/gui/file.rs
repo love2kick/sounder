@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Color32, Ui};
+use eframe::egui::{self, Ui};
 use sounder_io::export::{FileType, WavFormat};
 use sounder_io::mp3::{MP3_RATES, Mp3Bitrate};
 
@@ -721,7 +721,10 @@ pub fn missing_window(ctx: &egui::Context, files: &[PathBuf]) -> Option<MissingA
                     if ui.button("Relink…").clicked() {
                         answer = Some(MissingAnswer::Relink(file.clone()));
                     }
-                    ui.colored_label(Color32::LIGHT_RED, file.display().to_string());
+                    ui.colored_label(
+                        super::theme::Palette::of_ui(ui).error,
+                        file.display().to_string(),
+                    );
                 });
             }
             ui.add_space(4.0);

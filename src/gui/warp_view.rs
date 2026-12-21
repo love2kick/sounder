@@ -266,7 +266,7 @@ pub fn show(
                 Pos2::new(x + 3.0, ruler.center().y + 1.0),
                 Align2::LEFT_CENTER,
                 number.to_string(),
-                FontId::proportional(10.0),
+                super::label_font(ui.style()),
                 ui.visuals().text_color(),
             );
         }
@@ -310,7 +310,7 @@ pub fn show(
         painter.vline(
             axis.x_of(tick),
             area.y_range(),
-            Stroke::new(1.5, super::clip_editor::PLAY_COLOR),
+            Stroke::new(1.5, super::theme::Palette::of_ui(ui).play),
         );
     }
     // The content range of the clip.

@@ -471,7 +471,8 @@ fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
     };
     let painter = ui.painter_at(rect);
     let accent = ui.visuals().selection.bg_fill;
-    let stroke = egui::Stroke::new(1.0, egui::Color32::from_gray(90));
+    let palette = super::theme::Palette::of_ui(ui);
+    let stroke = palette.stroke(1.0, egui::Color32::from_gray(90));
     for white in 0..whites {
         let pitch = base + (white / 7) as i32 * 12 + WHITE[white % 7];
         let left = rect.left() + white as f32 * WHITE_KEY_WIDTH;
@@ -482,7 +483,7 @@ fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
         let fill = if lit(pitch) {
             accent
         } else {
-            egui::Color32::from_gray(225)
+            super::theme::KEY_WHITE
         };
         painter.rect_filled(key.shrink(0.5), 1.0, fill);
         painter.rect_stroke(key, 1.0, stroke, egui::StrokeKind::Inside);
@@ -492,7 +493,7 @@ fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
                 egui::Align2::CENTER_BOTTOM,
                 sounder_dsp::param::note_name(pitch.clamp(0, 127) as u8),
                 super::small_font(ui.style()),
-                egui::Color32::from_gray(60),
+                super::theme::on_color(super::theme::KEY_WHITE),
             );
         }
     }
@@ -507,7 +508,7 @@ fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
             let fill = if lit(pitch) {
                 accent
             } else {
-                egui::Color32::from_gray(35)
+                super::theme::KEY_BLACK
             };
             painter.rect_filled(key, 1.0, fill);
         }

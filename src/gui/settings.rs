@@ -196,7 +196,7 @@ impl SettingsUi {
                 if let Some((error, text)) = &self.message {
                     let text = RichText::new(text);
                     ui.label(if *error {
-                        text.color(egui::Color32::LIGHT_RED)
+                        text.color(super::theme::Palette::of_ui(ui).error)
                     } else {
                         text
                     });
@@ -419,6 +419,8 @@ impl SettingsUi {
             ui.horizontal(|ui| {
                 ui.radio_value(&mut self.draft.theme, Theme::Dark, "Dark");
                 ui.radio_value(&mut self.draft.theme, Theme::Light, "Light");
+                ui.radio_value(&mut self.draft.theme, Theme::HighContrast, "High contrast")
+                    .hint("Bright text and wider lines on a black background");
             });
             ui.end_row();
 
@@ -656,7 +658,7 @@ impl SettingsUi {
             }
             let text = RichText::new(state);
             ui.label(if *error {
-                text.color(egui::Color32::LIGHT_RED)
+                text.color(super::theme::Palette::of_ui(ui).error)
             } else {
                 text
             });
@@ -841,10 +843,18 @@ impl SettingsUi {
     }
 }
 
-/// Use a theme in the window.
+/// Use a theme in the window. The high contrast theme replaces the visuals
+/// of egui's dark theme. The visuals of each theme have the warning and error
+/// colors of the palette.
 pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
+    let dark = match theme {
+        Theme::HighContrast => theme,
+        Theme::Dark | Theme::Light => Theme::Dark,
+    };
+    ctx.set_visuals_of(egui::Theme::Dark, super::theme::visuals(dark));
+    ctx.set_visuals_of(egui::Theme::Light, super::theme::visuals(Theme::Light));
     ctx.set_theme(match theme {
-        Theme::Dark => egui::ThemePreference::Dark,
+        Theme::Dark | Theme::HighContrast => egui::ThemePreference::Dark,
         Theme::Light => egui::ThemePreference::Light,
     });
 }

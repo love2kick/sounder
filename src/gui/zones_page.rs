@@ -238,9 +238,9 @@ fn zone_map(
             strip.shrink2(vec2(0.3, 0.0)),
             0.0,
             if black {
-                Color32::from_gray(40)
+                super::theme::KEY_BLACK
             } else {
-                Color32::from_gray(210)
+                super::theme::KEY_WHITE
             },
         );
         if key % 12 == 0 {
@@ -254,7 +254,7 @@ fn zone_map(
                 Align2::LEFT_BOTTOM,
                 key_name(key),
                 super::small_font(ui.style()),
-                visuals.weak_text_color(),
+                visuals.text_color(),
             );
         }
     }

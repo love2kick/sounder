@@ -16,6 +16,7 @@ use sounder_model::{
 use super::actions::Action;
 use super::layouts;
 use super::params::{self, ParamTarget};
+use super::theme::{Palette, on_color};
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 
@@ -37,8 +38,8 @@ const LIGHT_SECONDS: f64 = 0.08;
 /// The number of pad columns.
 const PAD_COLUMNS: usize = 4;
 
-/// The color of a pad with a sound, of a selected pad and of a step.
-const PAD_COLOR: Color32 = Color32::from_rgb(70, 82, 104);
+/// The color of a selected pad and of a step. A pad with a sound has the
+/// `pad` token of the palette.
 const SELECTED_COLOR: Color32 = Color32::from_rgb(230, 150, 50);
 const STEP_COLOR: Color32 = Color32::from_rgb(230, 150, 50);
 
@@ -222,6 +223,7 @@ fn pads(
     let held_id = Id::unique(("drum-pad-held", track.0));
     let mut held = ui.data(|d| d.get_temp::<Option<usize>>(held_id)).flatten();
     let notes = controller.pad_notes(track).unwrap_or([0; PADS]);
+    let palette = Palette::of_ui(ui);
     let mut rects = Vec::with_capacity(PADS);
     for row in (0..PADS / PAD_COLUMNS).rev() {
         ui.horizontal(|ui| {
@@ -234,7 +236,7 @@ fn pads(
                 } else if pad == *selected {
                     SELECTED_COLOR
                 } else {
-                    PAD_COLOR
+                    palette.pad
                 };
                 ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
                 let name = pad_name(instrument, pad);
@@ -247,10 +249,10 @@ fn pads(
                 } else {
                     format!("{} · {note}\n{name}", pad + 1)
                 };
-                let ink = if fill == LIT_COLOR {
-                    Color32::BLACK
+                let ink = if fill == palette.pad {
+                    palette.pad_text
                 } else {
-                    Color32::WHITE
+                    on_color(fill)
                 };
                 ui.painter().text(
                     rect.left_top() + Vec2::new(4.0, 3.0),
@@ -871,14 +873,14 @@ fn header_row(ui: &mut Ui) -> Rect {
 /// Paint the numbers of the steps at each beat in the header, over the step
 /// cells `columns` of one row: the numbers stay over their cells.
 fn step_numbers(ui: &Ui, header: Rect, columns: &[Rect]) {
-    let weak = ui.visuals().weak_text_color();
+    let text = ui.visuals().text_color();
     for (index, cell) in columns.iter().enumerate().step_by(4) {
         ui.painter().text(
             egui::pos2(cell.left() + 2.0, header.center().y),
             egui::Align2::LEFT_CENTER,
             (index + 1).to_string(),
-            egui::FontId::proportional(10.0),
-            weak,
+            super::label_font(ui.style()),
+            text,
         );
     }
 }
@@ -1086,10 +1088,11 @@ fn count_handle(ui: &mut Ui, cells: &CellView<'_>, grid: Rect, actions: &mut Vec
         });
     let painter = ui.painter();
     let active = response.hovered() || response.dragged();
+    let palette = Palette::of_ui(ui);
     painter.rect_filled(
         rect,
         CornerRadius::same(2),
-        Color32::from_gray(if active { 150 } else { 80 }),
+        palette.ink(if active { 150 } else { 80 }),
     );
     if let Some(new_count) = dragged {
         let x = grid.left() + new_count as f32 * column;
@@ -1099,7 +1102,7 @@ fn count_handle(ui: &mut Ui, cells: &CellView<'_>, grid: Rect, actions: &mut Vec
             egui::Align2::LEFT_TOP,
             format!("{new_count} steps"),
             egui::FontId::proportional(12.0),
-            Color32::WHITE,
+            palette.strong,
         );
         if response.drag_stopped() && new_count != pattern.count {
             actions.push(pattern.resize(new_count, "Step count"));
@@ -1130,21 +1133,22 @@ fn velocity_lane(
     );
     let lane = Rect::from_x_y_ranges(first.left()..=last.right(), row_rect.y_range());
     let painter = ui.painter();
+    let palette = Palette::of_ui(ui);
     painter.text(
         Pos2::new(left + 4.0, lane.top() + 2.0),
         egui::Align2::LEFT_TOP,
         format!("Velocity · {}", pad + 1),
         egui::FontId::proportional(11.0),
-        Color32::GRAY,
+        palette.text,
     );
     painter.text(
         Pos2::new(left + 4.0, lane.top() + 16.0),
         egui::Align2::LEFT_TOP,
         name,
         egui::FontId::proportional(11.0),
-        Color32::GRAY,
+        palette.text,
     );
-    painter.rect_filled(lane, CornerRadius::same(2), Color32::from_gray(30));
+    painter.rect_filled(lane, CornerRadius::same(2), palette.lane);
     let response = ui
         .interact(
             lane,
@@ -1203,8 +1207,8 @@ fn velocity_lane(
                 Pos2::new(column.center().x, bar.top() - 1.0),
                 egui::Align2::CENTER_BOTTOM,
                 velocity.to_string(),
-                egui::FontId::proportional(10.0),
-                Color32::WHITE,
+                super::label_font(ui.style()),
+                palette.strong,
             );
         }
     }
@@ -1246,10 +1250,11 @@ fn step_cell(
         Some((f32::from(start) - delta.y).round().clamp(1.0, 127.0) as u8)
     });
     let beat = index.is_multiple_of(4);
+    let palette = Palette::of_ui(ui);
     let background = match (playing, beat) {
-        (true, _) => Color32::from_gray(92),
-        (false, true) => Color32::from_gray(58),
-        (false, false) => Color32::from_gray(44),
+        (true, _) => palette.step[2],
+        (false, true) => palette.step[0],
+        (false, false) => palette.step[1],
     };
     let painter = ui.painter();
     let inner = rect.shrink(1.5);
@@ -1265,7 +1270,7 @@ fn step_cell(
             painter.rect_stroke(
                 inner,
                 2.0,
-                Stroke::new(1.5, Color32::WHITE),
+                palette.stroke(1.5, palette.selected),
                 StrokeKind::Inside,
             );
         }
@@ -1281,7 +1286,7 @@ fn step_cell(
                 inner.center(),
                 egui::Align2::CENTER_CENTER,
                 marks,
-                egui::FontId::proportional(10.0),
+                super::label_font(ui.style()),
                 Color32::BLACK,
             );
         }
@@ -1290,7 +1295,7 @@ fn step_cell(
         painter.rect_stroke(
             rect.shrink(0.5),
             2.0,
-            Stroke::new(1.5, Color32::from_rgb(120, 230, 120)),
+            Stroke::new(1.5, palette.play),
             StrokeKind::Inside,
         );
     }

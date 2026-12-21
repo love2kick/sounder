@@ -61,6 +61,7 @@ use sounder_model::{
 
 use super::actions::Action;
 use super::menus;
+use super::theme::Palette;
 use super::track_controls;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -93,11 +94,8 @@ const PICTURE_HEIGHT: f32 = 5.0;
 /// DAWs: the rows under the last scene are free rows.
 pub(super) const MIN_ROWS: usize = 8;
 
-/// The border of a selected full slot.
-const SELECTED_STROKE: Stroke = Stroke {
-    width: 2.0,
-    color: Color32::WHITE,
-};
+/// The width of the border of a selected slot in points.
+const SELECTED_WIDTH: f32 = 2.0;
 
 /// The time of one blink of a queued slot, in seconds.
 const BLINK_SECONDS: f64 = 0.25;
@@ -903,10 +901,11 @@ fn scene_cell(
 ) {
     let status = controller.scene_status();
     let selected = controller.selected_scene() == scene;
+    let palette = Palette::of_ui(ui);
     let (mark, fill) = if status.queued == Some(scene) {
-        ("◌", slot_fill(SlotState::Queued, time))
+        ("◌", slot_fill(&palette, SlotState::Queued, time))
     } else if status.playing == Some(scene) {
-        ("▶", slot_fill(SlotState::Playing, time))
+        ("▶", slot_fill(&palette, SlotState::Playing, time))
     } else {
         ("▷", None)
     };
@@ -944,17 +943,20 @@ fn scene_cell(
     let hovered = launch.hovered() || name.hovered();
     let visuals = ui.visuals();
     let plate = match fill {
-        Some(fill) => Plate::full(fill, hovered),
+        Some(fill) => Plate::full(&palette, fill, hovered),
         None if selected => Plate {
             fill: visuals.selection.bg_fill,
             stroke: visuals.selection.stroke,
         },
         None => Plate::empty(ui, hovered),
     };
-    let color = model
-        .color
-        .map(|color| menus::TRACK_COLORS[usize::from(color) % menus::TRACK_COLORS.len()]);
-    paint_cell(ui, rect, plate, mark, Color32::WHITE);
+    let color = model.color.map(menus::palette_color);
+    let mark_color = if fill.is_some() {
+        palette.cell_text
+    } else {
+        palette.strong
+    };
+    paint_cell(ui, rect, plate, mark, mark_color);
     if let Some(color) = color {
         let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
         ui.painter().rect_filled(bar, CORNER, color);
@@ -1151,7 +1153,7 @@ fn track_header(
         .is_some_and(|lane| !lane.arrangement);
     let mut text = RichText::new(format!("{} {}", track.id, track.name)).strong();
     if off {
-        text = text.color(Color32::from_rgb(255, 170, 60));
+        text = text.color(Palette::of_ui(ui).warning);
     }
     let color = menus::track_color(track, index);
     let hover = if off {
@@ -1239,7 +1241,7 @@ fn header_contents(ui: &mut Ui, controller: &Controller, track: &TrackModel) {
         .scope(|ui| {
             ui.set_max_width((ui.available_width() - badge - tail).max(0.0));
             ui.add(
-                Label::new(RichText::new(menus::instrument_label(track)).small().weak())
+                Label::new(RichText::new(menus::instrument_label(track)).small())
                     .truncate()
                     .selectable(false),
             )
@@ -1308,10 +1310,11 @@ impl Plate {
         }
     }
 
-    /// A plate in the clip or state color. It has a light border under the pointer.
-    fn full(fill: Color32, hovered: bool) -> Self {
+    /// A plate in the clip or state color. It has a border in the text color
+    /// under the pointer.
+    fn full(palette: &Palette, fill: Color32, hovered: bool) -> Self {
         let stroke = if hovered {
-            Stroke::new(1.0, Color32::from_white_alpha(120))
+            palette.stroke(1.0, palette.cell_text.gamma_multiply(0.5))
         } else {
             Stroke::NONE
         };
@@ -1372,7 +1375,7 @@ fn paint_cell(ui: &Ui, rect: Rect, plate: Plate, mark: &str, mark_color: Color32
     painter.vline(
         launch.right(),
         launch.y_range().shrink(MARGIN),
-        Stroke::new(1.0, Color32::from_black_alpha(70)),
+        Stroke::new(1.0, Palette::of_ui(ui).cell_text.gamma_multiply(0.3)),
     );
     painter.text(
         launch.center(),
@@ -1407,7 +1410,7 @@ fn paint_text(ui: &Ui, area: Rect, mut job: egui::text::LayoutJob) {
     job.wrap = egui::text::TextWrapping::truncate_at_width(area.width());
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     let at = Pos2::new(area.left(), area.center().y - galley.size().y / 2.0);
-    ui.painter().galley(at, galley, Color32::WHITE);
+    ui.painter().galley(at, galley, Color32::PLACEHOLDER);
 }
 
 /// Paint the frame of a drop target on a cell.
@@ -1415,7 +1418,7 @@ fn drop_frame(ui: &Ui, rect: Rect) {
     ui.painter().rect_stroke(
         rect,
         CORNER,
-        Stroke::new(2.0, Color32::LIGHT_BLUE),
+        Stroke::new(2.0, Palette::of_ui(ui).drop),
         egui::StrokeKind::Inside,
     );
 }
@@ -1540,16 +1543,21 @@ fn full_slot(
         })
         .unwrap_or_default();
     let name = name.hint_with(|| slot_hover(slot, slot_state, render));
+    let palette = Palette::of_ui(ui);
     let fill = match (slot_state, slot.color) {
-        (SlotState::Stopped, Some(color)) => menus::clip_fill(color),
-        _ => slot_fill(slot_state, time).unwrap_or(Color32::from_gray(75)),
+        (SlotState::Stopped, Some(color)) => palette.clip_fill(color),
+        _ => slot_fill(&palette, slot_state, time).unwrap_or(palette.cell_stopped),
     };
-    let mut plate = Plate::full(fill, launch.hovered() || name.hovered());
+    let mut plate = Plate::full(&palette, fill, launch.hovered() || name.hovered());
     if state.is_selected(cell) {
-        plate.stroke = SELECTED_STROKE;
+        plate.stroke = palette.stroke(SELECTED_WIDTH, palette.selected);
     }
-    paint_cell(ui, rect, plate, state_mark(slot_state), Color32::WHITE);
-    paint_text(ui, text_area(body), slot_label(slot, ui.style()));
+    paint_cell(ui, rect, plate, state_mark(slot_state), palette.cell_text);
+    paint_text(
+        ui,
+        text_area(body),
+        slot_label(slot, ui.style(), palette.cell_text),
+    );
     if let sounder_model::SlotClip::Midi(midi) = &slot.clip {
         let pads = controller.pad_notes(track);
         super::drums::clip_picture(
@@ -1557,7 +1565,7 @@ fn full_slot(
             picture_area(body),
             midi,
             pads.as_ref(),
-            Color32::from_white_alpha(110),
+            palette.cell_text.gamma_multiply(0.45),
         );
     }
     if name.double_clicked() {
@@ -1643,18 +1651,24 @@ fn empty_slot(
         || add.as_ref().is_some_and(Response::hovered)
         || record.as_ref().is_some_and(Response::hovered);
 
-    let mut plate = match slot_fill(slot_state, time) {
-        Some(fill) => Plate::full(fill, hovered),
+    let palette = Palette::of_ui(ui);
+    let mut plate = match slot_fill(&palette, slot_state, time) {
+        Some(fill) => Plate::full(&palette, fill, hovered),
         None => Plate::empty(ui, hovered),
     };
     if state.is_selected(cell) {
-        plate.stroke = Stroke::new(SELECTED_STROKE.width, ui.visuals().strong_text_color());
+        plate.stroke = palette.stroke(SELECTED_WIDTH, palette.strong);
     }
     paint_cell(ui, rect, plate, "■", mark_color(ui, stop.hovered()));
     if let Some(text) = &busy {
-        paint_text(ui, text_area(body), plain_job(ui, text, Color32::WHITE));
+        let color = if slot_fill(&palette, slot_state, time).is_some() {
+            palette.cell_text
+        } else {
+            palette.strong
+        };
+        paint_text(ui, text_area(body), plain_job(ui, text, color));
     } else if let Some(area) = record_rect {
-        let red = Color32::from_rgb(230, 60, 60);
+        let red = palette.record;
         let color = if record.as_ref().is_some_and(Response::hovered) {
             red
         } else {
@@ -1716,17 +1730,21 @@ fn empty_slot(
 
 /// Give the label of a slot button: the name with its launch mode mark, and
 /// a small "W" first for a warped audio clip (it follows the project tempo).
-/// The "W" is grey for a clip that streams from disk.
-fn slot_label(slot: &sounder_model::SlotModel, style: &egui::Style) -> egui::text::LayoutJob {
+/// The "W" is grey for a clip that streams from disk. `ink` is the text color.
+fn slot_label(
+    slot: &sounder_model::SlotModel,
+    style: &egui::Style,
+    ink: Color32,
+) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     let font = egui::TextStyle::Button.resolve(style);
     if let Some(audio) = slot.clip.audio().filter(|a| a.warp.is_some()) {
         let small = egui::FontId::proportional(font.size * 0.75);
-        let alpha = if streams_with_warp(audio) { 80 } else { 170 };
+        let alpha = if streams_with_warp(audio) { 0.35 } else { 0.7 };
         job.append(
             "W ",
             0.0,
-            egui::TextFormat::simple(small, Color32::from_white_alpha(alpha)),
+            egui::TextFormat::simple(small, ink.gamma_multiply(alpha)),
         );
     }
     // An audio slot of an opened project is grey until its audio comes.
@@ -1735,9 +1753,9 @@ fn slot_label(slot: &sounder_model::SlotModel, style: &egui::Style) -> egui::tex
         .audio()
         .is_some_and(|a| a.clip.source.is_placeholder());
     let color = if loading {
-        Color32::from_white_alpha(110)
+        ink.gamma_multiply(0.45)
     } else {
-        Color32::WHITE
+        ink
     };
     job.append(&slot_name(slot), 0.0, egui::TextFormat::simple(font, color));
     job
@@ -2304,16 +2322,16 @@ fn state_text(state: SlotState) -> &'static str {
 /// Give the cell color of a slot state, or `None` for the default color.
 ///
 /// A queued slot blinks: `time` (in seconds) selects the blink phase.
-fn slot_fill(state: SlotState, time: f64) -> Option<Color32> {
+fn slot_fill(palette: &Palette, state: SlotState, time: f64) -> Option<Color32> {
     let blink_on = ((time / BLINK_SECONDS) as u64).is_multiple_of(2);
     match state {
         SlotState::Empty => None,
-        SlotState::Stopped => Some(Color32::from_gray(75)),
-        SlotState::Queued if blink_on => Some(Color32::from_rgb(170, 150, 40)),
-        SlotState::Queued => Some(Color32::from_gray(75)),
-        SlotState::Playing => Some(Color32::from_rgb(40, 140, 60)),
-        SlotState::Stopping => Some(Color32::from_rgb(190, 110, 30)),
-        SlotState::Recording => Some(Color32::from_rgb(180, 40, 40)),
+        SlotState::Stopped => Some(palette.cell_stopped),
+        SlotState::Queued if blink_on => Some(palette.cell_queued),
+        SlotState::Queued => Some(palette.cell_stopped),
+        SlotState::Playing => Some(palette.cell_playing),
+        SlotState::Stopping => Some(palette.cell_stopping),
+        SlotState::Recording => Some(palette.cell_recording),
     }
 }
 
@@ -2360,12 +2378,13 @@ mod tests {
 
     #[test]
     fn queued_slot_blinks() {
-        let on = slot_fill(SlotState::Queued, 0.0);
-        let off = slot_fill(SlotState::Queued, BLINK_SECONDS * 1.5);
+        let palette = Palette::of(&egui::Visuals::dark());
+        let on = slot_fill(&palette, SlotState::Queued, 0.0);
+        let off = slot_fill(&palette, SlotState::Queued, BLINK_SECONDS * 1.5);
         assert_ne!(on, off);
         assert_eq!(
-            slot_fill(SlotState::Playing, 0.0),
-            slot_fill(SlotState::Playing, 0.3)
+            slot_fill(&palette, SlotState::Playing, 0.0),
+            slot_fill(&palette, SlotState::Playing, 0.3)
         );
     }
 
@@ -2373,9 +2392,14 @@ mod tests {
     fn each_state_has_its_own_mark_and_color() {
         let marks: std::collections::HashSet<_> = STATES.into_iter().map(state_mark).collect();
         assert_eq!(marks.len(), STATES.len());
-        let colors: std::collections::HashSet<_> =
-            STATES.into_iter().map(|s| slot_fill(s, 0.0)).collect();
-        assert_eq!(colors.len(), STATES.len());
+        for visuals in [egui::Visuals::dark(), egui::Visuals::light()] {
+            let palette = Palette::of(&visuals);
+            let colors: std::collections::HashSet<_> = STATES
+                .into_iter()
+                .map(|s| slot_fill(&palette, s, 0.0))
+                .collect();
+            assert_eq!(colors.len(), STATES.len());
+        }
     }
 
     #[test]

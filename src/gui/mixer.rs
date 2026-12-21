@@ -586,7 +586,7 @@ fn channel_controls(
             ui.painter().rect_stroke(
                 response.rect,
                 2.0,
-                eframe::egui::Stroke::new(1.0, Color32::from_rgb(230, 80, 80)),
+                eframe::egui::Stroke::new(1.0, super::theme::Palette::of_ui(ui).record),
                 eframe::egui::StrokeKind::Outside,
             );
         }
@@ -764,7 +764,7 @@ fn cpu_line(ui: &mut Ui, load: f32, frozen: bool) {
     let label = if load >= HEAVY_TRACK {
         ui.colored_label(ui.visuals().warn_fg_color, text)
     } else {
-        ui.weak(text)
+        ui.label(text)
     };
     label.hint(
         "The processing time of the track as a part of the audio time. \

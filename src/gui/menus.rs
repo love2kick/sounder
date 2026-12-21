@@ -19,21 +19,7 @@ use crate::controller::{Controller, DeviceChoice, InstrumentChoice, NewTrack, Re
 use crate::gui::info::Hint;
 use crate::settings::ViewTab;
 
-/// The track colors. A track without a color uses the color of its position.
-pub const TRACK_COLORS: [Color32; 12] = [
-    Color32::from_rgb(70, 130, 180),
-    Color32::from_rgb(200, 120, 60),
-    Color32::from_rgb(90, 160, 90),
-    Color32::from_rgb(170, 90, 160),
-    Color32::from_rgb(190, 170, 70),
-    Color32::from_rgb(80, 160, 160),
-    Color32::from_rgb(180, 80, 80),
-    Color32::from_rgb(120, 110, 190),
-    Color32::from_rgb(230, 140, 170),
-    Color32::from_rgb(140, 190, 60),
-    Color32::from_rgb(150, 120, 90),
-    Color32::from_rgb(130, 130, 140),
-];
+pub use super::theme::{TRACK_COLORS, palette_color};
 
 /// The number of colors that tracks without a color use, in the order of the positions.
 const POSITION_COLORS: usize = 8;
@@ -42,19 +28,6 @@ const POSITION_COLORS: usize = 8;
 pub fn track_color(track: &TrackModel, index: usize) -> Color32 {
     let color = track.color.map_or(index % POSITION_COLORS, usize::from);
     TRACK_COLORS[color % TRACK_COLORS.len()]
-}
-
-/// Give the palette color of a color index.
-pub fn palette_color(index: u8) -> Color32 {
-    TRACK_COLORS[usize::from(index) % TRACK_COLORS.len()]
-}
-
-/// Give the fill of a stopped slot clip with a color: the palette color, darker
-/// so that the white name stays readable.
-pub fn clip_fill(index: u8) -> Color32 {
-    let [r, g, b, _] = palette_color(index).to_array();
-    let dark = |c: u8| (f32::from(c) * 0.6) as u8;
-    Color32::from_rgb(dark(r), dark(g), dark(b))
 }
 
 /// Give the short instrument label of a track for the view headers: the

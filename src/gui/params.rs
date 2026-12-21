@@ -758,7 +758,7 @@ where
         if let Some(learn) = learn.filter(|_| self.controller.map_mode()) {
             let waiting = self.controller.learn_waiting() == Some(learn);
             let color = if waiting {
-                egui::Color32::YELLOW
+                super::theme::Palette::of_ui(ui).warning
             } else {
                 egui::Color32::from_rgb(90, 150, 255)
             };

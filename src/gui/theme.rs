@@ -1,0 +1,476 @@
+//! The color tokens of the views: one [`Palette`] for each theme (dark,
+//! light and high contrast).
+//!
+//! The views take their colors from [`Palette::of`], not from literals. The
+//! text tokens keep a WCAG contrast of 4.5:1 on their background in each
+//! theme (see the tests). Weak text (`RichText::weak`) is only for hints:
+//! a label that carries a value uses the `text` token. The synth panels
+//! have their own colors in `synth_skin.rs`.
+
+use eframe::egui::{self, Color32, Rgba, Stroke, Visuals};
+
+use crate::settings::Theme;
+
+/// The white keys of the piano keyboards in each theme.
+pub const KEY_WHITE: Color32 = Color32::from_gray(215);
+
+/// The black keys of the piano keyboards in each theme.
+pub const KEY_BLACK: Color32 = Color32::from_gray(38);
+
+/// The width of the lines in the high contrast theme, in points.
+pub const HIGH_CONTRAST_STROKE: f32 = 1.5;
+
+/// The track colors. A track without a color uses the color of its position.
+pub const TRACK_COLORS: [Color32; 12] = [
+    Color32::from_rgb(70, 130, 180),
+    Color32::from_rgb(200, 120, 60),
+    Color32::from_rgb(90, 160, 90),
+    Color32::from_rgb(170, 90, 160),
+    Color32::from_rgb(190, 170, 70),
+    Color32::from_rgb(80, 160, 160),
+    Color32::from_rgb(180, 80, 80),
+    Color32::from_rgb(120, 110, 190),
+    Color32::from_rgb(230, 140, 170),
+    Color32::from_rgb(140, 190, 60),
+    Color32::from_rgb(150, 120, 90),
+    Color32::from_rgb(130, 130, 140),
+];
+
+/// The named colors of the views in one theme.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Palette {
+    /// The theme of the palette.
+    pub theme: Theme,
+    /// The background of the panels (`visuals.panel_fill`).
+    pub panel: Color32,
+    /// The text of labels and values (`visuals.text_color()`).
+    pub text: Color32,
+    /// The text that stands out (`visuals.strong_text_color()`).
+    pub strong: Color32,
+    /// The width of the lines that the views paint, in points.
+    pub line_width: f32,
+    /// The fill of a stopped slot without a clip color.
+    pub cell_stopped: Color32,
+    /// The fill of a queued slot in the bright phase of the blink.
+    pub cell_queued: Color32,
+    /// The fill of a playing slot.
+    pub cell_playing: Color32,
+    /// The fill of a slot that stops at the next grid step.
+    pub cell_stopping: Color32,
+    /// The fill of a recording slot.
+    pub cell_recording: Color32,
+    /// The text on the slot fills and on the clip fills ([`Palette::clip_fill`]).
+    pub cell_text: Color32,
+    /// The border of a selected slot, clip or note.
+    pub selected: Color32,
+    /// The lines between the rows of a grid.
+    pub grid_line: Color32,
+    /// The background of a value lane (velocity, automation).
+    pub lane: Color32,
+    /// The fill of a muted note or step.
+    pub muted: Color32,
+    /// The fill of a badge without a synth skin.
+    pub badge: Color32,
+    /// The text of a badge without a synth skin.
+    pub badge_text: Color32,
+    /// The fill of a drum pad with a sound.
+    pub pad: Color32,
+    /// The text on [`Palette::pad`].
+    pub pad_text: Color32,
+    /// The fills of an off step: on a beat, off the beat and at the play position.
+    pub step: [Color32; 3],
+    /// The play position line of the Arrangement and the insert position.
+    pub playhead: Color32,
+    /// The play position line of the clip editors.
+    pub play: Color32,
+    /// The notes of the piano roll.
+    pub note: Color32,
+    /// The text of a warning and of a state that needs attention.
+    pub warning: Color32,
+    /// The text of an error.
+    pub error: Color32,
+    /// The text of a good state.
+    pub ok: Color32,
+    /// The record color of buttons and lines.
+    pub record: Color32,
+    /// The frame of a drop target.
+    pub drop: Color32,
+    /// The loop band when the loop is on.
+    pub loop_on: Color32,
+    /// The loop band when the loop is off.
+    pub loop_off: Color32,
+    /// The time signature changes and the tempo line.
+    pub marker: Color32,
+    /// The locators.
+    pub locator: Color32,
+}
+
+/// The colors of a palette that do not come from the egui visuals.
+const DARK: Palette = Palette {
+    theme: Theme::Dark,
+    panel: Color32::PLACEHOLDER,
+    text: Color32::PLACEHOLDER,
+    strong: Color32::PLACEHOLDER,
+    line_width: 1.0,
+    cell_stopped: Color32::from_gray(75),
+    cell_queued: Color32::from_rgb(130, 115, 30),
+    cell_playing: Color32::from_rgb(35, 125, 55),
+    cell_stopping: Color32::from_rgb(160, 90, 25),
+    cell_recording: Color32::from_rgb(180, 40, 40),
+    cell_text: Color32::WHITE,
+    selected: Color32::WHITE,
+    grid_line: Color32::from_rgba_premultiplied(14, 14, 14, 14),
+    lane: Color32::from_gray(30),
+    muted: Color32::from_gray(85),
+    badge: Color32::PLACEHOLDER,
+    badge_text: Color32::PLACEHOLDER,
+    pad: Color32::from_rgb(70, 82, 104),
+    pad_text: Color32::WHITE,
+    step: [
+        Color32::from_gray(58),
+        Color32::from_gray(44),
+        Color32::from_gray(92),
+    ],
+    playhead: Color32::from_rgb(255, 210, 90),
+    play: Color32::from_rgb(120, 230, 120),
+    note: Color32::from_rgb(120, 180, 240),
+    warning: Color32::from_rgb(255, 170, 60),
+    error: Color32::from_rgb(255, 128, 128),
+    ok: Color32::from_rgb(144, 238, 144),
+    record: Color32::from_rgb(230, 70, 70),
+    drop: Color32::from_rgb(173, 216, 230),
+    loop_on: Color32::from_rgb(90, 140, 255),
+    loop_off: Color32::from_gray(90),
+    marker: Color32::from_rgb(240, 200, 90),
+    locator: Color32::from_rgb(110, 200, 140),
+};
+
+/// The light theme: light cells with black text.
+const LIGHT: Palette = Palette {
+    theme: Theme::Light,
+    cell_stopped: Color32::from_gray(205),
+    cell_queued: Color32::from_rgb(232, 212, 110),
+    cell_playing: Color32::from_rgb(130, 205, 140),
+    cell_stopping: Color32::from_rgb(240, 180, 110),
+    cell_recording: Color32::from_rgb(240, 135, 135),
+    cell_text: Color32::BLACK,
+    selected: Color32::BLACK,
+    grid_line: Color32::from_black_alpha(22),
+    lane: Color32::from_gray(232),
+    muted: Color32::from_gray(185),
+    pad: Color32::from_rgb(196, 206, 224),
+    pad_text: Color32::BLACK,
+    step: [
+        Color32::from_gray(200),
+        Color32::from_gray(222),
+        Color32::from_gray(170),
+    ],
+    playhead: Color32::from_rgb(210, 120, 0),
+    play: Color32::from_rgb(30, 150, 50),
+    note: Color32::from_rgb(60, 125, 215),
+    warning: Color32::from_rgb(160, 80, 0),
+    error: Color32::from_rgb(190, 20, 20),
+    ok: Color32::from_rgb(20, 120, 40),
+    record: Color32::from_rgb(200, 30, 30),
+    drop: Color32::from_rgb(30, 110, 210),
+    loop_on: Color32::from_rgb(60, 110, 230),
+    loop_off: Color32::from_gray(170),
+    marker: Color32::from_rgb(190, 130, 0),
+    locator: Color32::from_rgb(40, 150, 80),
+    ..DARK
+};
+
+/// The high contrast theme: dark, with brighter text and lines.
+const HIGH_CONTRAST: Palette = Palette {
+    theme: Theme::HighContrast,
+    line_width: HIGH_CONTRAST_STROKE,
+    cell_stopped: Color32::from_gray(60),
+    cell_queued: Color32::from_rgb(110, 95, 20),
+    cell_playing: Color32::from_rgb(20, 105, 40),
+    cell_stopping: Color32::from_rgb(135, 70, 10),
+    cell_recording: Color32::from_rgb(160, 25, 25),
+    grid_line: Color32::from_rgba_premultiplied(40, 40, 40, 40),
+    lane: Color32::from_gray(20),
+    muted: Color32::from_gray(110),
+    pad: Color32::from_rgb(50, 62, 90),
+    step: [
+        Color32::from_gray(70),
+        Color32::from_gray(40),
+        Color32::from_gray(120),
+    ],
+    warning: Color32::from_rgb(255, 190, 90),
+    error: Color32::from_rgb(255, 150, 150),
+    record: Color32::from_rgb(255, 80, 80),
+    ..DARK
+};
+
+impl Palette {
+    /// Give the palette of the theme of `visuals`: the text and the panel
+    /// come from `visuals`, the other tokens from the theme.
+    pub fn of(visuals: &Visuals) -> Self {
+        Self {
+            panel: visuals.panel_fill,
+            text: visuals.text_color(),
+            strong: visuals.strong_text_color(),
+            badge: visuals.widgets.inactive.bg_fill,
+            badge_text: visuals.widgets.inactive.text_color(),
+            ..base(theme_of(visuals))
+        }
+    }
+
+    /// Give the palette of the theme of `ui`.
+    pub fn of_ui(ui: &egui::Ui) -> Self {
+        Self::of(ui.visuals())
+    }
+
+    /// Give the palette of the theme of `ctx` (for code with a painter only).
+    pub fn of_ctx(ctx: &egui::Context) -> Self {
+        Self::of(&ctx.global_style().visuals)
+    }
+
+    /// Give a line or a band on the panel with the opacity `alpha`: white
+    /// in the dark themes, black in the light theme. The high contrast
+    /// theme doubles the opacity.
+    pub fn ink(&self, alpha: u8) -> Color32 {
+        match self.theme {
+            Theme::Dark => Color32::from_white_alpha(alpha),
+            Theme::Light => Color32::from_black_alpha(alpha),
+            Theme::HighContrast => Color32::from_white_alpha(alpha.saturating_mul(2)),
+        }
+    }
+
+    /// Give a line of `width` points times the line width of the theme.
+    pub fn stroke(&self, width: f32, color: Color32) -> Stroke {
+        Stroke::new(width * self.line_width, color)
+    }
+
+    /// Give the fill of a stopped slot clip with the palette color `index`:
+    /// darker in the dark themes, lighter in the light theme, so that
+    /// [`Palette::cell_text`] stays readable.
+    pub fn clip_fill(&self, index: u8) -> Color32 {
+        let color = palette_color(index);
+        match self.theme {
+            Theme::Light => color.lerp_to_gamma(Color32::WHITE, 0.5),
+            Theme::Dark | Theme::HighContrast => {
+                let [r, g, b, _] = color.to_array();
+                let dark = |c: u8| (f32::from(c) * 0.6) as u8;
+                Color32::from_rgb(dark(r), dark(g), dark(b))
+            }
+        }
+    }
+
+    /// Give the text tokens with their background, for the contrast test.
+    #[cfg(test)]
+    fn text_pairs(&self) -> Vec<(String, Color32, Color32)> {
+        let mut pairs = vec![
+            ("text".to_owned(), self.text, self.panel),
+            ("strong".to_owned(), self.strong, self.panel),
+            ("warning".to_owned(), self.warning, self.panel),
+            ("error".to_owned(), self.error, self.panel),
+            ("ok".to_owned(), self.ok, self.panel),
+            ("text on a lane".to_owned(), self.text, self.lane),
+            ("strong on a lane".to_owned(), self.strong, self.lane),
+            ("badge".to_owned(), self.badge_text, self.badge),
+            ("pad".to_owned(), self.pad_text, self.pad),
+        ];
+        for (name, fill) in [
+            ("stopped", self.cell_stopped),
+            ("queued", self.cell_queued),
+            ("playing", self.cell_playing),
+            ("stopping", self.cell_stopping),
+            ("recording", self.cell_recording),
+        ] {
+            pairs.push((format!("cell text on {name}"), self.cell_text, fill));
+        }
+        for index in 0..TRACK_COLORS.len() as u8 {
+            let fill = self.clip_fill(index);
+            pairs.push((
+                format!("cell text on clip color {index}"),
+                self.cell_text,
+                fill,
+            ));
+        }
+        pairs
+    }
+}
+
+/// Give the tokens of `theme` that do not come from the egui visuals.
+const fn base(theme: Theme) -> Palette {
+    match theme {
+        Theme::Dark => DARK,
+        Theme::Light => LIGHT,
+        Theme::HighContrast => HIGH_CONTRAST,
+    }
+}
+
+/// Give the theme of `visuals`: the high contrast theme has wider lines.
+pub fn theme_of(visuals: &Visuals) -> Theme {
+    if !visuals.dark_mode {
+        Theme::Light
+    } else if visuals.widgets.noninteractive.bg_stroke.width >= HIGH_CONTRAST_STROKE {
+        Theme::HighContrast
+    } else {
+        Theme::Dark
+    }
+}
+
+/// Give the palette color of a color index.
+pub fn palette_color(index: u8) -> Color32 {
+    TRACK_COLORS[usize::from(index) % TRACK_COLORS.len()]
+}
+
+/// Give the egui visuals of the high contrast theme: a black panel, bright
+/// text, weak text that keeps 4.5:1 and lines of 1.5 points.
+pub fn high_contrast_visuals() -> Visuals {
+    let mut visuals = Visuals::dark();
+    visuals.panel_fill = Color32::from_gray(10);
+    visuals.window_fill = Color32::from_gray(14);
+    visuals.extreme_bg_color = Color32::BLACK;
+    visuals.faint_bg_color = Color32::from_gray(24);
+    visuals.weak_text_color = Some(Color32::from_gray(185));
+    visuals.window_stroke = Stroke::new(HIGH_CONTRAST_STROKE, Color32::from_gray(170));
+    visuals.selection.stroke.width = HIGH_CONTRAST_STROKE;
+    let widgets = &mut visuals.widgets;
+    widgets.noninteractive.bg_fill = visuals.panel_fill;
+    widgets.noninteractive.weak_bg_fill = visuals.panel_fill;
+    widgets.noninteractive.bg_stroke.color = Color32::from_gray(140);
+    widgets.noninteractive.fg_stroke.color = Color32::from_gray(235);
+    widgets.inactive.bg_stroke.color = Color32::from_gray(150);
+    widgets.inactive.fg_stroke.color = Color32::WHITE;
+    for state in [
+        &mut widgets.noninteractive,
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        state.bg_stroke.width = state.bg_stroke.width.max(HIGH_CONTRAST_STROKE);
+        state.fg_stroke.width = state.fg_stroke.width.max(HIGH_CONTRAST_STROKE);
+    }
+    visuals
+}
+
+/// Give the egui visuals of `theme`. The warning and error texts of egui
+/// widgets get the `warning` and `error` tokens: egui's own colors are under
+/// 4.5:1 (red on dark grey, orange on white).
+pub fn visuals(theme: Theme) -> Visuals {
+    let mut visuals = match theme {
+        Theme::Dark => Visuals::dark(),
+        Theme::Light => Visuals::light(),
+        Theme::HighContrast => high_contrast_visuals(),
+    };
+    let tokens = base(theme);
+    visuals.warn_fg_color = tokens.warning;
+    visuals.error_fg_color = tokens.error;
+    visuals
+}
+
+/// Give the relative luminance of `color` (0 to 1, WCAG).
+pub fn luminance(color: Color32) -> f32 {
+    let rgba = Rgba::from(color);
+    0.2126 * rgba.r() + 0.7152 * rgba.g() + 0.0722 * rgba.b()
+}
+
+/// Give the contrast ratio of two opaque colors (1 to 21, WCAG).
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Give black or white: the color with more contrast on `fill`.
+pub fn on_color(fill: Color32) -> Color32 {
+    if contrast(Color32::BLACK, fill) >= contrast(Color32::WHITE, fill) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Give `color` (premultiplied, maybe not opaque) painted on the opaque `back`.
+    fn over(color: Color32, back: Color32) -> Color32 {
+        let alpha = f32::from(color.a()) / 255.0;
+        let mix = |c: u8, b: u8| (f32::from(c) + f32::from(b) * (1.0 - alpha)).round() as u8;
+        Color32::from_rgb(
+            mix(color.r(), back.r()),
+            mix(color.g(), back.g()),
+            mix(color.b(), back.b()),
+        )
+    }
+
+    /// The contrast rule (U-8): each text token reaches 4.5:1 on its
+    /// background in each theme, and the weak text of the high contrast
+    /// theme too.
+    #[test]
+    fn each_text_token_keeps_4_5_to_1_in_each_theme() {
+        for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let visuals = visuals(theme);
+            assert_eq!(theme_of(&visuals), theme);
+            let palette = Palette::of(&visuals);
+            assert_eq!(visuals.warn_fg_color, palette.warning);
+            assert_eq!(visuals.error_fg_color, palette.error);
+            let mut pairs = palette.text_pairs();
+            pairs.push((
+                "text on a window".to_owned(),
+                palette.text,
+                visuals.window_fill,
+            ));
+            if theme == Theme::HighContrast {
+                for back in [visuals.panel_fill, visuals.window_fill] {
+                    pairs.push(("weak text".to_owned(), visuals.weak_text_color(), back));
+                }
+            }
+            for (what, text, back) in pairs {
+                let ratio = contrast(over(text, back), back);
+                assert!(ratio >= 4.5, "{theme:?}: {what} {ratio:.2} < 4.5");
+            }
+        }
+    }
+
+    #[test]
+    fn the_light_theme_has_light_cells_and_dark_lines() {
+        let palette = Palette::of(&Visuals::light());
+        for fill in [
+            palette.cell_stopped,
+            palette.cell_playing,
+            palette.lane,
+            palette.pad,
+            palette.clip_fill(0),
+        ] {
+            assert!(luminance(fill) > 0.3, "{fill:?} is dark");
+        }
+        assert!(luminance(over(palette.ink(40), palette.panel)) < luminance(palette.panel));
+    }
+
+    #[test]
+    fn apply_theme_switches_between_the_three_themes() {
+        let ctx = egui::Context::default();
+        for theme in [
+            Theme::HighContrast,
+            Theme::Dark,
+            Theme::Light,
+            Theme::HighContrast,
+        ] {
+            super::super::settings::apply_theme(&ctx, theme);
+            assert_eq!(theme_of(&ctx.global_style().visuals), theme);
+        }
+        let settings: crate::settings::Settings = ron::from_str("(theme: HighContrast)").unwrap();
+        assert_eq!(settings.theme, Theme::HighContrast);
+    }
+
+    #[test]
+    fn the_high_contrast_theme_has_wide_lines() {
+        let visuals = high_contrast_visuals();
+        assert!(visuals.widgets.noninteractive.bg_stroke.width >= HIGH_CONTRAST_STROKE);
+        assert!(visuals.widgets.inactive.bg_stroke.width >= HIGH_CONTRAST_STROKE);
+        let palette = Palette::of(&visuals);
+        assert_eq!(
+            palette.stroke(1.0, palette.selected).width,
+            HIGH_CONTRAST_STROKE
+        );
+        assert_eq!(Palette::of(&Visuals::dark()).line_width, 1.0);
+    }
+}

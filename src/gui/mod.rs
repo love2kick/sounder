@@ -65,6 +65,7 @@ mod synth_panel;
 mod synth_skin;
 mod synth_ui;
 mod tabs;
+mod theme;
 mod tools;
 mod track_controls;
 mod transport;
@@ -210,6 +211,17 @@ fn parse_window_size(text: &str) -> Option<[f32; 2]> {
 /// style, so that "Larger text" makes the labels larger too.
 fn small_font(style: &egui::Style) -> egui::FontId {
     egui::TextStyle::Small.resolve(style)
+}
+
+/// Give the font of painted labels and values: one point larger than the
+/// `Small` text style (10 points at the default text size).
+fn label_font(style: &egui::Style) -> egui::FontId {
+    egui::FontId::proportional(small_font(style).size + 1.0)
+}
+
+/// Give the monospace font of painted labels and values (see [`label_font`]).
+fn label_mono(style: &egui::Style) -> egui::FontId {
+    egui::FontId::monospace(label_font(style).size)
 }
 
 /// Give the monospace font of small painted labels (see [`small_font`]).
@@ -2193,14 +2205,17 @@ impl SounderApp {
                     });
             }
             None => {
-                ui.colored_label(Color32::LIGHT_RED, "No audio output. Sounder tries again.");
+                ui.colored_label(
+                    theme::Palette::of_ui(ui).error,
+                    "No audio output. Sounder tries again.",
+                );
             }
         }
         ui.separator();
         let load = controller.cpu_load();
         let text = load.status_text(controller.threads());
         let label = if load.peak >= HIGH_LOAD {
-            ui.colored_label(Color32::LIGHT_RED, text)
+            ui.colored_label(theme::Palette::of_ui(ui).error, text)
         } else {
             ui.label(text)
         };
@@ -2327,10 +2342,11 @@ impl SounderApp {
         };
         if let Some(tool) = tool {
             ui.separator();
-            ui.colored_label(Color32::YELLOW, tool).hint(
-                "The current tool. Esc ends a MIDI learn or a key map wait. \
+            ui.colored_label(theme::Palette::of_ui(ui).warning, tool)
+                .hint(
+                    "The current tool. Esc ends a MIDI learn or a key map wait. \
                  B ends Draw, Ctrl+Shift+E ends the step input.",
-            );
+                );
         }
         if let Some(text) = selection_text(controller, self.editor.clip(), self.selected_track) {
             ui.separator();
@@ -2340,7 +2356,7 @@ impl SounderApp {
         if let Some((text, until)) = self.key_note {
             if until > now {
                 ui.separator();
-                ui.label(RichText::new(text).color(Color32::YELLOW));
+                ui.label(RichText::new(text).color(theme::Palette::of_ui(ui).warning));
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
                 return;
@@ -2349,7 +2365,7 @@ impl SounderApp {
         }
         if let Some(last) = self.log.last() {
             ui.separator();
-            ui.add(Label::new(notice_text(&last.notice)).truncate());
+            ui.add(Label::new(notice_text(&last.notice, &theme::Palette::of_ui(ui))).truncate());
         }
     }
 
@@ -2580,7 +2596,7 @@ impl SounderApp {
                         text: toast.text.clone(),
                     };
                     let label = ui.add(
-                        egui::Label::new(notice_text(&notice))
+                        egui::Label::new(notice_text(&notice, &theme::Palette::of_ui(ui)))
                             .wrap()
                             .sense(egui::Sense::click()),
                     );
@@ -2632,7 +2648,7 @@ impl SounderApp {
         painter.rect_stroke(
             rect.expand(2.0),
             3.0,
-            egui::Stroke::new(2.0, Color32::LIGHT_RED),
+            egui::Stroke::new(2.0, theme::Palette::of_ctx(ctx).error),
             egui::StrokeKind::Outside,
         );
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
@@ -4424,7 +4440,8 @@ mod tests {
             kind: NoticeKind::Info,
             text: "good".into(),
         };
-        assert_eq!(notice_text(&error).text(), "bad");
-        assert_eq!(notice_text(&info).text(), "good");
+        let palette = theme::Palette::of(&egui::Visuals::dark());
+        assert_eq!(notice_text(&error, &palette).text(), "bad");
+        assert_eq!(notice_text(&info, &palette).text(), "good");
     }
 }
