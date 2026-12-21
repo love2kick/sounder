@@ -36,6 +36,7 @@ mod help;
 mod info;
 mod instrument;
 mod keyboard;
+mod knob_link;
 #[cfg(test)]
 mod layout_lint;
 mod layouts;
@@ -44,6 +45,7 @@ mod messages;
 mod midi;
 mod mixer;
 mod mod_card;
+mod mod_colors;
 mod mod_kit;
 mod modulators;
 mod palette;
@@ -2897,6 +2899,11 @@ impl eframe::App for SounderApp {
             {
                 actions.push(Action::CancelLearn);
             }
+        }
+        if controller.modulation_mapping().is_some()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            actions.push(Action::ModulationMap(None));
         }
         // The computer keyboard: notes for the armed track. A text field gets
         // the keys first. Without the focus, the held notes end.

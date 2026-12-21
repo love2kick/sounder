@@ -420,7 +420,7 @@ pub fn effect_items(
 
 /// Show a search field at the top of a menu and give its text. The field has
 /// the keyboard focus and starts empty each time the menu opens.
-fn filter_field(ui: &mut Ui) -> String {
+pub(super) fn filter_field(ui: &mut Ui) -> String {
     let id = ui.scope_id().with("menu filter");
     let pass = ui.ctx().cumulative_pass_nr();
     let (mut text, last_pass) = ui

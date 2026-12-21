@@ -1738,6 +1738,11 @@ impl Project {
         Some(id)
     }
 
+    /// Give the ID that the next new device gets.
+    pub fn next_device_id(&self) -> DeviceId {
+        DeviceId(self.next_device)
+    }
+
     /// Give the channel and the chain position of a device, or `None`.
     pub fn device_location(&self, id: DeviceId) -> Option<(ChannelTarget, usize)> {
         let tracks = self

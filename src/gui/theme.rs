@@ -103,6 +103,10 @@ pub struct Palette {
     pub marker: Color32,
     /// The locators.
     pub locator: Color32,
+    /// The modulation sources (see [`super::mod_colors`]): the rings, the meters
+    /// and the tags with black text. In the order green, blue, pink, yellow,
+    /// orange, purple, cyan, red.
+    pub modulation: [Color32; 8],
 }
 
 /// The colors of a palette that do not come from the egui visuals.
@@ -143,6 +147,16 @@ const DARK: Palette = Palette {
     loop_off: Color32::from_gray(90),
     marker: Color32::from_rgb(240, 200, 90),
     locator: Color32::from_rgb(110, 200, 140),
+    modulation: [
+        Color32::from_rgb(80, 200, 120),
+        Color32::from_rgb(95, 155, 255),
+        Color32::from_rgb(255, 130, 205),
+        Color32::from_rgb(235, 215, 80),
+        Color32::from_rgb(255, 155, 50),
+        Color32::from_rgb(190, 125, 255),
+        Color32::from_rgb(70, 215, 225),
+        Color32::from_rgb(255, 95, 90),
+    ],
 };
 
 /// The light theme: light cells with black text.
@@ -177,6 +191,16 @@ const LIGHT: Palette = Palette {
     loop_off: Color32::from_gray(170),
     marker: Color32::from_rgb(190, 130, 0),
     locator: Color32::from_rgb(40, 150, 80),
+    modulation: [
+        Color32::from_rgb(0, 155, 62),
+        Color32::from_rgb(50, 115, 240),
+        Color32::from_rgb(230, 30, 155),
+        Color32::from_rgb(142, 134, 0),
+        Color32::from_rgb(205, 104, 0),
+        Color32::from_rgb(158, 78, 250),
+        Color32::from_rgb(0, 146, 160),
+        Color32::from_rgb(238, 20, 35),
+    ],
     ..DARK
 };
 
@@ -459,6 +483,26 @@ mod tests {
         }
         let settings: crate::settings::Settings = ron::from_str("(theme: HighContrast)").unwrap();
         assert_eq!(settings.theme, Theme::HighContrast);
+    }
+
+    /// M-7: a modulation color shows on the panel (3:1, the WCAG limit for
+    /// graphics), black text on it is readable, and no two are alike.
+    #[test]
+    fn the_modulation_colors_show_in_each_theme() {
+        for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let palette = Palette::of(&visuals(theme));
+            for (n, &color) in palette.modulation.iter().enumerate() {
+                let panel = contrast(color, palette.panel);
+                assert!(panel >= 3.0, "{theme:?} {n}: {panel:.2} on the panel");
+                let text = contrast(color, Color32::BLACK);
+                assert!(text >= 4.5, "{theme:?} {n}: {text:.2} under black text");
+                for (m, &other) in palette.modulation.iter().enumerate().skip(n + 1) {
+                    let channels = color.to_array().into_iter().zip(other.to_array());
+                    let far: u32 = channels.map(|(a, b)| u32::from(a.abs_diff(b))).sum();
+                    assert!(far >= 90, "{theme:?}: {n} and {m} are alike ({far})");
+                }
+            }
+        }
     }
 
     #[test]

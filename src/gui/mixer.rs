@@ -330,9 +330,14 @@ fn track_strip(
             sends(ui, track, returns, actions);
         };
         if layout.fold {
+            // A click on a send in a modulator box opens the fold.
+            let wanted = super::knob_link::wanted(ui.ctx()).is_some_and(|(channel, wanted)| {
+                channel == target && matches!(wanted, AutomationTarget::Send(_))
+            });
             eframe::egui::CollapsingHeader::new("Routing and sends")
                 .id_salt(("strip fold", track.id.0))
                 .default_open(false)
+                .open(wanted.then_some(true))
                 .show(ui, |ui| details(ui, actions))
                 .header_response
                 .hint("The output, the inputs, the devices and the sends of the track");
@@ -361,7 +366,10 @@ fn sends(ui: &mut Ui, track: &TrackModel, returns: &[ReturnModel], actions: &mut
             ui.horizontal(|ui| {
                 ui.label(ret.id.to_string())
                     .hint_with(|| format!("Send to {}", ret.name));
-                let mut changed = level_slider(ui, &mut level, SEND_WIDTH).changed();
+                let slider = level_slider(ui, &mut level, SEND_WIDTH);
+                let target = AutomationTarget::Send(ret.id);
+                super::knob_link::mark_send(ui, slider.rect, track.id, target);
+                let mut changed = slider.changed();
                 changed |= ui
                     .checkbox(&mut pre_fader, "pre")
                     .hint("Pre-fader send")
@@ -572,6 +580,7 @@ fn channel_controls(
     if response.changed() {
         actions.push(Action::Channel(target, ChannelParam::Pan(pan)));
     }
+    super::knob_link::mark(ui, response.rect, LearnTarget::Pan(target));
     learn_menu(&response, controller, LearnTarget::Pan(target), actions);
     ui.horizontal(|ui| {
         let size = Vec2::ZERO;
@@ -594,6 +603,7 @@ fn channel_controls(
         if response.changed() {
             actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
         }
+        super::knob_link::mark(ui, response.rect, LearnTarget::Volume(target));
         learn_menu(&response, controller, LearnTarget::Volume(target), actions);
         let sides = meters.get(&target).copied().unwrap_or_default();
         stereo_meter(ui, &sides, fader_height);

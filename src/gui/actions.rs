@@ -381,6 +381,8 @@ pub enum Action {
     ModulationMap(Option<sounder_engine::DeviceId>),
     /// Make the parameter of a clicked control a target of the modulator in the map mode.
     MapModulation(LearnTarget),
+    /// Add an LFO that moves the parameter of a control.
+    AddLfoOn(LearnTarget),
     /// Wait for a computer key for a target.
     LearnKey(LearnTarget),
     /// Remove the key mapping of a target.
@@ -1121,6 +1123,9 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::ModulationMap(device) => controller.set_modulation_mapping(device),
         Action::MapModulation(control) => {
             controller.map_modulation(control)?;
+        }
+        Action::AddLfoOn(control) => {
+            controller.add_lfo_on(control)?;
         }
         Action::LearnKey(target) => controller.start_key_learn(target),
         Action::ForgetKey(target) => controller.forget_key(target),

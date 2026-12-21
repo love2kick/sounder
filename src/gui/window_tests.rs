@@ -742,7 +742,7 @@ fn map_mode_of_a_modulator_connects_the_clicked_knob() {
         "the knob keeps its value"
     );
     assert!(
-        shows_text(&harness, &format!("{filter} Filter")),
+        shows_text(&harness, "Filter: Cutoff"),
         "the target row names the parameter"
     );
     assert!(!shows_text(&harness, "No targets"));
@@ -5712,7 +5712,7 @@ fn a_kit_route_has_a_live_value_while_a_note_sounds() {
                 voices: Some(voices),
             };
             let index = sounder_supernova::index::CUTOFF;
-            value = mod_card::routes(c, Some(&view), index, None)[0].now;
+            value = mod_card::routes(ui, c, Some(&view), index, None)[0].now;
         });
         value
     };
@@ -5824,4 +5824,342 @@ fn the_rail_shows_a_hint_until_the_first_route() {
     assert!(!shows_text(&harness, hint));
     assert_eq!(panel_knobs(&harness), knobs);
     assert_eq!(rail_cell(&harness, "LFO 1"), Some(lfo));
+}
+
+/// Add an audio track with a filter and `lfos` LFOs and show its devices. Give
+/// the track, the filter and the LFOs.
+fn filter_with_lfos(
+    harness: &mut Harness<'static, SounderApp>,
+    lfos: usize,
+) -> (
+    ChannelTarget,
+    sounder_model::DeviceId,
+    Vec<sounder_model::DeviceId>,
+) {
+    use crate::controller::{DeviceChoice, NewTrack};
+    use sounder_model::DeviceKind;
+    let c = controller_mut(harness);
+    let track = ChannelTarget::Track(c.add_track(NewTrack::Audio, None).unwrap());
+    let mut add = |kind| {
+        c.insert_device(track, None, &DeviceChoice::Builtin(kind))
+            .unwrap()
+    };
+    let filter = add(DeviceKind::Filter);
+    let lfos = (0..lfos).map(|_| add(DeviceKind::Lfo)).collect();
+    harness.state_mut().devices.show_channel(track);
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(harness, 3);
+    (track, filter, lfos)
+}
+
+/// Right-click at `pos`.
+fn right_click(harness: &mut Harness<'static, SounderApp>, pos: Pos2) {
+    play(
+        harness,
+        ui_driver::click_events(pos, PointerButton::Secondary, Modifiers::NONE, 1),
+    );
+    frames(harness, 2);
+}
+
+/// Give the targets of the modulator `device` with their amounts.
+fn targets_of(
+    harness: &Harness<'static, SounderApp>,
+    device: sounder_model::DeviceId,
+) -> Vec<(sounder_model::AutomationTarget, f32)> {
+    let model = controller(harness).project().device(device).unwrap();
+    let targets = model.modulation.iter();
+    targets.map(|m| (m.target, m.amount)).collect()
+}
+
+/// M-4: "New LFO on this knob" adds an LFO with the route in one undo step and
+/// opens the card and the depth mode. The knob keeps its place. "Modulate with"
+/// lists the modulators of the track by their names.
+#[test]
+fn the_knob_menu_makes_an_lfo_and_uses_the_modulators_of_the_track() {
+    use sounder_model::AutomationTarget;
+    let mut harness = window();
+    let (track, filter, _) = filter_with_lfos(&mut harness, 0);
+    let cutoff = rects_of(&harness, "Cutoff")[0];
+    let chain = |harness: &Harness<'static, SounderApp>| -> Vec<sounder_model::DeviceId> {
+        let devices = controller(harness).project().devices(track).unwrap();
+        devices.iter().map(|d| d.id).collect()
+    };
+    let steps = controller(&harness).history_labels().0.len();
+    right_click(&mut harness, cutoff.center());
+    assert!(
+        rects_of(&harness, "Modulate with").is_empty(),
+        "the track has no modulator"
+    );
+    click_exact(&mut harness, "New LFO on this knob");
+    frames(&mut harness, 3);
+    let lfo = *chain(&harness).last().unwrap();
+    assert_eq!(chain(&harness), [filter, lfo]);
+    let target = AutomationTarget::Device(filter, sounder_dsp::effects::filter::CUTOFF);
+    assert_eq!(targets_of(&harness, lfo), [(target, 0.5)]);
+    assert!(mod_card::depth_mode(&harness.ctx));
+    assert!(card_title(&harness, "LFO → Cutoff"));
+    // The map of the chain shows above the second device: only then the knob moves down.
+    let moved = rects_of(&harness, "Cutoff")[0];
+    assert_eq!(
+        moved.x_range(),
+        cutoff.x_range(),
+        "the knob stays in its column"
+    );
+    let cutoff = moved;
+    drag_up(&mut harness, cutoff.center(), 40.0, Modifiers::NONE);
+    let depth = targets_of(&harness, lfo)[0].1;
+    assert!((depth - 0.75).abs() < 0.01, "{depth}");
+    assert_eq!(controller(&harness).history_labels().0.len(), steps + 2);
+    controller_mut(&mut harness).undo().unwrap();
+    controller_mut(&mut harness).undo().unwrap();
+    frames(&mut harness, 2);
+    assert_eq!(
+        chain(&harness),
+        [filter],
+        "one step for the LFO and its route"
+    );
+    assert_eq!(mod_card::card_rect(&harness.ctx), None);
+    controller_mut(&mut harness).redo().unwrap();
+    frames(&mut harness, 3);
+
+    // The modulator that exists moves a second knob.
+    let resonance = rects_of(&harness, "Resonance")[0];
+    right_click(&mut harness, resonance.center());
+    click_exact(&mut harness, "Modulate with");
+    frames(&mut harness, 3);
+    let panel = harness.state().layout_rects.1;
+    let item = labels_and_rects(&harness, "LFO")
+        .into_iter()
+        .find(|rect| !panel.contains_rect(*rect) || rect.left() > resonance.left() + 60.0)
+        .expect("the submenu lists the LFO");
+    click_at(&mut harness, item.center(), Modifiers::NONE);
+    frames(&mut harness, 3);
+    assert_eq!(targets_of(&harness, lfo).len(), 2);
+    assert!(mod_card::depth_mode(&harness.ctx));
+    assert!(card_title(&harness, "LFO → Resonance"));
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    frames(&mut harness, 2);
+
+    // A second LFO has its own name.
+    right_click(&mut harness, resonance.center());
+    click_exact(&mut harness, "New LFO on this knob");
+    frames(&mut harness, 3);
+    assert_eq!(chain(&harness).len(), 3);
+    let new = chain(&harness)[2];
+    assert_ne!(new, lfo);
+    assert_eq!(targets_of(&harness, new).len(), 1);
+    assert!(card_title(&harness, "LFO 2 → Resonance"));
+}
+
+/// Give the rectangles of the buttons with the label `label`.
+fn labels_and_rects(harness: &Harness<'static, SounderApp>, label: &str) -> Vec<Rect> {
+    harness
+        .query_all_by(|node| {
+            node.role() == egui::accesskit::Role::Button && node.label().is_some_and(|l| l == label)
+        })
+        .map(|node| node.rect())
+        .collect()
+}
+
+/// M-5: the map mode shows a banner with the name of the modulator and what to
+/// do. No control moves. Esc and a click on the banner stop it, and a knob of
+/// another track does not take the click.
+#[test]
+fn the_map_mode_shows_a_banner_and_moves_nothing() {
+    let mut harness = window();
+    let (track, filter, lfos) = filter_with_lfos(&mut harness, 2);
+    // The Session view scrolls to the new track first.
+    frames(&mut harness, 40);
+    let panel = harness.state().layout_rects.1;
+    let before = control_rects(&harness, panel);
+    let banner = "Mapping LFO 2: click a knob · Esc stops";
+    let map = |harness: &mut Harness<'static, SounderApp>| {
+        controller_mut(harness).set_modulation_mapping(Some(lfos[1]));
+        frames(harness, 3);
+        assert!(shows_text(harness, banner));
+    };
+    map(&mut harness);
+    let shown = control_rects(&harness, panel);
+    let without: Vec<(String, Rect)> = shown
+        .into_iter()
+        .filter(|(name, _)| !name.contains("Mapping"))
+        .collect();
+    assert_eq!(without, before, "the banner moves no control");
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(controller(&harness).modulation_mapping(), None);
+    assert!(!shows_text(&harness, "Mapping LFO"));
+    assert_same_rects(&harness, panel, &before, "after the map mode");
+
+    map(&mut harness);
+    click_exact(&mut harness, banner);
+    frames(&mut harness, 1);
+    assert_eq!(controller(&harness).modulation_mapping(), None);
+
+    // Another track: the banner names the track of the modulator.
+    let (other, ..) = filter_with_lfos(&mut harness, 0);
+    controller_mut(&mut harness).set_modulation_mapping(Some(lfos[1]));
+    frames(&mut harness, 3);
+    let name = devices::channel_label(controller(&harness).project(), track);
+    assert!(shows_text(
+        &harness,
+        &format!("Mapping LFO 2: show {name} and")
+    ));
+    let cutoff = rects_of(&harness, "Cutoff")[0];
+    click_at(&mut harness, cutoff.center(), Modifiers::NONE);
+    frames(&mut harness, 1);
+    assert_eq!(controller(&harness).modulation_mapping(), Some(lfos[1]));
+    assert_eq!(harness.state().devices.channel(), Some(other));
+    harness.state_mut().devices.show_channel(track);
+    frames(&mut harness, 3);
+    let cutoff = rects_of(&harness, "Cutoff")[0];
+    click_at(&mut harness, cutoff.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    let index = sounder_dsp::effects::filter::CUTOFF;
+    let target = sounder_model::AutomationTarget::Device(filter, index);
+    assert_eq!(targets_of(&harness, lfos[1]), [(target, 0.5)]);
+    assert!(card_title(&harness, "LFO 2 → Cutoff"));
+}
+
+/// M-5: the pointer on a target row lights its knob. A click on the name opens
+/// the synth page with the knob, unfolds a device box, and shows the mixer for
+/// the volume.
+#[test]
+fn a_target_row_points_at_its_knob_and_goes_to_it() {
+    use crate::controller::{DeviceChoice, LearnTarget};
+    use sounder_model::{AutomationTarget, CollapsedBox, DeviceKind};
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_supernova::ID);
+    let channel = ChannelTarget::Track(track);
+    let cutoff = AutomationTarget::Instrument(sounder_supernova::index::CUTOFF);
+    let c = controller_mut(&mut harness);
+    let mut add = |kind| {
+        c.insert_device(channel, None, &DeviceChoice::Builtin(kind))
+            .unwrap()
+    };
+    let (lfo, filter) = (add(DeviceKind::Lfo), add(DeviceKind::Filter));
+    let resonance = sounder_dsp::effects::filter::RESONANCE;
+    for target in [
+        cutoff,
+        AutomationTarget::Device(filter, resonance),
+        AutomationTarget::Volume,
+    ] {
+        c.set_modulation(lfo, target, Some(0.5)).unwrap();
+    }
+    c.set_collapsed(CollapsedBox::Device(filter), true);
+    synth_ui::set_plugin_page(&harness.ctx, track, 1);
+    harness.state_mut().devices.select_device(channel, lfo);
+    frames(&mut harness, 40);
+    let knob = LearnTarget::Instrument(track, sounder_supernova::index::CUTOFF);
+    let row = |harness: &Harness<'static, SounderApp>, name: &str| rects_of(harness, name)[0];
+    let name = "Supernova: Cutoff";
+    let at = row(&harness, name).center();
+    harness.input_mut().events.push(Event::PointerMoved(at));
+    frames(&mut harness, 3);
+    assert!(knob_link::lit(&harness.ctx, knob));
+    let away = harness.state().layout_rects.0.center();
+    harness.input_mut().events.push(Event::PointerMoved(away));
+    frames(&mut harness, 3);
+    assert!(!knob_link::lit(&harness.ctx, knob));
+
+    assert!(!rects_of(&harness, "Table mix").is_empty(), "the Wave page");
+    click_at(&mut harness, at, Modifiers::NONE);
+    // A frame of the test takes a quarter of a second.
+    frames(&mut harness, 5);
+    assert!(knob_link::lit(&harness.ctx, knob), "the knob flashes");
+    let panel = harness.state().layout_rects.1;
+    assert!(rects_of(&harness, "Table mix").is_empty(), "another page");
+    // The synth is left of the filter, which has a Cutoff too.
+    let knobs = rects_of(&harness, "Cutoff").into_iter();
+    let shown = knobs.min_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+    assert!(panel.contains_rect(shown), "{shown:?} in {panel:?}");
+
+    harness.state_mut().devices.select_device(channel, lfo);
+    frames(&mut harness, 40);
+    let at = row(&harness, "Filter: Resonance").center();
+    click_at(&mut harness, at, Modifiers::NONE);
+    frames(&mut harness, 5);
+    assert!(!controller(&harness).is_collapsed(CollapsedBox::Device(filter)));
+    let learn = LearnTarget::Device(filter, resonance);
+    assert!(knob_link::lit(&harness.ctx, learn));
+
+    harness.state_mut().devices.select_device(channel, lfo);
+    frames(&mut harness, 40);
+    let at = row(&harness, "Volume").center();
+    click_at(&mut harness, at, Modifiers::NONE);
+    frames(&mut harness, 4);
+    assert_eq!(harness.state().view, View::Mixer);
+    assert!(knob_link::lit(&harness.ctx, LearnTarget::Volume(channel)));
+}
+
+/// M-6: the "+ Target" menu has a group for each device. The search finds the
+/// parameters by the device and the name, and Enter adds the first one.
+#[test]
+fn the_target_menu_has_groups_and_a_search() {
+    use sounder_model::AutomationTarget;
+    let mut harness = window();
+    let (_, filter, lfos) = filter_with_lfos(&mut harness, 1);
+    click_exact(&mut harness, "+ Target");
+    frames(&mut harness, 3);
+    for group in ["Mixer", "Filter", "LFO"] {
+        assert!(shows_text(&harness, group), "no group {group}");
+    }
+    click_exact(&mut harness, "Pan");
+    frames(&mut harness, 3);
+    assert_eq!(
+        targets_of(&harness, lfos[0]),
+        [(AutomationTarget::Pan, 0.5)]
+    );
+    click_exact(&mut harness, "+ Target");
+    frames(&mut harness, 3);
+    type_text(&mut harness, "filt reso");
+    frames(&mut harness, 2);
+    press_key(&mut harness, Key::Enter, Modifiers::NONE);
+    frames(&mut harness, 3);
+    let resonance = sounder_dsp::effects::filter::RESONANCE;
+    assert_eq!(
+        targets_of(&harness, lfos[0])[1].0,
+        AutomationTarget::Device(filter, resonance)
+    );
+}
+
+/// M-4: a knob that no modulator can reach (an instrument in a rack chain)
+/// shows "New LFO on this knob" disabled. A click adds nothing.
+#[test]
+fn a_knob_of_a_rack_chain_instrument_takes_no_new_lfo() {
+    use crate::controller::{InstrumentChoice, NewTrack};
+    use sounder_engine::InstrumentKind;
+    let mut harness = window();
+    let c = controller_mut(&mut harness);
+    let rack = InstrumentChoice::Builtin(InstrumentKind::Rack);
+    let track = c.add_track(NewTrack::Midi(Some(rack)), None).unwrap();
+    c.set_chain_instrument(track, 0, Some(InstrumentKind::Synth))
+        .unwrap();
+    let channel = ChannelTarget::Track(track);
+    harness.state_mut().devices.show_channel(channel);
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(&mut harness, 40);
+    // The knobs are below the visible part of the panel: scroll down.
+    let panel = harness.state().layout_rects.1;
+    let input = harness.input_mut();
+    input.events.push(Event::PointerMoved(panel.center()));
+    input.events.push(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -400.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    frames(&mut harness, 20);
+    let knob = rects_of(&harness, "Resonance")[0];
+    assert!(panel.contains(knob.center()), "{knob:?} in {panel:?}");
+    right_click(&mut harness, knob.center());
+    let steps = controller(&harness).history_labels().0.len();
+    let item = harness.get_by_label("New LFO on this knob");
+    assert!(item.accesskit_node().is_disabled());
+    click_exact(&mut harness, "New LFO on this knob");
+    frames(&mut harness, 2);
+    assert_eq!(controller(&harness).history_labels().0.len(), steps);
+    let devices = controller(&harness).project().devices(channel).unwrap();
+    assert!(devices.is_empty());
 }

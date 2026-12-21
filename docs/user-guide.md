@@ -1812,13 +1812,13 @@ knobs, so it shows the full name ("Supersaw", "Osc 1 and 2").
 Modulation on the knobs:
 
 - A knob that a slot or a route modulates has a colored ring outside the
-  dial: the range of the modulation, in the color of the source (orange:
-  envelopes, green: LFOs, yellow: macros, cyan: lanes, purple: velocity and
-  key, blue: controllers, red: random and the note triggers).
+  dial: the range of the modulation, in the color of the source. The rail
+  shows the color of each source: LFO 1 is green and LFO 2 is blue. LFO 1 to
+  4 and envelope 1 to 4 have different colors.
 - Drag a source from the "Sources" rail onto a knob: a new route of the Mod
   kit modulates the knob with 50 %. Then drag the knob up or down to set the
   depth (see "The Mod kit" below).
-- Right-click a knob → "Modulate with…" → a source puts it into a free slot
+- Right-click a knob → "Modulate in the matrix" → a source puts it into a free slot
   of the matrix. "Remove … modulation" clears the slot. A slot has no
   modulation card: change its amount on the "Matrix" page.
 
@@ -3302,16 +3302,46 @@ no change. Four kinds, in the browser under "Audio effects":
 A rate with a note value follows the tempo. While the transport plays, the
 modulator follows the song position.
 
-Connect a modulator to a knob:
+Two or more devices of one kind in a chain have numbers in their names: "LFO",
+"LFO 2". Each modulator of a channel has its own color: the first eight have
+different colors. The box, the rings and the modulation card show the same
+name and the same color. The number and the color follow the order in the
+chain.
 
-- Click "Map" in the modulator box. The knobs of the channel get a frame in
-  the color of the modulator. Click a knob: it becomes a target with the
-  depth 50 %. Then drag the knob up or down to set the depth, as for a route
-  of a synth (see "Routes in the window" in "The Mod kit"). Esc or a second
-  click on "Map" stops the map mode.
+Start from the knob:
+
+- Right-click the knob → "New LFO on this knob". Sounder adds an LFO to the
+  device chain, connects it to the knob with the depth 50 % and opens the
+  modulation card. Drag the knob up or down to set the depth. The LFO and the
+  connection are one undo step. "Edit LFO" in the card goes to the LFO.
+- Or right-click the knob → "Modulate with" → a modulator of the same
+  channel. A modulator that moves the knob already has a mark: a click shows
+  its depth.
+
+The items are in the menu of the knobs of the devices and of the instrument. A
+knob of an instrument in a rack chain shows "New LFO on this knob" disabled:
+map the knob to a macro of the rack, then modulate the macro.
+
+Start from the modulator:
+
+- Click "Map" in the modulator box. A banner in the title row of the device
+  panel shows "Mapping LFO 2: click a knob · Esc stops". The knobs that the
+  modulator can move get a halo in its color. Click a knob: it becomes a
+  target with the depth 50 %. Then drag the knob up or down to set the depth,
+  as for a route of a synth (see "Routes in the window" in "The Mod kit").
+  Esc, a click on the banner or a second click on "Map" stops the map mode.
 - Or click "+ Target" in the modulator box and select a parameter: the
   volume, the pan, a send, a knob of a device or of the instrument, or a
-  rack macro.
+  rack macro. The list has a group for each device. Type in the search field
+  to find a parameter by its device and its name, for example "filt cut".
+  Enter adds the first one.
+
+Find the knob of a target:
+
+- Put the pointer on a target in the modulator box: its knob shows a halo.
+- Click the name of the target: Sounder goes to the knob. It opens the page
+  of the synth, unfolds the device box and scrolls the chain. For the volume,
+  the pan and a send it shows the mixer.
 
 Each target has a depth from -100 % to 100 %: the part of the knob range that
 the full output moves. A negative depth moves the knob the other way. Click

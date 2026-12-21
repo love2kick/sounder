@@ -32,7 +32,8 @@ use sounder_ui::knob::{self, KnobStyle};
 
 use super::actions::Action;
 use super::info::Hint;
-use super::mod_kit::{KitView, source_color};
+use super::mod_colors;
+use super::mod_kit::KitView;
 use super::source_rail;
 use crate::controller::Controller;
 use crate::controller::mods::ModOwner;
@@ -124,6 +125,7 @@ impl CardRoute {
 /// routes of the Mod kit `kit` on parameter `index`, then the chain
 /// modulators that move the control `learn`.
 pub fn routes(
+    ui: &Ui,
     controller: &Controller,
     kit: Option<&KitView<'_>>,
     index: usize,
@@ -140,7 +142,7 @@ pub fn routes(
                     source: route.source,
                 },
                 source: Cow::Borrowed(view.name(route.source)),
-                color: source_color(route.source),
+                color: mod_colors::kit(ui.visuals(), route.source),
                 amount: route.amount,
                 both_sides: route.bipolar || fixed,
                 bipolar: (!fixed).then_some(route.bipolar),
@@ -154,8 +156,8 @@ pub fn routes(
         .flat_map(|learn| controller.modulations_on(learn))
         .map(|view| CardRoute {
             id: RouteId::Chain(view.source, view.target),
-            source: Cow::Owned(device_name(controller, view.source)),
-            color: super::modulators::color(view.source),
+            source: Cow::Owned(controller.device_label(view.source)),
+            color: mod_colors::chain(ui.visuals(), controller, view.source),
             amount: view.amount,
             both_sides: view.bipolar,
             bipolar: None,
@@ -163,14 +165,6 @@ pub fn routes(
             now: Some(view.amount * view.output),
         });
     kit_routes.chain(chain).collect()
-}
-
-/// Give the name of a modulator of the device chain.
-fn device_name(controller: &Controller, device: DeviceId) -> String {
-    controller
-        .project()
-        .device(device)
-        .map_or_else(|| "Modulator".to_owned(), |d| d.name().to_owned())
 }
 
 /// Give the lines of the knob tooltip that list `routes`: `LFO 1 +50 %`.
@@ -752,6 +746,17 @@ fn device_id() -> Id {
 pub fn take_device(ctx: &Context) -> Option<DeviceId> {
     ctx.data_mut(|d| d.remove_temp::<Option<DeviceId>>(device_id()))
         .flatten()
+}
+
+/// Tell if the open card edits a target of the modulator `device`: a new
+/// modulator with its card on a knob must not take the view from the knob.
+pub fn edits_device(ctx: &Context, device: DeviceId) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<Option<Open>>(open_id()))
+        .flatten()
+        .is_some_and(|open| {
+            pass <= open.pass + 1 && matches!(open.route, RouteId::Chain(id, _) if id == device)
+        })
 }
 
 /// Tell if the depth mode is on for a knob.

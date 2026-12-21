@@ -177,6 +177,11 @@ pub fn show(
 ) {
     let selected_id = Id::unique(("drum-pad", track.0));
     let mut selected = ui.data(|d| d.get_temp::<usize>(selected_id)).unwrap_or(0);
+    if let Some(index) = super::knob_link::wanted_instrument(ui.ctx(), track)
+        && index < drums::VOLUME
+    {
+        selected = index / PAD_PARAMS;
+    }
     ui.horizontal(|ui| {
         if ui.button("Load kit…").clicked() {
             actions.push(Action::OpenKitDialog(track, false));

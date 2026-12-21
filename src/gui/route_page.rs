@@ -184,6 +184,11 @@ pub fn selected(ui: &Ui, track: TrackId) -> Node {
         .unwrap_or(Node::Insert(0))
 }
 
+/// Select `node` in the graph of `track`.
+pub fn select(ui: &Ui, track: TrackId, node: Node) {
+    ui.data_mut(|d| d.insert_temp(selection_id(track), node));
+}
+
 /// Show the preset buttons of the route of `track` in a column.
 pub fn presets(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &mut Vec<Action>) {
     let owner = ModOwner::Track(track);

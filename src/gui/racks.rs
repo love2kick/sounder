@@ -6,8 +6,8 @@
 use eframe::egui::{self, Button, CollapsingHeader, DragValue, Grid, Id, RichText, Ui};
 use sounder_engine::{DeviceKind, instrument_params};
 use sounder_model::{
-    ChainRef, DeviceModel, InstrumentKind, MacroMap, MacroTarget, Project, RackModel, RackOwner,
-    Zone,
+    AutomationTarget, ChainRef, DeviceModel, InstrumentKind, MacroMap, MacroTarget, Project,
+    RackModel, RackOwner, Zone,
 };
 
 use super::actions::Action;
@@ -32,6 +32,14 @@ pub fn show(
         .data(|d| d.get_temp::<usize>(selected_id))
         .unwrap_or(0)
         .min(rack.chains.len().saturating_sub(1));
+    if let Some((_, AutomationTarget::Device(id, _))) = super::knob_link::wanted(ui.ctx())
+        && let Some(chain) = rack
+            .chains
+            .iter()
+            .position(|c| sounder_model::rack::find_device(&c.devices, id).is_some())
+    {
+        selected = chain;
+    }
     let notes = midi || matches!(owner, RackOwner::Instrument(_));
     chain_list(ui, owner, rack, notes, &mut selected, actions);
     ui.data_mut(|d| d.insert_temp(selected_id, selected));

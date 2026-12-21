@@ -13,8 +13,8 @@
 //! makes one undo step of fast changes of the same routes.
 
 use eframe::egui::{
-    self, Color32, ComboBox, DragValue, Id, Pos2, Rect, Response, RichText, Sense, Shape, Slider,
-    Stroke, StrokeKind, Ui, pos2, vec2,
+    self, ComboBox, DragValue, Id, Pos2, Rect, Response, RichText, Sense, Shape, Slider, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 use sounder_dsp::ParamInfo;
 use sounder_modkit::curve::{bend, snap};
@@ -26,6 +26,7 @@ use sounder_ui::cell;
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 
 use super::actions::Action;
+use super::mod_colors;
 use super::synth_ui::Voices;
 use crate::controller::mods::{ModOwner, ModPlace};
 use crate::gui::info::Hint;
@@ -100,24 +101,6 @@ impl KitView<'_> {
     }
 }
 
-/// Give the color of a source.
-pub fn source_color(source: Source) -> Color32 {
-    match source {
-        Source::Lfo(_) => Color32::from_rgb(80, 200, 140),
-        Source::Env(_) => Color32::from_rgb(240, 160, 60),
-        Source::Macro(_) => Color32::from_rgb(230, 200, 80),
-        Source::Lane(_) => Color32::from_rgb(120, 220, 230),
-        Source::Velocity | Source::ReleaseVelocity | Source::Key => {
-            Color32::from_rgb(180, 130, 240)
-        }
-        Source::Random | Source::Voice | Source::NoteOn | Source::NoteOff => {
-            Color32::from_rgb(230, 110, 140)
-        }
-        Source::Follower => Color32::from_rgb(200, 200, 200),
-        _ => Color32::from_rgb(90, 170, 240),
-    }
-}
-
 /// Take a source of the rail for the knob of parameter `index`: a drop, or a
 /// click while a source is armed (see [`super::source_rail::armed`]).
 /// `response` is the knob, `place` its ID. Tell if the click made a route: then
@@ -142,14 +125,15 @@ pub fn take_source(
         return false;
     };
     let over = response.contains_pointer();
-    super::source_rail::halo(ui, response.rect, source, over);
+    let color = mod_colors::kit(ui.visuals(), source);
+    super::knob_link::halo(ui, response.rect, color, over);
     if over {
         let target = view.place.infos[index].name;
         super::mod_card::target_tag(
             ui.ctx(),
             response.rect,
             format!("{} → {target}", view.name(source)),
-            source_color(source),
+            color,
         );
     }
     if super::dnd::take::<KitSource>(response).is_some() {
@@ -615,7 +599,8 @@ fn lfo_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Actio
             to_screen(rect, x, shape.value_at(x.min(0.999_9)))
         })
         .collect();
-    let color = source_color(Source::Lfo(0));
+    let source = Source::Lfo((view.place.kit.first_lfo + n) as u8);
+    let color = mod_colors::kit(ui.visuals(), source);
     let painter = ui.painter_at(rect);
     painter.add(Shape::line(line, Stroke::new(1.5, color)));
     let points = &lfo.points;
@@ -835,11 +820,10 @@ fn env_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Actio
             )
         })
         .collect();
+    let source = Source::Env((view.place.kit.first_envelope + n) as u8);
+    let color = mod_colors::kit(ui.visuals(), source);
     let painter = ui.painter_at(rect);
-    painter.add(Shape::line(
-        line,
-        Stroke::new(1.5, source_color(Source::Env(0))),
-    ));
+    painter.add(Shape::line(line, Stroke::new(1.5, color)));
     let x = rect.left() + rect.width() * (hold + sustain) / total;
     painter.line_segment(
         [pos2(x, rect.top()), pos2(x, rect.bottom())],
@@ -948,7 +932,7 @@ fn lane_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Acti
     editor_frame(ui, rect, grid, true);
     let width = rect.width() / length as f32;
     let painter = ui.painter_at(rect);
-    let color = source_color(Source::Lane(0));
+    let color = mod_colors::kit(ui.visuals(), Source::Lane(n as u8));
     for (i, step) in lane.steps.iter().take(length).enumerate() {
         let left = rect.left() + width * i as f32;
         let middle = rect.center().y;

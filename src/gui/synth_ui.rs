@@ -672,6 +672,9 @@ pub fn plugin_panel<L, A>(
     {
         page = source_page(layout, kit, source);
     }
+    if let Some(index) = super::knob_link::wanted_instrument(ui.ctx(), track) {
+        page = param_page(ui.ctx(), track, layout, infos, page, index);
+    }
     let voices = Voices::of(ui, controller, track);
     let one_page = skin.is_some_and(|skin| skin.tabs == Tabs::None);
     let hero = skin.and_then(|skin| skin.home);
@@ -744,6 +747,37 @@ fn source_page(layout: &SynthLayout, kit: &KitView<'_>, source: Source) -> usize
     };
     let page = layout.pages.iter().position(|page| page.name == name);
     page.unwrap_or(0)
+}
+
+/// Give the page with the knob of parameter `index` and select its FM6
+/// operator. The page `current` stays if it has the knob or if no page has it.
+fn param_page(
+    ctx: &egui::Context,
+    track: TrackId,
+    layout: &SynthLayout,
+    infos: &[ParamInfo],
+    current: usize,
+    index: usize,
+) -> usize {
+    use super::synth_hero::{OPERATORS, operator, set_operator};
+    let shows = |page: usize, op: usize| {
+        layout.pages.get(page).is_some_and(|page| {
+            let mut blocks = page.blocks.iter();
+            blocks.any(|block| block_params_of(block, infos, op).contains(&index))
+        })
+    };
+    let selected = operator(ctx, track);
+    let pages = || std::iter::once(current).chain(0..layout.pages.len());
+    let found = std::iter::once(selected)
+        .chain(1..=OPERATORS)
+        .find_map(|op| pages().find(|page| shows(*page, op)).map(|page| (page, op)));
+    let Some((page, op)) = found else {
+        return current;
+    };
+    if op != selected {
+        set_operator(ctx, track, op);
+    }
+    page
 }
 
 /// Show the button of a one-page synth that opens its Mod page (`Mod ▸`)
@@ -1576,5 +1610,33 @@ mod tests {
             })
             .collect();
         assert!(one_period(&noise).is_none());
+    }
+
+    /// M-5: the way to a knob opens its page, and selects its operator in FM6.
+    /// The page that shows the knob already stays.
+    #[test]
+    fn the_page_of_a_knob_opens_with_its_operator() {
+        use super::super::{synth_hero, synth_layouts};
+        let layout = synth_layouts::plugin_layout(sounder_fm6::ID).unwrap();
+        let infos: Vec<ParamInfo> = sounder_fm6::PARAMS
+            .iter()
+            .map(|p| ParamInfo::linear(p.name, 0.0, 1.0, 0.0, sounder_dsp::param::Unit::None))
+            .collect();
+        let track = TrackId(1);
+        let ctx = egui::Context::default();
+        let index = infos
+            .iter()
+            .position(|info| info.name.starts_with("Op 5 "))
+            .unwrap();
+        let page = param_page(&ctx, track, layout, &infos, 0, index);
+        let op = synth_hero::operator(&ctx, track);
+        let blocks = layout.pages[page].blocks.iter();
+        assert_eq!(op, 5);
+        assert!(
+            blocks
+                .flat_map(|block| block_params_of(block, &infos, op))
+                .any(|i| i == index)
+        );
+        assert_eq!(param_page(&ctx, track, layout, &infos, page, index), page);
     }
 }

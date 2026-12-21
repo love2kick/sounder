@@ -170,6 +170,7 @@ pub fn mix_sliders(
     if response.changed() {
         actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
     }
+    super::knob_link::mark(ui, response.rect, LearnTarget::Volume(target));
     learn_menu(&response, controller, LearnTarget::Volume(target), actions);
     let mut pan = controller
         .automated_value(owner, AutomationTarget::Pan)
@@ -178,6 +179,7 @@ pub fn mix_sliders(
     if response.changed() {
         actions.push(Action::Channel(target, ChannelParam::Pan(pan)));
     }
+    super::knob_link::mark(ui, response.rect, LearnTarget::Pan(target));
     learn_menu(&response, controller, LearnTarget::Pan(target), actions);
 }
 

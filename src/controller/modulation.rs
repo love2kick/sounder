@@ -12,10 +12,11 @@
 //! [`MAP_AMOUNT`].
 
 use sounder_engine::DeviceId;
-use sounder_model::{AutomationTarget, ChannelTarget, LearnTarget};
+use sounder_model::rack::find_device;
+use sounder_model::{AutomationTarget, ChannelTarget, DeviceModel, LearnTarget};
 
 use super::Controller;
-use super::automation::TargetInfo;
+use super::automation::{TargetInfo, ValueScale};
 
 /// The amount of a target that the map mode makes.
 pub const MAP_AMOUNT: f32 = 0.5;
@@ -36,7 +37,7 @@ pub struct ModulationView {
 }
 
 /// Tell if the output of a modulator goes from -1 to 1 (else from 0 to 1).
-pub fn is_bipolar(device: &sounder_model::DeviceModel) -> bool {
+pub fn is_bipolar(device: &DeviceModel) -> bool {
     use sounder_dsp::modulator::lfo;
     match device.kind {
         sounder_engine::DeviceKind::EnvelopeFollower => false,
@@ -47,7 +48,104 @@ pub fn is_bipolar(device: &sounder_model::DeviceModel) -> bool {
     }
 }
 
+/// A group of targets for a new modulation: the mixer, the instrument or one device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetGroup {
+    /// The name of the group, for example `Filter 2`.
+    pub name: String,
+    /// The targets with their names in the group, for example `Cutoff`.
+    pub targets: Vec<(AutomationTarget, String)>,
+}
+
 impl Controller {
+    /// Give the name of a device for people: the name of its kind or its plugin.
+    /// From the second device with the same name in the chain of a channel, a
+    /// number follows: `LFO`, `LFO 2`. A device in a rack chain has no number.
+    pub fn device_label(&self, device: DeviceId) -> String {
+        let Some(model) = self.project.device(device) else {
+            return "Device".to_owned();
+        };
+        let name = model.name();
+        let before = self
+            .project
+            .device_location(device)
+            .and_then(|(channel, position)| self.project.devices(channel)?.get(..position))
+            .map_or(0, |list| list.iter().filter(|d| d.name() == name).count());
+        match before {
+            0 => name.to_owned(),
+            n => format!("{name} {}", n + 1),
+        }
+    }
+
+    /// Give the modulators that can move the parameters of `channel`, in the
+    /// order of the chain.
+    pub fn modulators(&self, channel: ChannelTarget) -> impl Iterator<Item = DeviceId> {
+        let devices = self.project.devices(channel).unwrap_or_default();
+        devices
+            .iter()
+            .filter(|d| d.kind.is_modulator())
+            .map(|d| d.id)
+    }
+
+    /// Give the position (from 0) of a modulator among the modulators of its
+    /// channel, or `None` for a device that is not one of them.
+    pub fn modulator_position(&self, device: DeviceId) -> Option<usize> {
+        let (channel, _) = self.project.device_location(device)?;
+        self.modulators(channel).position(|id| id == device)
+    }
+
+    /// Give the channel and the target of a control that a modulator can move.
+    ///
+    /// # Errors
+    ///
+    /// Gives the reason if no modulator can move the control.
+    pub fn modulation_target(
+        &self,
+        control: LearnTarget,
+    ) -> Result<(ChannelTarget, AutomationTarget), String> {
+        let (channel, target) = self
+            .learn_parameter(control)
+            .ok_or("A modulator moves knobs and faders only. Click a knob.")?;
+        self.check_modulation_target(channel, target)?;
+        Ok((channel, target))
+    }
+
+    /// Add an LFO that moves the parameter of `control` with the amount
+    /// [`MAP_AMOUNT`], in one undo step. Give the LFO.
+    ///
+    /// The LFO goes after the device of the parameter or after the instrument,
+    /// so the knob keeps its place in the window. It also goes after the other
+    /// modulators, so they keep their names and colors.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if no modulator can move the parameter.
+    pub fn add_lfo_on(&mut self, control: LearnTarget) -> Result<DeviceId, String> {
+        let (channel, target) = self.modulation_target(control)?;
+        let kind = sounder_engine::DeviceKind::Lfo;
+        let (kind, params, plugin) = self.device_model(&super::DeviceChoice::Builtin(kind))?;
+        let devices = self.project.devices(channel).unwrap_or_default();
+        // The place after the last device that must stay before the LFO.
+        let after = |before: &dyn Fn(&DeviceModel) -> bool| {
+            devices.iter().rposition(before).map_or(0, |last| last + 1)
+        };
+        let owner = match target {
+            AutomationTarget::Device(id, _) => {
+                after(&|d| find_device(std::slice::from_ref(d), id).is_some())
+            }
+            _ => 0,
+        };
+        let position = owner.max(after(&|d| d.kind.is_midi() || d.kind.is_modulator()));
+        self.checkpoint("New LFO on a knob", None);
+        let lfo = self
+            .project
+            .insert_device(channel, Some(position), kind, params, plugin)
+            .ok_or_else(|| format!("Channel {channel} is gone. Select another track."))?;
+        self.project.set_modulation(lfo, target, Some(MAP_AMOUNT))?;
+        self.rebuild_graph();
+        Ok(lfo)
+    }
+
     /// Set the amount of a target of a modulator: add the target, change its
     /// amount, or remove it (`None`). A drag of the amount is one undo step.
     ///
@@ -148,6 +246,52 @@ impl Controller {
         Ok(())
     }
 
+    /// Give the parameters that a modulator can move and that it does not move
+    /// yet, in groups: the mixer, the instrument, then each device.
+    pub fn modulation_groups(&self, device: DeviceId) -> Vec<TargetGroup> {
+        /// The part of a channel that a target belongs to.
+        #[derive(PartialEq)]
+        enum Part {
+            Mixer,
+            Instrument,
+            Device(DeviceId),
+        }
+        let mut last = None;
+        let mut groups: Vec<TargetGroup> = Vec::new();
+        for info in self.modulation_choices(device) {
+            let part = match info.target {
+                AutomationTarget::Device(id, _) => Part::Device(id),
+                AutomationTarget::Instrument(_) => Part::Instrument,
+                _ => Part::Mixer,
+            };
+            let name = match info.scale {
+                ValueScale::Param(param) => param.name.to_owned(),
+                _ => info.name.clone(),
+            };
+            if last.as_ref() != Some(&part) {
+                let group = match part {
+                    Part::Mixer => "Mixer".to_owned(),
+                    Part::Device(id) => self.device_label(id),
+                    // `Supernova: Cutoff` without the parameter.
+                    Part::Instrument => info
+                        .name
+                        .strip_suffix(name.as_str())
+                        .map_or("Instrument", |group| group.trim_end_matches(": "))
+                        .to_owned(),
+                };
+                groups.push(TargetGroup {
+                    name: group,
+                    targets: Vec::new(),
+                });
+                last = Some(part);
+            }
+            if let Some(group) = groups.last_mut() {
+                group.targets.push((info.target, name));
+            }
+        }
+        groups
+    }
+
     /// Give the parameters that a modulator can move and that it does not move yet.
     pub fn modulation_choices(&self, device: DeviceId) -> Vec<TargetInfo> {
         let Ok(channel) = self.modulator_channel(device) else {
@@ -165,15 +309,22 @@ impl Controller {
             .collect()
     }
 
-    /// Give the name of a target of a modulator for people, or `None` if
-    /// the channel does not have it (for example a removed device).
+    /// Give the name of a target of a modulator for people, for example
+    /// `Filter 2: Cutoff`, or `None` if the channel does not have it (for
+    /// example a removed device).
     pub fn modulation_target_name(
         &self,
         device: DeviceId,
         target: AutomationTarget,
     ) -> Option<String> {
         let channel = self.project.device_channel(device)?;
-        self.target_info(channel, target).map(|info| info.name)
+        let info = self.target_info(channel, target)?;
+        Some(match (target, info.scale) {
+            (AutomationTarget::Device(id, _), ValueScale::Param(param)) => {
+                format!("{}: {}", self.device_label(id), param.name)
+            }
+            _ => info.name,
+        })
     }
 
     /// Give the last output of a modulator from the engine, or `None`
@@ -237,6 +388,14 @@ impl Controller {
         self.modulation_map
     }
 
+    /// Give the modulator in the map mode and the target that a click on
+    /// `control` makes, or `None` if the modulator cannot move the control.
+    pub fn mapping_target(&self, control: LearnTarget) -> Option<(DeviceId, AutomationTarget)> {
+        let device = self.modulation_map?;
+        let (channel, target) = self.modulation_target(control).ok()?;
+        (self.project.device_channel(device) == Some(channel)).then_some((device, target))
+    }
+
     /// Start the map mode for a modulator, or end it (`None`).
     pub fn set_modulation_mapping(&mut self, device: Option<DeviceId>) {
         self.modulation_map = device.filter(|id| self.modulator_channel(*id).is_ok());
@@ -254,9 +413,7 @@ impl Controller {
             .modulation_map
             .take()
             .ok_or("No modulator waits for a knob. Click Map on a modulator first.")?;
-        let (channel, target) = self
-            .learn_parameter(control)
-            .ok_or("A modulator moves knobs and faders only. Click a knob.")?;
+        let (channel, target) = self.modulation_target(control)?;
         if self.project.device_channel(device) != Some(channel) {
             return Err(
                 "A modulator moves only knobs of its own track. Click another knob.".into(),
@@ -294,6 +451,14 @@ mod tests {
             &DeviceChoice::Builtin(kind),
         )
         .unwrap()
+    }
+
+    /// Give the choice of a MIDI track with the built-in synth.
+    fn midi_synth() -> NewTrack {
+        use crate::controller::InstrumentChoice;
+        NewTrack::Midi(Some(InstrumentChoice::Builtin(
+            sounder_engine::InstrumentKind::Synth2,
+        )))
     }
 
     /// Make a controller with an audio track with a filter and an LFO.
@@ -375,6 +540,106 @@ mod tests {
         // An EQ is not a modulator: no map mode.
         c.set_modulation_mapping(Some(filter));
         assert_eq!(c.modulation_mapping(), None);
+    }
+
+    /// M-4: the LFO and its target are one undo step. The LFO goes after the
+    /// device of the knob and after the other modulators.
+    #[test]
+    fn a_new_lfo_on_a_knob_is_one_undo_step() {
+        let mut c = offline_controller();
+        c.new_project();
+        let track = c.add_track(midi_synth(), None).unwrap();
+        let channel = ChannelTarget::Track(track);
+        let arp = device(&mut c, track, DeviceKind::Arpeggiator);
+        let filter = device(&mut c, track, DeviceKind::Filter);
+        let eq = device(&mut c, track, DeviceKind::Eq);
+        let chain = |c: &Controller| -> Vec<DeviceId> {
+            let devices = c.project().devices(channel).unwrap();
+            devices.iter().map(|d| d.id).collect()
+        };
+        let steps = c.history_labels().0.len();
+        let next = c.project().next_device_id();
+        let lfo = c.add_lfo_on(LearnTarget::Device(filter, 0)).unwrap();
+        assert_eq!(lfo, next);
+        assert_eq!(chain(&c), [arp, filter, lfo, eq]);
+        let views = c.modulations_on(LearnTarget::Device(filter, 0));
+        assert_eq!((views[0].source, views[0].amount), (lfo, MAP_AMOUNT));
+        assert_eq!(c.history_labels().0.len(), steps + 1);
+        c.undo().unwrap();
+        assert_eq!(chain(&c), [arp, filter, eq]);
+        c.redo().unwrap();
+        assert_eq!(c.modulations_on(LearnTarget::Device(filter, 0)).len(), 1);
+
+        let second = c.add_lfo_on(LearnTarget::Instrument(track, 0)).unwrap();
+        assert_eq!(chain(&c), [arp, filter, lfo, second, eq]);
+        assert_eq!(c.device_label(lfo), "LFO");
+        assert_eq!(c.device_label(second), "LFO 2");
+        let third = c.add_lfo_on(LearnTarget::Device(arp, 0)).unwrap();
+        assert_eq!(chain(&c), [arp, filter, lfo, second, third, eq]);
+        // The mute is not a knob: no device and no undo step.
+        let steps = c.history_labels().0.len();
+        assert!(c.add_lfo_on(LearnTarget::Mute(channel)).is_err());
+        assert_eq!(c.history_labels().0.len(), steps);
+    }
+
+    /// M-7: equal devices of a chain get numbers in the order of the chain.
+    #[test]
+    fn equal_devices_have_numbers_in_their_names() {
+        let (mut c, track, filter, lfo) = with_lfo();
+        let second = device(&mut c, track, DeviceKind::Lfo);
+        let steps = device(&mut c, track, DeviceKind::StepModulator);
+        assert_eq!(c.device_label(filter), "Filter");
+        assert_eq!(c.device_label(lfo), "LFO");
+        assert_eq!(c.device_label(second), "LFO 2");
+        assert_eq!(
+            [filter, lfo, second, steps].map(|id| c.modulator_position(id)),
+            [None, Some(0), Some(1), Some(2)]
+        );
+        let other = device(&mut c, track, DeviceKind::Filter);
+        assert_eq!(
+            c.modulation_target_name(lfo, AutomationTarget::Device(other, 0)),
+            Some(format!(
+                "Filter 2: {}",
+                device_params(DeviceKind::Filter)[0].name
+            ))
+        );
+        c.remove_device(lfo).unwrap();
+        assert_eq!(c.device_label(second), "LFO");
+    }
+
+    /// M-6: the targets are in groups, and a group names its device.
+    #[test]
+    fn the_target_choices_are_in_groups() {
+        let mut c = offline_controller();
+        c.new_project();
+        let track = c.add_track(midi_synth(), None).unwrap();
+        device(&mut c, track, DeviceKind::Filter);
+        let second = device(&mut c, track, DeviceKind::Filter);
+        let lfo = device(&mut c, track, DeviceKind::Lfo);
+        let groups = c.modulation_groups(lfo);
+        let instrument = c.project().track(track).unwrap().instrument.as_ref();
+        let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Mixer",
+                instrument.unwrap().name(),
+                "Filter",
+                "Filter 2",
+                "LFO"
+            ]
+        );
+        assert_eq!(
+            groups[0].targets[0],
+            (AutomationTarget::Volume, "Volume".into())
+        );
+        let cutoff = device_params(DeviceKind::Filter)[0].name;
+        assert_eq!(
+            groups[3].targets[0],
+            (AutomationTarget::Device(second, 0), cutoff.to_owned())
+        );
+        let count: usize = groups.iter().map(|g| g.targets.len()).sum();
+        assert_eq!(count, c.modulation_choices(lfo).len());
     }
 
     #[test]

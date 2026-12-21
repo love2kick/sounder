@@ -185,8 +185,8 @@ pub fn title(
         panel.channel = Some(selected);
         panel.selected = None;
     }
-    ui.label(channel_summary(controller, target));
-    ui.menu_button("+ Add effect", |ui| {
+    let summary = ui.label(channel_summary(controller, target)).rect;
+    let add = ui.menu_button("+ Add effect", |ui| {
         menus::effect_items(
             ui,
             controller,
@@ -195,6 +195,50 @@ pub fn title(
             actions,
         );
     });
+    if let Some(modulator) = controller.modulation_mapping() {
+        let place = summary.union(add.response.rect);
+        map_banner(ui, controller, target, modulator, place, actions);
+    }
+}
+
+/// Show the banner of the map mode of `modulator` over the texts in `place`: no
+/// control moves while the user maps. `shown` is the channel of the panel. A
+/// click on the banner ends the map mode.
+fn map_banner(
+    ui: &Ui,
+    controller: &Controller,
+    shown: ChannelTarget,
+    modulator: DeviceId,
+    place: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let name = controller.device_label(modulator);
+    let text = match controller.project().device_channel(modulator) {
+        Some(channel) if channel != shown => {
+            let channel = channel_label(controller.project(), channel);
+            format!("Mapping {name}: show {channel} and click a knob · Esc stops")
+        }
+        _ => format!("Mapping {name}: click a knob · Esc stops"),
+    };
+    let color = super::mod_colors::chain(ui.visuals(), controller, modulator);
+    let font = eframe::egui::TextStyle::Button.resolve(ui.style());
+    let black = eframe::egui::Color32::BLACK;
+    let galley = ui.painter().layout_no_wrap(text.clone(), font, black);
+    let width = place.width().max(galley.size().x + 16.0);
+    let rect = Rect::from_min_size(place.min, vec2(width, place.height()));
+    let response = ui
+        .interact(rect, Id::unique("modulation map banner"), Sense::click())
+        .hint(
+            "Click a knob with a frame: the modulator moves it. Click here or press Esc to stop.",
+        );
+    response
+        .widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, true, &text));
+    ui.painter().rect_filled(rect, 4.0, color);
+    let at = eframe::egui::Align2::CENTER_CENTER.anchor_size(rect.center(), galley.size());
+    ui.painter().galley(at.min, galley, black);
+    if response.clicked() {
+        actions.push(Action::ModulationMap(None));
+    }
 }
 
 /// Show the title of a clip in the title row of the detail area: the color
@@ -242,6 +286,8 @@ pub fn show(
     // agent) is selected, and the chain scrolls to it.
     if panel.shown == Some(target)
         && let Some(new) = devices.iter().rev().find(|d| !panel.known.contains(&d.id))
+        // "New LFO on this knob": the knob with the card stays in view.
+        && !super::mod_card::edits_device(ui.ctx(), new.id)
     {
         panel.selected = Some(Selected::Device(new.id));
         panel.scroll = true;
@@ -347,12 +393,12 @@ fn chain_strip(
         for (position, device) in devices.iter().enumerate() {
             let selected = panel.selected == Some(Selected::Device(device.id));
             let peak = controller.device_status(device.id).map_or(0.0, |s| s.peak);
-            let rect = strip_box(ui, device, selected, peak);
+            let name = controller.device_label(device.id);
+            let rect = strip_box(ui, device, &name, selected, peak);
             let response = ui
                 .interact(rect, Id::unique(("strip box", device.id.0)), Sense::click_and_drag())
                 .hint_with(|| format!(
-                    "{}: click to show it in the chain, drag to move it. Ctrl at the drop makes a copy.",
-                    device.name()
+                    "{name}: click to show it in the chain, drag to move it. Ctrl at the drop makes a copy."
                 ));
             if response.drag_started() {
                 if controller.agent_changed_device(device.id) {
@@ -369,8 +415,8 @@ fn chain_strip(
     });
 }
 
-/// Show one box of the chain strip. Give its rectangle.
-fn strip_box(ui: &mut Ui, device: &DeviceModel, selected: bool, peak: f32) -> Rect {
+/// Show the box of a device with the name `name` in the chain strip. Give its rectangle.
+fn strip_box(ui: &mut Ui, device: &DeviceModel, name: &str, selected: bool, peak: f32) -> Rect {
     let mut frame = Frame::group(ui.style()).inner_margin(vec2(4.0, 1.0));
     if selected {
         frame = frame.stroke(Stroke::new(2.0, ui.visuals().selection.stroke.color));
@@ -379,8 +425,7 @@ fn strip_box(ui: &mut Ui, device: &DeviceModel, selected: bool, peak: f32) -> Re
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let power = if device.bypass { "○" } else { "●" };
-                let mut text =
-                    RichText::new(format!("{power} {}", strip_name(device.name()))).small();
+                let mut text = RichText::new(format!("{power} {}", strip_name(name))).small();
                 if device.bypass {
                     text = text.weak();
                 }
@@ -813,7 +858,7 @@ pub(crate) fn device_box(
         {
             actions.push(Action::DeviceBypass(device.id, on));
         }
-        let mut title = RichText::new(device.name()).strong();
+        let mut title = RichText::new(controller.device_label(device.id)).strong();
         if device.bypass {
             title = title.weak();
         }

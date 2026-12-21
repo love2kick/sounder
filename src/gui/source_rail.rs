@@ -2,7 +2,7 @@
 //! page area of a synth panel with the modulation sources of the synth.
 //!
 //! - The sources are in groups by kind, each with the color of
-//!   [`source_color`], a painted icon, the name, a mini-meter of the live
+//!   [`mod_colors::kit`], a painted icon, the name, a mini-meter of the live
 //!   value and the number of routes.
 //! - Drag a source onto a knob: a new route modulates the knob with 50 %.
 //! - Click a source to arm it: the knobs that take a route get a halo, a
@@ -13,7 +13,7 @@
 //! - The fold button makes the rail a strip of color dots. A narrow panel
 //!   shows the button `Sources ⏷` in the tab row in place of the rail.
 //!
-//! All colors of the rail come from [`RailColors`] and [`source_color`].
+//! All colors of the rail come from [`RailColors`] and [`mod_colors::kit`].
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Id, Key, LayerId, Order, Rect, Response, RichText,
@@ -25,7 +25,8 @@ use sounder_modkit::{Source, Target};
 
 use super::actions::Action;
 use super::info::Hint;
-use super::mod_kit::{Editor, KitSource, KitView, editor_id, route_controls, source_color};
+use super::mod_colors;
+use super::mod_kit::{Editor, KitSource, KitView, editor_id, route_controls};
 use crate::controller::mods::ModOwner;
 
 /// The width of the open rail in points.
@@ -134,21 +135,6 @@ pub fn arm(ctx: &egui::Context, owner: ModOwner, source: Source) {
 /// Disarm the armed source.
 pub fn disarm(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(armed_id(), None::<(ModOwner, Source)>));
-}
-
-/// Paint the halo of a knob in `rect` that takes a route from `source`, the
-/// strong one if the pointer is `over` the knob.
-pub fn halo(ui: &Ui, rect: Rect, source: Source, over: bool) {
-    let color = source_color(source);
-    let (fill, width) = if over { (0.3, 2.5) } else { (0.12, 1.5) };
-    let painter = ui.painter();
-    painter.rect_filled(rect.expand(1.0), 4.0, color.gamma_multiply(fill));
-    painter.rect_stroke(
-        rect.expand(1.0),
-        4.0,
-        Stroke::new(width, color),
-        StrokeKind::Outside,
-    );
 }
 
 /// Give the ID of the fold state of the rail of `owner`.
@@ -567,7 +553,7 @@ impl Cell {
         rail: Rail,
         colors: &RailColors,
     ) {
-        let color = source_color(self.source);
+        let color = mod_colors::kit(ui.visuals(), self.source);
         let painter = ui.painter();
         if self.armed {
             painter.rect_filled(rect, 3.0, color.gamma_multiply(0.3));
@@ -661,7 +647,11 @@ fn drag_label(ui: &Ui, response: &Response, source: Source, name: &str) {
     let galley =
         painter.layout_no_wrap(name.to_owned(), FontId::proportional(11.0), Color32::BLACK);
     let rect = Rect::from_min_size(pointer + vec2(10.0, 4.0), galley.size()).expand(2.0);
-    painter.rect_filled(rect, CornerRadius::same(3), source_color(source));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(3),
+        mod_colors::kit(ui.visuals(), source),
+    );
     painter.galley(rect.min + vec2(2.0, 2.0), galley, Color32::BLACK);
 }
 

@@ -34,11 +34,11 @@
 //!
 //! A knob that a slot or a route modulates shows a ring outside the dial:
 //! the range of the modulation in the color of the source. A right-click on
-//! a knob gives "Modulate with…" (a slot) and the rings of the routes. A drag
+//! a knob gives "Modulate in the matrix" (a slot) and the rings of the routes. A drag
 //! of a source chip (above each page) onto a knob adds a route with 50 %.
 
 use eframe::egui::{
-    self, Button, Color32, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Ui, pos2, vec2,
+    self, Button, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Ui, pos2, vec2,
 };
 use sounder_core::route::Node;
 use sounder_core::wave::WavePatch;
@@ -50,7 +50,9 @@ use sounder_ui::knob;
 use sounder_ui::{cell, graphs};
 
 use super::actions::Action;
+use super::knob_link;
 use super::mod_card;
+use super::mod_colors;
 use super::mod_kit::KitView;
 use super::params::{Knobs, ParamTarget};
 use super::source_rail;
@@ -125,20 +127,6 @@ const SCOPE_SAMPLES: usize = 1024;
 /// The amount of a new matrix slot.
 const NEW_AMOUNT: f32 = 0.5;
 
-/// Give the color of a modulation source.
-fn source_color(source: usize) -> Color32 {
-    match source {
-        s2::SRC_AMP_ENV..=s2::SRC_MOD_ENV => Color32::from_rgb(240, 160, 60),
-        s2::SRC_LFO1 | 5 => Color32::from_rgb(80, 200, 140),
-        s2::SRC_VELOCITY | s2::SRC_KEY => Color32::from_rgb(180, 130, 240),
-        s2::SRC_MOD_WHEEL..=s2::SRC_NOTE_SLIDE | s2::SRC_NOTE_BEND => {
-            Color32::from_rgb(90, 170, 240)
-        }
-        s2::SRC_RANDOM => Color32::from_rgb(230, 110, 140),
-        _ => Color32::from_rgb(200, 200, 90),
-    }
-}
-
 /// Give the action that puts `source` on parameter `index` in the first free
 /// slot with [`NEW_AMOUNT`], or `None` if no slot is free or the matrix
 /// cannot modulate the parameter.
@@ -169,7 +157,7 @@ fn clear_slot(track: TrackId, slot: usize) -> Action {
     )
 }
 
-/// Show the items "Modulate with…" and "Remove … modulation" in the right-click menu of a knob.
+/// Show the items "Modulate in the matrix" and "Remove … modulation" in the right-click menu of a knob.
 fn modulate_menu(
     ui: &mut Ui,
     track: TrackId,
@@ -183,7 +171,7 @@ fn modulate_menu(
     ui.separator();
     let free = s2::free_slot(values).is_some();
     ui.add_enabled_ui(free, |ui| {
-        ui.menu_button("Modulate with…", |ui| {
+        ui.menu_button("Modulate in the matrix", |ui| {
             for (source, name) in s2::SOURCE_NAMES.iter().enumerate().skip(1) {
                 if ui.button(*name).clicked() {
                     actions.extend(add_slot(track, values, source, index));
@@ -253,6 +241,23 @@ pub fn show(
     };
     let page_id = page_id(track);
     let mut page = synth_ui::page(ui, page_id);
+    if let Some(index) = knob_link::wanted_instrument(ui.ctx(), track)
+        && let Some(wanted) = page_of(index)
+    {
+        page = wanted;
+        match wanted {
+            FX_PAGE => {
+                if let Some(fx) = fx_of(index) {
+                    ui.data_mut(|d| d.insert_temp(fx_id(track), fx));
+                }
+            }
+            ROUTE_PAGE => {
+                let insert = (index - s2::INSERT1) / s2::INSERT_PARAMS;
+                route_page::select(ui, track, Node::Insert(insert as u8));
+            }
+            _ => {}
+        }
+    }
     if let Some(kit) = &kit
         && let Some(source) = source_rail::take_edit(ui, kit.owner)
     {
@@ -348,14 +353,14 @@ where
         if info.steps.is_empty() {
             let position = info.to_normalized(self.values[index]);
             let learn = LearnTarget::Instrument(self.track, index);
-            let first = mod_card::routes(self.controller, self.kit, index, Some(learn)).len();
+            let first = mod_card::routes(ui, self.controller, self.kit, index, Some(learn)).len();
             let rings = self.modulations.iter().filter(|m| m.target == index);
             for (ring, modulation) in rings.enumerate() {
                 knob::modulation_ring(
                     ui,
                     response.rect,
                     (position, modulation.amount),
-                    source_color(modulation.source),
+                    mod_colors::kit(ui.visuals(), s2::kit_source(modulation.source)),
                     first + ring,
                     knob::RING_WIDTH,
                 );
@@ -931,7 +936,7 @@ where
     /// effects that are on and of the selected effect.
     fn fx_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let order = s2::chain_order(self.values);
-        let selected_id = Id::unique(("synth2 fx selected", self.track.0));
+        let selected_id = fx_id(self.track);
         let mut selected = ui
             .data(|d| d.get_temp::<s2::Fx>(selected_id))
             .unwrap_or(s2::Fx::Distortion);
@@ -1071,6 +1076,36 @@ fn order_changes(order: &[s2::Fx; s2::FX_COUNT], from: usize, to: usize) -> Vec<
         .collect()
 }
 
+/// Give the ID of the selected effect of the FX page of `track`.
+fn fx_id(track: TrackId) -> Id {
+    Id::unique(("synth2 fx selected", track.0))
+}
+
+/// Give the effect with the knob of parameter `index`, or `None`.
+fn fx_of(index: usize) -> Option<s2::Fx> {
+    s2::Fx::ALL
+        .into_iter()
+        .find(|fx| s2::fx_controls(*fx).1.contains(&index))
+}
+
+/// Give the page (an index of [`PAGES`]) with the knob of parameter `index`, or
+/// `None` for a parameter without a knob (the matrix, the switches of the effects).
+fn page_of(index: usize) -> Option<usize> {
+    match index {
+        0..s2::HARD_SYNC => Some(0),
+        s2::HARD_SYNC..s2::FILTER1 | s2::UNISON_CURVE..s2::FILTER1_MORPH => Some(1),
+        s2::FILTER1..s2::AMP_ENV | s2::FILTER1_MORPH | s2::FILTER2_MORPH => Some(2),
+        s2::AMP_ENV..s2::LFO1 => Some(ENV_PAGE),
+        s2::LFO1..s2::MATRIX => Some(LFO_PAGE),
+        s2::VOICE_MODE..=s2::TRANSPOSE | s2::OVERSAMPLE..=s2::VOLUME | s2::MACRO1..s2::SLOT_ON1 => {
+            Some(7)
+        }
+        s2::OSC_WARPS..s2::UNISON_CURVE => Some(WAVE_PAGE),
+        s2::INSERT1..s2::FX_SLOT1 => Some(ROUTE_PAGE),
+        _ => fx_of(index).map(|_| FX_PAGE),
+    }
+}
+
 /// Give the knobs of a block of the voice route.
 fn node_params(node: Node) -> Vec<usize> {
     match node {
@@ -1148,5 +1183,21 @@ mod tests {
         assert_eq!(changes[2].1, NEW_AMOUNT);
         // The volume is not a target.
         assert!(add_slot(TrackId(2), &values, s2::SRC_LFO1, s2::VOLUME).is_none());
+    }
+
+    /// M-5: each knob that a modulator can move has a page. The matrix and the
+    /// step parameters of the effect chain have none.
+    #[test]
+    fn each_knob_has_a_page() {
+        for (index, info) in s2::PARAMS.iter().enumerate() {
+            let own = (s2::MATRIX..s2::VOICE_MODE).contains(&index)
+                || (s2::SLOT_ON1..s2::OSC_WARPS).contains(&index)
+                || !info.steps.is_empty();
+            assert!(own || page_of(index).is_some(), "{}", info.name);
+        }
+        assert_eq!(page_of(s2::FILTER1 + s2::CUTOFF), Some(2));
+        assert_eq!(page_of(s2::insert_param(1, 1)), Some(ROUTE_PAGE));
+        assert_eq!(page_of(s2::DELAY_MIX), Some(FX_PAGE));
+        assert_eq!(fx_of(s2::DELAY_MIX), Some(s2::Fx::Delay));
     }
 }

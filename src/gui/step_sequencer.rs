@@ -16,7 +16,7 @@ use sounder_modkit::performer::{MAX_NOTE, MAX_STEPS};
 use sounder_modkit::{LaneDef, LaneMode, LaneSettings, ModPatch, Step};
 
 use super::actions::Action;
-use super::mod_kit::source_color;
+use super::mod_colors;
 use crate::controller::Controller;
 use crate::controller::mods::ModOwner;
 use crate::gui::info::Hint;
@@ -114,7 +114,7 @@ pub fn strip(
             return toggle;
         };
         let lane = &mods.lanes[index];
-        let color = source_color(sounder_modkit::Source::Lane(index as u8));
+        let color = mod_colors::kit(ui.visuals(), sounder_modkit::Source::Lane(index as u8));
         ui.spacing_mut().item_spacing.x = 2.0;
         let length = usize::from(lane.settings.length).min(ROW);
         let mut clicked = None;
@@ -283,7 +283,7 @@ fn steps(ui: &mut Ui, owner: ModOwner, mods: &ModPatch, index: usize, actions: &
     let drag_id = Id::unique(("seq step drag", owner));
     let mut drag = ui.data(|d| d.get_temp::<Drag>(drag_id));
     let mut released = None;
-    let color = source_color(sounder_modkit::Source::Lane(index as u8));
+    let color = mod_colors::kit(ui.visuals(), sounder_modkit::Source::Lane(index as u8));
     for row in (0..length).step_by(ROW) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.0;
