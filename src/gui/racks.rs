@@ -328,10 +328,12 @@ fn chain_instrument(
             }
             macro_row(ui, controller, track, rack, actions);
             let owner = ModOwner::Chain(track, chain);
-            let kit = controller
-                .mods(owner)
-                .ok()
-                .map(|place| KitView { owner, place });
+            let kit = controller.mods(owner).ok().map(|place| KitView {
+                owner,
+                place,
+                voices: None,
+                own_lfos: Vec::new(),
+            });
             params::show_device(
                 ui,
                 controller,

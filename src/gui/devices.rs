@@ -247,6 +247,9 @@ pub fn show(
         panel.scroll = true;
     }
     panel.known = devices.iter().map(|d| d.id).collect();
+    if let Some(device) = super::mod_card::take_device(ui.ctx()) {
+        panel.select_device(target, device);
+    }
     selection_keys(ui, controller, panel, target, devices, actions);
     // A tuner or a spectrum analyzer comes first: else the first EQ or filter.
     let open = |d: &&sounder_model::DeviceModel| {

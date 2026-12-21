@@ -2,16 +2,18 @@
 //!
 //! A modulator box shows its knobs and, to the right, a bar with the output
 //! of the modulator, a "Map" button and the list of its targets. Each target
-//! has an amount slider from -100 % to 100 % and a remove button. "Map"
-//! starts the map mode: the knobs of the channel get a frame, and a click on
-//! one makes it a target. The knobs that a modulator moves show a ring in the
-//! color of the modulator (see [`rings`]).
+//! has a button with its depth, which opens the modulation card
+//! ([`super::mod_card`]), and a remove button. "Map" starts the map mode: the
+//! knobs of the channel get a frame, and a click on one makes it a target. The
+//! knobs that a modulator moves show a ring in the color of the modulator.
 
-use eframe::egui::{self, Button, Color32, Rect, RichText, Slider, Ui};
+use eframe::egui::{self, Button, Color32, Rect, RichText, Ui};
 use sounder_engine::DeviceId;
-use sounder_model::{DeviceModel, LearnTarget};
+use sounder_model::{DeviceModel, ModulationTarget};
+use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 
 use super::actions::Action;
+use super::mod_card::{self, CardRoute, RouteId};
 use crate::controller::{Controller, is_bipolar};
 use crate::gui::info::Hint;
 
@@ -81,32 +83,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
             let name = controller
                 .modulation_target_name(id, route.target)
                 .unwrap_or_else(|| format!("{} (gone)", route.target));
-            ui.add(egui::Label::new(RichText::new(&name).small()).truncate());
-            ui.horizontal(|ui| {
-                let mut amount = route.amount * 100.0;
-                let slider = Slider::new(&mut amount, -100.0..=100.0)
-                    .suffix(" %")
-                    .fixed_decimals(0);
-                // `-100 %`.
-                let slider = sounder_ui::cell::slider_box(ui, slider, 6)
-                    .hint_with(|| format!(
-                        "The amount of the modulation of {name}. Negative values move the other way. \
-                         Double-click for 50 %."
-                    ));
-                if slider.changed() {
-                    actions.push(Action::Modulation(id, route.target, Some(amount / 100.0)));
-                }
-                if slider.double_clicked() {
-                    actions.push(Action::Modulation(id, route.target, Some(0.5)));
-                }
-                if ui
-                    .add(Button::new("✕").frame(false))
-                    .hint_with(|| format!("Remove the target {name}"))
-                    .clicked()
-                {
-                    actions.push(Action::Modulation(id, route.target, None));
-                }
-            });
+            target_row(ui, controller, device, route, &name, actions);
         }
         ui.menu_button("+ Target", |ui| {
             egui::ScrollArea::vertical()
@@ -122,6 +99,50 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
         })
         .response
         .hint("Add a parameter of this channel as a target");
+    });
+}
+
+/// Show the row of one target: its name, a button with the depth that opens
+/// the modulation card, and a remove button.
+fn target_row(
+    ui: &mut Ui,
+    controller: &Controller,
+    device: &DeviceModel,
+    route: &ModulationTarget,
+    name: &str,
+    actions: &mut Vec<Action>,
+) {
+    let id = device.id;
+    let place = egui::Id::unique(("modulator target", id, route.target));
+    ui.add(egui::Label::new(RichText::new(name).small()).truncate());
+    ui.horizontal(|ui| {
+        let amount = signed_percent(route.amount);
+        let text = RichText::new(format!("Depth {amount:>SIGNED_PERCENT_CHARS$}")).monospace();
+        let button = ui
+            .add(Button::new(text))
+            .hint_with(|| format!("Change the depth of the modulation of {name}"));
+        let output = controller.modulator_output(id).unwrap_or(0.0);
+        let card = CardRoute {
+            id: RouteId::Chain(id, route.target),
+            source: device.name().to_owned().into(),
+            color: color(id),
+            amount: route.amount,
+            both_sides: is_bipolar(device),
+            bipolar: None,
+            on: None,
+            now: Some(route.amount * output),
+        };
+        mod_card::row_card(ui, place, (button.rect, name), &card, actions);
+        if button.clicked() {
+            mod_card::open(ui.ctx(), place, card.id, false);
+        }
+        if ui
+            .add(Button::new("✕").frame(false))
+            .hint_with(|| format!("Remove the target {name}"))
+            .clicked()
+        {
+            actions.push(Action::Modulation(id, route.target, None));
+        }
     });
 }
 
@@ -148,21 +169,4 @@ fn output_bar(ui: &mut Ui, output: f32, bipolar: bool, color: Color32) {
     } else {
         "The output of the modulator, from 0 (left) to 1 (right)"
     });
-}
-
-/// Paint the rings of the modulators that move the parameter of a knob, and
-/// a dot at the modulated value. `rect` is the rectangle of the knob and
-/// `position` the knob position (0 to 1).
-pub fn rings(ui: &Ui, controller: &Controller, control: LearnTarget, rect: Rect, position: f32) {
-    for (ring, view) in controller.modulations_on(control).into_iter().enumerate() {
-        let color = color(view.source);
-        let (from, span) = if view.bipolar {
-            (position - view.amount, 2.0 * view.amount)
-        } else {
-            (position, view.amount)
-        };
-        sounder_ui::knob::modulation_ring(ui, rect, from, span, color, ring);
-        let now = (position + view.amount * view.output).clamp(0.0, 1.0);
-        sounder_ui::knob::modulation_dot(ui, rect, now, color, ring);
-    }
 }

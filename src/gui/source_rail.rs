@@ -7,7 +7,9 @@
 //! - Drag a source onto a knob: a new route modulates the knob with 50 %.
 //! - Click a source to arm it: the knobs that take a route get a halo, a
 //!   click on a knob makes the route. `Esc` or a second click disarms.
+//! - A new route opens the depth mode of the knob ([`super::mod_card`]).
 //! - Right-click a source: its routes, `Remove all routes` and `Edit...`.
+//! - A kit without a route shows a hint under the sources.
 //! - The fold button makes the rail a strip of color dots. A narrow panel
 //!   shows the button `Sources ⏷` in the tab row in place of the rail.
 //!
@@ -24,7 +26,6 @@ use sounder_modkit::{Source, Target};
 use super::actions::Action;
 use super::info::Hint;
 use super::mod_kit::{Editor, KitSource, KitView, editor_id, route_controls, source_color};
-use super::synth_ui::Voices;
 use crate::controller::mods::ModOwner;
 
 /// The width of the open rail in points.
@@ -47,6 +48,9 @@ const MORE_HINT: &str = "Show all sources of the synth";
 
 /// The hover text of the button that shows the most used sources.
 const LESS_HINT: &str = "Show the sources in use and the next one of each kind";
+
+/// The text under the sources until the kit has a route.
+const FIRST_USE_HINT: &str = "Drag a source onto a knob.";
 
 /// The size of a source icon in points.
 const ICON: f32 = 10.0;
@@ -132,15 +136,17 @@ pub fn disarm(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(armed_id(), None::<(ModOwner, Source)>));
 }
 
-/// Paint the halo of a knob in `rect` that takes a route from the armed `source`.
-pub fn halo(ui: &Ui, rect: Rect, source: Source) {
+/// Paint the halo of a knob in `rect` that takes a route from `source`, the
+/// strong one if the pointer is `over` the knob.
+pub fn halo(ui: &Ui, rect: Rect, source: Source, over: bool) {
     let color = source_color(source);
+    let (fill, width) = if over { (0.3, 2.5) } else { (0.12, 1.5) };
     let painter = ui.painter();
-    painter.rect_filled(rect.expand(1.0), 4.0, color.gamma_multiply(0.12));
+    painter.rect_filled(rect.expand(1.0), 4.0, color.gamma_multiply(fill));
     painter.rect_stroke(
         rect.expand(1.0),
         4.0,
-        Stroke::new(1.5, color),
+        Stroke::new(width, color),
         StrokeKind::Outside,
     );
 }
@@ -155,16 +161,59 @@ pub fn set_folded(ctx: &egui::Context, owner: ModOwner, folded: bool) {
     ctx.data_mut(|d| d.insert_temp(folded_id(owner), folded));
 }
 
-/// Give the ID of the request to show the Mod page of `owner` (`Edit...`).
+/// Give the ID of the request to show the settings of a source of `owner` (`Edit...`).
 fn edit_id(owner: ModOwner) -> Id {
     Id::unique(("kit rail edit", owner))
 }
 
-/// Tell if the user asked for the Mod page of the kit of `owner` with
-/// `Edit...` since the last call.
-pub fn take_edit(ui: &Ui, owner: ModOwner) -> bool {
-    ui.data_mut(|d| d.remove_temp::<bool>(edit_id(owner)))
-        .unwrap_or(false)
+/// Take the source of the kit of `owner` whose settings the user asked for
+/// (see [`open_editor`]) since the last call.
+pub fn take_edit(ui: &Ui, owner: ModOwner) -> Option<Source> {
+    ui.data_mut(|d| d.remove_temp::<Source>(edit_id(owner)))
+}
+
+/// Give the editor of `source` on the Mod page, or `None` for a source that is
+/// not a modulator of the kit.
+fn kit_editor(view: &KitView<'_>, source: Source) -> Option<Editor> {
+    let kit = view.place.kit;
+    match source {
+        Source::Lfo(n) => usize::from(n).checked_sub(kit.first_lfo).map(Editor::Lfo),
+        Source::Env(n) => usize::from(n)
+            .checked_sub(kit.first_envelope)
+            .map(Editor::Env),
+        Source::Lane(n) => Some(Editor::Lane(usize::from(n))),
+        _ => None,
+    }
+}
+
+/// Tell if the panel can show the settings of `source`: a kit modulator, or an
+/// LFO or an envelope of the synth itself. A synth in a rack chain has no pages.
+pub fn has_editor(view: &KitView<'_>, source: Source) -> bool {
+    kit_editor(view, source).is_some()
+        || matches!(view.owner, ModOwner::Track(_))
+            && matches!(source, Source::Lfo(_) | Source::Env(_))
+}
+
+/// Ask for the page with the settings of `source`: the Mod page for a kit
+/// modulator (a new one goes into the patch), else a page of the synth.
+pub fn open_editor(
+    ctx: &egui::Context,
+    view: &KitView<'_>,
+    source: Source,
+    actions: &mut Vec<Action>,
+) {
+    if let Some(editor) = kit_editor(view, source) {
+        let missing = match editor {
+            Editor::Lfo(n) => n >= view.mods().lfos.len(),
+            Editor::Env(n) => n >= view.mods().envelopes.len(),
+            Editor::Lane(n) => n >= view.mods().lanes.len(),
+        };
+        if missing {
+            view.edit(actions, |m| view.place.kit.add_modulators(m, source));
+        }
+        ctx.data_mut(|d| d.insert_temp(editor_id(view.owner), editor));
+    }
+    ctx.data_mut(|d| d.insert_temp(edit_id(view.owner), source));
 }
 
 /// Show the page area of a synth panel: the rail at the left and `page` at
@@ -174,7 +223,6 @@ pub fn take_edit(ui: &Ui, owner: ModOwner) -> bool {
 pub fn with_rail(
     ui: &mut Ui,
     view: Option<&KitView<'_>>,
-    voices: Option<&Voices>,
     actions: &mut Vec<Action>,
     page: impl FnOnce(&mut Ui, &mut Vec<Action>, bool),
 ) {
@@ -193,48 +241,38 @@ pub fn with_rail(
     let height_id = Id::unique(("kit rail height", view.owner));
     let height = ui.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(200.0);
     ui.horizontal_top(|ui| {
-        source_rail(ui, view, voices, height, actions);
+        // Not lower than the panel shows: the end of the rail stays in view.
+        let shown = ui.clip_rect().bottom() - ui.cursor().top();
+        source_rail(ui, view, height.min(shown), actions);
         let shown = ui.vertical(|ui| page(ui, actions, false)).response.rect;
         ui.data_mut(|d| d.insert_temp(height_id, shown.height()));
     });
 }
 
 /// Show the button `Sources ⏷` that opens the rail in a popup, for a narrow panel.
-pub fn sources_button(
-    ui: &mut Ui,
-    view: &KitView<'_>,
-    voices: Option<&Voices>,
-    actions: &mut Vec<Action>,
-) {
+pub fn sources_button(ui: &mut Ui, view: &KitView<'_>, actions: &mut Vec<Action>) {
     let button = ui
         .button("Sources ⏷")
         .hint("The modulation sources: drag one onto a knob, or click it and then a knob");
     egui::Popup::menu(&button)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| rail_body(ui, view, voices, Rail::Full, false, POPUP_HEIGHT, actions));
+        .show(|ui| rail_body(ui, view, Rail::Full, false, POPUP_HEIGHT, actions));
 }
 
 /// Show the source rail of the kit of `view`, open or folded as the user
 /// left it. The sources scroll in `height` points.
-pub fn source_rail(
-    ui: &mut Ui,
-    view: &KitView<'_>,
-    voices: Option<&Voices>,
-    height: f32,
-    actions: &mut Vec<Action>,
-) {
+pub fn source_rail(ui: &mut Ui, view: &KitView<'_>, height: f32, actions: &mut Vec<Action>) {
     let folded = ui
         .data(|d| d.get_temp::<bool>(folded_id(view.owner)))
         .unwrap_or(false);
     let rail = if folded { Rail::Icons } else { Rail::Full };
-    rail_body(ui, view, voices, rail, true, height, actions);
+    rail_body(ui, view, rail, true, height, actions);
 }
 
 /// Show the rail in the look `rail` in `height` points. `foldable` shows the fold button.
 fn rail_body(
     ui: &mut Ui,
     view: &KitView<'_>,
-    voices: Option<&Voices>,
     rail: Rail,
     foldable: bool,
     height: f32,
@@ -258,23 +296,44 @@ fn rail_body(
                 ui.set_width(inner);
                 ui.spacing_mut().item_spacing.y = 1.0;
                 header(ui, view.owner, rail, foldable, &colors);
+                let hint = (rail == Rail::Full && view.mods().routes.is_empty())
+                    .then(|| first_use_hint(ui, inner, &colors));
+                let hint_height = hint.as_ref().map_or(0.0, |hint| hint.size().y + 10.0);
+                // A bar over the cells: a solid one makes the rail wider and
+                // moves the page when the cells stop to fit.
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+                let cells_height = (height - CELL_HEIGHT - 6.0).max(CELL_HEIGHT * 4.0);
                 egui::ScrollArea::vertical()
                     .id_salt(("kit rail", view.owner))
-                    .max_height((height - CELL_HEIGHT - 6.0).max(CELL_HEIGHT * 4.0))
+                    .max_height((cells_height - hint_height).max(CELL_HEIGHT * 4.0))
                     .show(ui, |ui| {
                         ui.set_width(inner);
-                        cells(ui, view, voices, rail, all, &colors, actions);
+                        cells(ui, view, rail, all, &colors, actions);
                         more_button(ui, rail, all, more_id);
                     });
+                if let Some(hint) = hint {
+                    rule(ui, inner, &colors);
+                    ui.label(hint);
+                }
             });
     });
+}
+
+/// Lay out the hint for a kit without a route in `width` points. The rail
+/// makes room for it under the cells: the rail and the page keep their size.
+fn first_use_hint(ui: &Ui, width: f32, colors: &RailColors) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout(
+        FIRST_USE_HINT.to_owned(),
+        super::small_font(ui.style()),
+        colors.text,
+        width,
+    )
 }
 
 /// Show the cells of the sources, a thin rule between two groups.
 fn cells(
     ui: &mut Ui,
     view: &KitView<'_>,
-    voices: Option<&Voices>,
     rail: Rail,
     all: bool,
     colors: &RailColors,
@@ -292,7 +351,7 @@ fn cells(
         let cell = Cell {
             source,
             routes: counts[source.index()],
-            meter: voices.and_then(|v| meter(view, v, source)),
+            meter: live_value(view, source),
             armed: armed == Some(source),
         };
         cell.show(ui, view, rail, colors, actions);
@@ -411,10 +470,11 @@ fn short_name(view: &KitView<'_>, source: Source) -> &'static str {
 
 /// Give the live value of `source` for the newest note: 0 to 1, or -1 to 1
 /// for a bipolar source. `None` for a source that the window cannot know:
-/// the LFOs and envelopes of the synth itself, the controllers and the
-/// others. The kit LFOs, the kit envelopes and the key come from the note
-/// times that the engine reports (see [`Voices`]).
-fn meter(view: &KitView<'_>, voices: &Voices, source: Source) -> Option<f32> {
+/// the envelopes of the synth itself, the controllers and the others. The
+/// LFOs, the kit envelopes and the key come from the note times that the
+/// engine reports (see [`super::synth_ui::Voices`]).
+pub(super) fn live_value(view: &KitView<'_>, source: Source) -> Option<f32> {
+    let voices = view.voices.as_ref()?;
     let kit = view.place.kit;
     let mods = view.mods();
     let note = voices.newest();
@@ -431,8 +491,11 @@ fn meter(view: &KitView<'_>, voices: &Voices, source: Source) -> Option<f32> {
             };
             Some(level)
         }
+        Source::Lfo(n) if usize::from(n) < kit.first_lfo => {
+            view.own_lfos.get(usize::from(n)).copied().flatten()
+        }
         Source::Lfo(n) => {
-            let lfo = mods.lfos.get(usize::from(n).checked_sub(kit.first_lfo)?)?;
+            let lfo = mods.lfos.get(usize::from(n) - kit.first_lfo)?;
             let note = note?;
             let settings = lfo.settings;
             let (time, tempo) = voices.clock();
@@ -647,34 +710,13 @@ fn menu(ui: &mut Ui, view: &KitView<'_>, source: Source, actions: &mut Vec<Actio
         });
         ui.close();
     }
-    let kit = view.place.kit;
-    let editor = match source {
-        Source::Lfo(n) => usize::from(n).checked_sub(kit.first_lfo).map(Editor::Lfo),
-        Source::Env(n) => usize::from(n)
-            .checked_sub(kit.first_envelope)
-            .map(Editor::Env),
-        Source::Lane(n) => Some(Editor::Lane(usize::from(n))),
-        _ => None,
-    };
-    if let Some(editor) = editor
+    if has_editor(view, source)
         && ui
             .button("Edit...")
-            .hint("Show the Mod page with the editor of this modulator")
+            .hint("Show the page with the settings of this source")
             .clicked()
     {
-        let owner = view.owner;
-        let missing = match editor {
-            Editor::Lfo(n) => n >= view.mods().lfos.len(),
-            Editor::Env(n) => n >= view.mods().envelopes.len(),
-            Editor::Lane(n) => n >= view.mods().lanes.len(),
-        };
-        if missing {
-            view.edit(actions, |m| kit.add_modulators(m, source));
-        }
-        ui.data_mut(|d| {
-            d.insert_temp(editor_id(owner), editor);
-            d.insert_temp(edit_id(owner), true);
-        });
+        open_editor(ui.ctx(), view, source, actions);
         ui.close();
     }
 }

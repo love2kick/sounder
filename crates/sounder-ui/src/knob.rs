@@ -262,48 +262,101 @@ impl Geometry {
             scale,
         }
     }
+
+    /// Give the radius of modulation ring `ring` (from 0).
+    fn ring_radius(&self, ring: usize) -> f32 {
+        let (first, step) = RING_STEPS;
+        self.radius + first + step * ring as f32
+    }
 }
+
+/// The width of a modulation ring in points.
+pub const RING_WIDTH: f32 = 2.0;
+
+/// The width in points of the rings of a knob under the pointer.
+pub const RING_WIDTH_HOVER: f32 = 3.0;
+
+/// The distance of the first ring from the dial, and of each more ring, in points.
+const RING_STEPS: (f32, f32) = (4.0, 2.5);
+
+/// The distances from the dial, in points, between which a click is on a ring.
+const RING_BAND: std::ops::RangeInclusive<f32> = 2.5..=12.0;
 
 /// Paint the modulation range of a knob in `rect` (the rectangle of the
 /// [`knob`] response): an arc outside the dial from `position` to `position +
-/// amount`, in the color of the source. Each ring of the same knob goes
-/// `ring` steps further out (from 0).
+/// amount`, `width` points wide in the color of the source. Each ring of the
+/// same knob goes `ring` steps further out (from 0).
 pub fn modulation_ring(
     ui: &Ui,
     rect: egui::Rect,
-    position: f32,
-    amount: f32,
+    (position, amount): (f32, f32),
     color: Color32,
     ring: usize,
+    width: f32,
 ) {
     let dial = Geometry::of(rect);
-    let (center, radius) = (dial.center, dial.radius + 4.0 + 2.5 * ring as f32);
     let from = position.clamp(0.0, 1.0);
     let to = (position + amount).clamp(0.0, 1.0);
     ui.painter_at(rect).add(arc(
-        center,
-        radius,
+        dial.center,
+        dial.ring_radius(ring),
         angle(from),
         angle(to),
-        Stroke::new(2.0, color),
+        Stroke::new(width, color),
     ));
 }
 
 /// Paint the modulated value of a knob in `rect`: a dot on modulation ring
-/// `ring` (see [`modulation_ring`]) at `position` (0 to 1), in the color of
-/// the source.
+/// `ring` (see [`modulation_ring`]) at `position` (0 to 1), with an edge in the
+/// color of the source.
 pub fn modulation_dot(ui: &Ui, rect: egui::Rect, position: f32, color: Color32, ring: usize) {
     let dial = Geometry::of(rect);
-    let (center, radius) = (dial.center, dial.radius + 4.0 + 2.5 * ring as f32);
-    let point = center + Vec2::angled(angle(position)) * radius;
-    ui.painter_at(rect).circle_filled(point, 2.5, color);
+    let point = dial.center + Vec2::angled(angle(position)) * dial.ring_radius(ring);
+    // The fill of the text color: a dot in the color of the ring does not show on it.
+    let fill = ui.visuals().strong_text_color();
+    ui.painter_at(rect)
+        .circle(point, 3.0, fill, Stroke::new(1.0, color));
+}
+
+/// Give the ring under `pos` of a knob in `rect` with `rings` modulation
+/// rings, or `None` for a place inside the dial, on the texts or outside
+/// the band of the rings.
+pub fn ring_at(rect: Rect, pos: Pos2, rings: usize) -> Option<usize> {
+    let dial = Geometry::of(rect);
+    let to = pos - dial.center;
+    let distance = to.length() - dial.radius;
+    // The gap at the bottom of the dial and the two text rows have no ring.
+    let turned = (to.angle() - START).rem_euclid(2.0 * PI);
+    let texts = 12.0 * dial.scale;
+    let on_text = pos.y < rect.top() + texts || pos.y > rect.bottom() - texts;
+    if rings == 0 || !RING_BAND.contains(&distance) || turned > SWEEP || on_text {
+        return None;
+    }
+    let (first, step) = RING_STEPS;
+    let ring = ((distance - first) / step).round().max(0.0) as usize;
+    Some(ring.min(rings - 1))
+}
+
+/// Give the row of the value text of a knob in `rect` with the look `style`.
+pub fn value_row(rect: Rect, style: &KnobStyle) -> Rect {
+    let height = 14.0 * Geometry::of(rect).scale;
+    match style {
+        KnobStyle::Cap => rect.with_max_y(rect.top() + height),
+        _ => rect.with_min_y(rect.bottom() - height),
+    }
 }
 
 /// Give the change of the position (0 to 1) from the drag of this frame.
 /// `fine` moves at [`FINE`] of the normal speed.
 pub fn drag_delta(response: &Response, fine: bool) -> f32 {
+    position_delta(response.drag_delta().y, fine)
+}
+
+/// Give the change of the position (0 to 1) for a movement of `down` points
+/// (see [`drag_delta`]).
+pub fn position_delta(down: f32, fine: bool) -> f32 {
     let speed = if fine { FINE } else { 1.0 };
-    -response.drag_delta().y / DRAG_POINTS * speed
+    -down / DRAG_POINTS * speed
 }
 
 /// Give the angle of the hand for a position from 0 to 1.
@@ -340,5 +393,20 @@ mod tests {
         let up = Vec2::angled(angle(0.5));
         assert!(up.x.abs() < 1e-5 && (up.y + 1.0).abs() < 1e-5);
         assert_eq!(angle(2.0), angle(1.0));
+    }
+
+    #[test]
+    fn a_ring_is_hit_outside_the_dial_only() {
+        let rect = Rect::from_min_size(Pos2::ZERO, KNOB_CELL);
+        let dial = Geometry::of(rect);
+        let right = |distance: f32| dial.center + vec2(dial.radius + distance, 0.0);
+        assert_eq!(ring_at(rect, right(4.0), 2), Some(0));
+        assert_eq!(ring_at(rect, right(7.0), 2), Some(1));
+        assert_eq!(ring_at(rect, right(11.0), 2), Some(1), "the outermost ring");
+        assert_eq!(ring_at(rect, dial.center, 2), None, "the dial");
+        assert_eq!(ring_at(rect, right(4.0), 0), None, "no rings");
+        let value = Pos2::new(rect.center().x, rect.bottom() - 4.0);
+        assert_eq!(ring_at(rect, value, 2), None, "the value text");
+        assert!(value_row(rect, &KnobStyle::Ring).contains(value));
     }
 }

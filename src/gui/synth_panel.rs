@@ -44,12 +44,14 @@ use sounder_core::route::Node;
 use sounder_core::wave::WavePatch;
 use sounder_dsp::synth2::{self as s2, Modulation};
 use sounder_engine::TrackId;
+use sounder_modkit::Source;
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 use sounder_ui::knob;
 use sounder_ui::{cell, graphs};
 
 use super::actions::Action;
-use super::mod_kit::{self, KitView};
+use super::mod_card;
+use super::mod_kit::KitView;
 use super::params::{Knobs, ParamTarget};
 use super::source_rail;
 use super::synth_ui::{self, COLUMN, DISPLAY_HEIGHT, DISPLAY_POINTS, FilterView, Voices};
@@ -83,6 +85,12 @@ fn module_of(page: usize) -> Option<usize> {
         _ => None,
     }
 }
+
+/// The index of the page of the envelopes of the synth.
+const ENV_PAGE: usize = 3;
+
+/// The index of the page of the LFOs of the synth.
+const LFO_PAGE: usize = 4;
 
 /// The index of the matrix page: it has no source chips.
 const MATRIX_PAGE: usize = 5;
@@ -217,10 +225,13 @@ pub fn show(
         modulate_menu(ui, track, values, index, actions);
     };
     let owner = ModOwner::Track(track);
-    let kit = controller
-        .mods(owner)
-        .ok()
-        .map(|place| KitView { owner, place });
+    let voices = Voices::of(ui, controller, track);
+    let kit = controller.mods(owner).ok().map(|place| KitView {
+        owner,
+        place,
+        voices: Some(voices.clone()),
+        own_lfos: own_lfos(values, &voices),
+    });
     let knobs = Knobs::new(
         controller,
         Id::unique(("synth2", track.0)),
@@ -238,57 +249,71 @@ pub fn show(
         knobs: &knobs,
         kit: kit.as_ref(),
         modulations: s2::modulations(values).collect(),
-        voices: Voices::of(ui, controller, track),
+        voices,
     };
     let page_id = page_id(track);
     let mut page = synth_ui::page(ui, page_id);
-    if kit
-        .as_ref()
-        .is_some_and(|kit| source_rail::take_edit(ui, kit.owner))
+    if let Some(kit) = &kit
+        && let Some(source) = source_rail::take_edit(ui, kit.owner)
     {
-        page = MOD_PAGE;
+        page = match source {
+            Source::Lfo(n) if usize::from(n) < kit.place.kit.first_lfo => LFO_PAGE,
+            Source::Env(n) if usize::from(n) < kit.place.kit.first_envelope => ENV_PAGE,
+            _ => MOD_PAGE,
+        };
     }
     // The matrix page is wide and has its own source menus: no rail.
     let rail = kit.as_ref().filter(|_| page != MATRIX_PAGE);
-    source_rail::with_rail(
-        ui,
-        rail,
-        Some(&panel.voices),
-        actions,
-        |ui, actions, narrow| {
-            ui.horizontal(|ui| {
-                let groups: Vec<Vec<(usize, &str)>> = TAB_GROUPS
-                    .iter()
-                    .map(|group| group.iter().map(|&n| (n, PAGES[n])).collect())
-                    .collect();
-                synth_ui::module_tabs(ui, &mut page, &groups);
-                synth_ui::signal_path(ui, &SIGNAL_PATH, module_of(page));
-                if let Some(kit) = rail.filter(|_| narrow) {
-                    ui.separator();
-                    source_rail::sources_button(ui, kit, Some(&panel.voices), actions);
-                }
-            });
-            match page {
-                0 => panel.osc_page(ui, actions),
-                1 => panel.mix_page(ui, actions),
-                2 => panel.filter_page(ui, actions),
-                3 => panel.env_page(ui, actions),
-                4 => panel.lfo_page(ui, actions),
-                MATRIX_PAGE => panel.matrix_page(ui, actions),
-                FX_PAGE => panel.fx_page(ui, actions),
-                MOD_PAGE => panel.mod_page(ui, actions),
-                WAVE_PAGE => panel.wave_page(ui, actions),
-                ROUTE_PAGE => panel.route_page(ui, actions),
-                _ => panel.voice_page(ui, actions),
+    source_rail::with_rail(ui, rail, actions, |ui, actions, narrow| {
+        ui.horizontal(|ui| {
+            let groups: Vec<Vec<(usize, &str)>> = TAB_GROUPS
+                .iter()
+                .map(|group| group.iter().map(|&n| (n, PAGES[n])).collect())
+                .collect();
+            synth_ui::module_tabs(ui, &mut page, &groups);
+            synth_ui::signal_path(ui, &SIGNAL_PATH, module_of(page));
+            if let Some(kit) = rail.filter(|_| narrow) {
+                ui.separator();
+                source_rail::sources_button(ui, kit, actions);
             }
-        },
-    );
+        });
+        match page {
+            0 => panel.osc_page(ui, actions),
+            1 => panel.mix_page(ui, actions),
+            2 => panel.filter_page(ui, actions),
+            ENV_PAGE => panel.env_page(ui, actions),
+            LFO_PAGE => panel.lfo_page(ui, actions),
+            MATRIX_PAGE => panel.matrix_page(ui, actions),
+            FX_PAGE => panel.fx_page(ui, actions),
+            MOD_PAGE => panel.mod_page(ui, actions),
+            WAVE_PAGE => panel.wave_page(ui, actions),
+            ROUTE_PAGE => panel.route_page(ui, actions),
+            _ => panel.voice_page(ui, actions),
+        }
+    });
     synth_ui::keep_page(ui, page_id, page);
 }
 
 /// Show page `page` (an index of [`PAGES`]) of the synth panel of `track`.
 pub fn set_page(ctx: &egui::Context, track: TrackId, page: usize) {
     ctx.data_mut(|d| d.insert_temp(page_id(track), page.min(PAGES.len() - 1)));
+}
+
+/// Give the value from -1 to 1 of the two LFOs of the synth now for the
+/// newest note. Nothing while no note sounds.
+fn own_lfos(values: &[f32], voices: &Voices) -> Vec<Option<f32>> {
+    if voices.newest().is_none() {
+        return Vec::new();
+    }
+    let (_, tempo) = voices.clock();
+    (0..2)
+        .map(|lfo| {
+            let hz = s2::lfo_cycle_hz(values, lfo, tempo);
+            let retrigger = values[s2::LFO1 + lfo * s2::LFO_PARAMS + s2::LFO_MODE] < 0.5;
+            let phase = voices.lfo_phases(hz, retrigger).last().copied()?;
+            Some(s2::lfo_value(values, lfo, phase))
+        })
+        .collect()
 }
 
 /// Give the ID of the selected page of the panel of `track`.
@@ -314,7 +339,7 @@ where
     A: Fn(usize, f32) -> Action,
 {
     /// Show the knob of parameter `index` with the rings of its slots
-    /// outside the rings of its kit routes ([`Knobs::control`] paints those).
+    /// outside the rings of its routes ([`Knobs::control`] paints those).
     fn knob(&self, ui: &mut Ui, index: usize, section: &str, actions: &mut Vec<Action>) {
         let Some(response) = self.knobs.control(ui, index, section, actions) else {
             return;
@@ -322,16 +347,17 @@ where
         let info = &s2::PARAMS[index];
         if info.steps.is_empty() {
             let position = info.to_normalized(self.values[index]);
-            let first = self.kit.map_or(0, |kit| mod_kit::ring_count(kit, index));
+            let learn = LearnTarget::Instrument(self.track, index);
+            let first = mod_card::routes(self.controller, self.kit, index, Some(learn)).len();
             let rings = self.modulations.iter().filter(|m| m.target == index);
             for (ring, modulation) in rings.enumerate() {
                 knob::modulation_ring(
                     ui,
                     response.rect,
-                    position,
-                    modulation.amount,
+                    (position, modulation.amount),
                     source_color(modulation.source),
                     first + ring,
+                    knob::RING_WIDTH,
                 );
             }
         }

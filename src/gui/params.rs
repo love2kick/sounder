@@ -8,7 +8,8 @@
 //! no effect now (for example the delay time while the delay follows the
 //! tempo) is gray. A knob that a modulator moves shows a ring in the color of
 //! the modulator, and in the map mode of a modulator a click on a control
-//! makes it a target (see [`super::modulators`]).
+//! makes it a target (see [`super::modulators`]). The rings and the card of
+//! the modulations of a knob are in [`super::mod_card`].
 //!
 //! The knobs of a device are in sections, side by side. A built-in device has
 //! a hand-made layout (see [`super::layouts`]). A plugin has the sections of
@@ -31,6 +32,7 @@ use sounder_ui::knob::{self, KNOB_CELL, KnobStyle, KnobText};
 
 use super::actions::Action;
 use super::layouts::Layout as HandLayout;
+use super::mod_card;
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::info::Hint;
 
@@ -673,6 +675,11 @@ where
         let learn = (self.target.learn)(index);
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
+        let routes = if info.steps.is_empty() {
+            mod_card::routes(self.controller, self.kit, index, learn)
+        } else {
+            Vec::new()
+        };
         let name = match (label, self.names.and_then(|names| names.get(index))) {
             (Some(label), _) => std::borrow::Cow::Borrowed(label),
             (None, Some(name)) => std::borrow::Cow::Borrowed(name.as_str()),
@@ -697,6 +704,7 @@ where
                         (&name, &mark),
                         self.look,
                         value,
+                        &routes,
                         &action,
                         actions,
                     )
@@ -711,30 +719,22 @@ where
             .target
             .favorites_of
             .map(|owner| (owner, self.target.favorites.contains(&index)));
-        if let Some(kit) = self.kit
-            && info.steps.is_empty()
-            && super::mod_kit::knob(
-                ui,
-                kit,
-                &response,
-                index,
-                info.to_normalized(value),
-                actions,
-            )
-        {
-            // The click made a route: no text field after it.
-            ui.data_mut(|d| d.remove::<f64>(id.with("pending click")));
-        }
-        if let Some(learn) = learn
-            && info.steps.is_empty()
-        {
-            super::modulators::rings(
-                ui,
-                self.controller,
-                learn,
-                response.rect,
-                info.to_normalized(value),
-            );
+        if info.steps.is_empty() {
+            let spot = mod_card::Spot {
+                id,
+                name: info.name,
+                response: &response,
+                position: info.to_normalized(value),
+                style: self.look.style,
+            };
+            let ring = mod_card::knob(ui, &spot, &routes, self.kit, actions);
+            let connected = self.kit.is_some_and(|kit| {
+                super::mod_kit::take_source(ui, kit, &response, (id, index), actions)
+            });
+            if ring || connected {
+                // The click opened the card: no text field after it.
+                ui.data_mut(|d| d.remove::<f64>(id.with("pending click")));
+            }
         }
         // The map mode of a modulator: a frame in its color, a click makes the target.
         if let Some((learn, modulator)) = learn.zip(self.controller.modulation_mapping()) {
@@ -748,6 +748,10 @@ where
                 // The click maps: no text field after it.
                 ui.data_mut(|d| d.remove::<f64>(id.with("pending click")));
                 actions.push(Action::MapModulation(learn));
+                if let Some((_, target)) = self.controller.learn_parameter(learn) {
+                    let route = mod_card::RouteId::Chain(modulator, target);
+                    mod_card::open(ui.ctx(), id, route, true);
+                }
             }
             return Some(response);
         }
@@ -780,8 +784,14 @@ where
                 if let Some(menu) = self.extra_menu {
                     menu(ui, index, actions);
                 }
-                if let Some(kit) = self.kit {
-                    super::mod_kit::knob_menu(ui, kit, index, actions);
+                if let Some(newest) = routes.last()
+                    && ui
+                        .button("Modulation…")
+                        .hint("Show the card with the depth of each modulation of this knob")
+                        .clicked()
+                {
+                    mod_card::open(ui.ctx(), id, newest.id, false);
+                    ui.close();
                 }
                 if let Some((owner, source)) = mapping {
                     macro_menu(ui, self.controller, owner, source.target(index), actions);
@@ -814,6 +824,7 @@ fn continuous(
     (name, mark): (&str, &str),
     look: Look,
     value: f32,
+    routes: &[mod_card::CardRoute],
     action: &impl Fn(f32) -> Action,
     actions: &mut Vec<Action>,
 ) -> Response {
@@ -856,7 +867,10 @@ fn continuous(
         &look.style,
     );
     let pending = id.with("pending click");
-    if response.double_clicked() {
+    if mod_card::takes_drag(ui, id, routes) {
+        // The depth of a modulation takes the mouse: the value stays.
+        ui.data_mut(|d| d.remove::<f64>(pending));
+    } else if response.double_clicked() {
         ui.data_mut(|d| d.remove::<f64>(pending));
         actions.push(action(info.default));
     } else if response.dragged() {
@@ -885,10 +899,11 @@ fn continuous(
     }
     response.hint_with(|| {
         format!(
-            "{}: {}\nDrag up or down, Shift + drag for fine steps. Click to type a value. \
+            "{}: {}\n{}Drag up or down, Shift + drag for fine steps. Click to type a value. \
          Double-click: default value. Right-click: more.",
             info.name,
-            info.format(value)
+            info.format(value),
+            mod_card::tooltip(routes)
         )
     })
 }

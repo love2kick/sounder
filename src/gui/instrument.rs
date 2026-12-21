@@ -270,17 +270,22 @@ fn body(
         .as_ref()
         .map(sounder_model::PluginRef::favorite_indices)
         .unwrap_or_default();
-    let kit = controller
-        .mods(ModOwner::Track(id))
-        .ok()
-        .map(|place| KitView {
-            owner: ModOwner::Track(id),
-            place,
-        });
     let layout = instrument
         .plugin
         .as_ref()
         .and_then(|plugin| super::synth_layouts::plugin_layout(&plugin.id));
+    let kit = controller.mods(ModOwner::Track(id)).ok().map(|place| {
+        let voices = super::synth_ui::Voices::of(ui, controller, id);
+        let own_lfos = layout.map_or_else(Vec::new, |layout| {
+            super::synth_ui::own_lfos(layout, place.infos, &instrument.params, &voices)
+        });
+        KitView {
+            owner: ModOwner::Track(id),
+            place,
+            voices: Some(voices),
+            own_lfos,
+        }
+    });
     if let Some(layout) = layout {
         let infos = instrument_model_params(instrument);
         let values: Vec<f32> = (0..infos.len())

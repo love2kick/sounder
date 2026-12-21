@@ -25,6 +25,8 @@ pub const MAP_AMOUNT: f32 = 0.5;
 pub struct ModulationView {
     /// The modulator.
     pub source: DeviceId,
+    /// The parameter that the modulator moves.
+    pub target: AutomationTarget,
     /// The amount from -1 to 1.
     pub amount: f32,
     /// The last output of the modulator from the engine, or 0 before the first report.
@@ -197,9 +199,10 @@ impl Controller {
             .flat_map(|d| {
                 d.modulation
                     .iter()
-                    .filter(|m| m.target == target && m.amount != 0.0)
+                    .filter(|m| m.target == target)
                     .map(|m| ModulationView {
                         source: d.id,
+                        target,
                         amount: m.amount,
                         output: self.modulator_output(d.id).unwrap_or(0.0),
                         bipolar: is_bipolar(d),
@@ -210,7 +213,10 @@ impl Controller {
 
     /// Give the channel and the target of the parameter of a control, or
     /// `None` for a control that is not a parameter (a launch button).
-    fn learn_parameter(&self, control: LearnTarget) -> Option<(ChannelTarget, AutomationTarget)> {
+    pub fn learn_parameter(
+        &self,
+        control: LearnTarget,
+    ) -> Option<(ChannelTarget, AutomationTarget)> {
         match control {
             LearnTarget::Volume(channel) => Some((channel, AutomationTarget::Volume)),
             LearnTarget::Pan(channel) => Some((channel, AutomationTarget::Pan)),
@@ -262,8 +268,7 @@ impl Controller {
             .is_some_and(|d| d.modulation.iter().any(|m| m.target == target))
         {
             return Err(
-                "The modulator moves this parameter already. Change its amount in the modulator."
-                    .into(),
+                "The modulator moves this parameter already. Click the ring of its knob.".into(),
             );
         }
         self.set_modulation(device, target, Some(MAP_AMOUNT))?;

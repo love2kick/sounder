@@ -2,11 +2,9 @@
 //!
 //! - The source rail ([`super::source_rail`]): drag a source onto a knob, or
 //!   click the source and then the knob, and a new route modulates the knob
-//!   with 50 % ([`knob`]).
-//! - The rings: each route on a knob shows an arc outside the dial in the
-//!   color of its source, to both sides for a bipolar route. A right-click
-//!   on the knob shows each ring with its amount, polarity, on switch and a
-//!   remove button ([`knob_menu`]).
+//!   with 50 % ([`take_source`]). A drag on the knob then sets the depth.
+//! - The rings of the routes on the knobs and the card that edits a route are
+//!   in [`super::mod_card`].
 //! - The route list ([`route_list`]) and the editors of the kit modulators
 //!   ([`modulators`]): the drawn LFOs with a snap grid, the DAHDSR envelopes
 //!   and the performer lanes.
@@ -26,9 +24,9 @@ use sounder_modkit::source::{MAX_ENVELOPES, MAX_LANES, MAX_LFOS};
 use sounder_modkit::{EnvDef, ModPatch, Route, Source, Target};
 use sounder_ui::cell;
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
-use sounder_ui::knob;
 
 use super::actions::Action;
+use super::synth_ui::Voices;
 use crate::controller::mods::{ModOwner, ModPlace};
 use crate::gui::info::Hint;
 
@@ -67,6 +65,12 @@ pub struct KitView<'a> {
     pub owner: ModOwner,
     /// The patch, the parameters and the kit of the synth.
     pub place: ModPlace<'a>,
+    /// The notes of the instrument for the live values, or `None` for an
+    /// instrument in a rack chain.
+    pub voices: Option<Voices>,
+    /// The values from -1 to 1 of the LFOs of the synth itself now (from
+    /// LFO 1), `None` for an LFO without a live value.
+    pub own_lfos: Vec<Option<f32>>,
 }
 
 impl KitView<'_> {
@@ -82,7 +86,7 @@ impl KitView<'_> {
     }
 
     /// Give the routes on parameter `index` with their route indices.
-    fn routes_on(&self, index: usize) -> impl Iterator<Item = (usize, &Route)> {
+    pub(super) fn routes_on(&self, index: usize) -> impl Iterator<Item = (usize, &Route)> {
         self.mods()
             .routes
             .iter()
@@ -114,62 +118,48 @@ pub fn source_color(source: Source) -> Color32 {
     }
 }
 
-/// Give the number of rings of the routes on the knob of parameter `index`.
-pub fn ring_count(view: &KitView<'_>, index: usize) -> usize {
-    view.routes_on(index).count()
-}
-
-/// Paint the rings of the routes on the knob of parameter `index`, take a
-/// dropped source and the click of an armed source (see
-/// [`super::source_rail::armed`]). `response` is the knob, `position` its
-/// value from 0 to 1. Tell if the click made a route: then the click does
-/// nothing else.
-pub fn knob(
+/// Take a source of the rail for the knob of parameter `index`: a drop, or a
+/// click while a source is armed (see [`super::source_rail::armed`]).
+/// `response` is the knob, `place` its ID. Tell if the click made a route: then
+/// it does nothing else.
+///
+/// A knob that takes the source shows a halo, and under the pointer a tag
+/// `LFO 1 → Cutoff`. A new route opens the depth mode and the modulation card
+/// ([`super::mod_card`]).
+pub fn take_source(
     ui: &Ui,
     view: &KitView<'_>,
     response: &Response,
-    index: usize,
-    position: f32,
+    (place, index): (Id, usize),
     actions: &mut Vec<Action>,
 ) -> bool {
-    for (rings, (_, route)) in view.routes_on(index).enumerate() {
-        let mut color = source_color(route.source);
-        if !route.on {
-            color = color.gamma_multiply(0.3);
-        }
-        knob::modulation_ring(ui, response.rect, position, route.amount, color, rings);
-        if route.bipolar || route.source.is_bipolar() {
-            knob::modulation_ring(ui, response.rect, position, -route.amount, color, rings);
-        }
-    }
     if !view.place.kit.is_target(index) {
         return false;
     }
-    if response.dnd_hover_payload::<KitSource>().is_some() {
-        ui.painter().rect_stroke(
-            response.rect,
-            3.0,
-            Stroke::new(2.0, ui.visuals().selection.stroke.color),
-            StrokeKind::Inside,
-        );
-    }
-    if let Some(source) = super::dnd::take::<KitSource>(&response.clone()) {
-        actions.push(Action::AddModRoute(
-            view.owner,
-            Route::new(source.0, index as u16, NEW_AMOUNT),
-        ));
-    }
-    let Some(source) = super::source_rail::armed(ui.ctx(), view.owner) else {
+    let dragged = egui::DragAndDrop::payload::<KitSource>(ui.ctx()).map(|source| source.0);
+    let armed = super::source_rail::armed(ui.ctx(), view.owner);
+    let Some(source) = dragged.or(armed) else {
         return false;
     };
-    super::source_rail::halo(ui, response.rect, source);
-    if !response.clicked() {
+    let over = response.contains_pointer();
+    super::source_rail::halo(ui, response.rect, source, over);
+    if over {
+        let target = view.place.infos[index].name;
+        super::mod_card::target_tag(
+            ui.ctx(),
+            response.rect,
+            format!("{} → {target}", view.name(source)),
+            source_color(source),
+        );
+    }
+    if super::dnd::take::<KitSource>(response).is_some() {
+        connect(ui.ctx(), view, source, (place, index), actions);
         return false;
     }
-    actions.push(Action::AddModRoute(
-        view.owner,
-        Route::new(source, index as u16, NEW_AMOUNT),
-    ));
+    if armed.is_none() || !response.clicked() {
+        return false;
+    }
+    connect(ui.ctx(), view, source, (place, index), actions);
     // Shift keeps the source armed for more knobs.
     if !ui.input(|i| i.modifiers.shift) {
         super::source_rail::disarm(ui.ctx());
@@ -177,26 +167,30 @@ pub fn knob(
     true
 }
 
-/// Show the rings of the knob of parameter `index` in its right-click menu:
-/// the amount, the polarity, the on switch and a remove button of each.
-pub fn knob_menu(ui: &mut Ui, view: &KitView<'_>, index: usize, actions: &mut Vec<Action>) {
-    let routes: Vec<(usize, Route)> = view.routes_on(index).map(|(i, r)| (i, *r)).collect();
-    if routes.is_empty() {
-        return;
+/// Make a route from `source` to parameter `index` and open its depth mode at
+/// the knob `place`. A source that moves the knob already gets no second route:
+/// the depth mode of its route opens.
+fn connect(
+    ctx: &egui::Context,
+    view: &KitView<'_>,
+    source: Source,
+    (place, index): (Id, usize),
+    actions: &mut Vec<Action>,
+) {
+    let old = view.routes_on(index).find(|(_, r)| r.source == source);
+    let route = old.map_or(view.mods().routes.len(), |(route, _)| route);
+    if old.is_none() {
+        actions.push(Action::AddModRoute(
+            view.owner,
+            Route::new(source, index as u16, NEW_AMOUNT),
+        ));
     }
-    ui.separator();
-    ui.label(RichText::new("Modulation rings").small().strong());
-    for (route_index, route) in routes {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(view.name(route.source))
-                    .small()
-                    .color(Color32::BLACK)
-                    .background_color(source_color(route.source)),
-            );
-            route_controls(ui, view, route_index, route, actions);
-        });
-    }
+    let id = super::mod_card::RouteId::Kit {
+        owner: view.owner,
+        index: route,
+        source,
+    };
+    super::mod_card::open(ctx, place, id, true);
 }
 
 /// Show the amount, the polarity, the on switch and the remove button of route `index`.
@@ -1007,7 +1001,7 @@ pub fn section(ui: &mut Ui, view: &KitView<'_>, actions: &mut Vec<Action>) {
         .default_open(routes > 0)
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                super::source_rail::source_rail(ui, view, None, 240.0, actions);
+                super::source_rail::source_rail(ui, view, 240.0, actions);
                 ui.vertical(|ui| route_list(ui, view, actions));
                 ui.separator();
                 ui.vertical(|ui| modulators(ui, view, actions));

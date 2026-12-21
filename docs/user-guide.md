@@ -1815,11 +1815,12 @@ Modulation on the knobs:
   dial: the range of the modulation, in the color of the source (orange:
   envelopes, green: LFOs, yellow: macros, cyan: lanes, purple: velocity and
   key, blue: controllers, red: random and the note triggers).
-- Drag a source chip (above the page) onto a knob: a new route of the Mod kit
-  modulates the knob with 50 %.
+- Drag a source from the "Sources" rail onto a knob: a new route of the Mod
+  kit modulates the knob with 50 %. Then drag the knob up or down to set the
+  depth (see "The Mod kit" below).
 - Right-click a knob → "Modulate with…" → a source puts it into a free slot
-  of the matrix. "Remove … modulation" clears the slot. The same menu shows
-  the rings of the routes (see "The Mod kit" below).
+  of the matrix. "Remove … modulation" clears the slot. A slot has no
+  modulation card: change its amount on the "Matrix" page.
 
 The parameter groups of the synth:
 
@@ -2054,26 +2055,59 @@ The rail shows the LFOs and the envelopes that the synth has, the next new
 one of each kind, the first two macros, velocity, key, mod wheel,
 aftertouch and each source with a route. "+ more…" shows all sources, and
 "− less" shows the short list again. The meter shows the live value of the
-kit LFOs, the kit envelopes and the key for the newest note. The other
-sources show no meter. The matrix page of Synth v2 shows no rail.
+LFOs, the kit envelopes and the key for the newest note. The other
+sources show no meter (also the LFO of FM6: its speed is not in Hz). The
+matrix page of Synth v2 shows no rail. Until the synth has a route, a text
+under the sources tells what to do first.
 
-1. Click a source to arm it. The knobs that can take a route get a halo
-   in the color of the source. Click a knob: a new route modulates the knob
-   with 50 %, and the source disarms. Hold Shift for the click to keep the
-   source armed for more knobs. Press Esc or click the source again to
-   disarm it.
-2. Or drag a source onto a knob. The result is the same.
-3. A route from a new kit modulator (for example LFO 3) adds the modulator.
-4. The knob shows a ring outside the dial in the color of the source: the
-   range of the modulation. A bipolar route (or a source from -1 to 1, such
-   as an LFO) shows the ring to both sides. A route that is off shows a pale
-   ring. The rings of the 16 slots are outside the rings of the routes.
-5. Right-click the knob. The menu shows each ring of the knob with its
-   amount slider (double-click: 0), "±" (bipolar), "On" and a remove button.
-6. Right-click a source. The menu shows each route of the source with its
-   amount, "±", "On" and a remove button. "Remove all routes" removes the
-   routes of the source. "Edit..." shows the "Mod" page with the editor of
-   the kit LFO, envelope or lane.
+1. Drag a source onto a knob. The knobs that can take a route get a halo in
+   the color of the source, and a tag above the knob under the pointer
+   shows the result, for example "LFO 1 → Cutoff". The drop makes a route
+   with a depth of 50 %.
+2. Or click a source to arm it, then click a knob. The result is the same,
+   and the source disarms. Hold Shift for the click to keep the source armed
+   for more knobs. Press Esc or click the source again to disarm it.
+3. Now the knob is in the depth mode. It shows a wide ring and the text
+   "depth +50 %". Drag the knob up or down: the depth changes, and the value
+   of the knob stays. Hold Shift for fine steps. A negative depth moves the
+   knob the other way.
+4. Click outside the knob or press Esc: the knob turns its value again. The
+   depth mode also ends after 3 seconds without a movement on the knob or on
+   its card. The card then stays open.
+
+A source that moves the knob already makes no second route: its depth mode
+opens again. A route from a new kit modulator (for example LFO 3) adds the
+modulator. The drop is one undo step, and the depth drag after it is one
+more: the first Ctrl+Z puts the depth back to 50 %, the second one removes
+the route.
+
+**The modulation card.** The card opens next to the knob after a drop, or
+when you click a ring of the knob. It shows:
+
+- The route, for example "LFO 1 → Cutoff". A knob with more routes shows a
+  button for each source above it.
+- "Depth": -100 % to 100 % of the range of the knob. Double-click: 0.
+- "± Both directions": the route moves the knob to both sides of its value.
+  A source from -1 to 1 (an LFO) always does this.
+- "On": turn the route off to hear the sound without it.
+- "Edit LFO 1": go to the page with the settings of the source. An LFO, an
+  envelope and a lane have this button.
+- "Remove": remove the route.
+
+Esc or a click outside closes the card. "Modulation…" in the right-click menu
+of the knob opens it too.
+
+**The rings.** A route shows a ring outside the dial in the color of the
+source: the range of the modulation. A bipolar route shows the ring to both
+sides. A route that is off shows a pale ring. The rings of the 16 slots are
+outside the rings of the routes. While a note sounds, a dot on the ring shows
+the value now, if the source has a meter in the rail. Put the pointer on the
+knob to see its routes with their depths. Alt+drag on the knob changes the
+depth of its newest route (the outer ring) without the card.
+
+Right-click a source to see each of its routes with its amount, "±", "On" and
+a remove button. "Remove all routes" removes the routes of the source.
+"Edit..." shows the page with the settings of the source.
 
 Click "◂" at the top of the rail to fold it to a strip of color dots. A
 filled dot has routes. Click "▸" to open the rail again. Each synth panel
@@ -3272,15 +3306,19 @@ Connect a modulator to a knob:
 
 - Click "Map" in the modulator box. The knobs of the channel get a frame in
   the color of the modulator. Click a knob: it becomes a target with the
-  amount 50 %. Esc or a second click on "Map" stops the map mode.
+  depth 50 %. Then drag the knob up or down to set the depth, as for a route
+  of a synth (see "Routes in the window" in "The Mod kit"). Esc or a second
+  click on "Map" stops the map mode.
 - Or click "+ Target" in the modulator box and select a parameter: the
   volume, the pan, a send, a knob of a device or of the instrument, or a
   rack macro.
 
-Each target has an amount slider from -100 % to 100 %: the part of the knob
-range that the full output moves. A negative amount moves the knob the other
-way. ✕ removes the target. A knob with a target shows a ring in the color of
-the modulator (the range) and a dot (the value now). The knob itself keeps
+Each target has a depth from -100 % to 100 %: the part of the knob range that
+the full output moves. A negative depth moves the knob the other way. Click
+the "Depth" button of the target, or the ring of the knob, to open the
+modulation card with the depth and "Remove". Alt+drag on the knob changes the
+depth too. ✕ removes the target. A knob with a target shows a ring in the
+color of the modulator (the range) and a dot (the value now). The knob itself keeps
 its value: modulation does not change the project, and the unsaved mark does
 not come from it. More modulators on one knob add their movements.
 

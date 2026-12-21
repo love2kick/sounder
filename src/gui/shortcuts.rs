@@ -766,6 +766,16 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "A to L, W E T Y U O P",
         "Play the armed track (Ctrl+Shift+K: keyboard on or off)",
     ),
+    (
+        "Device panel",
+        "Alt+drag on a knob",
+        "Change the depth of the newest modulation of the knob",
+    ),
+    (
+        "Device panel",
+        "Click on a ring",
+        "Show the modulation card of the knob: depth, direction, on, remove",
+    ),
     ("Piano", "Z, X", "Octave down, up"),
     ("Piano", "C, V", "Velocity down, up"),
     (

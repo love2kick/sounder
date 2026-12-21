@@ -26,6 +26,7 @@ use sounder_dsp::ParamInfo;
 use sounder_dsp::filter::{FILTER_TYPES, FilterKind, StackedSvf, SvfTap, kind};
 use sounder_dsp::lfo::{Lfo, LfoShape};
 use sounder_engine::TrackId;
+use sounder_modkit::Source;
 use sounder_ui::graphs::{self, FrequencyAxes};
 use sounder_ui::knob::KNOB_CELL;
 
@@ -169,6 +170,7 @@ pub fn set_plugin_page(ctx: &egui::Context, track: TrackId, page: usize) {
 }
 
 /// The notes of the instrument of one track for the voice dots of the displays.
+#[derive(Clone)]
 pub struct Voices {
     notes: Vec<VoiceTime>,
     /// The time of the window in seconds, for the LFOs that run free.
@@ -305,6 +307,60 @@ pub fn envelope<L, A>(
 pub fn lfo(ui: &mut Ui, size: egui::Vec2, samples: &[f32], phases: &[f32]) -> egui::Response {
     graphs::cycle_with(ui, size, samples, phases, &[])
         .hint("The shape of the LFO. A dot for each voice moves at its rate while a note sounds.")
+}
+
+/// Give the shape and the rate in Hz of an LFO of a synth from the names of
+/// its shape, rate and sync parameters. `value` gives the value of a parameter.
+/// A rate in other units than Hz (the 0 to 99 of FM6) gives `None`.
+fn lfo_settings(
+    infos: &[ParamInfo],
+    value: &dyn Fn(usize) -> f32,
+    tempo: f64,
+    (shape, rate, sync): (Option<&str>, &str, Option<&str>),
+) -> (LfoShape, Option<f32>) {
+    let find = |name: &str| infos.iter().position(|info| info.name == name);
+    let shape = shape.and_then(find).map_or(LfoShape::Sine, |index| {
+        let step = value(index).max(0.0).round() as usize;
+        lfo_shape(infos[index].steps.get(step).copied().unwrap_or_default())
+    });
+    let beats = sync
+        .and_then(find)
+        .and_then(|index| sounder_dsp::lfo::sync_beats(value(index)));
+    let hz = match beats {
+        Some(beats) => Some((tempo / 60.0 / beats) as f32),
+        None => find(rate)
+            .filter(|&i| infos[i].format(value(i)).ends_with("Hz"))
+            .map(value),
+    };
+    (shape, hz)
+}
+
+/// Give the value from -1 to 1 of each LFO of a synth plugin itself now, in
+/// the order of `layout`. `None` while no note sounds.
+pub fn own_lfos(
+    layout: &SynthLayout,
+    infos: &[ParamInfo],
+    values: &[f32],
+    voices: &Voices,
+) -> Vec<Option<f32>> {
+    if voices.newest().is_none() {
+        return Vec::new();
+    }
+    let value = |index: usize| values.get(index).copied().unwrap_or(infos[index].default);
+    layout
+        .pages
+        .iter()
+        .flat_map(|page| page.blocks)
+        .filter_map(|block| match &block.display {
+            Display::Lfo { shape, rate, sync } => Some((*shape, *rate, *sync)),
+            _ => None,
+        })
+        .map(|names| {
+            let (shape, hz) = lfo_settings(infos, &value, voices.tempo, names);
+            let phase = voices.lfo_phases(hz?, false).first().copied()?;
+            Some(Lfo::new(0.0, 1).value_at(shape, phase))
+        })
+        .collect()
 }
 
 /// Show the cycle of an oscillator (`samples` from -1 to 1) in `size` with
@@ -611,8 +667,10 @@ pub fn plugin_panel<L, A>(
         names.push((layout.pages.len(), MOD_PAGE_NAME));
     }
     page = page.min(names.len().saturating_sub(1));
-    if kit.is_some_and(|kit| source_rail::take_edit(ui, kit.owner)) {
-        page = layout.pages.len();
+    if let Some(kit) = kit
+        && let Some(source) = source_rail::take_edit(ui, kit.owner)
+    {
+        page = source_page(layout, kit, source);
     }
     let voices = Voices::of(ui, controller, track);
     let one_page = skin.is_some_and(|skin| skin.tabs == Tabs::None);
@@ -629,7 +687,7 @@ pub fn plugin_panel<L, A>(
         );
     }
     let mod_index = kit.map(|_| layout.pages.len());
-    source_rail::with_rail(ui, kit, Some(&voices), actions, |ui, actions, narrow| {
+    source_rail::with_rail(ui, kit, actions, |ui, actions, narrow| {
         // A one-page synth has no tab row: the button "Mod ▸" opens the
         // Mod page (the narrow rail keeps its button in the row).
         if !one_page || (narrow && kit.is_some()) {
@@ -641,7 +699,7 @@ pub fn plugin_panel<L, A>(
                 }
                 if let Some(kit) = kit.filter(|_| narrow) {
                     ui.separator();
-                    source_rail::sources_button(ui, kit, Some(&voices), actions);
+                    source_rail::sources_button(ui, kit, actions);
                 }
             });
         }
@@ -673,6 +731,19 @@ pub fn plugin_panel<L, A>(
         }
     });
     keep_page(ui, id, page);
+}
+
+/// Give the page with the settings of `source`: the page `LFO` or `Env` of the
+/// synth for its own LFOs and envelopes (the first page of a synth without
+/// such a page), else the Mod page.
+fn source_page(layout: &SynthLayout, kit: &KitView<'_>, source: Source) -> usize {
+    let name = match source {
+        Source::Lfo(n) if usize::from(n) < kit.place.kit.first_lfo => "LFO",
+        Source::Env(n) if usize::from(n) < kit.place.kit.first_envelope => "Env",
+        _ => return layout.pages.len(),
+    };
+    let page = layout.pages.iter().position(|page| page.name == name);
+    page.unwrap_or(0)
 }
 
 /// Show the button of a one-page synth that opens its Mod page (`Mod ▸`)
@@ -1056,23 +1127,12 @@ fn display<L, A>(
             }
         }
         Display::Lfo { shape, rate, sync } => {
-            let shape = shape
-                .and_then(find)
-                .map_or(LfoShape::Sine, |index| lfo_shape(step_name(index)));
+            let value = |index: usize| knobs.value(index);
+            let tempo = controller.settings().tempo;
+            let (shape, hz) = lfo_settings(infos, &value, tempo, (*shape, rate, *sync));
             let samples: Vec<f32> = (0..DISPLAY_POINTS)
                 .map(|n| Lfo::new(0.0, 1).value_at(shape, n as f32 / DISPLAY_POINTS as f32))
                 .collect();
-            let tempo = controller.settings().tempo;
-            let beats = sync
-                .and_then(find)
-                .and_then(|index| sounder_dsp::lfo::sync_beats(knobs.value(index)));
-            // A rate in other units than Hz (the 0 to 99 of FM6) gives no dot.
-            let hz = match beats {
-                Some(beats) => Some((tempo / 60.0 / beats) as f32),
-                None => find(rate)
-                    .filter(|&i| infos[i].format(knobs.value(i)).ends_with("Hz"))
-                    .map(|i| knobs.value(i)),
-            };
             let phases = hz
                 .map(|hz| voices.lfo_phases(hz, false))
                 .unwrap_or_default();

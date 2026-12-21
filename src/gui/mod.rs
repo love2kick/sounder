@@ -43,6 +43,7 @@ mod menus;
 mod messages;
 mod midi;
 mod mixer;
+mod mod_card;
 mod mod_kit;
 mod modulators;
 mod palette;

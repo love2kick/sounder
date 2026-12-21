@@ -1348,6 +1348,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/curves.rs`   | Response curves of the EQ and the filter, with handles |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot and envelope graph |
 | `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
+| `src/gui/mod_card.rs` | The rings, the depth mode and the modulation card of a knob, for the routes of the Mod kit and the targets of the chain modulators |
 | `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
 | `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
