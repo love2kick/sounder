@@ -91,6 +91,11 @@
 //! 22. Track heights: tracks have the height of their clip row in the
 //!     Arrangement view (`height`). A track of an older file has the default
 //!     height. The new field has a default.
+//! 23. Wavetable recipes: a table of a formula or of harmonic levels
+//!     (`wavetable_make`) has its recipe and the recipe version (`recipe`)
+//!     instead of the samples. The load makes the samples again. Tables with
+//!     samples (an older file, an imported file, an edited table) load as
+//!     before. No migration step: the new field has a default.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -128,7 +133,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 22;
+pub const FORMAT_VERSION: u32 = 23;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -866,6 +871,13 @@ impl ProjectFile {
                 }
             })
             .collect();
+        // Each table of the file loads on its own: equal tables share one copy.
+        sounder_core::wave::share_tables(
+            tracks
+                .iter_mut()
+                .filter_map(|t| t.instrument.as_mut())
+                .map(|i| &mut i.waves),
+        );
         let frozen = tracks.split_off(track_count);
         // The originals were mapped last. Their samples load at an unfreeze:
         // the frozen track with the same ID has no sampler.
@@ -2131,6 +2143,76 @@ mod tests {
         let read = ProjectFile::from_text(&text).unwrap();
         assert_eq!(read.version, FORMAT_VERSION);
         assert_eq!(read.into_project(None).project.tracks()[0].height, None);
+    }
+
+    #[test]
+    fn recipe_tables_keep_the_recipe_and_version_22_tables_keep_their_samples() {
+        use sounder_core::wave::{Recipe, TableData, WavePatch};
+        let recipe = Recipe::Formula {
+            text: "sin(2*pi*x) * (1 - y) + (2*x - 1) * y".into(),
+            frames: 64,
+        };
+        let made = Arc::new(TableData::from_recipe("Growl", recipe).unwrap());
+        let own = Arc::new(TableData::new("Own", made.samples().to_vec()).unwrap());
+        let synth = |table: &Arc<TableData>| InstrumentModel {
+            kind: InstrumentKind::Synth2,
+            params: Vec::new(),
+            samples: Vec::new(),
+            plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
+            zones: Vec::new(),
+            mods: Default::default(),
+            waves: WavePatch {
+                tables: [Some(Arc::clone(table)), None, None],
+                ..WavePatch::default()
+            },
+            route: Default::default(),
+            patch: None,
+        };
+        let mut project = Project::new();
+        let ids = [
+            project.add_midi_track("a", Some(synth(&made))),
+            project.add_midi_track("b", Some(synth(&made))),
+            project.add_midi_track("c", Some(synth(&own))),
+        ];
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        // Two recipes and one table of 64 frames as Base64 text.
+        assert!(text.len() < 750_000, "{} bytes", text.len());
+        assert_eq!(text.matches("recipe: Some((").count(), 2, "{text:.2000}");
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let table = |id| {
+            let track = loaded.project.track(id).unwrap();
+            Arc::clone(
+                track.instrument.as_ref().unwrap().waves.tables[0]
+                    .as_ref()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(*table(ids[0]), *made);
+        assert_eq!(table(ids[0]).samples(), made.samples());
+        // Equal tables of the file share one copy after the load.
+        assert!(Arc::ptr_eq(&table(ids[0]), &table(ids[1])));
+        assert_eq!(*table(ids[2]), *own);
+
+        // A version 22 file has tables with samples: they load as before.
+        let mut old = Project::new();
+        let id = old.add_midi_track("old", Some(synth(&own)));
+        let (file, _) = ProjectFile::new(&old, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 22");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let loaded = read.into_project(None);
+        let track = loaded.project.track(id).unwrap();
+        let table = track.instrument.as_ref().unwrap().waves.tables[0]
+            .as_ref()
+            .unwrap();
+        assert_eq!(**table, *own);
+        assert!(table.recipe().is_none());
     }
 
     #[test]

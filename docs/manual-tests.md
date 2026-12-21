@@ -3638,3 +3638,23 @@ Expected:
   red frame and a reason, and the drop does nothing.
 
 Result: date ____ · pass / fail · note ____
+
+### W-060 Frame budget of the views and the synth windows
+
+Source: phase 122 (P-4).
+
+Done by: a person (`frame_budget`, an ignored timing test: the times depend on the computer
+and its load).
+
+1. Close other programs that use the CPU.
+2. Run `cargo test --release -- --ignored frame_budget --nocapture`.
+
+Expected:
+- The test passes. The table shows the mean `ui` time of 200 frames with the demo in the
+  Session, Arrangement and Mixer views (budget 1.5 ms each) and with the device panel of
+  each synth (Synth v2, Synth classic, Supernova, Mono, FM6, Workstation, Sketch; budget
+  2.5 ms each).
+- 2026-12-21 on an i5-1145G7: views 0.79 to 1.08 ms, synths 1.16 to 1.83 ms (Mono the
+  highest).
+
+Result: date ____ · pass / fail · note ____

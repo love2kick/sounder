@@ -6,7 +6,7 @@
 //! controller keeps the old one for the undo. The drawing helpers
 //! ([`draw_line`], [`draw_curve`], [`set_harmonic`]) change one frame for the
 //! picture while the mouse moves, and the window sends the finished frame as
-//! [`WaveEdit::SetFrame`].
+//! [`WaveEdit::SetFrame`]. [`make`] makes the samples of a [`Recipe`].
 //!
 //! All of this allocates: call it outside the audio thread.
 
@@ -16,7 +16,9 @@ use std::f32::consts::TAU;
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
-use sounder_core::wave::{FRAME_SIZE, MAX_FRAMES, TableData};
+use serde::{Deserialize, Serialize};
+
+use crate::wave::{FRAME_SIZE, MAX_FRAMES, Recipe, TableData};
 
 pub use expr::{Expr, ExprError};
 
@@ -29,8 +31,11 @@ pub const STRETCH_FRAMES: usize = 64;
 /// The range of the amount of the harmonic stretch.
 pub const STRETCH_RANGE: (f32, f32) = (-0.5, 3.0);
 
+/// The most harmonic levels of one key frame of [`Recipe::Harmonics`].
+pub const MAX_HARMONICS: usize = 256;
+
 /// How the frames between two key frames come from them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MorphMode {
     /// A crossfade of the samples: the harmonics fade in and out.
     Crossfade,
@@ -235,7 +240,92 @@ pub fn apply(table: Option<&TableData>, edit: &WaveEdit) -> Result<TableData, St
             name
         }
     };
-    TableData::new(name, frames).ok_or_else(|| "The table has no frames.".to_owned())
+    let table =
+        TableData::new(name, frames).ok_or_else(|| "The table has no frames.".to_owned())?;
+    // A formula that makes a new table is a recipe: the files keep the formula.
+    Ok(match edit {
+        WaveEdit::Formula {
+            text,
+            frames: FormulaFrames::Table(count),
+        } => table.with_recipe(Recipe::Formula {
+            text: text.clone(),
+            frames: *count,
+        }),
+        _ => table,
+    })
+}
+
+/// Make the samples of `recipe`: the same samples in each run for one [`crate::wave::RECIPE_VERSION`].
+///
+/// # Errors
+///
+/// Gives a message for a formula with an error, a wrong number of frames,
+/// harmonic levels that are not 1 to [`MAX_HARMONICS`] numbers for each of 1
+/// to [`MAX_FRAMES`] key frames, or levels that give silence.
+pub fn make(recipe: &Recipe) -> Result<Vec<f32>, String> {
+    let table = match recipe {
+        Recipe::Formula { text, frames } => apply(
+            None,
+            &WaveEdit::Formula {
+                text: text.clone(),
+                frames: FormulaFrames::Table(*frames),
+            },
+        )?,
+        Recipe::Harmonics {
+            levels,
+            frames,
+            morph,
+        } => {
+            let keys = harmonic_table(levels)?;
+            match morph {
+                None if *frames == levels.len() => keys,
+                None => {
+                    return Err(
+                        "A table of harmonics without a morph has one frame for each list.".into(),
+                    );
+                }
+                Some(mode) => apply(
+                    Some(&keys),
+                    &WaveEdit::Morph {
+                        keys: (0..levels.len()).collect(),
+                        frames: *frames,
+                        mode: *mode,
+                    },
+                )?,
+            }
+        }
+    };
+    Ok(table.samples().to_vec())
+}
+
+/// Make a table of one frame for each list of harmonic levels. The loudest
+/// frame gets a peak of 1.
+fn harmonic_table(levels: &[Vec<f32>]) -> Result<TableData, String> {
+    if levels.is_empty() || levels.len() > MAX_FRAMES {
+        return Err(format!("Give 1 to {MAX_FRAMES} lists of harmonic levels."));
+    }
+    let mut samples = Vec::with_capacity(levels.len() * FRAME_SIZE);
+    for (i, list) in levels.iter().enumerate() {
+        if list.is_empty() || list.len() > MAX_HARMONICS || list.iter().any(|l| !l.is_finite()) {
+            return Err(format!(
+                "List {} needs 1 to {MAX_HARMONICS} levels (numbers).",
+                i + 1
+            ));
+        }
+        samples.extend((0..FRAME_SIZE).map(|n| {
+            let phase = TAU * n as f32 / FRAME_SIZE as f32;
+            list.iter()
+                .enumerate()
+                .map(|(h, level)| level * (phase * (h + 1) as f32).sin())
+                .sum::<f32>()
+        }));
+    }
+    let peak = samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+    if peak < 1e-6 {
+        return Err("The harmonics give silence.".into());
+    }
+    samples.iter_mut().for_each(|s| *s /= peak);
+    TableData::new("Harmonics", samples).ok_or_else(|| "The harmonics give no frame.".to_owned())
 }
 
 /// Check a new number of frames.

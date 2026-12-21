@@ -217,12 +217,12 @@ fn the_harmonic_stretch_moves_harmonics_over_the_table() {
 
 #[test]
 fn shape_tables_keep_their_shape() {
-    let basic = sounder_core::wavefactory::table("Basic Shapes").unwrap();
+    let basic = crate::wavefactory::table("Basic Shapes").unwrap();
     // The first frame is a sine: harmonic 1 only.
     let first = harmonics(basic.frame(0), 4);
     assert!(first[1][0] < 1e-3 && first[0][0] > 0.5, "{first:?}");
     // The last frame is a square: odd harmonics at 1 / h.
-    let last = harmonics(basic.frame(sounder_core::wavefactory::FRAMES - 1), 5);
+    let last = harmonics(basic.frame(crate::wavefactory::FRAMES - 1), 5);
     assert!(last[1][0] < 1e-3);
     assert!(
         (last[2][0] / last[0][0] - 1.0 / 3.0).abs() < 0.01,

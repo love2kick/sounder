@@ -150,8 +150,18 @@ workspace = true
 [profile.dev]
 debug = "line-tables-only"
 
+# Optimized dependencies make the tests faster (phase 122, P-7).
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
+
+# A release build for local runs: `cargo build --profile fast` (target/fast/sounder).
+# Incremental builds and 16 codegen units make a rebuild after a one-line change in
+# `src/gui/session.rs` take 40 s instead of 76 s (phase 122).
+[profile.fast]
+inherits = "release"
+incremental = true
+codegen-units = 16
 
 # The profile of the release packages: `cargo build --profile dist`.
 # Thin LTO and one codegen unit make a faster and smaller program; the build takes longer.

@@ -33,11 +33,11 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use sounder_core::route::{FILTERS, Link, MAX_LINKS, Node, RoutePatch};
-use sounder_core::wave::{FRAME_SIZE, MAX_REMAP_POINTS, OSCILLATORS, TableData, WavePatch};
+use sounder_core::wave::{FRAME_SIZE, MAX_REMAP_POINTS, OSCILLATORS, Recipe, TableData, WavePatch};
 use sounder_dsp::param::{ParamInfo, Unit};
 use sounder_dsp::synth2::{self as s2, FX_SLOT1, Fx};
 use sounder_dsp::wavebank::TableForm;
-use sounder_dsp::wavedit::{self, FormulaFrames, MorphMode, WaveEdit};
+use sounder_dsp::wavedit::{self, MorphMode};
 use sounder_engine::{DeviceKind, InstrumentKind, TrackId};
 use sounder_model::{ClipId, InstrumentModel};
 use sounder_modkit::{EnvDef, LaneDef, LfoDef, MAX_ROUTES, ModPatch, Route, Source, Target};
@@ -75,9 +75,6 @@ const INFO_KEYS: [&str; 9] = [
     "note",
     "label",
 ];
-
-/// The most harmonics of one frame of `wavetable_make`.
-const MAX_HARMONICS: usize = 256;
 
 /// The frames of a formula table or a morph without `frames`.
 const DEFAULT_FRAMES: usize = 64;
@@ -1847,19 +1844,16 @@ pub fn wavetable_make(
     if let Some(text) = &args.formula {
         let expr =
             wavedit::Expr::parse(text).map_err(|e| format!("The formula has an error: {e}."))?;
-        let count = frames.unwrap_or(if expr.uses_y() { DEFAULT_FRAMES } else { 1 });
-        let mut table = wavedit::apply(
-            None,
-            &WaveEdit::Formula {
-                text: text.clone(),
-                frames: FormulaFrames::Table(count),
-            },
-        )?;
-        table.name = args.name.clone().unwrap_or_else(|| "Formula".into());
-        c.set_wavetable(owner, osc, Some(table))?;
+        let recipe = Recipe::Formula {
+            text: text.clone(),
+            frames: frames.unwrap_or(if expr.uses_y() { DEFAULT_FRAMES } else { 1 }),
+        };
+        let name = args.name.as_deref().unwrap_or("Formula");
+        c.set_wavetable(owner, osc, Some(TableData::from_recipe(name, recipe)?))?;
     } else if let Some(harmonics) = &args.harmonics {
-        let table = harmonic_table(harmonics, frames, args.morph, args.name.as_deref())?;
-        c.set_wavetable(owner, osc, Some(table))?;
+        let recipe = harmonic_recipe(harmonics, frames, args.morph);
+        let name = args.name.as_deref().unwrap_or("Harmonics");
+        c.set_wavetable(owner, osc, Some(TableData::from_recipe(name, recipe)?))?;
     } else if let Some(name) = &args.factory {
         if sounder_dsp::wavefactory::table(name).is_none() {
             let names: Vec<&str> = sounder_dsp::wavefactory::names().map(|(n, _)| n).collect();
@@ -1905,69 +1899,29 @@ pub fn wavetable_make(
     }))
 }
 
-/// Make a table from harmonic levels: one list for each frame, the level of
-/// harmonic 1, 2, 3 and so on. With `morph` or more `frames` than lists, the
-/// lists are key frames and the frames between them come from a morph. The
-/// loudest frame gets a peak of 1.
-fn harmonic_table(
+/// Give the recipe of a table from harmonic levels: one list for each frame.
+/// With `morph` or more `frames` than lists, the lists are key frames and the
+/// frames between them come from a morph (default spectral, 64 frames).
+fn harmonic_recipe(
     harmonics: &[Vec<f32>],
     frames: Option<usize>,
     morph: Option<MorphArg>,
-    name: Option<&str>,
-) -> Result<TableData, String> {
-    if harmonics.is_empty() || harmonics.len() > sounder_core::wave::MAX_FRAMES {
-        return Err("Give 1 to 256 lists of harmonic levels.".into());
-    }
-    let mut samples = Vec::with_capacity(harmonics.len() * FRAME_SIZE);
-    for (i, levels) in harmonics.iter().enumerate() {
-        if levels.is_empty()
-            || levels.len() > MAX_HARMONICS
-            || levels.iter().any(|l| !l.is_finite())
-        {
-            return Err(format!(
-                "List {} needs 1 to {MAX_HARMONICS} levels (numbers).",
-                i + 1
-            ));
-        }
-        samples.extend((0..FRAME_SIZE).map(|n| {
-            let phase = std::f32::consts::TAU * n as f32 / FRAME_SIZE as f32;
-            levels
-                .iter()
-                .enumerate()
-                .map(|(h, level)| level * (phase * (h + 1) as f32).sin())
-                .sum::<f32>()
-        }));
-    }
-    let peak = samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
-    if peak < 1e-6 {
-        return Err("The harmonics give silence.".into());
-    }
-    samples.iter_mut().for_each(|s| *s /= peak);
-    let name = name.unwrap_or("Harmonics");
-    let table = TableData::new(name, samples).ok_or("The harmonics give no frame.")?;
+) -> Recipe {
     let keys = harmonics.len();
-    let count = frames.unwrap_or(if morph.is_some() && keys > 1 {
+    let frames = frames.unwrap_or(if morph.is_some() && keys > 1 {
         DEFAULT_FRAMES
     } else {
         keys
     });
-    if count == keys && morph.is_none() {
-        return Ok(table);
+    let morph = (frames != keys || morph.is_some()).then_some(match morph {
+        Some(MorphArg::Crossfade) => MorphMode::Crossfade,
+        Some(MorphArg::Spectral) | None => MorphMode::Spectral,
+    });
+    Recipe::Harmonics {
+        levels: harmonics.to_vec(),
+        frames,
+        morph,
     }
-    let mode = match morph.unwrap_or(MorphArg::Spectral) {
-        MorphArg::Crossfade => MorphMode::Crossfade,
-        MorphArg::Spectral => MorphMode::Spectral,
-    };
-    let mut table = wavedit::apply(
-        Some(&table),
-        &WaveEdit::Morph {
-            keys: (0..keys).collect(),
-            frames: count,
-            mode,
-        },
-    )?;
-    table.name = name.to_owned();
-    Ok(table)
 }
 
 // ---------------------------------------------------------------------------

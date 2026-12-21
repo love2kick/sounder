@@ -2289,8 +2289,13 @@ The project file keeps the tables (format version 18): the samples are
 Base64 text in the file. A Synth v2 preset keeps them too (a line `waves 1 …`
 after the values). A factory table that you did not edit takes only its name
 in the file (format version 19, preset line `waves 2 …`): the load makes it
-again. After an edit the file has its samples. An older project or preset
-opens with the same sound.
+again. A table of a formula (`formula … frames=N`, the formula button of the
+editor on the full table, or the agent tool `wavetable_make`) or of harmonic
+levels (`wavetable_make`) takes only its recipe and the recipe version in the
+file (format version 23, preset line `waves 3 …`): the load makes the same
+samples again. After an edit the file has its samples. A table from an audio
+file or a clip always has its samples. An older project or preset opens with
+the same sound.
 
 #### The voice route and the insert effects
 
@@ -4841,7 +4846,7 @@ during the call. The description of each tool names the main fields of
 
 | Tool | Function |
 |------|----------|
-| `project_info` | Read the project: tempo, tracks, devices, clips, scenes, undo history. The `kind` of a track is `midi`, `audio` or `group`. |
+| `project_info` | Read the project: tempo, tracks, devices, clips, scenes, undo history. The `kind` of a track is `midi`, `audio` or `group`. `audio_buffers` lists the decoded audio in memory: each buffer one time, with its file, the number of clips, slots and samples that use it (`uses`) and its size in MB. |
 | `project_new`, `project_open`, `project_save` | Make, open and save projects. |
 | `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |

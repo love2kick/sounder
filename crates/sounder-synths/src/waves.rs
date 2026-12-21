@@ -26,6 +26,10 @@ pub const WAVES_VERSION: u32 = 2;
 /// The version of a wavetable line without factory tables: older builds read it.
 const WAVES_SAMPLES_VERSION: u32 = 1;
 
+/// The version of the wavetable line with a table by its recipe (a formula
+/// or harmonic levels). Older builds ignore the line.
+pub const WAVES_RECIPE_VERSION: u32 = 3;
+
 /// Give the state line of the wavetables and the remap curves `waves` with
 /// its line end, or an empty text for an empty patch. The samples are Base64
 /// text in the RON line.
@@ -35,8 +39,10 @@ pub fn encode_waves(waves: &WavePatch) -> String {
     }
     // A patch has only names, Base64 text and numbers: the RON text does not fail.
     let text = ron::to_string(waves).unwrap_or_default();
-    let factory = waves.tables.iter().flatten().any(|t| t.is_factory());
-    let version = if factory {
+    let tables = || waves.tables.iter().flatten();
+    let version = if tables().any(|t| t.recipe().is_some()) {
+        WAVES_RECIPE_VERSION
+    } else if tables().any(|t| t.is_factory()) {
         WAVES_VERSION
     } else {
         WAVES_SAMPLES_VERSION
@@ -52,7 +58,11 @@ pub fn decode_waves(state: &str) -> WavePatch {
         .find_map(|line| {
             let rest = line.strip_prefix(WAVES_WORD)?.strip_prefix(' ')?;
             let (version, text) = rest.split_once(' ')?;
-            matches!(version.parse(), Ok(WAVES_SAMPLES_VERSION | WAVES_VERSION)).then_some(text)
+            matches!(
+                version.parse(),
+                Ok(WAVES_SAMPLES_VERSION | WAVES_VERSION | WAVES_RECIPE_VERSION)
+            )
+            .then_some(text)
         })
         .and_then(|text| ron::from_str::<WavePatch>(text).ok())
         .map(WavePatch::normalized)
@@ -113,10 +123,28 @@ mod tests {
         let empty = replace_waves(&state, &WavePatch::default());
         assert_eq!(empty, "sounder-synth 1\n1 2\n");
         assert!(decode_waves(&empty).is_empty());
-        assert!(decode_waves("waves 3 ()\n").is_empty());
+        assert!(
+            decode_waves("waves 4 (tables: (Some((name: \"PWM\", factory: 1)), None, None))\n")
+                .is_empty()
+        );
         assert_eq!(decode_waves(&replace_waves(&empty, &waves)), waves);
         let banks = WaveBanks::new(&waves);
         assert_eq!(banks.banks[0].as_ref().map(|b| b.frame_count()), Some(32));
         assert!(banks.banks[1].is_none());
+    }
+
+    #[test]
+    fn a_recipe_table_keeps_its_recipe_in_a_short_line() {
+        let recipe = sounder_core::wave::Recipe::Formula {
+            text: "sin(2*pi*x) * (1 - y) + (2*x - 1) * y".into(),
+            frames: 64,
+        };
+        let table = sounder_core::wave::TableData::from_recipe("Morph", recipe).unwrap();
+        let mut waves = WavePatch::default();
+        waves.tables[1] = Some(Arc::new(table));
+        let line = encode_waves(&waves);
+        assert!(line.starts_with("waves 3 ("), "{line}");
+        assert!(line.len() < 300, "{}", line.len());
+        assert_eq!(decode_waves(&line), waves);
     }
 }

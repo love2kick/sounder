@@ -134,5 +134,8 @@ Each synth except the drums has a side-chain compressor on the kick.
 - `rhythm_check`: the impact and the reverse cymbal of "FX hits" count as flams and "off grid".
 - Export MP3 320: true peak -0.6 dBTP with a limiter ceiling of -1.0 dBTP (encoder overshoot),
   with no warning.
-- Workstation zones keep the samples in the project: `tbm_v3.sounder` is 1.5 MB (v2: 0.26 MB).
+- `tbm_v3.sounder` was 1.5 MB (v2: 0.26 MB). The cause was the samples of the
+  `wavetable_make` tables "Dead growl" and "Reese keys", not the Workstation zones (phase
+  117, D130). Since phase 122 (format 23) the file keeps the recipe of these tables: the
+  rebuilt project is 0.33 MB and exports the same WAV bytes.
 - Speed: each MCP call takes about 0.45 s with 12 tracks. The build has about 470 calls.

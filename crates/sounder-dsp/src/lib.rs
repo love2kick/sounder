@@ -33,7 +33,7 @@ pub mod synth2;
 pub use sounder_core::transport;
 pub mod warp;
 pub mod wavebank;
-pub mod wavedit;
+pub use sounder_core::wavedit;
 pub use sounder_core::wavefactory;
 pub mod wavetable;
 

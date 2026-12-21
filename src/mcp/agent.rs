@@ -14,6 +14,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use sounder_core::buffer::AudioBuffer;
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::param::{ParamInfo, note_name};
@@ -21,8 +22,8 @@ use sounder_engine::{ChannelParam, ChannelTarget, DeviceId, ReturnId, TrackId};
 use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
 use sounder_model::transform::ArpOrder;
 use sounder_model::{
-    AudioTimelineClip, AutomationTarget, ClipId, GrooveAmounts, HistoryMark, MAX_BARS, Monitor,
-    Note, SlotClip, TimelineContent,
+    AudioTimelineClip, AutomationTarget, ClipId, ClipSource, GrooveAmounts, HistoryMark, MAX_BARS,
+    Monitor, Note, SlotClip, TimelineContent,
 };
 use sounder_plugin::Owner;
 
@@ -1056,6 +1057,7 @@ fn project_info(c: &Controller) -> Value {
         "tracks": tracks,
         "returns": returns,
         "master_devices": devices(project.devices(ChannelTarget::Master).unwrap_or_default()),
+        "audio_buffers": audio_buffers(project),
         "scenes": scenes,
         "surfaces": c
             .surfaces()
@@ -1069,6 +1071,68 @@ fn project_info(c: &Controller) -> Value {
             .collect::<Vec<_>>(),
         "undo": undo.iter().rev().take(10).collect::<Vec<_>>(),
         "redo": redo.iter().take(10).collect::<Vec<_>>(),
+    })
+}
+
+/// A buffer in memory, its file and the number of its users.
+type BufferUse<'a> = (&'a Arc<AudioBuffer>, Option<&'a Path>, usize);
+
+/// Count one user of `buffer`.
+fn add_buffer<'a>(
+    buffers: &mut Vec<BufferUse<'a>>,
+    buffer: &'a Arc<AudioBuffer>,
+    file: Option<&'a Path>,
+) {
+    match buffers.iter_mut().find(|(b, ..)| Arc::ptr_eq(b, buffer)) {
+        Some((.., uses)) => *uses += 1,
+        None => buffers.push((buffer, file, 1)),
+    }
+}
+
+/// Give the decoded audio in memory: each buffer one time, with its file and
+/// the number of clips, slots and samples that play it.
+fn audio_buffers(project: &sounder_model::Project) -> Value {
+    let mut buffers = Vec::new();
+    for track in project.tracks() {
+        let lanes = track.takes.iter().flat_map(|lane| &lane.clips);
+        for clip in track.clips.iter().chain(lanes) {
+            if let TimelineContent::Audio(audio) = &clip.content
+                && let ClipSource::Memory(buffer) = &audio.clip.source
+            {
+                add_buffer(&mut buffers, buffer, clip.file.as_deref());
+            }
+        }
+        for slot in track.slots.iter().flatten() {
+            if let Some(audio) = slot.clip.audio()
+                && let ClipSource::Memory(buffer) = &audio.clip.source
+            {
+                add_buffer(&mut buffers, buffer, slot.file.as_deref());
+            }
+        }
+        let samples = track
+            .instrument
+            .iter()
+            .flat_map(|i| i.samples.iter().flatten());
+        for sample in samples {
+            add_buffer(&mut buffers, &sample.buffer, sample.file.as_deref());
+        }
+    }
+    let megabytes =
+        |b: &AudioBuffer| (b.frames() * b.channel_count() * size_of::<f32>()) as f64 / 1e6;
+    let round = |mb: f64| (mb * 10.0).round() / 10.0;
+    // The placeholders of a load have no frames.
+    buffers.retain(|(b, ..)| b.frames() > 0);
+    json!({
+        "count": buffers.len(),
+        "mb": round(buffers.iter().map(|(b, ..)| megabytes(b)).sum()),
+        "buffers": buffers
+            .iter()
+            .map(|(b, file, uses)| json!({
+                "file": file.map(|f| f.display().to_string()),
+                "uses": uses,
+                "mb": round(megabytes(b)),
+            }))
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -2771,6 +2835,24 @@ pub(super) mod tests {
         let info = project_info(&c);
         assert_eq!(info["surfaces"][0]["protocol"], "Launchpad X");
         assert_eq!(info["surfaces"][0]["first_track"], 1);
+    }
+
+    #[test]
+    fn project_info_lists_a_buffer_of_two_clips_one_time() {
+        let mut c = crate::controller::offline_controller();
+        let track = c
+            .add_track(crate::controller::NewTrack::Audio, None)
+            .unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/vocal_word_up.wav");
+        for start in [0.0, 7_680.0] {
+            c.add_clip_from_file(track, path.clone(), start).unwrap();
+        }
+        assert!(c.wait_for_imports(std::time::Duration::from_secs(20)));
+        assert_eq!(c.project().track(track).unwrap().clips.len(), 2);
+        let buffers = &project_info(&c)["audio_buffers"];
+        assert_eq!(buffers["count"], 1, "{buffers}");
+        assert_eq!(buffers["buffers"][0]["uses"], 2, "{buffers}");
+        assert_eq!(buffers["buffers"][0]["file"], path.display().to_string());
     }
 
     #[test]

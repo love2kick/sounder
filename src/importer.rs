@@ -1,11 +1,17 @@
 //! The background import of audio files and the disk thread.
+//!
+//! Imports of one file at one sample rate share one buffer in memory while a
+//! clip or a sample keeps it ([`SharedBuffers`]).
 
+use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
+use std::time::SystemTime;
 
+use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{ClipParams, ClipSource, TrackId};
 use sounder_io::disk::DiskStreamer;
 use sounder_io::import::{
@@ -114,6 +120,52 @@ impl ClipPlacement {
     }
 }
 
+/// Import `path`, or give the buffer of an earlier import of the file at the
+/// same sample rate that is still in memory.
+fn import_shared(
+    path: &Path,
+    options: &ImportOptions,
+    shared: &SharedBuffers,
+) -> Result<ImportedAudio, ImportError> {
+    // A file system without change times gives `None`: the length still tells most changes.
+    let metadata = std::fs::metadata(path).ok();
+    let modified = metadata.as_ref().and_then(|m| m.modified().ok());
+    let length = metadata.map_or(0, |m| m.len());
+    let key = (path.to_owned(), options.sample_rate, modified, length);
+    let entry = {
+        let mut table = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        // Forget the files that no clip keeps. An entry that a worker locks is in use.
+        table.retain(|_, entry| {
+            entry
+                .try_lock()
+                .map_or(true, |entry| entry.buffer.strong_count() > 0)
+        });
+        Arc::clone(table.entry(key).or_default())
+    };
+    let mut entry = entry.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(buffer) = entry.buffer.upgrade()
+        && buffer.frames() as u64 <= options.stream_threshold
+    {
+        return Ok(ImportedAudio {
+            source_rate: entry.source_rate,
+            sample_rate: entry.sample_rate,
+            channels: entry.channels,
+            frames: buffer.frames() as u64,
+            source: ImportedSource::Memory(buffer),
+        });
+    }
+    let audio = import_audio_file(path, options)?;
+    if let ImportedSource::Memory(buffer) = &audio.source {
+        *entry = SharedBuffer {
+            buffer: Arc::downgrade(buffer),
+            source_rate: audio.source_rate,
+            sample_rate: audio.sample_rate,
+            channels: audio.channels,
+        };
+    }
+    Ok(audio)
+}
+
 /// A finished import.
 pub struct ImportDone {
     /// What to do with the result.
@@ -127,9 +179,28 @@ pub struct ImportDone {
     pub loop_tempo: Option<f64>,
 }
 
+/// The key of a decoded file: the path, the engine sample rate in Hz, the
+/// change time and the length in bytes of the file (a changed file decodes again).
+type BufferKey = (PathBuf, u32, Option<SystemTime>, u64);
+
+/// A decoded file in memory: the buffer while a clip or a sample keeps it,
+/// and the values of its import.
+#[derive(Default)]
+struct SharedBuffer {
+    buffer: Weak<AudioBuffer>,
+    source_rate: Option<u32>,
+    sample_rate: u32,
+    channels: usize,
+}
+
+/// The decoded files in memory by key. A worker locks the entry of its key
+/// while it decodes: a second import of the file waits for it and shares the buffer.
+type SharedBuffers = Arc<Mutex<HashMap<BufferKey, Arc<Mutex<SharedBuffer>>>>>;
+
 /// The import workers and the disk thread.
 pub struct Importer {
     disk: DiskStreamer,
+    shared: SharedBuffers,
     done_tx: Sender<ImportDone>,
     done_rx: Receiver<ImportDone>,
     cache_dir: PathBuf,
@@ -148,6 +219,7 @@ impl Importer {
         let (done_tx, done_rx) = mpsc::channel();
         Ok(Self {
             disk: DiskStreamer::start()?,
+            shared: SharedBuffers::default(),
             done_tx,
             done_rx,
             cache_dir,
@@ -169,9 +241,10 @@ impl Importer {
     pub fn start(&mut self, path: PathBuf, kind: ImportKind, sample_rate: u32) {
         let options = self.options(sample_rate);
         let done_tx = self.done_tx.clone();
+        let shared = Arc::clone(&self.shared);
         self.pending += 1;
         thread::spawn(move || {
-            let result = import_audio_file(&path, &options);
+            let result = import_shared(&path, &options, &shared);
             let new_clip = matches!(
                 kind,
                 ImportKind::NewTrack
@@ -237,8 +310,6 @@ impl Importer {
 
 #[cfg(test)]
 mod tests {
-    use sounder_core::buffer::AudioBuffer;
-
     use super::*;
 
     fn memory_audio(sample_rate: u32, frames: usize) -> ImportedAudio {
@@ -289,6 +360,58 @@ mod tests {
             ..one_time
         };
         assert_eq!(skipped.params(88_200, 44_100).source_start, 22_050);
+    }
+
+    /// Import `path` at 48 kHz and give the result.
+    fn import(importer: &mut Importer, path: &Path) -> ImportedAudio {
+        importer.start(path.to_owned(), ImportKind::Preview, 48_000);
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(done) = importer.poll() {
+                return done.result.unwrap();
+            }
+            assert!(start.elapsed().as_secs() < 20, "the import hangs");
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn buffer(audio: &ImportedAudio) -> &Arc<AudioBuffer> {
+        match &audio.source {
+            ImportedSource::Memory(buffer) => buffer,
+            ImportedSource::Stream(_) => panic!("a stream"),
+        }
+    }
+
+    #[test]
+    fn imports_of_one_file_share_one_buffer_while_a_clip_keeps_it() {
+        let mut importer =
+            Importer::new(std::env::temp_dir().join("sounder-test-importer"), 60.0).unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/vocal_word_up.wav");
+        let first = import(&mut importer, &path);
+        let second = import(&mut importer, &path);
+        assert!(Arc::ptr_eq(buffer(&first), buffer(&second)));
+        assert_eq!(
+            (
+                first.source_rate,
+                first.sample_rate,
+                first.channels,
+                first.frames
+            ),
+            (
+                second.source_rate,
+                second.sample_rate,
+                second.channels,
+                second.frames
+            )
+        );
+        // Without a clip that keeps it, the next import decodes the file again.
+        let old = Arc::downgrade(buffer(&first));
+        drop((first, second));
+        let again = import(&mut importer, &path);
+        assert!(old.upgrade().is_none());
+        assert_eq!(Arc::strong_count(buffer(&again)), 1);
+        let entries = importer.shared.lock().unwrap().len();
+        assert_eq!(entries, 1);
     }
 
     #[test]

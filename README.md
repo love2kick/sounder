@@ -189,6 +189,30 @@ click, drag and press keys like a person. `cargo test window_tests` runs only th
 `cargo test window_tests -- --ignored` runs the tests of known defects, which fail
 until their fix.
 
+Build profiles for development (phase 122, i5-1145G7, 4 cores):
+
+- `cargo build --profile fast` makes `target/fast/sounder`: a release build with
+  incremental builds and 16 codegen units. After a one-line change in
+  `src/gui/session.rs` it takes 40 s, `cargo build --release` takes 76 s. The first
+  fast build takes 6 min. The fast program is about 12 % slower (the export of
+  `tbm_v3.sounder`: 20.0 s against 17.8 s, the same bytes). Use `--release` or
+  `--profile dist` for measurements and packages.
+- The tests build the dependencies with `opt-level = 2` (`[profile.dev.package."*"]`).
+  `cargo test --workspace` runs in 347 s instead of 393 s, the build after a one-line
+  change takes about 6 s with both settings. The first build of the dependencies
+  takes 6.5 min instead of about 1 min. The window tests wait for a worker at least
+  400 frames and at least 20 s (`WAIT_TIME`): the frames are faster with optimized
+  dependencies, and 400 frames can end before an export of the unoptimized engine.
+
+The frame budget test measures the time of the Sounder code of one frame (the
+mean of 200 frames) with the demo in each view (budget 1.5 ms) and with the
+device panel of each synth (budget 2.5 ms), and prints a table. It is a timing
+test and does not run with the other tests:
+
+```sh
+cargo test --release -- --ignored frame_budget --nocapture
+```
+
 Screenshot of the window for a check (no X11 capture, so other windows are
 never in the picture):
 
@@ -1380,6 +1404,14 @@ the test program `sounder-plugin-host`.
 - A clip is a part of an audio source at a position on the timeline in ticks.
   The source is a buffer in memory or a stream cache. A looped clip can start
   inside its content (`loop_offset`), for example after a split.
+- The clips, slots and samples of one file share one buffer in memory. The
+  importer keeps a weak reference to each decoded file by its path, the
+  engine sample rate, the change time and the length of the file. A second import of the
+  file gives the same buffer while a clip keeps it, and an import of the same
+  file that runs at the same time waits for the first decode. A changed file
+  decodes again. Streamed files are not in this table. `project_info` lists
+  each buffer one time (`audio_buffers`). Measured with 96 clips of 8 demo
+  loops (phase 122): 436 MB RSS before, 74 MB after (8 buffers, 15.8 MB).
 - The player follows the transport. When the position jumps (play, locate,
   loop wrap), the player fades out the old position and fades in the new
   position in 4 ms. When the transport stops, the player fades out in 4 ms.
@@ -1670,6 +1702,18 @@ the test program `sounder-plugin-host`.
   Arrangement view (`height` of the track, 24 to 200 points). A track of an
   older file has the default height. The load puts a height out of the
   limits at the limit. A version 21 build cannot open a version 22 file.
+- Version 23 (phase 122) keeps the recipe of a wavetable of a formula or of
+  harmonic levels (`recipe` of a table: the recipe version and the formula
+  with the frame count, or the levels with the frame count and the morph)
+  instead of its samples. The load makes the samples again with
+  `sounder_core::wavedit::make`: the same bits as before the save. A change of
+  the makers that changes the samples needs a new `RECIPE_VERSION`. A file
+  with an unknown recipe version gives an error. Tables from audio files and
+  edited tables keep their samples. Equal tables of a file share one copy
+  after the load. A version 22 file opens without a change. The demo
+  projects went from 1.5 MB to 0.33 MB (`tbm_v3.sounder`) and 0.83 MB
+  (`neon_sakura_overdrive.sounder`). A version 22 build cannot open a version
+  23 file.
 
 ### Offline render and export
 

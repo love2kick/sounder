@@ -473,6 +473,13 @@ fn wavetable_make_makes_tables_from_formulas_harmonics_and_factory_names() {
         json!({ "track": t, "osc": 3, "harmonics": [[1.0, 0.0, 0.3], [0.0, 1.0]] }),
     ));
     assert_eq!(frames["table"]["frames"], 2, "{frames}");
+    // Formula and harmonic tables keep their recipe: the files keep no samples (D130).
+    let owner = crate::controller::mods::ModOwner::Track(sounder_engine::TrackId(t));
+    let waves = c.waves(owner).unwrap().into_owned();
+    let recipes: Vec<bool> = (waves.tables.iter())
+        .map(|table| table.as_ref().unwrap().recipe().is_some())
+        .collect();
+    assert_eq!(recipes, [true, true, true]);
     let factory = json_of(call(
         &mut agent,
         &mut c,

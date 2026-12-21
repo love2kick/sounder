@@ -8,8 +8,12 @@
 //!
 //! The samples are Base64 text of little-endian `f32` values in the files.
 //! An unedited factory table ([`crate::wavefactory`]) has its name and the
-//! maker version in the files instead: the load makes the samples again.
+//! maker version in the files instead: the load makes the samples again. A
+//! table of a formula or of harmonic levels ([`Recipe`]) has its recipe and
+//! the recipe version in the files, and the load makes the samples again too.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -24,6 +28,10 @@ pub const MAX_FRAMES: usize = 256;
 /// The number of oscillators with a table and a remap curve.
 pub const OSCILLATORS: usize = 3;
 
+/// The version of the table makers of [`Recipe`] ([`crate::wavedit::make`]).
+/// A change of the makers that changes the samples of a recipe needs a new version.
+pub const RECIPE_VERSION: u32 = 1;
+
 /// The largest number of points of a remap curve.
 pub const MAX_REMAP_POINTS: usize = 64;
 
@@ -37,6 +45,39 @@ pub struct TableData {
     /// The maker version of an unedited factory table (its name is the
     /// factory name), or `None` for a table with its own samples.
     factory: Option<u32>,
+    /// How the samples were made, or `None` for a table with its own samples.
+    recipe: Option<Recipe>,
+}
+
+/// How a table was made from numbers (a formula or harmonic levels): the
+/// files keep the recipe instead of the samples.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Recipe {
+    /// A formula of `x` and `y` (see [`crate::wavedit::expr`]) for each frame.
+    Formula {
+        /// The formula text.
+        text: String,
+        /// The number of frames (1 to [`MAX_FRAMES`]).
+        frames: usize,
+    },
+    /// Harmonic levels: one list for each key frame, the level of harmonic
+    /// 1, 2, 3 and so on. The loudest key frame gets a peak of 1.
+    Harmonics {
+        /// The levels of each key frame.
+        levels: Vec<Vec<f32>>,
+        /// The number of frames of the table.
+        frames: usize,
+        /// The morph that makes the frames between the key frames, or `None`
+        /// for a table of the key frames only (`frames` is their number).
+        morph: Option<crate::wavedit::MorphMode>,
+    },
+}
+
+/// A recipe in a file: the recipe version and the recipe.
+#[derive(Serialize, Deserialize)]
+struct RecipeFile {
+    version: u32,
+    make: Recipe,
 }
 
 /// A table in a file: the samples, or the name and the maker version of a
@@ -46,6 +87,8 @@ struct TableFile {
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     factory: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recipe: Option<RecipeFile>,
     #[serde(
         default,
         with = "base64_samples",
@@ -62,13 +105,15 @@ impl Serialize for TableData {
             name: &'a str,
             #[serde(skip_serializing_if = "Option::is_none")]
             factory: Option<u32>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            recipe: Option<RecipeFile>,
             #[serde(
                 serialize_with = "base64_samples::serialize",
                 skip_serializing_if = "<[f32]>::is_empty"
             )]
             samples: &'a [f32],
         }
-        let samples: &[f32] = if self.factory.is_some() {
+        let samples: &[f32] = if self.factory.is_some() || self.recipe.is_some() {
             &[]
         } else {
             &self.samples
@@ -76,6 +121,10 @@ impl Serialize for TableData {
         Out {
             name: &self.name,
             factory: self.factory,
+            recipe: self.recipe.clone().map(|make| RecipeFile {
+                version: RECIPE_VERSION,
+                make,
+            }),
             samples,
         }
         .serialize(serializer)
@@ -85,6 +134,15 @@ impl Serialize for TableData {
 impl<'de> Deserialize<'de> for TableData {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let file = TableFile::deserialize(deserializer)?;
+        if let Some(recipe) = file.recipe {
+            if recipe.version != RECIPE_VERSION {
+                return Err(serde::de::Error::custom(format!(
+                    "the wavetable '{}' has the recipe version {}: this Sounder has {RECIPE_VERSION}",
+                    file.name, recipe.version
+                )));
+            }
+            return Self::from_recipe(file.name, recipe.make).map_err(serde::de::Error::custom);
+        }
         let Some(version) = file.factory else {
             if file.samples.is_empty() {
                 return Err(serde::de::Error::custom("the wavetable has no samples"));
@@ -93,6 +151,7 @@ impl<'de> Deserialize<'de> for TableData {
                 name: file.name,
                 samples: file.samples,
                 factory: None,
+                recipe: None,
             });
         };
         if version != crate::wavefactory::VERSION {
@@ -115,6 +174,7 @@ impl std::fmt::Debug for TableData {
             .field("name", &self.name)
             .field("frames", &self.frame_count())
             .field("factory", &self.factory)
+            .field("recipe", &self.recipe.is_some())
             .finish()
     }
 }
@@ -140,7 +200,25 @@ impl TableData {
             name: name.into(),
             samples,
             factory: None,
+            recipe: None,
         })
+    }
+
+    /// Make the table `name` from `recipe`. The files keep the recipe, not the samples.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message for a recipe that gives no table (see [`crate::wavedit::make`]).
+    pub fn from_recipe(name: impl Into<String>, recipe: Recipe) -> Result<Self, String> {
+        let samples = crate::wavedit::make(&recipe)?;
+        let table = Self::new(name, samples).ok_or("The recipe gives no frame.")?;
+        Ok(table.with_recipe(recipe))
+    }
+
+    /// Give the table with `recipe`, the recipe of its samples.
+    pub(crate) fn with_recipe(mut self, recipe: Recipe) -> Self {
+        self.recipe = Some(recipe);
+        self
     }
 
     /// Make the unedited factory table `name` of the current maker version
@@ -150,12 +228,18 @@ impl TableData {
             name: name.to_owned(),
             samples,
             factory: Some(crate::wavefactory::VERSION),
+            recipe: None,
         }
     }
 
     /// Tell if the table is an unedited factory table: the files keep only its name.
     pub fn is_factory(&self) -> bool {
         self.factory.is_some()
+    }
+
+    /// The recipe of a table made from numbers: the files keep it instead of the samples.
+    pub fn recipe(&self) -> Option<&Recipe> {
+        self.recipe.as_ref()
     }
 
     /// The number of frames (1 to [`MAX_FRAMES`]).
@@ -243,6 +327,27 @@ impl WavePatch {
         }
         // 0 is the key of the empty patch.
         hasher.finish().max(1)
+    }
+}
+
+/// Give equal tables of `patches` one shared copy. A load makes each table
+/// of a file on its own.
+pub fn share_tables<'a>(patches: impl IntoIterator<Item = &'a mut WavePatch>) {
+    let mut seen: HashMap<u64, Arc<TableData>> = HashMap::new();
+    for table in patches
+        .into_iter()
+        .flat_map(|patch| patch.tables.iter_mut().flatten())
+    {
+        match seen.entry(table.key()) {
+            Entry::Occupied(entry) if **entry.get() == **table => {
+                *table = Arc::clone(entry.get());
+            }
+            // Another table with the same key: it keeps its own copy.
+            Entry::Occupied(_) => {}
+            Entry::Vacant(entry) => {
+                entry.insert(Arc::clone(table));
+            }
+        }
     }
 }
 
@@ -356,6 +461,59 @@ mod tests {
         assert!(ron::from_str::<TableData>("(name:\"None\",factory:Some(1))").is_err());
         assert!(ron::from_str::<TableData>("(name:\"PWM\",factory:Some(99))").is_err());
         assert!(ron::from_str::<TableData>("(name:\"PWM\")").is_err());
+    }
+
+    #[test]
+    fn a_recipe_table_is_saved_by_its_recipe_and_loads_the_same_samples() {
+        let recipes = [
+            Recipe::Formula {
+                text: "sin(2*pi*x + (1 + 5*y)*sin(4*pi*x)*0.8) * (1 - 0.3*y) + 0.1*rand".into(),
+                frames: 64,
+            },
+            Recipe::Harmonics {
+                levels: vec![vec![1.0, 0.5, 0.33], vec![0.3, 1.0, 0.0, 0.8]],
+                frames: 32,
+                morph: Some(crate::wavedit::MorphMode::Spectral),
+            },
+            Recipe::Harmonics {
+                levels: vec![vec![1.0, 0.1], vec![0.2, 0.7]],
+                frames: 2,
+                morph: None,
+            },
+        ];
+        for recipe in recipes {
+            let table = TableData::from_recipe("Made", recipe.clone()).unwrap();
+            assert_eq!(table.recipe(), Some(&recipe));
+            let text = ron::to_string(&table).unwrap();
+            assert!(text.len() < 400, "{} bytes: {text}", text.len());
+            assert!(text.contains("recipe:Some((version:1,"), "{text}");
+            let back: TableData = ron::from_str(&text).unwrap();
+            assert_eq!(back, table);
+            let bits = |t: &TableData| t.samples().iter().map(|s| s.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&back), bits(&table));
+        }
+        // An edit gives a table with its own samples: the files keep them.
+        let edited = crate::wavedit::apply(
+            Some(
+                &TableData::from_recipe(
+                    "Made",
+                    Recipe::Formula {
+                        text: "x".into(),
+                        frames: 2,
+                    },
+                )
+                .unwrap(),
+            ),
+            &crate::wavedit::WaveEdit::Normalize,
+        )
+        .unwrap();
+        assert!(edited.recipe().is_none());
+        assert!(ron::to_string(&edited).unwrap().contains("samples:"));
+        // A newer recipe version and a bad recipe give an error, not a silent table.
+        let newer = "(name:\"A\",recipe:Some((version:99,make:Formula(text:\"x\",frames:1))))";
+        assert!(ron::from_str::<TableData>(newer).is_err());
+        let bad = "(name:\"A\",recipe:Some((version:1,make:Formula(text:\"x+\",frames:1))))";
+        assert!(ron::from_str::<TableData>(bad).is_err());
     }
 
     #[test]

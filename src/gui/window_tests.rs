@@ -28,6 +28,11 @@ const SIZE: Vec2 = Vec2::new(1400.0, 860.0);
 /// The most frames that the tests wait for a worker thread (a scan, an import).
 const WAIT_FRAMES: usize = 400;
 
+/// The shortest time that the tests wait for a worker thread. Frames with
+/// optimized dependencies are fast: 400 frames can end before a render of the
+/// unoptimized engine.
+const WAIT_TIME: Duration = Duration::from_secs(20);
+
 /// Make the Sounder window for a test with the demo project, in the Session view.
 fn window() -> Harness<'static, SounderApp> {
     window_with(|_| {})
@@ -133,21 +138,25 @@ fn frames(harness: &mut Harness<'static, SounderApp>, count: usize) {
     }
 }
 
-/// Run frames until `done` tells that the window is ready, at most [`WAIT_FRAMES`].
+/// Run frames until `done` tells that the window is ready, at most
+/// [`WAIT_FRAMES`] frames or [`WAIT_TIME`], what takes longer.
 ///
 /// # Panics
 ///
-/// Panics with `what` if the window is not ready after [`WAIT_FRAMES`] frames.
+/// Panics with `what` if the window is not ready after that.
 fn wait_for(
     harness: &mut Harness<'static, SounderApp>,
     what: &str,
     mut done: impl FnMut(&mut Harness<'static, SounderApp>) -> bool,
 ) {
-    for _ in 0..WAIT_FRAMES {
+    let start = std::time::Instant::now();
+    let mut count = 0;
+    while count < WAIT_FRAMES || start.elapsed() < WAIT_TIME {
         if done(harness) {
             return;
         }
         frames(harness, 1);
+        count += 1;
         std::thread::sleep(Duration::from_millis(5));
     }
     panic!("the window does not show {what}");
@@ -5145,4 +5154,54 @@ fn clips_go_between_the_arrangement_and_the_session_by_a_drag() {
         .map(|c| c.start())
         .collect();
     assert_eq!(starts, [0.0, 2.0 * 3840.0]);
+}
+
+/// The frames of each row of [`frame_budget`].
+const BUDGET_FRAMES: usize = 200;
+
+/// Run [`BUDGET_FRAMES`] frames after a short warm-up and give the mean `ui`
+/// time of the app (the Sounder code of one frame) in ms.
+fn mean_ui_ms(harness: &mut Harness<'static, SounderApp>) -> f64 {
+    frames(harness, 10);
+    let total: f64 = (0..BUDGET_FRAMES)
+        .map(|_| {
+            frames(harness, 1);
+            harness.state().last_ui.as_secs_f64() * 1000.0
+        })
+        .sum();
+    total / BUDGET_FRAMES as f64
+}
+
+/// P-4: the mean `ui` time of the demo in each view (budget 1.5 ms) and with
+/// each synth window in the device area (budget 2.5 ms). Prints a table.
+/// A timing test: run it with `cargo test --release -- --ignored frame_budget`.
+#[test]
+#[ignore = "a timing test: cargo test --release -- --ignored frame_budget"]
+fn frame_budget() {
+    const VIEW_BUDGET: f64 = 1.5;
+    const SYNTH_BUDGET: f64 = 2.5;
+    let mut harness = window();
+    let mut rows = Vec::new();
+    for view in [View::Session, View::Arrangement, View::Mixer] {
+        harness.state_mut().view = view;
+        rows.push((
+            format!("View {view:?}"),
+            mean_ui_ms(&mut harness),
+            VIEW_BUDGET,
+        ));
+    }
+    harness.state_mut().view = View::Session;
+    each_synth(&mut harness, |harness, _, synth| {
+        rows.push((format!("Synth {synth}"), mean_ui_ms(harness), SYNTH_BUDGET));
+    });
+    println!("| Window | Mean ui (ms) | Budget (ms) |\n|---|---|---|");
+    for (name, mean, budget) in &rows {
+        let mark = if mean > budget { " OVER" } else { "" };
+        println!("| {name} | {mean:.2}{mark} | {budget} |");
+    }
+    let over: Vec<&String> = (rows.iter())
+        .filter(|(_, mean, budget)| mean > budget)
+        .map(|(name, ..)| name)
+        .collect();
+    assert!(over.is_empty(), "over the budget: {over:?}");
 }

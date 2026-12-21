@@ -5,7 +5,9 @@ The build script `build_jcore.py` makes the full project through MCP. Run it fro
 
 ## Files
 
-- `neon_sakura_overdrive.sounder`: the project.
+- `neon_sakura_overdrive.sounder`: the project. Since phase 122 (format 23) the file keeps
+  the recipe of the "Sakura growl" table, not its samples: 0.83 MB instead of 1.5 MB, with
+  the same WAV bytes.
 - `neon_sakura_overdrive.mid`: the MIDI of all tracks (console `exportsong`).
 - `Neon Sakura Overdrive (J-Core).wav`: the final render (24 bit, console `export`).
 - `build_jcore.py`, `mcp.py`: the build script and the MCP client.
