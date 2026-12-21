@@ -34,6 +34,9 @@ pub(crate) struct PluginScan {
     running: Option<Receiver<ScanMessage>>,
     /// The file that the running scan reads now.
     progress: Option<ScanState>,
+    /// The folders and the scanner of a test, or `None` for the standard
+    /// folders and a child process of this program.
+    source: Option<(Vec<PathBuf>, Scanner)>,
 }
 
 impl PluginScan {
@@ -42,7 +45,13 @@ impl PluginScan {
             cache_dir,
             running: None,
             progress: None,
+            source: None,
         }
+    }
+
+    /// Give the scan cache file, or `None` for no cache.
+    fn cache_file(&self) -> Option<PathBuf> {
+        self.cache_dir.as_deref().map(scan_cache_file)
     }
 }
 
@@ -80,32 +89,46 @@ pub enum Rescan {
 /// `cache` is the scan cache file. `rescan` ignores the cache.
 pub fn scan_catalog(cache: Option<&std::path::Path>, rescan: bool) -> Catalog {
     let rescan = if rescan { Rescan::All } else { Rescan::Changed };
-    scan_catalog_with(cache, &rescan, &mut |_| {})
+    match standard_source() {
+        Some((folders, scanner)) => {
+            scan_catalog_with(&folders, &scanner, cache, &rescan, &mut |_| {})
+        }
+        None => Catalog::default(),
+    }
 }
 
-/// Scan like [`scan_catalog`], with the files of `rescan` and a `progress` callback.
+/// Give the standard plugin folders and a scanner that reads each file in a
+/// child process of this program, or `None` if the program path is unknown.
+fn standard_source() -> Option<(Vec<PathBuf>, Scanner)> {
+    match std::env::current_exe() {
+        Ok(program) => Some((
+            catalog::standard_folders(),
+            Scanner::Isolated {
+                program,
+                timeout: SCAN_TIMEOUT,
+            },
+        )),
+        Err(error) => {
+            tracing::warn!(%error, "The program path is unknown: no plugin scan");
+            None
+        }
+    }
+}
+
+/// Scan `folders` with `scanner`, with the files of `rescan` and a `progress` callback.
 fn scan_catalog_with(
+    folders: &[PathBuf],
+    scanner: &Scanner,
     cache: Option<&std::path::Path>,
     rescan: &Rescan,
     progress: &mut dyn FnMut(catalog::ScanProgress<'_>),
 ) -> Catalog {
-    let scanner = match std::env::current_exe() {
-        Ok(program) => Scanner::Isolated {
-            program,
-            timeout: SCAN_TIMEOUT,
-        },
-        Err(error) => {
-            tracing::warn!(%error, "The program path is unknown: no plugin scan");
-            return Catalog::default();
-        }
-    };
-    let folders = catalog::standard_folders();
     let again = |path: &std::path::Path| match rescan {
         Rescan::Changed => false,
         Rescan::All => true,
         Rescan::File(file) => file == path,
     };
-    catalog::scan_with(&folders, &scanner, cache, &again, progress)
+    catalog::scan_with(folders, scanner, cache, &again, progress)
 }
 
 /// Register the Sounder synths as built-in plugins.
@@ -150,31 +173,54 @@ impl Controller {
         if self.plugin_scan.running.is_some() {
             return;
         }
-        let cache = self
-            .plugin_scan
-            .cache_dir
-            .as_ref()
-            .map(|dir| dir.join(SCAN_CACHE_NAME));
+        let Some((folders, scanner)) = self.plugin_scan.source.clone().or_else(standard_source)
+        else {
+            return;
+        };
+        let cache = self.plugin_scan.cache_file();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let progress_tx = tx.clone();
-            let catalog = scan_catalog_with(cache.as_deref(), &rescan, &mut |p| {
-                let file = p.path.file_name().map_or_else(
-                    || p.path.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
-                // The receiver is gone only when Sounder stops.
-                let _ = progress_tx.send(ScanMessage::Progress(ScanState {
-                    done: p.done,
-                    total: p.total,
-                    file,
-                }));
-            });
+            let catalog =
+                scan_catalog_with(&folders, &scanner, cache.as_deref(), &rescan, &mut |p| {
+                    let file = p.path.file_name().map_or_else(
+                        || p.path.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    // The receiver is gone only when Sounder stops.
+                    let _ = progress_tx.send(ScanMessage::Progress(ScanState {
+                        done: p.done,
+                        total: p.total,
+                        file,
+                    }));
+                });
             // The receiver is gone only when Sounder stops.
             let _ = tx.send(ScanMessage::Done(catalog));
         });
         self.plugin_scan.running = Some(rx);
         self.plugin_scan.progress = None;
+        self.plugins.set_scan_running(true);
+    }
+
+    /// Take the plugins of the scan cache without a scan, then start a scan
+    /// of the changed files in a worker thread (P-2).
+    ///
+    /// `main` calls this before it opens a project: the window opens at once,
+    /// and the plugins of the project that are in the cache run at the first
+    /// compile. A plugin that is not in the cache waits as a missing plugin
+    /// and loads when the scan ends.
+    pub fn start_with_plugin_cache(&mut self) {
+        let catalog = catalog::cached(self.plugin_scan.cache_file().as_deref());
+        self.plugins.set_catalog(catalog);
+        self.rebuild_graph();
+        self.start_scan(Rescan::Changed);
+    }
+
+    /// Scan `folders` with `scanner` instead of the standard folders and a
+    /// child process of this program. For tests.
+    #[cfg(test)]
+    pub(crate) fn set_plugin_scan_source(&mut self, folders: Vec<PathBuf>, scanner: Scanner) {
+        self.plugin_scan.source = Some((folders, scanner));
     }
 
     /// The progress of the running plugin scan, or `None` if no scan runs or
@@ -185,15 +231,10 @@ impl Controller {
 
     /// Scan the plugin folders now and wait for the result.
     ///
-    /// `main` calls this before it opens a project, so the plugins of the
-    /// project are known at the first compile. `rescan` ignores the scan cache.
+    /// The console `rescan` command uses it: the next command finds the new
+    /// plugins. `rescan` ignores the scan cache.
     pub fn scan_plugins_now(&mut self, rescan: bool) {
-        let cache = self
-            .plugin_scan
-            .cache_dir
-            .as_ref()
-            .map(|dir| dir.join(SCAN_CACHE_NAME));
-        let catalog = scan_catalog(cache.as_deref(), rescan);
+        let catalog = scan_catalog(self.plugin_scan.cache_file().as_deref(), rescan);
         self.plugins.set_catalog(catalog);
         self.rebuild_graph();
     }
@@ -412,6 +453,7 @@ impl Controller {
                 tracing::warn!(path = %error.path.display(), error = error.message, "Plugin scan");
             }
             let retry = self.plugins.has_missing();
+            self.plugins.set_scan_running(false);
             self.plugins.set_catalog(catalog);
             self.notice(NoticeKind::Info, text);
             if retry {
@@ -543,6 +585,72 @@ mod tests {
     ];
 
     #[test]
+    fn the_start_takes_the_cache_and_the_scan_runs_in_the_background() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Instant;
+
+        // P-2: a scan that takes 1 s for each file does not hold the start.
+        register_builtin_synths();
+        let dir =
+            std::env::temp_dir().join(format!("sounder-test-start-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plugins = dir.join("plugins");
+        std::fs::create_dir_all(&plugins).unwrap();
+        for name in ["a.clap", "b.clap"] {
+            std::fs::write(plugins.join(name), "x").unwrap();
+        }
+        let program = dir.join("slow-scan.sh");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\nsleep 1\necho 'Err(\"not a plugin\")'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cache = dir.join("cache");
+        let importer = crate::importer::Importer::new(cache.clone(), 60.0).unwrap();
+        let mut controller = Controller::new(
+            sounder_io::audio::OutputRequest::default(),
+            importer,
+            Some(cache.clone()),
+        );
+        controller.set_plugin_scan_source(
+            vec![plugins],
+            Scanner::Isolated {
+                program,
+                timeout: Duration::from_secs(10),
+            },
+        );
+
+        let started = Instant::now();
+        controller.start_with_plugin_cache();
+        let ready = started.elapsed();
+        assert!(ready < Duration::from_millis(100), "ready after {ready:?}");
+        assert!(controller.plugin_scan_running());
+        // The Sounder synths need no scan.
+        assert!(controller.plugin_catalog().find(sounder_mono::ID).is_some());
+
+        let mut total = None;
+        while controller.plugin_scan_running() && started.elapsed() < Duration::from_secs(20) {
+            controller.handle_plugins();
+            total = controller.plugin_scan_progress().map(|p| p.total).or(total);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!controller.plugin_scan_running());
+        assert_eq!(total, Some(2));
+        assert_eq!(controller.plugin_catalog().errors().len(), 2);
+        assert!(
+            controller
+                .take_notices()
+                .iter()
+                .any(|n| n.text.starts_with("Plugin scan:"))
+        );
+        // The next start finds the result in the cache.
+        let cached = catalog::cached(Some(&scan_cache_file(&cache)));
+        assert_eq!(cached.errors().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn builtin_synths_are_in_the_catalog_and_play_without_plugin_files() {
         register_builtin_synths();
         let empty =
@@ -572,6 +680,8 @@ mod tests {
                 patch: None,
             };
             let mut synth = host.instrument(TrackId(index as u32 + 1), &model, 48_000);
+            // P-1: the Sounder synths are part of the program, so the workers can run them.
+            assert!(!synth.needs_audio_thread(), "{name}");
             synth.note_on(60, 110);
             let peak = (0..24_000).fold(0.0_f32, |peak, _| {
                 let (left, right) = synth.next_frame();

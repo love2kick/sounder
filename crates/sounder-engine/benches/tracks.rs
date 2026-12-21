@@ -15,6 +15,10 @@
 //! The group `rack_block_512` measures one track with an audio rack of 1 and
 //! 8 chains, each chain with an EQ, a compressor and a reverb.
 //!
+//! The group `offline_render` measures the offline render (the export) of
+//! 2 seconds of 16 tracks, on one thread and with the parked workers of
+//! phase 119.
+//!
 //! The group `cheap_block_512` measures the fixed costs of phase 80 on one
 //! thread: 64 empty tracks while the transport plays, 32 tracks of
 //! `project` after the stop (the tracks sleep), and one track with 16 LFOs
@@ -28,8 +32,8 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use sounder_core::buffer::AudioBuffer;
 use sounder_dsp::param::defaults;
 use sounder_engine::{
-    ChannelTarget, ClipParams, ClipSource, Command, DeviceKind, Engine, EngineSettings, WorkerPool,
-    compile, device_params,
+    ChannelTarget, ClipParams, ClipSource, Command, DeviceKind, Engine, EngineSettings,
+    RenderSettings, WorkerPool, compile, device_params,
 };
 use sounder_model::{ClipModel, Project};
 
@@ -265,5 +269,49 @@ fn bench_cheap(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_tracks, bench_racks, bench_cheap);
+/// The offline render of 2 seconds of 16 tracks, with 0 and `workers` workers.
+fn bench_offline(c: &mut Criterion) {
+    let workers = sounder_io::realtime::physical_core_count()
+        .map_or(1, |cores| cores.saturating_sub(1).max(1));
+    let project = project(16);
+    let settings = EngineSettings {
+        metronome: false,
+        ..EngineSettings::default()
+    };
+    let mut group = c.benchmark_group("offline_render");
+    group.sample_size(10);
+    for workers in [0, workers] {
+        let render = RenderSettings {
+            sample_rate: RATE,
+            start: 0.0,
+            end: 3_840.0,
+            tail_seconds: 0.0,
+            limiter: true,
+            workers,
+        };
+        group.bench_function(BenchmarkId::new("workers", workers), |b| {
+            b.iter(|| {
+                sounder_engine::render(
+                    &project,
+                    &settings,
+                    &render,
+                    |block| {
+                        black_box(block);
+                        Ok::<(), std::convert::Infallible>(())
+                    },
+                    |_| {},
+                )
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_tracks,
+    bench_racks,
+    bench_cheap,
+    bench_offline
+);
 criterion_main!(benches);

@@ -329,10 +329,7 @@ pub fn scan_with(
     rescan: &dyn Fn(&Path) -> bool,
     progress: &mut dyn FnMut(ScanProgress<'_>),
 ) -> Catalog {
-    let old: Vec<CacheEntry> = cache
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| ron::from_str(&text).ok())
-        .unwrap_or_default();
+    let old = read_cache(cache);
     let files = find_files(folders);
     let mut entries = Vec::new();
     for (done, path) in files.iter().enumerate() {
@@ -364,7 +361,28 @@ pub fn scan_with(
     if let Some(path) = cache {
         write_cache(path, &entries);
     }
+    build_catalog(entries)
+}
 
+/// Give the catalog of the scan cache `cache` and the built-in plugins,
+/// without a scan. A missing or broken cache gives the built-in plugins only.
+///
+/// The cache can be old: a file that changed or went away since the last
+/// scan is still in it. Use it to start fast, and start a scan after it.
+pub fn cached(cache: Option<&Path>) -> Catalog {
+    build_catalog(read_cache(cache))
+}
+
+/// Read the entries of the scan cache file `cache`. A missing or broken file gives none.
+fn read_cache(cache: Option<&Path>) -> Vec<CacheEntry> {
+    cache
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| ron::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Make the catalog of the built-in plugins and the results of `entries`.
+fn build_catalog(entries: Vec<CacheEntry>) -> Catalog {
     let mut catalog = Catalog {
         plugins: builtin_plugins(),
         ..Catalog::default()

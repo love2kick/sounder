@@ -30,6 +30,7 @@ fn render(project: &Project) -> Vec<f32> {
         end: TWO_BARS,
         tail_seconds: 0.0,
         limiter: false,
+        workers: 0,
     };
     let mut left = Vec::new();
     let Ok(_) = sounder_engine::render(

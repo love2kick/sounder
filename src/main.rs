@@ -104,7 +104,14 @@ fn main() -> anyhow::Result<()> {
     let importer = Importer::new(cache_dir.clone(), settings.stream_threshold)
         .context("cannot start the disk thread")?;
     let mut controller = Controller::new(request, importer, Some(cache_dir));
-    controller.scan_plugins_now(false);
+    let window = !cli.mcp && !cli.console;
+    if window {
+        // The window opens at once with the cached plugins. The scan runs meanwhile.
+        controller.start_with_plugin_cache();
+    } else {
+        // An agent or a script gets all plugins before its first command.
+        controller.scan_plugins_now(false);
+    }
     if let Some(dir) = cli.record_dir {
         controller.set_record_dir(dir);
     }
@@ -121,7 +128,6 @@ fn main() -> anyhow::Result<()> {
             .context("cannot start the audio output")?;
     }
     open_midi_ports(&mut controller, &settings);
-    let window = !cli.mcp && !cli.console;
     let template = project_io::default_template();
     let demo = !cli.no_demo && !cli.mcp;
     let start = match &project {
@@ -308,7 +314,7 @@ fn export_headless(
         println!("{}", file.display());
     }
     println!(
-        "Exported {} file(s): {:.2} s of audio, {} at {} Hz, in {:.2} s ({:.0}x real time).",
+        "Exported {} file(s): {:.2} s of audio, {} at {} Hz, in {:.2} s ({:.0}x real time, {}).",
         summary.files.len(),
         summary.seconds,
         match file_type {
@@ -317,7 +323,8 @@ fn export_headless(
         },
         cli.export_rate,
         summary.elapsed,
-        summary.speed()
+        summary.speed(),
+        controller::threads_text(summary.threads)
     );
     if let Some(loudness) = summary.loudness {
         println!(

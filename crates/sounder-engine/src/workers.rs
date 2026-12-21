@@ -129,6 +129,17 @@ impl WorkerPool {
         Self::with_spin(workers, start, SPIN_TIME)
     }
 
+    /// Start a pool whose idle workers park at once, without a spin and
+    /// without real-time priority. Use it for the offline render: no core
+    /// spins while the calling thread does the serial work of a block.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the system cannot start a thread.
+    pub fn parked(workers: usize) -> std::io::Result<Self> {
+        Self::with_spin(workers, |_| Ok(()), Duration::ZERO)
+    }
+
     /// Start a pool like [`WorkerPool::with_start`], with `spin` as the time
     /// that an idle worker spins before it parks.
     fn with_spin(

@@ -37,6 +37,7 @@ fn classic_synth_render_is_unchanged() {
             end: 7_680.0,
             tail_seconds: 1.0,
             limiter: false,
+            workers: 0,
         },
         |block| {
             out.extend_from_slice(block);

@@ -236,6 +236,7 @@ mod tests {
             end: 23_040.0,
             tail_seconds: 0.0,
             limiter: false,
+            workers: 0,
         };
         let mut left = Vec::new();
         sounder_engine::render(

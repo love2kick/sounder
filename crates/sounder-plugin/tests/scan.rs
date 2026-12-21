@@ -127,6 +127,12 @@ fn child_result_is_read_and_cached() {
     );
     assert_eq!(first.plugins().len(), 1);
     assert_eq!(first.find("org.example.a").unwrap().name, "A");
+    // The start reads only the cache: the same catalog, without the child.
+    assert_eq!(catalog::cached(Some(&cache)), first);
+    assert_eq!(
+        catalog::cached(Some(&dir.join("none.ron"))).plugins().len(),
+        0
+    );
 
     // The second scan uses the cache: the child does not run again.
     let second = catalog::scan(

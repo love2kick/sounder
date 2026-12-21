@@ -232,7 +232,7 @@ only if `SOUNDER_WINDOWS` names it.
 | Dialog thread  | Shows the file dialog. The dialog blocks, so it has its own thread. |
 | MIDI input thread | The driver thread of `midir` (one for each open input port). Adds a timestamp and the port index to each message and puts it into the MIDI input queue. Sends the controller messages (CC) and the clock messages to the UI thread. |
 | MIDI output thread | Sends the MIDI messages of the engine to the open output ports at their times. |
-| Plugin scan thread | Searches the plugin folders. Starts one scan process for each new plugin file. |
+| Plugin scan thread | Searches the plugin folders. Starts one scan process for each new plugin file. The window opens before it ends. |
 | Scan processes | `sounder --clap-scan <FILE>`: loads one plugin file (CLAP or VST3), writes its plugin list and stops. |
 
 ### Data flow
@@ -526,7 +526,9 @@ and these connections make a graph without loops:
      the pool on, and a load under 30 % turns it off. A light project plays
      on the audio thread only: spinning workers cost CPU and give nothing
      there (phase 85, D86).
-   - A track with a CLAP plugin always runs on the audio thread.
+   - A track with a CLAP or VST3 plugin always runs on the audio thread.
+     The built-in Sounder synths in the Sounder process are part of the
+     program: workers can run them (`Device::needs_audio_thread`, phase 119).
 5. The mix in step 3 has the same order of operations with and without
    workers. Thus the output is the same to the bit (a test checks this).
 
@@ -1243,6 +1245,15 @@ The crate `sounder-plugin` uses `clack-host` (MIT or Apache-2.0) for CLAP
 and the `vst3` COM bindings (MIT or Apache-2.0) with `libloading` (ISC) for
 VST3.
 
+At the start of the window, `Controller::start_with_plugin_cache` takes the
+catalog of the scan cache (`catalog::cached`, no file loads) and starts the
+scan of the changed files in the scan thread. The status bar shows
+"Plugins: 12 of 50 scanned". While the scan runs, a plugin of the project
+that is not in the cache waits ("waiting for the scan", no error notice).
+At the end of the scan the catalog changes and the render graph compiles
+again, so the plugin loads. `--mcp` and `--console` scan before the first
+command, as before.
+
 The scan (`catalog::scan_with`) tells a callback about each file before it
 reads it, and reads again only the files that a filter selects. The
 controller sends the progress to the window (`Controller::plugin_scan_progress`)
@@ -1665,7 +1676,28 @@ the test program `sounder-plugin-host`.
 2. `sounder_engine::render` makes its own engine and render graph, plays from
    the range start, stops the transport at the exact range end and renders
    the tail. A block never crosses the range end.
-3. `sounder_io::export::AudioExport` writes a WAV file (`WavExport`, through
+   `RenderSettings::workers` gives the engine a worker pool
+   (`WorkerPool::parked`): the workers park at once when they have no track,
+   they do not spin and have no real-time priority. The pool stays on for
+   each block. The mix order does not change, so the file is the same to the
+   bit with and without workers.
+3. Threads (`project_io::export_threads`): the physical cores. The mix renders
+   its tracks on all of them. Stems and session clips render one file on each
+   thread at a time (`std::thread::scope`), each file on one thread. The
+   progress is the mean of the files. The notice, the export window and the
+   output of `--export` give the thread count. Phase 119 measured on a 4-core
+   i5-1145G7 (`--export`, release build, wall time):
+
+   | Project | Before | After |
+   |---------|--------|-------|
+   | `demo/demo.sounder` (38.2 s, mix) | 1.96 s | 1.75 s |
+   | `demo/tbm/tbm_v3.sounder` (111.7 s, mix) | 25.9 s | 19.3 s |
+   | `demo/jcore/neon_sakura_overdrive.sounder` (172.7 s, mix) | 53.1 s | 30.8 s |
+   | `demo/tbm/tbm_v3.sounder`, 13 stems | 54.3 s | 21.0 s |
+
+   The return tracks, the master chain and a group after its tracks run on
+   one thread: they limit the gain of the mix.
+4. `sounder_io::export::AudioExport` writes a WAV file (`WavExport`, through
    `hound`) or a FLAC file (`FlacExport`, through `flacenc`, pure Rust,
    Apache-2.0) into a temporary file and renames it at the end. An export
    that stops early leaves no file. FLAC keeps the samples in memory and
@@ -1673,14 +1705,14 @@ the test program `sounder-plugin-host`.
    size of a short last block into the minimum block size of STREAMINFO;
    Sounder sets the minimum to 4096 again, because the format leaves out the
    last block and `symphonia` does not read the stream otherwise.
-4. Dither (optional): TPDF noise of one step of the last bit, from a fixed
+5. Dither (optional): TPDF noise of one step of the last bit, from a fixed
    xorshift sequence, so an export gives the same file each time.
-5. Session clips: `project_io::session_jobs` makes one stem project for each
+6. Session clips: `project_io::session_jobs` makes one stem project for each
    clip slot, with the clip on the timeline from tick 0 for one pass.
-6. In the window and the console, the export runs in a worker thread. The
+7. In the window and the console, the export runs in a worker thread. The
    status bar shows the progress. The headless export (`--export`) runs in
    the main thread without an audio device.
-7. The mix export measures the integrated loudness, the loudness range and the
+8. The mix export measures the integrated loudness, the loudness range and the
    true peak of the written samples. The notice, the export window and the
    output of `--export` give them.
 

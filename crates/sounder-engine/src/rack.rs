@@ -411,6 +411,16 @@ impl Rack {
         self.chains.iter().any(|c| c.devices.has_device(id))
     }
 
+    /// Tell if a chain has a device or an instrument that must run on the audio thread.
+    pub(crate) fn needs_audio_thread(&self) -> bool {
+        self.chains.iter().any(|c| {
+            c.devices.needs_audio_thread()
+                || c.instrument
+                    .as_ref()
+                    .is_some_and(|i| i.needs_audio_thread())
+        })
+    }
+
     /// Tell if a chain has a plugin instance.
     pub(crate) fn has_plugin(&self) -> bool {
         self.chains
@@ -610,8 +620,11 @@ impl Device for Rack {
     }
 
     fn is_plugin(&self) -> bool {
-        // A rack with a plugin must run on the audio thread: see `has_plugin`.
         self.has_plugin()
+    }
+
+    fn needs_audio_thread(&self) -> bool {
+        Rack::needs_audio_thread(self)
     }
 }
 

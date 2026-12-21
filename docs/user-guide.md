@@ -3322,6 +3322,11 @@ MIDI tracks.
 - Each file loads in a separate process during the search. A plugin that
   crashes or hangs (10 s) at load time does not stop Sounder: the file goes
   into the scan errors.
+- The window opens before the search ends. Sounder starts with the plugins
+  of the last search and searches the changed files in the background. The
+  status bar shows the progress, for example "Plugins: 12 of 50 scanned".
+  A plugin of the project that the last search did not find shows "waiting
+  for the scan". It loads when the search ends.
 - During a scan, the browser shows a line with the progress and the file that
   Sounder reads now, for example "Plugin scan: 34 of 120 · Surge XT.clap".
 - Settings → Plugins shows the number of CLAP and VST3 plugins and the list
@@ -4060,6 +4065,11 @@ Export:
 - The export renders offline, through its own engine, faster than real time
   (about 20 times for the demo). It does not use the audio device and does
   not stop the playback.
+- The export uses one thread for each processor core. The export window, the
+  notice and `--export` show the thread count, for example "4 threads". The
+  mix renders its tracks on all threads. Stems and session clips render one
+  file on each thread at a time. The files are the same with any thread
+  count.
 - File type: WAV, FLAC (lossless compression) or MP3 (lossy compression). The
   file dialog gives the extension.
 - Formats: 16-bit, 24-bit and 32-bit float. FLAC has only 16-bit and 24-bit.

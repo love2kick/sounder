@@ -1206,11 +1206,21 @@ pub fn export_text(summary: &ExportSummary) -> String {
         .lossy_warning()
         .map_or_else(String::new, |w| format!(" {w}"));
     format!(
-        "Exported {} ({:.1} s of audio, {:.0}x real time).{loudness}{warning}",
+        "Exported {} ({:.1} s of audio, {:.0}x real time, {}).{loudness}{warning}",
         files.join(", "),
         summary.seconds,
-        summary.speed()
+        summary.speed(),
+        threads_text(summary.threads)
     )
+}
+
+/// Give a thread count as text: "1 thread" or "4 threads".
+pub fn threads_text(threads: usize) -> String {
+    if threads == 1 {
+        "1 thread".to_owned()
+    } else {
+        format!("{threads} threads")
+    }
 }
 
 /// Give a loudness value in LUFS or dBTP as text: one decimal, or "none" for no value.

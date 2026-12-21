@@ -309,6 +309,9 @@ pub struct PluginHost {
     hang_timeout: Duration,
     /// The lag of plugin processes in plugin blocks (see [`isolation::lag_blocks`]).
     lag: u32,
+    /// Tells if a plugin scan runs: a plugin that is not in the catalog then
+    /// waits for the scan without a message.
+    scan_running: bool,
 }
 
 impl Record {
@@ -359,6 +362,7 @@ impl PluginHost {
             next_key: 1,
             host_info,
             messages: Vec::new(),
+            scan_running: false,
             param_updates: Vec::new(),
             host_program: HostProgram::current(),
             hang_timeout: HANG_TIMEOUT,
@@ -479,6 +483,20 @@ impl PluginHost {
     pub fn set_catalog(&mut self, catalog: Catalog) {
         self.catalog = catalog;
         self.missing.clear();
+    }
+
+    /// Tell if the plugin `id` is a built-in Sounder synth.
+    fn is_builtin(&self, id: &str) -> bool {
+        self.catalog
+            .find(id)
+            .is_some_and(|info| crate::builtin::is_builtin(&info.path))
+    }
+
+    /// Tell the host that a plugin scan runs (`true`) or ended. While a scan
+    /// runs, a plugin that is not in the catalog is missing without a
+    /// message: the scan can find it. Set the new catalog after the end.
+    pub fn set_scan_running(&mut self, running: bool) {
+        self.scan_running = running;
     }
 
     /// Tell if a plugin of the project did not run at the last compile.
@@ -1025,6 +1043,7 @@ impl PluginHost {
             Arc::clone(&alive),
         );
         processor.set_start_params(params);
+        processor.set_any_thread(crate::builtin::is_builtin(&info.path));
         self.records.insert(
             owner,
             Record {
@@ -1198,12 +1217,12 @@ impl PluginHost {
                 && record.isolated() == (plugin.isolated && self.host_program.is_some());
             if same && record.alive.load(Ordering::Acquire) {
                 // The swap moves the running processor into the new graph.
-                return Some(Started::Local(PluginProcessor::stand_in(
-                    record.key,
-                    role,
-                    record.latency,
-                    record.takes_input,
-                )));
+                let mut stand_in =
+                    PluginProcessor::stand_in(record.key, role, record.latency, record.takes_input);
+                stand_in.set_any_thread(
+                    matches!(record.backend, Backend::Local { .. }) && self.is_builtin(&plugin.id),
+                );
+                return Some(Started::Local(stand_in));
             }
             self.retire(owner);
         }
@@ -1211,7 +1230,8 @@ impl PluginHost {
             Ok(processor) => Some(processor),
             Err(error) => {
                 let reason = error.to_string();
-                if self.missing.insert(owner, reason.clone()).is_none() {
+                let waits = self.scan_running && matches!(error, PluginError::NotFound(_));
+                if self.missing.insert(owner, reason.clone()).is_none() && !waits {
                     self.messages
                         .push(format!("Plugin {} does not run: {reason}", plugin.name));
                 }

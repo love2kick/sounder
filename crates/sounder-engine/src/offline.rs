@@ -16,6 +16,7 @@ use sounder_model::Project;
 use crate::engine::{Command, Engine, EngineSettings, ToneParams};
 use crate::graph::compile_with;
 use crate::plugins::{NoPlugins, PluginProvider};
+use crate::workers::WorkerPool;
 
 /// The number of frames for each engine call.
 const BLOCK_FRAMES: usize = 1024;
@@ -36,6 +37,10 @@ pub struct RenderSettings {
     pub tail_seconds: f64,
     /// Tells if the output limiter is on. Turn it off for stems.
     pub limiter: bool,
+    /// The number of worker threads for the tracks, without the calling
+    /// thread. 0 renders on the calling thread only. The output is the same:
+    /// the workers do not change the mix order.
+    pub workers: usize,
 }
 
 impl RenderSettings {
@@ -112,6 +117,13 @@ pub fn render_with<E>(
     };
     let (mut engine, mut handle) = Engine::new(render.sample_rate as f32, &engine_settings);
     engine.set_limiter_enabled(render.limiter);
+    if render.workers > 0 {
+        // Without the threads the render is slower, not wrong: go on with one thread.
+        if let Ok(pool) = WorkerPool::parked(render.workers) {
+            engine.set_worker_pool(Some(std::sync::Arc::new(pool)));
+            engine.keep_pool_on();
+        }
+    }
     let timeline = project.song().timeline(
         f64::from(render.sample_rate),
         settings.tempo,
@@ -198,6 +210,7 @@ mod tests {
             end,
             tail_seconds,
             limiter,
+            workers: 0,
         }
     }
 
@@ -262,6 +275,27 @@ mod tests {
                 .iter()
                 .any(|s| s.abs() > 1e-4)
         );
+    }
+
+    #[test]
+    fn workers_give_the_same_bytes() {
+        let mut project = Project::new();
+        let fx = project.add_return("FX");
+        project.add_device(ChannelTarget::Return(fx), DeviceKind::Reverb, Vec::new());
+        for (index, hz) in [110.0, 220.0, 330.0, 440.0, 550.0].into_iter().enumerate() {
+            let track = project.add_audio_track("t", None, sine_clip(hz, 0.2, 1.0, 0.0));
+            project.set_send(track, fx, 0.1 * index as f32, false);
+        }
+        let one = render_all(&project, &settings(3_840.0, 0.5, true));
+        let pooled = render_all(
+            &project,
+            &RenderSettings {
+                workers: 3,
+                ..settings(3_840.0, 0.5, true)
+            },
+        );
+        let bits = |out: &[f32]| out.iter().map(|s| s.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&one), bits(&pooled));
     }
 
     #[test]

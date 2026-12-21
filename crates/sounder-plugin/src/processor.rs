@@ -172,6 +172,9 @@ pub struct PluginProcessor {
     /// The parameter values that the next blocks send to the plugin: the
     /// start values, or all values after a graph swap.
     pending: PendingValues,
+    /// Tells if a worker thread can run the processor: a built-in Sounder
+    /// synth in this process. Other plugins run on the audio thread.
+    any_thread: bool,
 }
 
 impl PluginProcessor {
@@ -204,6 +207,7 @@ impl PluginProcessor {
             alive: Some(alive),
             takes_input,
             pending: PendingValues::default(),
+            any_thread: false,
         }
     }
 
@@ -242,7 +246,15 @@ impl PluginProcessor {
             alive: None,
             takes_input,
             pending: PendingValues::default(),
+            any_thread: false,
         }
+    }
+
+    /// Let worker threads run the processor (`true`): only for a built-in
+    /// Sounder synth in this process. A stand-in gets the value of the
+    /// running processor.
+    pub(crate) fn set_any_thread(&mut self, on: bool) {
+        self.any_thread = on;
     }
 
     /// Tell if the processor has a plugin.
@@ -390,6 +402,10 @@ impl Device for PluginProcessor {
 
     fn is_plugin(&self) -> bool {
         true
+    }
+
+    fn needs_audio_thread(&self) -> bool {
+        !self.any_thread
     }
 
     fn instance_key(&self) -> u64 {

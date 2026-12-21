@@ -363,7 +363,7 @@ pub enum ExportClick {
 /// `running` is the progress of a running export (0 to 1), or `None`.
 /// `last` is the loudness of the last mix export, or `None`.
 /// `default_file` is the file of "Export", `last_file` the first file of the
-/// last finished export.
+/// last finished export. `threads` is the thread count of an export.
 pub fn export_window(
     ctx: &egui::Context,
     form: &mut ExportForm,
@@ -371,6 +371,7 @@ pub fn export_window(
     last: Option<sounder_engine::Loudness>,
     default_file: &std::path::Path,
     last_file: Option<&std::path::Path>,
+    threads: usize,
 ) -> Option<ExportClick> {
     let mut click = None;
     let mut open = form.open;
@@ -441,6 +442,15 @@ pub fn export_window(
                 ui.end_row();
             });
             ui.separator();
+            ui.weak(format!(
+                "The export uses {}.",
+                crate::controller::threads_text(threads)
+            ))
+            .hint(
+                "The mix renders its tracks on all threads. Stems and session clips render \
+                 one file on each thread at a time. The files are the same with any \
+                 thread count.",
+            );
             match running {
                 Some(progress) => {
                     ui.horizontal(|ui| {

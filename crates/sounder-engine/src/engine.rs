@@ -682,6 +682,13 @@ impl Engine {
         self.pool = pool;
     }
 
+    /// Keep the worker pool on for each block, whatever the load. The
+    /// offline render uses it: there the block load is no measure of the work.
+    pub(crate) fn keep_pool_on(&mut self) {
+        self.pool_on = true;
+        self.pool_marks = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    }
+
     /// Turn the worker pool on or off from the load of the last block (the
     /// time of the audio thread and the workers as a part of the block). The
     /// pool turns on over [`POOL_ON_LOAD`] and off under [`POOL_OFF_LOAD`].

@@ -1077,6 +1077,12 @@ pub fn plugin_status(
             });
     }
     match controller.plugin_status(owner) {
+        Some(PluginStatus::Missing(_)) if controller.plugin_scan_running() => {
+            ui.weak("waiting for the scan").hint(
+                "The plugin is not in the last plugin scan. It loads when the running scan \
+                 finds it. The project keeps the plugin state.",
+            );
+        }
         Some(PluginStatus::Missing(reason)) => {
             ui.colored_label(ui.visuals().error_fg_color, "missing")
                 .hint_with(|| format!(

@@ -476,11 +476,19 @@ impl DeviceChain {
         self.latency
     }
 
-    /// Tell if the chain has a plugin instance. A plugin runs only on the audio thread.
+    /// Tell if the chain has a plugin instance.
     pub(crate) fn has_plugin(&self) -> bool {
         self.nodes
             .iter()
             .any(|node| node.device.device().is_plugin())
+    }
+
+    /// Tell if a device of the chain must run on the audio thread (see
+    /// [`Device::needs_audio_thread`]).
+    pub(crate) fn needs_audio_thread(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| node.device.device().needs_audio_thread())
     }
 
     /// Tell if the chain can skip blocks of silence: no plugin, no rack, no

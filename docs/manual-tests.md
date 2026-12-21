@@ -3527,3 +3527,30 @@ streams from disk". The clip shows no such text. In step 6 the waveform shows at
 once.
 
 Result: date ____ · pass / fail · note ____
+
+### W-057 Fast export and the plugin scan after the window opens
+
+Source: phase 119 (P-1, P-2).
+
+Done by: automatic in part
+(`the_worker_threads_do_not_change_the_bytes_of_the_mix_and_the_stems`,
+`workers_give_the_same_bytes`, `the_start_takes_the_cache_and_the_scan_runs_in_the_background`,
+`the_status_bar_shows_the_plugin_scan`,
+`a_plugin_waits_for_the_scan_and_loads_with_the_new_catalog`). A person checks real
+plugin folders and the export window.
+
+1. Open `demo/jcore/neon_sakura_overdrive.sounder`. Open File → Export… and look at the
+   line over the buttons. Export the mix. Then export the stems.
+2. Put a new CLAP plugin into `~/.clap`. Close Sounder. Remove `clap-scan.ron` from the
+   cache folder and start Sounder with a project that uses the plugin.
+3. Look at the status bar and at the device of the plugin while the scan runs.
+
+Expected:
+- Step 1: the window shows "The export uses 4 threads." (the physical cores). The
+  notice gives the thread count. The mix takes about 31 s on a 4-core i5-1145G7
+  (53 s before phase 119), the stems take less time than the mix times the track count.
+- Step 2: the window opens before the scan ends.
+- Step 3: the status bar shows "Plugins: N of M scanned". The device shows "waiting for
+  the scan", then the plugin loads when the scan ends. No "does not run" notice comes.
+
+Result: date ____ · pass / fail · note ____

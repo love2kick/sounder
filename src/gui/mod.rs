@@ -1626,6 +1626,7 @@ impl SounderApp {
             controller.last_export_loudness(),
             &default_file,
             controller.last_export_file(),
+            crate::project_io::export_threads(),
         );
         if click == Some(file::ExportClick::ShowFolder)
             && let Some(folder) = controller.last_export_file().and_then(Path::parent)
@@ -2223,6 +2224,16 @@ impl SounderApp {
             status_spinner(ui);
             ui.label(format!("Export {:.0} %", progress * 100.0));
         }
+        if controller.plugin_scan_running() {
+            ui.separator();
+            status_spinner(ui);
+            ui.label(plugin_scan_text(controller.plugin_scan_progress()))
+                .hint(
+                    "Sounder scans the plugin folders in the background. Each plugin file \
+                     loads in its own process. A plugin of the project that is not in the \
+                     last scan loads when the scan ends.",
+                );
+        }
         ui.separator();
         let target = controller
             .armed_track()
@@ -2636,6 +2647,14 @@ const FLOATING_WINDOWS: [&str; 6] = [
 /// Give the ID of the area of the floating window `title`, as `egui::Window` makes it.
 fn window_id(title: &str) -> egui::Id {
     egui::Id::unique(Some(title))
+}
+
+/// Give the plugin scan text of the status bar, for example "Plugins: 12 of 50 scanned".
+fn plugin_scan_text(progress: Option<&crate::controller::ScanState>) -> String {
+    progress.map_or_else(
+        || "Plugins: finding the files…".to_owned(),
+        |p| format!("Plugins: {} of {} scanned", p.done, p.total),
+    )
 }
 
 /// Give the short audio text of the status bar, for example "48 kHz · 240".

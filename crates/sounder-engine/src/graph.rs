@@ -362,7 +362,8 @@ struct TrackNode {
     instrument_scope: Option<Producer<f32>>,
     /// The transport generation of the last transport report to the devices.
     transport_generation: u64,
-    /// Tells if the track must run on the audio thread: it has a plugin.
+    /// Tells if the track must run on the audio thread: it has a plugin
+    /// that is not a built-in Sounder synth.
     audio_thread_only: bool,
     /// The graph index of the track that gets the output, or `None` for the master.
     output_track: Option<usize>,
@@ -633,10 +634,10 @@ pub fn compile_with(
                 }
                 _ => 0,
             };
-            let audio_thread_only = devices.has_plugin()
+            let audio_thread_only = devices.needs_audio_thread()
                 || instrument
                     .as_ref()
-                    .is_some_and(|node| node.instrument.is_plugin());
+                    .is_some_and(|node| node.instrument.needs_audio_thread());
             let sends: Vec<SendNode> = project
                 .returns()
                 .iter()

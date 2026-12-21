@@ -60,6 +60,7 @@ fn render_clip_at(tempo: f64, bar: f64) -> (f32, usize) {
         end: (bar + 1.0) * BAR,
         tail_seconds: 0.2,
         limiter: false,
+        workers: 0,
     };
     let mut out = Vec::new();
     render(
@@ -158,6 +159,7 @@ fn render_gap(fill: bool) -> Vec<f32> {
         end: 6.0 * BAR,
         tail_seconds: 0.5,
         limiter: false,
+        workers: 0,
     };
     let mut out = Vec::new();
     render(

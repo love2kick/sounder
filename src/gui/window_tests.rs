@@ -2547,6 +2547,9 @@ fn export_writes_the_default_file_in_the_project_folder() {
     }
     frames(&mut harness, 2);
     assert!(shows_text(&harness, "File: beat.wav"));
+    // P-1: the window tells the thread count of the export.
+    let threads = crate::controller::threads_text(crate::project_io::export_threads());
+    assert!(shows_text(&harness, &format!("The export uses {threads}.")));
     click_button(&mut harness, "Export");
     wait_for(&mut harness, "the finished export", |h| {
         controller(h).last_export_file().is_some()
@@ -2555,6 +2558,40 @@ fn export_writes_the_default_file_in_the_project_folder() {
     assert!(folder.join("beat.wav").is_file());
     assert!(!rects_of(&harness, "Show in folder").is_empty());
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// P-2: the plugin scan runs in the background, and the status bar shows it.
+#[test]
+fn the_status_bar_shows_the_plugin_scan() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut harness = window();
+    let dir = std::env::temp_dir().join(format!("sounder-scan-bar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let plugins = dir.join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::write(plugins.join("slow.clap"), "x").unwrap();
+    let program = dir.join("slow-scan.sh");
+    std::fs::write(&program, "#!/bin/sh\nsleep 1\necho 'Ok([])'\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let live = controller_mut(&mut harness);
+    live.set_plugin_scan_source(
+        vec![plugins],
+        sounder_plugin::catalog::Scanner::Isolated {
+            program,
+            timeout: Duration::from_secs(10),
+        },
+    );
+    live.start_scan(crate::controller::Rescan::Changed);
+    wait_for(&mut harness, "the scan progress", |h| {
+        shows_text(h, "Plugins: 0 of 1 scanned")
+    });
+    wait_for(&mut harness, "the end of the scan", |h| {
+        !controller(h).plugin_scan_running()
+    });
+    frames(&mut harness, 2);
+    assert!(!shows_text(&harness, "Plugins: "));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// W-030: a mixer strip has no remove button. The track menu deletes the

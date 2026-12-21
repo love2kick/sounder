@@ -87,6 +87,13 @@ pub trait Device: Send {
         false
     }
 
+    /// Tell if the device must run on the audio thread, not on a worker
+    /// thread. A plugin must, except a built-in Sounder synth in this
+    /// process: it is part of the program, like a built-in device.
+    fn needs_audio_thread(&self) -> bool {
+        self.is_plugin()
+    }
+
     /// Set all parameters, for example after a graph swap. Does not allocate.
     ///
     /// The default calls [`Self::set_param`] for each value. A plugin sends

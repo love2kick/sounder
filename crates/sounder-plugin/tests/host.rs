@@ -275,6 +275,28 @@ fn missing_plugin_passes_signal_and_keeps_its_state() {
 }
 
 #[test]
+fn a_plugin_waits_for_the_scan_and_loads_with_the_new_catalog() {
+    // P-2: the start has the cached catalog. A plugin that is not in it waits
+    // without a message while the scan runs, and runs with the scan result.
+    let mut host = host();
+    let model = device(&mut host, 1, GAIN_ID);
+    let scanned = host.catalog().clone();
+    host.set_catalog(sounder_plugin::Catalog::default());
+    host.set_scan_running(true);
+    let owner = Owner::Device(DeviceId(1));
+    host.effect(&model, RATE);
+    assert!(matches!(host.status(owner), Some(PluginStatus::Missing(_))));
+    assert!(host.take_messages().is_empty());
+    host.set_scan_running(false);
+    host.set_catalog(scanned);
+    let effect = host.effect(&model, RATE);
+    assert_eq!(host.status(owner), Some(PluginStatus::Running));
+    assert!(host.take_messages().is_empty());
+    // A plugin that is not a Sounder synth runs on the audio thread only.
+    assert!(effect.needs_audio_thread());
+}
+
+#[test]
 fn collect_frees_retired_instances() {
     let mut host = host();
     let model = device(&mut host, 1, GAIN_ID);

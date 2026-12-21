@@ -691,6 +691,7 @@ mod tests {
             end: f64::from(8 * TICKS_PER_QUARTER),
             tail_seconds: 0.0,
             limiter: false,
+            workers: 0,
         };
         let mut left = Vec::new();
         sounder_engine::render(
