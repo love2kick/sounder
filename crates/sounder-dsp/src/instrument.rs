@@ -57,6 +57,19 @@ pub trait Instrument: Device {
     /// Give the next left and right sample.
     fn next_frame(&mut self) -> (f32, f32);
 
+    /// Write the next `out.len()` frames to `out`: the same samples as one
+    /// [`Instrument::next_frame`] call for each frame.
+    ///
+    /// The engine calls it for each slice between two events of a plain
+    /// instrument (no `aux`, no audio input, not a block instrument), so an
+    /// instrument can run its voice loop outside the frame loop. The default
+    /// calls [`Instrument::next_frame`] for each frame.
+    fn next_frames(&mut self, out: &mut [(f32, f32)]) {
+        for frame in out {
+            *frame = self.next_frame();
+        }
+    }
+
     /// Give the next left and right sample of the main output, and add the
     /// signals for return tracks to `aux` (one entry for each return track).
     ///

@@ -526,8 +526,11 @@ and these connections make a graph without loops:
    and MIDI output go into buffers of the track with their frame. The track
    does this in parts. A part ends before a transport jump and, for a track
    with automation lanes, before each automation read (every 32 frames). In
-   a part, the clips and the instrument make the chain input frame by frame,
-   the device chain processes the part one device after the other, and the
+   a part, the clips make the chain input frame by frame. A plain instrument
+   (no separate outputs, no audio input, not a rack) renders each slice
+   between two of its events in one `Instrument::next_frames` call, and the
+   track then adds the slice to the clips frame by frame (phase 124). The
+   device chain processes the part one device after the other, and the
    channel (volume, pan, sends) processes it frame by frame.
 3. Then the audio thread sums the sends into the return tracks and the
    direct outputs into the master, in the track order. The return chains
@@ -1744,7 +1747,10 @@ the test program `sounder-plugin-host`.
    | `demo/tbm/tbm_v3.sounder`, 13 stems | 54.3 s | 21.0 s |
 
    The return tracks, the master chain and a group after its tracks run on
-   one thread: they limit the gain of the mix.
+   one thread: they limit the gain of the mix. Phase 124 (Supernova renders
+   its voices in slices, the instruments get each slice between two events in
+   one call) gives the same bytes. `jcore` takes 29.1 s (was 32.3 s in the
+   same run), `tbm_v3` 19.0 s, the demo 1.75 s.
 4. `sounder_io::export::AudioExport` writes a WAV file (`WavExport`, through
    `hound`) or a FLAC file (`FlacExport`, through `flacenc`, pure Rust,
    Apache-2.0) into a temporary file and renames it at the end. An export

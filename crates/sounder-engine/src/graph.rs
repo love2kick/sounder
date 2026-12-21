@@ -336,6 +336,15 @@ struct TrackNode {
     /// The chain before the instrument of a part adds its block, for the
     /// meter and the scope of an instrument that renders in blocks.
     before_block: Box<[(f32, f32)]>,
+    /// The instrument output of each frame of a part that renders the
+    /// instrument in slices (see [`TrackNode::slices_instrument`]).
+    instrument_out: Box<[(f32, f32)]>,
+    /// Tells if the instrument of the current part renders in slices between
+    /// its events: then `chain` keeps the clips of a frame until the slice
+    /// of the frame renders.
+    slicing: bool,
+    /// The first frame of the part that the instrument did not render yet.
+    instrument_from: usize,
     /// The direct output (to the master) of each frame of the block.
     direct_out: Box<[(f32, f32)]>,
     /// The send outputs of the block: frame-major, one value for each return track.
@@ -724,6 +733,9 @@ pub fn compile_with(
                 }),
                 chain: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 before_block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+                instrument_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+                slicing: false,
+                instrument_from: 0,
                 direct_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 send_out: vec![(0.0, 0.0); MAX_BLOCK * sends.len()].into_boxed_slice(),
                 sends,
@@ -2274,6 +2286,8 @@ impl TrackNode {
         while start < frames {
             // The clock read is only for the meter of the instrument.
             let sources = self.instrument.is_some().then(Instant::now);
+            self.slicing = self.slices_instrument();
+            self.instrument_from = start;
             self.source_frame(start, &mut next_input, context);
             let mut end = start + 1;
             if self.plays_clips_only(context) {
@@ -2287,6 +2301,7 @@ impl TrackNode {
                     end += 1;
                 }
             }
+            self.render_instrument(end, context);
             if let Some(node) = &mut self.instrument {
                 // A rack or a patch processes its chains over the part.
                 let part = &mut self.chain[start..end];
@@ -2515,6 +2530,7 @@ impl TrackNode {
             ..transport
         };
         if frame == 0 || ahead.generation != self.transport_generation {
+            self.render_instrument(frame, context);
             self.transport_generation = ahead.generation;
             let info = transport_info(&ahead, input.signature, context.sample_rate);
             self.devices.set_transport(&info);
@@ -2523,6 +2539,7 @@ impl TrackNode {
             }
         }
         if context.reads_automation(frame) {
+            self.render_instrument(frame, context);
             let mute_changed = self.read_automation(ahead.position, ahead.samples_per_tick);
             self.modulate();
             if mute_changed {
@@ -2558,6 +2575,10 @@ impl TrackNode {
         }
         if !self.midi_fx.is_empty() {
             self.midi_fx.process(&mut self.notes, &ahead);
+        }
+        if !self.notes.events().is_empty() {
+            // The frames before the events render first.
+            self.render_instrument(frame, context);
         }
         for &event in self.notes.events() {
             if self.routes_midi && self.routed.len() < TRACK_MIDI_OUT_CAPACITY {
@@ -2602,7 +2623,11 @@ impl TrackNode {
                 }
             }
         }
-        let (inst_left, inst_right) = match &mut self.instrument {
+        let sources = (
+            arr_left * level + session_left,
+            arr_right * level + session_right,
+        );
+        let instrument = match &mut self.instrument {
             Some(node) if !self.aux.is_empty() => {
                 let count = self.aux_delays.len();
                 let aux = &mut self.aux[frame * count..(frame + 1) * count];
@@ -2617,10 +2642,66 @@ impl TrackNode {
                 };
                 node.instrument.next_frame_input(external)
             }
+            Some(_) if self.slicing => {
+                // `render_instrument` mixes the frame when its slice renders.
+                self.notes.clear();
+                self.chain[frame] = sources;
+                return;
+            }
             Some(node) => node.instrument.next_frame(),
             None => (0.0, 0.0),
         };
         self.notes.clear();
+        self.mix_source(frame, sources, instrument, context);
+    }
+
+    /// Tell if the instrument renders each slice between two of its events
+    /// in one [`Instrument::next_frames`] call: a plain instrument, not one
+    /// with separate outputs, an audio input or block rendering.
+    fn slices_instrument(&self) -> bool {
+        self.aux.is_empty()
+            && !self.instrument_input
+            && self
+                .instrument
+                .as_ref()
+                .is_some_and(|node| !renders_blocks(node.kind))
+    }
+
+    /// Render the instrument frames from `instrument_from` to `to` in one
+    /// call and mix each frame with the clips that `chain` keeps. Does
+    /// nothing if the part does not slice the instrument.
+    fn render_instrument(&mut self, to: usize, context: &TrackContext<'_>) {
+        let from = self.instrument_from;
+        if !self.slicing || from >= to {
+            return;
+        }
+        self.instrument_from = to;
+        if let Some(node) = &mut self.instrument {
+            node.instrument
+                .next_frames(&mut self.instrument_out[from..to]);
+        }
+        for frame in from..to {
+            self.mix_source(
+                frame,
+                self.chain[frame],
+                self.instrument_out[frame],
+                context,
+            );
+        }
+    }
+
+    /// Mix the input of the device chain for frame `frame`: `sources` (the
+    /// clips) and the `instrument` output, then the source delay, the audio
+    /// input and the monitor. Update the meter and the scope of the instrument.
+    fn mix_source(
+        &mut self,
+        frame: usize,
+        sources: (f32, f32),
+        instrument: (f32, f32),
+        context: &TrackContext<'_>,
+    ) {
+        let input = context.input;
+        let (inst_left, inst_right) = instrument;
         let meter = &mut self.instrument_meter;
         meter.peak = meter.peak.max(inst_left.abs()).max(inst_right.abs());
         let blocks = self
@@ -2631,8 +2712,8 @@ impl TrackNode {
             // A full queue drops the sample: the scope shows the newest samples.
             let _ = scope.push(0.5 * (inst_left + inst_right));
         }
-        let mut left = arr_left * level + session_left + inst_left;
-        let mut right = arr_right * level + session_right + inst_right;
+        let mut left = sources.0 + inst_left;
+        let mut right = sources.1 + inst_right;
         if self.source_delay.frames() > 0 {
             (left, right) = self.source_delay.process(left, right);
         }

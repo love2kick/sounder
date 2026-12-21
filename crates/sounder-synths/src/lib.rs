@@ -44,6 +44,38 @@ pub fn note_frequency(note: f32) -> f32 {
     440.0 * ((note - 69.0) / 12.0).exp2()
 }
 
+/// The last note of a voice and its frequency in Hz.
+///
+/// The note of a voice often stays the same from one frame to the next. Then
+/// the memo gives the frequency without the `exp2`. The result is the same as
+/// [`note_frequency`], to the bit.
+#[derive(Debug, Clone, Copy)]
+pub struct NoteFrequency {
+    note: f32,
+    frequency: f32,
+}
+
+impl Default for NoteFrequency {
+    fn default() -> Self {
+        // NaN is not equal to a note, so the first call calculates.
+        Self {
+            note: f32::NAN,
+            frequency: 0.0,
+        }
+    }
+}
+
+impl NoteFrequency {
+    /// Give [`note_frequency`] of `note`.
+    pub fn of(&mut self, note: f32) -> f32 {
+        if note != self.note {
+            self.note = note;
+            self.frequency = note_frequency(note);
+        }
+        self.frequency
+    }
+}
+
 /// Set the target of a smoothed value: with its ramp while voices play, else at once.
 ///
 /// A preset load sets all values before the first note. Without the jump, the

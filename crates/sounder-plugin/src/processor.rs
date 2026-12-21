@@ -464,6 +464,45 @@ impl Instrument for PluginProcessor {
         self.step(0.0, 0.0)
     }
 
+    /// Copy the frames from the output block, with a new block at each block
+    /// end: the same samples as one `step` for each frame,
+    /// with one copy for each part of a block.
+    fn next_frames(&mut self, out: &mut [(f32, f32)]) {
+        let mut done = 0;
+        while done < out.len() {
+            if self.position == 0 {
+                self.send_start_values();
+            }
+            let Some(active) = &mut self.active else {
+                out[done..].fill((0.0, 0.0));
+                return;
+            };
+            let position = self.position;
+            let frames = (BLOCK_FRAMES - position).min(out.len() - done);
+            if let Some((info, since)) = &mut self.transport {
+                if position == 0 {
+                    active.transport = Some(info.advanced(*since));
+                }
+                *since += frames as u32;
+            }
+            let part = position..position + frames;
+            active.input[0][part.clone()].fill(0.0);
+            active.input[1][part.clone()].fill(0.0);
+            let outputs = active.output[0][part.clone()]
+                .iter()
+                .zip(&active.output[1][part]);
+            for (frame, (left, right)) in out[done..done + frames].iter_mut().zip(outputs) {
+                *frame = (*left, *right);
+            }
+            self.position += frames;
+            done += frames;
+            if self.position == BLOCK_FRAMES {
+                self.position = 0;
+                active.run_block();
+            }
+        }
+    }
+
     /// Give the number of held notes. CLAP has no report of the playing
     /// voices, so the release tails do not count.
     fn active_voices(&self) -> usize {
@@ -562,5 +601,75 @@ mod tests {
             processor.process(0.0, 0.0);
         }
         assert_eq!(values.lock().unwrap()[550], 0.75);
+    }
+    /// A runner that writes the block number and the frame to its output
+    /// and keeps the transport beats of each block.
+    struct Counter {
+        blocks: f32,
+        beats: Arc<Mutex<Vec<f64>>>,
+    }
+
+    impl Runner for Counter {
+        fn param(&mut self, _frame: u32, _index: usize, _value: f32) {}
+        fn note_on(&mut self, _frame: u32, _pitch: u8, _velocity: u8) {}
+        fn note_off(&mut self, _frame: u32, _pitch: u8, _velocity: u8) {}
+        fn control(&mut self, _frame: u32, _kind: ControlKind, _value: u16) {}
+        fn run(
+            &mut self,
+            _input: &mut [Vec<f32>; 2],
+            output: &mut [Vec<f32>; 2],
+            transport: Option<&TransportInfo>,
+        ) -> bool {
+            self.blocks += 1.0;
+            let [left, right] = output;
+            left.fill(self.blocks);
+            for (frame, right) in right.iter_mut().enumerate() {
+                *right = frame as f32;
+            }
+            if let Some(transport) = transport {
+                self.beats.lock().unwrap().push(transport.beats);
+            }
+            true
+        }
+        fn reset(&mut self) {}
+        fn channels(&self) -> (usize, usize) {
+            (2, 2)
+        }
+    }
+
+    /// Render 5 blocks and a part of a block from a new instrument, in
+    /// slices of `slice` frames (0 is frame by frame). Give the frames and
+    /// the transport beats of each block.
+    fn render_counter(slice: usize) -> (Vec<(f32, f32)>, Vec<f64>) {
+        let beats = Arc::new(Mutex::new(Vec::new()));
+        let runner = Counter {
+            blocks: 0.0,
+            beats: Arc::clone(&beats),
+        };
+        let alive = Arc::new(AtomicBool::new(true));
+        let mut processor = PluginProcessor::new(1, Role::Instrument, Box::new(runner), 0, alive);
+        processor.set_transport(&TransportInfo {
+            playing: true,
+            beats_per_frame: 0.001,
+            ..TransportInfo::default()
+        });
+        let mut out = vec![(0.0, 0.0); BLOCK_FRAMES * 5 + 100];
+        if slice == 0 {
+            out.iter_mut().for_each(|f| *f = processor.next_frame());
+        } else {
+            out.chunks_mut(slice).for_each(|s| processor.next_frames(s));
+        }
+        let beats = beats.lock().unwrap().clone();
+        (out, beats)
+    }
+
+    #[test]
+    fn slices_give_the_frames_of_the_frame_steps() {
+        let frames = render_counter(0);
+        assert!(frames.1.len() >= 5);
+        assert_eq!(frames.0[BLOCK_FRAMES * 2 + 3].1, 3.0);
+        for slice in [1, 7, BLOCK_FRAMES, 1_000] {
+            assert_eq!(render_counter(slice), frames, "slices of {slice}");
+        }
     }
 }

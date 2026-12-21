@@ -199,21 +199,34 @@ const FOLD_GAIN: f32 = 4.0;
 /// The largest self modulation of the feedback wave.
 const FEEDBACK_GAIN: f32 = 0.9;
 
-/// Give the next value of a PolyBLEP saw at phase `t` and move the phase.
-fn saw(phase: &mut f32, increment: f32) -> f32 {
+/// Move `phase` (in `0.0..=1.0`) by `increment` (in `0.0..=0.45`) and give the old phase.
+///
+/// The phase stays below 2, so a phase that passes 1 loses exactly 1: the
+/// same result as `phase - phase.floor()` without `floor` (a library call
+/// without SSE4.1).
+fn advance(phase: &mut f32, increment: f32) -> f32 {
     let t = *phase;
     *phase += increment;
-    *phase -= phase.floor();
+    if *phase >= 1.0 {
+        *phase -= 1.0;
+    }
+    t
+}
+
+/// Give the next value of a PolyBLEP saw at phase `t` and move the phase.
+fn saw(phase: &mut f32, increment: f32) -> f32 {
+    let t = advance(phase, increment);
     2.0 * t - 1.0 - poly_blep(t, increment)
 }
 
 /// Give the next value of a PolyBLEP pulse with `width` (0.5 is a square) and move the phase.
 fn pulse(phase: &mut f32, increment: f32, width: f32) -> f32 {
-    let t = *phase;
-    *phase += increment;
-    *phase -= phase.floor();
+    let t = advance(phase, increment);
     let naive = if t < width { 1.0 } else { -1.0 };
-    naive + poly_blep(t, increment) - poly_blep((t - width).rem_euclid(1.0), increment)
+    // `t - width` is in `-1.0..1.0`: the same value as `rem_euclid(1.0)`.
+    let edge = t - width;
+    let edge = if edge < 0.0 { edge + 1.0 } else { edge };
+    naive + poly_blep(t, increment) - poly_blep(edge, increment)
 }
 
 /// Give a triangle from -1 to 1 at phase `t`.
