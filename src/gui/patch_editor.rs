@@ -956,7 +956,7 @@ fn graph(
                 visuals.weak_text_color(),
             );
         }
-        let small = FontId::proportional(9.5);
+        let small = super::small_font(ui.style());
         for (port, (name, rate)) in ports.inputs.iter().enumerate() {
             let at = pos2(module_rect.left(), port_y(module_rect, port as u8));
             let color = match rate {

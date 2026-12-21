@@ -1297,7 +1297,7 @@ fn table_display(
         response.rect.left_top() + vec2(3.0, 1.0),
         egui::Align2::LEFT_TOP,
         name,
-        egui::FontId::proportional(9.0),
+        super::small_font(ui.style()),
         ui.visuals().weak_text_color(),
     );
     let delta = response.drag_delta().x / width;

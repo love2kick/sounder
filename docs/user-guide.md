@@ -68,7 +68,9 @@ Nobody tested these packages yet. If you use them, report the problems.
 
 ## 2. First start with the demo
 
-When the command line has no files, Sounder loads the demo project:
+At the first start, the command line has no files and there is no last
+project. Thus Sounder loads the demo project (see "At start" in
+[Settings](#12-settings)):
 
 - 9 audio tracks: drum loops, a bass loop, vocal one-shots and an effect.
 - 1 MIDI track ("Chords") with the synth. Its chord clip is in the scenes
@@ -107,6 +109,19 @@ The tracks show "Loading..." until their files are ready.
 - A load is not an undo step: undo starts with your first edit.
 
 ## 3. The window
+
+At the first start, the window opens maximized. At the next starts, it opens
+with the size, the position and the state (maximized, full screen) of the end
+of the last run. A window that was on a monitor of another size moves into the
+monitor of the start. The browser window does the same.
+
+- F11 (or View → Full screen) turns the full screen on or off.
+- Ctrl+Alt+= and Ctrl+Alt+- make all controls and texts larger or smaller in
+  steps of 10 % (80 to 200 %). Ctrl+Alt+0 sets 100 %. The View menu has the
+  same items and shows the size. Settings → Window → "Interface size" sets
+  the size too.
+- Settings → Window → "Larger text" makes all texts 1.5 points larger. The
+  controls keep their size.
 
 The window has six parts:
 
@@ -380,6 +395,10 @@ timeline without tracks, the timeline without clips, the "Clip" tab without a
 clip, and a device chain without effects. With no open clip, the "Clip" tab
 shows a clip of the selected track: the first full slot, else the first clip
 of the timeline.
+
+The Session view without tracks also shows the three newest recent projects
+as buttons. A click opens the project. With unsaved changes, Sounder asks
+first.
 
 With "Follow" on, the Arrangement view also scrolls to the play head after a
 stop or a jump of the stopped play head (for example "go to start"), not only
@@ -4126,6 +4145,9 @@ folder when you leave its field. "Defaults" sets the default settings.
 | Sample rate              | The output sample rate. A rate that the device does not support gives the default rate. |
 | Input device (recording) | The audio input for the arrangement recording.                 |
 | MIDI input, MIDI output  | The MIDI ports. The MIDI window can also change them.          |
+| Interface size           | The size of all controls and texts, 80 to 200 % in steps of 10 %. The keys are Ctrl+Alt+=, Ctrl+Alt+- and Ctrl+Alt+0 (100 %). |
+| Text                     | "Larger text": all texts are 1.5 points larger. |
+| At start                 | The project that opens when the command line has no files: "Last project" (the default), "Default template", "Demo" or "Empty". Without a last project, the default template opens. Without a default template, the demo opens. A toast names the last project when it opens. |
 | Theme                    | Dark or light.                                                  |
 | Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. The default is the number of physical cores less one. Each worker keeps to its own core. Sounder uses the workers only while the project needs more than half of each block, so a light project costs one core at most. |
 | Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
@@ -4146,6 +4168,9 @@ folder when you leave its field. "Defaults" sets the default settings.
   `~/.config/sounder/settings.ron`) on Linux,
   `~/Library/Application Support/Sounder/settings.ron` on macOS and
   `%APPDATA%\Sounder\settings.ron` on Windows. It is RON text.
+- The settings file also keeps the size, the position and the state of the
+  main window and of the browser window (`window`, `browser_window_state`).
+  Delete these lines to open the window maximized again.
 - A command line flag changes a setting for one start only (see
   [Console mode and command line](#14-console-mode-and-command-line)).
 
@@ -4241,6 +4266,9 @@ the focus.
 | Ctrl+F         | Search in the browser.                           |
 | Ctrl+B         | Back to arrangement.                             |
 | Ctrl+= (or Ctrl++), Ctrl+- | Zoom in, zoom out on the timeline.   |
+| Ctrl+Alt+=, Ctrl+Alt+- | Larger, smaller interface (all controls and texts). |
+| Ctrl+Alt+0     | Interface size 100 %.                            |
+| F11            | Full screen on or off.                           |
 | Ctrl+,         | Open the Settings window.                        |
 | F1             | Open the Help window with the keys and the console commands. |
 | Ctrl+0, Ctrl+Shift+0 | Zoom to the full arrangement, zoom to the selected clips. |
@@ -4282,7 +4310,7 @@ shortcuts.
 | `--mcp`                | Run an MCP server for AI agents on the standard input and output, without a window (see [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)). The project starts empty. |
 | `--no-audio`           | With `--mcp`: open no audio output. Renders work. Playback and audio file imports do not. |
 | `--allow-path <PATH>`  | With `--mcp`: agents can also use the files in this folder. Give the flag again for more folders. |
-| `<FILE>...`            | Open a project file (`.sounder`) and load audio files into new tracks at the start. Without files, Sounder opens the demo project. |
+| `<FILE>...`            | Open a project file (`.sounder`) and load audio files into new tracks at the start. Without files, the window opens what "At start" in the settings selects: the last project (the default), else the default template, else the demo project. `--mcp` and `--console` do not open the last project. |
 | `--export <PATH>`      | Render the project (or the demo) to this WAV, FLAC or MP3 file (from the extension) and stop. Sounder opens no audio device. |
 | `--format <FORMAT>`    | The sample format of the export: `16`, `24` (the default) or `32f` (32-bit float). |
 | `--range <RANGE>`      | The range of the export: `all` (the arrangement, the default), `loop`, or bars such as `5-8`. |
@@ -4292,7 +4320,7 @@ shortcuts.
 | `--bitrate <RATE>`     | The bit rate of an MP3 export: `128`, `192`, `256`, `320` (the default), `v0` or `v2`. |
 | `--export-rate <HZ>`   | The sample rate of the export. The default is 48000 Hz. MP3 needs 44100 or 48000. |
 | `--mp3-margin <DB>`    | The margin of an MP3 export, 0 to 6 dB (the default is 0): the mix goes this much lower into the encoder, so the true peak of the MP3 stays under the limiter ceiling. |
-| `--no-demo`            | Start with an empty project. |
+| `--no-demo`            | Start without the last project and without the demo project. The default template opens if it exists, else the project is empty. |
 | `--record-dir <PATH>`  | Set the folder for audio recordings. The default is `Sounder/Recordings` in the home folder. |
 | `--input-device <ID>`  | Use this input device for audio recordings. Without this flag, Sounder uses the default input device. |
 

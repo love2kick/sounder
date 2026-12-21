@@ -88,6 +88,9 @@ const BLINK_SECONDS: f64 = 0.25;
 /// The denominators of the time signature menu.
 const DENOMINATORS: [u8; 4] = [2, 4, 8, 16];
 
+/// The number of recent projects that an empty project shows as buttons.
+pub const RECENT_BUTTONS: usize = 3;
+
 /// A slot (track, scene index).
 type Cell = (TrackId, usize);
 
@@ -118,6 +121,8 @@ pub struct SessionUi {
     empty_release: Option<(Cell, f64)>,
     /// Tells if the computer keyboard piano plays notes: W is then a note, not the warp key.
     pub keyboard_piano: bool,
+    /// The newest recent projects, for the buttons of an empty project (at most [`RECENT_BUTTONS`]).
+    pub recent_projects: Vec<std::path::PathBuf>,
     /// The height of a track header in the last frame: a header out of view
     /// keeps this place.
     header_height: f32,
@@ -140,6 +145,12 @@ impl SessionUi {
             .iter()
             .find(|&&(_, track, scene)| (track, scene) == cell)
             .map(|&(rect, ..)| rect)
+    }
+
+    /// The height of a track header in the last frame, in points.
+    #[cfg(test)]
+    pub fn header_height(&self) -> f32 {
+        self.header_height
     }
 
     /// Scroll the grid so that the header of `track` is visible in the next frame.
@@ -190,7 +201,8 @@ pub fn show(
                 }
             });
             if let Some(hint) = empty_hint(controller.project()) {
-                centered_hint(ui, view, hint);
+                let bottom = centered_hint(ui, view, hint);
+                recent_buttons(ui, view, bottom, &state.recent_projects, actions);
             }
             super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
@@ -235,7 +247,8 @@ pub fn show(
 }
 
 /// Paint the hint of a project without tracks in the middle of `view`.
-fn centered_hint(ui: &Ui, view: Rect, hint: &str) {
+/// Gives the bottom of the hint text.
+fn centered_hint(ui: &Ui, view: Rect, hint: &str) -> f32 {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let color = ui.visuals().weak_text_color();
     let mut job = egui::text::LayoutJob::simple(
@@ -247,7 +260,41 @@ fn centered_hint(ui: &Ui, view: Rect, hint: &str) {
     job.halign = egui::Align::Center;
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     let at = view.center() - galley.rect.center().to_vec2();
+    let bottom = at.y + galley.rect.bottom();
     ui.painter().galley(at, galley, color);
+    bottom
+}
+
+/// Show a button for each recent project under the hint of an empty project
+/// (`top` is the bottom of the hint).
+fn recent_buttons(
+    ui: &mut Ui,
+    view: Rect,
+    top: f32,
+    recent: &[std::path::PathBuf],
+    actions: &mut Vec<Action>,
+) {
+    if recent.is_empty() {
+        return;
+    }
+    let area = Rect::from_min_max(egui::pos2(view.left(), top + 12.0), view.max);
+    let layout = egui::Layout::top_down(egui::Align::Center);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(layout), |ui| {
+        ui.weak("Recent projects");
+        for path in recent.iter().take(RECENT_BUTTONS) {
+            let name = path.file_stem().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            if ui
+                .button(name)
+                .hint(format!("Open {}", path.display()))
+                .clicked()
+            {
+                actions.push(Action::OpenRecentProject(path.clone()));
+            }
+        }
+    });
 }
 
 /// Give the number of rows of the grid: the scenes, and free rows under them
@@ -1438,7 +1485,7 @@ pub(super) fn warp_mark(painter: &egui::Painter, corner: egui::Pos2, color: Colo
         corner,
         egui::Align2::RIGHT_TOP,
         "W",
-        egui::FontId::proportional(9.0),
+        super::small_font(&painter.ctx().global_style()),
         color,
     );
 }

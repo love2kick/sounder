@@ -156,7 +156,7 @@ pub fn unison(
             infos[p.mix].format(value(p.mix)),
             infos[p.spread].format(value(p.spread)),
         ),
-        FontId::monospace(9.0),
+        super::small_mono(ui.style()),
         visuals.weak_text_color(),
     );
     let area = Rect::from_min_max(

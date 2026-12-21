@@ -103,6 +103,14 @@ pub enum Shortcut {
     Palette,
     /// Show or hide the agent panel.
     AgentPanel,
+    /// Turn the full screen of the window on or off.
+    FullScreen,
+    /// Make the interface larger by one step.
+    InterfaceLarger,
+    /// Make the interface smaller by one step.
+    InterfaceSmaller,
+    /// Set the interface size to 100 %.
+    InterfaceReset,
 }
 
 /// One global shortcut: the key, the modifiers, the action and the text for the list.
@@ -368,6 +376,30 @@ pub const GLOBAL: &[Binding] = &[
         "Ctrl+B",
         "Back to arrangement",
     ),
+    // The interface size keys come before the timeline zoom keys: Ctrl+=
+    // matches Ctrl+Alt+= too.
+    bind(
+        CMD_ALT,
+        Key::Equals,
+        Shortcut::InterfaceLarger,
+        "Ctrl+Alt+=",
+        "Larger interface (all controls and texts)",
+    ),
+    bind(CMD_ALT, Key::Plus, Shortcut::InterfaceLarger, "", ""),
+    bind(
+        CMD_ALT,
+        Key::Minus,
+        Shortcut::InterfaceSmaller,
+        "Ctrl+Alt+-",
+        "Smaller interface",
+    ),
+    bind(
+        CMD_ALT,
+        Key::Num0,
+        Shortcut::InterfaceReset,
+        "Ctrl+Alt+0",
+        "Interface size 100 %",
+    ),
     bind(
         CMD,
         Key::Equals,
@@ -446,6 +478,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::InfoView,
         "F2",
         "Show or hide the info view",
+    ),
+    bind(
+        NONE,
+        Key::F11,
+        Shortcut::FullScreen,
+        "F11",
+        "Full screen on or off",
     ),
     bind(
         NONE,
@@ -726,6 +765,23 @@ mod tests {
     }
 
     #[test]
+    fn the_interface_size_keys_have_one_binding_each() {
+        let interface = [
+            Shortcut::InterfaceLarger,
+            Shortcut::InterfaceSmaller,
+            Shortcut::InterfaceReset,
+        ];
+        for binding in GLOBAL.iter().filter(|b| interface.contains(&b.action)) {
+            let same: Vec<_> = GLOBAL
+                .iter()
+                .filter(|b| b.key == binding.key && b.modifiers == binding.modifiers)
+                .map(|b| b.action)
+                .collect();
+            assert_eq!(same, [binding.action], "{}", binding.keys);
+        }
+    }
+
+    #[test]
     fn plain_keys_do_not_conflict_with_the_piano() {
         // The piano uses letters without modifiers.
         for binding in GLOBAL.iter().filter(|b| b.modifiers == NONE) {
@@ -796,6 +852,10 @@ mod tests {
             Shortcut::History,
             Shortcut::Palette,
             Shortcut::AgentPanel,
+            Shortcut::FullScreen,
+            Shortcut::InterfaceLarger,
+            Shortcut::InterfaceSmaller,
+            Shortcut::InterfaceReset,
         ];
         for action in all {
             assert!(GLOBAL.iter().any(|b| b.action == action), "{action:?}");

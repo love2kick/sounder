@@ -641,6 +641,11 @@ impl Controller {
         std::mem::replace(&mut self.recent_limiter_gain, 1.0)
     }
 
+    /// Add an information message for the window about the start, for example the project that opened.
+    pub fn start_notice(&mut self, text: String) {
+        self.notice(NoticeKind::Info, text);
+    }
+
     /// Give the messages for the user since the last call.
     pub fn take_notices(&mut self) -> Vec<Notice> {
         std::mem::take(&mut self.notices)

@@ -85,6 +85,113 @@ impl ViewTab {
     }
 }
 
+/// What the window opens at the start when the command line gives no file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StartWith {
+    /// The last project of File → Open recent. Without one, as [`StartWith::Template`].
+    #[default]
+    LastProject,
+    /// The default template. Without one, the demo project.
+    Template,
+    /// The demo project.
+    Demo,
+    /// An empty project.
+    Empty,
+}
+
+impl StartWith {
+    /// All choices, in the order of the Settings window.
+    pub const ALL: [StartWith; 4] = [
+        StartWith::LastProject,
+        StartWith::Template,
+        StartWith::Demo,
+        StartWith::Empty,
+    ];
+
+    /// The name in the Settings window.
+    pub fn label(self) -> &'static str {
+        match self {
+            StartWith::LastProject => "Last project",
+            StartWith::Template => "Default template",
+            StartWith::Demo => "Demo",
+            StartWith::Empty => "Empty",
+        }
+    }
+
+    /// Give the project to open at the start.
+    ///
+    /// `last` is the newest recent project, `template` the default template,
+    /// and `demo` tells if the demo project can open. Each choice without its
+    /// file goes to the next choice: last project, template, demo, empty.
+    pub fn resolve(
+        self,
+        last: Option<PathBuf>,
+        template: Option<PathBuf>,
+        demo: bool,
+    ) -> StartProject {
+        match (self, last, template) {
+            (StartWith::LastProject, Some(path), _) => StartProject::Project(path),
+            (StartWith::LastProject | StartWith::Template, _, Some(path)) => {
+                StartProject::Template(path)
+            }
+            (StartWith::Empty, ..) => StartProject::Empty,
+            _ if demo => StartProject::Demo,
+            _ => StartProject::Empty,
+        }
+    }
+}
+
+/// The project that opens at the start (see [`StartWith::resolve`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartProject {
+    /// A project file.
+    Project(PathBuf),
+    /// A template file: the project has no file after the load.
+    Template(PathBuf),
+    /// The demo project.
+    Demo,
+    /// An empty project.
+    Empty,
+}
+
+/// The smallest interface size (zoom factor).
+pub const MIN_ZOOM: f32 = 0.8;
+
+/// The largest interface size (zoom factor).
+pub const MAX_ZOOM: f32 = 2.0;
+
+/// The step of the interface size keys and of the Settings window.
+pub const ZOOM_STEP: f32 = 0.1;
+
+/// Give a zoom factor from [`MIN_ZOOM`] to [`MAX_ZOOM`] in steps of
+/// [`ZOOM_STEP`] (one tenth). A value that is not a number gives 1.
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        ((zoom * 10.0).round() / 10.0).clamp(MIN_ZOOM, MAX_ZOOM)
+    } else {
+        1.0
+    }
+}
+
+/// The size, the position and the state of a window at the end of the last
+/// run. The values are in points at the interface size 100 %.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowState {
+    /// The outer position (top left corner) of the normal window, or `None`
+    /// if the system does not give it (Wayland).
+    pub position: Option<[f32; 2]>,
+    /// The inner size of the normal window (not maximized, not full screen).
+    pub size: [f32; 2],
+    /// Tells if the window is maximized.
+    pub maximized: bool,
+    /// Tells if the window is full screen.
+    pub fullscreen: bool,
+    /// The size of the monitor of the window, or `None` if unknown. Another
+    /// monitor size at the start moves the window into the monitor.
+    pub monitor: Option<[f32; 2]>,
+}
+
 /// The frame rates of the window while the transport plays, in frames per second.
 pub const PLAY_FRAME_RATES: [u32; 3] = [60, 30, 20];
 
@@ -190,6 +297,17 @@ pub struct Settings {
     /// The project file of the clip, device and agent tabs in `view_tabs`.
     /// Another project at the start opens only the main tabs.
     pub view_tabs_project: Option<PathBuf>,
+    /// The interface size (the zoom factor of the window), from [`MIN_ZOOM`] to [`MAX_ZOOM`].
+    pub zoom: f32,
+    /// Tells if all text styles are 1.5 points larger.
+    pub larger_text: bool,
+    /// The main window at the end of the last run, or `None` before the first
+    /// run: the window then opens maximized.
+    pub window: Option<WindowState>,
+    /// The browser window at the end of the last run, or `None`.
+    pub browser_window_state: Option<WindowState>,
+    /// What the window opens at the start without a file on the command line.
+    pub start_with: StartWith,
 }
 
 /// The protocol of a control surface in the settings file.
@@ -311,6 +429,11 @@ impl Default for Settings {
             surfaces: Vec::new(),
             view_tabs: Vec::new(),
             view_tabs_project: None,
+            zoom: 1.0,
+            larger_text: false,
+            window: None,
+            browser_window_state: None,
+            start_with: StartWith::LastProject,
         }
     }
 }
@@ -335,6 +458,7 @@ impl Settings {
         if !settings.stream_threshold.is_finite() || settings.stream_threshold < 0.0 {
             settings.stream_threshold = DEFAULT_STREAM_THRESHOLD;
         }
+        settings.zoom = clamp_zoom(settings.zoom);
         Ok(settings)
     }
 
@@ -573,6 +697,71 @@ mod tests {
         fs::write(&path, "(theme: Light)").unwrap();
         assert!(Settings::load(&path).unwrap().surfaces.is_empty());
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn window_and_interface_settings_round_trip_and_old_files_get_defaults() {
+        let path = temp_file("window.ron");
+        let settings = Settings {
+            zoom: 1.3,
+            larger_text: true,
+            window: Some(WindowState {
+                position: Some([10.0, 20.0]),
+                size: [1200.0, 800.0],
+                maximized: true,
+                fullscreen: false,
+                monitor: Some([1920.0, 1080.0]),
+            }),
+            start_with: StartWith::Demo,
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), settings);
+        fs::write(&path, "(theme: Light, zoom: 7.0)").unwrap();
+        let old = Settings::load(&path).unwrap();
+        assert_eq!(old.zoom, MAX_ZOOM);
+        assert_eq!(old.window, None);
+        assert_eq!(old.start_with, StartWith::LastProject);
+        assert!(!old.larger_text);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn zoom_is_clamped_to_steps() {
+        assert_eq!(clamp_zoom(1.0), 1.0);
+        assert_eq!(clamp_zoom(0.5), MIN_ZOOM);
+        assert_eq!(clamp_zoom(f32::NAN), 1.0);
+        assert!((clamp_zoom(1.34) - 1.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn start_choice_falls_back_from_last_project_to_template_demo_and_empty() {
+        let last = Some(PathBuf::from("/music/last.sounder"));
+        let template = Some(PathBuf::from("/templates/Default.sounder"));
+        let resolve =
+            |choice: StartWith, last: &Option<PathBuf>, template: &Option<PathBuf>, demo| {
+                choice.resolve(last.clone(), template.clone(), demo)
+            };
+        use StartProject as P;
+        use StartWith as W;
+        assert_eq!(
+            resolve(W::LastProject, &last, &template, true),
+            P::Project("/music/last.sounder".into())
+        );
+        assert_eq!(
+            resolve(W::LastProject, &None, &template, true),
+            P::Template("/templates/Default.sounder".into())
+        );
+        assert_eq!(resolve(W::LastProject, &None, &None, true), P::Demo);
+        assert_eq!(resolve(W::LastProject, &None, &None, false), P::Empty);
+        assert_eq!(
+            resolve(W::Template, &last, &template, true),
+            P::Template("/templates/Default.sounder".into())
+        );
+        assert_eq!(resolve(W::Template, &last, &None, true), P::Demo);
+        assert_eq!(resolve(W::Demo, &last, &template, true), P::Demo);
+        assert_eq!(resolve(W::Demo, &last, &template, false), P::Empty);
+        assert_eq!(resolve(W::Empty, &last, &template, true), P::Empty);
     }
 
     #[test]

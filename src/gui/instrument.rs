@@ -491,7 +491,7 @@ fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
                 egui::pos2(key.center().x, key.bottom() - 2.0),
                 egui::Align2::CENTER_BOTTOM,
                 sounder_dsp::param::note_name(pitch.clamp(0, 127) as u8),
-                egui::FontId::proportional(8.0),
+                super::small_font(ui.style()),
                 egui::Color32::from_gray(60),
             );
         }

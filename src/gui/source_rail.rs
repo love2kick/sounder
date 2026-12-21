@@ -543,7 +543,7 @@ impl Cell {
                 pos2(rect.right() - 2.0, rect.center().y),
                 Align2::RIGHT_CENTER,
                 self.routes.to_string(),
-                FontId::proportional(9.0),
+                super::small_font(ui.style()),
                 color,
             );
         }

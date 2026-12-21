@@ -52,6 +52,7 @@ fn window_with(
         .allow_missing_glyphs()
         .build_eframe(move |cc| {
             settings::apply_theme(&cc.egui_ctx, saved.theme);
+            settings::apply_interface(&cc.egui_ctx, &saved);
             let mut app = SounderApp::new(controller, SettingsUi::new(saved, None));
             app.view = View::Session;
             app
@@ -89,6 +90,7 @@ fn midi_window() -> (Harness<'static, SounderApp>, [sounder_model::TrackId; 2]) 
         .allow_missing_glyphs()
         .build_eframe(move |cc| {
             settings::apply_theme(&cc.egui_ctx, saved.theme);
+            settings::apply_interface(&cc.egui_ctx, &saved);
             let mut app = SounderApp::new(controller, SettingsUi::new(saved, None));
             app.view = View::Arrangement;
             app
@@ -2270,6 +2272,7 @@ fn big_project_frames() {
         .with_accessibility_check(false)
         .build_eframe(move |cc| {
             settings::apply_theme(&cc.egui_ctx, saved.theme);
+            settings::apply_interface(&cc.egui_ctx, &saved);
             let mut app = SounderApp::new(controller, SettingsUi::new(saved, None));
             app.view = View::Arrangement;
             app
@@ -4568,4 +4571,119 @@ fn the_session_header_shows_the_full_track_name() {
         .find(|(text, rect)| text == "SN" && rect.top() >= header.bottom() - 1.0)
         .expect("the badge under the name");
     assert!(badge.1.left() > header.left());
+}
+
+/// U-1: the interface size 150 % makes the Session header 1.5 times higher on
+/// the screen, and the tab bar still fits a window of 1400 screen points.
+#[test]
+fn interface_size_150_makes_the_session_header_larger_and_the_tabs_fit() {
+    let normal = window();
+    let height = normal.state().session.header_height();
+    assert!(height > 0.0);
+    drop(normal);
+    let mut harness = window_with(|s| s.zoom = 1.5);
+    // The window keeps its size on the screen: it has fewer points.
+    harness.set_size(SIZE / 1.5);
+    frames(&mut harness, 3);
+    let zoom = harness.ctx.zoom_factor();
+    assert!((zoom - 1.5).abs() < 1e-6, "zoom {zoom}");
+    let zoomed = harness.state().session.header_height() * harness.ctx.pixels_per_point();
+    assert!(
+        (zoomed / height - 1.5).abs() < 0.05,
+        "header {height} → {zoomed} screen points"
+    );
+    assert!(rects_of(&harness, "»").is_empty(), "no overflow menu");
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE / 1.5);
+    let tabs: Vec<Rect> = harness
+        .query_all_by(|node| node.role() == egui::accesskit::Role::Tab)
+        .map(|node| node.rect())
+        .collect();
+    assert_eq!(tabs.len(), 3);
+    assert!(tabs.iter().all(|tab| all.contains_rect(*tab)), "{tabs:?}");
+}
+
+/// U-1: Ctrl+Alt+= and Ctrl+Alt+- change the interface size in steps of
+/// 10 %, Ctrl+Alt+0 sets 100 %. Ctrl+= stays the timeline zoom.
+#[test]
+fn interface_size_keys_change_the_zoom_and_keep_the_timeline_keys() {
+    let mut harness = window();
+    let ctrl_alt = Modifiers::COMMAND | Modifiers::ALT;
+    press_key(&mut harness, Key::Equals, ctrl_alt);
+    press_key(&mut harness, Key::Equals, ctrl_alt);
+    let zoom = harness.state().settings.saved().zoom;
+    assert!((zoom - 1.2).abs() < 1e-6, "zoom {zoom}");
+    assert!((harness.ctx.zoom_factor() - 1.2).abs() < 1e-6);
+    press_key(&mut harness, Key::Minus, ctrl_alt);
+    assert!((harness.state().settings.saved().zoom - 1.1).abs() < 1e-6);
+    press_key(&mut harness, Key::Num0, ctrl_alt);
+    assert_eq!(harness.state().settings.saved().zoom, 1.0);
+    press_key(&mut harness, Key::Equals, Modifiers::COMMAND);
+    assert_eq!(harness.state().settings.saved().zoom, 1.0);
+    assert_eq!(harness.ctx.zoom_factor(), 1.0);
+}
+
+/// U-2: F11 sends the full screen command, and the View menu has the item.
+#[test]
+fn f11_sends_the_full_screen_command() {
+    let mut harness = window();
+    // Play the events frame by frame: tell if a frame asked for full screen.
+    let asks_fullscreen = |harness: &mut Harness<'static, SounderApp>,
+                           events: VecDeque<Vec<Event>>| {
+        let mut asked = false;
+        for list in events {
+            harness.input_mut().events.extend(list);
+            frames(harness, 1);
+            asked |= harness.output().viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Fullscreen(true));
+        }
+        asked
+    };
+    let keys = ui_driver::key_events(Key::F11, Modifiers::NONE);
+    assert!(asks_fullscreen(&mut harness, keys), "F11");
+    click_exact(&mut harness, "View");
+    let item = *rects_of(&harness, "Full screen F11")
+        .first()
+        .expect("the menu item");
+    let click = ui_driver::click_events(item.center(), PointerButton::Primary, Modifiers::NONE, 1);
+    assert!(asks_fullscreen(&mut harness, click), "View → Full screen");
+}
+
+/// U-6: an empty project shows the recent projects as buttons, and a click
+/// opens the project.
+#[test]
+fn a_recent_project_button_opens_the_project() {
+    let dir = std::env::temp_dir().join(format!("sounder-test-recent-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Recent song.sounder");
+    let mut source = offline_controller();
+    source.stop_autosave();
+    source.add_track(NewTrack::Midi(None), None).unwrap();
+    source.save_project(Some(path.clone())).unwrap();
+    drop(source);
+
+    let mut empty = offline_controller();
+    empty.stop_autosave();
+    let mut saved = crate::settings::Settings::default();
+    whats_new_title().clone_into(&mut saved.whats_new_seen);
+    let mut harness = Harness::builder()
+        .with_size(SIZE)
+        .with_max_steps(WAIT_FRAMES as u64)
+        .allow_missing_glyphs()
+        .build_eframe(move |_| {
+            let mut app = SounderApp::new(empty, SettingsUi::new(saved, None));
+            app.view = View::Session;
+            app
+        });
+    harness.state_mut().session.recent_projects = vec![path.clone()];
+    frames(&mut harness, 3);
+    assert!(controller(&harness).project().tracks().is_empty());
+    click_exact(&mut harness, "Recent song");
+    // The new project of the test has changes: the window asks first.
+    if harness.state().file.pending.is_some() {
+        click_exact(&mut harness, "Do not save");
+    }
+    assert_eq!(controller(&harness).project_path(), Some(path.as_path()));
+    assert_eq!(controller(&harness).project().tracks().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -9,7 +9,7 @@
 //! changes the lane at the release: one undo step for each drag.
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    self, Align2, Color32, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use sounder_engine::TrackId;
 use sounder_modkit::performer::{MAX_NOTE, MAX_STEPS};
@@ -151,7 +151,7 @@ pub fn strip(
                     rect.center(),
                     Align2::CENTER_CENTER,
                     format!("{:+}", step.note),
-                    FontId::monospace(8.0),
+                    super::small_mono(ui.style()),
                     visuals.strong_text_color(),
                 );
             }
@@ -358,7 +358,7 @@ fn step_column(
         rect.left_top() + vec2(2.0, 1.0),
         Align2::LEFT_TOP,
         (id.1 + 1).to_string(),
-        FontId::monospace(8.0),
+        super::small_mono(ui.style()),
         if beat {
             visuals.strong_text_color()
         } else {
@@ -392,7 +392,7 @@ fn step_column(
         pos2(note_rect.center().x, note_rect.bottom() - 1.0),
         Align2::CENTER_BOTTOM,
         format!("{:+}", step.note),
-        FontId::proportional(9.0),
+        super::small_font(ui.style()),
         visuals.text_color(),
     );
     let note = ui
@@ -442,7 +442,7 @@ fn step_column(
             r.center(),
             Align2::CENTER_CENTER,
             text,
-            FontId::proportional(9.0),
+            super::small_font(ui.style()),
             if on {
                 Color32::BLACK
             } else {

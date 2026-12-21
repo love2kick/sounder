@@ -256,7 +256,7 @@ fn matrix(ui: &mut Ui, track: TrackId, shown: &Shown, actions: &mut Vec<Action>)
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals().clone();
     let weak = visuals.weak_text_color();
-    let font = FontId::proportional(9.0);
+    let font = super::small_font(ui.style());
     let cell_rect = |row: usize, column: usize| {
         Rect::from_min_size(
             rect.min + vec2(column as f32 * CELL, row as f32 * CELL),

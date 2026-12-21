@@ -15,8 +15,8 @@ use sounder_io::midi::MidiPort;
 use crate::controller::{Controller, Rescan, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
 use crate::settings::{
-    MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, SurfaceKind, SurfaceSetting, Theme,
-    suggested_threads,
+    MAX_THREADS, MAX_ZOOM, MIN_ZOOM, SIDE_BY_SIDE_WIDTH, Settings, StartWith, SurfaceKind,
+    SurfaceSetting, Theme, ZOOM_STEP, clamp_zoom, suggested_threads,
 };
 use sounder_model::PluginFormat;
 
@@ -25,6 +25,9 @@ const BLOCK_SIZES: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
 
 /// The sample rates that the window offers, in Hz.
 const SAMPLE_RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
+
+/// The points that "Larger text" adds to each text style.
+pub const LARGER_TEXT: f32 = 1.5;
 
 /// The state of the Settings window.
 pub struct SettingsUi {
@@ -166,6 +169,8 @@ impl SettingsUi {
             .open(&mut open)
             .default_width(460.0)
             .show(ctx, |ui| {
+                self.window_section(ui);
+                ui.separator();
                 self.audio_section(ui);
                 ui.separator();
                 self.midi_section(ui);
@@ -206,6 +211,52 @@ impl SettingsUi {
             self.apply(ctx, controller);
         }
         self.open = open;
+    }
+
+    /// Show the interface size, the text size and the start project.
+    fn window_section(&mut self, ui: &mut Ui) {
+        ui.strong("Window");
+        Grid::new("settings-window").num_columns(2).show(ui, |ui| {
+            ui.label("Interface size");
+            let mut percent = (self.draft.zoom * 100.0).round();
+            let changed = ui
+                .add(
+                    DragValue::new(&mut percent)
+                        .range(MIN_ZOOM * 100.0..=MAX_ZOOM * 100.0)
+                        .speed(1.0)
+                        .suffix(" %"),
+                )
+                .hint(format!(
+                    "The size of all controls and texts, in steps of {:.0} %. Keys: \
+                     Ctrl+Alt+= larger, Ctrl+Alt+- smaller, Ctrl+Alt+0 100 %.",
+                    ZOOM_STEP * 100.0
+                ))
+                .changed();
+            if changed {
+                self.draft.zoom = clamp_zoom(percent / 100.0);
+            }
+            ui.end_row();
+
+            ui.label("Text");
+            ui.checkbox(&mut self.draft.larger_text, "Larger text")
+                .hint("All texts are 1.5 points larger. The controls keep their size.");
+            ui.end_row();
+
+            ui.label("At start");
+            ComboBox::from_id_salt("settings-start")
+                .selected_text(self.draft.start_with.label())
+                .show_ui(ui, |ui| {
+                    for choice in StartWith::ALL {
+                        ui.selectable_value(&mut self.draft.start_with, choice, choice.label());
+                    }
+                })
+                .response
+                .hint(
+                    "The project that opens when Sounder starts without a file. Without the \
+                     last project, the default template opens, else the demo.",
+                );
+            ui.end_row();
+        });
     }
 
     fn audio_section(&mut self, ui: &mut Ui) {
@@ -774,6 +825,7 @@ impl SettingsUi {
         controller.set_warp_new_loops(draft.warp_new_loops);
         controller.set_cue(draft.cue_output.then_some(draft.cue_volume));
         apply_theme(ctx, draft.theme);
+        apply_interface(ctx, &draft);
 
         if let Some(path) = &self.path
             && let Err(error) = draft.save(path)
@@ -794,6 +846,26 @@ pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
     ctx.set_theme(match theme {
         Theme::Dark => egui::ThemePreference::Dark,
         Theme::Light => egui::ThemePreference::Light,
+    });
+}
+
+/// Use the interface size and the text size of `settings` in the window.
+///
+/// egui's own zoom keys are off: Ctrl+=, Ctrl+- and Ctrl+0 zoom the timeline.
+pub fn apply_interface(ctx: &egui::Context, settings: &Settings) {
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+    ctx.set_zoom_factor(clamp_zoom(settings.zoom));
+    let extra = if settings.larger_text {
+        LARGER_TEXT
+    } else {
+        0.0
+    };
+    let defaults = egui::style::default_text_styles();
+    ctx.all_styles_mut(|style| {
+        for (text_style, font) in &defaults {
+            let font = egui::FontId::new(font.size + extra, font.family.clone());
+            style.text_styles.insert(text_style.clone(), font);
+        }
     });
 }
 

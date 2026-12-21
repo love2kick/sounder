@@ -39,7 +39,7 @@ use tracing_subscriber::EnvFilter;
 use crate::controller::Controller;
 use crate::importer::Importer;
 use crate::project_io::{ExportContent, ExportRequest, Mp3Options};
-use crate::settings::Settings;
+use crate::settings::{Settings, StartProject};
 use sounder_io::export::FileType;
 use sounder_io::mp3::MP3_RATES;
 
@@ -121,24 +121,39 @@ fn main() -> anyhow::Result<()> {
             .context("cannot start the audio output")?;
     }
     open_midi_ports(&mut controller, &settings);
-    let recovery = project_io::recovery_candidate(project.as_deref());
-    match &project {
-        Some(path) => {
-            if let Err(message) = controller.open_project(path) {
-                tracing::warn!(message, "Cannot open the project");
-            }
+    let window = !cli.mcp && !cli.console;
+    let template = project_io::default_template();
+    let demo = !cli.no_demo && !cli.mcp;
+    let start = match &project {
+        Some(path) => Some(StartProject::Project(path.clone())),
+        None if audio_files.is_empty() => {
+            // The last project opens only in the window: an agent or a
+            // script gets the same start each time.
+            let last = (window && !cli.no_demo)
+                .then(|| project_io::recent_projects().into_iter().next())
+                .flatten();
+            Some(settings.start_with.resolve(last, template.clone(), demo))
         }
-        None if audio_files.is_empty() => match project_io::default_template() {
-            // A default template replaces the demo at the start.
-            Some(template) => {
-                if let Err(message) = controller.new_from_template(&template) {
-                    tracing::warn!(message, "Cannot open the default template");
-                }
-            }
-            None if !cli.no_demo && !cli.mcp => load_demo(&mut controller),
-            None => {}
-        },
-        None => {}
+        None => None,
+    };
+    let start_file = match &start {
+        Some(StartProject::Project(path)) => Some(path.as_path()),
+        _ => None,
+    };
+    let mut recovery = project_io::recovery_candidate(start_file);
+    let last_start = project.is_none() && start_file.is_some();
+    if last_start {
+        // The autosave of an untitled project after a crash stays on offer
+        // when the last project opens.
+        recovery = recovery.or_else(|| project_io::recovery_candidate(None));
+    }
+    if let Some(start) = start
+        && !open_start(&mut controller, start, last_start)
+        && last_start
+    {
+        // The last project does not open: the next choice opens.
+        let next = settings.start_with.resolve(None, template, demo);
+        open_start(&mut controller, next, false);
     }
     controller.set_recovery(recovery);
     // Another Sounder with the same project: ask before both write one autosave.
@@ -320,6 +335,41 @@ fn export_headless(
         println!("Warning: {warning}");
     }
     Ok(())
+}
+
+/// Open the project of the start. With `last`, the project file is the last
+/// project and a start toast names it. Gives `false` if the project file does
+/// not open. A template or the demo that does not open is only a warning.
+fn open_start(controller: &mut Controller, start: StartProject, last: bool) -> bool {
+    match start {
+        StartProject::Project(path) => match controller.open_project(&path) {
+            Ok(()) => {
+                if last {
+                    controller.start_notice(format!(
+                        "Opened the last project {}. Settings → At start changes this.",
+                        path.file_stem().unwrap_or_default().to_string_lossy()
+                    ));
+                }
+                true
+            }
+            Err(message) => {
+                tracing::warn!(message, "Cannot open the project");
+                false
+            }
+        },
+        // A default template replaces the demo at the start.
+        StartProject::Template(template) => {
+            if let Err(message) = controller.new_from_template(&template) {
+                tracing::warn!(message, "Cannot open the default template");
+            }
+            true
+        }
+        StartProject::Demo => {
+            load_demo(controller);
+            true
+        }
+        StartProject::Empty => true,
+    }
 }
 
 /// Open the demo project as a template. A missing demo folder or an error is not fatal.

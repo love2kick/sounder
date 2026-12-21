@@ -321,6 +321,8 @@ pub enum Action {
     LoopRecordAllPasses(bool),
     /// Set if the clip editor opens the clip of a slot recording when it ends.
     OpenRecordedClip(bool),
+    /// Open a recent project. The window asks about unsaved changes first.
+    OpenRecentProject(std::path::PathBuf),
     /// Set the grid for the note starts of a recording.
     RecordQuantization(Quantization),
     /// Copy the MIDI clip of a slot (track, scene index) to the timeline at bar 1, four times.
@@ -786,6 +788,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::ShowDetail(_)
         | Action::EditNotes(_)
         | Action::OpenRecordedClip(_)
+        | Action::OpenRecentProject(_)
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)
         | Action::OpenSavePreset(_)

@@ -1102,6 +1102,42 @@ Expected:
 
 Result: date ____ · pass / fail · note ____
 
+### W-056 Window size, full screen, interface size and the last project
+
+Source: phase 118 (U-1, U-2, U-6).
+
+Done by: automatic in part
+(`interface_size_150_makes_the_session_header_larger_and_the_tabs_fit`,
+`interface_size_keys_change_the_zoom_and_keep_the_timeline_keys`,
+`f11_sends_the_full_screen_command`, `a_recent_project_button_opens_the_project` and
+the unit tests of `window_state` and `settings`). A person checks the real window
+manager and a second monitor.
+
+1. Remove `window:` from the settings file (or use a new user). Start Sounder.
+2. Press F11 two times. Open View → Full screen, then press F11.
+3. Press Ctrl+Alt+= three times, then Ctrl+Alt+0. Open Settings → Window and set
+   "Interface size" to 150 % and "Larger text" on.
+4. Make the window not maximized, give it a small size, move it. Close Sounder and
+   start it again.
+5. Move the window to a second monitor, close Sounder, remove the second monitor and
+   start Sounder again.
+6. Save a project, close Sounder and start it with no file.
+7. Make a new project (Ctrl+N). Look at the Session view.
+
+Expected:
+- Step 1: the window opens maximized (with the title bar).
+- Step 2: full screen goes on and off. The title bar goes away in full screen.
+- Step 3: the controls and texts get larger in steps of 10 %, Ctrl+Alt+0 gives 100 %.
+  150 % with larger text gives large text, and the view tabs fit the window.
+- Step 4: the window opens with the size and the place of step 4, and with the
+  interface size of step 3.
+- Step 5: the window opens inside the remaining monitor.
+- Step 6: the project of step 6 opens, and a toast names it.
+- Step 7: the hint shows "Recent projects" with up to three buttons. A click opens
+  the project.
+
+Result: date ____ · pass / fail · note ____
+
 ## K: Keyboard
 
 ### W-034 View tabs like a web browser

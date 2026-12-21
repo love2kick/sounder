@@ -71,6 +71,7 @@ mod ui_driver;
 mod wake_watch;
 mod warp_view;
 mod wave_editor;
+mod window_state;
 #[cfg(test)]
 mod window_tests;
 mod zones_page;
@@ -93,7 +94,7 @@ use crate::controller::{
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::settings::{
     DEFAULT_PANEL_HEIGHT, DetailTab, MAX_SIDE_PART, MIN_SIDE_PART, PANEL_HEIGHTS,
-    SIDE_BY_SIDE_WIDTH, ViewTab,
+    SIDE_BY_SIDE_WIDTH, ViewTab, ZOOM_STEP,
 };
 use actions::{AUDIO_EXTENSIONS, Action, EditAction, RangeEdit};
 use arrangement::ArrangementUi;
@@ -167,20 +168,17 @@ pub fn run(
     saved: crate::settings::Settings,
     settings_path: Option<PathBuf>,
 ) -> anyhow::Result<()> {
-    let settings = SettingsUi::new(saved, settings_path);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Sounder")
-            .with_inner_size(window_size_from_env().unwrap_or([1400.0, 860.0]))
-            .with_min_inner_size([640.0, 420.0])
-            .with_drag_and_drop(true),
+        viewport: window_state::main_builder(saved.window.as_ref(), window_size_from_env()),
         ..Default::default()
     };
+    let settings = SettingsUi::new(saved, settings_path);
     eframe::run_native(
         "Sounder",
         options,
         Box::new(|context| {
             settings::apply_theme(&context.egui_ctx, settings.theme());
+            settings::apply_interface(&context.egui_ctx, settings.saved());
             watch_terminate(context.egui_ctx.clone());
             Ok(Box::new(SounderApp::new(controller, settings)))
         }),
@@ -205,6 +203,24 @@ fn parse_window_size(text: &str) -> Option<[f32; 2]> {
             .filter(|v| (320.0..=8000.0).contains(v))
     };
     Some([side(width)?, side(height)?])
+}
+
+/// Give the font of small painted labels: the size of the `Small` text
+/// style, so that "Larger text" makes the labels larger too.
+fn small_font(style: &egui::Style) -> egui::FontId {
+    egui::TextStyle::Small.resolve(style)
+}
+
+/// Give the monospace font of small painted labels (see [`small_font`]).
+fn small_mono(style: &egui::Style) -> egui::FontId {
+    egui::FontId::monospace(small_font(style).size)
+}
+
+/// Give the newest recent projects for the buttons of an empty Session view.
+fn recent_buttons() -> Vec<PathBuf> {
+    let mut recent = crate::project_io::recent_projects();
+    recent.truncate(session::RECENT_BUTTONS);
+    recent
 }
 
 /// Set by `SIGTERM`: the window closes like the close button, without the
@@ -503,6 +519,10 @@ struct SounderApp {
     /// The thread that wakes the window for the news of the engine, or
     /// `None` before the first frame.
     wake_watch: Option<wake_watch::WakeWatch>,
+    /// The state of the main window for the settings.
+    window_watch: window_state::WindowWatch,
+    /// The state of the browser window for the settings, or `None` while it is closed.
+    browser_watch: Option<window_state::WindowWatch>,
 }
 
 impl SounderApp {
@@ -520,6 +540,10 @@ impl SounderApp {
         let saved = settings.saved();
         let same_project = saved.view_tabs_project.as_deref() == controller.project_path();
         let tabs = tabs::Tabs::new(&saved.view_tabs, same_project);
+        let window_watch =
+            window_state::WindowWatch::new(window_size_from_env().is_none(), saved.window, true);
+        let mut session = SessionUi::default();
+        session.recent_projects = recent_buttons();
         Self {
             project_loads: controller.project_loads(),
             controller: Some(controller),
@@ -533,7 +557,7 @@ impl SounderApp {
             view: View::from_env(),
             tabs,
             agent_input: false,
-            session: SessionUi::default(),
+            session,
             arrangement: ArrangementUi::default(),
             editor: ClipEditorUi::default(),
             keyboard: ComputerKeyboard::default(),
@@ -580,6 +604,8 @@ impl SounderApp {
             plugin_params: plugin_params::PluginParamsUi::default(),
             wave_editor: wave_editor::WaveEditorUi::default(),
             wake_watch: None,
+            window_watch,
+            browser_watch: None,
         }
     }
 
@@ -629,6 +655,7 @@ impl SounderApp {
         if loads != self.project_loads {
             self.project_loads = loads;
             self.tabs.retain(|_| false);
+            self.session.recent_projects = recent_buttons();
         }
         let project = controller.project();
         self.tabs.retain(|tab| match tab {
@@ -1157,12 +1184,22 @@ impl SounderApp {
         controller: &Controller,
         actions: &mut Vec<Action>,
     ) {
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Sounder browser")
-            .with_inner_size([340.0, 720.0]);
+        let saved = self.settings.saved().browser_window_state;
+        let enabled = window_size_from_env().is_none();
+        let watch = self
+            .browser_watch
+            .get_or_insert_with(|| window_state::WindowWatch::new(enabled, saved, false));
+        // The builder stays the same while the window is open: another
+        // builder would resize the window.
+        let builder = egui::ViewportBuilder::default().with_title("Sounder browser");
+        let builder = match watch.opened() {
+            Some(state) => window_state::restore(builder, &state, window_state::BROWSER_SIZE),
+            None => builder.with_inner_size(window_state::BROWSER_SIZE),
+        };
         let settings = self.settings.saved();
         let (track, channel) = (self.selected_track, self.devices.channel());
         let browser = &mut self.browser;
+        let mut save = None;
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("sounder browser window"),
             builder,
@@ -1174,11 +1211,16 @@ impl SounderApp {
                         ui, controller, browser, settings, track, channel, true, actions,
                     );
                 });
+                save = watch.update(ui.ctx());
                 if ui.input(|i| i.viewport().close_requested()) {
+                    save = save.or_else(|| watch.take_unsaved());
                     actions.push(Action::BrowserWindow(false));
                 }
             },
         );
+        if let Some(state) = save {
+            self.update_settings(move |s| s.browser_window_state = Some(state));
+        }
     }
 
     /// Keep a message in the log and show it as a toast.
@@ -1836,7 +1878,7 @@ impl SounderApp {
         file_request: &mut Option<FileRequest>,
     ) {
         if let Some(shortcut) = self.help.show(ctx) {
-            self.shortcut(shortcut, controller, actions, file_request);
+            self.shortcut(ctx, shortcut, controller, actions, file_request);
         }
     }
 
@@ -1923,7 +1965,7 @@ impl SounderApp {
         };
         match self.palette.show(ctx, &list) {
             Some(palette::Choice::Run(commands::Run::Shortcut(shortcut))) => {
-                self.shortcut(shortcut, controller, actions, file_request);
+                self.shortcut(ctx, shortcut, controller, actions, file_request);
             }
             Some(palette::Choice::Run(commands::Run::Action(action))) => actions.push(action),
             Some(palette::Choice::Run(commands::Run::Editor(command))) => {
@@ -1952,6 +1994,7 @@ impl SounderApp {
     /// Do the action of a global shortcut.
     fn shortcut(
         &mut self,
+        ctx: &egui::Context,
         shortcut: Shortcut,
         controller: &Controller,
         actions: &mut Vec<Action>,
@@ -2066,7 +2109,19 @@ impl SounderApp {
                     self.agents.show_panel = !self.agents.show_panel;
                 }
             }
+            Shortcut::FullScreen => window_state::toggle_fullscreen(ctx),
+            Shortcut::InterfaceLarger => self.set_zoom(ctx, |zoom| zoom + ZOOM_STEP),
+            Shortcut::InterfaceSmaller => self.set_zoom(ctx, |zoom| zoom - ZOOM_STEP),
+            Shortcut::InterfaceReset => self.set_zoom(ctx, |_| 1.0),
         }
+    }
+
+    /// Change the interface size, use it in the window and save it.
+    fn set_zoom(&mut self, ctx: &egui::Context, change: impl Fn(f32) -> f32) {
+        let zoom = crate::settings::clamp_zoom(change(self.settings.saved().zoom));
+        self.update_settings(move |s| s.zoom = zoom);
+        settings::apply_interface(ctx, self.settings.saved());
+        self.show_done(format!("Interface size {:.0} %.", zoom * 100.0));
     }
 
     fn status_bar(&mut self, ui: &mut Ui, controller: &Controller) {
@@ -2712,6 +2767,9 @@ impl eframe::App for SounderApp {
         }
         self.update_meters(&mut controller, seconds);
         self.escape_closes_window(&ctx);
+        if let Some(state) = self.window_watch.update(&ctx) {
+            self.update_settings(move |s| s.window = Some(state));
+        }
 
         self.watch_close_and_title(&ctx, &mut controller);
         // A removed track (also by undo) is not selected.
@@ -2751,7 +2809,7 @@ impl eframe::App for SounderApp {
                 &[]
             };
             for shortcut in ctx.input_mut(|input| shortcuts::pressed(input, own)) {
-                self.shortcut(shortcut, &controller, &mut actions, &mut file_request);
+                self.shortcut(&ctx, shortcut, &controller, &mut actions, &mut file_request);
             }
             if ctx.input(|input| input.key_pressed(Key::Escape))
                 && (controller.learn_waiting().is_some()
@@ -2786,12 +2844,19 @@ impl eframe::App for SounderApp {
         let transport_rect = egui::Panel::top("transport")
             .show(ui, |ui| {
                 let mut menu_keys = Vec::new();
+                let mut view_choice = None;
+                let zoom = self.settings.saved().zoom;
+                let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 if let Some(request) = file::menu(ui, &mut self.file, |ui| {
                     menu_keys = edit_menu(ui, &mut actions);
+                    view_choice = view_menu(ui, zoom, fullscreen);
                 }) {
                     file_request = Some(request);
                 }
                 self.menu_keys.extend(menu_keys);
+                if let Some(shortcut) = view_choice {
+                    self.shortcut(&ctx, shortcut, &controller, &mut actions, &mut file_request);
+                }
                 let automation = transport::RecordButtons {
                     arrangement: controller.is_arrangement_recording(),
                     write: controller.automation_write(),
@@ -2912,6 +2977,11 @@ impl eframe::App for SounderApp {
         // The browser takes the full height at the left, as in Live: the list
         // shows more rows, and the detail area starts at its right side.
         let mut browser_rect = None;
+        let saved = self.settings.saved();
+        if !(saved.show_browser && saved.browser_window) {
+            // The next open of the browser window uses the saved state.
+            self.browser_watch = None;
+        }
         let saved = self.settings.saved();
         if saved.show_browser && saved.browser_window {
             self.browser_window(&ctx, &controller, &mut actions);
@@ -3462,6 +3532,10 @@ impl eframe::App for SounderApp {
                     self.update_settings(move |s| s.show_browser = show);
                     continue;
                 }
+                Action::OpenRecentProject(path) => {
+                    self.file_request(&ctx, &mut controller, FileRequest::OpenPath(path));
+                    continue;
+                }
                 Action::BrowserWindow(window) => {
                     self.update_settings(move |s| {
                         s.browser_window = window;
@@ -3589,6 +3663,12 @@ impl eframe::App for SounderApp {
     }
 
     fn on_exit(&mut self) {
+        if let Some(state) = self.window_watch.take_unsaved() {
+            self.update_settings(move |s| s.window = Some(state));
+        }
+        if let Some(state) = self.browser_watch.as_mut().and_then(|w| w.take_unsaved()) {
+            self.update_settings(move |s| s.browser_window_state = Some(state));
+        }
         if let Some(controller) = self.controller.take() {
             controller.shutdown();
         }
@@ -3633,6 +3713,48 @@ fn edit_menu(ui: &mut Ui, actions: &mut Vec<Action>) -> Vec<egui::Event> {
     .response
     .hint("Undo, copy and paste. They act on the place that has the edit keys (status bar).");
     events
+}
+
+/// Show the View menu: the full screen and the interface size. Give the
+/// shortcut of the chosen item.
+fn view_menu(ui: &mut Ui, zoom: f32, fullscreen: bool) -> Option<Shortcut> {
+    let mut chosen = None;
+    ui.menu_button("View", |ui| {
+        let full = egui::Button::new("Full screen")
+            .shortcut_text("F11")
+            .selected(fullscreen);
+        if ui.add(full).clicked() {
+            chosen = Some(Shortcut::FullScreen);
+        }
+        ui.separator();
+        ui.weak(format!("Interface size {:.0} %", zoom * 100.0));
+        for (label, keys, shortcut) in [
+            ("Larger interface", "Ctrl+Alt+=", Shortcut::InterfaceLarger),
+            (
+                "Smaller interface",
+                "Ctrl+Alt+-",
+                Shortcut::InterfaceSmaller,
+            ),
+            (
+                "Interface size 100 %",
+                "Ctrl+Alt+0",
+                Shortcut::InterfaceReset,
+            ),
+        ] {
+            if ui
+                .add(egui::Button::new(label).shortcut_text(keys))
+                .clicked()
+            {
+                chosen = Some(shortcut);
+            }
+        }
+        if chosen.is_some() {
+            ui.close();
+        }
+    })
+    .response
+    .hint("Full screen and the size of the interface. Settings → Window has more.");
+    chosen
 }
 
 /// Change the clipboard events of the window system into the keys Ctrl+C,

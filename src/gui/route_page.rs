@@ -402,7 +402,7 @@ fn level_label(
             rect.center(),
             Align2::CENTER_CENTER,
             level_text(level),
-            FontId::proportional(9.5),
+            super::small_font(ui.style()),
             visuals.text_color(),
         );
     } else {

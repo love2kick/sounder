@@ -234,7 +234,7 @@ pub fn knob_scaled(
             rect.right_top() + vec2(0.0, 12.0 * geometry.scale),
             Align2::RIGHT_TOP,
             text.mark,
-            FontId::proportional(9.0),
+            egui::TextStyle::Small.resolve(ui.style()),
             visuals.warn_fg_color,
         );
     }

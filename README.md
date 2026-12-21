@@ -37,8 +37,8 @@ Arrangement view with a timeline, tracks, devices and a mixer.
 
 ```sh
 cargo build --release
-cargo run --release                              # the window with the demo project
-cargo run --release -- --no-demo                 # the window with an empty project
+cargo run --release                              # the window with the last project (first start: the demo)
+cargo run --release -- --no-demo                 # the window without the last project and the demo
 cargo run --release -- song.sounder              # the window with a project file
 cargo run --release -- drums.wav bass.flac       # the window with two files
 cargo run --release -- --console                 # text commands in the console
@@ -62,10 +62,15 @@ and tells which steps the window tests do automatically.
 
 Quick start:
 
-- `cargo run --release` opens the window with the demo project. Press Space
-  to play. Press F1 for the keyboard shortcuts.
+- `cargo run --release` opens the window with the demo project at the first
+  start, then with the last project. Press Space to play. Press F1 for the
+  keyboard shortcuts.
+- The window opens maximized at the first start, then as you left it. F11
+  turns the full screen on or off. Ctrl+Alt+= and Ctrl+Alt+- change the
+  interface size, Ctrl+Alt+0 sets 100 % (also in the View menu).
 - "Settings" in the status bar (Ctrl+,) selects the audio and MIDI devices,
-  the theme and the worker threads. Each change applies at once.
+  the interface size, the project at the start, the theme and the worker
+  threads. Each change applies at once.
 - `cargo run --release -- --console` gives the text commands. Type `help`.
 - Right-click a track header, a mixer strip, a device box or an empty area
   to add or remove tracks, instruments and effects.
@@ -202,7 +207,9 @@ opens these windows at the start. The window names are `mappings`, `history`,
 `help`, `whats_new`, `palette`, `settings`, `agent` (the agent panel) and
 `messages`.
 `SOUNDER_WINDOW_SIZE=1920x1080` sets the start size of the window in points
-(each side 320 to 8000), for screenshots of other sizes.
+(each side 320 to 8000), for screenshots of other sizes. It wins over the
+saved window state: the window is not maximized, and Sounder does not save the
+window state of this run.
 `SOUNDER_FRAME_STATS=5` logs the frame times of the window every 5 s (frames,
 frame rate, mean, 95th percentile and maximum of the Sounder code time and of
 the full frame CPU time).

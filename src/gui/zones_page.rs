@@ -13,8 +13,8 @@
 //!   group, loop.
 
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    self, Align2, Color32, CursorIcon, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use sounder_core::zones::{MAX_GROUPS, ZoneDef, ZoneMap};
 use sounder_engine::TrackId;
@@ -253,7 +253,7 @@ fn zone_map(
                 pos2(x + 2.0, map_rect.bottom() - 1.0),
                 Align2::LEFT_BOTTOM,
                 key_name(key),
-                FontId::proportional(9.0),
+                super::small_font(ui.style()),
                 visuals.weak_text_color(),
             );
         }
@@ -282,7 +282,7 @@ fn zone_map(
                 r.left_top() + vec2(2.0, 1.0),
                 Align2::LEFT_TOP,
                 &zone.name,
-                FontId::proportional(9.0),
+                super::small_font(ui.style()),
                 visuals.text_color(),
             );
         }

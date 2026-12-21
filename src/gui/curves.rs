@@ -412,7 +412,7 @@ fn handle(ui: &mut Ui, id: Id, center: eframe::egui::Pos2, label: &str) -> efram
         center,
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(9.0),
+        super::small_font(ui.style()),
         ui.visuals().extreme_bg_color,
     );
     response
