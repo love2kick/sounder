@@ -1688,6 +1688,11 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
+        // Until the exec, the child has the name of the test thread.
+        let start = std::time::Instant::now();
+        while !project_io::process_runs(other.id()) && start.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let autosave = project_io::autosave_path(Some(&path));
         std::fs::write(project_io::lock_path(&autosave), other.id().to_string()).unwrap();
         std::fs::write(&autosave, "the autosave of the other Sounder").unwrap();
