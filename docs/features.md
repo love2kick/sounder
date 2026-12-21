@@ -1,0 +1,112 @@
+# Sounder features
+
+This file lists the functions of Sounder in short. The user guide
+([user-guide.md](user-guide.md)) tells how to use each function. The
+architecture ([architecture.md](architecture.md)) tells how each function
+works inside.
+
+## Goals
+
+- Play audio clips and MIDI clips in time with a global tempo.
+- Start and stop clips in a grid (Session view).
+- Record and edit clips on a timeline (Arrangement view).
+- Send each track through a chain of devices (instruments and effects).
+- Mix the tracks to one master output.
+- Keep the audio thread real-time safe: no memory allocation, no locks and no
+  file access in the audio callback.
+
+## Functions
+
+- **Session view**: a grid of clip slots and scenes. Launch modes, launch
+  grids, follow actions, legato, scene tempo and time signature.
+- **Arrangement view**: a timeline with clips, time selection, split, trim,
+  ripple edits, locators, tempo points, loop, scrub and an overview strip.
+  Arrangement recording of the audio input and of the session clips.
+- **Clip editor**: a piano roll with note tools, transformations and
+  generators, a step view for drum clips, clip envelopes, warp markers and
+  audio edits.
+- **Instruments**: Synth v2, the classic synth, the sampler with zones, the
+  drum machine with a step sequencer and kits, the external instrument, and
+  five Sounder synths (Sketch, Mono, Supernova, FM6, Workstation) with the
+  Mod kit. Sounder Patch is a modular patch system for instruments and
+  effects.
+- **Effects**: EQ, compressor, glue compressor, multiband compressor,
+  limiter, gate, saturator, overdrive, redux, filters, auto filter, auto pan,
+  chorus and ensemble, phaser and flanger, delays, grain delay, filter delay,
+  beat repeat, reverb, convolution reverb, vocoder, spectrum analyzer, tuner
+  and utility. MIDI effects and modulators (LFO, envelope follower, steps,
+  random).
+- **Racks**: audio effect racks, MIDI effect racks, instrument racks and drum
+  pad chains, with macros.
+- **Mixer**: volume, pan, mute, solo, sends, return tracks, group tracks,
+  side-chains, track delay, crossfader, freeze, flatten and bounce.
+- **Automation**: automation lanes, automation recording, clip envelopes.
+- **Plugins**: CLAP and VST3 plugins with plugin windows and presets. A
+  plugin can run in a process of its own, so its crash does not stop Sounder.
+- **Audio**: import of WAV, FLAC, MP3, AAC, AIFF and ALAC files, warp
+  (time-stretch) with modes, streaming of long files from disk, audio
+  recording with takes.
+- **MIDI**: MIDI input and output, MIDI learn, computer key mappings, MIDI
+  clock, MIDI file import and export, Mackie Control and Launchpad control
+  surfaces.
+- **Projects**: project files with versions and migration, autosave and
+  recovery, backups, templates, collect.
+- **Export**: WAV, FLAC and MP3, with dither, bar ranges, stems and session
+  clips. An offline render with the worker pool.
+- **Window**: three themes (Dark, Light, High contrast), interface size, a
+  browser with search and preview, an info view, an undo history, a command
+  palette.
+- **Console**: all functions as text commands (`sounder --console`).
+- **AI agents**: an MCP server with tools for each function and an analysis
+  of the sound for agents that cannot hear (see [mcp.md](mcp.md)).
+- **Real time**: no allocation, no lock and no file access on the audio
+  thread. A worker pool for the tracks.
+
+## Quick tour
+
+- `cargo run --release` opens the window with the demo project at the first
+  start, then with the last project. Press Space to play. Press F1 for the
+  keyboard shortcuts.
+- The window opens maximized at the first start, then as you left it. F11
+  turns the full screen on or off. Ctrl+Alt+= and Ctrl+Alt+- change the
+  interface size, Ctrl+Alt+0 sets 100 % (also in the View menu).
+- "Settings" in the status bar (Ctrl+,) selects the audio and MIDI devices,
+  the interface size, the project at the start, the theme (Dark, Light or
+  High contrast) and the worker threads. Each change applies at once.
+- `cargo run --release -- --console` gives the text commands. Type `help`.
+- Right-click a track header, a mixer strip, a device box or an empty area
+  to add or remove tracks, instruments and effects.
+- Use racks for parallel chains with macros: "Audio effect rack", "MIDI
+  effect rack" and "Instrument rack" in the browser, or Ctrl+G on a selected
+  device. A drum pad can have its own effect chain.
+- Click a device box to select it: Delete, Ctrl+D, Ctrl+C, Ctrl+X and Ctrl+V
+  remove, duplicate, copy, cut and paste it. Drag the name of a device to move
+  it (Ctrl: copy), also to a track header or a clip slot.
+- In the Arrangement view, drag on an empty part of a track to select a time
+  range (Shift: more tracks). Ctrl+C, Ctrl+X, Ctrl+D and Delete act on the
+  range or on the selected clips. Ctrl+V pastes at the insert marker, and
+  "Clipboard: …" in the status bar shows the copy.
+- The overview strip above the ruler shows the full song: drag its frame to
+  move the view, drag a frame edge to zoom. Shift and a drag on the ruler
+  scrub (the audio under the pointer plays). Alt+Left and Alt+Right move the
+  selected clips by one grid step (Shift: one bar). Ctrl+Delete deletes the
+  time selection on all tracks and closes the gap. "Ripple" makes a clip
+  delete or move close the gap on its track. Ctrl+click on S solos one track.
+- The browser at the left (Ctrl+Alt+B, search with Ctrl+F) has all
+  instruments, effects, plugins, presets, drum kits and samples. Double-click
+  an item or drag it to a track, a chain, a slot or a pad. Add your sample
+  folders in Settings.
+- The info view above the status bar (F2) tells what the control under the
+  pointer does. "History" (Ctrl+H) shows the undo history.
+- Right-click a control → "MIDI learn" or "Map computer key". The window
+  "Mappings" (Ctrl+Shift+M) lists all connections.
+- Settings → Controllers: a Mackie Control surface (faders, pans, mute, solo,
+  arm, select, banks, transport, display, meters) and a Launchpad X, Mini MK3
+  or Pro MK3 (the Session grid with launch, scene launch and arrows).
+- File → "Save as template…" and "New from template". The template "Default"
+  starts each new project.
+- Export (Ctrl+Shift+R) to WAV or FLAC, with dither, for a bar range, as
+  stems or as one file for each session clip.
+- AI agents use Sounder through MCP: `sounder --mcp` (no window, standard
+  input and output), or Settings → Agents → "Allow MCP connections" (HTTP on
+  `127.0.0.1` with a token). See "Use Sounder with an AI agent" in the user guide.

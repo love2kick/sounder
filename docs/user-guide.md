@@ -4,8 +4,8 @@ Sounder is an audio sequencer and digital audio workstation (DAW). The model
 for the workflow is Ableton Live: a Session view with clips, an Arrangement
 view with a timeline, tracks, devices and a mixer.
 
-This guide tells you how to install and use Sounder. The `README.md` file
-tells developers how Sounder works inside.
+This guide tells you how to install and use Sounder. The file
+[`architecture.md`](architecture.md) tells developers how Sounder works inside.
 
 ## Contents
 

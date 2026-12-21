@@ -1,0 +1,140 @@
+# Sounder development
+
+This file has the details of the development work: the synth plugins, the
+release package, the checks, the build profiles and the window screenshots.
+The rules for each change and the short list of commands are in
+[AGENTS.md](../AGENTS.md). The architecture is in [architecture.md](architecture.md).
+
+## Synth plugins
+
+The synths of Sounder are CLAP plugins in the workspace. Each synth has two
+crates: `sounder-<name>` (a library with the sound, on `sounder-synths`) and
+`sounder-<name>-clap` (a `cdylib` with only `export_synth!`, the plugin file
+for other hosts). The Sounder program links the libraries and registers them
+as built-in plugins (`register_builtin_synths` in `src/controller/plugins.rs`):
+it does not load their `.clap` files. Two `clap_entry` symbols in one program
+do not link, so the libraries must not call `export_synth!`.
+
+1. Write the parameter list (`ParamSpec`, stable IDs) and the sound
+   (`SynthEngine`: `note_on`, `note_off`, `set_param`, `render`).
+2. Describe the plugin (`SynthDef`). Call `export_synth!` in the `-clap` crate,
+   and add the synth to `register_builtin_synths`.
+3. The shared code does the CLAP part: parameters and their text, the state
+   (UTF-8 text, `sounder-synth 1` and one `ID value` line for each
+   parameter), events at the exact frame, the sustain pedal, the transport.
+   A synth can also save an extra state (`SynthDef::EXTRA_STATE`, lines
+   `x <index> <value>`), for example the motion recordings of Supernova or
+   the voice name of FM6. A synth with the Mod kit (`SynthDef::KIT`) keeps
+   its routes in the line `kit 1 <RON>`, a synth with user wavetables
+   (`SynthDef::WAVES`, Supernova) keeps its tables in the line `waves <N>
+   <RON>`. The main thread makes the band-limited tables, and the audio
+   thread gets the kit and the tables through a lock-free mailbox
+   (`sounder_synths::mailbox`). A synth that has data files next to its plugin
+   file (the samples of Workstation) gets the plugin path from
+   `SynthDef::set_bundle_path`. The MIDI channel of a note goes to
+   `SynthEngine::note_on_channel` and `note_off_channel`.
+4. Test the engine with `sounder_synths::testing` (offline render, pitch,
+   aliasing, bad samples) and through the CLAP host (`sounder-plugin`
+   tests). Add a `criterion` benchmark.
+
+Build the plugin files for other hosts:
+
+```sh
+scripts/build-plugins.sh release    # target/release/plugins/<Name>.clap
+```
+
+Sounder does not scan the `plugins` folder next to the program. A `.clap`
+file of a Sounder synth in a CLAP folder is "Not used" (Settings → Plugins):
+the built-in synth plays. The factory presets are files in `presets/<plugin ID>/`.
+A test of each synth compares them with the presets in the code. Run
+`SOUNDER_WRITE_PRESETS=1 cargo test -p <crate>` to write them again.
+
+The built-in devices use the same preset files in `presets/builtin.<kind>/`.
+Their state is a text with one `<parameter name> = <value>` line for each
+parameter. A missing name gets the default value. The table of the factory
+presets is in `src/factory_presets.rs`: run
+`SOUNDER_WRITE_PRESETS=1 cargo test --bin sounder factory` to write the files.
+
+## Release package
+
+```sh
+scripts/package.sh          # target/package/sounder-<version>-<os>-<arch>.tar.gz
+```
+
+The package has the program (built with the `dist` profile: thin LTO, one
+codegen unit, no symbols), the synth plugin files for other hosts and the Workstation samples (`plugins/`), the factory
+presets (`presets/`), the `demo` folder, `README.md` and the documents of `docs/`.
+Extract it and start `./sounder` in the extracted folder.
+
+The workflow `.github/workflows/release.yml` builds the packages for Linux,
+macOS and Windows on GitHub. Start it by hand or with a version tag (`v*`).
+
+## Checks
+
+Run these checks before each commit. The CI runs the same checks.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+The window tests (`src/gui/window_tests.rs`) are part of `cargo test`. They start the
+real window with `egui_kittest`, without a display and without an audio device, and
+click, drag and press keys like a person. `cargo test window_tests` runs only them.
+`cargo test window_tests -- --ignored` runs the tests of known defects, which fail
+until their fix.
+
+Build profiles for development (phase 122, i5-1145G7, 4 cores):
+
+- `cargo build --profile fast` makes `target/fast/sounder`: a release build with
+  incremental builds and 16 codegen units. After a one-line change in
+  `src/gui/session.rs` it takes 40 s, `cargo build --release` takes 76 s. The first
+  fast build takes 6 min. The fast program is about 12 % slower (the export of
+  `tbm_v3.sounder`: 20.0 s against 17.8 s, the same bytes). Use `--release` or
+  `--profile dist` for measurements and packages.
+- The tests build the dependencies with `opt-level = 2` (`[profile.dev.package."*"]`).
+  `cargo test --workspace` runs in 347 s instead of 393 s, the build after a one-line
+  change takes about 6 s with both settings. The first build of the dependencies
+  takes 6.5 min instead of about 1 min. The window tests wait for a worker at least
+  400 frames and at least 20 s (`WAIT_TIME`): the frames are faster with optimized
+  dependencies, and 400 frames can end before an export of the unoptimized engine.
+
+The frame budget test measures the time of the Sounder code of one frame (the
+mean of 200 frames) with the demo in each view (budget 1.5 ms) and with the
+device panel of each synth (budget 2.5 ms), and prints a table. It is a timing
+test and does not run with the other tests:
+
+```sh
+cargo test --release -- --ignored frame_budget --nocapture
+```
+
+Screenshot of the window for a check (no X11 capture, so other windows are
+never in the picture):
+
+```sh
+SOUNDER_SCREENSHOT=/tmp/shot.png SOUNDER_SCREENSHOT_DELAY=4 SOUNDER_SCREENSHOT_EXIT=1 \
+    cargo run --release
+```
+
+The window saves its own content as a PNG file after the delay (default 3 s)
+and closes if `SOUNDER_SCREENSHOT_EXIT` is set. With unsaved changes the
+window asks for a save first. `SOUNDER_SCREENSHOT_EXIT=discard` closes without
+the question and loses the changes. `SOUNDER_VIEW=arrangement`
+(or `mixer`) selects the view at the start. `SOUNDER_VIEW=clip` with
+`SOUNDER_CLIP` opens that clip as a view tab. `SOUNDER_WINDOWS=mappings,history`
+opens these windows at the start. The window names are `mappings`, `history`,
+`help`, `whats_new`, `palette`, `settings`, `agent` (the agent panel) and
+`messages`.
+`SOUNDER_WINDOW_SIZE=1920x1080` sets the start size of the window in points
+(each side 320 to 8000), for screenshots of other sizes. It wins over the
+saved window state: the window is not maximized, and Sounder does not save the
+window state of this run.
+`SOUNDER_FRAME_STATS=5` logs the frame times of the window every 5 s (frames,
+frame rate, mean, 95th percentile and maximum of the Sounder code time and of
+the full frame CPU time).
+`SOUNDER_BROWSE` is the text in the browser search at the start. The first
+result is selected, as Enter in the search does.
+`SOUNDER_PALETTE` is the text in the command
+palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
+only if `SOUNDER_WINDOWS` names it.

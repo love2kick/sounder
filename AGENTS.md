@@ -1,0 +1,226 @@
+# AGENTS.md
+
+This file is for developers and coding agents that change Sounder. It has the
+development rules, the workspace layout and the commands. It is the one
+source of these rules: other files link here.
+
+- An agent that **uses** Sounder to make music (through MCP or the console)
+  reads the skill [`.claude/skills/sounder/SKILL.md`](.claude/skills/sounder/SKILL.md).
+- The architecture is in [docs/architecture.md](docs/architecture.md), the MCP
+  server in [docs/mcp.md](docs/mcp.md), the build details in
+  [docs/development.md](docs/development.md), the terms in
+  [docs/terms.md](docs/terms.md).
+
+## Project
+
+Sounder is a DAW in Rust, modeled on Ableton Live: Session view, Arrangement
+view, tracks, devices, a mixer. It has an `egui`/`eframe` 0.38 window, a
+console mode, a real-time audio engine, its own synths, a CLAP and VST3
+plugin host and an MCP server for AI agents. Linux is the tested platform.
+
+## Workspace layout
+
+The root crate `sounder` is the program. The library crates are in `crates/`.
+
+| Crate | Role |
+|-------|------|
+| `sounder-core` | Shared types: time, tempo map, sample buffers, IDs, errors, wavetable makers (`wavedit`). |
+| `sounder-model` | Project model and project file (RON): tracks, clips, devices, automation, racks, routing, note transforms and generators. `FORMAT_VERSION` and `migrate` are in `src/project_file.rs`. |
+| `sounder-engine` | Real-time engine: render graph, transport, playback, mixer, racks, routing, worker pool, offline render. |
+| `sounder-dsp` | Built-in devices: synths, sampler, drum machine, effects, filters, wavetables, analysis (loudness, onsets, pitch). |
+| `sounder-modkit` | Mod kit: the modulation system of the Sounder synths. |
+| `sounder-patch` | Sounder Patch: the modular patch system (interpreter, no JIT). |
+| `sounder-io` | Audio driver (`cpal`), MIDI, file import, recording, WAV, FLAC and MP3 export, real-time priority. |
+| `sounder-plugin` | CLAP (`clack-host`) and VST3 host: scan, catalog, instances, plugin processes. |
+| `sounder-ui` | Shared widgets: knobs, graphs, spectrum. |
+| `sounder-synths` | Shared code of the Sounder synths: CLAP glue, parameters, state, voices, test harness (`testing`). |
+| `sounder-sketch`, `sounder-mono`, `sounder-supernova`, `sounder-fm6`, `sounder-workstation` | The Sounder synths (libraries). The program links them as built-in plugins. |
+| `sounder-<synth>-clap` | The `.clap` file of each synth for other hosts. Only `export_synth!`. |
+| `sounder-test-plugins` | CLAP and VST3 test plugins for the tests. |
+
+`sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
+
+Modules of the program (`src/`):
+
+| Path | Role |
+|------|------|
+| `main.rs`, `cli.rs` | Start, command line flags (`clap`). |
+| `controller/` | Owns the project and the engine handle. All edits go through it: tracks, devices, clips, timeline, automation, mixing, racks, presets, plugins, undo, project load and save, export. The window, the console and MCP call the same functions. |
+| `gui/` | The window: views, device panels, synth panels, browser, settings, agent panel. Window tests in `gui/window_tests.rs`. |
+| `mcp/` | MCP server: tools, envelope, render analysis, synth tools, companion mode, path checks. |
+| `console.rs`, `console_app.rs`, `views.rs` | Console command parser, command loop, text views. |
+| `project_io.rs`, `importer.rs`, `overview.rs` | Data folders, autosave, templates, export jobs, background import, waveform overviews. |
+| `browser.rs`, `presets.rs`, `factory_presets.rs`, `kit.rs` | Browser catalog, preset files, factory presets, drum kits. |
+| `settings.rs`, `midi_io.rs`, `midi_file.rs`, `warp_render.rs`, `audio_edit.rs` | Settings file, MIDI ports, MIDI files, warp renders, audio edits. |
+
+Other folders: `presets/` (factory presets), `demo/` (demo songs and their
+MCP build scripts), `impulses/` (reverb impulses), `scripts/` (package and
+plugin builds), `tests/mcp.rs` (MCP end-to-end tests), `docs/`.
+
+The full file table is in [docs/architecture.md](docs/architecture.md#project-structure).
+
+## Commands
+
+Toolchain: Rust 1.95 or later (MSRV 1.95 in `Cargo.toml` and `clippy.toml`),
+edition 2024. On Linux, install `libasound2-dev` and `libwayland-dev`.
+
+The full check before a commit:
+
+```sh
+cargo fmt --all --check && cargo clippy --workspace --all-targets -q -- -D warnings && cargo test --workspace --no-fail-fast && cargo build --release -q && scripts/package.sh
+```
+
+The CI (`.github/workflows/ci.yml`) runs format, clippy and
+`cargo test --workspace`, and the engine tests in a release build
+(`cargo test --release -p sounder-engine`).
+
+| Task | Command |
+|------|---------|
+| Fast local release build | `cargo build --profile fast` (makes `target/fast/sounder`) |
+| Release package | `scripts/package.sh` (profile `dist`) |
+| Window tests only | `cargo test window_tests` |
+| Frame budget (timing, ignored) | `cargo test --release -- --ignored frame_budget --nocapture` |
+| MCP end-to-end tests | `cargo test --test mcp` |
+| Benchmarks (`criterion`) | `cargo bench -p sounder-engine`, `cargo bench -p sounder-supernova` (also `sounder-dsp`, `-fm6`, `-mono`, `-sketch`, `-workstation`, `-patch`) |
+| Write the MCP schema snapshot | `SOUNDER_UPDATE_SNAPSHOT=1 cargo test tool_schemas_match_snapshot` |
+| Write the factory presets | `SOUNDER_WRITE_PRESETS=1 cargo test --bin sounder factory`, or `SOUNDER_WRITE_PRESETS=1 cargo test -p <synth crate>` |
+| Synth plugin files for other hosts | `scripts/build-plugins.sh release` |
+
+`cargo test --workspace` takes about 6 minutes on 4 cores. The dependencies
+build with `opt-level = 2` in the dev profile. The `fast` profile program is
+about 12 % slower than `--release`: use `--release` or `dist` for
+measurements. Details are in [docs/development.md](docs/development.md#checks).
+
+## Development rules
+
+- Run the full check before each commit. All checks must pass with no
+  warning.
+- Each fix and each new function has a test.
+- Each public item has a doc comment. The lint `missing_docs` checks it.
+- Do not use `unwrap` outside tests (clippy `unwrap_used`). No `dbg!`, no
+  `todo!`. `unsafe_op_in_unsafe_fn` is an error.
+- Add each new dependency to `[workspace.dependencies]` in the root
+  `Cargo.toml`. Crates use it with `name.workspace = true`.
+- Keep the output the same when you make code faster: compare the export of
+  the demo songs before and after (the same bytes, or name the difference).
+- Format: `rustfmt.toml` (style edition 2024, line width 100).
+
+### Real-time rules
+
+- Do not allocate or free memory, lock a mutex or read files on the audio
+  thread. Do not write logs from the audio thread.
+- Send data between the UI thread and the audio thread through lock-free
+  queues (`rtrb`). The UI thread compiles the render graph and sends it to
+  the audio thread. The audio thread sends the old graph back, so it never
+  frees memory.
+- In debug builds the audio callback runs inside `assert_no_alloc`: an
+  allocation stops the program. The tests `crates/sounder-engine/tests/realtime_safety.rs`,
+  `crates/sounder-patch/tests/realtime.rs` and the plugin tests do the same
+  check without an audio device.
+- Worker threads process tracks with the audio thread. Do the slow work
+  (import, warp renders, band-limited tables, plugin scans, exports) on the
+  controller thread or on worker threads, and give the audio thread the
+  result through a queue or a lock-free mailbox (`sounder_synths::mailbox`).
+- Synths render blocks (`Instrument::next_frames`). A change of the render
+  code must keep the output within the tolerance of the render tests.
+
+### Project file format
+
+- The current format is **23** (`FORMAT_VERSION` in
+  `crates/sounder-model/src/project_file.rs`). A file of a newer version gives
+  an error. Files of all older versions open.
+- A change of the saved data needs a new format version:
+  1. Increase `FORMAT_VERSION`.
+  2. Give the new fields a `serde` default, or change old files in `migrate`.
+  3. Add a test that loads a file of the old version and checks the default
+     (for example `track_heights_round_trip_and_version_21_files_have_the_default`).
+  4. Add a migration note to "Project files" in
+     [docs/architecture.md](docs/architecture.md#project-files): what the
+     version adds, what an old file gets, and "A version N-1 build cannot open
+     a version N file".
+- A change of a wavetable maker that changes the samples needs a new
+  `RECIPE_VERSION`.
+- Project files keep relative paths for the files next to the project.
+
+### MCP rules
+
+- Each tool answers with the envelope `{"summary", "result", "messages"}`
+  (`mcp::envelope`). The summary is always there. A list goes into
+  `result.items`.
+- Name the main fields of `result` of a tool in `ANSWER_FIELDS`
+  (`src/mcp/tools.rs`). The tool description shows them.
+- The tool inputs are types with `schemars` in `src/mcp/tools.rs`. After a
+  planned change of a schema, write the snapshot again
+  (`SOUNDER_UPDATE_SNAPSHOT=1 cargo test tool_schemas_match_snapshot`) and
+  commit `src/mcp/tools.snapshot.json`.
+- Tools call the same controller functions as the window and the console.
+  One tool call is one undo step ("Agent: <tool>").
+- Check each path with `mcp::paths::Roots`. Keep the limits (bars, render
+  length, notes for each call, file size) and the HTTP rules (loopback
+  only, bearer token, no `Origin` header).
+- Add tests: unit tests in `src/mcp/`, end-to-end tests in `tests/mcp.rs`
+  (an `rmcp` client drives `sounder --mcp --no-audio` with its own HOME).
+- Update the tool table in [docs/user-guide.md](docs/user-guide.md#17-use-sounder-with-an-ai-agent)
+  and the skill in `.claude/skills/sounder/` when a tool changes.
+
+### GUI rules
+
+- Test window changes with `egui_kittest` in `src/gui/window_tests.rs`: the
+  real window, no display, no audio device, clicks, drags and keys. Wait with
+  `wait_for` (frames and time), not with a fixed frame count.
+- Take colors from the theme tokens (`Palette::of` in `src/gui/theme.rs`),
+  not from literals. Text tokens keep a contrast of 4.5:1 in the dark, light
+  and high contrast themes. Weak text is only for hints.
+- The synth panels take their colors from their skin (`src/gui/synth_skin.rs`).
+- The arm, mute and solo buttons and the small track sliders come from
+  `src/gui/track_controls.rs` in all views.
+- Use the text styles and the label fonts of `src/gui/mod.rs`
+  (`label_font`), not fixed font sizes. The interface size must scale all
+  text.
+- Give each control a hint (the `Hint` trait in `src/gui/info.rs`) for the
+  tooltip and the info view.
+- Put new keyboard shortcuts in `src/gui/shortcuts.rs`, so the Help list
+  shows them.
+- For a screenshot of the window, use `SOUNDER_SCREENSHOT` (the window saves
+  its own content). Do not capture the X11 screen: other windows can be in
+  the picture. The variables are in [docs/development.md](docs/development.md#checks).
+
+### Documentation rules
+
+- Write all documentation in ASD-STE100 Simplified Technical English: short
+  sentences, active voice, one term for one thing (see
+  [docs/terms.md](docs/terms.md)), no filler words.
+- Write all code comments in English.
+- Doc comments: the first line is one sentence that tells what the item does.
+  Then the details, and `# Errors` and `# Panics` sections where they apply.
+  A comment in a function body tells why, not what.
+- Update the docs with the code:
+  - A change that users see: [docs/user-guide.md](docs/user-guide.md). The
+    MCP server gives this file to agents as the resource `sounder://user-guide`.
+  - A change inside: [docs/architecture.md](docs/architecture.md) or
+    [docs/mcp.md](docs/mcp.md).
+  - A test that needs a person: [docs/manual-tests.md](docs/manual-tests.md).
+    Each test has an ID with a section letter and a number (`W-061`: W window,
+    K keyboard, L listening, A audio hardware, M MIDI hardware, P plugins,
+    G AI agents, R release packages), the steps, the expected result, "Done
+    by" and a result line.
+
+## Safety rules for agents
+
+- Act on processes only by their PID: the PID that you started. Do not use
+  `pkill`, `killall` or `pgrep` with a name: the user can run Sounder too.
+- In automated runs, give Sounder its own HOME and XDG folders (for example
+  under a scratch folder): `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`,
+  `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`. Thus the settings,
+  the recent projects and the autosaves of the user do not change.
+- Do not use the real sound server in automated runs: use `--no-audio` and
+  set `PULSE_SERVER` and `PIPEWIRE_REMOTE` to paths in the scratch folder.
+- Do not download third-party plugins. Use the test plugins of
+  `sounder-test-plugins`.
+- Do not commit `.idea/`, `synthesizers.txt`, `dev_plan.md`, renders
+  (`*.wav`, `*.mp3` of the demo songs), `Agent/` folders or other local
+  files. Commit only when the user asks.
+- `dev_plan.md` is an internal file (git-ignored). Do not link to it from
+  the public docs.
+- `target/` can grow large. `cargo clean --profile dev` removes the debug
+  build.

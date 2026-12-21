@@ -19,3 +19,4 @@ dev_plan.md
 *.autosave
 *.autosave.lock
 /demo/*/*.mp3
+/docs/manual-tests.md

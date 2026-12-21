@@ -1,0 +1,79 @@
+# Sounder terms
+
+The documentation uses these terms. Each term has one meaning.
+
+| Term       | Meaning                                                                 |
+|------------|-------------------------------------------------------------------------|
+| Audio thread | The real-time thread that the audio driver calls to get samples.      |
+| Block      | The group of samples that the audio thread makes in one callback.       |
+| Graph block | A part of a block (at most 256 frames) that the render graph processes in one step. |
+| Worker thread | A thread of the worker pool that processes tracks with the audio thread. |
+| CPU load   | The processing time as a part of the audio time. At 100 %, the output has gaps. |
+| Settings file | The RON file with the user settings in the user configuration folder. |
+| Clip       | A part of audio or MIDI data that a track can play.                     |
+| Project file | A `.sounder` file: the model of a project as RON text, with paths to the audio files. |
+| Autosave   | A copy of a project with unsaved changes that Sounder writes every 30 seconds. |
+| Collect    | The copy of all audio files of a project into the `audio` folder of the project. |
+| Stem       | An export file with one track only.                                     |
+| Offline render | A render of the project by its own engine, without an audio device, faster than real time. |
+| Device     | A unit that changes or makes a signal: an instrument or an effect.      |
+| Track      | A line of clips with one device chain and one mixer channel.            |
+| Scene      | A row in the Session view. A scene starts one clip on each track.       |
+| Clip slot  | A cell of the Session view. It can hold a clip that the user launches.  |
+| Launch grid | The note value or bar count that launches and stops wait for (launch quantization). |
+| Launch mode | What a press and a release of a clip slot do: trigger, gate, toggle or repeat. |
+| Follow action | An action that launches another clip or scene by itself after a time. |
+| Legato     | A launch that continues at the play position of the clip that stops.  |
+| Group      | The full clip slots of a track next to each other, without an empty slot between them. |
+| Arrangement clip | A clip of a track on the timeline (timeline clip).               |
+| Timeline   | The Arrangement view: the clips of each track in time.                  |
+| Snap       | The grid that the positions of timeline edits go to.                    |
+| Split      | The cut of a clip into two clips at a position.                         |
+| Trim       | A change of the start or the end of a clip. The content stays in place. |
+| Undo step  | A copy of the project before an edit. Undo puts it back.                |
+| Warp       | The time-stretch of an audio clip, so it follows the project tempo.     |
+| Arrangement recording | The recording of the audio input and of the session clips onto the timeline. |
+| Transport  | The global play position, tempo and time signature.                     |
+| Tick       | The musical time unit: 1/960 of a quarter note.                         |
+| Beat       | One note value of the time signature denominator, for example a quarter note in 4/4. |
+| Loop       | A range of the timeline that the transport plays again and again.      |
+| Import     | The conversion of an audio file to the engine format: decode, sample rate conversion, storage. |
+| Cache file | A raw copy of a long audio file at the engine sample rate. The disk thread reads it. |
+| Stream cache | The set of chunk slots between the disk thread and the audio thread.  |
+| Render graph | The compiled mix that the audio thread processes without allocation. |
+| Channel    | The volume, pan, mute and solo of a track, a return track or the master track. |
+| Return track | A channel that gets its signal from the sends of the tracks.         |
+| Send       | A part of the track signal that goes to a return track.                 |
+| Pre-fader  | Before the volume, pan, mute and solo of a channel.                     |
+| Post-fader | After the volume, pan, mute and solo of a channel.                      |
+| Latency    | The delay of a device in frames.                                        |
+| Device chain | The devices of a channel, in signal order.                            |
+| Effect     | A device that changes or shows a signal, for example an EQ, a compressor, a delay or a tuner. |
+| Bypass     | The state of a device that is off: the signal goes around it.           |
+| Lookahead  | The delay of the compressor audio, so the gain falls before a peak arrives. |
+| MIDI track | A track with an instrument. MIDI clips give notes to the instrument.    |
+| Instrument | A device that makes sound from notes: the synth, the sampler or the drum machine. |
+| Pad        | One sound of the drum machine: a sample or a synthesized voice, played by one MIDI note. |
+| Step view  | The editor of a drum clip: a grid of pads and steps. It edits the notes of the clip. |
+| Arm        | The state of a track that records: a MIDI track gets the MIDI input, an audio track gets the audio input. |
+| Note       | A MIDI note in a clip: start, length, pitch, velocity and chance.      |
+| MIDI learn | A connection from a MIDI controller (CC) to a parameter.               |
+| Key mapping | A connection from a computer key to a parameter, a scene or a clip slot. |
+| Template   | A project file in the templates folder. A new project starts as a copy of it. |
+| Dither     | Low noise before the rounding to fewer bits. It removes the distortion of quiet signals. |
+| Info view  | The line above the status bar that tells what the control under the pointer does. |
+| Record quantization | The grid for the note starts of a recording.                   |
+| Piano roll | The editor of the notes of a MIDI clip: pitch from top to bottom, time from left to right. |
+| Quantize   | The move of notes toward a grid. The strength is the part of the way.   |
+| Automation lane | An envelope that changes one parameter of a track on the timeline. |
+| Clip envelope | An automation envelope of a slot clip. It repeats with the clip.     |
+| Point      | A position and a value on an automation lane.                           |
+| Override   | The state of a lane that a manual change turned off.                    |
+| Automation recording | The write of manual changes into lanes while the transport plays. |
+| Touch      | A series of changes of one parameter during automation recording.       |
+| UI thread  | The thread that shows the interface and reads user input.               |
+| CLAP       | An open plugin format for audio effects and instruments (`.clap` files). |
+| Plugin     | An external device in a `.clap` file or a `.vst3` bundle. A device or an instrument can be a plugin. |
+| VST3       | The plugin format of Steinberg (`.vst3` bundles). Sounder hosts it next to CLAP. |
+| Plugin state | The data that a plugin saves about itself (CLAP state extension). The project file keeps it. |
+| Stand-in   | A device in place of a plugin: a running plugin during a graph swap, or a missing plugin. |

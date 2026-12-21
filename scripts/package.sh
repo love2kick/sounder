@@ -38,7 +38,7 @@ cp -R presets "$stage/presets"
 git ls-files -z demo | tar --null -T - -cf - | tar -C "$stage" -xf -
 cp -R impulses "$stage/impulses"
 cp README.md "$stage/"
-cp docs/user-guide.md "$stage/docs/"
+cp docs/*.md "$stage/docs/"
 
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 echo "$out/$name.tar.gz"
