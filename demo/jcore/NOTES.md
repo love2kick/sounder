@@ -156,3 +156,130 @@ about -7.4 LUFS.
   was the loudest synth (`mix_audit`: hook and chip "low" under it, drop B -6.3 LUFS).
   At -22 dB it is "good" (47 % heard) and drop B is -7.2 LUFS, like drop A (-7.4 LUFS).
 - The song is -8.7 LUFS, true peak -1.3 dBTP, loudness range 4.2 LU.
+
+## v2 (2026-12-21)
+
+`build_jcore.py` now builds v2. The structure, the harmony, the Amen patterns, the hook
+and the master idea (tape soft clip before a light limiter) stay. The sections above
+describe v1; this section gives the changes. New files: `Neon Sakura Overdrive (J-Core).mp3`
+(320 kbit/s) and `Agent/Pictures/v2_*.png` (loudness, low end, stem panel).
+
+### The snare problem
+
+Cause (found with `render_variants` on the pad levels, `analyze_file`, `mix_audit`):
+
+- The v1 snare (`audio/drums/snare.wav`) is a noise burst: 75 % of its energy is over
+  4 kHz, 2 % in 500 Hz-2 kHz. With the snare pad at -48 dB, drop A changed only by
+  -2.8 dB at 8-20 kHz. The snare was a hiss under the open hats, not a backbeat.
+- The EQ of the Beat track cut its body (-10 dB under 180 Hz). The Amen EQ cut it too (-9 dB under 150 Hz).
+- In the breakdown the only snare was in the Amen, behind the 2.5 kHz low-pass
+  (bypass of the filter: +21 dB at 16 kHz).
+- Not the cause: the pad numbers, the mute, the sample paths, the side-chain (the drums are not ducked).
+
+Fix: a new "Snare" drum machine (kit `hardcore`): gated snare (pad 5, body), big clap
+(pad 4, tail cut to 260 ms) and tight snare (pad 3, crack and rolls) on 2 and 4 in all
+drops, on beat 3 (half time) in the breakdown. It is outside the Amen filter. EQ +4 dB at
+2.2 kHz, glue. The Amen kit is `acoustic-ish` with `snare_industrial` on pad 3.
+Result (`mix_audit`): snare 42 % "good" in drop A, 36 % "low" in the breakdown, 32 % "low" in drop B (v1: no audible part).
+
+### Tracks, synths and features
+
+| Track | Instrument | Features |
+|---|---|---|
+| Kick | Drum machine, kit `hardcore` | Hardcore kick (drop A, builds, outro), gabber kick (drop B). Sustain 0, decay 300 ms. |
+| Snare | Drum machine, kit `hardcore` | See above. |
+| Hats | Drum machine, kit `electro` | Open and closed metal hats, pedal hat, shaker, ride bell, clave, laser. |
+| Amen | Drum machine, kit `acoustic-ish` | 909 kick, industrial snare (+2 st, 220 ms), ride with a 600 Hz high-pass. +3 dB in drop B. |
+| FX hits | Drum machine, kit `hardcore` | Crash, reverse cymbal, riser hit, zap; pad 1 impact, pad 2 downer. |
+| Bass | Synth v2 | See "The bass". |
+| Reese | Synth v2 "Morph reese" | Drop B. Unison 6 (28 ct), FX 1 tube drive, kit LFO 3 (saw, 1 bar) on the table position, LFO 4 on the cutoff. Low cut 180 Hz. |
+| Hook | Supernova "Hyper Table Saw" | Factory table "Sync Saw", table unison 8, inserts hard drive and formant, kit Env 4 on the table position. |
+| Saw layer | Synth v2 "Hyper saw lead" | Unison 16 (spread 100 %), FX chain Hyper (dimension 80 %), Compressor as OTT, Distortion (tube). |
+| Piano | Workstation "Bright Piano" | As v1. |
+| FM chip | FM6, matrix of 8 operators | Square-like voice (op 2 at 2x with self feedback into op 1), bell chime (op 4 at 3.5x into op 3), sub sine (op 5), noise click (op 7). Redux 8 bit. |
+| FM bells | FM6 "Matrix Bell 8" | Intro, breakdown, outro. |
+| Mono arp | Mono | Note sequencer: 16 steps of root, fifth, octave (0 12 7 12 19 ...) on one held root per bar. Filter 2 SVF morph in series, kit LFO 3 (8 bars) on the cutoff, cutoff automation. |
+| Vox shots | Workstation, 4 zones | `vocal_check_this_out` (bar 23), `vocal_count_in` (into drop B), `vocal_word_up` (bar 104), `fx_alien_shot`. |
+| Cloud | Sounder Patch, factory "Granular cloud" | Sample 1 = `vocal_word_up.wav`, knob 1 (position) 0 %. Intro, breakdown, outro. |
+| Pad | Supernova "Table Glass Pad" | Factory table "Choir Ooh Aah", drawn kit LFO 5 (16 beats) on the table position. +4 dB in drop B. |
+| Whistle | Supernova "Vibrato Whistle" | As master v3 (-22 dB). |
+
+Breakdown bars 65-72 now play the chords of the drops under the filtered hook.
+The limiter gain is 2.5 dB in drop A and 0 dB in drop B.
+
+### The bass
+
+- Oscillator 1: a formula wavetable "Sakura growl" (64 frames, `wavetable_make`): a sine
+  with FM that grows with the frame and gets a saw part. Warp "Bend +". Oscillator 2:
+  factory "Sync Saw" with a "Phase dist" warp. Sub: sine, one octave down.
+- Voice route: oscillators → filter 1 (SVF morph) → FX 1 (fold) → FX 2 (hard drive) → out.
+  The sub goes directly to the output: the low end stays clean.
+- Movement: a drawn kit LFO 3 (1 bar) on the table position, kit LFO 4 (triangle, 2 bars)
+  on the filter morph, lane 1 (16ths) on the warp depth. Macro 1 (cutoff and fold) is
+  automated: 0.05-0.3 in build 1, 0.25-0.55 in drop A, 0.45-0.75 in drop A2, 0.5-0.75 in
+  drop B, 0.7-1.0 in drop B2.
+- Patterns as v1: offbeat 8ths, rolling octaves (drop A2, drop B), bounce (drop B2).
+  The bass is silent on each kick (`rhythm_check`, `masking`).
+- The reese of drop B plays a chord tone (F#3, G#3, E3, A3) over the bass, not the root:
+  the root one octave up made 1400 unisons with the octave notes of the bass.
+
+### Measurements (final export, `analyze_file`)
+
+- WAV: -8.4 LUFS, true peak -1.3 dBTP, LRA 3.9 LU, no clipped samples, 180.0 BPM.
+  Drop A -7.4 LUFS, drop B -7.1 LUFS, breakdown -9.3, intro -10.9, outro -11.2.
+  MP3: -8.4 LUFS, true peak -0.5 dBTP.
+- `mix_audit` 25-56: kick 43 %, snare 42 %, bass 50 % (good); hook 33 %, saw layer 30 %,
+  FM chip 29 %, piano 23 %, hats 20 %, Amen 16 %, pad 16 % (low).
+  57-72: snare 36 %, Amen 24 %, cloud 29 %, pad 38 % (low). 81-112: bass 46 %, hats 46 %
+  (good); kick 36 %, snare 32 %, hook 31 %, reese 23 %, Amen 21 % (low). No part is "not heard".
+- `masking`: all pairs are in 500 Hz-4 kHz. No pair in the low end. Bass silent on the kick.
+- `rhythm_check`: on the grid (+0.1 to +1.1 ms, spread 0.8-2.2 ms). Kick, snare, Amen punchy.
+- `repetition_check`: longest stretch without a change 1 bar; 4-bar repeats in the drops (90-94 %).
+- `music_check`: notes A major (0.86), 0 notes out of the scale, 0 bass notes outside the
+  chord, 52 clashes (round 2: 133). The audio fits E major (0.76) a little better than
+  A major (0.73); 15 of 128 bars differ (relative chords).
+
+### Rounds
+
+1. Cloud silent, reese, arp, vox and hats "not heard", drop B -6.6 LUFS. Levels up, drop B
+   limiter gain down. `music_check`: the speech zone on C4 out of the scale; zones moved to A4-A5.
+2. `render_variants` (3 values each, bars 81-84): snare volume -3/0/+3 dB (29/35/40 %
+   heard, 0 dB chosen), reese -9/-5/-2 dB (13/19/24 %, -2 dB), FM chip -14/-11/-8 dB
+   (29/34/40 %, -12 dB). The low end picture showed a constant line at 220 Hz (A3).
+3. `render_variants` on the Amen pads found it: the industrial snare body (+2 st), not the
+   ride. It is in the key; a decay of 220 ms keeps it short. Breakdown 65-72 to the drop chords.
+4. Amen +3 dB and limiter -0.5 dB in drop B, arp teaser on the piano chords. Export.
+
+### Tools that helped
+
+- `render_variants` with a pad level of -48 dB: it isolates one drum pad in the mix (snare cause, A3 tone).
+- `mix_audit`: the levels of all rounds. `rhythm_check`: snare and clap punchy and on the grid.
+- `render` with the low end and stem panel pictures: the A3 line and the silent cloud row.
+- `music_check`: the vocal zone key, the reese unisons, the hook against the breakdown chords.
+- `synth_patch_write` (params, route, fm_routing, sequencer, zones) worked on the first try.
+- `device_add` with a plugin preset works now in `--no-audio` mode (v1 defect is gone).
+
+### Defects and weak spots (new, not in `demo/tbm/NOTES_v3.md`)
+
+- Console `patch N sample 1 FILE`: the answer is "The import of sample 1 started." A render
+  right after it plays without the sample, with no message. Expected: an answer when the
+  import is done, or a state to read.
+- Factory patch "Granular cloud" with a short sample (`vocal_word_up.wav`, 2 s): silent
+  (-70 LUFS). The grain position (0.4 of the file and the drift) reads the silence after the
+  word. No tool warned (`sound_check` and `mix_audit` say only "silent"). Knob 1 at 0 % fixed it.
+- `music_check` counts the notes of unpitched Workstation zones (speech samples played at
+  their root): C4 "out of the scale" and 150 clashes, though its audio part says "Vox shots
+  fits its notes only 14 %: a noise sound". Expected: no clash check for such parts.
+- Console `exportsong "PATH"` keeps the quotes in the path ("Cannot write .../\"/home/...").
+  `export` takes the same quoted path. Expected: the same quote rules.
+- Console `export wav 24 48k ...`: "`48k` is for MP3 files". The help shows `[44.1k|48k]`
+  without this limit.
+- Console `export mp3 320`: the answer gives "true peak -1.3 dBTP"; `analyze_file` of the MP3
+  gives -0.5 dBTP. The answer gives the value before the encoder.
+- `render_variants` with `change: "volume"`: the values are track volumes, not changes to
+  the current volume. The description does not say it. A pad level of "-60 dB" became
+  -48 dB (the minimum) with no note.
+- `sound_check` on Mono arp: "D4 moves 701.5 cents in the note": the sequencer steps count
+  as a pitch move of one held note.
+- `music_check` audio key: E major (0.76) against A major (0.73) for a song in A major with
+  D E C#m F#m drops. The v1 notes found C# minor for drop A.
