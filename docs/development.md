@@ -69,6 +69,24 @@ Extract it and start `./sounder` in the extracted folder.
 The workflow `.github/workflows/release.yml` builds the packages for Linux,
 macOS and Windows on GitHub. Start it by hand or with a version tag (`v*`).
 
+## CPU level
+
+`.cargo/config.toml` builds for the CPU level `x86-64-v2` on x86-64 (SSE4.2 and
+older instruction sets, about 2009 or later). `floor`, `round` and `fract` are
+then one instruction, not a library call: most synth renders are 3 to
+15 % faster, with the same samples. The other targets (for example macOS on ARM) do not change.
+
+- The level has no FMA. A fused operation rounds once, not twice: it would
+  change the samples. Do not use `x86-64-v3` or `target-cpu=native`.
+- The flags are for all profiles. One set of flags is one rule: the tests run
+  the same instructions as the release.
+- `RUSTFLAGS` in the environment replaces these flags. The CI and the scripts do
+  not set it.
+- Cargo reads the file only if the current folder is in the repository.
+- `src/cpu.rs` checks the CPU before all other code of the program. An older CPU
+  gives a message and the exit code 1. The `.clap` files for other hosts have no
+  check: an old CPU stops the host with "Illegal instruction".
+
 ## Checks
 
 Run these checks before each commit. The CI runs the same checks.

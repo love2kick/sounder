@@ -41,8 +41,10 @@ const PARAM_RAMP_SECONDS: f32 = 0.02;
 pub(crate) struct Ramps<const N: usize> {
     params: &'static [ParamInfo; N],
     values: [SmoothedValue; N],
-    /// Tell if a ramp can move. `advance` skips the scan when no ramp moves.
-    moving: bool,
+    /// The indices of the moving ramps: the first `moving_count` entries.
+    /// `advance` visits only these ramps.
+    moving: [u16; N],
+    moving_count: usize,
 }
 
 impl<const N: usize> Ramps<N> {
@@ -58,7 +60,8 @@ impl<const N: usize> Ramps<N> {
         Self {
             params,
             values,
-            moving: false,
+            moving: [0; N],
+            moving_count: 0,
         }
     }
 
@@ -67,30 +70,41 @@ impl<const N: usize> Ramps<N> {
         let (Some(info), Some(ramp)) = (self.params.get(index), self.values.get_mut(index)) else {
             return false;
         };
+        let listed = ramp.is_smoothing();
         ramp.set_target(info.clamp(value));
-        self.moving |= ramp.is_smoothing();
+        if ramp.is_smoothing() && !listed {
+            self.moving[self.moving_count] = index as u16;
+            self.moving_count += 1;
+        }
         true
     }
 
     /// Move all ramps one sample. Give `true` if a value changed.
     ///
-    /// A device with no moving ramp pays only one test: the scan of all ramps
-    /// runs only after a `set` until each ramp is at its target.
+    /// A device with no moving ramp pays only one test.
     pub(crate) fn advance(&mut self) -> bool {
-        if !self.moving {
-            return false;
-        }
-        let mut changed = false;
-        let mut moving = false;
-        for value in &mut self.values {
+        self.advance_each(|_, _| {})
+    }
+
+    /// Move all ramps one sample like [`Ramps::advance`] and give the index
+    /// and the new value of each ramp that moved to `changed`.
+    #[inline]
+    pub(crate) fn advance_each(&mut self, mut changed: impl FnMut(usize, f32)) -> bool {
+        let any = self.moving_count > 0;
+        let mut n = 0;
+        while n < self.moving_count {
+            let index = usize::from(self.moving[n]);
+            let value = &mut self.values[index];
+            changed(index, value.next_value());
             if value.is_smoothing() {
-                value.next_value();
-                changed = true;
-                moving |= value.is_smoothing();
+                n += 1;
+            } else {
+                // The order of the list has no meaning: the last entry fills the gap.
+                self.moving_count -= 1;
+                self.moving[n] = self.moving[self.moving_count];
             }
         }
-        self.moving = moving;
-        changed
+        any
     }
 
     /// The current value of parameter `index`.
@@ -240,6 +254,26 @@ mod tests {
         assert_eq!(ramps.get(0), 1.0);
         assert!(!ramps.advance());
         assert!(!ramps.set(9, 1.0));
+    }
+
+    #[test]
+    fn advance_gives_each_moving_ramp_until_its_target() {
+        static THREE: [ParamInfo; 3] = [ParamInfo::linear("Gain", 0.0, 1.0, 0.0, Unit::None); 3];
+        // A ramp has 20 frames.
+        let mut ramps = Ramps::new(&THREE, &[], 1_000.0);
+        ramps.set(2, 1.0);
+        for _ in 0..10 {
+            ramps.advance();
+        }
+        ramps.set(0, 0.5);
+        ramps.set(0, 1.0);
+        let mut counts = [0; 3];
+        while ramps.advance_each(|index, value| {
+            counts[index] += 1;
+            assert!(value > 0.0);
+        }) {}
+        assert_eq!(counts, [20, 0, 10]);
+        assert_eq!((ramps.get(0), ramps.get(2)), (1.0, 1.0));
     }
 
     #[test]

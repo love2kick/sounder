@@ -96,6 +96,12 @@ impl Svf {
     }
 }
 
+/// Give the warped cutoff `g` of the filters for a cutoff in Hz: an exact `tan`.
+fn warped_cutoff(cutoff: f32, sample_rate: f32) -> f32 {
+    let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
+    (PI * cutoff / sample_rate).tan()
+}
+
 /// The coefficients of a [`Svf`] for one cutoff and one damping.
 ///
 /// The default lets no signal through: set the coefficients before use.
@@ -113,8 +119,7 @@ impl SvfCoefficients {
     ///
     /// `k` = `std::f32::consts::SQRT_2` gives a Butterworth response.
     pub fn new(cutoff: f32, k: f32, sample_rate: f32) -> Self {
-        let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
-        Self::from_g((PI * cutoff / sample_rate).tan(), k)
+        Self::from_g(warped_cutoff(cutoff, sample_rate), k)
     }
 
     /// Make the coefficients like [`SvfCoefficients::new`] with a fast `tan`
@@ -187,8 +192,9 @@ impl StackedSvf {
 
     /// Set the cutoff in Hz and the resonance (0 to 1).
     pub fn set(&mut self, cutoff: f32, resonance: f32, sample_rate: f32) {
-        self.plain = SvfCoefficients::new(cutoff, 2.0, sample_rate);
-        self.resonant = SvfCoefficients::new(cutoff, damping(resonance), sample_rate);
+        let g = warped_cutoff(cutoff, sample_rate);
+        self.plain = SvfCoefficients::from_g(g, 2.0);
+        self.resonant = SvfCoefficients::from_g(g, damping(resonance));
     }
 
     /// Set the cutoff and the resonance like [`StackedSvf::set`] with a fast `tan`.
@@ -341,39 +347,49 @@ impl Formant {
         self.bands = [Svf::new(); FORMANTS];
     }
 
-    /// Filter one sample. `vowel` goes from 0 (A) to 1 (U), `resonance` from 0 to 1.
-    pub fn process(&mut self, input: f32, vowel: f32, resonance: f32, sample_rate: f32) -> f32 {
-        self.process_shifted(input, vowel, resonance, 1.0, sample_rate)
+    /// Filter one sample with the coefficients `c`. A voice makes them once
+    /// for each control block.
+    pub fn process_with(&mut self, input: f32, c: &FormantCoefficients) -> f32 {
+        let mut out = 0.0;
+        for ((band, coefficients), level) in self.bands.iter_mut().zip(&c.bands).zip(c.levels) {
+            // The band-pass output has the gain `1 / k` at its center: the scale makes it 1.
+            out += band.process_with(input, coefficients).band * c.k * level;
+        }
+        flush(out * 4.0)
     }
+}
 
-    /// Filter one sample like [`Formant::process`] with the formant
-    /// frequencies times `shift` (1: the vowels as they are).
-    pub fn process_shifted(
-        &mut self,
-        input: f32,
-        vowel: f32,
-        resonance: f32,
-        shift: f32,
-        sample_rate: f32,
-    ) -> f32 {
+/// The coefficients of a [`Formant`] for one vowel, one resonance and one shift.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FormantCoefficients {
+    bands: [SvfCoefficients; FORMANTS],
+    /// The level of each formant.
+    levels: [f32; FORMANTS],
+    /// The damping of all bands.
+    k: f32,
+}
+
+impl FormantCoefficients {
+    /// Make the coefficients. `vowel` goes from 0 (A) to 1 (U), `resonance`
+    /// from 0 to 1. The formant frequencies get the factor `shift` (1: the
+    /// vowels as they are).
+    pub fn new(vowel: f32, resonance: f32, shift: f32, sample_rate: f32) -> Self {
         let position = vowel.clamp(0.0, 1.0) * (VOWELS.len() - 1) as f32;
         let index = (position as usize).min(VOWELS.len() - 2);
         let t = position - index as f32;
         // Q from 4 to 20.
         let k = 1.0 / (4.0 + 16.0 * resonance.clamp(0.0, 1.0));
-        let mut out = 0.0;
-        for (band, (a, b)) in self
-            .bands
-            .iter_mut()
-            .zip(VOWELS[index].iter().zip(&VOWELS[index + 1]))
-        {
+        let formants = VOWELS[index].iter().zip(&VOWELS[index + 1]);
+        let mut c = Self {
+            k,
+            ..Self::default()
+        };
+        for ((band, level), (a, b)) in c.bands.iter_mut().zip(&mut c.levels).zip(formants) {
             let frequency = (a.0 + (b.0 - a.0) * t) * shift;
-            let level = a.1 + (b.1 - a.1) * t;
-            let c = SvfCoefficients::fast(frequency, k, sample_rate);
-            // The band-pass output has the gain `1 / k` at its center: the scale makes it 1.
-            out += band.process_with(input, &c).band * k * level;
+            *band = SvfCoefficients::fast(frequency, k, sample_rate);
+            *level = a.1 + (b.1 - a.1) * t;
         }
-        flush(out * 4.0)
+        c
     }
 }
 
@@ -621,13 +637,17 @@ mod tests {
 
     #[test]
     fn formant_passes_the_formants_of_the_vowel() {
-        let gain = |hz: f32, vowel: f32| {
+        let shifted = |hz: f32, vowel: f32, shift: f32| {
             let mut formant = Formant::default();
-            response(hz, |x| formant.process(x, vowel, 0.5, RATE))
+            let c = FormantCoefficients::new(vowel, 0.5, shift, RATE);
+            response(hz, |x| formant.process_with(x, &c))
         };
+        let gain = |hz: f32, vowel: f32| shifted(hz, vowel, 1.0);
         // A: the first formant at 800 Hz. I: at 300 Hz.
         assert!(gain(800.0, 0.0) > 4.0 * gain(300.0, 0.0));
         assert!(gain(300.0, 0.5) > 4.0 * gain(800.0, 0.5));
+        // The shift moves the formants of A one octave up.
+        assert!(shifted(1_600.0, 0.0, 2.0) > 4.0 * shifted(600.0, 0.0, 2.0));
     }
 
     #[test]

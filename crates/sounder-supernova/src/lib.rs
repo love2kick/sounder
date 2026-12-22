@@ -1609,9 +1609,10 @@ impl SupernovaEngine {
                 } else {
                     &*effective
                 };
+                let mut fixed = VoiceFrame::new(voice, &shared, v);
                 for frame in slice.clone() {
                     let (left, right) =
-                        voice.next_frame(&shared, v, &now[frame], frame, lines, length);
+                        voice.next_frame(&shared, &mut fixed, v, &now[frame], frame, lines, length);
                     sums[frame].0 += left;
                     sums[frame].1 += right;
                     if voice.amp_env.is_idle() {
@@ -1638,13 +1639,70 @@ struct VoiceShared<'a> {
     base_cutoff: f32,
 }
 
+/// The values of one voice that stay the same in one slice.
+struct VoiceFrame {
+    layer_b: bool,
+    /// The pitch bend in semitones.
+    bend: f32,
+    /// The depth of the vibrato of LFO 2 in semitones.
+    vibrato: f32,
+    /// Half the depth of LFO 2 on the level.
+    lfo2_amp: f32,
+    /// The pitch of oscillator 2 over oscillator 1 in semitones.
+    osc2_offset: f32,
+    /// The pitch of the wavetable over oscillator 1 in semitones.
+    table_offset: f32,
+    cross_gain: f32,
+    velocity_gain: f32,
+    /// The time of one frame in seconds.
+    frame_time: f32,
+    /// The settings of oscillator 1. The LFO value changes in each frame.
+    osc1: Osc1Settings,
+}
+
+impl VoiceFrame {
+    /// Make the values of `voice` with the parameter values `v`.
+    fn new(voice: &Voice, shared: &VoiceShared<'_>, v: &[f32; PARAM_COUNT]) -> Self {
+        let layer_b = voice.layer == 1;
+        let block = shared.block;
+        let expression = shared.expression;
+        Self {
+            layer_b,
+            bend: expression.bend * v[index::BEND_RANGE],
+            vibrato: v[index::LFO2_PITCH] + expression.modulation * v[index::WHEEL_VIBRATO],
+            lfo2_amp: v[index::LFO2_AMP] * 0.5,
+            osc2_offset: v[index::OSC2_COARSE].round() + v[index::OSC2_FINE] / 100.0,
+            table_offset: v[index::TABLE_COARSE].round() + v[index::TABLE_FINE] / 100.0,
+            cross_gain: CROSS_GAIN * v[index::CROSS_MOD],
+            velocity_gain: 1.0 - v[index::VELOCITY_AMP] * (1.0 - voice.velocity),
+            frame_time: 1.0 / shared.rate,
+            osc1: Osc1Settings::new(
+                if layer_b { block.wave_b } else { block.wave_a },
+                v[index::OSC1_CTRL1],
+                v[index::OSC1_CTRL2],
+                if shared.kit_supersaw {
+                    voice.supersaw
+                } else {
+                    block.supersaw
+                },
+                shared.rate,
+            ),
+        }
+    }
+}
+
 impl Voice {
     /// Give the left and right output of the voice for one frame. `frame`
     /// is the frame in the control block: each [`FILTER_FRAMES`] frame sets
-    /// the filter and high-pass coefficients.
+    /// the filter and high-pass coefficients. `fixed` has the values of the slice.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parts of the engine that a voice reads"
+    )]
     fn next_frame(
         &mut self,
         shared: &VoiceShared<'_>,
+        fixed: &mut VoiceFrame,
         v: &[f32; PARAM_COUNT],
         now: &FrameValues,
         frame: usize,
@@ -1660,31 +1718,28 @@ impl Voice {
             ..
         } = *shared;
         let voice = self;
-        let bend = expression.bend * v[index::BEND_RANGE];
-        let vibrato =
-            now.lfo2 * (v[index::LFO2_PITCH] + expression.modulation * v[index::WHEEL_VIBRATO]);
+        let layer_b = fixed.layer_b;
+        let vibrato = now.lfo2 * fixed.vibrato;
         let fade_time = v[index::LFO1_FADE];
         let balance = v[index::BALANCE];
-        let lfo2_gain = 1.0 - v[index::LFO2_AMP] * 0.5 * (1.0 - now.lfo2);
-        let osc2_offset = v[index::OSC2_COARSE].round() + v[index::OSC2_FINE] / 100.0;
-        voice.age += 1.0 / rate;
+        let lfo2_gain = 1.0 - fixed.lfo2_amp * (1.0 - now.lfo2);
+        voice.age += fixed.frame_time;
         let fade = if fade_time > 0.0 {
             (voice.age / fade_time).min(1.0)
         } else {
             1.0
         };
-        let layer_b = voice.layer == 1;
         let pitch_env = voice.pitch_env.next_level() * v[index::PITCH_ENV_DEPTH];
         let filter_level = voice.filter_env.next_level();
         let amp_level = voice.amp_env.next_level();
         let note = voice.glide.next_note()
             + voice.detune
             + if layer_b { block.b_offset } else { 0.0 }
-            + bend
+            + fixed.bend
             + vibrato
             + now.lfo1 * fade * v[index::LFO1_PITCH];
         let note1 = note + if block.pitch1 { pitch_env } else { 0.0 };
-        let note2 = note + osc2_offset + if block.pitch2 { pitch_env } else { 0.0 };
+        let note2 = note + fixed.osc2_offset + if block.pitch2 { pitch_env } else { 0.0 };
         let base1 = voice.frequencies[0].of(note1) / rate;
         let increment2 = (voice.frequencies[1].of(note2) / rate).min(0.45);
         if frame.is_multiple_of(FILTER_FRAMES) || voice.control_due {
@@ -1702,6 +1757,7 @@ impl Voice {
             }
             if kit_supersaw {
                 voice.supersaw = SupersawShape::new(v[index::OSC1_CTRL1], v[index::OSC1_CTRL2]);
+                fixed.osc1.supersaw = voice.supersaw;
             }
             voice
                 .filter
@@ -1709,20 +1765,10 @@ impl Voice {
             voice.osc1.set_high_pass(base1);
         }
         let out2 = voice.osc2.next_sample(block.wave2, increment2);
-        let increment1 = (base1 * (1.0 + CROSS_GAIN * v[index::CROSS_MOD] * out2)).clamp(0.0, 0.45);
+        let increment1 = (base1 * (1.0 + fixed.cross_gain * out2)).clamp(0.0, 0.45);
         let before = voice.osc1.phase();
-        let settings = Osc1Settings {
-            wave: if layer_b { block.wave_b } else { block.wave_a },
-            control1: v[index::OSC1_CTRL1],
-            control2: v[index::OSC1_CTRL2],
-            supersaw: if kit_supersaw {
-                voice.supersaw
-            } else {
-                block.supersaw
-            },
-            lfo: now.lfo1 * fade,
-        };
-        let out1 = voice.osc1.next_sample(&settings, increment1, rate);
+        fixed.osc1.lfo = now.lfo1 * fade;
+        let out1 = voice.osc1.next_sample(&fixed.osc1, increment1);
         let after = voice.osc1.phase();
         if block.sync && after < before && increment1 > 0.0 {
             // Oscillator 2 starts again where oscillator 1 started its new cycle.
@@ -1730,8 +1776,7 @@ impl Voice {
         }
         let mut mixed = (1.0 - balance) * out1 + balance * out2 + v[index::RING] * out1 * out2;
         if block.table_on {
-            let offset = v[index::TABLE_COARSE].round() + v[index::TABLE_FINE] / 100.0;
-            let note = note + offset + if block.pitch1 { pitch_env } else { 0.0 };
+            let note = note + fixed.table_offset + if block.pitch1 { pitch_env } else { 0.0 };
             let frequency = voice.frequencies[2].of(note);
             let wave = voice.table.next_sample(shared.table, frequency / rate);
             mixed += voice.table.mix.next_value() * (wave - mixed);
@@ -1745,10 +1790,9 @@ impl Voice {
                 }
             }
         }
-        let velocity_gain = 1.0 - v[index::VELOCITY_AMP] * (1.0 - voice.velocity);
         let tremolo = 1.0 - v[index::LFO1_AMP] * fade * 0.5 * (1.0 - now.lfo1);
         let layer_gain = if layer_b { block.b_gain } else { 1.0 };
-        let out = filtered * amp_level * velocity_gain * tremolo * lfo2_gain * layer_gain;
+        let out = filtered * amp_level * fixed.velocity_gain * tremolo * lfo2_gain * layer_gain;
         (out * voice.pan.0, out * voice.pan.1)
     }
 }
@@ -1955,6 +1999,9 @@ impl SynthEngine for SupernovaEngine {
             let mut now = [FrameValues::default(); CONTROL_FRAMES];
             let mut gains = [0.0; CONTROL_FRAMES];
             let mut sums = [(0.0, 0.0); CONTROL_FRAMES];
+            // Without a voice nothing reads the LFO values before the last
+            // frame: the phases move on without the slow wave functions.
+            let idle = arp.mode == ArpMode::Off && self.silent();
             // The voices render the slices between the notes of the arpeggiator.
             let mut first = 0;
             for frame in 0..frames {
@@ -1974,6 +2021,13 @@ impl SynthEngine for SupernovaEngine {
                             ArpEvent::Release => self.release_arp_note(),
                         }
                     }
+                }
+                if idle && frame + 1 < frames {
+                    self.lfo1.advance(v[index::LFO1_RATE], sync1, &time, rate);
+                    self.lfo2.advance(v[index::LFO2_RATE], sync2, &time, rate);
+                    self.cutoff.next_value();
+                    self.volume.next_value();
+                    continue;
                 }
                 now[frame] = FrameValues {
                     lfo1: self

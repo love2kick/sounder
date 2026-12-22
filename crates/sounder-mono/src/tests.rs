@@ -504,3 +504,22 @@ fn filter_2_in_series_and_parallel() {
         assert!(peak(&out) > 0.01, "{name}");
     }
 }
+
+#[test]
+fn the_lfo_runs_on_without_a_voice() {
+    let mut engine = engine_with::<Mono>(RATE, &values(&[]));
+    let mut lfo = engine.lfo1;
+    let (out, _) = render(&mut engine, 30_000);
+    assert!(out.iter().all(|x| *x == 0.0));
+    for _ in 0..30_000 {
+        lfo.next_value(
+            LfoShape::Sine,
+            engine.values[index::LFO1_RATE],
+            None,
+            &TransportInfo::default(),
+            RATE,
+        );
+    }
+    // The phase and the random state are the same to the bit.
+    assert_eq!(format!("{:?}", engine.lfo1), format!("{lfo:?}"));
+}

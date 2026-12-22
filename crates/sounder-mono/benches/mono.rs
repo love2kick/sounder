@@ -1,6 +1,7 @@
 //! Benchmarks of Mono: one block of 512 stereo frames at 48 kHz.
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use sounder_core::denormal::flush_denormals;
 use sounder_dsp::TransportInfo;
 use sounder_mono::filter::{FilterMode, MonoFilter};
 use sounder_mono::{Mono, PARAMS, index};
@@ -10,13 +11,15 @@ use sounder_synths::testing::engine_with;
 const RATE: f32 = 48_000.0;
 const FRAMES: usize = 512;
 
-fn bench_engine(c: &mut Criterion, name: &str, changes: &[(usize, f64)]) {
+fn bench_engine(c: &mut Criterion, name: &str, note: Option<u8>, changes: &[(usize, f64)]) {
     let mut values: Vec<f64> = PARAMS.iter().map(|p| p.default).collect();
     for (index, value) in changes {
         values[*index] = *value;
     }
     let mut engine = engine_with::<Mono>(RATE, &values);
-    engine.note_on(45, 0.8);
+    if let Some(note) = note {
+        engine.note_on(note, 0.8);
+    }
     let mut left = vec![0.0; FRAMES];
     let mut right = vec![0.0; FRAMES];
     let transport = TransportInfo::default();
@@ -26,10 +29,14 @@ fn bench_engine(c: &mut Criterion, name: &str, changes: &[(usize, f64)]) {
 }
 
 fn engine(c: &mut Criterion) {
-    bench_engine(c, "mono saw", &[]);
+    // The audio threads of the program run in this mode.
+    flush_denormals();
+    bench_engine(c, "mono idle", None, &[]);
+    bench_engine(c, "mono saw", Some(45), &[]);
     bench_engine(
         c,
         "mono all sources, metalizer, drive, brute factor",
+        Some(45),
         &[
             (index::ULTRA, 1.0),
             (index::PULSE, 0.5),
@@ -45,11 +52,13 @@ fn engine(c: &mut Criterion) {
     bench_engine(
         c,
         "mono saw, filter 2 diode in parallel",
+        Some(45),
         &[(index::FILTER2_TYPE, 11.0), (index::FILTER_ROUTING, 1.0)],
     );
     bench_engine(
         c,
         "mono saw, filter 2 vowel in series",
+        Some(45),
         &[(index::FILTER2_TYPE, 16.0)],
     );
     bench_sequencer(c);

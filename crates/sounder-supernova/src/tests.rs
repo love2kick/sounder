@@ -681,7 +681,14 @@ fn the_voice_loop_gives_the_samples_of_a_frame_loop() {
         (index::CHORUS_MIX, 0.5),
     ];
     let arp = [(index::ARP_MODE, 1.0), (index::ARP_RATE, 3.0)];
-    for (name, changes) in [("poly", &[][..]), ("arpeggiator", &arp[..])] {
+    let noise = [(index::OSC1_WAVE, 3.0), (index::OSC1_CTRL1, 0.4)];
+    let saw = [(index::OSC1_WAVE, 5.0), (index::OSC1_CTRL1, 0.4)];
+    for (name, changes) in [
+        ("poly", &[][..]),
+        ("arpeggiator", &arp[..]),
+        ("noise", &noise[..]),
+        ("saw", &saw[..]),
+    ] {
         let mut list = shared.to_vec();
         list.extend_from_slice(changes);
         let settings = values(&list);
@@ -691,4 +698,23 @@ fn the_voice_loop_gives_the_samples_of_a_frame_loop() {
         // Exact: each frame adds the voices in the same order.
         assert!(slices == frames, "{name}");
     }
+}
+
+#[test]
+fn the_lfo_runs_on_without_a_voice() {
+    let mut engine = engine_with::<Supernova>(RATE, &values(&[]));
+    let mut lfo = engine.lfo1;
+    let (out, _) = render(&mut engine, 30_000);
+    assert!(out.iter().all(|x| *x == 0.0));
+    for _ in 0..30_000 {
+        lfo.next_value(
+            LfoShape::Sine,
+            engine.values[index::LFO1_RATE],
+            None,
+            &TransportInfo::default(),
+            RATE,
+        );
+    }
+    // The phase and the random state are the same to the bit.
+    assert_eq!(format!("{:?}", engine.lfo1), format!("{lfo:?}"));
 }

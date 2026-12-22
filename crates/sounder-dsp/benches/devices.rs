@@ -5,6 +5,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use sounder_core::denormal::flush_denormals;
 use sounder_dsp::effects::{
     auto_filter, auto_pan, beat_repeat, compressor, echo, ensemble, eq, filter, filter_delay, glue,
     grain_delay, limiter, multiband, overdrive, phaser, redux, reverb, saturator, utility, vocoder,
@@ -50,6 +51,8 @@ fn bench_device(c: &mut Criterion, name: &str, mut device: Box<dyn Device>) {
 }
 
 fn devices(c: &mut Criterion) {
+    // The audio threads of the program run in this mode.
+    flush_denormals();
     let mut compressor_params = defaults(&compressor::PARAMS);
     compressor_params[compressor::LOOKAHEAD] = 0.005;
     bench_device(c, "eq", Box::new(Eq::new(RATE, &defaults(&eq::PARAMS))));
@@ -201,7 +204,80 @@ fn synth2_voices(c: &mut Criterion) {
     }
     bench_device(c, "synth2 32 voices unison 4 full kit", Box::new(synth));
     synth2_heavy_route(c, &values);
+    synth2_parts(c);
     synth2_unison_16(c);
+}
+
+/// The parts of the synth version 2 that the other benchmarks do not reach,
+/// with 32 voices: sine oscillators, the formant and the vowel filter, a
+/// parameter ramp that never ends, and the crush of the distortion.
+fn synth2_parts(c: &mut Criterion) {
+    use synth2::{
+        CUTOFF, DIST_MODE, DRIVE_AMOUNT, DRIVE_ON, FILTER_TYPE, FILTER1, POLYPHONY, UNISON_VOICES,
+        WAVE, osc_param,
+    };
+    let mut base = defaults(&synth2::PARAMS);
+    base[POLYPHONY] = 8.0;
+    let start = |changes: &[(usize, f32)]| {
+        let mut values = base.clone();
+        for (index, value) in changes {
+            values[*index] = *value;
+        }
+        let mut synth = Synth2::new(RATE, &values);
+        for pitch in 40..72 {
+            synth.note_on(pitch, 100);
+        }
+        synth
+    };
+    let sine = [
+        (UNISON_VOICES, 3.0),
+        (osc_param(0, WAVE), 3.0),
+        (osc_param(1, WAVE), 3.0),
+    ];
+    bench_device(c, "synth2 32 voices unison 4 sine", Box::new(start(&sine)));
+    let formant = start(&[(FILTER1 + FILTER_TYPE, 8.0)]);
+    bench_device(c, "synth2 32 voices formant", Box::new(formant));
+    let vowel = start(&[(FILTER1 + FILTER_TYPE, 15.0)]);
+    bench_device(c, "synth2 32 voices vowel", Box::new(vowel));
+    let ramp = Ramping {
+        synth: start(&[(UNISON_VOICES, 3.0)]),
+        index: FILTER1 + CUTOFF,
+        values: [900.0, 1_100.0],
+    };
+    bench_device(c, "synth2 32 voices unison 4 ramp", Box::new(ramp));
+    let crush = [(DRIVE_ON, 1.0), (DRIVE_AMOUNT, 0.5), (DIST_MODE, 4.0)];
+    let mut one = Synth2::new(RATE, &{
+        let mut values = base.clone();
+        for (index, value) in crush {
+            values[index] = value;
+        }
+        values
+    });
+    one.note_on(60, 100);
+    bench_device(c, "synth2 1 voice crush", Box::new(one));
+}
+
+/// A synth version 2 with a knob that moves in each block: a ramp runs all the time.
+struct Ramping {
+    synth: Synth2,
+    index: usize,
+    values: [f32; 2],
+}
+
+impl Device for Ramping {
+    fn set_param(&mut self, index: usize, value: f32) {
+        self.synth.set_param(index, value);
+    }
+
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        self.synth.process(left, right)
+    }
+
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.values.swap(0, 1);
+        self.synth.set_param(self.index, self.values[0]);
+        self.synth.process_block(left, right);
+    }
 }
 
 /// The full sound of [`synth2_voices`] with a heavy voice route: a diode

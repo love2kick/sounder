@@ -8,7 +8,7 @@
 //! control block and runs [`InsertSide::process`] for each sample.
 
 use crate::approx;
-use crate::filter::{Formant, read_line, write_line};
+use crate::filter::{Formant, FormantCoefficients, read_line, write_line};
 
 /// The types of an insert, in the order of the steps of its type parameter.
 pub const INSERT_TYPES: [&str; 11] = [
@@ -126,12 +126,8 @@ pub struct InsertFrame {
     feedback: f32,
     /// The coefficient of the low pass in the delay loop (1: no damping).
     damp: f32,
-    /// The vowel, the resonance and the shift of the formant filter.
-    vowel: f32,
-    resonance: f32,
-    shift: f32,
-    /// The sample rate, for the formant filter.
-    rate: f32,
+    /// The coefficients of the formant filter.
+    formant: FormantCoefficients,
     mix: f32,
 }
 
@@ -178,10 +174,12 @@ impl InsertFrame {
                 f.increment = hz / sample_rate;
             }
             InsertKind::Formant => {
-                f.vowel = amount;
-                f.resonance = v.feedback.abs().min(1.0);
-                f.shift = (v.plain_hz / FORMANT_HOME_HZ).clamp(0.25, 4.0);
-                f.rate = sample_rate;
+                f.formant = FormantCoefficients::new(
+                    amount,
+                    v.feedback.abs().min(1.0),
+                    (v.plain_hz / FORMANT_HOME_HZ).clamp(0.25, 4.0),
+                    sample_rate,
+                );
             }
         }
         f
@@ -284,10 +282,7 @@ impl InsertSide {
                 let phase = self.next_phase(f.increment);
                 x * (1.0 - f.gain + f.gain * approx::sin_cycles(phase))
             }
-            InsertKind::Formant => {
-                self.formant
-                    .process_shifted(x, f.vowel, f.resonance, f.shift, f.rate)
-            }
+            InsertKind::Formant => self.formant.process_with(x, &f.formant),
         };
         x + (wet - x) * f.mix
     }

@@ -6,6 +6,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use sounder_core::denormal::flush_denormals;
 use sounder_dsp::{Device, Instrument};
 use sounder_patch::library::KNOBS;
 use sounder_patch::{PatchEffect, PatchSynth, compile, factory};
@@ -14,6 +15,8 @@ const RATE: f32 = 48_000.0;
 const FRAMES: usize = 512;
 
 fn benches(c: &mut Criterion) {
+    // The audio threads of the program run in this mode.
+    flush_denormals();
     let mut group = c.benchmark_group("patch");
     group.throughput(Throughput::Elements(FRAMES as u64));
     let mut synth = PatchSynth::new(&factory::subtractive(), RATE, &[0.5; KNOBS]);

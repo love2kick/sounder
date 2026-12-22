@@ -54,12 +54,16 @@ impl<const N: usize> History<N> {
 }
 
 /// Give the dot product of the even taps with a history, newest sample first.
+///
+/// `newest` is the sample at index 0, which the caller has just pushed.
 #[inline(always)]
-fn even_sum(even: &[f32; EVEN], newest_first: &[f32]) -> f32 {
+fn even_sum(even: &[f32; EVEN], newest: f32, newest_first: &[f32]) -> f32 {
     // Four partial sums: the compiler can keep them in one vector register.
     let mut sums = [0.0_f32; 4];
-    for (k, (tap, x)) in even.iter().zip(newest_first).enumerate() {
-        sums[k % 4] += tap * x;
+    for (k, (tap, &x)) in even.iter().zip(newest_first).enumerate() {
+        // A vector load right after the store of one of its samples waits
+        // until the store is in the cache: do not read the newest sample back.
+        sums[k % 4] += tap * if k == 0 { newest } else { x };
     }
     (sums[0] + sums[1]) + (sums[2] + sums[3])
 }
@@ -127,13 +131,15 @@ impl Oversampler2x {
         // Zero stuffing halves the level: the factor 2 brings it back. The
         // stuffed zeros meet only the odd taps, so the even sample of the
         // doubled rate needs the even taps and the odd sample only the center tap.
-        self.input.push(2.0 * input);
+        let stuffed = 2.0 * input;
+        self.input.push(stuffed);
         let inputs = self.input.last();
-        let first = part(even_sum(&self.even, inputs));
+        let first = part(even_sum(&self.even, stuffed, inputs));
         let second = part(self.center * inputs[CENTER_DELAY]);
         self.first.push(first);
         self.second.push(second);
-        even_sum(&self.even, self.second.last()) + self.center * self.first.last()[CENTER_DELAY]
+        even_sum(&self.even, second, self.second.last())
+            + self.center * self.first.last()[CENTER_DELAY]
     }
 
     /// Clear the history.

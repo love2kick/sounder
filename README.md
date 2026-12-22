@@ -31,6 +31,8 @@ The full list is in [docs/features.md](docs/features.md).
 ## Requirements
 
 - Rust 1.95 or later (edition 2024). The window library `egui` 0.38 needs 1.95.
+- An x86-64 build needs a CPU with SSE4.2 (level `x86-64-v2`, about 2009 or
+  later). On an older CPU the program stops at the start with a message.
 - Linux: ALSA development files. On Debian or Ubuntu, install them with
   `sudo apt install libasound2-dev`.
 - Linux: an X11 or Wayland session for the window. The build links

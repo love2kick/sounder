@@ -1,6 +1,7 @@
 //! Benchmarks of Supernova: one block of 512 stereo frames at 48 kHz.
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use sounder_core::denormal::flush_denormals;
 use sounder_dsp::TransportInfo;
 use sounder_dsp::synth2::INSERT_TYPE;
 use sounder_supernova::{PARAMS, Supernova, index};
@@ -28,6 +29,9 @@ fn bench_voices(c: &mut Criterion, name: &str, notes: u8, changes: &[(usize, f64
 }
 
 fn engine(c: &mut Criterion) {
+    // The audio threads of the program run in this mode.
+    flush_denormals();
+    bench_voices(c, "supernova idle", 0, &[]);
     bench_voices(c, "supernova supersaw, 8 voices", 8, &[]);
     bench_voices(c, "supernova supersaw, 16 voices", 16, &[]);
     bench_voices(
@@ -46,6 +50,12 @@ fn engine(c: &mut Criterion) {
         "supernova saw, 16 voices",
         16,
         &[(index::OSC1_WAVE, 5.0)],
+    );
+    bench_voices(
+        c,
+        "supernova noise, 16 voices",
+        16,
+        &[(index::OSC1_WAVE, 3.0)],
     );
     bench_voices(
         c,

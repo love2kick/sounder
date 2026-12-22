@@ -1114,8 +1114,22 @@ impl SynthEngine for MonoEngine {
         let filter2 = Filter2::new(&self.values);
         let mut settings = Settings::new(&v, &self.expression);
         let mut lfos = [0.0; 2];
+        // Only the arpeggiator and the sequencer start a note inside the call.
+        let idle = !self.active && !seq_on && arp.mode == ArpMode::Off;
         for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let now = transport.advanced(frame as u32);
+            if idle {
+                // Nothing reads the LFO values: the phases move on without
+                // the slow wave functions.
+                self.lfo1
+                    .advance(v[index::LFO1_RATE], settings.sync1, &now, rate);
+                self.lfo2
+                    .advance(v[index::LFO2_RATE], settings.sync2, &now, rate);
+                self.cutoff.next_value();
+                self.volume.next_value();
+                (*l, *r) = (0.0, 0.0);
+                continue;
+            }
             if seq_on {
                 self.run_sequencer(&now);
             } else if arp.mode != ArpMode::Off {

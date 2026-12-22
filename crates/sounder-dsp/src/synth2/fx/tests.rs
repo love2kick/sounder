@@ -175,3 +175,18 @@ fn the_modulation_moves_a_knob_and_stops_cleanly() {
         .collect();
     assert!((peak(&out[4_800..]) - closed).abs() < 0.2 * closed);
 }
+
+#[test]
+fn a_new_mode_or_amount_changes_the_kept_distortion() {
+    let mut kept = Distortion::new(0.0, 0.0);
+    for mode in 0..DIST_MODES.len() {
+        for amount in [0.2, 0.9] {
+            kept.set(mode as f32, amount);
+            let fresh = Distortion::new(mode as f32, amount);
+            assert_eq!(kept.process(0.7, 0.2, -0.1), fresh.process(0.7, 0.2, -0.1));
+            // The makeup gain keeps the level of a full voice.
+            let peak = fresh.process(1.0, 0.25, 0.25).0.abs();
+            assert!((peak - 0.25).abs() < 0.13, "{mode} {amount}: {peak}");
+        }
+    }
+}

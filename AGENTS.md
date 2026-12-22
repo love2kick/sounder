@@ -44,7 +44,7 @@ Modules of the program (`src/`):
 
 | Path | Role |
 |------|------|
-| `main.rs`, `cli.rs` | Start, command line flags (`clap`). |
+| `main.rs`, `cli.rs`, `cpu.rs` | Start, command line flags (`clap`), check of the CPU level. |
 | `controller/` | Owns the project and the engine handle. All edits go through it: tracks, devices, clips, timeline, automation, mixing, racks, presets, plugins, undo, project load and save, export. The window, the console and MCP call the same functions. |
 | `gui/` | The window: views, device panels, synth panels, browser, settings, agent panel. Window tests in `gui/window_tests.rs`. |
 | `mcp/` | MCP server: tools, envelope, render analysis, synth tools, companion mode, path checks. |
@@ -62,7 +62,9 @@ The full file table is in [docs/architecture.md](docs/architecture.md#project-st
 ## Commands
 
 Toolchain: Rust 1.95 or later (MSRV 1.95 in `Cargo.toml` and `clippy.toml`),
-edition 2024. On Linux, install `libasound2-dev` and `libwayland-dev`.
+edition 2024. On Linux, install `libasound2-dev` and `libwayland-dev`. The
+x86-64 builds need a CPU with SSE4.2 (`.cargo/config.toml`, see
+[docs/development.md](docs/development.md#cpu-level)).
 
 The full check before a commit:
 

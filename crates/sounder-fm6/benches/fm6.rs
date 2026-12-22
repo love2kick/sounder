@@ -1,6 +1,7 @@
 //! Benchmarks of FM6: one block of 512 stereo frames at 48 kHz.
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use sounder_core::denormal::flush_denormals;
 use sounder_dsp::TransportInfo;
 use sounder_fm6::designs::design_presets;
 use sounder_fm6::patches::PATCHES;
@@ -73,6 +74,9 @@ fn bench_values(c: &mut Criterion, name: &str, values: &[f64], notes: u8) {
 }
 
 fn engine(c: &mut Criterion) {
+    // The audio threads of the program run in this mode.
+    flush_denormals();
+    bench_patch(c, "Strings", 0);
     bench_patch(c, "Strings", 8);
     bench_patch(c, "Strings", 16);
     bench_patch(c, "Organ Bars", 16);

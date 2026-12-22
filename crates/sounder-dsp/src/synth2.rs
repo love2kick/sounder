@@ -72,8 +72,10 @@ use crate::approx;
 use crate::device::Device;
 use crate::effects::{Ramps, echo};
 use crate::envelope::Adsr;
-use crate::filter::kind::{Coefficients, FilterKind, MoreFilter, formant_vowel};
-use crate::filter::{Formant, Ladder, LadderCoefficients, StackedSvf, comb_line_length};
+use crate::filter::kind::{Coefficients, FilterKind, MoreFilter, formant_coefficients};
+use crate::filter::{
+    Formant, FormantCoefficients, Ladder, LadderCoefficients, StackedSvf, comb_line_length,
+};
 use crate::glide::Glide;
 use crate::instrument::{self, Expression, Instrument, NoteState, Voice, velocity_gain};
 use crate::lfo::{self, Lfo, LfoShape};
@@ -1232,6 +1234,8 @@ struct FilterFrame {
     /// The coefficients of the ladder, made once for each control block (the
     /// default for the other kinds).
     ladder: LadderCoefficients,
+    /// The coefficients of the formant filter, made like the ones of the ladder.
+    formant: FormantCoefficients,
 }
 
 impl FilterChannel {
@@ -1261,18 +1265,15 @@ impl FilterChannel {
         match f.kind {
             FilterKind::Svf(tap, steep) => self.svf.process(input, tap, steep),
             FilterKind::Ladder => self.ladder.process_with(input, &f.ladder),
-            FilterKind::Formant => {
-                let vowel = formant_vowel(f.cutoff);
-                self.formant.process(input, vowel, f.resonance, f.rate)
-            }
-            _ => self.step_more(input, f, more, slot),
+            FilterKind::Formant => self.formant.process_with(input, &f.formant),
+            _ => self.step_more(input, more, slot),
         }
     }
 
     /// Filter one sample with a type of phase 106. Not inlined: the older
     /// types keep a small loop.
     #[inline(never)]
-    fn step_more(&mut self, input: f32, f: &FilterFrame, more: &mut More<'_>, slot: usize) -> f32 {
+    fn step_more(&mut self, input: f32, more: &mut More<'_>, slot: usize) -> f32 {
         let state = &mut more.voice.filters[slot / 2][slot % 2];
         let len = more.lines.len() / 4;
         let line = &mut more.lines[slot * len..(slot + 1) * len];
@@ -1282,8 +1283,6 @@ impl FilterChannel {
             &mut self.svf,
             &mut self.formant,
             line,
-            f.resonance,
-            f.rate,
         )
     }
 }
@@ -1658,7 +1657,7 @@ struct Frame<'a> {
     filter_rate: f32,
     /// Tells if the filters are parallel.
     parallel: bool,
-    /// The number of [`Synth2::refresh`] calls: a change tells the voices to make their caches again.
+    /// The number of changes of the copies: a change tells the voices to make their caches again.
     generation: u32,
     /// Tells if a voice can have a different left and right signal.
     stereo: bool,
@@ -1738,7 +1737,7 @@ pub struct Synth2 {
     copies: [Copies; OSCILLATORS],
     oscs: [OscPlan; OSCILLATORS],
     filters: [FilterPlan; 2],
-    /// The number of [`Synth2::refresh`] calls.
+    /// The number of changes of `copies`.
     generation: u32,
     /// Tells if a voice can have a different left and right signal.
     stereo: bool,
@@ -2179,28 +2178,49 @@ impl Synth2 {
         for (index, value) in self.base.iter_mut().enumerate() {
             *value = self.ramps.get(index);
         }
-        self.volume = db_to_gain(self.base[VOLUME]);
         self.voice_count = self.voice_limit();
+        self.refresh_moved(REFRESH_ALL);
+        self.dirty = false;
+    }
+
+    /// Make the values that follow from the parameters of `parts` (see
+    /// [`refresh_parts`]). A ramp calls it for each frame.
+    fn refresh_moved(&mut self, parts: u8) {
+        if parts & REFRESH_VOLUME != 0 {
+            self.volume = db_to_gain(self.base[VOLUME]);
+        }
         let v = Values {
             base: &self.base,
             spans: &self.spans,
             matrix: &self.matrix,
             mods: &self.scratch.mods,
         };
-        self.copies = std::array::from_fn(|osc| Copies::new(osc, &v));
-        self.oscs = std::array::from_fn(|osc| OscPlan::new(osc, &self.base, &self.matrix));
-        self.filters = std::array::from_fn(|f| FilterPlan::new(f, &self.base, &self.matrix));
-        self.comb_filters = self
-            .filters
-            .iter()
-            .any(|plan| matches!(plan.kind, Some(FilterKind::Comb(_))));
-        self.generation = self.generation.wrapping_add(1);
-        let base = &self.base;
-        let matrix = &self.matrix;
-        let wide = |index: usize| base[index] != 0.0 || matrix.modulates(index);
-        self.stereo = (base[UNISON_VOICES] > 0.0 && wide(UNISON_SPREAD))
-            || (0..OSCILLATORS).any(|osc| wide(osc_param(osc, PAN)));
-        self.dirty = false;
+        let mut new_copies = false;
+        for osc in 0..OSCILLATORS {
+            if parts & REFRESH_OSC << osc != 0 {
+                self.oscs[osc] = OscPlan::new(osc, &self.base, &self.matrix);
+            }
+            // Modulated copies take the modulation of the last voice: new in each frame of a ramp.
+            if parts & REFRESH_COPIES << osc != 0 || self.oscs[osc].own_copies {
+                self.copies[osc] = Copies::new(osc, &v);
+                new_copies = true;
+            }
+        }
+        if parts & REFRESH_FILTERS != 0 {
+            self.filters = std::array::from_fn(|f| FilterPlan::new(f, &self.base, &self.matrix));
+            self.comb_filters = self
+                .filters
+                .iter()
+                .any(|plan| matches!(plan.kind, Some(FilterKind::Comb(_))));
+        }
+        if new_copies {
+            self.generation = self.generation.wrapping_add(1);
+            let base = &self.base;
+            let matrix = &self.matrix;
+            let wide = |index: usize| base[index] != 0.0 || matrix.modulates(index);
+            self.stereo = (base[UNISON_VOICES] > 0.0 && wide(UNISON_SPREAD))
+                || (0..OSCILLATORS).any(|osc| wide(osc_param(osc, PAN)));
+        }
     }
 
     /// Give the modulation of the newest voice to the effect chain once for each control block.
@@ -2223,6 +2243,37 @@ impl Synth2 {
             self.chain
                 .set_mods(&self.more[index].fx_mods, &self.base, &self.spans);
         }
+    }
+}
+
+/// The part of [`Synth2::refresh_moved`] with the copies of oscillator 1.
+/// The next two bits are the copies of the oscillators 2 and 3.
+const REFRESH_COPIES: u8 = 1;
+/// The part with the plan of oscillator 1. The next two bits are the oscillators 2 and 3.
+const REFRESH_OSC: u8 = 1 << 3;
+/// The part with the plans of the filters.
+const REFRESH_FILTERS: u8 = 1 << 6;
+/// The part with the output gain.
+const REFRESH_VOLUME: u8 = 1 << 7;
+/// All parts.
+const REFRESH_ALL: u8 = u8::MAX;
+
+/// Give the parts of [`Synth2::refresh_moved`] that read parameter `index`.
+/// The other parameters have no value that follows from them.
+fn refresh_parts(index: usize) -> u8 {
+    const ALL_COPIES: u8 = 0b111 * REFRESH_COPIES;
+    match index {
+        0..HARD_SYNC => {
+            let osc = index / OSC_PARAMS;
+            match index % OSC_PARAMS {
+                LEVEL | PAN => REFRESH_COPIES << osc,
+                _ => REFRESH_OSC << osc,
+            }
+        }
+        UNISON_VOICES..=UNISON_BLEND | UNISON_CURVE => ALL_COPIES,
+        FILTER1..FILTER_ROUTING => REFRESH_FILTERS,
+        VOLUME => REFRESH_VOLUME,
+        _ => 0,
     }
 }
 
@@ -2814,6 +2865,11 @@ impl SynthVoice {
             } else {
                 LadderCoefficients::default()
             };
+            let formant = if kind == FilterKind::Formant {
+                formant_coefficients(cache.1, resonance, frame.filter_rate)
+            } else {
+                FormantCoefficients::default()
+            };
             let f = FilterFrame {
                 kind,
                 cutoff: cache.1,
@@ -2822,6 +2878,7 @@ impl SynthVoice {
                 rate: frame.filter_rate,
                 oversample: frame.oversample,
                 ladder,
+                formant,
             };
             if !matches!(
                 kind,
@@ -3341,8 +3398,16 @@ impl Instrument for Synth2 {
     }
 
     fn next_frame(&mut self) -> (f32, f32) {
-        if self.ramps.advance() || self.dirty {
+        let mut parts = 0;
+        let base = &mut self.base;
+        let moved = self.ramps.advance_each(|index, value| {
+            base[index] = value;
+            parts |= refresh_parts(index);
+        });
+        if self.dirty {
             self.refresh();
+        } else if moved {
+            self.refresh_moved(parts);
         }
         let bend = self.expression.next_semitones();
         let mut mono_lfos = [0.0; 2];

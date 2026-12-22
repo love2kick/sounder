@@ -66,6 +66,10 @@ pub struct Echo {
     line: FractionalDelay,
     low_cut: [OnePole; 2],
     high_cut: [OnePole; 2],
+    /// The low cut and the high cut in Hz of [`Self::coefficients`].
+    cuts: (f32, f32),
+    /// The filter coefficients of the low cut and the high cut: each needs an `exp`.
+    coefficients: (f32, f32),
 }
 
 impl Echo {
@@ -80,6 +84,8 @@ impl Echo {
             line: FractionalDelay::new((MAX_SECONDS * rate) as usize + 2),
             low_cut: [OnePole::default(); 2],
             high_cut: [OnePole::default(); 2],
+            cuts: (f32::NAN, f32::NAN),
+            coefficients: (0.0, 0.0),
         };
         echo.delay = SmoothedValue::new(echo.target_frames(), glide);
         echo
@@ -108,8 +114,15 @@ impl Device for Echo {
         self.ramps.advance();
         let delayed = self.line.read(self.delay.next_value());
         let feedback = self.ramps.get(FEEDBACK);
-        let low = OnePole::coefficient(self.ramps.get(LOW_CUT), self.rate);
-        let high = OnePole::coefficient(self.ramps.get(HIGH_CUT), self.rate);
+        let cuts = (self.ramps.get(LOW_CUT), self.ramps.get(HIGH_CUT));
+        if cuts != self.cuts {
+            self.cuts = cuts;
+            self.coefficients = (
+                OnePole::coefficient(cuts.0, self.rate),
+                OnePole::coefficient(cuts.1, self.rate),
+            );
+        }
+        let (low, high) = self.coefficients;
         let mut filter = |side: usize, sample: f32| {
             self.low_cut[side].high(self.high_cut[side].low(sample, high), low)
         };
@@ -180,6 +193,24 @@ mod tests {
         ]);
         let frames = echo_frames(&mut e, 6_000);
         assert!(frames.iter().any(|&n| n.abs_diff(4_800) <= 2), "{frames:?}");
+    }
+
+    #[test]
+    fn the_kept_filter_coefficients_follow_the_cuts() {
+        let mut kept = echo(&[(SYNC, 0.0), (TIME, 0.01), (MIX, 1.0)]);
+        let mut fresh = kept.clone();
+        for n in 0..6_000 {
+            if n == 2_000 {
+                for e in [&mut kept, &mut fresh] {
+                    e.set_param(LOW_CUT, 900.0);
+                    e.set_param(HIGH_CUT, 2_000.0);
+                }
+            }
+            // The reference makes the coefficients for each frame.
+            fresh.cuts = (f32::NAN, f32::NAN);
+            let x = if n % 480 == 0 { 1.0 } else { 0.0 };
+            assert_eq!(kept.process(x, x), fresh.process(x, x), "{n}");
+        }
     }
 
     #[test]

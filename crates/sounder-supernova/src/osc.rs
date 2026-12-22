@@ -158,6 +158,8 @@ pub struct SupersawShape {
     pub side: f32,
     /// The gain that keeps the level of the sum near the level of one saw.
     pub gain: f32,
+    /// The frequency of each saw over the frequency of the center saw.
+    ratios: [f32; 7],
 }
 
 impl SupersawShape {
@@ -166,28 +168,60 @@ impl SupersawShape {
         let (center, side) = supersaw_mix(mix);
         // The saws have random phases: the level grows with the root of the power sum.
         let level = (center * center + 6.0 * side * side).sqrt();
+        let detune = supersaw_detune(detune);
         Self {
-            detune: supersaw_detune(detune),
+            detune,
             center,
             side,
             gain: 1.0 / level.max(0.1),
+            ratios: SUPERSAW_OFFSETS.map(|offset| 1.0 + offset * detune),
         }
     }
 }
 
-/// The settings of oscillator 1 for one frame.
+/// The settings of oscillator 1 for one control block.
 #[derive(Debug, Clone, Copy)]
 pub struct Osc1Settings {
-    /// The wave.
-    pub wave: Osc1Wave,
-    /// Control 1 from 0 to 1.
-    pub control1: f32,
-    /// Control 2 from 0 to 1.
-    pub control2: f32,
+    wave: Osc1Wave,
+    control1: f32,
+    control2: f32,
     /// The supersaw values for these controls.
     pub supersaw: SupersawShape,
-    /// The LFO 1 value from -1 to 1 (for the pulse width).
+    /// The LFO 1 value of this frame from -1 to 1 (for the pulse width).
     pub lfo: f32,
+    /// The value of the wave that needs a slow function: the coefficient of
+    /// the noise color or the frequency ratio of the second saw.
+    slow: f32,
+}
+
+impl Osc1Settings {
+    /// Make the settings of `wave` for the controls 1 and 2 (0 to 1) and the
+    /// `supersaw` values of these controls. The LFO value is 0.
+    pub fn new(
+        wave: Osc1Wave,
+        control1: f32,
+        control2: f32,
+        supersaw: SupersawShape,
+        sample_rate: f32,
+    ) -> Self {
+        let slow = match wave {
+            Osc1Wave::Noise => {
+                // A one-pole low-pass from 200 Hz (dark) to no filter (white).
+                let cutoff = 200.0 * (100.0_f32).powf(control1);
+                (1.0 - (-2.0 * PI * cutoff / sample_rate).exp()).min(1.0)
+            }
+            Osc1Wave::Saw => (control1 * SAW_DETUNE_SEMITONES / 12.0).exp2(),
+            _ => 0.0,
+        };
+        Self {
+            wave,
+            control1,
+            control2,
+            supersaw,
+            lfo: 0.0,
+            slow,
+        }
+    }
 }
 
 /// The largest detune of the second saw of the saw wave, in semitones.
@@ -308,28 +342,21 @@ impl Osc1 {
     }
 
     /// Give the next sample (about -1 to 1). `increment` is the frequency over the sample rate.
-    pub fn next_sample(
-        &mut self,
-        settings: &Osc1Settings,
-        increment: f32,
-        sample_rate: f32,
-    ) -> f32 {
+    pub fn next_sample(&mut self, settings: &Osc1Settings, increment: f32) -> f32 {
         let c1 = settings.control1;
         let c2 = settings.control2;
         match settings.wave {
             Osc1Wave::Supersaw => {
                 let shape = &settings.supersaw;
                 let mut sum = 0.0;
-                for (index, (phase, offset)) in
-                    self.phases.iter_mut().zip(SUPERSAW_OFFSETS).enumerate()
+                for (index, (phase, ratio)) in self.phases.iter_mut().zip(&shape.ratios).enumerate()
                 {
                     let gain = if index == CENTER {
                         shape.center
                     } else {
                         shape.side
                     };
-                    let saw_increment = (increment * (1.0 + offset * shape.detune)).min(0.45);
-                    sum += gain * saw(phase, saw_increment);
+                    sum += gain * saw(phase, (increment * ratio).min(0.45));
                 }
                 // A one-pole high-pass at the fundamental: the input minus its low-pass part.
                 self.high_pass += self.high_pass_coefficient * (sum - self.high_pass);
@@ -350,10 +377,7 @@ impl Osc1 {
             }
             Osc1Wave::Noise => {
                 self.phases[CENTER] = (self.phases[CENTER] + increment).fract();
-                // A one-pole low-pass from 200 Hz (dark) to no filter (white).
-                let cutoff = 200.0 * (100.0_f32).powf(c1);
-                let a = (1.0 - (-2.0 * PI * cutoff / sample_rate).exp()).min(1.0);
-                self.color += a * (self.noise.next_value() - self.color);
+                self.color += settings.slow * (self.noise.next_value() - self.color);
                 self.color
             }
             Osc1Wave::Square => {
@@ -361,7 +385,7 @@ impl Osc1 {
                 pulse(&mut self.phases[CENTER], increment, width)
             }
             Osc1Wave::Saw => {
-                let second = (increment * (c1 * SAW_DETUNE_SEMITONES / 12.0).exp2()).min(0.45);
+                let second = (increment * settings.slow).min(0.45);
                 let first = saw(&mut self.phases[CENTER], increment);
                 let other = saw(&mut self.phases[CENTER + 1], second);
                 (first + c2 * other) / (1.0 + c2)

@@ -4425,6 +4425,7 @@ name = "sounder-fm6"
 version = "0.5.0"
 dependencies = [
  "criterion",
+ "sounder-core",
  "sounder-dsp",
  "sounder-model",
  "sounder-modkit",
@@ -4486,6 +4487,7 @@ name = "sounder-mono"
 version = "0.5.0"
 dependencies = [
  "criterion",
+ "sounder-core",
  "sounder-dsp",
  "sounder-model",
  "sounder-modkit",
@@ -4550,6 +4552,7 @@ version = "0.5.0"
 dependencies = [
  "criterion",
  "ron",
+ "sounder-core",
  "sounder-dsp",
  "sounder-model",
  "sounder-synths",
@@ -4568,6 +4571,7 @@ name = "sounder-supernova"
 version = "0.5.0"
 dependencies = [
  "criterion",
+ "sounder-core",
  "sounder-dsp",
  "sounder-model",
  "sounder-modkit",

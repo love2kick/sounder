@@ -1,0 +1,9 @@
+# The CPU level of the x86-64 builds: SSE4.2 and older (about 2009 or later).
+# The float functions `floor`, `round` and `fract` are then one instruction,
+# not a library call. No FMA: a fused operation changes the samples.
+#
+# The same flags are for all profiles: the dev, release and dist builds of one
+# dependency differ only in the profile. `RUSTFLAGS` in the environment
+# replaces these flags.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-cpu=x86-64-v2"]

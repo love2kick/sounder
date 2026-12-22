@@ -8,6 +8,7 @@ mod cli;
 mod console;
 mod console_app;
 mod controller;
+mod cpu;
 mod demo;
 #[cfg(test)]
 mod factory_presets;
@@ -56,6 +57,14 @@ const CACHE_DIR_NAME: &str = "sounder-cache";
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 fn main() -> anyhow::Result<()> {
+    cpu::check();
+    run()
+}
+
+/// Run the program. Not inlined: the instructions of an x86-64-v2 build must
+/// not come before [`cpu::check`].
+#[inline(never)]
+fn run() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
     controller::register_builtin_synths();
     if let Some(file) = &cli.clap_scan {

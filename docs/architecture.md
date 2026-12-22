@@ -520,6 +520,34 @@ Synth version 2 tracks: about half of the audio work):
   until a value moves, and run one channel for a mono input.
 - **Ring buffers** go to the next index with a compare instead of `%`.
 
+Phase 128 made the synths cheaper with the same samples to the bit:
+
+- **The CPU level.** The x86-64 builds use `x86-64-v2` (`.cargo/config.toml`,
+  see [development.md](development.md#cpu-level)): `floor`, `round` and `fract`
+  are one instruction.
+- **Slow functions at the rate of their inputs.** Supernova makes the values of
+  a voice that stay in one slice once (`VoiceFrame`, `Osc1Settings`). The two
+  stages of `StackedSvf::set` share one `tan`. The formant filter gets its
+  coefficients once for each control block (`FormantCoefficients`). The echo and
+  the distortion of Synth version 2 keep their coefficients until a value
+  changes.
+- **No vector load after a scalar store.** `Oversampler2x` wrote the newest
+  sample into its history and then read four samples with one load. The CPU
+  cannot forward the store to such a load and waits for the cache. The sum now
+  takes the newest sample from the caller.
+- **Ramps.** `Ramps` has a list of its moving ramps, so `advance` visits only
+  these. A ramp of Synth version 2 makes only the values that read the parameter
+  again (`refresh_parts`), not all plans of the oscillators and the filters.
+- **Synths without a voice.** Supernova and Mono move the phases of their LFOs
+  on, but do not compute the LFO values. A note after the silence gets the same
+  LFO phase as before the change.
+- **A track with a plugin instrument does not sleep.** The free LFO of a synth
+  adds its increment to the phase in each frame, the plugin blocks of 64 frames
+  count from the start of the processor, and the chorus and the echo of a synth
+  move in silence. A skip of blocks would change the samples after it. The render
+  without a voice is the exact way: about 8 µs for a block of 512 frames
+  (Supernova), under 0.1 % of a core.
+
 ## Real-time priority
 
 `sounder_io::realtime` (Linux): first `sched_setscheduler(SCHED_FIFO, 10)`,
@@ -1324,6 +1352,7 @@ job `engine-release` runs the other engine tests in a release build
 | Path                  | Contents                                      |
 |-----------------------|-----------------------------------------------|
 | `src/main.rs`         | Start of the program and log setup            |
+| `src/cpu.rs`          | Check of the CPU level at the start           |
 | `src/cli.rs`          | Command line flags                            |
 | `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |

@@ -255,6 +255,7 @@ pub(super) struct Chain {
     chorus: Chorus,
     echo: Echo,
     ott: Ott,
+    distortion: Distortion,
     reverb: Reverb,
     eq: Eq,
     filter: FilterEffect,
@@ -294,6 +295,7 @@ impl Chain {
             chorus: Chorus::new(sample_rate, &values(&chorus::PARAMS, &[])),
             echo: Echo::new(sample_rate, &values(&echo::PARAMS, &[(echo::MIX, 1.0)])),
             ott: Ott::new(sample_rate),
+            distortion: Distortion::new(0.0, 0.0),
             reverb: Reverb::new(sample_rate, &values(&reverb::PARAMS, &[])),
             eq: Eq::new(sample_rate, &values(&eq::PARAMS, &[])),
             filter: FilterEffect::new(sample_rate, &values(&filter::PARAMS, &[])),
@@ -430,7 +432,8 @@ impl Chain {
                 Fx::Distortion => {
                     let amount = self.live(0, base);
                     let mix = self.live(1, base);
-                    distort(base[DIST_MODE], amount, mix, left, right)
+                    self.distortion.set(base[DIST_MODE], amount);
+                    self.distortion.process(mix, left, right)
                 }
                 Fx::Delay => {
                     let (l, r) = self.echo.process(left, right);
@@ -476,35 +479,64 @@ pub(super) fn is_chain_param(index: usize) -> bool {
     (DRIVE_ON..=REVERB_MIX).contains(&index) || (FX_SLOT1..PARAM_COUNT).contains(&index)
 }
 
-/// Run the distortion with mode step `mode`, `amount` and `mix` (0 to 1) over one frame.
+/// The distortion.
 ///
 /// Each mode keeps the level of a full voice (a peak of 0.25). The soft
 /// mode at the mix 1 is the drive of the older synth, sample for sample.
-fn distort(mode: f32, amount: f32, mix: f32, left: f32, right: f32) -> (f32, f32) {
-    let gain = 1.0 + 15.0 * amount;
-    let shape = |x: f32| -> f32 {
-        match mode as usize {
-            0 => approx::tanh(x * gain),
-            1 => approx::tanh(x * gain + TUBE_BIAS) - approx::tanh(TUBE_BIAS),
-            2 => (x * gain).clamp(-1.0, 1.0),
-            3 => fold(x * gain),
-            // Crush: from 16 bits down to 2 bits.
-            _ => {
-                let levels = 2.0_f32.powf(16.0 - 14.0 * amount);
-                (x * levels).round() / levels
-            }
+struct Distortion {
+    /// The mode step and the amount (0 to 1) of the values below.
+    mode: f32,
+    amount: f32,
+    gain: f32,
+    /// The number of steps of the crush.
+    levels: f32,
+    makeup: f32,
+}
+
+impl Distortion {
+    /// Make the distortion with mode step `mode` and `amount` (0 to 1).
+    fn new(mode: f32, amount: f32) -> Self {
+        let mut distortion = Self {
+            mode,
+            amount,
+            gain: 1.0 + 15.0 * amount,
+            // From 16 bits down to 2 bits.
+            levels: 2.0_f32.powf(16.0 - 14.0 * amount),
+            makeup: 1.0,
+        };
+        if (mode as usize) < 4 {
+            distortion.makeup = 0.25 / distortion.shape(0.25).abs().max(0.01);
         }
-    };
-    let makeup = if mode as usize >= 4 {
-        1.0
-    } else {
-        0.25 / shape(0.25).abs().max(0.01)
-    };
-    let (l, r) = (shape(left) * makeup, shape(right) * makeup);
-    if mix < 1.0 {
-        (left + (l - left) * mix, right + (r - right) * mix)
-    } else {
-        (l, r)
+        distortion
+    }
+
+    /// Set the mode and the amount. The same values cost only one test.
+    fn set(&mut self, mode: f32, amount: f32) {
+        if mode != self.mode || amount != self.amount {
+            *self = Self::new(mode, amount);
+        }
+    }
+
+    /// Give the curve of the mode at `x`, without the makeup gain.
+    fn shape(&self, x: f32) -> f32 {
+        match self.mode as usize {
+            0 => approx::tanh(x * self.gain),
+            1 => approx::tanh(x * self.gain + TUBE_BIAS) - approx::tanh(TUBE_BIAS),
+            2 => (x * self.gain).clamp(-1.0, 1.0),
+            3 => fold(x * self.gain),
+            _ => (x * self.levels).round() / self.levels,
+        }
+    }
+
+    /// Run one frame with the mix `mix` (0 to 1).
+    fn process(&self, mix: f32, left: f32, right: f32) -> (f32, f32) {
+        let l = self.shape(left) * self.makeup;
+        let r = self.shape(right) * self.makeup;
+        if mix < 1.0 {
+            (left + (l - left) * mix, right + (r - right) * mix)
+        } else {
+            (l, r)
+        }
     }
 }
 

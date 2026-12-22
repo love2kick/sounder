@@ -1,6 +1,7 @@
 //! Benchmarks of Workstation: one block of 512 stereo frames at 48 kHz.
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use sounder_core::denormal::flush_denormals;
 use sounder_dsp::TransportInfo;
 use sounder_synths::SynthEngine;
 use sounder_synths::testing::engine_with;
@@ -45,7 +46,10 @@ fn bench_with(c: &mut Criterion, name: &str, notes: u8, extra: &[(usize, f32)]) 
 }
 
 fn engine(c: &mut Criterion) {
+    // The audio threads of the program run in this mode.
+    flush_denormals();
     // Sustained sounds with loops: the voices play for the whole benchmark.
+    bench_preset(c, "Ensemble Strings", 0);
     bench_preset(c, "Ensemble Strings", 16);
     bench_preset(c, "Ensemble Strings", 64);
     bench_preset(c, "Slow Strings", 32);

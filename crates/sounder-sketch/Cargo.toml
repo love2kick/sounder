@@ -13,6 +13,7 @@ sounder-synths.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+sounder-core.workspace = true
 sounder-model.workspace = true
 ron.workspace = true
 

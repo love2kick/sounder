@@ -1380,3 +1380,51 @@ fn the_old_effects_keep_their_order_and_sound_in_the_chain() {
     let (l2, _) = render(&mut other, 4_800);
     assert_ne!(l, l2);
 }
+
+#[test]
+fn a_ramp_refreshes_only_its_parts_with_the_same_sound() {
+    use sounder_modkit::{ModPatch, Route};
+    // Modulated copies keep the modulation of the last voice: the second kit has them.
+    let kits = [
+        ModPatch::default(),
+        ModPatch {
+            routes: vec![Route::new(Source::Random, osc_param(0, PAN) as u16, 0.4)],
+            ..ModPatch::default()
+        },
+    ];
+    let changes = [
+        (osc_param(0, LEVEL), 0.3),
+        (osc_param(1, FINE), 20.0),
+        (osc_param(2, SHAPE), 0.9),
+        (UNISON_DETUNE, 60.0),
+        (UNISON_CURVE, 0.5),
+        (FILTER1 + CUTOFF, 700.0),
+        (FILTER2 + RESONANCE, 0.8),
+        (VOLUME, -20.0),
+        (AMP_LEVEL, 0.5),
+        (osc_param(1, PAN), -0.7),
+    ];
+    for kit in &kits {
+        let values = plain(&[
+            (UNISON_VOICES, 4.0),
+            (osc_param(1, LEVEL), 0.8),
+            (osc_param(2, LEVEL), 0.5),
+            (FILTER2 + FILTER_TYPE, 3.0),
+        ]);
+        let mut parts = Synth2::with_mods(RATE, &values, kit);
+        let mut all = Synth2::with_mods(RATE, &values, kit);
+        for synth in [&mut parts, &mut all] {
+            synth.note_on(50, 100);
+            synth.note_on(57, 90);
+        }
+        for (index, value) in changes {
+            parts.set_param(index, value);
+            all.set_param(index, value);
+            for frame in 0..1_200 {
+                // The reference makes all values again while a ramp runs (960 frames).
+                all.dirty |= frame < 960;
+                assert_eq!(parts.next_frame(), all.next_frame(), "{index} {frame}");
+            }
+        }
+    }
+}

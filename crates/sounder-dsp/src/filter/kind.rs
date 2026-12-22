@@ -8,8 +8,9 @@
 
 use super::{
     Comb, CombCoefficients, DRAWN_BANDS, Diode, DiodeCoefficients, Drawn, DrawnCoefficients,
-    Formant, Ladder, LadderCoefficients, Phaser, PhaserCoefficients, SallenKey,
-    SallenKeyCoefficients, StackedSvf, SvfTap, comb_line_length, drawn_gains, morph_gains,
+    Formant, FormantCoefficients, Ladder, LadderCoefficients, Phaser, PhaserCoefficients,
+    SallenKey, SallenKeyCoefficients, StackedSvf, SvfTap, comb_line_length, drawn_gains,
+    morph_gains,
 };
 
 /// The filter types, in the order of the steps. The types after "Formant"
@@ -96,6 +97,12 @@ pub fn formant_vowel(cutoff: f32) -> f32 {
     (cutoff / 20.0).max(1.0).log2() / 1_000.0_f32.log2()
 }
 
+/// Give the coefficients of the "Formant" type for a `cutoff` in Hz, a
+/// `resonance` and the filter rate in Hz.
+pub(crate) fn formant_coefficients(cutoff: f32, resonance: f32, rate: f32) -> FormantCoefficients {
+    FormantCoefficients::new(formant_vowel(cutoff), resonance, 1.0, rate)
+}
+
 /// Give the shift of the formants of the "Vowel" type for a cutoff in Hz.
 fn vowel_shift(cutoff: f32) -> f32 {
     (cutoff / 1_000.0).clamp(0.25, 4.0)
@@ -117,8 +124,8 @@ pub enum Coefficients {
     Comb(CombCoefficients),
     /// The phaser filter.
     Phaser(PhaserCoefficients),
-    /// The vowel and the shift of the formants.
-    Vowel(f32, f32),
+    /// The formant filter: the "Vowel" type, and in [`FilterUnit`] the "Formant" type.
+    Vowel(FormantCoefficients),
     /// The filter with a drawn response.
     Drawn(DrawnCoefficients),
 }
@@ -146,7 +153,12 @@ impl Coefficients {
                 cutoff, resonance, negative, morph, rate,
             )),
             FilterKind::Phaser => Self::Phaser(PhaserCoefficients::new(cutoff, resonance, rate)),
-            FilterKind::Vowel => Self::Vowel(morph, vowel_shift(cutoff)),
+            FilterKind::Vowel => Self::Vowel(FormantCoefficients::new(
+                morph,
+                resonance,
+                vowel_shift(cutoff),
+                rate,
+            )),
             FilterKind::Drawn => Self::Drawn(DrawnCoefficients::new(cutoff, drawn, rate)),
         }
     }
@@ -166,12 +178,7 @@ impl MoreFilter {
     /// Filter one sample with a type of phase 106 and its coefficients `c`.
     /// The morph and the vowel types use the state variable filter `svf`
     /// (with its coefficients) and the formant filter `formant`. `line` is
-    /// the comb line (see [`comb_line_length`]), `resonance` and `rate` are
-    /// the settings of the vowel type.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the states of the older types stay with their owner"
-    )]
+    /// the comb line (see [`comb_line_length`]).
     #[inline]
     pub fn process(
         &mut self,
@@ -180,8 +187,6 @@ impl MoreFilter {
         svf: &mut StackedSvf,
         formant: &mut Formant,
         line: &mut [f32],
-        resonance: f32,
-        rate: f32,
     ) -> f32 {
         match c {
             Coefficients::Morph(gains) => svf.process_mix(input, *gains),
@@ -189,9 +194,7 @@ impl MoreFilter {
             Coefficients::SallenKey(c) => self.sallen_key.process_with(input, c),
             Coefficients::Comb(c) => self.comb.process_with(input, line, c),
             Coefficients::Phaser(c) => self.phaser.process_with(input, c),
-            Coefficients::Vowel(vowel, shift) => {
-                formant.process_shifted(input, *vowel, resonance, *shift, rate)
-            }
+            Coefficients::Vowel(c) => formant.process_with(input, c),
             Coefficients::Drawn(c) => self.drawn.process_with(input, c),
             Coefficients::None => input,
         }
@@ -256,9 +259,6 @@ pub struct FilterUnit {
     coefficients: Coefficients,
     /// The comb line ([`comb_line_length`] at the largest rate).
     line: Box<[f32]>,
-    cutoff: f32,
-    resonance: f32,
-    rate: f32,
 }
 
 impl FilterUnit {
@@ -274,9 +274,6 @@ impl FilterUnit {
             more: MoreFilter::default(),
             coefficients: Coefficients::None,
             line: vec![0.0; comb_line_length(max_rate)].into_boxed_slice(),
-            cutoff: 1_000.0,
-            resonance: 0.0,
-            rate: max_rate,
         }
     }
 
@@ -289,11 +286,14 @@ impl FilterUnit {
             self.reset();
         }
         let cutoff = cutoff.clamp(20.0, 20_000.0);
-        (self.cutoff, self.resonance, self.rate) = (cutoff, resonance, rate);
         match kind {
             FilterKind::Svf(..) | FilterKind::Morph => self.svf.set_fast(cutoff, resonance, rate),
             FilterKind::Ladder => {
                 self.ladder_coefficients = LadderCoefficients::new(cutoff, resonance, rate);
+            }
+            FilterKind::Formant => {
+                self.coefficients =
+                    Coefficients::Vowel(formant_coefficients(cutoff, resonance, rate));
             }
             _ => {}
         }
@@ -309,19 +309,12 @@ impl FilterUnit {
         match self.kind {
             FilterKind::Svf(tap, steep) => self.svf.process(input, tap, steep),
             FilterKind::Ladder => self.ladder.process_with(input, &self.ladder_coefficients),
-            FilterKind::Formant => {
-                let vowel = formant_vowel(self.cutoff);
-                self.formant
-                    .process(input, vowel, self.resonance, self.rate)
-            }
             _ => self.more.process(
                 input,
                 &self.coefficients,
                 &mut self.svf,
                 &mut self.formant,
                 &mut self.line,
-                self.resonance,
-                self.rate,
             ),
         }
     }
