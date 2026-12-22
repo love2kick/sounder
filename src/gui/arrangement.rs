@@ -72,6 +72,10 @@ use crate::overview::Peaks;
 /// The width of the track header column in points.
 const HEADER_WIDTH: f32 = 150.0;
 
+/// The corners of the start marker "▶" in the ruler: right of its tick and up
+/// from the bottom of the ruler, in points.
+const START_MARK: [(f32, f32); 3] = [(0.0, 16.0), (8.0, 11.5), (0.0, 7.0)];
+
 /// The height of the ruler in points.
 const RULER_HEIGHT: f32 = 26.0;
 
@@ -302,6 +306,12 @@ pub struct ArrangementUi {
     /// place of a row, or the end of the last clicked clip. `None` uses the
     /// play position.
     insert: Option<f64>,
+    /// The start marker in ticks: Space and Play start here. It follows the
+    /// last click, the time selection, the selected clips and each jump of
+    /// the play position.
+    start: f64,
+    /// Tells if the ruler shows the start marker: Space uses it.
+    pub(super) show_start: bool,
     drag: Option<ClipDrag>,
     /// The start of a loop drag on the ruler, in ticks.
     loop_drag: Option<f64>,
@@ -367,6 +377,9 @@ pub struct ArrangementUi {
     /// A drag of the bottom edge of a track header: the track and its new
     /// clip row height (not clamped yet).
     height_drag: Option<(TrackId, f32)>,
+    /// Tells if the next frame zooms to the full song: a project that opened
+    /// with no saved view.
+    fit_song: bool,
 }
 
 /// A time selection on one or more tracks.
@@ -421,6 +434,9 @@ impl Default for ArrangementUi {
             last_position: 0.0,
             selected: None,
             insert: None,
+            start: 0.0,
+            show_start: true,
+            fit_song: false,
             selected_track: None,
             drag: None,
             loop_drag: None,
@@ -520,9 +536,44 @@ impl ArrangementUi {
         self.range = None;
         self.selected_track = Some(track);
         self.insert = Some(end);
+        self.start = start;
         let visible = f64::from(self.timeline.width()) / self.points_per_tick();
         if visible > 0.0 && (start < self.scroll || end > self.scroll + visible) {
             self.scroll = (start - visible / 8.0).max(0.0);
+        }
+    }
+
+    /// Select the copies `ids` of a Ctrl+drag. The next paste goes after them.
+    /// The view stays: the copies are under the pointer.
+    pub fn select_copies(&mut self, controller: &Controller, ids: &[ClipId]) {
+        let Some((start, end)) = clips_span(controller, ids) else {
+            return;
+        };
+        self.selected = ids.first().copied();
+        self.extra = ids.iter().skip(1).copied().collect();
+        self.range = None;
+        self.selected_track = self
+            .selected
+            .and_then(|id| controller.project().clip(id))
+            .map(|(track, _)| track);
+        self.insert = Some(end);
+        self.start = start;
+    }
+
+    /// The start marker in ticks: Space and Play start here.
+    pub fn start_marker(&self) -> f64 {
+        self.start
+    }
+
+    /// Put the start marker at `tick`.
+    pub fn set_start_marker(&mut self, tick: f64) {
+        self.start = tick.max(0.0);
+    }
+
+    /// Put the start marker at the start of the first selected clip.
+    fn start_at_selection(&mut self, controller: &Controller) {
+        if let Some((start, _)) = clips_span(controller, &self.selection()) {
+            self.start = start;
         }
     }
 
@@ -539,6 +590,7 @@ impl ArrangementUi {
             range.start += ticks;
             range.end += ticks;
             self.insert = Some(range.end);
+            self.start = range.start;
         }
     }
 
@@ -604,6 +656,49 @@ impl ArrangementUi {
         self.scroll = start.max(0.0);
     }
 
+    /// Zoom to the full song in the next frame that shows the view. "Follow"
+    /// keeps its state. A project with no clips keeps the zoom.
+    pub fn fit_song_soon(&mut self) {
+        self.fit_song = true;
+    }
+
+    /// Do the zoom of [`Self::fit_song_soon`], when the size of the timeline is known.
+    fn fit_song_now(&mut self, controller: &Controller) {
+        if !std::mem::take(&mut self.fit_song) {
+            return;
+        }
+        let project = controller.project();
+        if project.arrangement_end(controller.settings().tempo) > 0.0 {
+            let follow = self.follow;
+            self.zoom_to_fit(controller);
+            self.follow = follow;
+        }
+    }
+
+    /// The zoom, the left edge in ticks and the vertical scroll in points.
+    pub fn view_place(&self) -> (f32, f64, f32) {
+        (self.zoom, self.scroll, self.track_scroll)
+    }
+
+    /// Put a saved [`Self::view_place`] back. Values that are not numbers or
+    /// out of the limits get the nearest correct value.
+    pub fn set_view_place(&mut self, (zoom, scroll, tracks): (f32, f64, f32)) {
+        let number = |value: f64, or: f64| if value.is_finite() { value } else { or };
+        self.zoom = (number(zoom.into(), DEFAULT_ZOOM.into()) as f32).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.scroll = number(scroll, 0.0).max(0.0);
+        // The view clamps the vertical scroll to the height of the tracks.
+        self.track_scroll = number(tracks.into(), 0.0).max(0.0) as f32;
+        self.fit_song = false;
+    }
+
+    /// Forget the selection and the markers of the project before.
+    pub fn new_project(&mut self) {
+        self.clear_selection();
+        self.selected_track = None;
+        self.insert = None;
+        self.start = 0.0;
+    }
+
     /// Zoom so that the full arrangement fills the view.
     pub fn zoom_to_fit(&mut self, controller: &Controller) {
         let end = controller
@@ -612,9 +707,11 @@ impl ArrangementUi {
         self.zoom_to(0.0, end.max(f64::from(TICKS_PER_QUARTER) * 16.0));
     }
 
-    /// Zoom so that the selected clips fill the view. Without a selection, zoom to fit.
+    /// Zoom so that the time selection or the selected clips fill the view.
+    /// Without a selection, zoom to fit.
     pub fn zoom_to_selection(&mut self, controller: &Controller) {
-        match clips_span(controller, &self.selection()) {
+        let range = self.range.as_ref().map(|range| (range.start, range.end));
+        match range.or_else(|| clips_span(controller, &self.selection())) {
             Some((start, end)) => self.zoom_to(start, end),
             None => self.zoom_to_fit(controller),
         }
@@ -857,6 +954,7 @@ pub fn show(
         ),
         area.max,
     );
+    state.fit_song_now(controller);
     let height_scale = handle_wheel(ui, &response, state);
     // The area is below all rows: a right-click on the empty part adds a track.
     response.context_menu(|ui| menus::add_menu(ui, controller, actions));
@@ -965,6 +1063,7 @@ pub fn show(
             state.selected_track = Some(track.id);
             state.clear_selection();
             state.insert = pointer_tick;
+            state.start = pointer_tick.unwrap_or(state.start);
             actions.push(Action::SelectTrack(track.id));
         }
         // A double-click on a MIDI track makes a clip, on an audio track it moves the play position.
@@ -2173,6 +2272,17 @@ fn ruler(
             ));
         }
     }
+    // The start marker: a small play mark over the insert marker.
+    let x = state.x_of(state.start);
+    if state.show_start && (rect.left()..=rect.right()).contains(&x) {
+        painter.add(egui::Shape::convex_polygon(
+            START_MARK
+                .map(|(dx, up)| Pos2::new(x + dx, rect.bottom() - up))
+                .to_vec(),
+            Palette::of_ui(ui).playhead,
+            Stroke::NONE,
+        ));
+    }
     for change in &controller.project().song().signatures {
         let x = state.x_of(change.tick);
         if (rect.left()..=rect.right()).contains(&x) {
@@ -2217,9 +2327,9 @@ fn ruler(
             Sense::click_and_drag(),
         )
         .hint(
-            "Click: go to the position. Drag: set the loop range. Shift+drag: scrub \
-             (hear the audio under the pointer). Right-click: add a locator or a time \
-             signature change.",
+            "Click: go to the position. The song starts at the mark ▶ (Space). Drag: set the \
+             loop range. Shift+drag: scrub (hear the audio under the pointer). Right-click: \
+             add a locator or a time signature change.",
         );
     if response.clicked()
         && let Some(position) = response.interact_pointer_pos()
@@ -3067,9 +3177,11 @@ fn clip_block(
         return;
     }
     let dragging = state.drag.is_some_and(|d| d.clip == clip.id);
+    // A clip that a drag copies stays: only a moved or trimmed clip is dim.
+    let stays = dragging && copies(ui) && state.drag.is_some_and(|d| d.kind == DragKind::Move);
     let selected = state.is_selected(clip.id);
     let painter = ui.painter_at(state.timeline);
-    let fill = if dragging {
+    let fill = if dragging && !stays {
         color.gamma_multiply(0.35)
     } else {
         color.gamma_multiply(0.75)
@@ -3181,6 +3293,7 @@ fn clip_block(
         state.selected = Some(anchor);
         state.extra = ids.into_iter().filter(|id| *id != anchor).collect();
         state.insert = Some(clip.end(settings.tempo));
+        state.start_at_selection(controller);
     } else if response.clicked() {
         state.range = None;
         if ui.input(|i| i.modifiers.command) && state.selected.is_some() {
@@ -3198,8 +3311,10 @@ fn clip_block(
             actions.push(Action::SelectClip(ClipRef::Timeline(clip.id)));
         }
         state.selected_track = Some(track.id);
-        // A paste goes after the clicked clip, as a copy of it would.
+        // A paste goes after the clicked clip, as a copy of it would. The song
+        // starts with the selection.
         state.insert = Some(clip.end(settings.tempo));
+        state.start_at_selection(controller);
     }
     let is_midi = matches!(clip.content, TimelineContent::Midi(_));
     if response.double_clicked() {
@@ -3267,7 +3382,7 @@ fn clip_block(
         && let Some(drag) = state.drag.take()
     {
         match drag.kind {
-            DragKind::Move if !state.extra.is_empty() => {
+            DragKind::Move => {
                 let row = |id: TrackId| {
                     controller
                         .project()
@@ -3277,28 +3392,22 @@ fn clip_block(
                         .unwrap_or_default() as isize
                 };
                 let rows = row(drag.track) - row(track.id);
-                if state.ripple && rows == 0 && drag.value != drag.start {
-                    actions.push(Action::RippleMoveClips(
-                        state.selection(),
-                        drag.value - drag.start,
-                    ));
-                } else if drag.value != drag.start || rows != 0 {
-                    actions.push(Action::MoveClips(
-                        state.selection(),
-                        drag.value - drag.start,
-                        rows,
-                    ));
-                }
-            }
-            DragKind::Move => {
-                let other = (drag.track != track.id).then_some(drag.track);
-                if state.ripple && other.is_none() && drag.value != drag.start {
-                    actions.push(Action::RippleMoveClips(
-                        vec![clip.id],
-                        drag.value - drag.start,
-                    ));
-                } else if drag.value != drag.start || other.is_some() {
-                    actions.push(Action::MoveClip(clip.id, drag.value, other));
+                let ticks = drag.value - drag.start;
+                let ids = state.selection();
+                if ticks != 0.0 || rows != 0 {
+                    actions.push(if copies(ui) {
+                        Action::CopyClipsBy(ids, ticks, rows)
+                    } else if state.ripple && rows == 0 {
+                        Action::RippleMoveClips(ids, ticks)
+                    } else if ids.len() > 1 {
+                        Action::MoveClips(ids, ticks, rows)
+                    } else {
+                        let other = (rows != 0).then_some(drag.track);
+                        Action::MoveClip(clip.id, drag.value, other)
+                    });
+                    if let Some((start, _)) = clips_span(controller, &state.selection()) {
+                        state.set_start_marker(start + ticks);
+                    }
                 }
             }
             DragKind::TrimStart if drag.value != drag.start => {
@@ -3766,7 +3875,10 @@ fn row_select_drag(
         state.row_drag = None;
         if let Some(range) = &state.range {
             state.insert = Some(range.start);
+            state.start = range.start;
             state.selected_track = range.tracks.first().copied();
+        } else if drag.band {
+            state.start_at_selection(controller);
         }
     }
 }
@@ -3844,7 +3956,6 @@ fn draw_range(ui: &Ui, controller: &Controller, state: &ArrangementUi) {
     }
 }
 
-/// Draw the clip at its new place while a drag is in progress.
 /// Draw a new MIDI clip with a drag on an empty row in Draw mode: show the
 /// clip while the drag runs and make it at the release.
 fn draw_new_clip(
@@ -3884,6 +3995,12 @@ fn draw_new_clip(
     );
 }
 
+/// Tell if a clip drag copies: Ctrl is down now.
+fn copies(ui: &Ui) -> bool {
+    ui.input(|input| input.modifiers.command)
+}
+
+/// Draw the dragged clip at its new place, with "+" if the drop copies it.
 fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
     let Some(drag) = state.drag else {
         return;
@@ -3913,6 +4030,17 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
         palette.stroke(2.0, palette.selected),
         StrokeKind::Inside,
     );
+    if drag.kind == DragKind::Move && copies(ui) {
+        let mark = Rect::from_center_size(rect.left_top() + Vec2::splat(9.0), Vec2::splat(14.0));
+        painter.rect_filled(mark, 3.0, palette.selected);
+        painter.text(
+            mark.center(),
+            Align2::CENTER_CENTER,
+            "+",
+            super::label_mono(ui.style()),
+            on_color(palette.selected),
+        );
+    }
     let position = MusicalPosition::from_ticks(
         if drag.kind == DragKind::TrimEnd {
             end
@@ -3988,6 +4116,11 @@ fn keyboard(
     let warp_key = !keyboard_piano && ui.input(|i| !i.modifiers.any() && i.key_pressed(Key::W));
     if warp_key {
         actions.extend(warp_toggle(controller, &state.selection()));
+    }
+    // Z zooms to the time selection or the selected clips. The piano has Z for
+    // the octave.
+    if !keyboard_piano && ui.input(|i| !i.modifiers.any() && i.key_pressed(Key::Z)) {
+        state.zoom_to_selection(controller);
     }
     if ui.input(|input| input.key_pressed(Key::Escape)) {
         state.clear_selection();

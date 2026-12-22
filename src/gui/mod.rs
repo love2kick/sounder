@@ -55,6 +55,7 @@ mod patch_editor;
 mod patch_panel;
 mod plugin_params;
 mod point_editor;
+mod project_view;
 mod racks;
 mod route_page;
 mod routing;
@@ -100,9 +101,10 @@ use crate::controller::{
     percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
+use crate::project_views::ProjectViews;
 use crate::settings::{
     DEFAULT_PANEL_HEIGHT, DetailTab, MAX_SIDE_PART, MIN_SIDE_PART, PANEL_HEIGHTS,
-    SIDE_BY_SIDE_WIDTH, ViewTab, ZOOM_STEP,
+    SIDE_BY_SIDE_WIDTH, SpaceStart, ViewTab, ZOOM_STEP,
 };
 use actions::{AUDIO_EXTENSIONS, Action, EditAction, RangeEdit};
 use arrangement::ArrangementUi;
@@ -456,6 +458,10 @@ struct SounderApp {
     /// The project loads of the controller when the clip and device tabs
     /// opened: a new project closes them.
     project_loads: u64,
+    /// The saved views of the projects.
+    views: ProjectViews,
+    /// The file of the open project whose view the window shows, or `None`.
+    view_path: Option<PathBuf>,
     /// Tells if the input of this frame comes from the window tools of an
     /// agent: a tab that opens gets the agent mark.
     agent_input: bool,
@@ -560,8 +566,10 @@ impl SounderApp {
             window_state::WindowWatch::new(window_size_from_env().is_none(), saved.window, true);
         let mut session = SessionUi::default();
         session.recent_projects = recent_buttons();
-        Self {
+        let mut app = Self {
             project_loads: controller.project_loads(),
+            views: ProjectViews::new(),
+            view_path: controller.project_path().map(Path::to_path_buf),
             controller: Some(controller),
             meters: MeterDisplay::new(),
             engine_load: engine_load::EngineLoadUi::default(),
@@ -622,7 +630,12 @@ impl SounderApp {
             wake_watch: None,
             window_watch,
             browser_watch: None,
+        };
+        if let Some(mut controller) = app.controller.take() {
+            app.restore_project_view(&mut controller);
+            app.controller = Some(controller);
         }
+        app
     }
 
     /// Show a tab of the detail area and keep it in the settings.
@@ -673,15 +686,8 @@ impl SounderApp {
             self.tabs.retain(|_| false);
             self.session.recent_projects = recent_buttons();
         }
-        let project = controller.project();
-        self.tabs.retain(|tab| match tab {
-            ViewTab::Devices(target) => project.has_channel(target),
-            ViewTab::Agent => true,
-            ViewTab::Patch(patch) => controller
-                .patch_owner(patch_editor::tab_owner(patch))
-                .is_some(),
-            tab => tabs::tab_clip(tab).is_some_and(|clip| controller.clip_name(clip).is_some()),
-        });
+        self.tabs
+            .retain(|tab| project_view::tab_exists(controller, tab));
         if self.agents.show_panel && self.tabs.contains(ViewTab::Agent) {
             self.agents.show_panel = false;
             self.activate_tab(controller, ViewTab::Agent);
@@ -2052,6 +2058,23 @@ impl SounderApp {
         })
     }
 
+    /// Tell if Space, Play and a recording from stop use the start marker of
+    /// the timeline. The Session view does not show the marker: there the
+    /// song goes on from the play position.
+    fn uses_start_marker(&self) -> bool {
+        self.settings.saved().space_start == SpaceStart::Marker
+            && self.shown_view() != Some(View::Session)
+    }
+
+    /// Go to the start marker before a play or a recording from stop.
+    fn go_to_start_marker(&self, controller: &mut Controller) {
+        let stopped = !controller.wants_play() && controller.count_in_beats() == 0;
+        let start = self.arrangement.start_marker();
+        if stopped && self.uses_start_marker() && start != controller.settings().position {
+            controller.locate(start);
+        }
+    }
+
     /// Do the action of a global shortcut.
     fn shortcut(
         &mut self,
@@ -2063,11 +2086,14 @@ impl SounderApp {
     ) {
         let settings = controller.settings();
         match shortcut {
-            Shortcut::PlayStop => actions.push(if controller.wants_play() {
-                Action::Stop
-            } else {
-                Action::Play
-            }),
+            // During a count-in the engine does not play yet: a stop ends it.
+            Shortcut::PlayStop | Shortcut::Continue
+                if controller.wants_play() || controller.count_in_beats() > 0 =>
+            {
+                actions.push(Action::Stop);
+            }
+            Shortcut::PlayStop => actions.push(Action::PlayStart),
+            Shortcut::Continue => actions.push(Action::Play),
             Shortcut::ToStart => actions.push(Action::ToStart),
             Shortcut::Record => {
                 actions.push(Action::ArrangementRecord(
@@ -2867,7 +2893,16 @@ impl eframe::App for SounderApp {
             self.agent_input = true;
             self.activate_tab(&controller, view.tab());
         }
+        let loaded = controller.project_loads() != self.project_loads;
+        if loaded {
+            self.save_project_view();
+        }
         self.sync_tabs(&controller);
+        self.follow_project_view(&mut controller, loaded);
+        // A jump of the song moves the start marker: Space starts there.
+        if let Some(position) = controller.take_located() {
+            self.arrangement.set_start_marker(position);
+        }
         self.follow_new_tracks(&mut controller);
         // The window tools act like the mouse: an agent must not change the
         // settings, for example the folders that agents can use.
@@ -3143,7 +3178,7 @@ impl eframe::App for SounderApp {
             .default_size(self.settings.device_panel_height())
             .size_range(MIN_PANEL_HEIGHT..=ctx.content_rect().height() * MAX_PANEL_PART);
         if let Some(height) = self.forced_panel_height.take() {
-            panel = panel.exact_size(height);
+            panel = panel.exact_size(height.min(ctx.content_rect().height() * MAX_PANEL_PART));
         }
         let panel = panel.show(ui, |ui| {
             // The content gets a child area of the panel size. A view that
@@ -3207,14 +3242,18 @@ impl eframe::App for SounderApp {
                     &mut actions,
                 )
             }
-            Some(View::Arrangement) => arrangement::show(
-                ui,
-                &controller,
-                &mut self.arrangement,
-                &self.meters,
-                self.keyboard.enabled,
-                &mut actions,
-            ),
+            Some(View::Arrangement) => {
+                self.arrangement.show_start =
+                    self.settings.saved().space_start == SpaceStart::Marker;
+                arrangement::show(
+                    ui,
+                    &controller,
+                    &mut self.arrangement,
+                    &self.meters,
+                    self.keyboard.enabled,
+                    &mut actions,
+                );
+            }
             Some(View::Mixer) => mixer::show(
                 ui,
                 &controller,
@@ -3401,7 +3440,13 @@ impl eframe::App for SounderApp {
             let text = controller.clipboard_text().unwrap_or_else(|| "copy".into());
             ctx.copy_text(format!("Sounder: {text}"));
         }
-        for action in actions {
+        for mut action in actions {
+            if matches!(action, Action::PlayStart | Action::ArrangementRecord(true)) {
+                self.go_to_start_marker(&mut controller);
+            }
+            if matches!(action, Action::PlayStart) {
+                action = Action::Play;
+            }
             if let Action::CueVolume(db) = action {
                 self.update_settings(|s| s.cue_volume = db);
             }
@@ -3471,6 +3516,34 @@ impl eframe::App for SounderApp {
                 | Action::Range(..)
                 | Action::CutDevice(_)) => {
                     self.run_clipboard(&mut controller, action);
+                    continue;
+                }
+                Action::MoveSlots(ref tracks, ref rows, by, copy) => {
+                    let added = actions::add_slot_row(&mut controller, &action);
+                    match controller.move_slots(tracks, rows.clone(), by, copy) {
+                        Ok((tracks, rows)) => self.session.select_block(&tracks, rows),
+                        Err(text) => {
+                            actions::remove_slot_row(&mut controller, added);
+                            self.add_notice(Notice {
+                                kind: NoticeKind::Error,
+                                text,
+                            });
+                        }
+                    }
+                    continue;
+                }
+                Action::CopyClipsBy(ref clips, ticks, rows) => {
+                    match controller.copy_clips_by(clips, ticks, rows) {
+                        Ok(ids) => {
+                            self.arrangement.select_copies(&controller, &ids);
+                            let count = clips_word(ids.len());
+                            self.show_done(format!("{count} copied."));
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
                     continue;
                 }
                 Action::PasteClip(track, at) => {
@@ -3804,6 +3877,7 @@ impl eframe::App for SounderApp {
     }
 
     fn on_exit(&mut self) {
+        self.save_project_view();
         if let Some(state) = self.window_watch.take_unsaved() {
             self.update_settings(move |s| s.window = Some(state));
         }

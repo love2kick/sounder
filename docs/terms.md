@@ -10,6 +10,8 @@ The documentation uses these terms. Each term has one meaning.
 | Worker thread | A thread of the worker pool that processes tracks with the audio thread. |
 | CPU load   | The processing time as a part of the audio time. At 100 %, the output has gaps. |
 | Settings file | The RON file with the user settings in the user configuration folder. |
+| Start marker | The "▶" in the ruler of the Arrangement view. Space and "Play" start the song there. |
+| Insert marker | The place on a track where a paste or an insert puts its clips. |
 | Clip       | A part of audio or MIDI data that a track can play.                     |
 | Project file | A `.sounder` file: the model of a project as RON text, with paths to the audio files. |
 | Autosave   | A copy of a project with unsaved changes that Sounder writes every 30 seconds. |

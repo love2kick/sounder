@@ -519,6 +519,19 @@ impl SettingsUi {
             });
             ui.end_row();
 
+            ui.label("Space starts at");
+            ui.horizontal(|ui| {
+                for (start, name) in crate::settings::SpaceStart::ALL {
+                    ui.radio_value(&mut self.draft.space_start, start, name);
+                }
+            })
+            .response
+            .hint(
+                "Start marker: Space and Play start at the ▶ of the timeline ruler. Play position: \
+                 they continue from the last stop. Shift+Space always continues.",
+            );
+            ui.end_row();
+
             ui.label("Play frame rate");
             ui.horizontal(|ui| {
                 for rate in crate::settings::PLAY_FRAME_RATES {

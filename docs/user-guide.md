@@ -228,7 +228,7 @@ Transport bar, from left to right:
 | Control          | Function                                                        |
 |------------------|-----------------------------------------------------------------|
 | ⏮               | Go to bar 1.                                                    |
-| Play             | Start to play. The button is blue while the transport plays. "Wait" in orange: the engine did not start to play yet, because it is overloaded or the audio output starts. The song plays when the engine is ready. Stop or Space cancels it. |
+| Play             | Start to play at the start marker (see [Start marker](#start-marker)). Shift+click continues from the stop position. The button is blue while the transport plays. "Wait" in orange: the engine did not start to play yet, because it is overloaded or the audio output starts. The song plays when the engine is ready. Stop or Space cancels it. |
 | Stop             | Stop. Click again to go to bar 1.                               |
 | Position         | The play position as bar.beat.tick. During a count-in it shows the beats that are left ("3…"). |
 | Time             | Two small lines: the play position and the song length (the end of the last clip) in min:sec. |
@@ -268,8 +268,10 @@ The master strip also has the limiter gain reduction (orange bar).
 Other actions:
 
 - Drag audio files from a file manager onto the window to load them.
-- Press Space to play or stop (when no text field has the focus). See
-  [Keyboard shortcuts](#13-keyboard-shortcuts) for all keys.
+- Press Space to play from the start marker, or to stop (when no text field has
+  the focus). Press Shift+Space to continue from the stop position. See
+  [Start marker](#start-marker), and [Keyboard shortcuts](#13-keyboard-shortcuts)
+  for all keys.
 - Press Ctrl+Z to undo the last edit, Ctrl+Shift+Z or Ctrl+Y to redo it. Undo
   works for the timeline, the mixer, the sends, the devices, the instruments,
   the tracks, the scenes, the clip slots, the tempo, the time signature and
@@ -773,6 +775,21 @@ Launch modes:
 | Toggle  | Launch, or stop if the clip plays. | Nothing.                |
 | Repeat  | Launch, and launch again at each grid step while you hold the slot. | Stop. |
 
+### Select slots with the mouse
+
+- Drag from "+ clip" or "+ file…" of an empty slot over the grid to select a
+  rectangle of slots.
+- Shift+drag from any slot, also from a clip. The clip does not move.
+- Shift+click a slot to select the rectangle from the selected slot to it. With
+  Shift, a click launches, records and stops nothing.
+- Copy, cut, paste, duplicate and delete the selected slots with the keys (see
+  [Keys](#keys)) or with the slot menu: "Copy", "Duplicate" and "Clear slots" act
+  on all selected slots.
+- Drag a clip of the selection to move all selected slots. Ctrl+drag copies them. The
+  frames show the new places. If a clip does not fit there (a MIDI clip on an
+  audio track, or a place outside the grid), no clip moves and a message tells
+  why. A move is one undo step.
+
 ### Clip launch settings
 
 Open them with "Launch settings…" in the slot menu.
@@ -853,7 +870,7 @@ transport cancel the scene follow action.
 |------------------------|------------------------------------------------------|
 | Left, Right            | Move the selected slot to the track on the left or on the right. Left of the first track is the scene column: then no slot is selected. |
 | Up, Down               | Move the selected slot to the row above or below. The selected scene follows. In the scene column: select the scene above or below. |
-| Shift+Left, Right, Up, Down | Select a rectangle of slots. The slot before the first Shift move is a corner. |
+| Shift+Left, Right, Up, Down | Select a rectangle of slots. The slot before the first Shift move is a corner. See also [Select slots with the mouse](#select-slots-with-the-mouse). |
 | Enter                  | Launch the selected slot (an empty slot stops its track). In the scene column: launch the selected scene. |
 | Ctrl+C                 | Copy the selected slots. The empty slots of the rectangle stay in the copy. |
 | Ctrl+X                 | Copy the selected slots, then empty them.            |
@@ -909,7 +926,7 @@ Toolbar, from left to right:
 | Snap             | The grid for edits: Off, 1/16, 1/8, 1/4, 1, 2 or 4 bars.        |
 | −, +             | Zoom out and in.                                                |
 | Follow           | Scroll with the play head.                                      |
-| Fit              | Zoom to the full arrangement (Ctrl+0). Ctrl+Shift+0 zooms to the selected clips. |
+| Fit              | Zoom to the full arrangement (Ctrl+0). Ctrl+Shift+0 zooms to the time selection, else to the selected clips. A project with no saved view opens like this. |
 | ↕ Fit            | Fit tracks: give all tracks one height that fills the view. |
 | Tempo            | Show the tempo lane under the ruler. It shows by default when the project has tempo changes. |
 | Mixer lanes      | Show the automation rows of the return tracks and the master. They show by default when one has lanes. |
@@ -926,6 +943,14 @@ Mouse:
 - Click a clip to select it. Drag a clip to move it, also to another track
   of the same kind (audio or MIDI). Drag the left or the right edge of a clip
   to trim it. The positions snap to the grid.
+- Ctrl+drag a clip to copy it: the clip stays, and the copy goes to the drop
+  place, also on another track of the same kind. The dragged clip shows "+".
+  With more selected clips, all of them are copied and keep their tracks and
+  distances. You can press or release Ctrl during the drag: Ctrl at the drop
+  counts. The copies are then selected. The copy is one undo step.
+  A copy has the notes, the fades, the warp and the envelopes of its clip. The
+  automation lanes of the tracks do not change, the same as with Ctrl+D: the copy
+  plays with the automation at its new place. "Ripple" does not act on a copy.
 - Click the ruler to go to a position. Drag on the ruler to set the loop range
   in full bars (this turns the loop on).
 - Shift+drag on the ruler to scrub: the audio under the pointer plays for a
@@ -955,6 +980,8 @@ Mouse:
   track only: the other tracks lose their solo. Ctrl+click again to end it.
 - Click an empty part of a track to set the insert marker: a thin line in the
   track and a small triangle in the ruler. Paste and Insert use it.
+  This click, a time selection and a click on a clip also set the start marker
+  (see [Start marker](#start-marker)).
 - Drag "⠿" in a track header to move the track. "▾" and "▸" fold a group
   track: the tracks of a folded group do not show.
 - Track height: drag the bottom edge of a track header up or down (24 to 200
@@ -996,6 +1023,7 @@ Keys (when no text field has the focus):
 | Shift+Insert    | Insert silence: the length of the time selection at its start, or one bar at the insert marker of the selected track. The later clips, the clips of the take lanes and the automation points move, a clip over the place is cut. |
 | Ctrl+Delete     | Delete time: remove the time selection on all tracks and close the gap. The later clips, the take lanes, the automation of the tracks, the return tracks and the master, the locators, the tempo points and the time signature changes move earlier. Also in the ruler menu: "Delete time (close the gap)". |
 | Alt+Left, Alt+Right | Move the selected clips by one grid step (one 1/16 note with Snap off). With Shift: one bar. The first clip stops at the start. Fast nudges of one selection give one undo step. With "Ripple" on, the later clips of their tracks move too. |
+| Z               | Zoom to the time selection, else to the selected clips, else to the full song. Z works only when the computer keyboard does not play notes. |
 | Esc             | Clear the clip selection and the time selection.               |
 | Ctrl+Shift+L    | Loop this: set the loop to the time selection, else to the selected clips, on the grid, and turn the loop on. |
 | Ctrl+E          | Split the selected clip at the play position.                  |
@@ -1061,6 +1089,36 @@ Arrangement recording ("● Rec" or `rec on` in the console):
   timeline content under it goes away. Its clip envelopes become arrangement
   lanes of the track for the same range.
 - Session clips do not follow the arrangement loop: at a loop wrap they play on.
+
+### Start marker
+
+The start marker is the small "▶" in the ruler. Space, "Play" and an arrangement
+recording from stop start the song there.
+
+These actions move it:
+
+- A click on an empty part of a track: to the click (on the grid).
+- A time selection: to its start.
+- A click on a clip, a paste, a move or a copy of clips: to the start of the first
+  selected clip. The insert marker for the next paste goes to the end of the clip.
+- Each jump of the song: a click on the ruler or on a locator, Ctrl+Right and
+  Ctrl+Left, "Go to bar 1" (Home), a second click on "Stop", and a jump by an AI
+  agent, the console or a control surface.
+
+A stop does not move it: press Space to hear the same part again. Press
+Shift+Space (or Shift+click "Play") to continue from the stop position.
+
+- The Mixer and the tabs use the start marker too. The Session view does not
+  show it: there Space continues from the play position, so the song does not
+  jump under the clips.
+- With the loop on, the song starts at the marker and then stays in the loop. A
+  marker after the loop end plays the song after the loop.
+- During a count-in, Space and "Stop" cancel the recording. No clip comes.
+- Space during a recording stops the song and ends the recording. The next Space
+  plays the take from its start.
+- Settings → "Space starts at" → "Play position" gives the old way: Space, "Play"
+  and a recording start at the play position, and the ruler shows no "▶".
+- The console command `play` and the MCP tools start at the play position.
 
 ### Locators
 
@@ -4316,6 +4374,7 @@ folder when you leave its field. "Defaults" sets the default settings.
 | Cue output               | The browser preview plays on the outputs 3 and 4 (headphones), not in the master. The field is the cue volume in dB. The output device needs 4 or more channels: with 2 channels the preview stays in the master. The master strip of the Mixer view shows "Cue" with the volume while the cue output is on. |
 | Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
+| Space starts at          | "Start marker ▶" (default): Space and "Play" start at the mark in the ruler. "Play position": they continue from the last stop. See [Start marker](#start-marker). |
 | Play frame rate          | The frames per second of the window while the transport plays: 60, 30 (default) or 20. A lower rate uses less CPU, and the play head and the meters move less smoothly. While the transport stops and nothing moves, the window draws one frame every 2 seconds. A note, a meter over the silence, a recording, a MIDI controller or an agent call shows at once. |
 | Frame times              | "Show the frame rate in the info view" (default: off): the frames per second of the window and the time of one frame. |
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
@@ -4332,6 +4391,14 @@ folder when you leave its field. "Defaults" sets the default settings.
 - The settings file also keeps the size, the position and the state of the
   main window and of the browser window (`window`, `browser_window_state`).
   Delete these lines to open the window maximized again.
+- The view of each project comes back when you open it again: the zoom and the
+  scroll position of the Arrangement, the view tab, the selected track, and the tab
+  and the height of the detail area. Sounder saves the view when you open another
+  project, save with a new name or close the window. It is not in the project file:
+  the file is `project_views.ron` in `$XDG_STATE_HOME/sounder` (default
+  `~/.local/state/sounder`) on Linux and in the data folder on macOS and Windows.
+  It keeps the last 100 projects. A project that you moved to another folder, a
+  new project and the demo open with "Fit". You can delete the file.
 - A command line flag changes a setting for one start only (see
   [Console mode and command line](#14-console-mode-and-command-line)).
 
@@ -4416,7 +4483,8 @@ the focus.
 
 | Keys           | Function                                         |
 |----------------|--------------------------------------------------|
-| Space          | Play or stop.                                    |
+| Space          | Play from the start marker, or stop. In the Session view: play from the play position. |
+| Shift+Space    | Continue from the stop position, or stop.        |
 | Home           | Go to the start.                                 |
 | Ctrl+R         | Start or stop the arrangement recording.         |
 | Ctrl+Shift+A   | Turn the automation recording on or off.         |
@@ -4452,7 +4520,7 @@ the focus.
 | F11            | Full screen on or off.                           |
 | Ctrl+,         | Open the Settings window.                        |
 | F1             | Open the Help window with the keys and the console commands. |
-| Ctrl+0, Ctrl+Shift+0 | Zoom to the full arrangement, zoom to the selected clips. |
+| Ctrl+0, Ctrl+Shift+0 | Zoom to the full arrangement, zoom to the time selection or the selected clips. |
 | Ctrl+Shift+C   | Capture MIDI: make clips of the notes that you played. |
 | Ctrl+K         | Add a locator at the play position.              |
 | Ctrl+Right, Ctrl+Left | Go to the next locator, to the previous locator. |

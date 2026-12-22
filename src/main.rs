@@ -23,6 +23,7 @@ mod midi_io;
 mod overview;
 mod presets;
 mod project_io;
+mod project_views;
 mod sample_info;
 mod settings;
 mod views;

@@ -21,6 +21,7 @@ use sounder_modkit::Source;
 use super::*;
 use crate::controller::offline_controller;
 use crate::mcp::{Answer, Call};
+use crate::settings::Theme;
 
 /// The window size of the tests: the size of the plan (1400 × 860 points).
 const SIZE: Vec2 = Vec2::new(1400.0, 860.0);
@@ -51,17 +52,28 @@ fn window_with(
     let mut saved = crate::settings::Settings::default();
     whats_new_title().clone_into(&mut saved.whats_new_seen);
     change(&mut saved);
+    open_window(controller, saved, View::Session)
+}
+
+/// Open the Sounder window for a test with `controller` and the settings `saved`.
+fn open_window(
+    controller: Controller,
+    saved: crate::settings::Settings,
+    view: View,
+) -> Harness<'static, SounderApp> {
+    let theme = saved.theme;
     let mut harness = Harness::builder()
         .with_size(SIZE)
         .with_max_steps(WAIT_FRAMES as u64)
         .allow_missing_glyphs()
         .build_eframe(move |cc| {
-            settings::apply_theme(&cc.egui_ctx, saved.theme);
             settings::apply_interface(&cc.egui_ctx, &saved);
             let mut app = SounderApp::new(controller, SettingsUi::new(saved, None));
-            app.view = View::Session;
+            app.view = view;
             app
         });
+    // The harness sets its own theme after the build of the app.
+    settings::apply_theme(&harness.ctx, theme);
     frames(&mut harness, 3);
     harness
 }
@@ -89,18 +101,7 @@ fn midi_window() -> (Harness<'static, SounderApp>, [sounder_model::TrackId; 2]) 
     }
     let mut saved = crate::settings::Settings::default();
     whats_new_title().clone_into(&mut saved.whats_new_seen);
-    let mut harness = Harness::builder()
-        .with_size(SIZE)
-        .with_max_steps(WAIT_FRAMES as u64)
-        .allow_missing_glyphs()
-        .build_eframe(move |cc| {
-            settings::apply_theme(&cc.egui_ctx, saved.theme);
-            settings::apply_interface(&cc.egui_ctx, &saved);
-            let mut app = SounderApp::new(controller, SettingsUi::new(saved, None));
-            app.view = View::Arrangement;
-            app
-        });
-    frames(&mut harness, 3);
+    let harness = open_window(controller, saved, View::Arrangement);
     (harness, [tracks[0], tracks[1]])
 }
 
@@ -1490,7 +1491,8 @@ fn drop_sample_on_lane(mut harness: Harness<'static, SounderApp>) {
         })
         .expect("track 2 has a free bar in the view");
     let from = sample_row(&mut harness, "perc_crossed_120");
-    let to = lane.left_center() + egui::vec2(8.0, 0.0);
+    // Near the start of the bar: the full song shows, so a bar is narrow.
+    let to = lane.left_center() + egui::vec2(2.0, 0.0);
     let mut events = ui_driver::drag_events(from, to, Modifiers::NONE);
     let released = |list: &Vec<Event>| {
         list.iter()
@@ -1525,7 +1527,7 @@ fn drop_sample_on_lane(mut harness: Harness<'static, SounderApp>) {
     });
     let after = clips(&harness);
     assert_eq!(after.len(), before.len() + 1, "{after:?}");
-    assert!(after.contains(&bar), "a clip at bar 18: {after:?}");
+    assert!(after.contains(&bar), "a clip at tick {bar}: {after:?}");
 }
 
 /// D57: a sample dropped on the free area of the Session view under the
@@ -4396,6 +4398,7 @@ fn each_synth_has_its_skin_and_a_cap_knob_turns() {
         crate::settings::Theme::HighContrast,
     ] {
         let mut harness = window_with(|settings| settings.theme = theme);
+        assert_eq!(theme::Palette::of_ctx(&harness.ctx).theme, theme);
         each_synth(&mut harness, |harness, track, synth| {
             let skin = {
                 let project = controller(harness).project();
@@ -4894,15 +4897,7 @@ fn a_recent_project_button_opens_the_project() {
     empty.stop_autosave();
     let mut saved = crate::settings::Settings::default();
     whats_new_title().clone_into(&mut saved.whats_new_seen);
-    let mut harness = Harness::builder()
-        .with_size(SIZE)
-        .with_max_steps(WAIT_FRAMES as u64)
-        .allow_missing_glyphs()
-        .build_eframe(move |_| {
-            let mut app = SounderApp::new(empty, SettingsUi::new(saved, None));
-            app.view = View::Session;
-            app
-        });
+    let mut harness = open_window(empty, saved, View::Session);
     harness.state_mut().session.recent_projects = vec![path.clone()];
     frames(&mut harness, 3);
     assert!(controller(&harness).project().tracks().is_empty());
@@ -6710,4 +6705,497 @@ fn a_heavy_track_shows_its_load_in_the_arrangement_header() {
     click_exact(&mut harness, "Freeze to audio");
     frames(&mut harness, 2);
     assert!(controller(&harness).is_rendering());
+}
+
+/// One bar of 4/4 in ticks.
+const BAR: f64 = 3840.0;
+
+/// Give the starts of the timeline clips of a track.
+fn clip_starts(harness: &Harness<'static, SounderApp>, track: TrackId) -> Vec<f64> {
+    let track = controller(harness).project().track(track).unwrap();
+    track.clips.iter().map(|c| c.start()).collect()
+}
+
+/// Tell if the ghost of a clip drag shows the copy mark.
+fn shows_copy_mark(harness: &Harness<'static, SounderApp>) -> bool {
+    let timeline = harness.state().arrangement.timeline;
+    texts_in(harness, timeline)
+        .iter()
+        .any(|(text, _)| text == "+")
+}
+
+/// A2: Ctrl+drag copies all selected clips in one undo step, also to another
+/// track. Ctrl+click adds to the selection as before.
+#[test]
+fn ctrl_drag_copies_the_selected_clips_in_one_undo_step() {
+    for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+        let (mut harness, [a, b]) = midi_window();
+        settings::apply_theme(&harness.ctx, theme);
+        controller_mut(&mut harness)
+            .insert_timeline_midi_clip(a, 4.0 * BAR, BAR)
+            .unwrap();
+        frames(&mut harness, 2);
+        let clips: Vec<_> = {
+            let track = controller(&harness).project().track(a).unwrap();
+            track.clips.iter().map(|c| c.id).collect()
+        };
+        let first = timeline_clip(&harness, clips[0]);
+        let second = timeline_clip(&harness, clips[1]);
+        click_at(&mut harness, first.center(), Modifiers::NONE);
+        click_at(&mut harness, second.center(), Modifiers::COMMAND);
+        assert_eq!(harness.state().arrangement.selected_clips().len(), 2);
+
+        // One bar later and one track down.
+        let down = harness.state().arrangement.row_rect(b).unwrap().center().y;
+        let to = Pos2::new(first.center().x + first.width(), down);
+        play(
+            &mut harness,
+            ui_driver::drag_events(first.center(), to, Modifiers::COMMAND),
+        );
+        assert_eq!(clip_starts(&harness, a), [0.0, 4.0 * BAR]);
+        assert_eq!(clip_starts(&harness, b), [0.0, BAR, 5.0 * BAR]);
+        // The copies are the selection, and the song starts with them.
+        let selected = harness.state().arrangement.selected_clips();
+        assert_eq!(selected.len(), 2);
+        assert!(selected.iter().all(|id| !clips.contains(id)));
+        assert_eq!(harness.state().arrangement.start_marker(), BAR);
+        press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+        assert_eq!(clip_starts(&harness, b), [0.0]);
+    }
+}
+
+/// A2: Ctrl during a clip drag changes between move and copy, and the ghost
+/// shows "+" while the drop copies.
+#[test]
+fn ctrl_during_a_clip_drag_changes_between_move_and_copy() {
+    for copy in [true, false] {
+        let (mut harness, [a, _]) = midi_window();
+        let clip = controller(&harness).project().track(a).unwrap().clips[0].id;
+        let rect = timeline_clip(&harness, clip);
+        let to = rect.center() + Vec2::new(rect.width(), 0.0);
+        let (at_press, at_drop) = if copy {
+            (Modifiers::NONE, Modifiers::COMMAND)
+        } else {
+            (Modifiers::COMMAND, Modifiers::NONE)
+        };
+        let mut events = ui_driver::drag_events(rect.center(), to, at_press);
+        let release = events.split_off(events.len() - 2);
+        for list in events {
+            harness.input_mut().events.extend(list);
+            frames(&mut harness, 1);
+        }
+        assert_eq!(shows_copy_mark(&harness), !copy);
+        let change = vec![Event::ModifiersChanged(at_drop)];
+        play(&mut harness, VecDeque::from([change]));
+        assert_eq!(shows_copy_mark(&harness), copy);
+        drop(release);
+        let button = Event::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: at_drop,
+        };
+        play(&mut harness, VecDeque::from([vec![button]]));
+        let starts = clip_starts(&harness, a);
+        if copy {
+            assert_eq!(starts, [0.0, BAR]);
+        } else {
+            assert_eq!(starts, [BAR]);
+        }
+    }
+}
+
+/// Put the play position at `tick` as a stop there does: the start marker stays.
+fn stop_at(harness: &mut Harness<'static, SounderApp>, tick: f64) {
+    let controller = controller_mut(harness);
+    controller.locate(tick);
+    controller.take_located();
+    frames(harness, 1);
+}
+
+/// Give the start marker and the play position.
+fn marker_and_position(harness: &Harness<'static, SounderApp>) -> (f64, f64) {
+    (
+        harness.state().arrangement.start_marker(),
+        controller(harness).settings().position,
+    )
+}
+
+/// The screen place of `tick` in the clip row of `track`.
+fn row_point(harness: &Harness<'static, SounderApp>, track: TrackId, tick: f64) -> Pos2 {
+    let rect = harness
+        .state()
+        .arrangement
+        .timeline_rect(track, tick, tick + 1.0);
+    rect.expect("the track has a row").left_center()
+}
+
+/// A3: Space starts at the marker of the last click or of the time selection,
+/// Shift+Space goes on from the stop position. The setting gives the old way.
+#[test]
+fn space_starts_at_the_marker_and_shift_space_continues() {
+    let (mut harness, [a, _]) = midi_window();
+    let point = row_point(&harness, a, 2.0 * BAR);
+    click_at(&mut harness, point, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (2.0 * BAR, 0.0));
+    press_key(&mut harness, Key::Space, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (2.0 * BAR, 2.0 * BAR));
+
+    stop_at(&mut harness, 5.0 * BAR);
+    press_key(&mut harness, Key::Space, Modifiers::SHIFT);
+    assert_eq!(marker_and_position(&harness), (2.0 * BAR, 5.0 * BAR));
+    click_exact(&mut harness, "▶ Play");
+    assert_eq!(marker_and_position(&harness), (2.0 * BAR, 2.0 * BAR));
+
+    // The time selection, also after a drag to the left.
+    let (from, to) = (
+        row_point(&harness, a, 4.0 * BAR),
+        row_point(&harness, a, 3.0 * BAR),
+    );
+    drag(&mut harness, from, to);
+    press_key(&mut harness, Key::Space, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (3.0 * BAR, 3.0 * BAR));
+
+    // A clip: the paste goes after it, the song starts with it. "Follow"
+    // scrolled the view to the jumps.
+    let (zoom, _, tracks) = harness.state().arrangement.view_place();
+    harness
+        .state_mut()
+        .arrangement
+        .set_view_place((zoom, 0.0, tracks));
+    frames(&mut harness, 1);
+    let clip = controller(&harness).project().track(a).unwrap().clips[0].id;
+    let rect = timeline_clip(&harness, clip);
+    click_at(&mut harness, rect.center(), Modifiers::NONE);
+    press_key(&mut harness, Key::Space, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (0.0, 0.0));
+
+    // The Session view does not show the marker: no jump.
+    stop_at(&mut harness, 5.0 * BAR);
+    harness.state_mut().view = View::Session;
+    press_key(&mut harness, Key::Space, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (0.0, 5.0 * BAR));
+    harness.state_mut().view = View::Mixer;
+    press_key(&mut harness, Key::Space, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (0.0, 0.0));
+
+    harness.state_mut().view = View::Arrangement;
+    stop_at(&mut harness, 5.0 * BAR);
+    let old_way = crate::settings::SpaceStart::PlayPosition;
+    harness
+        .state_mut()
+        .update_settings(move |s| s.space_start = old_way);
+    press_key(&mut harness, Key::Space, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (0.0, 5.0 * BAR));
+}
+
+/// A3: each jump of the song moves the marker: the ruler, "Go to bar 1", a
+/// locator, a second stop and an agent. A recording from stop starts there.
+#[test]
+fn jumps_move_the_start_marker_and_a_recording_starts_there() {
+    let (mut harness, [a, _]) = midi_window();
+    let ruler = |h: &Harness<'static, SounderApp>, tick: f64| {
+        let x = row_point(h, a, tick).x;
+        Pos2::new(x, h.state().arrangement.timeline.top() - 4.0)
+    };
+    let at = ruler(&harness, 3.0 * BAR);
+    click_at(&mut harness, at, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (3.0 * BAR, 3.0 * BAR));
+    press_key(&mut harness, Key::Home, Modifiers::NONE);
+    assert_eq!(marker_and_position(&harness), (0.0, 0.0));
+    controller_mut(&mut harness).add_locator(2.0 * BAR, "Drop");
+    press_key(&mut harness, Key::ArrowRight, Modifiers::COMMAND);
+    assert_eq!(marker_and_position(&harness), (2.0 * BAR, 2.0 * BAR));
+    click_exact(&mut harness, "■ Stop");
+    assert_eq!(marker_and_position(&harness).0, 0.0);
+    controller_mut(&mut harness).locate_bar(5);
+    frames(&mut harness, 1);
+    assert_eq!(marker_and_position(&harness), (4.0 * BAR, 4.0 * BAR));
+
+    stop_at(&mut harness, 6.0 * BAR);
+    press_key(&mut harness, Key::R, Modifiers::COMMAND);
+    assert_eq!(marker_and_position(&harness), (4.0 * BAR, 4.0 * BAR));
+}
+
+/// A6: Z zooms to the time selection when the piano is off.
+#[test]
+fn z_zooms_to_the_time_selection() {
+    let (mut harness, [a, _]) = midi_window();
+    let (from, to) = (
+        row_point(&harness, a, 2.0 * BAR),
+        row_point(&harness, a, 4.0 * BAR),
+    );
+    drag(&mut harness, from, to);
+    let before = harness.state().arrangement.view_place();
+    harness.state_mut().keyboard.enabled = true;
+    press_key(&mut harness, Key::Z, Modifiers::NONE);
+    assert_eq!(harness.state().arrangement.view_place(), before);
+    harness.state_mut().keyboard.enabled = false;
+    press_key(&mut harness, Key::Z, Modifiers::NONE);
+    let (zoom, scroll, _) = harness.state().arrangement.view_place();
+    assert_eq!(scroll, 2.0 * BAR);
+    let shown = f64::from(harness.state().arrangement.timeline.width() / zoom) * 960.0;
+    assert!((2.0 * BAR..2.2 * BAR).contains(&shown), "{shown} ticks");
+}
+
+/// A6: the view of each project comes back. A project with no saved view shows
+/// the full song, and a view with wrong values or lost tracks is harmless.
+#[test]
+fn the_view_of_each_project_comes_back() {
+    use crate::project_views::{ProjectView, ProjectViews};
+    let dir = std::env::temp_dir().join(format!("sounder-test-view-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut source = offline_controller();
+    source.stop_autosave();
+    let mut tracks = Vec::new();
+    for _ in 0..3 {
+        tracks.push(source.add_track(NewTrack::Midi(None), None).unwrap());
+    }
+    source
+        .insert_timeline_midi_clip(tracks[0], 60.0 * BAR, BAR)
+        .unwrap();
+    let paths = ["one.sounder", "two.sounder"].map(|name| dir.join(name));
+    for path in &paths {
+        source.save_project(Some(path.clone())).unwrap();
+    }
+    drop(source);
+
+    let mut harness = window();
+    let views = || ProjectViews::at(dir.join("views.ron"));
+    harness.state_mut().views = views();
+    let open = |harness: &mut Harness<'static, SounderApp>, path: &std::path::Path| {
+        controller_mut(harness).open_project(path).unwrap();
+        frames(harness, 3);
+    };
+    open(&mut harness, &paths[0]);
+    assert_eq!(harness.state().selected_track, None);
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 2);
+    let full = harness.state().arrangement.view_place();
+    let shown = f64::from(harness.state().arrangement.timeline.width() / full.0) * 960.0;
+    assert!(
+        (61.0 * BAR..70.0 * BAR).contains(&shown),
+        "Fit: {shown} ticks"
+    );
+    assert!(harness.state().arrangement.follow(), "Follow stays on");
+
+    let place = (80.0, 12.0 * BAR, 0.0);
+    harness.state_mut().arrangement.set_view_place(place);
+    let header = harness.state().arrangement.row_rect(tracks[1]).unwrap();
+    click_at(
+        &mut harness,
+        header.left_top() + Vec2::new(60.0, 8.0),
+        Modifiers::NONE,
+    );
+    harness.state_mut().show_detail(DetailTab::Clip);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().set_panel_height(&ctx, 240.0);
+    frames(&mut harness, 2);
+
+    open(&mut harness, &paths[1]);
+    assert_eq!(harness.state().selected_track, None);
+    harness.state_mut().view = View::Mixer;
+    harness.state_mut().show_detail(DetailTab::Devices);
+    harness.state_mut().set_panel_height(&ctx, 520.0);
+    frames(&mut harness, 2);
+
+    open(&mut harness, &paths[0]);
+    let state = harness.state();
+    assert_eq!(state.view, View::Arrangement);
+    assert_eq!(state.arrangement.view_place(), place);
+    assert_eq!(state.selected_track, Some(tracks[1]));
+    assert_eq!(state.settings.saved().detail_tab, DetailTab::Clip);
+    assert_eq!(state.settings.device_panel_height(), 240.0);
+    assert!((state.layout_rects.1.height() - 240.0).abs() < 2.0);
+
+    // The end of the window saves the view too.
+    harness
+        .state_mut()
+        .arrangement
+        .set_view_place((40.0, BAR, 0.0));
+    eframe::App::on_exit(harness.state_mut());
+    assert_eq!(views().get(&paths[0]).unwrap().zoom, 40.0);
+
+    let mut harness = window();
+    harness.state_mut().views = views();
+    let broken = ProjectView {
+        zoom: f32::NAN,
+        scroll: f64::INFINITY,
+        track_scroll: f32::NAN,
+        tab: Some(ViewTab::TimelineClip(ClipId(999))),
+        track: Some(TrackId(999)),
+        detail_height: f32::NAN,
+        ..ProjectView::default()
+    };
+    views().set(&paths[1], broken);
+    open(&mut harness, &paths[1]);
+    let state = harness.state();
+    assert_eq!((state.view, state.selected_track), (View::Session, None));
+    assert_eq!(state.active_tab(), ViewTab::Session);
+    let (zoom, scroll, tracks) = state.arrangement.view_place();
+    assert!(zoom.is_finite() && scroll.is_finite() && tracks.is_finite());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Make the Session window with two MIDI tracks and three scenes. The first two
+/// rows have clips.
+fn slot_window() -> (Harness<'static, SounderApp>, [TrackId; 2]) {
+    let (mut harness, tracks) = midi_window();
+    let c = controller_mut(&mut harness);
+    c.add_scenes_until(3);
+    for track in tracks {
+        for row in 0..2 {
+            c.insert_midi_clip(track, row).unwrap();
+        }
+    }
+    harness.state_mut().view = View::Session;
+    frames(&mut harness, 3);
+    (harness, tracks)
+}
+
+/// The rectangle of a slot in the Session grid.
+fn slot(harness: &Harness<'static, SounderApp>, track: TrackId, row: usize) -> Rect {
+    let rect = harness.state().session.slot_rect((track, row));
+    rect.expect("the slot shows")
+}
+
+/// Give the rows of the full slots of `tracks`.
+fn full_rows(harness: &Harness<'static, SounderApp>, tracks: [TrackId; 2]) -> [Vec<usize>; 2] {
+    let project = controller(harness).project();
+    tracks.map(|track| {
+        (0..project.scenes().len())
+            .filter(|&row| project.slot(track, row).is_some())
+            .collect()
+    })
+}
+
+/// A10: a drag from "+ clip" and a Shift+drag from a clip select a rectangle.
+/// They make no clip, move no clip and launch nothing.
+#[test]
+fn a_drag_selects_a_rectangle_of_slots() {
+    let (mut harness, tracks) = slot_window();
+    let steps = controller(&harness).history_labels().0.len();
+    // The right part of an empty MIDI slot is "+ clip".
+    let from = slot(&harness, tracks[1], 3).right_center() - Vec2::new(8.0, 0.0);
+    let to = slot(&harness, tracks[0], 1).center();
+    drag(&mut harness, from, to);
+    let selection = harness.state().session.selection();
+    assert_eq!(selection, (Some((tracks[0], 1)), Some((tracks[1], 3))));
+
+    for start in [
+        slot(&harness, tracks[0], 0).center(),
+        slot(&harness, tracks[0], 0).left_center() + Vec2::new(6.0, 0.0),
+    ] {
+        // Outside of the grid the nearest slot counts.
+        let to = slot(&harness, tracks[1], 1).center() + Vec2::new(200.0, 0.0);
+        play(
+            &mut harness,
+            ui_driver::drag_events(start, to, Modifiers::SHIFT),
+        );
+        let selection = harness.state().session.selection();
+        assert_eq!(selection, (Some((tracks[1], 1)), Some((tracks[0], 0))));
+    }
+    assert_eq!(full_rows(&harness, tracks), [vec![0, 1], vec![0, 1]]);
+    assert_eq!(controller(&harness).history_labels().0.len(), steps);
+    for track in tracks {
+        for row in 0..3 {
+            let state = controller(&harness).slot_state(track, row);
+            assert!(
+                matches!(
+                    state,
+                    sounder_model::SlotState::Stopped | sounder_model::SlotState::Empty
+                ),
+                "{track}:{row} {state:?}"
+            );
+        }
+    }
+    press_key(&mut harness, Key::Delete, Modifiers::NONE);
+    assert_eq!(
+        full_rows(&harness, tracks),
+        [Vec::<usize>::new(), Vec::new()]
+    );
+    press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(full_rows(&harness, tracks), [vec![0, 1], vec![0, 1]]);
+}
+
+/// A10: Shift+click selects from the selected slot to the clicked one. A click
+/// on "+ clip" still makes a clip.
+#[test]
+fn shift_click_extends_the_slot_selection() {
+    let (mut harness, tracks) = slot_window();
+    let first = slot(&harness, tracks[0], 0).center();
+    click_at(&mut harness, first, Modifiers::NONE);
+    for (track, row) in [(tracks[1], 1), (tracks[1], 2), (tracks[0], 1)] {
+        let at = slot(&harness, track, row).left_center() + Vec2::new(30.0, 0.0);
+        click_at(&mut harness, at, Modifiers::SHIFT);
+        let selection = harness.state().session.selection();
+        assert_eq!(selection, (Some((track, row)), Some((tracks[0], 0))));
+    }
+    assert_eq!(full_rows(&harness, tracks), [vec![0, 1], vec![0, 1]]);
+    let add = slot(&harness, tracks[1], 2).right_center() - Vec2::new(8.0, 0.0);
+    click_at(&mut harness, add, Modifiers::NONE);
+    assert_eq!(full_rows(&harness, tracks), [vec![0, 1], vec![0, 1, 2]]);
+}
+
+/// A10: a drag of a selected slot moves the block, Ctrl+drag copies it. One
+/// undo step each, and the selection goes with the block.
+#[test]
+fn a_drag_of_a_selected_slot_moves_the_block() {
+    let (mut harness, tracks) = slot_window();
+    let select = |harness: &mut Harness<'static, SounderApp>| {
+        let first = slot(harness, tracks[0], 0).center();
+        click_at(harness, first, Modifiers::NONE);
+        let last = slot(harness, tracks[1], 1).center();
+        click_at(harness, last, Modifiers::SHIFT);
+    };
+    select(&mut harness);
+    let (from, to) = (
+        slot(&harness, tracks[0], 1).center(),
+        slot(&harness, tracks[0], 2).center(),
+    );
+    drag(&mut harness, from, to);
+    assert_eq!(full_rows(&harness, tracks), [vec![1, 2], vec![1, 2]]);
+    let selection = harness.state().session.selection();
+    assert_eq!(selection, (Some((tracks[0], 1)), Some((tracks[1], 2))));
+    press_key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(full_rows(&harness, tracks), [vec![0, 1], vec![0, 1]]);
+
+    select(&mut harness);
+    let to = slot(&harness, tracks[0], 3).center();
+    play(
+        &mut harness,
+        ui_driver::drag_events(from, to, Modifiers::COMMAND),
+    );
+    assert_eq!(
+        full_rows(&harness, tracks),
+        [vec![0, 1, 2, 3], vec![0, 1, 2, 3]]
+    );
+
+    // A block that does not fit stays, and a message tells why.
+    select(&mut harness);
+    let (from, to) = (
+        slot(&harness, tracks[0], 0).center(),
+        slot(&harness, tracks[1], 0).center(),
+    );
+    drag(&mut harness, from, to);
+    assert_eq!(
+        full_rows(&harness, tracks),
+        [vec![0, 1, 2, 3], vec![0, 1, 2, 3]]
+    );
+}
+
+/// A10 with the interface size 125 %.
+#[test]
+fn the_slot_rectangle_works_with_a_larger_interface() {
+    let (mut harness, tracks) = slot_window();
+    harness.ctx.set_zoom_factor(1.25);
+    frames(&mut harness, 3);
+    let from = slot(&harness, tracks[0], 0).center();
+    let to = slot(&harness, tracks[1], 1).center();
+    play(
+        &mut harness,
+        ui_driver::drag_events(from, to, Modifiers::SHIFT),
+    );
+    let selection = harness.state().session.selection();
+    assert_eq!(selection, (Some((tracks[1], 1)), Some((tracks[0], 0))));
 }

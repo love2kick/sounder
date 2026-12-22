@@ -11,6 +11,8 @@ use eframe::egui::{InputState, Key, KeyboardShortcut, Modifiers};
 pub enum Shortcut {
     /// Play, or stop if the transport plays.
     PlayStop,
+    /// Play from the play position, or stop if the transport plays.
+    Continue,
     /// Go to the start of the timeline.
     ToStart,
     /// Start or stop the arrangement recording.
@@ -157,11 +159,18 @@ const ALT: Modifiers = Modifiers::ALT;
 /// shortcut with more modifiers comes first, so it wins over a shorter one.
 pub const GLOBAL: &[Binding] = &[
     bind(
+        SHIFT,
+        Key::Space,
+        Shortcut::Continue,
+        "Shift+Space",
+        "Continue from the stop position, or stop",
+    ),
+    bind(
         NONE,
         Key::Space,
         Shortcut::PlayStop,
         "Space",
-        "Play or stop",
+        "Play from the start marker (Session view: from the play position), or stop",
     ),
     bind(
         NONE,
@@ -438,7 +447,7 @@ pub const GLOBAL: &[Binding] = &[
         Key::Num0,
         Shortcut::ZoomToSelection,
         "Ctrl+Shift+0",
-        "Zoom to the selected clips",
+        "Zoom to the time selection or the selected clips",
     ),
     bind(
         CMD,
@@ -551,6 +560,21 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Session",
+        "Drag from + clip or + file…, Shift+drag",
+        "Select a rectangle of slots with the mouse (Shift: also from a full slot)",
+    ),
+    (
+        "Session",
+        "Shift+click",
+        "Select the rectangle from the selected slot to this slot",
+    ),
+    (
+        "Session",
+        "Drag a selected slot (Ctrl: copy)",
+        "Move all selected slots",
+    ),
+    (
+        "Session",
         "Enter",
         "Launch the selected slot, or the selected scene in the scene column",
     ),
@@ -583,6 +607,16 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Arrangement",
         "Ctrl+click",
         "Add a clip to the selection. Drag, Delete and Ctrl+D act on all selected clips",
+    ),
+    (
+        "Arrangement",
+        "Ctrl+drag a clip",
+        "Copy the selected clips. Press or release Ctrl during the drag: copy or move",
+    ),
+    (
+        "Arrangement",
+        "Z (piano off)",
+        "Zoom to the time selection or the selected clips",
     ),
     (
         "Automation lane",
@@ -871,6 +905,7 @@ mod tests {
     fn every_action_has_a_shortcut() {
         let all = [
             Shortcut::PlayStop,
+            Shortcut::Continue,
             Shortcut::ToStart,
             Shortcut::Record,
             Shortcut::AutomationWrite,

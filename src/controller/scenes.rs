@@ -511,6 +511,67 @@ impl Controller {
         Ok(())
     }
 
+    /// Move the slots of `tracks` in the rows `rows` by `columns` visible
+    /// tracks and `down` rows as one undo step. With `copy`, the slots keep
+    /// their clips. The clips replace full slots, empty slots of the block
+    /// change nothing. Give the tracks and the rows of the new place.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the block has no clip, or if a clip has no place
+    /// there or does not fit its new track. Then no clip changes.
+    pub fn move_slots(
+        &mut self,
+        tracks: &[TrackId],
+        rows: Range<usize>,
+        (columns, down): (isize, isize),
+        copy: bool,
+    ) -> Result<(Vec<TrackId>, Range<usize>), String> {
+        const OUTSIDE: &str = "The selected slots do not fit there. Drop them further inside.";
+        let block = self.slot_block(tracks, rows.clone());
+        let shown: Vec<TrackId> = (self.project.tracks().iter().map(|t| t.id))
+            .filter(|&id| !self.project.is_hidden(id))
+            .collect();
+        let targets = tracks
+            .iter()
+            .map(|track| {
+                let column = shown.iter().position(|id| id == track)?;
+                shown.get(column.checked_add_signed(columns)?).copied()
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(OUTSIDE)?;
+        let first = rows.start.checked_add_signed(down).ok_or(OUTSIDE)?;
+        let mut fitted = Vec::new();
+        for (&target, column) in targets.iter().zip(block) {
+            for (offset, slot) in column.into_iter().enumerate() {
+                if let Some(slot) = slot {
+                    self.check_slot(target, first + offset)?;
+                    fitted.push((target, first + offset, self.fitted_slot(slot, target)?));
+                }
+            }
+        }
+        if fitted.is_empty() {
+            return Err("The selected slots are empty. Select a clip first.".to_owned());
+        }
+        let place = (targets, first..first + rows.len());
+        if (columns, down) == (0, 0) {
+            return Ok(place);
+        }
+        self.checkpoint(if copy { "Copy clips" } else { "Move clips" }, None);
+        if !copy {
+            for &track in tracks {
+                for row in rows.clone() {
+                    let _ = self.project.set_slot(track, row, None);
+                }
+            }
+        }
+        for (target, row, slot) in fitted {
+            let _ = self.project.set_slot(target, row, Some(slot));
+        }
+        self.rebuild_graph();
+        Ok(place)
+    }
+
     /// Add scenes at the bottom until the project has `count` scenes, as one
     /// undo step. The Session view shows free rows under the scenes: a free
     /// row becomes a scene when it gets a clip. Give `true` if scenes were added.
@@ -1101,5 +1162,59 @@ mod tests {
         ];
         let fitted = controller.fitted_slot(slot, TrackId(2)).unwrap();
         assert_eq!(fitted.envelopes.len(), 1);
+    }
+
+    #[test]
+    fn a_block_of_slots_moves_or_copies_in_one_undo_step() {
+        let mut controller = offline_controller();
+        let tracks: Vec<TrackId> = (0..3)
+            .map(|_| controller.add_track(NewTrack::Midi(None), None).unwrap())
+            .collect();
+        let audio = controller.add_track(NewTrack::Audio, None).unwrap();
+        controller.add_scenes_until(4);
+        for (track, row, name) in [(0, 0, "a"), (1, 1, "b"), (2, 2, "old"), (2, 1, "stays")] {
+            let slot = Some(midi_slot(name));
+            controller
+                .project
+                .set_slot(tracks[track], row, slot)
+                .unwrap();
+        }
+        let names = |c: &Controller| -> Vec<String> {
+            let mut names = Vec::new();
+            for (column, &track) in tracks.iter().enumerate() {
+                for row in 0..4 {
+                    if let Some(slot) = c.project.slot(track, row) {
+                        names.push(format!("{column}{row}{}", slot.name));
+                    }
+                }
+            }
+            names
+        };
+        let before = ["00a", "11b", "21stays", "22old"];
+        let steps = controller.history_depth();
+        let block = &tracks[..2];
+        // The places overlap: "a" goes over the old place of "b".
+        let (to, rows) = controller.move_slots(block, 0..2, (1, 1), false).unwrap();
+        assert_eq!((to, rows), (tracks[1..].to_vec(), 1..3));
+        assert_eq!(names(&controller), ["11a", "21stays", "22b"]);
+        assert_eq!(controller.history_depth(), steps + 1, "one undo step");
+        assert_eq!(controller.undo().unwrap(), "Move clips");
+        assert_eq!(names(&controller), before);
+        controller.move_slots(block, 0..2, (0, 2), true).unwrap();
+        assert_eq!(
+            names(&controller),
+            ["00a", "02a", "11b", "13b", "21stays", "22old"]
+        );
+        assert_eq!(controller.undo().unwrap(), "Copy clips");
+
+        // Outside the grid, on an audio track, or an empty block: no change.
+        for step in [(-1, 0), (0, -1), (0, 3), (9, 0)] {
+            assert!(controller.move_slots(block, 0..2, step, false).is_err());
+        }
+        let error = controller.move_slots(&tracks[1..], 0..2, (1, 0), false);
+        assert!(error.is_err(), "{audio} is an audio track");
+        assert!(controller.move_slots(block, 2..4, (0, -1), false).is_err());
+        assert_eq!(names(&controller), before);
+        assert_eq!(controller.history_depth(), steps);
     }
 }

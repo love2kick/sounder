@@ -154,6 +154,25 @@ The text names the development phase that added or measured a function
   controller. The controller needs the engine, the model and the I/O crates.
   Thus `sounder-ui` stays small and easy to test.
 
+- The start marker is window state (`ArrangementUi::start`), apart from the
+  insert marker of the paste. The controller knows only the play position:
+  `Controller::locate`, `locate_bar` and a second `stop` keep the last jump, and
+  the window takes it each frame (`take_located`) and moves the marker. The
+  actions `PlayStart` and `ArrangementRecord(true)` go to the marker first
+  (`SounderApp::go_to_start_marker`), not in the Session view and not with
+  `SpaceStart::PlayPosition`. `Controller::play` does not know the marker, so the
+  console and MCP start at the play position. A phase correction of the clock
+  follow is not a jump.
+- `src/project_views.rs` keeps the view of each project (`ProjectView`) in
+  `project_views.ron` in the state folder (`settings::state_dir`), at most 100
+  projects, the newest first. `src/gui/project_view.rs` saves it when another
+  project opens, at "Save as" and at the end, and puts it back. It is not in the
+  project file. A damaged file gives no views. Tests use `ProjectViews::at` or
+  the test home.
+- A rectangle of slots (`SessionUi::band`) starts at a press on "+ clip" or with
+  Shift on any slot. With Shift, the slot parts get a list of actions that the
+  grid throws away. `Controller::move_slots` moves or copies the block.
+
 ## Session in the audio thread
 
 - Each track node in the render graph has a session lane
@@ -1429,6 +1448,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
+| `src/project_views.rs` | The view of each project in the state folder: zoom, scroll, tab, selected track |
 | `src/settings.rs`     | User settings file and platform folders       |
 | `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
 | `src/controller/presets.rs` | Load, step and save the presets of a device |
@@ -1448,6 +1468,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs` | Settings window                               |
+| `src/gui/project_view.rs` | Saves the view of a project and puts it back |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
 | `crates/sounder-io/src/realtime.rs` | Real-time priority (kernel, RTKit) and the `SIGXCPU` handler |

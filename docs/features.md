@@ -65,7 +65,8 @@ works inside.
 ## Quick tour
 
 - `cargo run --release` opens the window with the demo project at the first
-  start, then with the last project. Press Space to play. Press F1 for the
+  start, then with the last project. Press Space to play from the start marker, and
+  Shift+Space to continue from the last stop. Press F1 for the
   keyboard shortcuts.
 - The window opens maximized at the first start, then as you left it. F11
   turns the full screen on or off. Ctrl+Alt+= and Ctrl+Alt+- change the
@@ -85,7 +86,11 @@ works inside.
 - In the Arrangement view, drag on an empty part of a track to select a time
   range (Shift: more tracks). Ctrl+C, Ctrl+X, Ctrl+D and Delete act on the
   range or on the selected clips. Ctrl+V pastes at the insert marker, and
-  "Clipboard: …" in the status bar shows the copy.
+  "Clipboard: …" in the status bar shows the copy. Ctrl+drag copies clips, Z
+  zooms to the time selection.
+- A drag from an empty slot, Shift+drag or Shift+click selects a rectangle of
+  slots in the Session view. A drag of a selected slot moves all of them.
+- Each project opens with the zoom, the tab and the selected track of its last use.
 - The overview strip above the ruler shows the full song: drag its frame to
   move the view, drag a frame edge to zoom. Shift and a drag on the ruler
   scrub (the audio under the pointer plays). Alt+Left and Alt+Right move the

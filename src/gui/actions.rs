@@ -41,6 +41,9 @@ pub enum Action {
     Stop,
     /// Go to bar 1.
     ToStart,
+    /// Play from the start marker of the timeline, as Space does (see
+    /// [`crate::settings::SpaceStart`]).
+    PlayStart,
     /// Set the tempo in BPM.
     Tempo(f64),
     /// Set the time signature.
@@ -227,6 +230,9 @@ pub enum Action {
     ClearSlots(Vec<TrackId>, Range<usize>),
     /// Put a copy of a block of slots under it (one undo step).
     DuplicateSlots(Vec<TrackId>, Range<usize>),
+    /// Move a block of slots by visible tracks and rows (one undo step). With
+    /// `true`, copy it.
+    MoveSlots(Vec<TrackId>, Range<usize>, (isize, isize), bool),
     /// Set the launch mode of a clip slot (track, scene index).
     SlotMode(TrackId, usize, LaunchMode),
     /// Set if the clip of a slot repeats (track, scene index).
@@ -608,6 +614,9 @@ pub enum Action {
     DuplicateClips(Vec<ClipId>),
     /// Move timeline clips by ticks and track rows.
     MoveClips(Vec<ClipId>, f64, isize),
+    /// Put copies of timeline clips at the places that a move by ticks and
+    /// track rows gives (Ctrl+drag).
+    CopyClipsBy(Vec<ClipId>, f64, isize),
     /// Move timeline clips on their tracks by ticks (the nudge keys). With
     /// `true` ("Ripple"), the later clips of their tracks move with them.
     NudgeClips(Vec<ClipId>, f64, bool),
@@ -771,6 +780,7 @@ pub fn add_slot_row(controller: &mut Controller, action: &Action) -> bool {
     // A paste fills the rows of the copied block.
     let rows = match action {
         Action::PasteSlot(..) => controller.slot_clipboard_rows().max(1),
+        Action::MoveSlots(_, rows, ..) => rows.len(),
         _ => 1,
     };
     new_slot_row(action).is_some_and(|scene| controller.add_scenes_until(scene + rows))
@@ -797,6 +807,7 @@ fn new_slot_row(action: &Action) -> Option<usize> {
         | Action::CopyArrangementToSlot(_, scene)
         | Action::ClipToSlot(_, _, scene)
         | Action::UseItem(BrowserItem::Sample(_), Place::Slot(_, scene)) => Some(*scene),
+        Action::MoveSlots(_, rows, (_, down), _) => rows.start.checked_add_signed(*down),
         _ => None,
     }
 }
@@ -804,7 +815,8 @@ fn new_slot_row(action: &Action) -> Option<usize> {
 /// Apply one action, see [`apply`].
 fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> {
     match action {
-        Action::Play => controller.play(),
+        // The window goes to the start marker before it applies the action.
+        Action::Play | Action::PlayStart => controller.play(),
         Action::Stop => controller.stop(),
         Action::ToStart => controller.locate_bar(1),
         Action::Tempo(bpm) => controller.set_tempo(bpm),
@@ -1004,6 +1016,9 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::DuplicateSlots(tracks, rows) => {
             controller.duplicate_slots(&tracks, rows)?;
+        }
+        Action::MoveSlots(tracks, rows, by, copy) => {
+            controller.move_slots(&tracks, rows, by, copy)?;
         }
         Action::SlotMode(track, scene, mode) => controller.set_slot_mode(track, scene, mode)?,
         Action::SlotLoop(track, scene, looped) => {
@@ -1347,6 +1362,9 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::SoloSafe(id, safe) => controller.set_solo_safe(id, safe)?,
         Action::DuplicateClips(clips) => {
             controller.duplicate_clips(&clips);
+        }
+        Action::CopyClipsBy(clips, ticks, rows) => {
+            controller.copy_clips_by(&clips, ticks, rows)?;
         }
         Action::MoveClips(clips, ticks, rows) => controller.move_clips(&clips, ticks, rows)?,
         Action::AutomationWrite(on) => controller.set_automation_write(on),

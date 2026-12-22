@@ -143,6 +143,25 @@ impl StartWith {
     }
 }
 
+/// Where Space and the Play button start the song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SpaceStart {
+    /// The start marker "▶" of the timeline ruler. The Session view starts
+    /// at the play position.
+    #[default]
+    Marker,
+    /// The play position: the place of the last stop.
+    PlayPosition,
+}
+
+impl SpaceStart {
+    /// All choices with their names in the Settings window.
+    pub const ALL: [(SpaceStart, &str); 2] = [
+        (SpaceStart::Marker, "Start marker ▶"),
+        (SpaceStart::PlayPosition, "Play position"),
+    ];
+}
+
 /// The project that opens at the start (see [`StartWith::resolve`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartProject {
@@ -312,6 +331,8 @@ pub struct Settings {
     pub browser_window_state: Option<WindowState>,
     /// What the window opens at the start without a file on the command line.
     pub start_with: StartWith,
+    /// Where Space and the Play button start the song.
+    pub space_start: SpaceStart,
 }
 
 /// The protocol of a control surface in the settings file.
@@ -439,6 +460,7 @@ impl Default for Settings {
             window: None,
             browser_window_state: None,
             start_with: StartWith::LastProject,
+            space_start: SpaceStart::Marker,
         }
     }
 }
@@ -577,6 +599,24 @@ pub fn suggested_threads() -> usize {
         .min(MAX_THREADS)
 }
 
+/// Give the state folder of Sounder for this platform (the view of each
+/// project), or `None` if the system gives no folder.
+///
+/// - Linux: `$XDG_STATE_HOME/sounder` (default `~/.local/state/sounder`).
+/// - macOS and Windows: the folder of [`data_dir`].
+pub fn state_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    return Some(test_home().join("state"));
+    #[allow(unreachable_code)]
+    if cfg!(any(target_os = "windows", target_os = "macos")) {
+        data_dir()
+    } else {
+        env_path("XDG_STATE_HOME")
+            .or_else(|| home_dir().map(|home| home.join(".local/state")))
+            .map(|dir| dir.join("sounder"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,6 +648,7 @@ mod tests {
             clock_outputs: vec!["Synth".into()],
             clock_follow: Some("Drum machine".into()),
             theme: Theme::Light,
+            space_start: SpaceStart::PlayPosition,
             threads: 3,
             stream_threshold: 30.0,
             warp_new_loops: false,

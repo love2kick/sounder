@@ -89,7 +89,11 @@ fn play_button(ui: &mut Ui, playing: bool, waits: bool) -> Response {
              starts. The song plays when the engine is ready. Stop cancels it",
         )
     } else {
-        (RichText::new(PLAY), "Play (Space)")
+        (
+            RichText::new(PLAY),
+            "Play from the start marker ▶ (Space), in the Session view from the play position. \
+             Shift+click: continue from the stop position (Shift+Space)",
+        )
     };
     let button = Button::new(text)
         .selected(playing)
@@ -139,7 +143,13 @@ pub fn show(
             actions.push(Action::ToStart);
         }
         if play_button(ui, settings.playing, play.waits).clicked() {
-            actions.push(Action::Play);
+            // While the transport plays, the button changes nothing.
+            let go_on = settings.playing || ui.input(|i| i.modifiers.shift);
+            actions.push(if go_on {
+                Action::Play
+            } else {
+                Action::PlayStart
+            });
         }
         if ui
             .button("■ Stop")

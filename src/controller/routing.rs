@@ -320,7 +320,8 @@ impl Controller {
             && error.abs() >= FOLLOW_JUMP_TICKS
             && let Some(tick) = self.clock.external_tick
         {
-            self.locate(tick);
+            // A correction of the phase, not a jump of the user.
+            self.send(Command::Locate(tick));
         }
         let pulses = &mut self.clock.pulses;
         pulses.push_back(time);

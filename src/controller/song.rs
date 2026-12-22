@@ -497,8 +497,69 @@ impl Controller {
     /// Gives a message if a clip would go before the timeline start, to a row
     /// that does not exist, or to a track of the other kind.
     pub fn move_clips(&mut self, ids: &[ClipId], ticks: f64, tracks: isize) -> Result<(), String> {
+        let moves = self.clip_places(ids, ticks, tracks)?;
+        if moves.is_empty() {
+            return Ok(());
+        }
+        self.checkpoint("Move clips", None);
+        for (id, to, start) in moves {
+            if let Some((_, mut clip)) = self.project.remove_clip(id) {
+                clip.set_start(start);
+                self.project.insert_clip(to, clip);
+            }
+        }
+        self.rebuild_graph();
+        Ok(())
+    }
+
+    /// Put copies of the clips `ids` at the places that a move by `ticks` and
+    /// by `tracks` rows gives: Ctrl+drag on the timeline. The clips stay. A
+    /// copy has the fades and the envelopes of its clip. One undo step. Give
+    /// the IDs of the copies in the order of `ids`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message in the same cases as [`Controller::move_clips`]. Then
+    /// no clip changes.
+    pub fn copy_clips_by(
+        &mut self,
+        ids: &[ClipId],
+        ticks: f64,
+        tracks: isize,
+    ) -> Result<Vec<ClipId>, String> {
+        let places = self.clip_places(ids, ticks, tracks)?;
+        if places.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.checkpoint("Copy clips", None);
+        let mut copies = Vec::new();
+        for (id, to, start) in places {
+            if let Some((_, clip)) = self.project.clip(id) {
+                let mut clip = clip.clone();
+                clip.id = self.project.new_clip_id();
+                clip.set_start(start);
+                copies.push(clip.id);
+                self.project.insert_clip(to, clip);
+            }
+        }
+        self.rebuild_graph();
+        Ok(copies)
+    }
+
+    /// Give the track and the start of each clip of `ids` after a move by
+    /// `ticks` and by `tracks` rows.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a clip does not exist or has no place there.
+    fn clip_places(
+        &self,
+        ids: &[ClipId],
+        ticks: f64,
+        tracks: isize,
+    ) -> Result<Vec<(ClipId, TrackId, f64)>, String> {
         let order: Vec<TrackId> = self.project.tracks().iter().map(|t| t.id).collect();
-        let mut moves = Vec::new();
+        let mut places = Vec::new();
         for &id in ids {
             let (track, clip) = self
                 .project
@@ -522,20 +583,9 @@ impl Controller {
             {
                 return Err("A MIDI clip needs a MIDI track, an audio clip an audio track.".into());
             }
-            moves.push((id, to, start));
+            places.push((id, to, start));
         }
-        if moves.is_empty() {
-            return Ok(());
-        }
-        self.checkpoint("Move clips", None);
-        for (id, to, start) in moves {
-            if let Some((_, mut clip)) = self.project.remove_clip(id) {
-                clip.set_start(start);
-                self.project.insert_clip(to, clip);
-            }
-        }
-        self.rebuild_graph();
-        Ok(())
+        Ok(places)
     }
 
     /// Move the clips `ids` by `ticks` on their tracks: the clip nudge keys.
@@ -1182,5 +1232,40 @@ mod tests {
         assert_eq!(gap_before(&gaps, 250.0), 200.0);
         assert_eq!(gap_before(&gaps, 350.0), 250.0);
         assert_eq!(gap_before(&gaps, 1_000.0), 300.0);
+    }
+
+    #[test]
+    fn copies_of_clips_keep_the_fades_and_the_envelopes() {
+        let (mut controller, [a, b], [first, second, _, _]) = ripple_setup();
+        let lane = sounder_model::AutomationLane::new(sounder_model::AutomationTarget::Volume);
+        controller
+            .project
+            .clips_mut()
+            .find(|c| c.id == second)
+            .unwrap()
+            .envelopes = vec![lane];
+        let steps = controller.history_depth();
+        let copies = controller
+            .copy_clips_by(&[first, second], 4.0 * BAR, 1)
+            .unwrap();
+        assert_eq!(controller.history_depth(), steps + 1, "one undo step");
+        assert_eq!(starts(&controller, a), [0.0, 2.0 * BAR, 3.0 * BAR]);
+        assert_eq!(starts(&controller, b), [2.0 * BAR, 4.0 * BAR, 6.0 * BAR]);
+        let source = controller.project.clip(second).unwrap().1.clone();
+        let copy = controller.project.clip(copies[1]).unwrap().1;
+        assert_eq!(copy.envelopes, source.envelopes);
+        assert_eq!(copy.name, source.name);
+        assert!(copies.iter().all(|id| ![first, second].contains(id)));
+        assert_eq!(controller.undo().unwrap(), "Copy clips");
+        assert_eq!(starts(&controller, b), [2.0 * BAR]);
+
+        // No place for one of the clips: nothing changes.
+        let steps = controller.history_depth();
+        assert!(controller.copy_clips_by(&[first, second], -BAR, 0).is_err());
+        assert!(controller.copy_clips_by(&[first], 0.0, 2).is_err());
+        let audio = controller.add_track(NewTrack::Audio, None).unwrap();
+        assert!(controller.copy_clips_by(&[first], 0.0, 2).is_err());
+        assert!(starts(&controller, audio).is_empty());
+        assert_eq!(controller.history_depth(), steps + 1, "only the new track");
     }
 }

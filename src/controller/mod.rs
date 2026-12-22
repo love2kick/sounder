@@ -238,6 +238,8 @@ pub struct Controller {
     midi: MidiIo,
     /// The MIDI recordings in progress and the overdub.
     record: midi_record::RecordState,
+    /// The position of the last jump, for the start marker of the window.
+    located: Option<f64>,
     /// The keys track and the overdub of one clip.
     keys: keys::KeysState,
     /// The MIDI clock output and the clock follow.
@@ -323,6 +325,7 @@ impl Controller {
             play_owner: agent_marks::PlayOwner::Person,
             midi: MidiIo::new(),
             record: midi_record::RecordState::default(),
+            located: None,
             keys: keys::KeysState::default(),
             clock: routing::ClockState::default(),
             learn: midi::Learn::default(),
@@ -701,21 +704,38 @@ impl Controller {
         self.send(Command::Play);
     }
 
-    /// Stop. If the transport is already stopped, go to the start.
+    /// Stop. If the transport is already stopped, go to the start. A stop in
+    /// the count-in cancels the arrangement recording that waits for it.
     pub fn stop(&mut self) {
+        if self.record.count_in_beats > 0 {
+            self.cancel_arrangement_recording();
+        } else if !self.wants_play() {
+            self.located = Some(0.0);
+        }
         self.link.play_sent = None;
         self.send(Command::Stop);
     }
 
     /// Go to the start of a bar. Bars start at 1.
     pub fn locate_bar(&mut self, bar: u64) {
-        let ticks = bar_to_ticks(bar, self.settings.time_signature);
-        self.send(Command::Locate(ticks));
+        self.locate(bar_to_ticks(bar, self.settings.time_signature));
     }
 
     /// Go to a position in ticks. A negative position goes to the start.
     pub fn locate(&mut self, ticks: f64) {
-        self.send(Command::Locate(ticks.max(0.0)));
+        let ticks = ticks.max(0.0);
+        self.located = Some(ticks);
+        if !self.settings.playing {
+            // A recording that starts in this frame begins here.
+            self.settings.position = ticks;
+        }
+        self.send(Command::Locate(ticks));
+    }
+
+    /// Give the position of the last jump (a locator, the ruler, "Go to bar 1",
+    /// a second stop, an agent) since the last call, or `None`.
+    pub fn take_located(&mut self) -> Option<f64> {
+        self.located.take()
     }
 
     /// Play the audio at `ticks` for a short time: a scrub of the ruler.
@@ -1604,7 +1624,10 @@ impl Controller {
         }
         for block in timings {
             self.keep_timing(block);
-            self.follow_take_position(block.position);
+            // Blocks from before the start can have the position before a jump.
+            if block.playing {
+                self.follow_take_position(block.position);
+            }
         }
         for (track, display) in displays {
             self.measured(track, display);

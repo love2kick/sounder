@@ -62,6 +62,7 @@ async fn start_with<H: ClientHandler>(home: &Path, handler: H) -> RunningService
             .env("HOME", home)
             .env("XDG_DATA_HOME", home.join("data"))
             .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_STATE_HOME", home.join("state"))
             .env("RUST_LOG", "warn")
             .env_remove("CLAP_PATH");
     });

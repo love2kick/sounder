@@ -404,6 +404,12 @@ impl Controller {
         self.record.last_position = position;
     }
 
+    /// End the MIDI part of the arrangement recording with no clips.
+    pub(super) fn cancel_midi_take(&mut self) {
+        self.record.takes.clear();
+        self.send(Command::SetRecordMidi(false));
+    }
+
     /// End the MIDI part of the arrangement recording: put a clip on each track with events.
     ///
     /// `end` is the transport position at the end. After a loop wrap, the
@@ -1078,5 +1084,40 @@ mod tests {
         };
         let pitches: Vec<u8> = clip.clip.notes().iter().map(|n| n.pitch).collect();
         assert_eq!(pitches, [62], "only the last pass");
+    }
+
+    #[test]
+    fn a_stop_in_the_count_in_cancels_the_arrangement_recording() {
+        let mut controller = offline_controller();
+        let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
+        controller.set_armed(track, true).unwrap();
+        controller.timeline.recording = true;
+        controller.start_midi_take();
+        controller.add_recorded(track, event(100.0, on(60), None));
+        controller.record.count_in_beats = 3;
+        controller.stop();
+        assert!(!controller.timeline.recording);
+        assert!(controller.record.takes.is_empty());
+        assert!(controller.project.track(track).unwrap().clips.is_empty());
+        assert_eq!(controller.take_located(), None, "the start marker stays");
+    }
+
+    #[test]
+    fn jumps_give_their_position_one_time() {
+        let mut controller = offline_controller();
+        assert_eq!(controller.take_located(), None);
+        controller.locate(-5.0);
+        assert_eq!(controller.take_located(), Some(0.0));
+        controller.locate_bar(3);
+        assert_eq!(controller.settings().position, 7_680.0);
+        assert_eq!(controller.take_located(), Some(7_680.0));
+        assert_eq!(controller.take_located(), None);
+        // The first stop keeps the place, the second one goes to the start.
+        controller.settings.playing = true;
+        controller.stop();
+        assert_eq!(controller.take_located(), None);
+        controller.settings.playing = false;
+        controller.stop();
+        assert_eq!(controller.take_located(), Some(0.0));
     }
 }

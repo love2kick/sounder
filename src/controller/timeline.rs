@@ -1323,6 +1323,35 @@ impl Controller {
         }
     }
 
+    /// Cancel the arrangement recording in its count-in: it makes no clip and
+    /// leaves no audio file.
+    pub(super) fn cancel_arrangement_recording(&mut self) {
+        if !std::mem::take(&mut self.timeline.recording) {
+            return;
+        }
+        self.timeline.capture.clear();
+        self.timeline.record_tracks.clear();
+        self.cancel_midi_take();
+        self.end_keys_take();
+        let mut results = Vec::new();
+        if let Some(recorder) = self.timeline.recorder.take() {
+            results.push(recorder.finish());
+        }
+        if let Some((recorder, _)) = self.timeline.resample.take() {
+            self.send(sounder_engine::Command::Resample(ResampleSet::default()));
+            let (result, consumer) = recorder.finish();
+            if let (Some(consumer), Some(audio)) = (consumer, self.audio.as_mut()) {
+                audio.engine.put_resample(consumer);
+            }
+            results.push(result);
+        }
+        for path in results.into_iter().flatten().flat_map(|r| r.paths) {
+            if let Err(error) = std::fs::remove_file(&path) {
+                tracing::warn!(%error, "Cannot remove the count-in audio {}", path.display());
+            }
+        }
+    }
+
     /// Start the resample recording of the armed audio tracks with an input
     /// from another track or from the master, if there are some.
     ///
@@ -2683,5 +2712,25 @@ mod tests {
     fn take_names_differ_by_number() {
         assert_ne!(take_name(1, "a"), take_name(2, "a"));
         assert!(take_name(3, "Vox 1").ends_with("-3-Vox_1.wav"));
+    }
+
+    #[test]
+    fn an_audio_copy_has_the_fades_of_its_clip() {
+        let mut controller = offline_controller();
+        import_demo(&mut controller, "vocal_count_in.wav");
+        let id = controller.project.tracks().last().unwrap().clips[0].id;
+        let clip = controller.project.clips_mut().find(|c| c.id == id).unwrap();
+        if let TimelineContent::Audio(audio) = &mut clip.content {
+            (audio.clip.params.fade_in, audio.clip.params.fade_out) = (100, 200);
+        }
+        let copy = controller.copy_clips_by(&[id], 3_840.0, 0).unwrap()[0];
+        let params = |id| match &controller.project.clip(id).unwrap().1.content {
+            TimelineContent::Audio(audio) => audio.clip.params,
+            TimelineContent::Midi(_) => panic!("an audio clip"),
+        };
+        let mut expected = params(id);
+        expected.start += 3_840.0;
+        assert_eq!(params(copy), expected);
+        assert_eq!((params(copy).fade_in, params(copy).fade_out), (100, 200));
     }
 }

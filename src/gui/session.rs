@@ -124,6 +124,18 @@ const KIT_BUTTON: egui::Vec2 = vec2(22.0, 16.0);
 /// The drag payload of a scene (scene index).
 struct SceneDrag(usize);
 
+/// A press that can select a rectangle of slots.
+#[derive(Debug, Clone, Copy)]
+struct Band {
+    /// The slot of the press: one corner of the rectangle.
+    from: Cell,
+    /// Tells if Shift was down at the press: a click without a drag then
+    /// extends the selection to the slot.
+    shift: bool,
+    /// Tells if the pointer moved: the press is a drag.
+    drag: bool,
+}
+
 /// The state of the Session view between frames.
 #[derive(Default)]
 pub struct SessionUi {
@@ -137,6 +149,8 @@ pub struct SessionUi {
     anchor: Option<Cell>,
     /// The selected block of this frame: the rectangle of `selected_slot` and `anchor`.
     block: Option<Block>,
+    /// The press that selects a rectangle with the mouse, or `None`.
+    band: Option<Band>,
     /// The slot that the grid scrolls into view.
     scroll_to_slot: Option<Cell>,
     /// The slot that Enter pressed: the release of Enter releases it.
@@ -221,6 +235,82 @@ impl SessionUi {
     fn select_none(&mut self) {
         self.selected_slot = None;
         self.anchor = None;
+    }
+
+    /// Select the slots of `tracks` in the rows `rows`: the new place of a moved block.
+    pub fn select_block(&mut self, tracks: &[TrackId], rows: Range<usize>) {
+        if let (Some(&first), Some(&last)) = (tracks.first(), tracks.last())
+            && !rows.is_empty()
+        {
+            self.select((first, rows.start));
+            self.set_corner((last, rows.end - 1));
+        }
+    }
+
+    /// Make a rectangle from the selected slot to `corner`.
+    fn set_corner(&mut self, corner: Cell) {
+        self.anchor = Some(corner).filter(|&c| Some(c) != self.selected_slot);
+    }
+
+    /// The selected block, if it has more than one slot and `cell` is in it:
+    /// a drag and the slot menu then act on the block.
+    fn block_with(&self, cell: Cell) -> Option<Block> {
+        self.block
+            .clone()
+            .filter(|(tracks, rows)| tracks.len() * rows.len() > 1 && self.is_selected(cell))
+    }
+
+    /// Follow the pointer of a press that selects a rectangle, and end it at
+    /// the release. The slot under the pointer (or the nearest one) is the
+    /// selected slot, the slot of the press is the other corner.
+    fn follow_band(&mut self, ui: &Ui, controller: &Controller, actions: &mut Vec<Action>) {
+        let Some(mut band) = self.band else {
+            return;
+        };
+        let (down, moved, pointer) = ui.input(|input| {
+            let pointer = &input.pointer;
+            (
+                pointer.primary_down(),
+                pointer.is_decidedly_dragging(),
+                pointer.latest_pos(),
+            )
+        });
+        band.drag |= down && moved;
+        if band.drag
+            && let Some(cell) = pointer.and_then(|p| self.nearest_slot(p))
+        {
+            self.select(cell);
+            self.set_corner(band.from);
+        }
+        self.band = down.then_some(band);
+        if down || !(band.drag || band.shift) {
+            return;
+        }
+        if !band.drag {
+            let corner = self.anchor.or(self.selected_slot);
+            self.select(band.from);
+            if let Some(corner) = corner {
+                self.set_corner(corner);
+            }
+        }
+        // The selected scene follows the row, as with the arrow keys.
+        if let Some((_, row)) = self.selected_slot
+            && row < controller.project().scenes().len()
+            && row != controller.selected_scene()
+        {
+            actions.push(Action::SelectScene(row));
+        }
+    }
+
+    /// Give the slot at `position`, or the nearest slot that the grid shows.
+    fn nearest_slot(&self, position: Pos2) -> Option<Cell> {
+        self.slot_rects
+            .iter()
+            .min_by(|(a, ..), (b, ..)| {
+                let distance = |rect: &Rect| rect.distance_sq_to_pos(position);
+                distance(a).total_cmp(&distance(b))
+            })
+            .map(|&(_, track, scene)| (track, scene))
     }
 
     /// Tell if a slot is in the selected block.
@@ -337,6 +427,7 @@ pub fn show(
     }
     state.held = down_now;
 
+    state.follow_band(ui, controller, actions);
     keys(ui, controller, state, &shown, actions);
     scene_window(ui.ctx(), controller, state, actions);
     launch_window(ui.ctx(), controller, state, actions);
@@ -544,6 +635,7 @@ fn grid(
                 }
                 ui.end_row();
             }
+            block_drop_frames(ui, controller, state);
             if state.mixer_row && !shown.is_empty() {
                 mixer_row(ui, controller, &shown, view, actions);
             }
@@ -1444,8 +1536,18 @@ fn slot_cell(
     let track = track_model.id;
     let cell = (track, scene);
     let rect = cell_rect(ui);
-    let (press, whole) = match controller.project().slot(track, scene) {
-        Some(slot) => full_slot(ui, controller, rect, cell, slot, time, state, actions),
+    let (shift, pressed) = ui.input(|i| (i.modifiers.shift, i.pointer.primary_pressed()));
+    // A Shift press selects: it does not launch, record or make a clip.
+    let selects = state.held != Some(cell)
+        && state
+            .band
+            .map_or(shift && ui.input(|i| i.pointer.primary_down()), |b| b.shift);
+    let selection = (state.selected_slot, state.anchor);
+    let mut unused = Vec::new();
+    let target = if selects { &mut unused } else { &mut *actions };
+    let slot = controller.project().slot(track, scene);
+    let (mut press, whole) = match slot {
+        Some(slot) => full_slot(ui, controller, rect, cell, slot, time, state, target),
         None => empty_slot(
             ui,
             controller,
@@ -1454,13 +1556,36 @@ fn slot_cell(
             scene,
             time,
             state,
-            actions,
+            target,
         ),
     };
+    if selects {
+        press = None;
+        (state.selected_slot, state.anchor) = selection;
+    }
+    // A drag from the "+ clip" part of an empty slot, and a Shift press on any
+    // slot, select a rectangle. The other parts act at the press.
+    if pressed
+        && whole.is_pointer_button_down_on()
+        && (selects || (slot.is_none() && press.is_none()))
+    {
+        state.band = Some(Band {
+            from: cell,
+            shift: selects,
+            drag: false,
+        });
+    }
     if let Some(from) = super::dnd::take::<Cell>(&whole) {
         let copy = ui.input(|input| input.modifiers.command);
-        actions.push(Action::MoveSlot(*from, cell, copy));
-        state.select(cell);
+        match (state.block_with(*from), block_step(controller, *from, cell)) {
+            (Some((tracks, rows)), Some(step)) => {
+                actions.push(Action::MoveSlots(tracks, rows, step, copy));
+            }
+            _ => {
+                actions.push(Action::MoveSlot(*from, cell, copy));
+                state.select(cell);
+            }
+        }
     }
     if whole.dnd_hover_payload::<Cell>().is_some() {
         drop_frame(ui, rect);
@@ -1478,6 +1603,40 @@ fn slot_cell(
     );
     whole.context_menu(|ui| slot_menu(ui, controller, track_model, scene, state, actions));
     (press, rect)
+}
+
+/// Give the step (visible tracks, rows) from one slot to another, or `None`
+/// if a track does not show.
+fn block_step(controller: &Controller, from: Cell, to: Cell) -> Option<(isize, isize)> {
+    let shown = shown_tracks(controller.project());
+    let column = |cell: Cell| Some(shown.iter().position(|&t| t == cell.0)? as isize);
+    Some((column(to)? - column(from)?, to.1 as isize - from.1 as isize))
+}
+
+/// Frame the slots that a drag of the selected block fills.
+fn block_drop_frames(ui: &Ui, controller: &Controller, state: &SessionUi) {
+    let Some(from) = egui::DragAndDrop::payload::<Cell>(ui.ctx()) else {
+        return;
+    };
+    let target = ui.ctx().pointer_latest_pos().and_then(|p| state.slot_at(p));
+    let (Some(target), true) = (target, state.block_with(*from).is_some()) else {
+        return;
+    };
+    let Some((columns, down)) = block_step(controller, *from, target) else {
+        return;
+    };
+    let shown = shown_tracks(controller.project());
+    for &(rect, track, row) in &state.slot_rects {
+        // The slot of the block that comes here.
+        let source = shown
+            .iter()
+            .position(|&t| t == track)
+            .and_then(|column| shown.get(column.checked_add_signed(-columns)?))
+            .zip(row.checked_add_signed(-down));
+        if source.is_some_and(|(&track, row)| state.is_selected((track, row))) {
+            drop_frame(ui, rect);
+        }
+    }
 }
 
 /// Make the slot cell `whole` a target for a clip that the user drags from
@@ -1532,7 +1691,7 @@ fn full_slot(
     let (launch_rect, body) = cell_parts(rect);
     let id = egui::Id::unique(("session slot", track.0, scene));
     let launch = ui
-        .interact(launch_rect, id.with("launch"), Sense::click())
+        .interact(launch_rect, id.with("launch"), Sense::click_and_drag())
         .hint_with(|| launch_hover(slot_state));
     let name = ui.interact(body, id.with("name"), Sense::click_and_drag());
     launch.widget_info(|| {
@@ -1580,7 +1739,10 @@ fn full_slot(
         state.select(cell);
         actions.push(Action::SelectClip(ClipRef::Slot(track, scene)));
     }
-    name.dnd_set_drag_payload(cell);
+    // A Shift drag selects a rectangle, the clip stays.
+    if !state.band.is_some_and(|band| band.shift) {
+        name.dnd_set_drag_payload(cell);
+    }
     let press = launch
         .is_pointer_button_down_on()
         .then_some(Action::PressSlot(track, scene));
@@ -1672,7 +1834,7 @@ fn empty_slot(
     let (launch_rect, body) = cell_parts(rect);
     let id = egui::Id::unique(("session slot", track.0, scene));
     let stop = ui
-        .interact(launch_rect, id.with("launch"), Sense::click())
+        .interact(launch_rect, id.with("launch"), Sense::click_and_drag())
         .hint("Stop the clip of this track at the next grid step");
     stop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "■"));
     let busy = record_text(controller, track, slot_state);
@@ -1687,7 +1849,7 @@ fn empty_slot(
         None => None,
     };
     let record = record_rect.map(|area| {
-        ui.interact(area, id.with("record"), Sense::click())
+        ui.interact(area, id.with("record"), Sense::click_and_drag())
             .hint("Record MIDI from the next grid step (after the count-in from stop). A second click ends the recording. The notes that you play go only into this slot, and no track gets the arm.")
     });
     let action_rect = match record_rect {
@@ -1707,7 +1869,7 @@ fn empty_slot(
         ("+ file…", "Load an audio file or a MIDI file into the slot")
     };
     let add = action_rect.map(|area| {
-        ui.interact(area, id.with("add"), Sense::click())
+        ui.interact(area, id.with("add"), Sense::click_and_drag())
             .hint(action_hint)
     });
     if let Some(add) = &add {
@@ -2056,13 +2218,19 @@ fn slot_menu(
                 ui.close();
             }
         };
-        item(ui, "Copy", "Ctrl+C", Action::CopySlot(track, scene));
-        item(
-            ui,
-            "Duplicate",
-            "Ctrl+D",
-            Action::DuplicateSlot(track, scene),
-        );
+        // The edits act on all selected slots when this slot is one of them.
+        let (copy, duplicate) = match state.block_with((track, scene)) {
+            Some((tracks, rows)) => (
+                Action::CopySlots(tracks.clone(), rows.clone()),
+                Action::DuplicateSlots(tracks, rows),
+            ),
+            None => (
+                Action::CopySlot(track, scene),
+                Action::DuplicateSlot(track, scene),
+            ),
+        };
+        item(ui, "Copy", "Ctrl+C", copy);
+        item(ui, "Duplicate", "Ctrl+D", duplicate);
     } else if track_model.is_midi() {
         if ui.button("Record here").clicked() {
             actions.push(Action::RecordSlot(track, scene));
@@ -2122,8 +2290,17 @@ fn slot_menu(
         actions.push(Action::CopyArrangementToSlot(track, scene));
         ui.close();
     }
-    if slot.is_some() && ui.button("Clear slot").clicked() {
-        actions.push(Action::ClearSlot(track, scene));
+    let block = state.block_with((track, scene));
+    let text = if block.is_some() {
+        "Clear slots"
+    } else {
+        "Clear slot"
+    };
+    if slot.is_some() && ui.button(text).clicked() {
+        actions.push(match block {
+            Some((tracks, rows)) => Action::ClearSlots(tracks, rows),
+            None => Action::ClearSlot(track, scene),
+        });
         ui.close();
     }
 }

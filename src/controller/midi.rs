@@ -850,5 +850,6 @@ mod tests {
                 ((2, 7), LearnTarget::Volume(ChannelTarget::Master))
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
