@@ -30,6 +30,7 @@ pub mod sequencer;
 pub use sounder_synths::arp;
 pub mod osc;
 
+use sounder_dsp::approx;
 use sounder_dsp::filter::{FILTER_TYPES, FilterKind, FilterUnit};
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
 use sounder_dsp::{Adsr, Oversampler2x, SmoothedValue, TransportInfo};
@@ -1220,9 +1221,9 @@ impl SynthEngine for MonoEngine {
                         ..
                     } = self;
                     oversampler.process(mixed, |x| {
-                        let input = (drive * (x + brute * *feedback)).tanh();
+                        let input = approx::tanh_fine(drive * (x + brute * *feedback));
                         let out = filter.process(input, mode, cutoff, resonance, oversampled_rate);
-                        *feedback = out.tanh();
+                        *feedback = approx::tanh_fine(out);
                         out
                     })
                 }
@@ -1249,7 +1250,7 @@ impl SynthEngine for MonoEngine {
                         ..
                     } = self;
                     oversampler.process(mixed, |x| {
-                        let input = (drive * (x + brute * *feedback)).tanh();
+                        let input = approx::tanh_fine(drive * (x + brute * *feedback));
                         let first =
                             filter.process(input, mode, cutoff, resonance, oversampled_rate);
                         let out = if second.parallel {
@@ -1257,7 +1258,7 @@ impl SynthEngine for MonoEngine {
                         } else {
                             filter2.process(first)
                         };
-                        *feedback = out.tanh();
+                        *feedback = approx::tanh_fine(out);
                         out
                     })
                 }

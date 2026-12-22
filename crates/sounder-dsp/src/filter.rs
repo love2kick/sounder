@@ -278,10 +278,10 @@ impl Ladder {
         // The output of the last stage is `G^4 u + s`, with `s` from the states.
         let mut s = 0.0;
         for state in self.stages {
-            s = s * c.big_g + state / c.one_plus_g;
+            s = s * c.big_g + state * c.state_gain;
         }
         // The resonance takes away the bass: a part of the feedback gain comes back.
-        let u = approx::tanh((input * c.input_gain - c.k * s) / c.denominator);
+        let u = approx::tanh((input * c.input_gain - c.k * s) * c.solve);
         let mut x = u;
         for state in &mut self.stages {
             let v = (x - *state) * c.big_g;
@@ -297,10 +297,12 @@ impl Ladder {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LadderCoefficients {
     big_g: f32,
-    one_plus_g: f32,
+    /// The reciprocal of `1 + g`.
+    state_gain: f32,
     k: f32,
     input_gain: f32,
-    denominator: f32,
+    /// The reciprocal of `1 + k G^4`.
+    solve: f32,
 }
 
 impl LadderCoefficients {
@@ -313,10 +315,10 @@ impl LadderCoefficients {
         let g4 = big_g * big_g * big_g * big_g;
         Self {
             big_g,
-            one_plus_g: 1.0 + g,
+            state_gain: 1.0 / (1.0 + g),
             k,
             input_gain: 1.0 + 0.5 * k,
-            denominator: 1.0 + k * g4,
+            solve: 1.0 / (1.0 + k * g4),
         }
     }
 }
