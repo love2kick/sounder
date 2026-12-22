@@ -84,6 +84,7 @@ has all commands. These are the commands that the demo scripts use:
 | `loc <BAR> <NAME>` | Add a locator. The pictures show the locators. |
 | `kit <TRACK> <PATH>` | Load a drum kit file into the drum machine of a track. |
 | `savekit <TRACK> <PATH>` | Save the drum machine of a track as a kit file. |
+| `padclear <TRACK>` | Turn off all mutes and solos of the drum pads of a track. |
 | `patch <TRACK> load factory:<NAME>` | Load a factory patch into a Sounder Patch. The rest of the line is the name. |
 | `patch <TRACK> sample <N> <FILE>` | Load a sample into sample slot N of a patch. The answer comes when the sample is ready. |
 | `export ... <PATH>` | Render to WAV, FLAC or MP3 (see SKILL.md, section 8). |
@@ -148,7 +149,7 @@ Do rounds. In each round, render, read, change one thing, render again.
    limiter makes all sections equally loud, automate the limiter gain
    (`d<N>:1` on the master) for each section.
 8. `render_variants` to choose a value: 2 to 6 tries in one call, on copies.
-   A pad level of -48 dB isolates one drum pad in the mix.
+   The solo of a pad (`track_set` with `pad`) isolates one drum pad. Turn it off again.
 9. Export, then `analyze_file` of the exported file for the final numbers.
 
 ## Pitfalls

@@ -236,7 +236,8 @@ impl Controller {
 
     /// Give the preset state of the device of `owner`: the plugin state, or
     /// the values of a built-in device. A drum machine adds the lines of its
-    /// pad samples (see [`crate::kit::encode_pad_samples`]). A Synth v2 adds the kit line of its
+    /// pad samples (see [`crate::kit::encode_pad_samples`]) and leaves out the
+    /// mutes and the solos of the pads: all pads of a loaded preset play. A Synth v2 adds the kit line of its
     /// routes (see [`sounder_synths::kit`]), the line of its wavetables
     /// (see [`presets::encode_waves`]) and the line of its voice route (see
     /// [`presets::encode_route`]). A Sounder Patch adds the line of its patch
@@ -258,6 +259,7 @@ impl Controller {
         if let Owner::Instrument(track) = owner
             && let Some(samples) = self.pad_samples(track)
         {
+            state = crate::kit::without_pad_mutes(&state);
             state.extend(crate::kit::encode_pad_samples(&samples).into_bytes());
         }
         Ok(state)

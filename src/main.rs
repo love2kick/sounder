@@ -360,6 +360,9 @@ fn export_headless(
     if let Some(warning) = summary.lossy_warning() {
         println!("Warning: {warning}");
     }
+    if let Some(warning) = summary.silent_pads {
+        println!("Warning: {warning}");
+    }
     Ok(())
 }
 

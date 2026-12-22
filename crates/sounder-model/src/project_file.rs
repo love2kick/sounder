@@ -99,6 +99,9 @@
 //! 24. The device kinds `Clipper` and `TimeShaper`. An older file has none.
 //! 25. Note offsets: a note has the pitch, pan and decay change of a drum
 //!     hit (`offsets`). A note of an older file has none.
+//! 26. Drum pad mutes: a drum machine has a mute and a solo for each pad,
+//!     after its other parameters (`params`). The pads of an older file have
+//!     none: all pads play.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -136,7 +139,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 25;
+pub const FORMAT_VERSION: u32 = 26;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1037,6 +1040,20 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
             track.armed = false;
         }
     }
+    if file.version < 26 {
+        // An automation lane needs the value of its parameter when it stops.
+        // The frozen tracks keep their originals.
+        for instrument in file
+            .tracks
+            .iter_mut()
+            .chain(&mut file.frozen)
+            .filter_map(|t| t.instrument.as_mut())
+            .filter(|i| i.kind == InstrumentKind::Drums && i.params.len() == DRUM_PARAMS_25)
+        {
+            let mutes = 2 * crate::midi::DRUM_PADS;
+            instrument.params.resize(DRUM_PARAMS_25 + mutes, 0.0);
+        }
+    }
     file.version = FORMAT_VERSION;
     Ok(())
 }
@@ -1067,6 +1084,10 @@ const PAD_OUTPUT: usize = 17;
 
 /// The number of parameters of one drum machine pad.
 const PAD_PARAMS: usize = 23;
+
+/// The number of drum machine parameters before version 26: the pads and the
+/// output volume. Then a mute and a solo for each pad follow.
+const DRUM_PARAMS_25: usize = crate::midi::DRUM_PADS * PAD_PARAMS + 1;
 
 /// Change the pad outputs to return tracks (version 5) to pad chains.
 ///
@@ -2246,6 +2267,52 @@ mod tests {
         let read = ProjectFile::from_text(&text).unwrap();
         assert_eq!(read.version, FORMAT_VERSION);
         assert_eq!(notes(&read.into_project(None).project), [plain]);
+    }
+
+    #[test]
+    fn pad_mutes_round_trip_and_version_25_pads_all_play() {
+        let project = |params: Vec<f32>| {
+            let mut project = Project::new();
+            let instrument = InstrumentModel {
+                kind: InstrumentKind::Drums,
+                params,
+                samples: Vec::new(),
+                plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
+                zones: Vec::new(),
+                mods: Default::default(),
+                waves: Default::default(),
+                route: Default::default(),
+                patch: None,
+            };
+            let track = project.add_midi_track("drums", Some(instrument));
+            // The original of a frozen track gets the new values too.
+            let original = project.track(track).unwrap().clone();
+            project.set_frozen_original(original);
+            project
+        };
+        let load = |params: Vec<f32>, version: u32| {
+            let (file, _) = ProjectFile::new(&project(params), transport(), None);
+            let text = file.to_text().unwrap().replace(
+                &format!("version: {FORMAT_VERSION}"),
+                &format!("version: {version}"),
+            );
+            let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+            let of = |t: &TrackModel| t.instrument.as_ref().unwrap().params.clone();
+            let track = of(&loaded.project.tracks()[0]);
+            assert_eq!(track, of(&loaded.project.frozen_originals()[0]));
+            track
+        };
+        let mut values = vec![0.5; DRUM_PARAMS_25];
+        let mut expected = values.clone();
+        expected.extend([0.0; 32]);
+        assert_eq!(load(values.clone(), 25), expected);
+        // The new version keeps the mute of pad 1 and the solo of pad 16.
+        values.extend([0.0; 32]);
+        values[DRUM_PARAMS_25] = 1.0;
+        values[DRUM_PARAMS_25 + 31] = 1.0;
+        assert_eq!(load(values.clone(), FORMAT_VERSION), values);
     }
 
     /// F-2: the selection of a MIDI track armed it before phase 130.

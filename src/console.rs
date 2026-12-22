@@ -257,6 +257,9 @@ Racks (RACK is a rack device, for example `d3`, or a track with an instrument ra
   macro <RACK> <M> <DEVICE> <N>  Connect macro M (1 to 8) to parameter N of a device in the rack.
   group <DEVICE>      Put a device into a new rack at its place.
   padfx <TRACK> <PAD> <KIND>  Add a device to the chain of a drum pad (from 1).
+  padmute <TRACK> <PAD> on|off   Mute or unmute a drum pad (1 to 16). `mixer` shows the pads.
+  padsolo <TRACK> <PAD> on|off   Solo a drum pad: only the pads with a solo play.
+  padclear <TRACK>    Turn off all mutes and solos of the drum pads of a track.
 Browser (N is a number from `browse`):
   browse [WORDS]      Show the instruments, effects, plugins, presets, kits and samples that contain the words.
   additem <N> <TRACK>|new  Put entry N on a track (or on a new track): add, load or replace.
@@ -613,6 +616,12 @@ pub enum ConsoleCommand {
     Group(DeviceId),
     /// Add a device to the chain of a drum pad (index from 0).
     PadFx(TrackId, usize, DeviceKind),
+    /// Mute or unmute a drum pad (index from 0).
+    PadMute(TrackId, usize, bool),
+    /// Solo or unsolo a drum pad (index from 0).
+    PadSolo(TrackId, usize, bool),
+    /// Turn off all mutes and solos of the drum pads of a track.
+    PadClear(TrackId),
     /// Set a device parameter (device, parameter index, value).
     FxParam(DeviceId, usize, f32),
     /// Connect the next MIDI controller to a device parameter.
@@ -1536,6 +1545,13 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             )
         }
         ("group", [device]) => ConsoleCommand::Group(parse_device(device)?),
+        ("padmute", [track, pad, state]) => {
+            ConsoleCommand::PadMute(parse_track(track)?, parse_pad(pad)?, parse_on_off(state)?)
+        }
+        ("padsolo", [track, pad, state]) => {
+            ConsoleCommand::PadSolo(parse_track(track)?, parse_pad(pad)?, parse_on_off(state)?)
+        }
+        ("padclear", [track]) => ConsoleCommand::PadClear(parse_track(track)?),
         ("padfx", [track, pad, kind]) => {
             ConsoleCommand::PadFx(parse_track(track)?, parse_chain(pad)?, parse_kind(kind)?)
         }
@@ -2041,7 +2057,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "pluginfolders" | "rack" | "addchain"
             | "chaininst" | "chainsample"
-            | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
+            | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx" | "padmute" | "padsolo" | "padclear"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "isolate" | "restartplugin" | "dropouts" | "preset" | "savepreset"
             | "importsyx" | "exportsyx" | "vstpreset" | "additem" | "previewitem" | "stoppreview"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
@@ -3937,6 +3953,19 @@ mod tests {
             parse("pan master -0.5"),
             Ok(Some(ConsoleCommand::Pan(master, -0.5)))
         );
+        assert_eq!(
+            parse("padmute 2 16 on"),
+            Ok(Some(ConsoleCommand::PadMute(TrackId(2), 15, true)))
+        );
+        assert_eq!(
+            parse("padsolo 2 1 off"),
+            Ok(Some(ConsoleCommand::PadSolo(TrackId(2), 0, false)))
+        );
+        assert_eq!(
+            parse("padclear 2"),
+            Ok(Some(ConsoleCommand::PadClear(TrackId(2))))
+        );
+        assert!(parse("padmute 2 17 on").is_err());
         assert_eq!(
             parse("mute m on"),
             Ok(Some(ConsoleCommand::Mute(master, true)))

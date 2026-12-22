@@ -77,6 +77,10 @@ pub struct Palette {
     pub pad: Color32,
     /// The text on [`Palette::pad`].
     pub pad_text: Color32,
+    /// The fill of a drum pad that is silent through a mute or a solo.
+    pub pad_silent: Color32,
+    /// The text on [`Palette::pad_silent`].
+    pub pad_silent_text: Color32,
     /// The fills of an off step: on a beat, off the beat and at the play position.
     pub step: [Color32; 3],
     /// The play position line of the Arrangement and the insert position.
@@ -130,6 +134,8 @@ const DARK: Palette = Palette {
     badge_text: Color32::PLACEHOLDER,
     pad: Color32::from_rgb(70, 82, 104),
     pad_text: Color32::WHITE,
+    pad_silent: Color32::from_rgb(42, 45, 52),
+    pad_silent_text: Color32::from_gray(160),
     step: [
         Color32::from_gray(58),
         Color32::from_gray(44),
@@ -174,6 +180,8 @@ const LIGHT: Palette = Palette {
     muted: Color32::from_gray(185),
     pad: Color32::from_rgb(196, 206, 224),
     pad_text: Color32::BLACK,
+    pad_silent: Color32::from_rgb(232, 234, 238),
+    pad_silent_text: Color32::from_gray(98),
     step: [
         Color32::from_gray(200),
         Color32::from_gray(222),
@@ -217,6 +225,8 @@ const HIGH_CONTRAST: Palette = Palette {
     lane: Color32::from_gray(20),
     muted: Color32::from_gray(110),
     pad: Color32::from_rgb(50, 62, 90),
+    pad_silent: Color32::from_rgb(20, 23, 30),
+    pad_silent_text: Color32::from_gray(185),
     step: [
         Color32::from_gray(70),
         Color32::from_gray(40),
@@ -296,6 +306,11 @@ impl Palette {
             ("strong on a lane".to_owned(), self.strong, self.lane),
             ("badge".to_owned(), self.badge_text, self.badge),
             ("pad".to_owned(), self.pad_text, self.pad),
+            (
+                "silent pad".to_owned(),
+                self.pad_silent_text,
+                self.pad_silent,
+            ),
         ];
         for (name, fill) in [
             ("stopped", self.cell_stopped),

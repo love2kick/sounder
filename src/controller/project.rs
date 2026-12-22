@@ -1217,8 +1217,12 @@ pub fn export_text(summary: &ExportSummary) -> String {
         .target_text()
         .or_else(|| summary.lossy_warning())
         .map_or_else(String::new, |w| format!(" {w}"));
+    let pads = summary
+        .silent_pads
+        .as_ref()
+        .map_or_else(String::new, |w| format!(" {w}"));
     format!(
-        "Exported {} ({:.1} s of audio, {:.0}x real time, {}).{loudness}{warning}",
+        "Exported {} ({:.1} s of audio, {:.0}x real time, {}).{loudness}{warning}{pads}",
         files.join(", "),
         summary.seconds,
         summary.speed(),

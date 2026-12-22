@@ -1,9 +1,10 @@
-//! Drum machine functions: kits, pad samples, pad preview and the step view.
+//! Drum machine functions: kits, pad samples, pad preview, the mutes and the
+//! solos of the pads, and the step view.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use sounder_dsp::drums::{self, NOTE, PADS, pad_param};
+use sounder_dsp::drums::{self, NOTE, PADS, PadMutes, VOLUME, mute_param, pad_param, solo_param};
 use sounder_model::{
     InstrumentKind, MidiClip, Note, SamplerSample, SlotClip, SlotModel, StepSettings, TrackId,
 };
@@ -67,7 +68,83 @@ impl Controller {
         }
     }
 
+    /// Give the mutes and the solos of the pads of the drum machine of a
+    /// track, or `None` if the track has no drum machine.
+    pub fn pad_mutes(&self, track: TrackId) -> Option<PadMutes> {
+        self.pad_notes(track)?;
+        let instrument = self.project.track(track)?.instrument.as_ref()?;
+        Some(PadMutes::of(&instrument.params))
+    }
+
+    /// Turn the mute of a drum pad (from 0) on or off. One undo step. The hit
+    /// that sounds fades out, and the graph does not change.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no drum machine or the pad does not exist.
+    pub fn set_pad_mute(&mut self, track: TrackId, pad: usize, on: bool) -> Result<(), String> {
+        let label = if on { "Mute pad" } else { "Unmute pad" };
+        self.set_pad_switches(track, label, Some(pad), |mutes| mutes.muted[pad] = on)
+    }
+
+    /// Turn the solo of a drum pad (from 0) on or off: with a solo, only the
+    /// pads with a solo play. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no drum machine or the pad does not exist.
+    pub fn set_pad_solo(&mut self, track: TrackId, pad: usize, on: bool) -> Result<(), String> {
+        let label = if on { "Solo pad" } else { "Unsolo pad" };
+        self.set_pad_switches(track, label, Some(pad), |mutes| mutes.soloed[pad] = on)
+    }
+
+    /// Turn off all mutes and solos of the pads of a drum machine. One undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track has no drum machine.
+    pub fn clear_pad_mutes(&mut self, track: TrackId) -> Result<(), String> {
+        self.set_pad_switches(track, "Clear pad mutes", None, |mutes| {
+            *mutes = PadMutes::default();
+        })
+    }
+
+    /// Change the mutes and the solos of the pads of a track with `change` in
+    /// one undo step `label`. No undo step if nothing changes. `pad` must exist.
+    fn set_pad_switches(
+        &mut self,
+        track: TrackId,
+        label: &str,
+        pad: Option<usize>,
+        change: impl FnOnce(&mut PadMutes),
+    ) -> Result<(), String> {
+        if pad.is_some_and(|pad| pad >= PADS) {
+            return Err(format!("Pads are 1 to {PADS}."));
+        }
+        let old = self
+            .pad_mutes(track)
+            .ok_or_else(|| format!("Track {track} has no drum machine."))?;
+        let mut new = old;
+        change(&mut new);
+        if new == old {
+            return Ok(());
+        }
+        self.checkpoint(label, None);
+        for pad in 0..PADS {
+            for (param, was, on) in [
+                (mute_param(pad), old.muted[pad], new.muted[pad]),
+                (solo_param(pad), old.soloed[pad], new.soloed[pad]),
+            ] {
+                if was != on {
+                    self.apply_instrument_param(track, param, f32::from(u8::from(on)))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Load a kit file into the drum machine of a track. One undo step.
+    /// A kit has no mutes and no solos: all pads of the new kit play.
     ///
     /// The parameters change at once. The samples load in the background.
     ///
@@ -157,7 +234,8 @@ impl Controller {
         )
     }
 
-    /// Save the drum machine of a track as a kit file.
+    /// Save the drum machine of a track as a kit file, without the mutes and
+    /// the solos of the pads.
     ///
     /// # Errors
     ///
@@ -171,7 +249,7 @@ impl Controller {
             .and_then(|t| t.instrument.as_ref())
             .ok_or_else(|| format!("Track {track} has no drum machine."))?;
         let kit = Kit {
-            params: instrument.params.clone(),
+            params: instrument.params.iter().take(VOLUME + 1).copied().collect(),
             samples: self.pad_samples(track).unwrap_or_default(),
         };
         kit::write_kit(path, &kit)?;
@@ -182,8 +260,8 @@ impl Controller {
         Ok(())
     }
 
-    /// Copy a drum pad onto another pad: all parameters except the note, and
-    /// the sample. The pads can be on different tracks. One undo step.
+    /// Copy a drum pad onto another pad: all parameters except the note, with the
+    /// mute, the solo and the sample. The pads can be on different tracks. One undo step.
     ///
     /// # Errors
     ///
@@ -201,7 +279,19 @@ impl Controller {
             .and(self.project.track(from_track))
             .and_then(|t| t.instrument.as_ref())
             .ok_or_else(|| format!("Track {from_track} has no drum machine."))?;
-        let values: Vec<f32> = source.params[pad_param(from, 0)..][..drums::PAD_PARAMS].to_vec();
+        let infos = drums::params();
+        let copied: Vec<(usize, f32)> = (0..drums::PAD_PARAMS)
+            .filter(|param| *param != NOTE)
+            .map(|param| (pad_param(from, param), pad_param(to, param)))
+            .chain([
+                (mute_param(from), mute_param(to)),
+                (solo_param(from), solo_param(to)),
+            ])
+            .map(|(from, to)| {
+                let value = source.params.get(from).copied();
+                (to, value.unwrap_or(infos[from].default))
+            })
+            .collect();
         let sample = source.sample(from).cloned();
         self.pad_notes(to_track)
             .ok_or_else(|| format!("Track {to_track} has no drum machine."))?;
@@ -211,8 +301,8 @@ impl Controller {
             .track_mut(to_track)
             .and_then(|t| t.instrument.as_mut())
         {
-            for (param, value) in values.into_iter().enumerate().filter(|(p, _)| *p != NOTE) {
-                if let Some(slot) = instrument.params.get_mut(pad_param(to, param)) {
+            for (index, value) in copied {
+                if let Some(slot) = instrument.params.get_mut(index) {
                     *slot = value;
                 }
             }
@@ -419,5 +509,95 @@ mod tests {
         assert_eq!(controller.note_repeat(second), Some(120.0));
         controller.set_note_repeat(second, None).unwrap();
         assert_eq!(controller.note_repeat(second), None);
+    }
+
+    fn drum_controller() -> (Controller, TrackId) {
+        let mut controller = crate::controller::offline_controller();
+        let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
+        let track = controller
+            .add_track(NewTrack::Midi(Some(drums)), None)
+            .unwrap();
+        (controller, track)
+    }
+
+    /// D-1, D-3: a mute, a solo and "Clear all" are one undo step each, and no
+    /// one builds the graph again.
+    #[test]
+    fn pad_mutes_are_one_undo_step_each_without_a_new_graph() {
+        let (mut c, track) = drum_controller();
+        let depth = c.history_depth();
+        c.sent.clear();
+        c.set_pad_mute(track, 2, true).unwrap();
+        c.set_pad_solo(track, 4, true).unwrap();
+        c.set_pad_solo(track, 5, true).unwrap();
+        c.set_pad_solo(track, 5, true).unwrap();
+        assert_eq!(c.history_depth(), depth + 3, "the same state is no step");
+        assert_eq!(c.sent.len(), 3, "{:?}", c.sent);
+        assert!(c.sent.iter().all(|s| s.starts_with("SetInstrumentParam")));
+        let mutes = c.pad_mutes(track).unwrap();
+        assert!(mutes.muted[2] && mutes.soloed[4] && mutes.soloed[5]);
+        c.clear_pad_mutes(track).unwrap();
+        assert!(!c.pad_mutes(track).unwrap().any());
+        assert_eq!(c.undo().unwrap(), "Clear pad mutes");
+        assert_eq!(c.pad_mutes(track), Some(mutes));
+        assert_eq!(c.undo().unwrap(), "Solo pad");
+        assert!(!c.pad_mutes(track).unwrap().soloed[5]);
+        assert!(c.set_pad_mute(track, PADS, true).is_err());
+        let audio = c.add_track(NewTrack::Audio, None).unwrap();
+        assert!(c.set_pad_mute(audio, 0, true).is_err());
+        assert!(c.clear_pad_mutes(audio).is_err());
+        assert_eq!(c.pad_mutes(audio), None);
+    }
+
+    /// D-4: a copied pad and a track preset keep the mutes. A kit, a preset
+    /// and a new instrument start with all pads on.
+    #[test]
+    fn pad_mutes_go_with_the_pad_and_not_with_a_kit() {
+        let (mut c, track) = drum_controller();
+        c.set_pad_mute(track, 1, true).unwrap();
+        c.set_pad_solo(track, 1, true).unwrap();
+        c.copy_pad((track, 1), (track, 7)).unwrap();
+        let mutes = c.pad_mutes(track).unwrap();
+        assert!(mutes.muted[7] && mutes.soloed[7]);
+        assert_eq!(c.pad_notes(track).unwrap()[7], 43, "the note stays");
+        let preset = c.project().track_preset(track).unwrap();
+        let instrument = preset.tracks()[0].instrument.as_ref().unwrap();
+        assert_eq!(PadMutes::of(&instrument.params), mutes);
+
+        let folder = std::env::temp_dir().join(format!("sounder-mutes-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("mine.sounderkit");
+        c.save_kit(track, &path).unwrap();
+        assert_eq!(kit::read_kit(&path).unwrap().params.len(), VOLUME + 1);
+        c.load_kit(track, &path).unwrap();
+        assert!(!c.pad_mutes(track).unwrap().any());
+        c.undo().unwrap();
+        assert_eq!(c.pad_mutes(track), Some(mutes));
+        let state = c
+            .preset_state(sounder_plugin::Owner::Instrument(track))
+            .unwrap();
+        let state = String::from_utf8(state).unwrap();
+        assert!(state.contains("Pad 2 Tune = ") && state.contains("Volume = "));
+        assert!(!state.contains("Mute") && !state.contains("Solo"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// D-4: the mutes are parameters, so MIDI learn, a computer key and
+    /// automation work, and a lane shows On and Off.
+    #[test]
+    fn midi_learn_and_automation_reach_a_pad_mute() {
+        use sounder_model::{AutomationTarget, LearnTarget};
+        let (mut c, track) = drum_controller();
+        let target = LearnTarget::Instrument(track, mute_param(3));
+        for (value, on) in [(127, true), (0, false), (64, true)] {
+            c.apply_control(target, value);
+            assert_eq!(c.pad_mutes(track).unwrap().muted[3], on, "{value}");
+        }
+        let info = c
+            .target_info(track, AutomationTarget::Instrument(mute_param(3)))
+            .unwrap();
+        assert!(info.name.ends_with("Pad 4 Mute"), "{}", info.name);
+        assert_eq!(info.scale.format(1.0), "On");
+        assert_eq!(info.scale.format(0.0), "Off");
     }
 }

@@ -376,6 +376,10 @@ and these connections make a graph without loops:
   arpeggiator makes notes without them. `Instrument::note_on_offsets` gives them to
   the instrument, and only the drum machine uses them: each voice keeps its
   own speed, gains and decay.
+- Test notes (phase 138): the offsets are a part of `NoteTag`, with the switch
+  `test` for a click on a drum pad (`Command::PadNote`). The note repeat keeps the tag.
+  The engine gives such a note to `Instrument::test_note_on`, and a silent pad plays it.
+  All other notes follow the mutes of the pads.
 
 ## Blocks and worker threads
 
@@ -783,7 +787,11 @@ limit: a first test with `alsa:null` (a device that never waits) got
   devices). A graph swap moves a device to the new graph only if the keys
   are the same.
 - The drum machine (`sounder_dsp::drums`) has 16 pads with 23 parameters
-  each, in one flat list (`pad_param(pad, param)`). `next_frame_pads` gives
+  each, in one flat list (`pad_param(pad, param)`). After them come the volume
+  and the mute and the solo of each pad (`mute_param`, `solo_param`), so the older indices stay
+  the same. `PadMutes` reads them and tells which pads are silent: `trigger` does not
+  start a voice of such a pad, and a pad that becomes silent ends its voices with the
+  fast release. A mute is a parameter command, not a new graph. `next_frame_pads` gives
   the main output, the output of each pad that plays to its pad chain, and
   the pad sends. The pad sends go to the send outputs of the track, after a
   delay of the track latency.
@@ -1432,6 +1440,12 @@ the test program `sounder-plugin-host`.
   Since phase 137, `migrate` turns off the arm of the MIDI tracks of a file of
   version 24 or older: before phase 130 the selection of a MIDI track armed
   it. Audio tracks keep their arm. Templates, autosaves and backups use the same path.
+- Version 26 (phase 138) adds a mute and a solo for each drum pad: 32 values
+  after the volume in `params` of a drum machine. `migrate` adds them with the value 0 to an
+  older file: all pads play. A version 25 build cannot open a version 26 file.
+- Phase 138 repairs the parameters of the drum machine in the engine: before, a knob, MIDI
+  learn or an automation lane of a drum parameter had an effect only after the next graph
+  build. An old project with such a lane now plays it.
 - A track preset (`.soundertrack`, `sounder-model/src/track_preset.rs`) is a
   project file, with the same versions and `migrate`. Its first track is the
   preset. Its other tracks and its return tracks are empty and give only the

@@ -438,8 +438,11 @@ pub fn print_mixer(project: &Project) {
         } else {
             format!(", sends: {}", sends.join("; "))
         };
+        let pads = (track.instrument.as_ref())
+            .and_then(crate::project_io::pad_mutes_text)
+            .map_or_else(String::new, |pads| format!(", {pads}"));
         say!(
-            "{:>6}  {:<20} {}{sends}{devices}",
+            "{:>6}  {:<20} {}{pads}{sends}{devices}",
             track.id,
             track.name,
             channel_text(&track.channel)

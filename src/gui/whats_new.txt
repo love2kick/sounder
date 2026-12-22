@@ -1,4 +1,6 @@
 Sounder 0.5.0 (2026-12-22)
+Right-click a drum pad or a row name of the step view: "Mute" and "Solo". Silent pads are dim, a click still plays them. Exports follow the mutes.
+The knobs, MIDI learn and automation of the drum machine now work at once while the song plays.
 Settings → Plugins: add your own VST3 folders and CLAP folders. Sounder searches them at once, and each line tells its plugins and problems.
 Settings has tabs. "Appearance" has the themes as pictures, an accent color and the looks of the synth panels.
 A click on a track selects it and does not arm it. The computer keys play the selected MIDI track. "●" arms a track for a recording.

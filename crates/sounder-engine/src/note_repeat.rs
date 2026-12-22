@@ -7,7 +7,7 @@
 use sounder_core::midi::MidiEvent;
 
 use crate::clip::TransportFrame;
-use crate::midi::NoteBuffer;
+use crate::midi::{NoteBuffer, NoteTag};
 
 /// The largest number of held notes that repeat.
 const HELD_NOTES: usize = 16;
@@ -17,8 +17,8 @@ const HELD_NOTES: usize = 16;
 pub(crate) struct NoteRepeat {
     /// The step length in ticks. 0 turns the repeat off.
     rate: f64,
-    /// The held notes: pitch and velocity.
-    held: [(u8, u8); HELD_NOTES],
+    /// The held notes: pitch, velocity and tag.
+    held: [(u8, u8, NoteTag); HELD_NOTES],
     held_len: usize,
     /// The grid step of the last note, or `None` before the first step.
     index: Option<i64>,
@@ -31,7 +31,7 @@ impl Default for NoteRepeat {
     fn default() -> Self {
         Self {
             rate: 0.0,
-            held: [(0, 0); HELD_NOTES],
+            held: [(0, 0, NoteTag::default()); HELD_NOTES],
             held_len: 0,
             index: None,
             countdown: None,
@@ -50,7 +50,7 @@ impl NoteRepeat {
     }
 
     /// Give a live event to the track: it plays at once, and a held note
-    /// repeats while the repeat is on.
+    /// repeats with the tag of `out` while the repeat is on.
     pub(crate) fn live(&mut self, event: MidiEvent, out: &mut NoteBuffer) {
         out.push(event);
         if self.rate == 0.0 {
@@ -60,7 +60,7 @@ impl NoteRepeat {
             MidiEvent::NoteOn { pitch, velocity } if velocity > 0 => {
                 self.release(pitch);
                 if self.held_len < HELD_NOTES {
-                    self.held[self.held_len] = (pitch, velocity);
+                    self.held[self.held_len] = (pitch, velocity, out.tag());
                     self.held_len += 1;
                 }
             }
@@ -75,7 +75,7 @@ impl NoteRepeat {
     fn release(&mut self, pitch: u8) {
         if let Some(index) = self.held[..self.held_len]
             .iter()
-            .position(|&(p, _)| p == pitch)
+            .position(|&(p, ..)| p == pitch)
         {
             self.held.copy_within(index + 1..self.held_len, index);
             self.held_len -= 1;
@@ -124,10 +124,12 @@ impl NoteRepeat {
 
     /// End and start each held note again.
     fn repeat_held(&self, out: &mut NoteBuffer) {
-        for &(pitch, velocity) in &self.held[..self.held_len] {
+        for &(pitch, velocity, tag) in &self.held[..self.held_len] {
+            out.set_tag(tag);
             out.note_off(pitch);
             out.note_on(pitch, velocity);
         }
+        out.set_tag(NoteTag::default());
     }
 }
 

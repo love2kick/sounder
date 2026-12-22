@@ -448,6 +448,12 @@ fn pad_param_without_effect(params: &[f32], index: usize) -> Option<&'static str
     if index >= drums::VOLUME {
         return None;
     }
+    if drums::PadMutes::of(params).silent()[index / drums::PAD_PARAMS] {
+        return Some(
+            "the pad is silent through its mute or the solo of another pad. Turn them off \
+             first (`track_set` with `pad`).",
+        );
+    }
     let base = index - index % drums::PAD_PARAMS;
     let value = |param: usize| params.get(base + param).copied().unwrap_or_default();
     // Voice step 0 is the sample. Mode step 0 is one-shot.
@@ -746,6 +752,10 @@ mod tests {
         params[pad + drums::VOICE] = 1.0;
         params[pad + drums::SUSTAIN] = 1.0;
         params[pad + drums::MODE] = 0.0;
+        params[drums::mute_param(3)] = 1.0;
+        assert!(pad_param_without_effect(&params, pad + drums::CUTOFF).is_some());
+        assert!(pad_param_without_effect(&params, drums::mute_param(3)).is_none());
+        params[drums::mute_param(3)] = 0.0;
         assert!(pad_param_without_effect(&params, pad + drums::DECAY).is_none());
     }
 

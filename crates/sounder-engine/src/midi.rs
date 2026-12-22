@@ -513,24 +513,43 @@ impl MidiClock {
     }
 }
 
+/// What an event of a [`NoteBuffer`] has besides the MIDI data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct NoteTag {
+    /// The pitch, pan and decay changes of a note start.
+    pub offsets: NoteOffsets,
+    /// Tells if a person plays the note to test its sound (a click on a drum
+    /// pad): then a mute or a solo of a pad does not stop it.
+    pub test: bool,
+}
+
+impl From<NoteOffsets> for NoteTag {
+    fn from(offsets: NoteOffsets) -> Self {
+        Self {
+            offsets,
+            test: false,
+        }
+    }
+}
+
 /// The MIDI events of one track for one frame, with a fixed capacity.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NoteBuffer {
     events: [MidiEvent; NOTE_BUFFER_CAPACITY],
-    /// The pitch, pan and decay changes of the note starts, by event index.
-    offsets: [NoteOffsets; NOTE_BUFFER_CAPACITY],
+    /// The tags of the events, by event index.
+    tags: [NoteTag; NOTE_BUFFER_CAPACITY],
     len: usize,
-    /// The changes that the next events get (see [`NoteBuffer::set_offsets`]).
-    current: NoteOffsets,
+    /// The tag that the next events get (see [`NoteBuffer::set_tag`]).
+    current: NoteTag,
 }
 
 impl Default for NoteBuffer {
     fn default() -> Self {
         Self {
             events: [MidiEvent::default(); NOTE_BUFFER_CAPACITY],
-            offsets: [NoteOffsets::default(); NOTE_BUFFER_CAPACITY],
+            tags: [NoteTag::default(); NOTE_BUFFER_CAPACITY],
             len: 0,
-            current: NoteOffsets::default(),
+            current: NoteTag::default(),
         }
     }
 }
@@ -558,23 +577,25 @@ impl NoteBuffer {
         };
         if self.len < NOTE_BUFFER_CAPACITY {
             self.events[self.len] = event;
-            self.offsets[self.len] = self.current;
+            self.tags[self.len] = self.current;
             self.len += 1;
         }
     }
 
-    /// Set the pitch, pan and decay changes that the next events get, until
-    /// the next call or [`NoteBuffer::clear`].
-    pub(crate) fn set_offsets(&mut self, offsets: NoteOffsets) {
-        self.current = offsets;
+    /// Set the tag that the next events get, until the next call or
+    /// [`NoteBuffer::clear`].
+    pub(crate) fn set_tag(&mut self, tag: NoteTag) {
+        self.current = tag;
     }
 
-    /// The events and the changes of their notes.
-    pub(crate) fn with_offsets(&self) -> impl Iterator<Item = (MidiEvent, NoteOffsets)> + '_ {
-        self.events()
-            .iter()
-            .copied()
-            .zip(self.offsets.iter().copied())
+    /// The tag that the next events get.
+    pub(crate) fn tag(&self) -> NoteTag {
+        self.current
+    }
+
+    /// The events and their tags.
+    pub(crate) fn with_tags(&self) -> impl Iterator<Item = (MidiEvent, NoteTag)> + '_ {
+        self.events().iter().copied().zip(self.tags.iter().copied())
     }
 
     /// The events in the order of arrival.
@@ -600,7 +621,7 @@ impl NoteBuffer {
     /// Remove all events.
     pub(crate) fn clear(&mut self) {
         self.len = 0;
-        self.current = NoteOffsets::default();
+        self.current = NoteTag::default();
     }
 }
 

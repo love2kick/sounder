@@ -392,8 +392,8 @@ impl Default for Chord {
 
 impl Chord {
     fn process(&mut self, input: &NoteBuffer, out: &mut NoteBuffer, params: &[f32]) {
-        for (event, offsets) in input.with_offsets() {
-            out.set_offsets(offsets);
+        for (event, tag) in input.with_tags() {
+            out.set_tag(tag);
             match event {
                 MidiEvent::NoteOn { pitch, velocity } => {
                     self.end(pitch, out);
@@ -475,8 +475,8 @@ impl NoteLength {
         let gate = f64::from(param(params, &LENGTH_PARAMS, 1));
         let frames =
             LENGTH_QUARTERS[step] * f64::from(TICKS_PER_QUARTER) * frame.samples_per_tick * gate;
-        for (event, offsets) in input.with_offsets() {
-            out.set_offsets(offsets);
+        for (event, tag) in input.with_tags() {
+            out.set_tag(tag);
             match event {
                 MidiEvent::NoteOn { pitch, velocity } => {
                     if let Some(index) = self.notes[..self.len].iter().position(|n| n.0 == pitch) {
@@ -561,8 +561,8 @@ impl MidiEffect {
             Self::Scale(memory) => {
                 let root = param(params, &SCALE_PARAMS, 0) as u8;
                 let scale = Scale::ALL[param(params, &SCALE_PARAMS, 1) as usize];
-                for (event, offsets) in input.with_offsets() {
-                    out.set_offsets(offsets);
+                for (event, tag) in input.with_tags() {
+                    out.set_tag(tag);
                     match event {
                         MidiEvent::NoteOn { pitch, velocity } => {
                             memory.note_on(pitch, scale.snap(root, pitch), velocity, out);
@@ -576,8 +576,8 @@ impl MidiEffect {
                 let low = param(params, &VELOCITY_PARAMS, 0);
                 let high = param(params, &VELOCITY_PARAMS, 1);
                 let spread = param(params, &VELOCITY_PARAMS, 2);
-                for (event, offsets) in input.with_offsets() {
-                    out.set_offsets(offsets);
+                for (event, tag) in input.with_tags() {
+                    out.set_tag(tag);
                     match event {
                         MidiEvent::NoteOn { pitch, velocity } => {
                             let part = f32::from(velocity.saturating_sub(1)) / 126.0;
@@ -593,8 +593,8 @@ impl MidiEffect {
                 let chance = f64::from(param(params, &RANDOM_PARAMS, 0));
                 let range = param(params, &RANDOM_PARAMS, 1).round() as i32;
                 let direction = param(params, &RANDOM_PARAMS, 2) as usize;
-                for (event, offsets) in input.with_offsets() {
-                    out.set_offsets(offsets);
+                for (event, tag) in input.with_tags() {
+                    out.set_tag(tag);
                     match event {
                         MidiEvent::NoteOn { pitch, velocity } => {
                             let mut to = pitch;
@@ -743,8 +743,8 @@ impl MidiRack {
             let on = !chain.mute && (!any_solo || chain.solo) && chain.selector.contains(selector);
             let events = &mut chain.events;
             events.clear();
-            for (event, offsets) in input.with_offsets() {
-                events.set_offsets(offsets);
+            for (event, tag) in input.with_tags() {
+                events.set_tag(tag);
                 match event {
                     MidiEvent::NoteOn { pitch, velocity } => {
                         if on && chain.keys.contains(pitch) && chain.velocities.contains(velocity) {
@@ -763,8 +763,8 @@ impl MidiRack {
                 }
             }
             chain.chain.process(&mut chain.events, frame);
-            for (event, offsets) in chain.events.with_offsets() {
-                out.set_offsets(offsets);
+            for (event, tag) in chain.events.with_tags() {
+                out.set_tag(tag);
                 out.push(event);
             }
         }
@@ -860,8 +860,8 @@ impl MidiChain {
                 node.processor.flush(out);
             }
             if node.bypass {
-                for (event, offsets) in events.with_offsets() {
-                    out.set_offsets(offsets);
+                for (event, tag) in events.with_tags() {
+                    out.set_tag(tag);
                     out.push(event);
                 }
             } else if !events.is_empty() || node.processor.is_timed() {

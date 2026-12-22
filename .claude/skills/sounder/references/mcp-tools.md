@@ -31,7 +31,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 |------|-----------|----------|----------|
 | `track_add` | `instrument`, `kind`*, `name` | Add an audio or MIDI track. Gives the track number. | `track` (the number). |
 | `track_remove` | `track`* | Remove a track with its clips and devices. | a `summary` text only (`result` is empty). |
-| `track_set` | `arm`, `mute`, `name`, `pan`, `solo`, `track`*, `volume_db` | Change the name, mute, solo, arm, volume or pan of a track. | a `summary` text only (`result` is empty). |
+| `track_set` | `arm`, `mute`, `name`, `pad`, `pan`, `solo`, `track`*, `volume_db` | Change the name, mute, solo, arm, volume or pan of a track, or the mute and solo of a drum pad (`pad`). | a `summary` text only (`result` is empty). |
 | `track_input` | `midi_from_track`, `monitor`, `resample_master`, `track`* | Set when a track plays its input (monitor), let an armed audio track record the master output (resampling), or let a MIDI track play the notes of another MIDI track. | a `summary` text only (`result` is empty). |
 | `track_freeze` | `track`* | Freeze a MIDI track to audio: the instrument and its effects render, the track becomes an audio track, and each MIDI clip becomes an audio clip at the same start (the clip and the tail of its sound, no silence). | a `summary` text only (`result` is empty). |
 | `freeze_all` | - | Freeze each MIDI track to audio like `track_freeze`, with renders at the same time, as one undo step. | a `summary` text only (`result` is empty). |

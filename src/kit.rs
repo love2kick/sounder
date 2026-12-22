@@ -107,6 +107,22 @@ pub fn is_preset_kit_line(line: &str) -> bool {
     })
 }
 
+/// Give a drum machine preset state without the values of the pad mutes and
+/// the pad solos.
+pub fn without_pad_mutes(state: &[u8]) -> Vec<u8> {
+    let mutes = &sounder_dsp::drums::params()[sounder_dsp::drums::VOLUME + 1..];
+    let is_mute = |line: &str| {
+        line.split_once(" = ")
+            .is_some_and(|(name, _)| mutes.iter().any(|info| info.name == name))
+    };
+    String::from_utf8_lossy(state)
+        .lines()
+        .filter(|line| !is_mute(line))
+        .flat_map(|line| [line, "\n"])
+        .collect::<String>()
+        .into_bytes()
+}
+
 /// Give the `padsample <pad> <path>` lines of the pads with a sample (pads count from 1).
 pub fn encode_pad_samples(samples: &[Option<PathBuf>]) -> String {
     samples
@@ -232,7 +248,8 @@ mod tests {
     fn default_kit_in_demo_folder_reads() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/drums.sounderkit");
         let kit = read_kit(&path).unwrap();
-        assert_eq!(kit.params.len(), sounder_dsp::drums::PARAM_COUNT);
+        // A kit file has no pad mutes: its last value is the volume.
+        assert_eq!(kit.params.len(), sounder_dsp::drums::VOLUME + 1);
         for file in kit.samples.iter().flatten() {
             assert!(file.is_file(), "missing {}", file.display());
         }

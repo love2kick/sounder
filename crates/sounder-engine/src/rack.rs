@@ -312,6 +312,11 @@ impl Rack {
     /// parameters. `store` keeps the value as the model value: automation
     /// does not store it, so [`Rack::restore_param`] can bring it back.
     fn apply_param(&mut self, index: usize, value: f32, store: bool) {
+        if let Source::Drums(machine) = &mut self.source {
+            // The parameters of a drum machine track are the ones of the machine.
+            machine.set_param(index, value);
+            return;
+        }
         if store && let Some(stored) = self.params.get_mut(index) {
             *stored = value;
         }
@@ -654,6 +659,14 @@ impl Instrument for Rack {
                 instrument.note_on(pitch, velocity);
                 chain.held |= bit;
             }
+        }
+    }
+
+    fn test_note_on(&mut self, pitch: u8, velocity: u8, offsets: NoteOffsets) {
+        if let Source::Drums(machine) = &mut self.source {
+            machine.test_note_on(pitch, velocity, offsets);
+        } else {
+            self.note_on_offsets(pitch, velocity, offsets);
         }
     }
 
@@ -1032,6 +1045,33 @@ mod tests {
         let rack = Rack::instruments(&model, &defaults(&PARAMS), &[], RATE, &mut NoPlugins);
         assert!(rack.chains[0].instrument.is_none());
         assert!(!rack.has_plugin());
+    }
+
+    /// Before phase 138 a parameter change did not reach the drum machine: a
+    /// knob, MIDI learn and automation worked only after the next graph build.
+    #[test]
+    fn a_parameter_change_reaches_the_drum_machine() {
+        use sounder_dsp::drums::{LEVEL, mute_param, pad_param, params};
+        let machine = DrumMachine::new(RATE as f32, &defaults(params()), Default::default());
+        let mut rack = Rack::drums(machine, &[], RATE, &mut NoPlugins);
+        let hit = |rack: &mut Rack| {
+            rack.note_on(36, 127);
+            let mut out = [(0.0, 0.0); MAX_BLOCK];
+            for _ in 0..MAX_BLOCK {
+                rack.next_frame();
+            }
+            rack.render_block(&mut out);
+            out.iter().fold(0.0_f32, |p, f| p.max(f.0.abs()))
+        };
+        let full = hit(&mut rack);
+        rack.set_param(pad_param(0, LEVEL), -40.0);
+        assert!(hit(&mut rack) < full * 0.5);
+        rack.release_all();
+        rack.set_param(mute_param(0), 1.0);
+        for _ in 0..8 {
+            hit(&mut rack);
+        }
+        assert_eq!(hit(&mut rack), 0.0);
     }
 
     #[test]

@@ -1067,6 +1067,17 @@ fn project_info(c: &Controller) -> Value {
             if let Some(source) = t.midi_input.track {
                 track["midi_from_track"] = json!(source.0);
             }
+            if let Some(mutes) = c.pad_mutes(t.id).filter(sounder_dsp::drums::PadMutes::any) {
+                let pads = |on: &[bool]| -> Vec<usize> {
+                    (1..)
+                        .zip(on)
+                        .filter(|(_, on)| **on)
+                        .map(|(n, _)| n)
+                        .collect()
+                };
+                track["muted_pads"] = json!(pads(&mutes.muted));
+                track["soloed_pads"] = json!(pads(&mutes.soloed));
+            }
             track
         })
         .collect();
@@ -1269,6 +1280,9 @@ fn track_set(c: &mut Controller, args: TrackSetArgs) -> Result<Value, String> {
     c.project()
         .track(track)
         .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
+    if let Some(pad) = args.pad {
+        return pad_set(c, track, pad, &args);
+    }
     let target = ChannelTarget::Track(track);
     if let Some(name) = &args.name {
         c.rename_track(track, name)?;
@@ -1293,6 +1307,31 @@ fn track_set(c: &mut Controller, args: TrackSetArgs) -> Result<Value, String> {
             return Err("The pan must be -1 to 1.".into());
         }
         c.set_channel(target, ChannelParam::Pan(pan))?;
+    }
+    Ok(json!("Done."))
+}
+
+/// Set the mute and the solo of a drum pad (from 1) of a track.
+fn pad_set(
+    c: &mut Controller,
+    track: TrackId,
+    pad: usize,
+    args: &TrackSetArgs,
+) -> Result<Value, String> {
+    if args.name.is_some() || args.arm.is_some() || args.volume_db.is_some() || args.pan.is_some() {
+        return Err("With `pad`, give only `mute` and `solo`. \
+                    `param_set` sets the level and the pan of a pad."
+            .into());
+    }
+    if args.mute.is_none() && args.solo.is_none() {
+        return Err("Give `mute` or `solo` for the pad.".into());
+    }
+    let index = pad.checked_sub(1).ok_or("Pads are 1 to 16.")?;
+    if let Some(mute) = args.mute {
+        c.set_pad_mute(track, index, mute)?;
+    }
+    if let Some(solo) = args.solo {
+        c.set_pad_solo(track, index, solo)?;
     }
     Ok(json!("Done."))
 }
@@ -2867,6 +2906,43 @@ pub(super) mod tests {
             },
         );
         super::super::unwrap_answer(raw_answer(answer))
+    }
+
+    /// D-5: `track_set` with `pad` sets the mute and the solo of a drum pad,
+    /// `project_info` lists them, and one call is one undo step.
+    #[test]
+    fn track_set_mutes_and_solos_a_drum_pad() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        let args = json!({ "kind": "midi", "instrument": "drums" });
+        call(&mut agent, &mut c, "track_add", args);
+        let track = c.project().tracks().last().unwrap().id;
+        let depth = c.history_depth();
+        let args = json!({ "track": track.0, "pad": 3, "mute": true, "solo": true });
+        json_of(call(&mut agent, &mut c, "track_set", args));
+        assert_eq!(c.history_depth(), depth + 1);
+        let project = json_of(call(&mut agent, &mut c, "project_info", json!({})));
+        let info = project["tracks"].as_array().unwrap().last().unwrap();
+        assert_eq!(info["muted_pads"], json!([3]), "{info}");
+        assert_eq!(info["soloed_pads"], json!([3]));
+        assert_eq!(info["mute"], json!(false), "the track plays");
+        for wrong in [
+            json!({ "track": track.0, "pad": 17, "mute": true }),
+            json!({ "track": track.0, "pad": 0, "mute": true }),
+            json!({ "track": track.0, "pad": 3 }),
+            json!({ "track": track.0, "pad": 3, "mute": true, "pan": 0.5 }),
+        ] {
+            let answer = call(&mut agent, &mut c, "track_set", wrong.clone());
+            assert!(matches!(answer, Answer::Error(_)), "{wrong}: {answer:?}");
+        }
+        // The parameter name works too.
+        let args = json!({ "track": track.0, "param": "Pad 3 Mute", "value": "Off" });
+        json_of(call(&mut agent, &mut c, "param_set", args));
+        assert!(!c.pad_mutes(track).unwrap().muted[2]);
+        c.clear_pad_mutes(track).unwrap();
+        let project = json_of(call(&mut agent, &mut c, "project_info", json!({})));
+        let info = project["tracks"].as_array().unwrap().last().unwrap();
+        assert!(info.get("muted_pads").is_none());
     }
 
     /// Wait for an answer in its envelope.

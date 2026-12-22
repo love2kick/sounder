@@ -10,7 +10,10 @@ use eframe::egui::{
 use sounder_core::midi::OffsetKind;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::ParamInfo;
-use sounder_dsp::drums::{self, PAD_PARAMS, PADS, VOICE, VOICE_NAMES, Voice, pad_param};
+use sounder_dsp::drums::{
+    self, PAD_PARAMS, PADS, PadMutes, VOICE, VOICE_NAMES, Voice, mute_param, pad_of_param,
+    pad_param, solo_param,
+};
 use sounder_model::{
     InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Note, Step, StepSettings, TrackId, euclid_row,
     fill_row, random_row, shift_row,
@@ -21,6 +24,7 @@ use super::actions::Action;
 use super::layouts;
 use super::params::{self, ParamTarget};
 use super::theme::{Palette, on_color};
+use super::track_controls::{MUTE_COLOR, SOLO_COLOR};
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 
@@ -38,6 +42,12 @@ const HEADER_HEIGHT: f32 = 14.0;
 
 /// How long a pad lights after its note starts, in seconds.
 const LIGHT_SECONDS: f64 = 0.08;
+
+/// The size of the marks "M" and "S" of a pad, on a large and on a small pad.
+const MARK_SIZE: [f32; 2] = [12.0, 8.0];
+
+/// The part of its opacity that a step of a silent row keeps.
+const SILENT_STEP: f32 = 0.35;
 
 /// The number of pad columns.
 const PAD_COLUMNS: usize = 4;
@@ -197,9 +207,9 @@ pub fn show(
     let selected_id = Id::unique(("drum-pad", track.0));
     let mut selected = ui.data(|d| d.get_temp::<usize>(selected_id)).unwrap_or(0);
     if let Some(index) = super::knob_link::wanted_instrument(ui.ctx(), track)
-        && index < drums::VOLUME
+        && let Some(pad) = pad_of_param(index)
     {
-        selected = index / PAD_PARAMS;
+        selected = pad;
     }
     ui.horizontal(|ui| {
         if ui.button("Load kit…").clicked() {
@@ -249,6 +259,8 @@ fn pads(
     let mut held = ui.data(|d| d.get_temp::<Option<usize>>(held_id)).flatten();
     let notes = controller.pad_notes(track).unwrap_or([0; PADS]);
     let palette = Palette::of_ui(ui);
+    let mutes = PadMutes::of(&instrument.params);
+    let silent = mutes.silent();
     let mut rects = Vec::with_capacity(PADS);
     for row in (0..PADS / PAD_COLUMNS).rev() {
         ui.horizontal(|ui| {
@@ -258,12 +270,20 @@ fn pads(
                 rects.push((rect, track, pad));
                 let fill = if lit[pad] || held == Some(pad) {
                     LIT_COLOR
+                } else if silent[pad] {
+                    palette.pad_silent
                 } else if pad == *selected {
                     SELECTED_COLOR
                 } else {
                     palette.pad
                 };
                 ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+                if silent[pad] && pad == *selected {
+                    // The fill tells the silence, the frame the selection.
+                    let frame = Stroke::new(2.0, SELECTED_COLOR);
+                    ui.painter()
+                        .rect_stroke(rect, 4.0, frame, StrokeKind::Inside);
+                }
                 let name = pad_name(instrument, pad);
                 let note = sounder_dsp::param::note_name(notes[pad]);
                 let text = if small {
@@ -276,6 +296,8 @@ fn pads(
                 };
                 let ink = if fill == palette.pad {
                     palette.pad_text
+                } else if fill == palette.pad_silent {
+                    palette.pad_silent_text
                 } else {
                     on_color(fill)
                 };
@@ -286,8 +308,16 @@ fn pads(
                     egui::FontId::proportional(11.0),
                     ink,
                 );
+                let mark = MARK_SIZE[usize::from(small)];
+                // On a small pad the two marks have just the room after the number "16".
+                let corner = rect.right_top() + Vec2::new(-1.0, 2.0);
+                mute_marks(ui.painter(), corner, mark, &mutes, pad);
+                let state = match silent_reason(&mutes, pad) {
+                    Some(reason) => format!(" {reason} A click still plays it."),
+                    None => String::new(),
+                };
                 let hover = format!(
-                    "Pad {} · {note}: {name}. Click to play and select: the height of the click \
+                    "Pad {} · {note}: {name}.{state} Click to play and select: the height of the click \
                      gives the velocity, Shift gives 127. Drop a sample, an effect or a device here. \
                      Right-click for the menu.",
                     pad + 1
@@ -309,7 +339,14 @@ fn pads(
                 super::dnd::item_target(ui, &response, controller, Place::Pad(track, pad), actions);
                 super::dnd::device_target(ui, &response, controller, chain, None, actions);
                 response.hint(hover).context_menu(|ui| {
-                    pad_menu(ui, track, instrument, pad, clipboard, clipboard_id, actions);
+                    pad_menu(
+                        ui,
+                        controller,
+                        (track, pad),
+                        instrument,
+                        (clipboard, clipboard_id),
+                        actions,
+                    );
                 });
             }
         });
@@ -330,16 +367,83 @@ fn pads(
     });
 }
 
-/// Show the right-click menu of a pad.
-fn pad_menu(
+/// Paint the marks "M" (mute) and "S" (solo) of a pad: each mark has its own
+/// place to the left of `corner` (the top right corner), so no mark moves.
+fn mute_marks(painter: &egui::Painter, corner: Pos2, size: f32, mutes: &PadMutes, pad: usize) {
+    for (on, place, text, color) in [
+        (mutes.muted[pad], 2.0, "M", MUTE_COLOR),
+        (mutes.soloed[pad], 1.0, "S", SOLO_COLOR),
+    ] {
+        if on {
+            let left = corner.x - place * (size + 1.0);
+            let rect = Rect::from_min_size(Pos2::new(left, corner.y), Vec2::splat(size));
+            painter.rect_filled(rect, 2.0, color);
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(size - 1.0),
+                Color32::BLACK,
+            );
+        }
+    }
+}
+
+/// Tell why the notes of a pad are silent, or `None` if they play.
+fn silent_reason(mutes: &PadMutes, pad: usize) -> Option<&'static str> {
+    if mutes.muted[pad] {
+        Some("Muted: its notes are silent.")
+    } else if mutes.silent()[pad] {
+        Some("Silent: another pad has a solo.")
+    } else {
+        None
+    }
+}
+
+/// Show the menu items "Mute" and "Solo" of a pad, and "Clear all mutes and
+/// solos" when a pad of the drum machine has one.
+fn mute_items(
     ui: &mut Ui,
-    track: TrackId,
-    instrument: &InstrumentModel,
-    pad: usize,
-    clipboard: Option<(TrackId, usize)>,
-    clipboard_id: Id,
+    (track, pad): (TrackId, usize),
+    mutes: &PadMutes,
     actions: &mut Vec<Action>,
 ) {
+    let (mut mute, mut solo) = (mutes.muted[pad], mutes.soloed[pad]);
+    if ui
+        .checkbox(&mut mute, "Mute")
+        .hint("The notes of this pad are silent, also in exports")
+        .changed()
+    {
+        actions.push(Action::PadMute(track, pad, mute));
+        ui.close();
+    }
+    if ui
+        .checkbox(&mut solo, "Solo")
+        .hint("Only the pads with a solo play, also in exports")
+        .changed()
+    {
+        actions.push(Action::PadSolo(track, pad, solo));
+        ui.close();
+    }
+    if mutes.any() && ui.button("Clear all mutes and solos").clicked() {
+        actions.push(Action::ClearPadMutes(track));
+        ui.close();
+    }
+    ui.separator();
+}
+
+/// Show the right-click menu of a pad. `clipboard` is the copied pad and the
+/// ID of its place in the memory.
+fn pad_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    (track, pad): (TrackId, usize),
+    instrument: &InstrumentModel,
+    (clipboard, clipboard_id): (Option<(TrackId, usize)>, Id),
+    actions: &mut Vec<Action>,
+) {
+    let mutes = PadMutes::of(&instrument.params);
+    mute_items(ui, (track, pad), &mutes, actions);
     if ui.button("Load sample…").clicked() {
         actions.push(Action::OpenSampleDialog(track, pad));
         ui.close();
@@ -379,6 +483,15 @@ fn pad_menu(
                 actions.push(Action::InstrumentParam(track, pad_param(pad, VOICE), value));
                 ui.close();
             }
+        }
+    });
+    ui.menu_button("Map mute and solo", |ui| {
+        for (param, text) in [
+            (mute_param(pad), "MIDI learn: mute"),
+            (solo_param(pad), "MIDI learn: solo"),
+        ] {
+            let target = LearnTarget::Instrument(track, param);
+            super::session::learn_items(ui, controller, target, text, actions);
         }
     });
 }
@@ -745,6 +858,10 @@ struct CellView<'a> {
     velocity: u8,
     /// The step that plays now (from 0, before the repeat of shorter rows), or `None`.
     playing: Option<usize>,
+    /// The mutes and the solos of the pads.
+    mutes: PadMutes,
+    /// The pads whose notes are silent.
+    silent: [bool; PADS],
 }
 
 impl CellView<'_> {
@@ -798,7 +915,12 @@ pub fn step_view(
     };
     let selected_id = Id::unique(("drum-pad", track.0));
     let mut selected = ui.data(|d| d.get_temp::<usize>(selected_id)).unwrap_or(0);
-    let lit = lit_pads(controller, midi, &pitches, view.play);
+    let mutes = PadMutes::of(&instrument.params);
+    let silent = mutes.silent();
+    let mut lit = lit_pads(controller, midi, &pitches, view.play);
+    for (lit, silent) in lit.iter_mut().zip(silent) {
+        *lit &= !silent;
+    }
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             pads(
@@ -1104,6 +1226,11 @@ fn bar_buttons(
     }
 }
 
+/// The width of the place for the marks "M" and "S" after a row name, in points.
+fn marks_width() -> f32 {
+    2.0 * (MARK_SIZE[0] + 1.0) + COLUMN_GAP
+}
+
 /// Give the width of the column with the row names: the longest name fits.
 fn names_width(ui: &Ui, names: &[String]) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
@@ -1203,7 +1330,8 @@ fn grid(
     let names: Vec<String> = (0..PADS)
         .map(|pad| format!("{} {}", pad + 1, pad_name(instrument, pad)))
         .collect();
-    let names_width = names_width(ui, &names);
+    let names_width = names_width(ui, &names) + marks_width();
+    let mutes = PadMutes::of(&instrument.params);
     let fixed = names_width + ROW_LENGTH_WIDTH + 2.0 * COLUMN_GAP + HANDLE_WIDTH;
     let room = ui.available_width() - fixed - ui.spacing().scroll.allocated_width();
     let (pages, only_used) = page_row(ui, view, pattern, room, &mut state);
@@ -1217,6 +1345,8 @@ fn grid(
         playing: view
             .play
             .map(|play| (play / pattern.settings.step).floor().max(0.0) as usize),
+        mutes,
+        silent: mutes.silent(),
     };
     for (shown, pitch) in state.rows.iter_mut().zip(&pattern.pitches) {
         *shown |= pattern.midi.notes().iter().any(|n| n.pitch == *pitch);
@@ -1267,8 +1397,12 @@ fn grid(
 fn header_row(ui: &mut Ui, names: f32) -> Rect {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = COLUMN_GAP;
-        ui.add_sized([names, HEADER_HEIGHT], egui::Label::new("Row"))
-            .hint("Click a row name to play the pad. Right-click for the row menu.");
+        ui.add_sized(
+            [names - marks_width(), HEADER_HEIGHT],
+            egui::Label::new("Row"),
+        )
+        .hint("Click a row name to play the pad. Right-click for the row menu.");
+        ui.allocate_space(Vec2::new(marks_width() - COLUMN_GAP, HEADER_HEIGHT));
         ui.add_sized([ROW_LENGTH_WIDTH, HEADER_HEIGHT], egui::Label::new("Len"))
             .hint("The length of the row in steps. A shorter row repeats.");
         ui.allocate_space(Vec2::new(ui.available_width(), HEADER_HEIGHT));
@@ -1310,12 +1444,29 @@ fn step_row(
     let pitch = pattern.pitches[pad];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = COLUMN_GAP;
-        let label = ui
-            .add_sized(
-                [cells.names, ROW_HEIGHT],
-                Button::new(name).truncate().selected(pad == *selected),
-            )
-            .hint("Click to play the pad and select the row. Right-click for the row menu.");
+        let palette = Palette::of_ui(ui);
+        let silent = cells.silent[pad];
+        let button = if silent {
+            let text = RichText::new(name).color(palette.pad_silent_text);
+            Button::new(text).fill(palette.pad_silent)
+        } else {
+            Button::new(name).selected(pad == *selected)
+        };
+        let size = [cells.names - marks_width(), ROW_HEIGHT];
+        let label = ui.add_sized(size, button.truncate()).hint(format!(
+            "{}Click to play the pad and select the row. Right-click for the row menu.",
+            silent_reason(&cells.mutes, pad)
+                .map_or_else(String::new, |reason| format!("{reason} "))
+        ));
+        if silent && pad == *selected {
+            let frame = Stroke::new(2.0, ui.visuals().selection.bg_fill);
+            ui.painter()
+                .rect_stroke(label.rect, 2.0, frame, StrokeKind::Inside);
+        }
+        let marks = Vec2::new(marks_width() - COLUMN_GAP, ROW_HEIGHT);
+        let (marks, marks_response) = ui.allocate_exact_size(marks, Sense::click());
+        let corner = Pos2::new(marks.right() + 1.0, marks.center().y - MARK_SIZE[0] / 2.0);
+        mute_marks(ui.painter(), corner, MARK_SIZE[0], &cells.mutes, pad);
         let held_id = Id::unique(("drum-row-held", track.0));
         let mut held = ui.data(|d| d.get_temp::<Option<usize>>(held_id)).flatten();
         match press_or_release(ui, &label, pad, &mut held) {
@@ -1330,7 +1481,9 @@ fn step_row(
             None => {}
         }
         ui.data_mut(|d| d.insert_temp(held_id, held));
-        label.context_menu(|ui| row_menu(ui, cells, pitch, actions));
+        label
+            .union(marks_response)
+            .context_menu(|ui| row_menu(ui, cells, pad, actions));
         let row = settings.row_length(pitch, pattern.count);
         let mut new_row = row;
         ui.add_sized(
@@ -1361,7 +1514,7 @@ fn step_row(
             .collect();
         for index in cells.page.clone() {
             let step = settings.read(&notes, pitch, index);
-            let set = step_cell(ui, cells, (pitch, index, row), step, actions);
+            let set = step_cell(ui, cells, (pad, index, row), step, actions);
             if let Some(velocity) = set.filter(|_| view.play_steps) {
                 // A step click is short: the release follows at once, so a
                 // note repeat stops after its first hit (D85).
@@ -1374,10 +1527,12 @@ fn step_row(
     });
 }
 
-/// Show the right-click menu of a row: copy, paste, clear, shift, fill,
-/// random and Euclid.
-fn row_menu(ui: &mut Ui, cells: &CellView<'_>, pitch: u8, actions: &mut Vec<Action>) {
+/// Show the right-click menu of the row of a pad: mute, solo, copy, paste,
+/// clear, shift, fill, random and Euclid.
+fn row_menu(ui: &mut Ui, cells: &CellView<'_>, pad: usize, actions: &mut Vec<Action>) {
     let pattern = cells.pattern;
+    let pitch = pattern.pitches[pad];
+    mute_items(ui, (pattern.track, pad), &cells.mutes, actions);
     let clipboard_id = Id::unique("drum-row-clipboard");
     let row = pattern
         .settings
@@ -1663,8 +1818,7 @@ fn step_lane(
         let half = cells.width / 2.0 - 1.5;
         let bar = Rect::from_x_y_ranges(center(index) - half..=center(index) + half, top..=bottom);
         let alpha = if index >= row { 70 } else { 220 };
-        let color =
-            Color32::from_rgba_unmultiplied(STEP_COLOR.r(), STEP_COLOR.g(), STEP_COLOR.b(), alpha);
+        let color = step_color(alpha, cells.silent[pad]);
         painter.rect_filled(bar, CornerRadius::same(1), color);
         let shows = match kind {
             StepLane::Velocity => preview.is_some() && index < row,
@@ -1705,9 +1859,17 @@ fn step_lane(
     }
 }
 
+/// Give the color of a step with the opacity `alpha`: the steps of a silent
+/// pad are dim.
+fn step_color(alpha: u8, silent: bool) -> Color32 {
+    let part = if silent { SILENT_STEP } else { 1.0 };
+    let [r, g, b, _] = STEP_COLOR.to_array();
+    Color32::from_rgba_unmultiplied(r, g, b, (f32::from(alpha) * part) as u8)
+}
+
 /// Paint a mark at the bottom of a step for each value that its note changes:
 /// the pitch at the left, the pan in the middle, the decay at the right.
-fn offset_marks(painter: &egui::Painter, cell: Rect, step: &Step) {
+fn offset_marks(painter: &egui::Painter, cell: Rect, step: &Step, ink: Color32) {
     let width = cell.width() / 3.0;
     for (column, kind) in OffsetKind::ALL.into_iter().enumerate() {
         if step.offsets.get(kind) != 0 {
@@ -1716,22 +1878,23 @@ fn offset_marks(painter: &egui::Painter, cell: Rect, step: &Step) {
                 left + 0.75..=left + width - 0.75,
                 cell.bottom() - 3.5..=cell.bottom() - 1.0,
             );
-            painter.rect_filled(mark, 0.0, Color32::BLACK);
+            painter.rect_filled(mark, 0.0, ink);
         }
     }
 }
 
-/// Show the step `index` of the row `pitch`, or an empty cell. `row` is the row
+/// Show the step `index` of the row of `pad`, or an empty cell. `row` is the row
 /// length in steps. Give the velocity of a step that a click set, else `None`.
 fn step_cell(
     ui: &mut Ui,
     view: &CellView<'_>,
-    (pitch, index, row): (u8, usize, usize),
+    (pad, index, row): (usize, usize, usize),
     step: Option<Step>,
     actions: &mut Vec<Action>,
 ) -> Option<u8> {
     let pattern = view.pattern;
     let (settings, length) = (&pattern.settings, pattern.length);
+    let (pitch, silent) = (pattern.pitches[pad], view.silent[pad]);
     let notes = pattern.midi.notes();
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(view.width, ROW_HEIGHT), Sense::click_and_drag());
@@ -1762,16 +1925,15 @@ fn step_cell(
         let velocity = dragged_velocity.unwrap_or(step.velocity);
         let alpha = (80.0 + 175.0 * f32::from(velocity) / 127.0) as u8;
         let alpha = if copy { alpha / 3 } else { alpha };
-        let color =
-            Color32::from_rgba_unmultiplied(STEP_COLOR.r(), STEP_COLOR.g(), STEP_COLOR.b(), alpha);
-        painter.rect_filled(inner, CornerRadius::same(2), color);
+        painter.rect_filled(inner, CornerRadius::same(2), step_color(alpha, silent));
+        // The text on a dim step has the color of the text on the panel.
+        let (ink, accent) = if silent {
+            (palette.text, palette.selected.gamma_multiply(SILENT_STEP))
+        } else {
+            (Color32::BLACK, palette.selected)
+        };
         if velocity >= 120 {
-            painter.rect_stroke(
-                inner,
-                2.0,
-                palette.stroke(1.5, palette.selected),
-                StrokeKind::Inside,
-            );
+            painter.rect_stroke(inner, 2.0, palette.stroke(1.5, accent), StrokeKind::Inside);
         }
         let marks = match (step.ratchet > 1, step.chance < sounder_model::FULL_CHANCE) {
             (true, true) => format!("{}×?", step.ratchet),
@@ -1786,10 +1948,10 @@ fn step_cell(
                 egui::Align2::CENTER_CENTER,
                 marks,
                 super::label_font(ui.style()),
-                Color32::BLACK,
+                ink,
             );
         }
-        offset_marks(painter, inner, &step);
+        offset_marks(painter, inner, &step, ink);
     }
     if playing {
         painter.rect_stroke(

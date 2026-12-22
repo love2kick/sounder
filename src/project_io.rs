@@ -865,6 +865,51 @@ pub struct ExportSummary {
     /// The number of files with samples over 0 dBFS that the file format cuts.
     /// The text of a loudness target tells it (see [`ExportSummary::target_text`]).
     pub clipped_files: usize,
+    /// The warning about muted or soloed drum pads (see [`silent_pads_warning`]).
+    pub silent_pads: Option<String>,
+}
+
+/// Give the mutes and the solos of the pads of a drum machine as text, for
+/// example "pads 3, 5 muted, pad 1 soloed", or `None` if all pads play.
+pub fn pad_mutes_text(instrument: &sounder_model::InstrumentModel) -> Option<String> {
+    if instrument.kind != sounder_model::InstrumentKind::Drums {
+        return None;
+    }
+    let mutes = sounder_dsp::drums::PadMutes::of(&instrument.params);
+    let list = |on: &[bool], state: &str| {
+        let pads: Vec<String> = (on.iter().zip(1..))
+            .filter(|(on, _)| **on)
+            .map(|(_, pad): (_, usize)| pad.to_string())
+            .collect();
+        let word = if pads.len() == 1 { "pad" } else { "pads" };
+        (!pads.is_empty()).then(|| format!("{word} {} {state}", pads.join(", ")))
+    };
+    let parts: Vec<String> = [list(&mutes.muted, "muted"), list(&mutes.soloed, "soloed")]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// Give a warning that names the tracks with muted or soloed drum pads, or
+/// `None` if all pads play. A frozen track has the mutes in its audio: its
+/// original tells them.
+pub fn silent_pads_warning(project: &Project) -> Option<String> {
+    let tracks: Vec<String> = project
+        .tracks()
+        .iter()
+        .filter_map(|track| {
+            let original = project.frozen_original(track.id).unwrap_or(track);
+            let text = pad_mutes_text(original.instrument.as_ref()?)?;
+            Some(format!("{} {} ({text})", track.id, track.name))
+        })
+        .collect();
+    (!tracks.is_empty()).then(|| {
+        format!(
+            "Some drum pads are silent through a mute or a solo: {}.",
+            tracks.join("; ")
+        )
+    })
 }
 
 impl ExportSummary {
@@ -1123,6 +1168,7 @@ fn export_mix_to(
             loudness,
         }),
         clipped_files: 0,
+        silent_pads: silent_pads_warning(project),
     })
 }
 
@@ -1256,6 +1302,7 @@ fn export_files(
         },
         target: None,
         clipped_files,
+        silent_pads: silent_pads_warning(project),
     })
 }
 
@@ -2192,6 +2239,7 @@ mod tests {
             margin_db: 0.0,
             target: None,
             clipped_files: 0,
+            silent_pads: None,
         };
         // D118: the TBM v3 case, -1.1 dBTP into the encoder, -0.6 dBTP out.
         let warning = summary(-0.6, Some(-1.1)).lossy_warning().unwrap();

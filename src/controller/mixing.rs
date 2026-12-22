@@ -2098,6 +2098,46 @@ mod tests {
         samples
     }
 
+    /// D-4: an export and a freeze follow the pad mutes, and the export tells
+    /// about them, also when the track is frozen. The mute of an old audio does
+    /// not stay: after the unfreeze the pad plays again.
+    #[test]
+    fn exports_and_freezes_follow_the_pad_mutes_and_the_export_tells_them() {
+        use crate::controller::{ClipRef, InstrumentChoice, NewTrack, offline_controller};
+        use sounder_model::{InstrumentKind, Note};
+        let mut c = offline_controller();
+        let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
+        let track = c.add_track(NewTrack::Midi(Some(drums)), None).unwrap();
+        let clip = c.insert_timeline_midi_clip(track, 0.0, 3840.0).unwrap();
+        // The kick on beat 1, the snare on beat 3.
+        let notes = vec![
+            Note::new(0.0, 240.0, 36, 100),
+            Note::new(1920.0, 240.0, 38, 100),
+        ];
+        c.set_notes(ClipRef::Timeline(clip), notes, "Notes")
+            .unwrap();
+        let hits = |c: &mut Controller, name: &str| {
+            let out = mix_samples(c, name);
+            [0, 48_000].map(|at| out[at..at + 6_000].iter().any(|s| s.abs() > 0.01))
+        };
+        assert_eq!(hits(&mut c, "pads-all"), [true, true]);
+        assert_eq!(project_io::silent_pads_warning(c.project()), None);
+        c.set_pad_mute(track, 0, true).unwrap();
+        assert_eq!(hits(&mut c, "pads-mute"), [false, true]);
+        c.set_pad_mute(track, 0, false).unwrap();
+        c.set_pad_solo(track, 0, true).unwrap();
+        assert_eq!(hits(&mut c, "pads-solo"), [true, false]);
+        c.render_track(track, RenderMode::Freeze).unwrap();
+        wait_render(&mut c);
+        assert!(c.is_frozen(track), "{:?}", c.take_notices());
+        assert_eq!(hits(&mut c, "pads-frozen"), [true, false]);
+        let warning = project_io::silent_pads_warning(c.project()).unwrap();
+        assert!(warning.contains("(pad 1 soloed)"), "{warning}");
+        c.unfreeze(track).unwrap();
+        c.clear_pad_mutes(track).unwrap();
+        assert_eq!(hits(&mut c, "pads-clear"), [true, true]);
+    }
+
     /// Phase 93: a freeze makes the track an audio track with one audio clip
     /// in the place of each MIDI clip, the clip and its tail, with no audio
     /// over the empty bars, and the mix sounds the same.

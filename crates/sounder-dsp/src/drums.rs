@@ -5,8 +5,13 @@
 //! the group. A pad can play to the main output of the instrument or to its
 //! own effect chain (see [`DrumMachine::next_frame_pads`]).
 //!
-//! The parameters of pad `p` start at index `p * PAD_PARAMS`. The last
-//! parameter is the output volume of the instrument.
+//! The parameters of pad `p` start at index `p * PAD_PARAMS`. Then the output
+//! volume of the instrument and the mute and the solo of each pad follow (see
+//! [`mute_param`] and [`solo_param`]).
+//!
+//! A pad is silent when its mute is on, or when another pad has a solo and it
+//! has none. The notes of a silent pad do nothing: they do not sound, and they
+//! do not choke other pads.
 
 use std::sync::{Arc, LazyLock};
 
@@ -91,7 +96,7 @@ pub const PAD_PARAMS: usize = 23;
 pub const VOLUME: usize = PADS * PAD_PARAMS;
 
 /// The number of parameters.
-pub const PARAM_COUNT: usize = VOLUME + 1;
+pub const PARAM_COUNT: usize = VOLUME + 1 + 2 * PADS;
 
 /// The names of the pad voices.
 pub const VOICE_NAMES: [&str; 10] = [
@@ -234,6 +239,63 @@ pub const fn pad_param(pad: usize, param: usize) -> usize {
     pad * PAD_PARAMS + param
 }
 
+/// Give the index of the mute parameter (0 or 1) of pad `pad`.
+///
+/// The mutes and the solos come after [`VOLUME`]: the indices of the other
+/// parameters are the same as in older projects.
+pub const fn mute_param(pad: usize) -> usize {
+    VOLUME + 1 + 2 * pad
+}
+
+/// Give the index of the solo parameter (0 or 1) of pad `pad`.
+pub const fn solo_param(pad: usize) -> usize {
+    mute_param(pad) + 1
+}
+
+/// Give the pad of parameter `index`, or `None` for [`VOLUME`].
+pub const fn pad_of_param(index: usize) -> Option<usize> {
+    if index < VOLUME {
+        Some(index / PAD_PARAMS)
+    } else if index > VOLUME && index < PARAM_COUNT {
+        Some((index - VOLUME - 1) / 2)
+    } else {
+        None
+    }
+}
+
+/// The mutes and the solos of all pads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PadMutes {
+    /// The pads with a mute.
+    pub muted: [bool; PADS],
+    /// The pads with a solo.
+    pub soloed: [bool; PADS],
+}
+
+impl PadMutes {
+    /// Read the mutes and the solos from parameter values in index order. A
+    /// value that is missing is off.
+    pub fn of(values: &[f32]) -> Self {
+        let on = |index: usize| values.get(index).is_some_and(|v| *v >= 0.5);
+        Self {
+            muted: std::array::from_fn(|pad| on(mute_param(pad))),
+            soloed: std::array::from_fn(|pad| on(solo_param(pad))),
+        }
+    }
+
+    /// Tell if a pad has a mute or a solo.
+    pub fn any(&self) -> bool {
+        self.muted.contains(&true) || self.soloed.contains(&true)
+    }
+
+    /// Tell for each pad if its notes are silent: the pad has a mute, or
+    /// another pad has a solo and this pad has none.
+    pub fn silent(&self) -> [bool; PADS] {
+        let solo = self.soloed.contains(&true);
+        std::array::from_fn(|pad| self.muted[pad] || (solo && !self.soloed[pad]))
+    }
+}
+
 /// The parameters of the drum machine, in index order.
 ///
 /// The names start with the pad number, for example "Pad 3 Tune". The list is
@@ -255,6 +317,12 @@ pub fn params() -> &'static [ParamInfo] {
             -6.0,
             Unit::Decibels,
         ));
+        for pad in 1..=PADS {
+            for name in ["Mute", "Solo"] {
+                let name: &'static str = Box::leak(format!("Pad {pad} {name}").into());
+                list.push(ParamInfo::stepped(name, &OFF_ON, 0));
+            }
+        }
         list
     });
     &PARAMS
@@ -434,6 +502,8 @@ pub struct DrumMachine {
     sample_rate: f32,
     params: [f32; PARAM_COUNT],
     pads: [Pad; PADS],
+    /// The pads whose notes do not sound (see [`PadMutes::silent`]).
+    silent: [bool; PADS],
     samples: [Option<Arc<AudioBuffer>>; PADS],
     /// The pad of each MIDI note, or `None`.
     note_map: [Option<u8>; 128],
@@ -476,6 +546,7 @@ impl DrumMachine {
         let mut machine = Self {
             sample_rate,
             pads: std::array::from_fn(|pad| Pad::new(&params[pad_param(pad, 0)..][..PAD_PARAMS])),
+            silent: PadMutes::of(&params).silent(),
             samples,
             note_map: [None; 128],
             voices: [voice; VOICES],
@@ -514,6 +585,18 @@ impl DrumMachine {
         }
     }
 
+    /// Read the mutes and the solos again. The notes of a pad that becomes
+    /// silent fade out in a few milliseconds, also in its pad chain.
+    fn update_silent(&mut self) {
+        let silent = PadMutes::of(&self.params).silent();
+        for voice in &mut self.voices {
+            if silent[voice.pad] && !self.silent[voice.pad] {
+                voice.amp.kill();
+            }
+        }
+        self.silent = silent;
+    }
+
     /// Start a voice of `pad` with the changes `offsets` of the note.
     fn trigger(&mut self, pad: usize, velocity: u8, offsets: NoteOffsets) {
         let settings = self.pads[pad];
@@ -526,7 +609,9 @@ impl DrumMachine {
             }
             let other = self.pads[voice.pad];
             // A new note of the pad replaces its old note, and the pad stops its choke group.
-            if voice.pad == pad || (settings.choke != 0 && other.choke == settings.choke) {
+            // The test note of a silent pad stops only the pad.
+            let chokes = settings.choke != 0 && !self.silent[pad];
+            if voice.pad == pad || (chokes && other.choke == settings.choke) {
                 voice.amp.kill();
             }
         }
@@ -772,6 +857,12 @@ impl Instrument for DrumMachine {
     }
 
     fn note_on_offsets(&mut self, pitch: u8, velocity: u8, offsets: NoteOffsets) {
+        if let Some(pad) = self.pad_for_note(pitch).filter(|&pad| !self.silent[pad]) {
+            self.trigger(pad, velocity, offsets);
+        }
+    }
+
+    fn test_note_on(&mut self, pitch: u8, velocity: u8, offsets: NoteOffsets) {
         if let Some(pad) = self.pad_for_note(pitch) {
             self.trigger(pad, velocity, offsets);
         }
@@ -816,6 +907,10 @@ impl Device for DrumMachine {
         self.params[index] = info.clamp(value);
         if index == VOLUME {
             self.volume.set_target(db_to_gain(self.params[VOLUME]));
+            return;
+        }
+        if index > VOLUME {
+            self.update_silent();
             return;
         }
         let pad = index / PAD_PARAMS;
@@ -1142,5 +1237,137 @@ mod tests {
                 .all(|v| v.amp.is_idle() || ![6, 8].contains(&v.pad))
         );
         assert!(level.is_finite() && level < 16.0, "{level}");
+    }
+
+    #[test]
+    fn mute_params_come_after_the_volume() {
+        // The migration to project format 26 (`sounder-model`) uses these numbers.
+        let list = params();
+        assert_eq!(VOLUME, 368, "the older indices stay");
+        assert_eq!(list[mute_param(0)].name, "Pad 1 Mute");
+        assert_eq!(list[solo_param(15)].name, "Pad 16 Solo");
+        assert_eq!(solo_param(15) + 1, PARAM_COUNT);
+        assert_eq!(list[mute_param(3)].format(1.0), "On");
+        assert_eq!(pad_of_param(pad_param(4, TUNE)), Some(4));
+        assert_eq!(pad_of_param(VOLUME), None);
+        assert_eq!(pad_of_param(solo_param(4)), Some(4));
+        assert_eq!(pad_of_param(PARAM_COUNT), None);
+    }
+
+    #[test]
+    fn a_solo_silences_the_pads_without_a_solo_and_a_mute_wins() {
+        let mut values = defaults(params());
+        assert!(!PadMutes::of(&values).any());
+        assert!(!PadMutes::of(&values[..=VOLUME]).any(), "an old project");
+        values[solo_param(2)] = 1.0;
+        values[solo_param(5)] = 1.0;
+        values[mute_param(5)] = 1.0;
+        let mutes = PadMutes::of(&values);
+        assert!(mutes.any());
+        let heard: Vec<usize> = (0..PADS).filter(|&pad| !mutes.silent()[pad]).collect();
+        assert_eq!(heard, [2]);
+    }
+
+    #[test]
+    fn a_silent_pad_gets_no_new_hit_and_starts_again_with_the_next_one() {
+        let mut machine = machine();
+        machine.set_param(mute_param(0), 1.0);
+        machine.note_on(note(0), 127);
+        assert_eq!(peak(&mut machine, 4_800), 0.0);
+        machine.set_param(mute_param(0), 0.0);
+        assert_eq!(peak(&mut machine, 4_800), 0.0, "only the next hit sounds");
+        machine.note_on(note(0), 127);
+        assert!(peak(&mut machine, 4_800) > 0.05);
+        // Two solos: these pads play, the others do not.
+        machine.set_param(solo_param(2), 1.0);
+        machine.set_param(solo_param(3), 1.0);
+        for (pad, plays) in [(0, false), (2, true), (3, true), (4, false)] {
+            peak(&mut machine, 48_000);
+            machine.note_on(note(pad), 127);
+            assert_eq!(peak(&mut machine, 4_800) > 0.02, plays, "pad {pad}");
+        }
+    }
+
+    #[test]
+    fn a_mute_fades_the_hit_that_sounds_without_a_click() {
+        for param in [mute_param(0), solo_param(9)] {
+            let mut machine = tone_machine(2.0);
+            machine.set_param(pad_param(0, SUSTAIN), 1.0);
+            machine.note_on(note(0), 127);
+            let before = render(&mut machine, 4_801).0;
+            let step = |s: &[f32]| {
+                s.windows(2)
+                    .map(|w| (w[1] - w[0]).abs())
+                    .fold(0.0, f32::max)
+            };
+            let normal = step(&before[2_400..]);
+            machine.set_param(param, 1.0);
+            let after = render(&mut machine, 4_800).0;
+            let joined = [&before[4_800..], &after[..]].concat();
+            assert!(after[..48].iter().any(|s| s.abs() > 0.02), "a fade");
+            assert!(step(&joined) < normal * 1.5, "no click");
+            assert!(after[240..].iter().all(|s| s.abs() < 1e-3), "5 ms");
+            assert_eq!(machine.active_voices(), 0);
+        }
+    }
+
+    #[test]
+    fn a_silent_pad_does_not_choke() {
+        let mut machine = machine();
+        machine.set_param(mute_param(6), 1.0);
+        let playing = |machine: &DrumMachine, pad: usize| {
+            machine
+                .voices
+                .iter()
+                .any(|v| v.pad == pad && !v.amp.is_idle())
+        };
+        machine.note_on(note(10), 127);
+        peak(&mut machine, 480);
+        machine.note_on(note(6), 127);
+        peak(&mut machine, 480);
+        assert!(playing(&machine, 10) && !playing(&machine, 6));
+        // The test note sounds and does not choke.
+        machine.test_note_on(note(6), 127, NoteOffsets::default());
+        peak(&mut machine, 480);
+        assert!(playing(&machine, 10) && playing(&machine, 6));
+        // Without the mute, the closed hat chokes again.
+        machine.set_param(mute_param(6), 0.0);
+        machine.note_on(note(6), 127);
+        peak(&mut machine, 480);
+        assert!(!playing(&machine, 10));
+    }
+
+    #[test]
+    fn a_test_note_plays_a_silent_pad_and_other_mutes_do_not_stop_it() {
+        let mut machine = machine();
+        machine.set_param(mute_param(0), 1.0);
+        machine.test_note_on(note(0), 127, NoteOffsets::default());
+        machine.set_param(mute_param(1), 1.0);
+        machine.set_param(solo_param(2), 1.0);
+        assert!(peak(&mut machine, 4_800) > 0.05);
+    }
+
+    #[test]
+    fn a_mute_stops_the_pad_chain_output_and_the_send() {
+        let mut machine = machine();
+        machine.set_param(pad_param(0, OUTPUT), 1.0);
+        machine.set_param(pad_param(0, SEND), 0.5);
+        let level = |machine: &mut DrumMachine| {
+            machine.note_on(note(0), 127);
+            let mut peak = 0.0_f32;
+            for _ in 0..4_800 {
+                let mut aux = [(0.0, 0.0); 1];
+                let mut pads = [(0.0, 0.0); PADS];
+                machine.next_frame_pads(&mut aux, &mut pads);
+                peak = peak.max(aux[0].0.abs()).max(pads[0].0.abs());
+            }
+            peak
+        };
+        assert!(level(&mut machine) > 0.05);
+        machine.set_param(mute_param(0), 1.0);
+        for _ in 0..480 {
+            machine.next_frame();
+        }
+        assert_eq!(level(&mut machine), 0.0);
     }
 }

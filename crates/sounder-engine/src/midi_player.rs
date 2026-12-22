@@ -11,11 +11,11 @@
 
 use std::sync::Arc;
 
-use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MidiEvent, NoteOffsets};
+use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MidiEvent};
 use sounder_model::{FULL_CHANCE, MidiClip, Note, Random};
 
 use crate::clip::TransportFrame;
-use crate::midi::NoteBuffer;
+use crate::midi::{NoteBuffer, NoteTag};
 
 /// The largest number of notes that play at the same time in one clip.
 const MAX_ACTIVE: usize = 64;
@@ -369,9 +369,9 @@ impl MidiPlayer {
                 self.active[index] = self.active[self.active_len];
             }
             if self.active_len < MAX_ACTIVE {
-                out.set_offsets(note.offsets);
+                out.set_tag(note.offsets.into());
                 out.note_on(note.pitch, self.velocity(note, index));
-                out.set_offsets(NoteOffsets::default());
+                out.set_tag(NoteTag::default());
                 self.active[self.active_len] = (note.pitch, note.start + note.length);
                 self.active_len += 1;
             }

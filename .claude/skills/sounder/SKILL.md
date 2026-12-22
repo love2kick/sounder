@@ -170,7 +170,11 @@ Supernova, FM6, Workstation (`plugin:org.sounder.<name>`) and Sounder Patch
   "Acoustic-ish kit" (`presets/builtin.drums/`) load these kits.
 - `device_add` with a `sample:<PATH>` key and `pad: N` puts a sample on one
   pad. `param_set` sets a pad: `Pad 1 Decay`, `Pad 1 Sustain`.
-- `savekit <TRACK> <PATH>` saves the drum machine as a kit file.
+- `track_set` with `pad: N` and `mute` or `solo` mutes or solos one pad.
+  `project_info` lists `muted_pads` and `soloed_pads` of a track. Exports, renders,
+  freezes and bounces follow them: turn them off before the final export
+  (console: `padclear <TRACK>`).
+- `savekit <TRACK> <PATH>` saves the drum machine as a kit file, without the mutes.
 - Name drum tracks "Kick", "Snare", "Hats" or "Perc", or use a drum
   machine: the music and rhythm checks then treat them as drums.
 

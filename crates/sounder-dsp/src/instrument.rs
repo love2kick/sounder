@@ -35,6 +35,13 @@ pub trait Instrument: Device {
         self.note_on(pitch, velocity);
     }
 
+    /// Start a note that a person plays to test a sound (a click on a drum
+    /// pad): it sounds also on a pad that is silent through a mute or a solo.
+    /// The default is [`Instrument::note_on_offsets`].
+    fn test_note_on(&mut self, pitch: u8, velocity: u8, offsets: NoteOffsets) {
+        self.note_on_offsets(pitch, velocity, offsets);
+    }
+
     /// End a note. The release stage starts.
     fn note_off(&mut self, pitch: u8);
 

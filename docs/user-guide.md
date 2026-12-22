@@ -3150,8 +3150,8 @@ The pad view (device panel of a drum track):
   parameters of the selected pad show on the right.
 - Drop an audio file on a pad to load it as the sample of the pad. A pad
   that gets its first sample plays it to the end (Sustain 100 %).
-- Right-click a pad: "Load sample…", "Clear sample", "Copy pad",
-  "Paste pad" (all parameters except the note, and the sample) and "Voice".
+- Right-click a pad: "Mute", "Solo", "Load sample…", "Clear sample", "Copy pad",
+  "Paste pad" (all parameters except the note, and the sample), "Voice" and "Map mute and solo".
 - "Load kit…" and "Save kit…" load and save all pads as a kit file
   (`.sounderkit`). The demo folder has a kit of CC0 samples:
   `demo/drums.sounderkit`.
@@ -3188,6 +3188,29 @@ goes to the drum track, through its effects, volume and mute. Projects of
 earlier versions with a pad output to a return track open with a pad chain
 that has a copy of the effects of that return track.
 
+Mute and solo of a pad:
+
+- Right-click a pad → "Mute" stops its notes. "Solo" plays only the pads with a
+  solo. More than one pad can have a solo. A pad with a mute and a solo is silent. The same
+  entries are in the right-click menu of a row name in the step view.
+- A muted pad has an "M", a pad with a solo an "S". All silent pads and rows are
+  dim, also the pads that are silent because another pad has a solo.
+- "Clear all mutes and solos" in the same menu plays all pads again.
+- A hit that sounds fades out in about 5 ms. The effects of a pad chain let
+  their echo end. A pad that plays again starts with its next hit. A silent
+  pad does not choke other pads.
+- A click on a silent pad or on its row name still plays it, so you can test the
+  sound. The notes of clips, the keys and MIDI devices follow the mute.
+- You can edit the steps of a silent row.
+- Each change is one undo step. The project, a track preset and a copied pad keep the mutes. A
+  kit and a drum machine preset do not: a new kit starts with all pads on.
+- **Exports, freezes and bounces follow the mutes and the solos.** The export window
+  and the text after the export name the tracks with muted or soloed pads.
+- The mute and the solo of a pad are parameters ("Pad 3 Mute"). "Map mute and solo" in the
+  pad menu connects a MIDI controller. An automation lane of the
+  parameter shows "On" and "Off". The marks show the state that you set, not the value of
+  a lane.
+
 The drum machine has 32 voices for all pads. A new note of a pad stops the
 old note of that pad in 3 ms. The Volume parameter is the output level of
 the drum machine (default −6 dB).
@@ -3204,6 +3227,8 @@ shows its number and the start of its name: the hover text gives the full
 name. A header row above the steps names the columns: "Row" (the pad names),
 "Len" (the length of the row in steps) and the step numbers at each beat.
 
+- Right-click the name of a row for "Mute" and "Solo" of its pad (see "Drum
+  machine") and for the row tools.
 - Click a pad or the name of a row to play the pad and to select its row.
   The note ends at the release, so note repeat stops too. The selected row
   has a blue name, and the lane under the steps shows it.
@@ -5068,6 +5093,9 @@ these names:
 | `macro <RACK> <M> <DEVICE> <N>`  | Connect macro M (1 to 8) to parameter N of a device in the rack. |
 | `group <DEVICE>`                 | Put a device into a new rack at its place.         |
 | `padfx <TRACK> <PAD> <KIND>`     | Add a device to the chain of a drum pad (from 1).  |
+| `padmute <TRACK> <PAD> on\|off`   | Mute or unmute a drum pad (1 to 16). `mixer` shows the muted and soloed pads. |
+| `padsolo <TRACK> <PAD> on\|off`   | Solo a drum pad: only the pads with a solo play.   |
+| `padclear <TRACK>`               | Turn off all mutes and solos of the drum pads of a track. |
 | `removefx <DEVICE>`              | Remove a device.                                   |
 | `movefx <DEVICE> <POSITION>`     | Move a device to a position in its chain (from 1). |
 | `movefxto <DEVICE> <CHANNEL>`    | Move a device to the end of the chain of another channel. |
@@ -5379,7 +5407,7 @@ during the call. The description of each tool names the main fields of
 | `project_new`, `project_open`, `project_save` | Make, open and save projects. |
 | `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |
-| `track_add`, `track_remove`, `track_set` | Add and remove tracks. Name, mute, solo, arm, volume, pan. |
+| `track_add`, `track_remove`, `track_set` | Add and remove tracks. Name, mute, solo, arm, volume, pan. With `pad`: the mute and the solo of a drum pad. |
 | `track_preset_save`, `track_preset_load` | Save a track without its clips as a preset, and add the track of a preset (the key comes from `browser_search` with the category `tracks`). `messages` names the sends and connections that the project does not have. |
 | `bounce_range` | Render a range (`5-8`, `loop`) of `tracks` to audio tracks below them. `in_place` removes the clips of the range, else the new track is muted. `tail` keeps the sound after the range. It runs in the background: read `rendering` in `project_info`. |
 | `clip_create`, `notes_read`, `notes_write` | Make MIDI clips, and read and write their notes (times in beats). A note of a drum machine can have `pitch_offset`, `pan_offset` and `decay_offset`. |

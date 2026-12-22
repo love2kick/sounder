@@ -67,7 +67,7 @@ use crate::automation::{
 };
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::devices::{DeviceChain, DeviceMeter};
-use crate::midi::{ALL_PORTS, MidiMessage, NO_PORT, NoteBuffer, ScheduledMidi, TimedMidi};
+use crate::midi::{ALL_PORTS, MidiMessage, NO_PORT, NoteBuffer, NoteTag, ScheduledMidi, TimedMidi};
 use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
@@ -2627,12 +2627,16 @@ impl TrackNode {
             self.repeated.clear();
             self.repeat.process(&transport, &mut self.repeated);
             for index in 0..self.repeated.events().len() {
-                let event = self.repeated.events()[index];
+                let Some((event, tag)) = self.repeated.with_tags().nth(index) else {
+                    break;
+                };
+                self.notes.set_tag(tag);
                 self.notes.push(event);
                 // A repeat of a held note is recorded like a key press. Only the starts
                 // and ends that the repeat makes, not the held press itself.
                 self.record_event(event, &transport, context);
             }
+            self.notes.set_tag(NoteTag::default());
         }
         let ahead = TransportFrame {
             position: transport.position + context.read_ahead,
@@ -2680,11 +2684,11 @@ impl TrackNode {
             if at > frame {
                 break;
             }
-            self.notes.set_offsets(offsets);
+            self.notes.set_tag(offsets.into());
             self.notes.push(event);
             self.track_midi_cursor += 1;
         }
-        self.notes.set_offsets(NoteOffsets::default());
+        self.notes.set_tag(NoteTag::default());
         if !self.midi_fx.is_empty() {
             self.midi_fx.process(&mut self.notes, &ahead);
         }
@@ -2692,9 +2696,9 @@ impl TrackNode {
             // The frames before the events render first.
             self.render_instrument(frame, context);
         }
-        for (event, offsets) in self.notes.with_offsets() {
+        for (event, tag) in self.notes.with_tags() {
             if self.routes_midi && self.routed.len() < TRACK_MIDI_OUT_CAPACITY {
-                self.routed.push((frame, event, offsets));
+                self.routed.push((frame, event, tag.offsets));
             }
             match event {
                 MidiEvent::NoteOn { pitch, .. } => {
@@ -2707,8 +2711,12 @@ impl TrackNode {
             }
             if let Some(node) = &mut self.instrument {
                 match event {
+                    MidiEvent::NoteOn { pitch, velocity } if tag.test => {
+                        node.instrument.test_note_on(pitch, velocity, tag.offsets);
+                    }
                     MidiEvent::NoteOn { pitch, velocity } => {
-                        node.instrument.note_on_offsets(pitch, velocity, offsets);
+                        node.instrument
+                            .note_on_offsets(pitch, velocity, tag.offsets);
                     }
                     MidiEvent::NoteOff { pitch, velocity } => {
                         node.instrument.note_off_velocity(pitch, velocity);
@@ -2976,15 +2984,21 @@ impl TrackNode {
 
     /// Play a drum pad press of the window and record it like the MIDI input.
     ///
-    /// A click on a pad always plays, also on a track that is not armed: the
-    /// person asks for the sound, so the monitor setting does not apply.
+    /// A click on a pad always plays, also on a track that is not armed and on
+    /// a pad with a mute: the person asks for the sound, so the monitor
+    /// setting, the mutes and the solos of the pads do not apply.
     fn pad_event(
         &mut self,
         event: MidiEvent,
         transport: &TransportFrame,
         context: &TrackContext<'_>,
     ) {
+        self.notes.set_tag(NoteTag {
+            test: true,
+            ..NoteTag::default()
+        });
         self.repeat.live(event, &mut self.notes);
+        self.notes.set_tag(NoteTag::default());
         self.record_event(event, transport, context);
     }
 
@@ -4322,6 +4336,112 @@ mod tests {
                 "{left} {center}"
             );
         }
+    }
+
+    /// A project with a drum machine track that has the default values and `changes`.
+    fn drum_project(changes: &[(usize, f32)]) -> (Project, TrackId) {
+        let mut project = Project::new();
+        let mut params = sounder_dsp::param::defaults(sounder_dsp::drums::params());
+        for &(index, value) in changes {
+            params[index] = value;
+        }
+        let instrument = sounder_model::InstrumentModel {
+            kind: InstrumentKind::Drums,
+            params,
+            samples: Vec::new(),
+            plugin: None,
+            rack: None,
+            pad_chains: Vec::new(),
+            zones: Vec::new(),
+            mods: Default::default(),
+            waves: Default::default(),
+            route: Default::default(),
+            patch: None,
+        };
+        let track = project.add_midi_track("drums", Some(instrument));
+        (project, track)
+    }
+
+    fn loudest(out: &[f32]) -> f32 {
+        out.iter().fold(0.0_f32, |p, s| p.max(s.abs()))
+    }
+
+    /// D-3: a note of the keys follows the mute of its pad, a click on the pad
+    /// does not, also when it repeats and through a MIDI effect.
+    #[test]
+    fn a_pad_click_plays_a_muted_pad_and_the_keys_do_not() {
+        use sounder_dsp::drums::{FIRST_NOTE, mute_param, solo_param};
+        for (param, effect) in [(mute_param(0), false), (solo_param(3), true)] {
+            let (mut project, track) = drum_project(&[(param, 1.0)]);
+            if effect {
+                let kind = sounder_model::DeviceKind::Velocity;
+                let values = sounder_dsp::param::defaults(crate::midi_effect_params(kind).unwrap());
+                project
+                    .add_device(ChannelTarget::Track(track), kind, values)
+                    .unwrap();
+            }
+            let mut graph = compile(&project, RATE);
+            let mut transport = playing_transport();
+            graph.track_note(track, FIRST_NOTE, 127);
+            assert_eq!(loudest(&run(&mut graph, &mut transport, 4_000)), 0.0);
+            graph.track_note(track, FIRST_NOTE, 0);
+            // Six thousand frames are a sixteenth note at 120 BPM.
+            graph.set_note_repeat(track, 240.0);
+            graph.pad_note(track, FIRST_NOTE, 127);
+            assert!(loudest(&run(&mut graph, &mut transport, 4_000)) > 0.05);
+            run(&mut graph, &mut transport, 60_000);
+            assert!(
+                loudest(&run(&mut graph, &mut transport, 6_000)) > 0.05,
+                "the repeats sound too"
+            );
+            // The tag ends with the click: the next key press is silent.
+            graph.pad_note(track, FIRST_NOTE, 0);
+            run(&mut graph, &mut transport, 48_000);
+            graph.track_note(track, FIRST_NOTE, 127);
+            assert_eq!(loudest(&run(&mut graph, &mut transport, 12_000)), 0.0);
+        }
+    }
+
+    /// D-4: a lane of the pad mute stops the hits of its range. Then the pad
+    /// has the value of the model again.
+    #[test]
+    fn automation_mutes_a_drum_pad() {
+        use sounder_dsp::drums::{FIRST_NOTE, mute_param};
+        let (mut project, track) = drum_project(&[]);
+        let notes = (0..4)
+            .map(|beat| sounder_model::Note::new(f64::from(beat) * 960.0, 240.0, FIRST_NOTE, 127))
+            .collect();
+        let clip = Arc::new(sounder_model::MidiClip::new(notes, 3_840.0, false));
+        let id = project.new_clip_id();
+        let clip = sounder_model::TimelineClip {
+            color: None,
+            id,
+            name: "beat".into(),
+            file: None,
+            content: TimelineContent::Midi(sounder_model::MidiArrangementClip {
+                clip,
+                start: 0.0,
+                length: 3_840.0,
+                offset: 0.0,
+            }),
+            envelopes: Vec::new(),
+        };
+        assert!(project.insert_clip(track, clip));
+        let mut lane = sounder_model::AutomationLane::new(
+            sounder_model::AutomationTarget::Instrument(mute_param(0)),
+        );
+        for (tick, value) in [(0.0, 0.0), (900.0, 1.0), (2_800.0, 0.0)] {
+            lane.envelope
+                .insert(sounder_model::AutomationPoint::new(tick, value));
+        }
+        project.track_mut(track).unwrap().automation = vec![lane];
+        let mut graph = compile(&project, RATE);
+        let out = run(&mut graph, &mut playing_transport(), 96_000);
+        let beats: Vec<bool> = out
+            .chunks(24_000)
+            .map(|beat| loudest(&beat[..6_000]) > 0.05)
+            .collect();
+        assert_eq!(beats, [true, false, false, true]);
     }
 
     #[test]

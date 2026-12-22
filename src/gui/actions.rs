@@ -325,6 +325,12 @@ pub enum Action {
     PreviewPad(TrackId, usize, u8),
     /// Turn the note repeat of a track on with a step length in ticks, or off (`None`).
     NoteRepeat(TrackId, Option<f64>),
+    /// Turn the mute of a drum pad (track, pad) on or off.
+    PadMute(TrackId, usize, bool),
+    /// Turn the solo of a drum pad (track, pad) on or off.
+    PadSolo(TrackId, usize, bool),
+    /// Turn off all mutes and solos of the pads of a drum machine.
+    ClearPadMutes(TrackId),
     /// Copy a drum pad (track, pad) onto another drum pad (track, pad).
     CopyPad((TrackId, usize), (TrackId, usize)),
     /// Open the file dialog to load (`false`) or save (`true`) a drum kit.
@@ -1133,6 +1139,9 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::ClearSample(track, index) => controller.clear_sample(track, index)?,
         Action::PreviewPad(track, pad, velocity) => controller.preview_pad(track, pad, velocity),
         Action::NoteRepeat(track, rate) => controller.set_note_repeat(track, rate)?,
+        Action::PadMute(track, pad, on) => controller.set_pad_mute(track, pad, on)?,
+        Action::PadSolo(track, pad, on) => controller.set_pad_solo(track, pad, on)?,
+        Action::ClearPadMutes(track) => controller.clear_pad_mutes(track)?,
         Action::CopyPad(from, to) => controller.copy_pad(from, to)?,
         Action::LoadKit(path, track) => controller.load_kit(track, &path)?,
         Action::SaveKit(path, track) => controller.save_kit(track, &path)?,

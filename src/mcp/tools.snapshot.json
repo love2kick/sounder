@@ -454,7 +454,7 @@
   },
   {
     "name": "track_set",
-    "description": "Change the name, mute, solo, arm, volume or pan of a track. Answer `result`: a `summary` text only (`result` is empty).",
+    "description": "Change the name, mute, solo, arm, volume or pan of a track, or the mute and solo of a drum pad (`pad`). Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -468,7 +468,7 @@
           ]
         },
         "mute": {
-          "description": "Mute the track.",
+          "description": "Mute the track (or the drum pad).",
           "type": [
             "boolean",
             "null"
@@ -481,6 +481,15 @@
             "null"
           ]
         },
+        "pad": {
+          "description": "`mute` and `solo` are for this pad of the drum machine of the track (1 to 16),\nnot for the track. Exports and renders follow them. No other field with it.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "pan": {
           "description": "The pan from -1 (left) to 1 (right).",
           "format": "float",
@@ -490,7 +499,7 @@
           ]
         },
         "solo": {
-          "description": "Solo the track.",
+          "description": "Solo the track (or the drum pad: then only the pads with a solo play).",
           "type": [
             "boolean",
             "null"

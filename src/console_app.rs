@@ -582,6 +582,9 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Group(id) => controller
             .group_into_rack(id)
             .map(|rack| say!("Rack {rack} holds {id}.")),
+        ConsoleCommand::PadMute(track, pad, on) => controller.set_pad_mute(track, pad, on),
+        ConsoleCommand::PadSolo(track, pad, on) => controller.set_pad_solo(track, pad, on),
+        ConsoleCommand::PadClear(track) => controller.clear_pad_mutes(track),
         ConsoleCommand::PadFx(track, pad, kind) => controller
             .insert_chain_device(
                 sounder_model::ChainRef::Pad(track, pad),

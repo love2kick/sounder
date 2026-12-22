@@ -388,6 +388,7 @@ pub fn export_window(
     running: Option<f32>,
     last: Option<sounder_engine::Loudness>,
     last_target: Option<&str>,
+    silent_pads: Option<&str>,
     default_file: &std::path::Path,
     last_file: Option<&std::path::Path>,
     threads: usize,
@@ -472,6 +473,14 @@ pub fn export_window(
                  one file on each thread at a time. The files are the same with any \
                  thread count.",
             );
+            if let Some(text) = silent_pads {
+                // The text wraps: the window keeps its width.
+                let text = egui::RichText::new(text).color(super::theme::Palette::of_ui(ui).warning);
+                ui.add(egui::Label::new(text).wrap()).hint(
+                    "The export leaves out these pads. Right-click a pad → \"Clear all mutes \
+                     and solos\" brings them back.",
+                );
+            }
             match running {
                 Some(progress) => {
                     ui.horizontal(|ui| {

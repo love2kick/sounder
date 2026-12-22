@@ -1492,6 +1492,7 @@ impl SounderApp {
             controller.export_progress(),
             controller.last_export_loudness(),
             controller.last_export_target(),
+            crate::project_io::silent_pads_warning(controller.project()).as_deref(),
             &default_file,
             controller.last_export_file(),
             crate::project_io::export_threads(),

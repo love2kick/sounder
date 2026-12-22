@@ -151,10 +151,13 @@ pub struct TrackSetArgs {
     pub track: u32,
     /// The new name.
     pub name: Option<String>,
-    /// Mute the track.
+    /// Mute the track (or the drum pad).
     pub mute: Option<bool>,
-    /// Solo the track.
+    /// Solo the track (or the drum pad: then only the pads with a solo play).
     pub solo: Option<bool>,
+    /// `mute` and `solo` are for this pad of the drum machine of the track (1 to 16),
+    /// not for the track. Exports and renders follow them. No other field with it.
+    pub pad: Option<usize>,
     /// Arm the track for recording.
     pub arm: Option<bool>,
     /// The volume in dB (-70 to 6).
@@ -1756,7 +1759,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<TrackSetArgs>(
             "track_set",
-            "Change the name, mute, solo, arm, volume or pan of a track.",
+            "Change the name, mute, solo, arm, volume or pan of a track, or the mute and solo of a drum pad (`pad`).",
         ),
         tool::<ClipCreateArgs>(
             "clip_create",

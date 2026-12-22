@@ -651,6 +651,16 @@ fn midi_instruments_and_recording_need_no_allocation() {
                         .unwrap();
                 }
             }
+            // Mutes and solos of drum pads while the drum clip plays, and a click on a silent pad.
+            71..=79 => {
+                use sounder_dsp::drums::{mute_param, solo_param};
+                let on = f32::from(u8::from(i % 2 == 1));
+                for param in [mute_param(12), solo_param(3)] {
+                    let command = Command::SetInstrumentParam(TrackId(3), param, on);
+                    handle.send(command).unwrap();
+                }
+                handle.send(Command::PadNote(TrackId(3), 48, 100)).unwrap();
+            }
             80 => handle.send(Command::PressSlot(sampler, 1)).unwrap(),
             100 => {
                 // A structural change while notes play: the instruments move to the new graph.
