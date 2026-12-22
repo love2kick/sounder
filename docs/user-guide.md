@@ -140,8 +140,9 @@ The window has six parts:
    "Arrangement" and "Mixer" select the view (see [View tabs](#view-tabs)):
    - The Session view: a grid of clip slots. See "Session view" below.
    - The Arrangement view: the timeline. See "Arrangement view" below.
-   - The mixer: one channel strip for each track, then the return tracks,
-     then the master track. Scroll to the side if the strips do not fit.
+   - The mixer: one channel strip for each track. The return tracks and the
+     master stay at the right while the tracks scroll. "Narrow" in the tab bar
+     shows more strips (see [Mixer](#6-mixer)).
 4. The detail area above the status bar, at the right of the browser, with two tabs:
    - "Devices": the devices of one channel (see
      [Effects and plugins](#9-effects-and-plugins)).
@@ -151,7 +152,15 @@ The window has six parts:
    One title row is at the top of the area. On the left, it shows what the
    area shows: the track color, the channel menu, the instrument and the
    effect count ("Devices"), or the track and the clip name ("Clip"). On the
-   right are the height buttons "S", "M" and "L" and the tabs.
+   right are the height buttons "S", "M" and "L", "Hide" and the tabs.
+
+   "Hide", a double-click on the top edge or Ctrl+Alt+L hides the area. A bar
+   stays: it shows what is hidden and the name of the channel. Click the bar or
+   press Ctrl+Alt+L to show the area again. Each kind of view tab keeps its own
+   state and height: Session, Arrangement, Mixer, clip editors, device chains,
+   patches and the agent panel. The Mixer and the clip editors start with a
+   hidden area. An action that needs the area opens it: a click on a device, a
+   jump to a knob, a new track. The selection of a track or a clip does not.
 
    Click a tab, or press Shift+Tab to switch the tab (while the clip editor
    has the keys, Tab and Shift+Tab select notes). Alt+4 shows "Clip",
@@ -159,9 +168,8 @@ The window has six parts:
    editor or the devices as a tab of the view (see [View tabs](#view-tabs)).
    The button "✎ Notes" of the instrument box shows
    the notes of a clip of the track: the open clip, else the first clip.
-   Drag the top edge of the area to make it higher or lower. A double-click
-   on the top edge gives the normal height ("M"). Sounder keeps the height
-   and the tab in the settings. In a window wider than 1600 points, the
+   Drag the top edge of the area to make it higher or lower. Sounder keeps
+   the states, the heights and the tab in the settings. In a window wider than 1600 points, the
    setting "Devices and clip side by side" shows the clip editor and the
    devices (on the right) at the same time. Drag the border between them to
    give one part more room. Sounder keeps the part in the settings.
@@ -305,7 +313,8 @@ The hover text of a tab shows its keys.
   - "◇ <track name> patch": the editor of a Sounder Patch. Click "Open as a
     tab" above the device (see "Sounder Patch").
 - While a clip tab is active, the detail area shows the devices. While a
-  device tab is active, the detail area shows the clip editor.
+  device tab is active, the detail area shows the clip editor. In a clip tab the
+  area is hidden until you open it (Ctrl+Alt+L).
 - A clip tab follows the clip editor: open another clip and the tab shows
   it. A device tab follows the channel menu in the same way.
 - A tab that an agent opened with the window tools has the violet agent
@@ -1287,9 +1296,18 @@ While the clip plays, a green line shows the play position on the waveform.
 
 ## 6. Mixer
 
-The Mixer view shows one channel strip for each track, then the return
-tracks, then the master track. See [The window](#3-the-window) for the
-controls of a strip.
+The Mixer view shows one channel strip for each track. The return tracks and
+the master are at the right of the line: they keep their place while the
+tracks scroll. See [The window](#3-the-window) for the controls of a strip.
+
+"Narrow" (in the tab bar while the Mixer shows) makes the strips 72 to 84
+points wide: the name, M, S, the fader, the meter and the volume value. In a
+window of 1920 points with the browser, 22 channels fit. In a window of 1400
+points, 15 channels fit. Click "⋯" in a strip to show all its controls in
+place: the pan, the routing, the devices and the sends. A second click makes it
+narrow again. Sounder keeps "Narrow" in the settings.
+
+The faders are in one line and take the free height.
 
 A strip has no remove button. To delete a track, right-click its strip and
 click "Delete the track". Ctrl+Z brings it back.
@@ -1297,7 +1315,7 @@ click "Delete the track". Ctrl+Z brings it back.
 When the view is short (the detail area at "M" or "L"), each strip puts the
 routing, the devices and the sends into the fold "▸ Routing and sends", and
 the fader gets the rest of the height, at least 120 points. Click the fold to
-open it. With the detail area at "S", the strips show all parts. A strip that
+open it. With the detail area hidden, the strips show all parts. A strip that
 does not fit scrolls: the scroll bars show at the right and at the bottom.
 
 - Each track and each return track has a channel: volume, pan, mute and solo.
@@ -1710,7 +1728,8 @@ Each MIDI track has these MIDI settings (mixer strip):
   Synth (classic) and the sampler use the note bend. The drum machine does
   not use them.
 - Out: the output port ("None", "All ports" or one open port) and the
-  channel. The track sends its notes and controller values there. "MPE"
+  channel. The track sends its notes and controller values there. "MPE" in
+  the channel menu
   sends each note on its own channel from 2 to 16 with its bend, slide (CC 74)
   and pressure. Channel 1 gets the values of the whole track. Console:
   `midiroute <TRACK> out all mpe`.
@@ -3087,6 +3106,16 @@ name. A header row above the steps names the columns: "Row" (the pad names),
 
 The steps:
 
+- A clip longer than one bar has pages. "Page" sets the bars of a page: 1, 2 or
+  4, or "Auto" (the most bars that fit). The steps are at least 14 points wide.
+- The bar buttons show the pages: the bars of the page have a frame, a bar with
+  steps has an orange line. Click a bar to show its page.
+- With "Follow" on, the page turns with the song. A page that you select stays
+  until the song goes to the next page. A page does not turn while you hold a
+  mouse button.
+- "Used rows" shows only the pads with steps in this clip and the selected pad.
+  Click a pad at the left to add its row. A row that you clear stays until you turn
+  "Used rows" off and on.
 - Each row is a pad (pad 1 at the bottom), each column a step. The view
   starts at the bottom rows. Scroll for the other rows.
 - Click a step to set it or to clear it. A new step gets the velocity of the
@@ -3110,8 +3139,8 @@ The toolbar and the menus:
 
 - Step: the step length, 1/32 to 1/4. Steps: 16, 32, 48 or 64 steps. A change
   keeps the steps and changes the clip length.
-- Drag the handle at the right end of the steps to change the number of
-  steps in steps of 4 (4 to 64). The new steps repeat the pattern.
+- Drag the handle at the right end of the last page to change the number of
+  steps in steps of 4 (4 to 64, a longer clip keeps its length as the limit). The new steps repeat the pattern.
 - Swing: the delay of each second step (0 to 50 % of a step).
 - "Pattern ⏷": "Copy pattern" and "Paste pattern" (all pads, also into a
   clip of another drum track), "Clear pattern", "Double" (two times the steps,
@@ -4393,7 +4422,7 @@ folder when you leave its field. "Defaults" sets the default settings.
   Delete these lines to open the window maximized again.
 - The view of each project comes back when you open it again: the zoom and the
   scroll position of the Arrangement, the view tab, the selected track, and the tab
-  and the height of the detail area. Sounder saves the view when you open another
+  and the states of the detail area. Sounder saves the view when you open another
   project, save with a new name or close the window. It is not in the project file:
   the file is `project_views.ron` in `$XDG_STATE_HOME/sounder` (default
   `~/.local/state/sounder`) on Linux and in the data folder on macOS and Windows.
@@ -4491,6 +4520,7 @@ the focus.
 | Ctrl+Shift+P   | Open the command palette: find and run any command. |
 | Ctrl+M         | Turn the metronome on or off.                    |
 | Ctrl+L         | Turn the loop on or off.                         |
+| Ctrl+Alt+L     | Hide or show the detail area (the devices or the clip editor). |
 | Ctrl+Shift+L   | Loop this: the time selection or the selected clips of the Arrangement view, or the length of the selected slot clip in the Session view. |
 | Tab            | Show the next main view: Session, Arrangement, Mixer (the clip editor with the keys: the next note). |
 | Shift+Tab      | Switch the tab of the detail area: devices or clip (the clip editor with the keys: the previous note). |

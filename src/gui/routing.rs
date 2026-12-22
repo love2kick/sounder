@@ -1,6 +1,6 @@
 //! The MIDI controls of a MIDI track: arm, monitor, input route and output route.
 
-use eframe::egui::{Button, ComboBox, RichText, Ui};
+use eframe::egui::{Button, ComboBox, Label, RichText, Ui};
 use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor, TrackId, TrackModel};
 
 use super::actions::Action;
@@ -101,7 +101,7 @@ pub fn compact(ui: &mut Ui, track: &TrackModel, ports: &PortNames, actions: &mut
         };
         ui.menu_button(
             RichText::new(format!("{} · {monitor}", summary(track))).small(),
-            |ui| show(ui, track, ports, 110.0, actions),
+            |ui| show(ui, track, ports, 180.0, actions),
         )
         .response
         .hint(
@@ -111,7 +111,7 @@ pub fn compact(ui: &mut Ui, track: &TrackModel, ports: &PortNames, actions: &mut
 }
 
 /// Show the arm, the monitor buttons and the MIDI routes of a MIDI track.
-/// `width` is the width of the menus in points.
+/// `width` is the width of a route row in points.
 pub fn show(
     ui: &mut Ui,
     track: &TrackModel,
@@ -120,6 +120,7 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = ROUTE_GAP;
         if ui
             .add(Button::new("●").selected(track.armed))
             .hint(
@@ -152,6 +153,33 @@ pub fn show(
     output_route(ui, track, ports, width, actions);
 }
 
+/// The width of the name of a route ("In", "Out") in points.
+const ROUTE_LABEL_WIDTH: f32 = 22.0;
+
+/// The width of the channel menu of a route in points.
+const ROUTE_CHANNEL_WIDTH: f32 = 58.0;
+
+/// The space between the parts of a route row in points.
+const ROUTE_GAP: f32 = 4.0;
+
+/// Give the width of the port menu of a route row that is `width` points wide.
+fn port_width(width: f32) -> f32 {
+    width - ROUTE_LABEL_WIDTH - ROUTE_CHANNEL_WIDTH - 2.0 * ROUTE_GAP
+}
+
+/// Give the text of a route menu: the row fits into a mixer strip.
+fn small(text: impl Into<String>) -> RichText {
+    RichText::new(text).small()
+}
+
+/// Show the name of a route and set the spaces of its row.
+fn route_label(ui: &mut Ui, text: &str) {
+    ui.spacing_mut().item_spacing.x = ROUTE_GAP;
+    ui.spacing_mut().button_padding.x = ROUTE_GAP;
+    let size = [ROUTE_LABEL_WIDTH, ui.spacing().interact_size.y];
+    ui.add_sized(size, Label::new(small(text)));
+}
+
 fn input_route(
     ui: &mut Ui,
     track: &TrackModel,
@@ -172,10 +200,11 @@ fn input_route(
         None => route.port.as_deref().unwrap_or("All ports"),
     };
     ui.horizontal(|ui| {
-        ui.label("In");
+        route_label(ui, "In");
         ComboBox::from_id_salt(("midi in", track.id.0))
-            .width(width * 0.55)
-            .selected_text(port_text)
+            .width(port_width(width))
+            .truncate()
+            .selected_text(small(port_text))
             .show_ui(ui, |ui| {
                 let names = std::iter::once(KEYBOARD_PORT_NAME)
                     .chain(ports.inputs.iter().map(String::as_str));
@@ -212,11 +241,11 @@ fn input_route(
             .response
             .hint("The MIDI input port of the track");
         ComboBox::from_id_salt(("midi in channel", track.id.0))
-            .width(width * 0.25)
+            .width(ROUTE_CHANNEL_WIDTH)
             .selected_text(if route.mpe {
-                "MPE".to_owned()
+                small("MPE")
             } else {
-                channel_text(route.channel)
+                small(channel_text(route.channel))
             })
             .show_ui(ui, |ui| {
                 for channel in std::iter::once(None).chain((0..16).map(Some)) {
@@ -249,7 +278,9 @@ fn input_route(
                     };
                     actions.push(Action::MidiInputRoute(track.id, new));
                 }
-            });
+            })
+            .response
+            .hint("The MIDI input channel of the track");
     });
 }
 
@@ -269,11 +300,13 @@ fn output_route(
         }) => port.as_str(),
     };
     let channel = route.map_or(0, |r| r.channel);
+    let mpe = route.is_some_and(|r| r.mpe);
     ui.horizontal(|ui| {
-        ui.label("Out");
+        route_label(ui, "Out");
         ComboBox::from_id_salt(("midi out", track.id.0))
-            .width(width * 0.55)
-            .selected_text(port_text)
+            .width(port_width(width))
+            .truncate()
+            .selected_text(small(port_text))
             .show_ui(ui, |ui| {
                 if ui.selectable_label(route.is_none(), "None").clicked() {
                     actions.push(Action::MidiOutputRoute(track.id, None));
@@ -298,36 +331,44 @@ fn output_route(
             .hint("Also send the MIDI events of the track to this port");
         ui.add_enabled_ui(route.is_some(), |ui| {
             ComboBox::from_id_salt(("midi out channel", track.id.0))
-                .width(width * 0.25)
-                .selected_text(channel_text(Some(channel)))
+                .width(ROUTE_CHANNEL_WIDTH)
+                .selected_text(if mpe {
+                    small("MPE")
+                } else {
+                    small(channel_text(Some(channel)))
+                })
                 .show_ui(ui, |ui| {
-                    for value in 0..16 {
-                        if ui
-                            .selectable_label(channel == value, channel_text(Some(value)))
-                            .clicked()
-                            && let Some(route) = route
-                        {
+                    let mut choose = |channel: u8, mpe: bool| {
+                        if let Some(route) = route {
                             let new = MidiOutputRoute {
-                                channel: value,
+                                channel,
+                                mpe,
                                 ..route.clone()
                             };
                             actions.push(Action::MidiOutputRoute(track.id, Some(new)));
                         }
+                    };
+                    for value in 0..16 {
+                        if ui
+                            .selectable_label(!mpe && channel == value, channel_text(Some(value)))
+                            .clicked()
+                        {
+                            choose(value, false);
+                        }
                     }
-                });
-            let mut mpe = route.is_some_and(|r| r.mpe);
-            if ui
-                .checkbox(&mut mpe, "MPE")
-                .hint("Each note goes out on its own channel (2 to 16) with its bend, slide and pressure")
-                .changed()
-                && let Some(route) = route
-            {
-                let new = MidiOutputRoute {
-                    mpe,
-                    ..route.clone()
-                };
-                actions.push(Action::MidiOutputRoute(track.id, Some(new)));
-            }
+                    if ui
+                        .selectable_label(mpe, "MPE")
+                        .hint(
+                            "Each note goes out on its own channel (2 to 16) with its bend, \
+                             slide and pressure",
+                        )
+                        .clicked()
+                    {
+                        choose(channel, true);
+                    }
+                })
+                .response
+                .hint("The MIDI channel of the notes that go out");
         });
     });
 }

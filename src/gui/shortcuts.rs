@@ -44,6 +44,8 @@ pub enum Shortcut {
     ClipSettings,
     /// Switch the tab of the detail area.
     NextDetailTab,
+    /// Hide or show the detail area.
+    DetailArea,
     /// Turn the computer keyboard piano on or off.
     KeyboardPiano,
     /// Undo the last edit.
@@ -243,6 +245,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::LoopThis,
         "Ctrl+Shift+L",
         "Loop this: the time selection, the selected clips or the selected slot clip",
+    ),
+    bind(
+        CMD_ALT,
+        Key::L,
+        Shortcut::DetailArea,
+        "Ctrl+Alt+L",
+        "Hide or show the detail area (the devices or the clip editor)",
     ),
     bind(CMD, Key::L, Shortcut::Loop, "Ctrl+L", "Loop on or off"),
     bind(
@@ -717,6 +726,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "All views",
+        "Double-click the top border of the detail area",
+        "Hide the detail area. A click on its bar shows it again (Ctrl+Alt+L)",
+    ),
+    (
+        "All views",
         "Drag an item and hold it on a tab for 0.4 s",
         "The tab becomes active. A clip from the Arrangement goes into a slot as a copy, a slot goes onto a track row",
     ),
@@ -922,6 +936,7 @@ mod tests {
             Shortcut::ClipEditor,
             Shortcut::DevicesTab,
             Shortcut::NextDetailTab,
+            Shortcut::DetailArea,
             Shortcut::KeyboardPiano,
             Shortcut::Undo,
             Shortcut::Redo,

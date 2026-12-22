@@ -91,26 +91,6 @@ impl SettingsUi {
         self.saved.theme
     }
 
-    /// The height of the device panel in points.
-    pub fn device_panel_height(&self) -> f32 {
-        self.saved.device_panel_height
-    }
-
-    /// Keep a new height of the device panel and write the settings file.
-    ///
-    /// # Errors
-    ///
-    /// Gives an error text if the file cannot be written.
-    pub fn set_device_panel_height(&mut self, height: f32) -> Result<(), String> {
-        self.saved.device_panel_height = height;
-        self.draft.device_panel_height = height;
-        self.applied.device_panel_height = height;
-        match &self.path {
-            Some(path) => self.saved.save(path),
-            None => Ok(()),
-        }
-    }
-
     /// The saved settings.
     pub fn saved(&self) -> &Settings {
         &self.saved

@@ -24,6 +24,7 @@ mod clip_editor;
 mod commands;
 mod control_lane;
 mod curves;
+mod detail;
 mod devices;
 mod dnd;
 mod drums;
@@ -102,10 +103,7 @@ use crate::controller::{
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::project_views::ProjectViews;
-use crate::settings::{
-    DEFAULT_PANEL_HEIGHT, DetailTab, MAX_SIDE_PART, MIN_SIDE_PART, PANEL_HEIGHTS,
-    SIDE_BY_SIDE_WIDTH, SpaceStart, ViewTab, ZOOM_STEP,
-};
+use crate::settings::{DetailTab, SpaceStart, ViewTab, ZOOM_STEP};
 use actions::{AUDIO_EXTENSIONS, Action, EditAction, RangeEdit};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
@@ -114,7 +112,7 @@ use file::{Answer, FileRequest, FileUi, MissingAnswer, Pending};
 use info::Hint;
 use keyboard::{ComputerKeyboard, KeyNote};
 use midi::MidiPorts;
-use mixer::MeterDisplay;
+use mixer::{MeterDisplay, MixerUi};
 use session::SessionUi;
 use settings::SettingsUi;
 use shortcuts::Shortcut;
@@ -150,9 +148,6 @@ const WHATS_NEW_SHORT: usize = 5;
 
 /// The rise speed of the limiter display after a gain reduction, in dB for each second.
 const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
-
-/// The smallest height of the detail area in points.
-const MIN_PANEL_HEIGHT: f32 = 120.0;
 
 /// The default width of the browser in points.
 const BROWSER_WIDTH: f32 = 260.0;
@@ -486,13 +481,10 @@ struct SounderApp {
     selected_track: Option<TrackId>,
     /// The tracks of the last frame. A track that comes new selects itself.
     known_tracks: Vec<TrackId>,
-    /// Tells if the user changes the height of the device panel with the mouse now.
-    panel_resized: bool,
-    /// The height that the detail area gets in the next frame: a click on a
-    /// height button or a double-click on its border.
-    forced_panel_height: Option<f32>,
-    /// Tells if the user changes the part of the devices in the side-by-side mode now.
-    side_resized: bool,
+    /// The mouse work on the detail area and its state in the last frame.
+    detail: detail::DetailUi,
+    /// The state of the mixer: narrow strips, open strips, measured heights.
+    mixer: MixerUi,
     /// The track or scene that the rename window changes, and the new name.
     rename: Option<(RenameTarget, String)>,
     /// The tags of the preset that the save window saves, separated by commas.
@@ -600,9 +592,8 @@ impl SounderApp {
             startup: screenshot::Startup::from_env(),
             selected_track: None,
             known_tracks: Vec::new(),
-            panel_resized: false,
-            forced_panel_height: None,
-            side_resized: false,
+            detail: detail::DetailUi::default(),
+            mixer: MixerUi::default(),
             rename: None,
             preset_tags: String::new(),
             file: FileUi::default(),
@@ -636,18 +627,6 @@ impl SounderApp {
             app.controller = Some(controller);
         }
         app
-    }
-
-    /// Show a tab of the detail area and keep it in the settings.
-    fn show_detail(&mut self, tab: DetailTab) {
-        if self.settings.saved().detail_tab != tab {
-            self.update_settings(move |s| s.detail_tab = tab);
-        }
-        // The editor gets the keys only after a click in it (or Ctrl+4). A
-        // double-click on a clip in a view leaves the keys to the view.
-        if tab == DetailTab::Devices {
-            self.editor.set_focus(false);
-        }
     }
 
     /// The active tab of the view tab bar.
@@ -779,6 +758,19 @@ impl SounderApp {
                         {
                             actions.push(Action::ShowBrowser(!shown));
                         }
+                        if active == ViewTab::Mixer {
+                            let narrow = self.settings.saved().mixer_narrow;
+                            if ui
+                                .selectable_label(narrow, "Narrow")
+                                .hint(
+                                    "Narrow mixer strips: the name, M, S, the fader and the meter. \
+                                     \"⋯\" in a strip shows its other controls.",
+                                )
+                                .clicked()
+                            {
+                                self.update_settings(move |s| s.mixer_narrow = !narrow);
+                            }
+                        }
                         let room = ui.available_size();
                         ui.allocate_ui_with_layout(room, Layout::left_to_right(Align::Max), |ui| {
                             self.tabs.show(ui, active, &labels, |tab| match tab {
@@ -856,181 +848,6 @@ impl SounderApp {
             self.update_settings(move |s| s.lane_height = lane_height);
         }
         rect
-    }
-
-    /// Show the detail area: the tabs, then the devices or the clip editor,
-    /// or both side by side in a wide window. Give the rectangle of the clip
-    /// editor if it shows. While the active view tab holds the clip editor or
-    /// the devices, the detail area shows the other part.
-    fn detail_area(
-        &mut self,
-        ui: &mut Ui,
-        controller: &Controller,
-        actions: &mut Vec<Action>,
-    ) -> Option<egui::Rect> {
-        let held = match self.tabs.extra() {
-            Some(ViewTab::Devices(_)) => Some(DetailTab::Devices),
-            Some(ViewTab::Agent | ViewTab::Patch(_)) | None => None,
-            Some(_) => Some(DetailTab::Clip),
-        };
-        let (tab, side_by_side) = match held {
-            Some(DetailTab::Clip) => (DetailTab::Devices, false),
-            Some(DetailTab::Devices) => (DetailTab::Clip, false),
-            None => (
-                self.settings.saved().detail_tab,
-                self.settings.saved().side_by_side
-                    && ui.ctx().content_rect().width() > SIDE_BY_SIDE_WIDTH,
-            ),
-        };
-        // With no open clip, the Clip tab shows a clip of the selected track:
-        // "No clip" for a track with clips sent people to look for them.
-        if self.editor.clip().is_none()
-            && let Some(clip) = self.selected_track.and_then(|t| first_clip(controller, t))
-        {
-            self.editor.open(clip);
-        }
-        self.title_row(ui, controller, tab, side_by_side, held.is_some(), actions);
-        if side_by_side {
-            let available = ui.available_width();
-            let part = self
-                .settings
-                .saved()
-                .side_part
-                .clamp(MIN_SIDE_PART, MAX_SIDE_PART);
-            let panel = egui::Panel::right("detail devices")
-                .resizable(true)
-                .default_size(available * part)
-                .size_range(available * MIN_SIDE_PART..=available * MAX_SIDE_PART)
-                .show(ui, |ui| {
-                    self.devices.set_favorites(&self.settings.saved().favorites);
-                    devices::show(
-                        ui,
-                        controller,
-                        &mut self.devices,
-                        self.keyboard.enabled,
-                        actions,
-                    );
-                });
-            self.keep_side_part(ui, panel.response.rect.width() / available, part);
-            return Some(self.show_editor(ui, controller, actions));
-        }
-        match tab {
-            DetailTab::Devices => {
-                self.devices.set_favorites(&self.settings.saved().favorites);
-                devices::show(
-                    ui,
-                    controller,
-                    &mut self.devices,
-                    self.keyboard.enabled,
-                    actions,
-                );
-                None
-            }
-            DetailTab::Clip => Some(self.show_editor(ui, controller, actions)),
-        }
-    }
-
-    /// Show the title row of the detail area: the channel of the devices or
-    /// the clip of the editor on the left, the height buttons and the tabs on
-    /// the right. The side-by-side mode has no tabs: it shows both parts.
-    fn title_row(
-        &mut self,
-        ui: &mut Ui,
-        controller: &Controller,
-        tab: DetailTab,
-        side_by_side: bool,
-        held: bool,
-        actions: &mut Vec<Action>,
-    ) {
-        ui.horizontal(|ui| {
-            if side_by_side || tab == DetailTab::Devices {
-                devices::title(ui, controller, &mut self.devices, actions);
-            } else if let Some((track, name)) = clip_editor::title(controller, &self.editor) {
-                devices::clip_title(ui, controller, track, &name);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if held {
-                    ui.weak(match tab {
-                        DetailTab::Devices => "The clip editor is in its tab",
-                        DetailTab::Clip => "The devices are in their tab",
-                    });
-                    ui.separator();
-                } else if !side_by_side {
-                    for (value, text, hint) in [
-                        (
-                            DetailTab::Clip,
-                            "Clip",
-                            "The notes or the envelopes of the selected clip (Alt+4)",
-                        ),
-                        (
-                            DetailTab::Devices,
-                            "Devices",
-                            "The instrument and the effects of the selected track (Alt+5)",
-                        ),
-                    ] {
-                        if ui
-                            .selectable_label(tab == value, text)
-                            .hint_with(|| format!("{hint}. Shift+Tab switches."))
-                            .clicked()
-                        {
-                            actions.push(Action::ShowDetail(value));
-                        }
-                    }
-                    let open = match tab {
-                        DetailTab::Clip => self.editor.clip().map(tabs::clip_tab),
-                        DetailTab::Devices => self.devices.channel().map(ViewTab::Devices),
-                    };
-                    if let Some(open) = open
-                        && ui
-                            .small_button("Open as a tab")
-                            .hint("Show this part as its own tab next to Session, Arrangement and Mixer")
-                            .clicked()
-                    {
-                        actions.push(Action::OpenTab(open));
-                    }
-                    ui.separator();
-                }
-                let height = self.settings.device_panel_height();
-                for (text, value) in PANEL_HEIGHTS.iter().rev() {
-                    if ui
-                        .selectable_label((height - value).abs() < 2.0, *text)
-                        .hint_with(|| {
-                            format!(
-                                "Make the detail area {value:.0} points high. \
-                             A double-click on its top border gives {DEFAULT_PANEL_HEIGHT:.0}."
-                            )
-                        })
-                        .clicked()
-                    {
-                        self.set_panel_height(ui.ctx(), *value);
-                    }
-                }
-            });
-        });
-    }
-
-    /// Give the detail area a new height in the next frame and keep it in the settings.
-    fn set_panel_height(&mut self, ctx: &egui::Context, height: f32) {
-        self.forced_panel_height = Some(height);
-        if let Err(text) = self.settings.set_device_panel_height(height) {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            });
-        }
-        ctx.request_repaint();
-    }
-
-    /// Keep the part of the devices in the side-by-side mode after the user
-    /// drags the border. `part` is the part now, `saved` the part of the settings.
-    fn keep_side_part(&mut self, ui: &Ui, part: f32, saved: f32) {
-        let changed = (part - saved).abs() > 0.005;
-        if ui.input(|i| i.pointer.any_down()) {
-            self.side_resized |= changed;
-        } else if std::mem::take(&mut self.side_resized) && changed {
-            let part = part.clamp(MIN_SIDE_PART, MAX_SIDE_PART);
-            self.update_settings(move |s| s.side_part = part);
-        }
     }
 
     /// Show the notes of a clip of `track` in the "Clip" tab (the button
@@ -2143,11 +1960,11 @@ impl SounderApp {
                 self.show_detail(DetailTab::Clip);
             }
             Shortcut::NextDetailTab => {
-                let next = match self.settings.saved().detail_tab {
-                    DetailTab::Devices => DetailTab::Clip,
-                    DetailTab::Clip => DetailTab::Devices,
-                };
-                self.show_detail(next);
+                self.next_detail_tab();
+            }
+            Shortcut::DetailArea => {
+                let hidden = self.detail_state().hidden;
+                self.set_detail_hidden(!hidden);
             }
             Shortcut::KeyboardPiano => self.keyboard.enabled = !self.keyboard.enabled,
             Shortcut::Undo => actions.push(Action::Undo),
@@ -3005,10 +2822,11 @@ impl eframe::App for SounderApp {
                 let mut menu_keys = Vec::new();
                 let mut view_choice = None;
                 let zoom = self.settings.saved().zoom;
+                let detail_shown = !self.detail_state().hidden;
                 let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 if let Some(request) = file::menu(ui, &mut self.file, |ui| {
                     menu_keys = edit_menu(ui, &mut actions);
-                    view_choice = view_menu(ui, zoom, fullscreen);
+                    view_choice = view_menu(ui, zoom, fullscreen, detail_shown);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         engine_load::show(ui, &controller, &mut self.engine_load, &mut actions);
                     });
@@ -3173,60 +2991,7 @@ impl eframe::App for SounderApp {
                 });
             browser_rect = Some(browser.response.rect);
         }
-        let mut panel = egui::Panel::bottom("devices")
-            .resizable(true)
-            .default_size(self.settings.device_panel_height())
-            .size_range(MIN_PANEL_HEIGHT..=ctx.content_rect().height() * MAX_PANEL_PART);
-        if let Some(height) = self.forced_panel_height.take() {
-            panel = panel.exact_size(height.min(ctx.content_rect().height() * MAX_PANEL_PART));
-        }
-        let panel = panel.show(ui, |ui| {
-            // The content gets a child area of the panel size. A view that
-            // fills all the room (the piano roll) could otherwise make the
-            // panel a little higher in each frame.
-            let rect = ui.available_rect_before_wrap();
-            ui.allocate_rect(rect, egui::Sense::hover());
-            let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-            content.shrink_clip_rect(rect);
-            content.add_space(4.0);
-            self.detail_area(&mut content, &controller, &mut actions)
-        });
-        self.editor_rect = panel.inner;
-        // A click outside the device panel ends the device selection: the
-        // Delete key and the copy keys go to the views again.
-        let panel_rect = panel.response.rect;
-        if press.is_some_and(|position| {
-            !panel_rect.contains(position)
-                || self.editor_rect.is_some_and(|rect| rect.contains(position))
-        }) {
-            self.devices.deselect();
-        }
-        // A double-click on the top border gives the normal height.
-        let grab = ctx.global_style().interaction.resize_grab_radius_side;
-        let border_double_click = ctx.input(|i| {
-            i.pointer
-                .button_double_clicked(egui::PointerButton::Primary)
-                && i.pointer.interact_pos().is_some_and(|p| {
-                    (p.y - panel_rect.top()).abs() <= grab && panel_rect.x_range().contains(p.x)
-                })
-        });
-        if border_double_click {
-            self.set_panel_height(&ctx, DEFAULT_PANEL_HEIGHT);
-        }
-        // Keep the height that the user dragged, after the drag ends.
-        let height = panel.response.rect.height();
-        let changed = (height - self.settings.device_panel_height()).abs() > 1.0;
-        if ctx.input(|i| i.pointer.any_down()) {
-            self.panel_resized |= changed;
-        } else if std::mem::take(&mut self.panel_resized)
-            && changed
-            && let Err(error) = self.settings.set_device_panel_height(height)
-        {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text: error,
-            });
-        }
+        let panel_rect = self.detail_panel(ui, &controller, press, &mut actions);
         self.agents.proposal_bar(ui, &mut actions);
         let agent_tab = self.tabs.contains(ViewTab::Agent);
         self.agents.panel(ui, &controller, agent_tab, &mut actions);
@@ -3254,14 +3019,18 @@ impl eframe::App for SounderApp {
                     &mut actions,
                 );
             }
-            Some(View::Mixer) => mixer::show(
-                ui,
-                &controller,
-                &self.meters,
-                self.limiter_gain,
-                self.selected_track,
-                &mut actions,
-            ),
+            Some(View::Mixer) => {
+                self.mixer.narrow = self.settings.saved().mixer_narrow;
+                mixer::show(
+                    ui,
+                    &controller,
+                    &mut self.mixer,
+                    &self.meters,
+                    self.limiter_gain,
+                    self.selected_track,
+                    &mut actions,
+                );
+            }
             None => {
                 let tab = self.active_tab();
                 self.tab_content(ui, &controller, tab, &mut actions);
@@ -3709,6 +3478,7 @@ impl eframe::App for SounderApp {
                         self.select_with_keys(&mut controller, track);
                     }
                     self.devices.select_device(target, device);
+                    self.show_detail(DetailTab::Devices);
                     continue;
                 }
                 // The device panel shows the armed track.
@@ -3932,7 +3702,7 @@ fn edit_menu(ui: &mut Ui, actions: &mut Vec<Action>) -> Vec<egui::Event> {
 
 /// Show the View menu: the full screen and the interface size. Give the
 /// shortcut of the chosen item.
-fn view_menu(ui: &mut Ui, zoom: f32, fullscreen: bool) -> Option<Shortcut> {
+fn view_menu(ui: &mut Ui, zoom: f32, fullscreen: bool, detail_shown: bool) -> Option<Shortcut> {
     let mut chosen = None;
     ui.menu_button("View", |ui| {
         let full = egui::Button::new("Full screen")
@@ -3940,6 +3710,12 @@ fn view_menu(ui: &mut Ui, zoom: f32, fullscreen: bool) -> Option<Shortcut> {
             .selected(fullscreen);
         if ui.add(full).clicked() {
             chosen = Some(Shortcut::FullScreen);
+        }
+        let detail = egui::Button::new("Detail area")
+            .shortcut_text("Ctrl+Alt+L")
+            .selected(detail_shown);
+        if ui.add(detail).clicked() {
+            chosen = Some(Shortcut::DetailArea);
         }
         ui.separator();
         ui.weak(format!("Interface size {:.0} %", zoom * 100.0));
@@ -3968,7 +3744,9 @@ fn view_menu(ui: &mut Ui, zoom: f32, fullscreen: bool) -> Option<Shortcut> {
         }
     })
     .response
-    .hint("Full screen and the size of the interface. Settings → Window has more.");
+    .hint(
+        "Full screen, the detail area and the size of the interface. Settings → Window has more.",
+    );
     chosen
 }
 

@@ -1,13 +1,22 @@
 //! The mixer: one channel strip for each track, each return track and the master track.
 //!
+//! The tracks scroll at the left. The return tracks and the master stay at the
+//! right ([`areas`]). With "Narrow" the strips show only the name, M, S, the
+//! fader and the meter, and "⋯" opens one strip with all its controls.
+//!
+//! A strip has two parts: the head (the name to the sends) and the foot (the
+//! pan to the volume value). The heads of all strips get one height, and the
+//! faders take the rest ([`StripLayout`]). [`MixerUi`] keeps the height of
+//! each head, also of the strips out of the view: a scroll moves nothing.
+//!
 //! A click on a track strip selects the track. A right-click on it opens the
 //! track menu. A right-click on the empty area adds a track.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{
-    Button, Color32, DragValue, Frame, Id, Label, Rect, Response, RichText, ScrollArea, Sense,
-    Slider, Ui, Vec2, vec2,
+    Button, Color32, DragValue, Frame, Id, Label, Margin, Rect, Response, RichText, ScrollArea,
+    Sense, Slider, Ui, UiBuilder, Vec2, vec2,
 };
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelParam, ChannelTarget, ClipSource, ReturnId, TrackId};
@@ -27,140 +36,285 @@ use super::track_controls::{self, learn_menu};
 use crate::controller::{Controller, CpuLoad, LearnTarget, Place, percent};
 use crate::gui::info::Hint;
 
-/// The width of a channel strip in points.
+/// The width of the content of a channel strip in points.
 const STRIP_WIDTH: f32 = 150.0;
 
-/// The height of the volume fader and the meters in points.
-const FADER_HEIGHT: f32 = 170.0;
+/// The smallest and the largest width of a narrow strip with its frame, in
+/// points: the strips get narrower until all channels fit.
+const NARROW_WIDTH: [f32; 2] = [72.0, 84.0];
+
+/// The space between two strips, and between two narrow strips, in points.
+const GAPS: [f32; 2] = [8.0, 2.0];
 
 /// The smallest height of the volume fader in points: a short mixer area
 /// folds the strips before the fader gets smaller than this.
 const MIN_FADER_HEIGHT: f32 = 120.0;
 
-/// The room under the strips for the horizontal scroll bar, in points.
+/// The height of the details of a strip before the first measure, in points.
+const DETAILS_GUESS: f32 = 180.0;
+
+/// The room for a scroll bar in points: under the strips and at the right of an area.
 const SCROLL_BAR_ROOM: f32 = 14.0;
 
-/// The width of a send slider in points.
-const SEND_WIDTH: f32 = 45.0;
+/// The room of the line between the tracks and the return tracks in points.
+const DIVIDER: f32 = 9.0;
+
+/// The largest part of the mixer for the return tracks and the master: more
+/// return tracks scroll.
+const MAX_FIXED_PART: f32 = 0.6;
+
+/// The space between the controls of a send row and of a narrow strip, in points.
+const TIGHT_GAP: f32 = 4.0;
+
+/// The width of the name of a return track in a send row, in points.
+const SEND_LABEL: f32 = 18.0;
 
 /// The meter display state of each channel.
 pub type MeterDisplay = HashMap<ChannelTarget, [MeterSide; 2]>;
+
+/// What changes the height of the head of a strip: the devices, the return
+/// tracks, the MIDI routes, the audio input or the cue volume.
+type HeadKey = (usize, usize, bool, bool);
+
+/// The measured height of the head of a strip.
+#[derive(Debug, Clone, Copy)]
+struct HeadSize {
+    key: HeadKey,
+    /// The height of the part that always shows, in points.
+    base: f32,
+    /// The height of the routing, the devices and the sends, or `None` until they show.
+    details: Option<f32>,
+}
+
+/// The state of the mixer.
+#[derive(Debug, Default)]
+pub struct MixerUi {
+    /// Tells if the strips are narrow.
+    pub narrow: bool,
+    /// The channels that show all controls while the strips are narrow.
+    open: HashSet<ChannelTarget>,
+    /// The heads of the wide strips.
+    heads: HashMap<ChannelTarget, HeadSize>,
+    /// The height of a foot without the fader, of a wide and a narrow strip.
+    feet: [Option<f32>; 2],
+}
+
+impl MixerUi {
+    /// Tell if the strip of `target` shows only its main controls.
+    fn is_narrow(&self, target: ChannelTarget) -> bool {
+        self.narrow && !self.open.contains(&target)
+    }
+
+    /// Give the measured head of `target`, or `None` if it changed since the measure.
+    fn head(&self, target: ChannelTarget, key: HeadKey) -> Option<HeadSize> {
+        self.heads.get(&target).copied().filter(|h| h.key == key)
+    }
+
+    /// Open the strip that a click on the name of a pan or a send asks for: a
+    /// narrow strip does not show these controls.
+    fn open_wanted(&mut self, ui: &Ui) -> Option<ChannelTarget> {
+        let (channel, target) = super::knob_link::wanted(ui.ctx())?;
+        if matches!(target, AutomationTarget::Pan | AutomationTarget::Send(_)) {
+            self.open.insert(channel);
+        }
+        Some(channel)
+    }
+}
+
+/// Give the key of the head of a track strip.
+fn track_key(track: &TrackModel, returns: &[ReturnModel]) -> HeadKey {
+    (
+        track.devices.len(),
+        returns.len(),
+        track.is_midi() || track.instrument.is_some(),
+        track.routing.audio_input.is_some(),
+    )
+}
+
+/// Give the key of the head of a return strip or of the master strip.
+fn bus_key(cue: bool) -> HeadKey {
+    (0, 0, false, cue)
+}
+
+/// Give the frame of a strip.
+fn strip_frame(ui: &Ui, narrow: bool) -> Frame {
+    let margin = if narrow {
+        Margin::symmetric(3, 6)
+    } else {
+        Margin::same(6)
+    };
+    Frame::group(ui.style()).inner_margin(margin)
+}
+
+/// The places of the parts of the mixer.
+struct Areas {
+    tracks: Rect,
+    returns: Rect,
+    master: Rect,
+}
+
+/// Divide `area`: the master at the right edge, the return tracks (`returns`
+/// points wide) before it, and the tracks in the rest.
+fn areas(area: Rect, returns: f32, master: f32) -> Areas {
+    let returns = returns.min((area.width() * MAX_FIXED_PART - master).max(0.0));
+    let split = |x: f32| (area.right() - x).max(area.left());
+    let part = |left: f32, right: f32| Rect::from_x_y_ranges(left..=right, area.y_range());
+    Areas {
+        master: part(split(master), area.right()),
+        returns: part(split(master + returns), split(master)),
+        tracks: part(area.left(), split(master + returns + DIVIDER)),
+    }
+}
 
 /// Show the mixer. Add the actions of the user to `actions`.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
+    mixer: &mut MixerUi,
     meters: &MeterDisplay,
     limiter_gain: f32,
     selected: Option<TrackId>,
     actions: &mut Vec<Action>,
 ) {
     let project = controller.project();
-    let signature = controller.settings().time_signature;
-    let load = controller.cpu_load();
-    // The port names only for a strip that shows its routing.
-    let ports = std::cell::OnceCell::new();
-    let layout = StripLayout::for_height(ui, ui.available_height());
-    // Both directions: a strip with an open fold can be higher than the area.
+    let returns = project.returns();
+    let tracks: Vec<(usize, &TrackModel)> = project
+        .tracks()
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| !project.is_hidden(track.id))
+        .collect();
+    let wanted = mixer.open_wanted(ui);
+    let area = ui.available_rect_before_wrap();
+    ui.advance_cursor_after_rect(area);
     // Solid scroll bars show that more of the strips is below or to the right.
     ui.spacing_mut().scroll = eframe::egui::style::ScrollStyle::solid();
-    ScrollArea::both()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
+    let gap = GAPS[usize::from(mixer.narrow)];
+    ui.spacing_mut().item_spacing.x = gap;
+
+    let channels = tracks.len() + returns.len() + 1;
+    let layout = StripLayout::new(ui, controller, mixer, &tracks, area, channels);
+    let buses = returns.iter().map(|r| ChannelTarget::Return(r.id));
+    let returns_width: f32 = buses.map(|target| layout.outer(mixer, target) + gap).sum();
+    let bar = if layout.scrolls { SCROLL_BAR_ROOM } else { 0.0 };
+    let master_width = layout.outer(mixer, ChannelTarget::Master) + bar;
+    let areas = areas(area, returns_width + bar, master_width);
+    let line = areas.returns.left() - DIVIDER / 2.0;
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter().vline(line, area.y_range(), stroke);
+
+    let context = StripContext {
+        controller,
+        project,
+        returns,
+        signature: controller.settings().time_signature,
+        meters,
+        load: controller.cpu_load(),
+        // The port names only for a strip that shows its routing.
+        ports: &std::cell::OnceCell::new(),
+        layout,
+    };
+    // Both directions: a strip with an open fold can be higher than the area.
+    let scroll = ScrollArea::both().auto_shrink([false, false]);
+    ui.scope_builder(UiBuilder::new().max_rect(areas.tracks), |ui| {
+        scroll.id_salt("mixer tracks").show(ui, |ui| {
             // The background takes the right-clicks on the empty area. The strips are on top of it.
             let background = menus::clickable(ui, "mixer background", |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.horizontal_top(|ui| {
-                    // The size of the biggest strip of the last frame: a strip out of
-                    // the visible part takes its place without its widgets.
-                    let size_id = Id::unique("mixer strip size");
-                    let last_size = ui.data(|d| d.get_temp::<Vec2>(size_id));
-                    let mut size = Vec2::ZERO;
-                    for (index, track) in project.tracks().iter().enumerate() {
-                        if project.is_hidden(track.id) {
-                            continue;
-                        }
-                        if let Some(last) = last_size
-                            && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, last))
-                        {
-                            ui.allocate_exact_size(last, Sense::hover());
-                            continue;
-                        }
-                        let strip = menus::clickable(ui, ("track strip", track.id.0), |ui| {
-                            let view = TrackView {
-                                track,
-                                color: menus::track_color(track, index),
-                                selected: selected == Some(track.id),
-                                activity: controller.midi_activity(track.id),
-                            };
-                            let context = StripContext {
-                                controller,
-                                project,
-                                returns: project.returns(),
-                                signature,
-                                meters,
-                                load,
-                                ports: &ports,
-                            };
-                            track_strip(ui, &view, &context, layout, actions);
-                        });
-                        if strip.clicked() {
-                            actions.push(Action::SelectTrack(track.id));
-                        }
-                        super::devices::accept_device_drop(
-                            ui,
-                            &strip,
-                            controller,
-                            ChannelTarget::Track(track.id),
-                            actions,
-                        );
-                        accept_track_drop(ui, &strip, index, actions);
-                        size = size.max(strip.rect.size());
-                        strip.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
-                    }
-                    if size != Vec2::ZERO {
-                        ui.data_mut(|d| d.insert_temp(size_id, size));
-                        layout.keep(ui, size.y);
+                    for &(index, track) in &tracks {
+                        let view = TrackView {
+                            track,
+                            color: menus::track_color(track, index),
+                            selected: selected == Some(track.id),
+                            activity: controller.midi_activity(track.id),
+                        };
+                        let seen = wanted == Some(ChannelTarget::Track(track.id));
+                        track_place(ui, mixer, &view, &context, (index, seen), actions);
                     }
                     if project.tracks().is_empty() {
                         empty_hint(ui);
                     }
-                    for ret in project.returns() {
-                        let response = ui
-                            .push_id(("return", ret.id.0), |ui| {
-                                return_strip(ui, controller, ret, meters, layout, actions);
-                            })
-                            .response;
-                        let response = response.interact(Sense::click());
-                        response
-                            .context_menu(|ui| menus::bus_menu(ui, controller, Some(ret), actions));
-                        super::devices::accept_device_drop(
-                            ui,
-                            &response,
-                            controller,
-                            ChannelTarget::Return(ret.id),
-                            actions,
-                        );
-                    }
-                    let response = ui
-                        .scope(|ui| {
-                            master_strip(ui, controller, meters, limiter_gain, layout, actions);
-                        })
-                        .response;
-                    let response = response.interact(Sense::click());
-                    response.context_menu(|ui| menus::bus_menu(ui, controller, None, actions));
-                    super::devices::accept_device_drop(
-                        ui,
-                        &response,
-                        controller,
-                        ChannelTarget::Master,
-                        actions,
-                    );
                 });
             });
             super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
         });
+    });
+    let scroll = ScrollArea::both().auto_shrink([false, false]);
+    ui.scope_builder(UiBuilder::new().max_rect(areas.returns), |ui| {
+        scroll.id_salt("mixer returns").show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                for ret in returns {
+                    let response = ui
+                        .push_id(("return", ret.id.0), |ui| {
+                            return_strip(ui, mixer, &context, ret, actions);
+                        })
+                        .response;
+                    bus_response(ui, controller, &response, Some(ret), actions);
+                }
+            });
+        });
+    });
+    let scroll = ScrollArea::vertical().auto_shrink([false, false]);
+    ui.scope_builder(UiBuilder::new().max_rect(areas.master), |ui| {
+        scroll.id_salt("mixer master").show(ui, |ui| {
+            let response = ui
+                .scope(|ui| master_strip(ui, mixer, &context, limiter_gain, actions))
+                .response;
+            bus_response(ui, controller, &response, None, actions);
+        });
+    });
+}
+
+/// Show the strip of a track at `place` (its index, and if the strip must show
+/// now) with its clicks, drops and menu. A strip out of the visible part takes its
+/// place without its widgets, but only if its height is known.
+fn track_place(
+    ui: &mut Ui,
+    mixer: &mut MixerUi,
+    view: &TrackView<'_>,
+    context: &StripContext<'_>,
+    (index, seen): (usize, bool),
+    actions: &mut Vec<Action>,
+) {
+    let StripContext {
+        controller, layout, ..
+    } = *context;
+    let track = view.track;
+    let target = ChannelTarget::Track(track.id);
+    let known = mixer.is_narrow(target)
+        || (mixer.head(target, track_key(track, context.returns)))
+            .is_some_and(|head| layout.fold || head.details.is_some());
+    let size = vec2(layout.outer(mixer, target), layout.height);
+    if known && !seen && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size)) {
+        ui.allocate_exact_size(size, Sense::hover());
+        return;
+    }
+    let strip = menus::clickable(ui, ("track strip", track.id.0), |ui| {
+        track_strip(ui, mixer, view, context, actions);
+    });
+    if strip.clicked() {
+        actions.push(Action::SelectTrack(track.id));
+    }
+    super::devices::accept_device_drop(ui, &strip, controller, target, actions);
+    accept_track_drop(ui, &strip, index, actions);
+    strip.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+}
+
+/// Add the menu and the device drops to the strip `response` of a return track,
+/// or of the master (`None`).
+fn bus_response(
+    ui: &Ui,
+    controller: &Controller,
+    response: &Response,
+    ret: Option<&ReturnModel>,
+    actions: &mut Vec<Action>,
+) {
+    let response = response.interact(Sense::click());
+    response.context_menu(|ui| menus::bus_menu(ui, controller, ret, actions));
+    let target = ret.map_or(ChannelTarget::Master, |r| ChannelTarget::Return(r.id));
+    super::devices::accept_device_drop(ui, &response, controller, target, actions);
 }
 
 /// The data that all track strips use.
@@ -173,6 +327,7 @@ struct StripContext<'a> {
     load: &'a CpuLoad,
     /// The MIDI port and track names, read at the first use in a frame.
     ports: &'a std::cell::OnceCell<PortNames>,
+    layout: StripLayout,
 }
 
 /// A track strip with its display state.
@@ -186,51 +341,105 @@ struct TrackView<'a> {
     activity: bool,
 }
 
-/// The layout of the strips for the height of the mixer area.
+/// The layout of the strips for the size of the mixer area.
 #[derive(Debug, Clone, Copy)]
 struct StripLayout {
     /// Tells if the sends, the routing and the device list are in a closed fold.
     fold: bool,
-    /// The height of the volume fader and the meters in points.
-    fader: f32,
+    /// The height of the heads of the wide strips in points.
+    head: f32,
+    /// The height of the head of a narrow strip in points.
+    narrow_head: f32,
+    /// The height of the fader and the meters, of a wide and a narrow strip.
+    faders: [f32; 2],
+    /// The width of a wide and a narrow strip with its frame, in points.
+    widths: [f32; 2],
+    /// The height of a strip with its frame in points.
+    height: f32,
+    /// Tells if the strips are higher than the area.
+    scrolls: bool,
 }
 
 impl StripLayout {
-    /// Give the layout for a mixer area of `height` points. The height of a
-    /// strip without its fader comes from the last frame (a first guess before).
-    fn for_height(ui: &Ui, height: f32) -> Self {
-        let room = height - SCROLL_BAR_ROOM;
-        let (full, folded) = ui.data(|d| {
-            (
-                d.get_temp::<f32>(Self::id(false)).unwrap_or(260.0),
-                d.get_temp::<f32>(Self::id(true)).unwrap_or(150.0),
+    /// Give the layout for the mixer in `area` with `channels` strips.
+    fn new(
+        ui: &Ui,
+        controller: &Controller,
+        mixer: &MixerUi,
+        tracks: &[(usize, &TrackModel)],
+        area: Rect,
+        channels: usize,
+    ) -> Self {
+        let returns = controller.project().returns();
+        let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        let keys = tracks
+            .iter()
+            .map(|(_, t)| (ChannelTarget::Track(t.id), track_key(t, returns)))
+            .chain(
+                returns
+                    .iter()
+                    .map(|r| (ChannelTarget::Return(r.id), bus_key(false))),
             )
-        });
-        let fold = room < full + MIN_FADER_HEIGHT;
-        let rest = if fold { folded } else { full };
+            .chain([(
+                ChannelTarget::Master,
+                bus_key(controller.cue_db().is_some()),
+            )]);
+        let (mut full, mut folded) = (0.0_f32, 0.0_f32);
+        for (target, key) in keys.filter(|(target, _)| !mixer.is_narrow(*target)) {
+            let track = matches!(target, ChannelTarget::Track(_));
+            let head = mixer.head(target, key);
+            let base = head.map_or(3.0 * row, |h| h.base);
+            let details = match head.and_then(|h| h.details) {
+                Some(details) => details,
+                None if track => DETAILS_GUESS,
+                None => 0.0,
+            };
+            full = full.max(base + details);
+            folded = folded.max(base + if track { row } else { 0.0 });
+        }
+        let chrome = strip_frame(ui, false).total_margin().sum().y;
+        // The feet: the pan (wide strips), M and S, the value.
+        let feet = [
+            mixer.feet[0].unwrap_or(3.0 * row),
+            mixer.feet[1].unwrap_or(2.0 * row),
+        ];
+        let narrow_head = 2.0 * row + COLOR_BAR + ui.spacing().item_spacing.y;
+        let room = area.height() - SCROLL_BAR_ROOM - chrome;
+        let fold = room < full + feet[0] + MIN_FADER_HEIGHT;
+        let head = if fold { folded } else { full };
+        let faders = [room - head - feet[0], room - narrow_head - feet[1]];
+        let gaps = GAPS[1] * channels as f32 + DIVIDER;
+        let narrow = ((area.width() - gaps) / channels as f32).floor();
+        let wide = STRIP_WIDTH + strip_frame(ui, false).total_margin().sum().x;
+        let short = faders[0].min(faders[1]) < MIN_FADER_HEIGHT;
+        let faders = faders.map(|fader| fader.max(MIN_FADER_HEIGHT));
+        let heights = [
+            head + feet[0] + faders[0],
+            narrow_head + feet[1] + faders[1],
+        ];
         Self {
             fold,
-            fader: (room - rest).clamp(MIN_FADER_HEIGHT, FADER_HEIGHT),
+            head,
+            narrow_head,
+            faders,
+            widths: [wide, narrow.clamp(NARROW_WIDTH[0], NARROW_WIDTH[1])],
+            height: chrome + heights[0].max(heights[1]),
+            scrolls: short,
         }
     }
 
-    /// The memory key of the strip height without the fader, for each fold state.
-    fn id(fold: bool) -> Id {
-        Id::unique(("mixer strip rest", fold))
-    }
-
-    /// Keep the height of a strip without its fader for the next frame.
-    fn keep(self, ui: &Ui, strip_height: f32) {
-        ui.data_mut(|d| d.insert_temp(Self::id(self.fold), strip_height - self.fader));
+    /// Give the width of the strip of `target` with its frame.
+    fn outer(&self, mixer: &MixerUi, target: ChannelTarget) -> f32 {
+        self.widths[usize::from(mixer.is_narrow(target))]
     }
 }
 
 fn empty_hint(ui: &mut Ui) {
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(STRIP_WIDTH * 1.5);
-        ui.set_min_height(FADER_HEIGHT);
+        ui.set_min_height(MIN_FADER_HEIGHT);
         ui.vertical_centered(|ui| {
-            ui.add_space(FADER_HEIGHT / 3.0);
+            ui.add_space(MIN_FADER_HEIGHT / 4.0);
             ui.label("No tracks.");
             ui.label("Drop audio files on the window,");
             ui.label("or right-click to add a track.");
@@ -238,12 +447,162 @@ fn empty_hint(ui: &mut Ui) {
     });
 }
 
-/// Show a frame with a fixed width for one channel strip.
-fn strip(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    Frame::group(ui.style()).inner_margin(6.0).show(ui, |ui| {
+/// The height of the color bar of a track strip in points.
+const COLOR_BAR: f32 = 4.0;
+
+/// The parts of the head of a wide strip: the key of the head, the part that
+/// always shows, and the part that the fold of a short mixer hides.
+struct HeadParts<B, D> {
+    key: HeadKey,
+    base: B,
+    /// `None` for a channel without details.
+    details: Option<D>,
+}
+
+/// Show the strip of `target` with all controls, `channel` in its foot.
+fn wide_strip<B, D>(
+    ui: &mut Ui,
+    mixer: &mut MixerUi,
+    context: &StripContext<'_>,
+    (target, channel): (ChannelTarget, &ChannelModel),
+    parts: HeadParts<B, D>,
+    actions: &mut Vec<Action>,
+) where
+    B: FnOnce(&mut Ui, &mut MixerUi, &mut Vec<Action>),
+    D: FnOnce(&mut Ui, &mut Vec<Action>),
+{
+    let layout = context.layout;
+    strip_frame(ui, false).show(ui, |ui| {
         ui.set_width(STRIP_WIDTH);
-        ui.vertical(add_contents);
+        ui.spacing_mut().item_spacing.x = GAPS[0];
+        ui.vertical(|ui| {
+            let top = ui.cursor().top();
+            (parts.base)(ui, mixer, actions);
+            let base = ui.cursor().top() - top;
+            let mut details = mixer.head(target, parts.key).and_then(|h| h.details);
+            let has_details = parts.details.is_some();
+            if let Some(show) = parts.details {
+                if layout.fold {
+                    details_fold(ui, target, |ui| show(ui, actions));
+                } else {
+                    show(ui, actions);
+                    details = Some(ui.cursor().top() - top - base);
+                }
+            }
+            let new = HeadSize {
+                key: parts.key,
+                base,
+                details: if has_details { details } else { Some(0.0) },
+            };
+            let old = mixer.heads.insert(target, new);
+            if old.is_none_or(|old| (old.base, old.details) != (new.base, new.details)) {
+                // The other strips get the height of the highest head in the next frame.
+                ui.ctx().request_repaint();
+            }
+            ui.add_space((layout.head - (ui.cursor().top() - top)).max(0.0));
+            let foot = ui.cursor().top();
+            channel_controls(ui, context, target, channel, actions);
+            mixer.feet[0] = Some(ui.cursor().top() - foot - layout.faders[0]);
+        });
     });
+}
+
+/// Show the fold with the details of the strip of `target` in a short mixer area.
+fn details_fold(ui: &mut Ui, target: ChannelTarget, show: impl FnOnce(&mut Ui)) {
+    // A click on a send in a modulator box opens the fold.
+    let wanted = super::knob_link::wanted(ui.ctx()).is_some_and(|(channel, wanted)| {
+        channel == target && matches!(wanted, AutomationTarget::Send(_))
+    });
+    eframe::egui::CollapsingHeader::new("Routing and sends")
+        .id_salt(("strip fold", target))
+        .default_open(false)
+        .open(wanted.then_some(true))
+        .show(ui, show)
+        .header_response
+        .hint("The output, the inputs, the devices and the sends of the track");
+}
+
+/// Show the narrow strip of `target`: the name, the row of `tools`, M and S,
+/// the fader with the meter and the value.
+fn narrow_strip(
+    ui: &mut Ui,
+    mixer: &mut MixerUi,
+    context: &StripContext<'_>,
+    (target, channel): (ChannelTarget, &ChannelModel),
+    (name, hover, color): (RichText, &str, Color32),
+    tools: impl FnOnce(&mut Ui, &mut Vec<Action>),
+    actions: &mut Vec<Action>,
+) {
+    let layout = context.layout;
+    let frame = strip_frame(ui, true);
+    let width = layout.widths[1] - frame.total_margin().sum().x;
+    frame.show(ui, |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.x = TIGHT_GAP;
+        ui.vertical(|ui| {
+            let top = ui.cursor().top();
+            color_bar(ui, width, color);
+            title(ui, name, hover);
+            ui.horizontal(|ui| {
+                open_button(ui, mixer, target);
+                tools(ui, actions);
+            });
+            ui.add_space((layout.narrow_head - (ui.cursor().top() - top)).max(0.0));
+            let foot = ui.cursor().top();
+            let buttons = if target == ChannelTarget::Master {
+                1.0
+            } else {
+                2.0
+            };
+            let size = vec2((width - TIGHT_GAP * (buttons - 1.0)) / buttons, 0.0);
+            let StripContext { controller, .. } = *context;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().button_padding.x = 0.0;
+                track_controls::mute(ui, controller, target, channel, size, actions);
+                if target != ChannelTarget::Master {
+                    track_controls::solo_short(ui, controller, target, channel, size, actions);
+                }
+            });
+            ui.horizontal(|ui| {
+                let fader = ui.spacing().interact_size.y;
+                let meter = sounder_ui::widgets::stereo_meter_width();
+                ui.add_space(((width - fader - TIGHT_GAP - meter) / 2.0).max(0.0));
+                volume_row(ui, context, target, channel, layout.faders[1], actions);
+            });
+            let volume = shown_volume(controller, target, channel);
+            // `-inf dB` to `-59.9 dB`: 8 characters.
+            cell::value_text(ui, &db_text(volume), 8);
+            mixer.feet[1] = Some(ui.cursor().top() - foot - layout.faders[1]);
+        });
+    });
+}
+
+/// Show the "⋯" button that opens the narrow strip of `target`, or makes it narrow again.
+fn open_button(ui: &mut Ui, mixer: &mut MixerUi, target: ChannelTarget) {
+    if !mixer.narrow {
+        return;
+    }
+    let open = mixer.open.contains(&target);
+    let hint = if open {
+        "Make the strip narrow again"
+    } else {
+        "Show all controls of the strip: the pan, the routing, the devices and the sends"
+    };
+    if ui
+        .add(Button::new("⋯").small().selected(open))
+        .hint(hint)
+        .clicked()
+        && !mixer.open.remove(&target)
+    {
+        mixer.open.insert(target);
+    }
+}
+
+/// Show the color bar at the top of a strip and give its rectangle.
+fn color_bar(ui: &mut Ui, width: f32, color: Color32) -> Rect {
+    let (bar, _) = ui.allocate_exact_size(vec2(width, COLOR_BAR), Sense::hover());
+    ui.painter().rect_filled(bar, 0.0, color);
+    bar
 }
 
 /// Show the name of a channel. The strip has no remove button: a click there
@@ -258,9 +617,9 @@ fn title(ui: &mut Ui, name: RichText, hover: &str) {
 
 fn track_strip(
     ui: &mut Ui,
+    mixer: &mut MixerUi,
     view: &TrackView<'_>,
     context: &StripContext<'_>,
-    layout: StripLayout,
     actions: &mut Vec<Action>,
 ) {
     let StripContext {
@@ -268,48 +627,54 @@ fn track_strip(
         project,
         returns,
         signature,
-        meters,
         load,
         ports,
+        ..
     } = *context;
     let track = view.track;
     let target = ChannelTarget::Track(track.id);
-    strip(ui, |ui| {
-        let (bar, _) = ui.allocate_exact_size(vec2(STRIP_WIDTH, 4.0), Sense::hover());
-        ui.painter().rect_filled(bar, 0.0, view.color);
-        if controller.agent_changed_track(track.id) {
-            let corner = bar.with_max_y(bar.top() + 10.0);
+    let hover = track
+        .file()
+        .map_or_else(|| track.name.clone(), |f| f.display().to_string());
+    let mut name = RichText::new(format!("{} {}", track.id, track.name)).strong();
+    if view.selected {
+        name = name.background_color(ui.visuals().selection.bg_fill);
+    }
+    let instrument = track.is_midi() || track.instrument.is_some();
+    let mark = controller.agent_changed_track(track.id);
+    if mixer.is_narrow(target) {
+        let corner = ui.cursor().min + vec2(5.0, 7.0);
+        let tools = |ui: &mut Ui, actions: &mut Vec<Action>| {
+            drag_handle(ui, controller, track, actions);
+            group_fold(ui, track, actions);
+            if instrument {
+                activity_dot(ui, view.activity);
+            }
+        };
+        let channel = (target, &track.channel);
+        let look = (name, hover.as_str(), view.color);
+        narrow_strip(ui, mixer, context, channel, look, tools, actions);
+        if mark {
+            let corner = Rect::from_min_size(corner, vec2(10.0, 10.0));
             super::agents::paint_mark(ui.painter(), corner);
         }
-        let hover = track
-            .file()
-            .map_or_else(|| track.name.clone(), |f| f.display().to_string());
-        let mut name = RichText::new(format!("{} {}", track.id, track.name)).strong();
-        if view.selected {
-            name = name.background_color(ui.visuals().selection.bg_fill);
+        return;
+    }
+    let base = |ui: &mut Ui, mixer: &mut MixerUi, actions: &mut Vec<Action>| {
+        let bar = color_bar(ui, STRIP_WIDTH, view.color);
+        if mark {
+            super::agents::paint_mark(ui.painter(), bar.with_max_y(bar.top() + 10.0));
         }
         ui.horizontal(|ui| {
+            open_button(ui, mixer, target);
             drag_handle(ui, controller, track, actions);
             let depth = project.group_depth(track.id);
             if depth > 0 {
                 ui.add_space(6.0 * depth as f32);
             }
-            if track.routing.group {
-                let fold = if track.routing.folded { "▸" } else { "▾" };
-                if ui
-                    .small_button(fold)
-                    .hint("Fold or unfold the tracks of the group")
-                    .clicked()
-                {
-                    actions.push(Action::Routing(RoutingAction::Fold(
-                        track.id,
-                        !track.routing.folded,
-                    )));
-                }
-            }
+            group_fold(ui, track, actions);
             title(ui, name, &hover);
         });
-        let instrument = track.is_midi() || track.instrument.is_some();
         if instrument {
             instrument_line(ui, controller, view, track);
         } else {
@@ -321,74 +686,86 @@ fn track_strip(
             load.is_heavy(track.id, std::time::Instant::now()),
             controller.is_frozen(track.id),
         );
-        // A short mixer area puts the routing, the devices and the sends into
-        // a fold: the fader keeps its room.
-        let details = |ui: &mut Ui, actions: &mut Vec<Action>| {
-            routing_row(ui, project, track, actions);
-            if instrument {
-                let ports = ports.get_or_init(|| PortNames::of(controller));
-                routing::show(ui, track, ports, STRIP_WIDTH, actions);
-            }
-            device_list(ui, track, actions);
-            ui.weak(clips_text(track, signature));
-            ui.separator();
-            sends(ui, track, returns, actions);
-        };
-        if layout.fold {
-            // A click on a send in a modulator box opens the fold.
-            let wanted = super::knob_link::wanted(ui.ctx()).is_some_and(|(channel, wanted)| {
-                channel == target && matches!(wanted, AutomationTarget::Send(_))
-            });
-            eframe::egui::CollapsingHeader::new("Routing and sends")
-                .id_salt(("strip fold", track.id.0))
-                .default_open(false)
-                .open(wanted.then_some(true))
-                .show(ui, |ui| details(ui, actions))
-                .header_response
-                .hint("The output, the inputs, the devices and the sends of the track");
-        } else {
-            details(ui, actions);
+    };
+    // A short mixer area puts the routing, the devices and the sends into
+    // a fold: the fader keeps its room.
+    let details = |ui: &mut Ui, actions: &mut Vec<Action>| {
+        routing_row(ui, project, track, actions);
+        if instrument {
+            let ports = ports.get_or_init(|| PortNames::of(controller));
+            routing::show(ui, track, ports, STRIP_WIDTH, actions);
         }
-        channel_controls(
-            ui,
-            controller,
-            target,
-            &track.channel,
-            meters,
-            (layout.fader, true),
-            actions,
-        );
-    });
+        device_list(ui, track, actions);
+        ui.weak(clips_text(track, signature));
+        ui.separator();
+        sends(ui, track, returns, actions);
+    };
+    let parts = HeadParts {
+        key: track_key(track, returns),
+        base,
+        details: Some(details),
+    };
+    let channel = (target, &track.channel);
+    wide_strip(ui, mixer, context, channel, parts, actions);
 }
 
-/// Show the send sliders of a track to the return tracks.
-fn sends(ui: &mut Ui, track: &TrackModel, returns: &[ReturnModel], actions: &mut Vec<Action>) {
+/// Show the button that folds or unfolds the tracks of a group. Other tracks show nothing.
+fn group_fold(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
+    if !track.routing.group {
+        return;
+    }
+    let fold = if track.routing.folded { "▸" } else { "▾" };
+    if ui
+        .small_button(fold)
+        .hint("Fold or unfold the tracks of the group")
+        .clicked()
     {
-        for ret in returns {
-            let send = track.sends.iter().find(|s| s.target == ret.id);
-            let mut level = send.map_or(0.0, |s| s.level);
-            let mut pre_fader = send.is_some_and(|s| s.pre_fader);
-            ui.horizontal(|ui| {
-                ui.label(ret.id.to_string())
-                    .hint_with(|| format!("Send to {}", ret.name));
-                let slider = level_slider(ui, &mut level, SEND_WIDTH);
-                let target = AutomationTarget::Send(ret.id);
-                super::knob_link::mark_send(ui, slider.rect, track.id, target);
-                let mut changed = slider.changed();
-                changed |= ui
-                    .checkbox(&mut pre_fader, "pre")
-                    .hint("Pre-fader send")
-                    .changed();
-                if changed {
-                    actions.push(Action::Send {
-                        track: track.id,
-                        target: ret.id,
-                        level,
-                        pre_fader,
-                    });
-                }
-            });
-        }
+        actions.push(Action::Routing(RoutingAction::Fold(
+            track.id,
+            !track.routing.folded,
+        )));
+    }
+}
+
+/// Show the MIDI activity dot.
+fn activity_dot(ui: &mut Ui, on: bool) {
+    sounder_ui::widgets::activity_dot(ui, on).hint("MIDI activity: lights up when a note starts");
+}
+
+/// A part of a strip that a channel does not have.
+type NoPart = fn(&mut Ui, &mut Vec<Action>);
+
+/// Show the send sliders of a track to the return tracks. The row is as wide as the strip.
+fn sends(ui: &mut Ui, track: &TrackModel, returns: &[ReturnModel], actions: &mut Vec<Action>) {
+    for ret in returns {
+        let send = track.sends.iter().find(|s| s.target == ret.id);
+        let mut level = send.map_or(0.0, |s| s.level);
+        let mut pre_fader = send.is_some_and(|s| s.pre_fader);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = TIGHT_GAP;
+            ui.spacing_mut().button_padding.x = TIGHT_GAP;
+            let height = ui.spacing().interact_size.y;
+            ui.add_sized([SEND_LABEL, height], Label::new(ret.id.to_string()))
+                .hint_with(|| format!("Send to {}", ret.name));
+            let pre_width = 32.0;
+            let value = cell::box_width(ui, sounder_ui::widgets::LEVEL_CHARS);
+            let slider = STRIP_WIDTH - SEND_LABEL - value - pre_width - 3.0 * TIGHT_GAP;
+            let slider = level_slider(ui, &mut level, slider);
+            let target = AutomationTarget::Send(ret.id);
+            super::knob_link::mark_send(ui, slider.rect, track.id, target);
+            let pre = ui
+                .add_sized([pre_width, height], Button::new("pre").selected(pre_fader))
+                .hint("Pre-fader send: the volume, the pan and the mute of the track do not change it");
+            pre_fader ^= pre.clicked();
+            if slider.changed() || pre.clicked() {
+                actions.push(Action::Send {
+                    track: track.id,
+                    target: ret.id,
+                    level,
+                    pre_fader,
+                });
+            }
+        });
     }
 }
 
@@ -427,8 +804,7 @@ fn clips_text(track: &TrackModel, _signature: TimeSignature) -> String {
 /// Show the activity dot and the instrument name of a MIDI track.
 fn instrument_line(ui: &mut Ui, controller: &Controller, view: &TrackView<'_>, track: &TrackModel) {
     ui.horizontal(|ui| {
-        sounder_ui::widgets::activity_dot(ui, view.activity)
-            .hint("MIDI activity: lights up when a note starts");
+        activity_dot(ui, view.activity);
         super::synth_skin::show_badge(ui, track)
             .hint_with(|| menus::instrument_hover(controller, track));
         ui.label(RichText::new(menus::instrument_label(track)).italics())
@@ -438,77 +814,96 @@ fn instrument_line(ui: &mut Ui, controller: &Controller, view: &TrackView<'_>, t
 
 fn return_strip(
     ui: &mut Ui,
-    controller: &Controller,
+    mixer: &mut MixerUi,
+    context: &StripContext<'_>,
     ret: &ReturnModel,
-    meters: &MeterDisplay,
-    layout: StripLayout,
     actions: &mut Vec<Action>,
 ) {
     let target = ChannelTarget::Return(ret.id);
-    strip(ui, |ui| {
-        let name = RichText::new(format!("{} {}", ret.id, ret.name)).strong();
-        title(ui, name, "Return track. Right-click for its menu.");
-        channel_controls(
-            ui,
-            controller,
-            target,
-            &ret.channel,
-            meters,
-            (layout.fader, true),
-            actions,
-        );
-    });
+    let channel = (target, &ret.channel);
+    let name = RichText::new(format!("{} {}", ret.id, ret.name)).strong();
+    let hover = format!("Return track {}. Right-click for its menu.", ret.name);
+    if mixer.is_narrow(target) {
+        let look = (name, hover.as_str(), Color32::TRANSPARENT);
+        narrow_strip(ui, mixer, context, channel, look, |_, _| {}, actions);
+        return;
+    }
+    let base = |ui: &mut Ui, mixer: &mut MixerUi, _: &mut Vec<Action>| {
+        ui.horizontal(|ui| {
+            open_button(ui, mixer, target);
+            title(ui, name, &hover);
+        });
+    };
+    let parts = HeadParts {
+        key: bus_key(false),
+        base,
+        details: None::<NoPart>,
+    };
+    wide_strip(ui, mixer, context, channel, parts, actions);
 }
 
 fn master_strip(
     ui: &mut Ui,
-    controller: &Controller,
-    meters: &MeterDisplay,
+    mixer: &mut MixerUi,
+    context: &StripContext<'_>,
     limiter_gain: f32,
-    layout: StripLayout,
     actions: &mut Vec<Action>,
 ) {
-    let master = controller.project().master();
-    strip(ui, |ui| {
-        title(ui, RichText::new("Master").strong(), "Master track");
-        let automated =
-            controller.automated_value(AutomationOwner::Master, AutomationTarget::Crossfader);
-        let mut position = automated.unwrap_or_else(|| controller.crossfader());
+    let StripContext { controller, .. } = *context;
+    let target = ChannelTarget::Master;
+    let channel = (target, controller.project().master());
+    let name = RichText::new("Master").strong();
+    let hover = "Master track";
+    if mixer.is_narrow(target) {
+        let look = (name, hover, Color32::TRANSPARENT);
+        narrow_strip(ui, mixer, context, channel, look, |_, _| {}, actions);
+        return;
+    }
+    let base = |ui: &mut Ui, mixer: &mut MixerUi, actions: &mut Vec<Action>| {
         ui.horizontal(|ui| {
-            ui.label("A");
-            let slider = Slider::new(&mut position, -1.0..=1.0).show_value(false);
-            let response =
-                ui.add_sized([STRIP_WIDTH - 40.0, 18.0], slider)
-                    .hint(if automated.is_some() {
-                        "The crossfader. Automation moves it now"
-                    } else {
-                        "The crossfader. Double-click for the center. Right-click for MIDI learn"
-                    });
-            if response.double_clicked() {
-                actions.push(Action::Routing(RoutingAction::Crossfader(0.0)));
-            } else if response.changed() {
-                actions.push(Action::Routing(RoutingAction::Crossfader(position)));
-            }
-            learn_menu(&response, controller, LearnTarget::Crossfader, actions);
-            ui.label("B");
+            open_button(ui, mixer, target);
+            title(ui, name, hover);
         });
-        channel_controls(
-            ui,
-            controller,
-            ChannelTarget::Master,
-            master,
-            meters,
-            (layout.fader, false),
-            actions,
-        );
+        crossfader(ui, controller, actions);
         ui.horizontal(|ui| {
-            reduction_meter(ui, limiter_gain, 40.0);
+            reduction_meter(ui, limiter_gain, ui.spacing().interact_size.y);
             ui.label("Limiter");
             // `-120.0 dB` at the most.
             cell::value_text(ui, &reduction_text(limiter_gain), 9);
         });
         master_loudness(ui, controller, actions);
         cue_volume(ui, controller, actions);
+    };
+    let parts = HeadParts {
+        key: bus_key(controller.cue_db().is_some()),
+        base,
+        details: None::<NoPart>,
+    };
+    wide_strip(ui, mixer, context, channel, parts, actions);
+}
+
+/// Show the crossfader of the master strip.
+fn crossfader(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+    let automated =
+        controller.automated_value(AutomationOwner::Master, AutomationTarget::Crossfader);
+    let mut position = automated.unwrap_or_else(|| controller.crossfader());
+    ui.horizontal(|ui| {
+        ui.label("A");
+        let slider = Slider::new(&mut position, -1.0..=1.0).show_value(false);
+        let response =
+            ui.add_sized([STRIP_WIDTH - 40.0, 18.0], slider)
+                .hint(if automated.is_some() {
+                    "The crossfader. Automation moves it now"
+                } else {
+                    "The crossfader. Double-click for the center. Right-click for MIDI learn"
+                });
+        if response.double_clicked() {
+            actions.push(Action::Routing(RoutingAction::Crossfader(0.0)));
+        } else if response.changed() {
+            actions.push(Action::Routing(RoutingAction::Crossfader(position)));
+        }
+        learn_menu(&response, controller, LearnTarget::Crossfader, actions);
+        ui.label("B");
     });
 }
 
@@ -563,23 +958,19 @@ fn master_loudness(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Actio
     }
 }
 
-/// Show pan, mute, solo, the volume fader and the meter of a channel.
+/// Show pan, mute, solo, the volume fader and the meter of a wide strip.
 ///
-/// The pan and the volume show the automation value while a lane plays. The
-/// fader is `fader_height` points high, and `has_solo` tells if the channel
-/// has a solo button.
+/// The pan and the volume show the automation value while a lane plays.
 fn channel_controls(
     ui: &mut Ui,
-    controller: &Controller,
+    context: &StripContext<'_>,
     target: ChannelTarget,
     channel: &ChannelModel,
-    meters: &MeterDisplay,
-    (fader_height, has_solo): (f32, bool),
     actions: &mut Vec<Action>,
 ) {
+    let StripContext { controller, .. } = *context;
     let owner = AutomationOwner::of_channel(target);
     let auto_pan = controller.automated_value(owner, AutomationTarget::Pan);
-    let auto_volume = controller.automated_value(owner, AutomationTarget::Volume);
     let mut pan = auto_pan.unwrap_or(channel.pan);
     let response = pan_slider(ui, &mut pan, STRIP_WIDTH - 50.0);
     if response.changed() {
@@ -590,31 +981,58 @@ fn channel_controls(
     ui.horizontal(|ui| {
         let size = Vec2::ZERO;
         track_controls::mute(ui, controller, target, channel, size, actions);
-        if has_solo {
+        if target != ChannelTarget::Master {
             track_controls::solo(ui, controller, target, channel, size, actions);
         }
     });
-    ui.horizontal(|ui| {
-        let mut volume = auto_volume.unwrap_or(channel.volume);
-        let response = volume_fader(ui, &mut volume, fader_height);
-        if auto_volume.is_some() {
-            ui.painter().rect_stroke(
-                response.rect,
-                2.0,
-                eframe::egui::Stroke::new(1.0, super::theme::Palette::of_ui(ui).record),
-                eframe::egui::StrokeKind::Outside,
-            );
-        }
-        if response.changed() {
-            actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
-        }
-        super::knob_link::mark(ui, response.rect, LearnTarget::Volume(target));
-        learn_menu(&response, controller, LearnTarget::Volume(target), actions);
-        let sides = meters.get(&target).copied().unwrap_or_default();
-        stereo_meter(ui, &sides, fader_height);
-    });
+    let height = context.layout.faders[0];
+    ui.horizontal(|ui| volume_row(ui, context, target, channel, height, actions));
     // `-inf dB` to `-59.9 dB`: 8 characters.
-    cell::value_text(ui, &db_text(auto_volume.unwrap_or(channel.volume)), 8);
+    let volume = shown_volume(controller, target, channel);
+    cell::value_text(ui, &db_text(volume), 8);
+}
+
+/// Give the volume of a channel: the automation value while a lane plays.
+fn shown_volume(controller: &Controller, target: ChannelTarget, channel: &ChannelModel) -> f32 {
+    controller
+        .automated_value(
+            AutomationOwner::of_channel(target),
+            AutomationTarget::Volume,
+        )
+        .unwrap_or(channel.volume)
+}
+
+/// Show the volume fader and the meter of a channel, `height` points high.
+fn volume_row(
+    ui: &mut Ui,
+    context: &StripContext<'_>,
+    target: ChannelTarget,
+    channel: &ChannelModel,
+    height: f32,
+    actions: &mut Vec<Action>,
+) {
+    let StripContext {
+        controller, meters, ..
+    } = *context;
+    let owner = AutomationOwner::of_channel(target);
+    let automated = controller.automated_value(owner, AutomationTarget::Volume);
+    let mut volume = automated.unwrap_or(channel.volume);
+    let response = volume_fader(ui, &mut volume, height);
+    if automated.is_some() {
+        ui.painter().rect_stroke(
+            response.rect,
+            2.0,
+            eframe::egui::Stroke::new(1.0, super::theme::Palette::of_ui(ui).record),
+            eframe::egui::StrokeKind::Outside,
+        );
+    }
+    if response.changed() {
+        actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
+    }
+    super::knob_link::mark(ui, response.rect, LearnTarget::Volume(target));
+    learn_menu(&response, controller, LearnTarget::Volume(target), actions);
+    let sides = meters.get(&target).copied().unwrap_or_default();
+    stereo_meter(ui, &sides, height);
 }
 
 /// Show the item that turns "solo safe" of a return track on or off.

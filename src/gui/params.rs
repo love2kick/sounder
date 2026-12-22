@@ -194,10 +194,10 @@ pub fn show_device<L, A>(
         let columns = section.params.len().div_ceil(TAB_ROWS).max(MAX_COLUMNS);
         ui.horizontal_top(|ui| knobs.section(ui, section, columns, false, actions));
     } else {
-        ui.horizontal_top(|ui| {
+        sounder_ui::widgets::parts_row(ui, |ui, lines| {
             for (n, section) in sections.iter().enumerate() {
                 if n > 0 {
-                    ui.separator();
+                    lines.next(ui);
                 }
                 let columns = section
                     .params

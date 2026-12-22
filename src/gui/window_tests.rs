@@ -23,6 +23,8 @@ use crate::controller::offline_controller;
 use crate::mcp::{Answer, Call};
 use crate::settings::Theme;
 
+mod space;
+
 /// The window size of the tests: the size of the plan (1400 × 860 points).
 const SIZE: Vec2 = Vec2::new(1400.0, 860.0);
 
@@ -886,6 +888,10 @@ fn a_clip_editor_tab_opens_and_closes() {
     assert_eq!(labels_with(&harness, "✎ "), ["✎ MIDI clip"]);
     let editor = harness.state().editor_rect.expect("the editor shows");
     assert!(harness.state().layout_rects.0.contains_rect(editor));
+    // The clip tab uses the full window: only the bar of the devices shows.
+    assert!(shows_text(&harness, "Devices hidden"));
+    harness.state_mut().set_detail_hidden(false);
+    frames(&mut harness, 2);
     assert!(shows_text(&harness, "The clip editor is in its tab"));
     // A text field gets Ctrl+W: the tab stays.
     find_in_browser(&mut harness, "x");
@@ -4175,6 +4181,7 @@ fn the_track_headers_show_the_instrument() {
         }),
         "{label} after {first}"
     );
+    harness.set_size(Vec2::new(2600.0, 1080.0));
     harness.state_mut().view = View::Mixer;
     frames(&mut harness, 4);
     let label = controller(&harness)
@@ -4487,7 +4494,7 @@ fn the_track_headers_show_the_instrument_badge() {
     let mut harness = window();
     plugin_track(&mut harness, sounder_supernova::ID);
     let painted = |harness: &Harness<'static, SounderApp>, code: &str| {
-        let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+        let all = Rect::from_min_size(Pos2::ZERO, Vec2::new(2600.0, 1080.0));
         texts_in(harness, all).iter().any(|(text, _)| text == code)
     };
     frames(&mut harness, 2);
@@ -4502,6 +4509,9 @@ fn the_track_headers_show_the_instrument_badge() {
     };
     for (view, code) in [(View::Arrangement, first), (View::Mixer, midi)] {
         harness.state_mut().view = view;
+        // The return tracks and the master keep their place in the Mixer: a
+        // wide window shows the first MIDI track next to them.
+        harness.set_size(Vec2::new(2600.0, 1080.0));
         frames(&mut harness, 4);
         assert!(painted(&harness, code), "{view:?}: the badge {code}");
     }
@@ -5241,7 +5251,8 @@ fn fit_tracks_with_12_tracks_fills_the_timeline_height() {
         tracks.push(track);
     }
     // A low detail area: the 12 tracks need 288 points at the smallest height.
-    harness.state_mut().forced_panel_height = Some(MIN_PANEL_HEIGHT);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().set_panel_height(&ctx, 120.0);
     frames(&mut harness, 2);
     click_exact(&mut harness, "↕ Fit");
     frames(&mut harness, 1);
@@ -5403,6 +5414,12 @@ fn frame_budget() {
         mean_ui_ms(&mut harness),
         MANY_TRACKS_BUDGET,
     ));
+    let (mut harness, ..) = space::step_window();
+    rows.push((
+        "Step view, 8 bars".to_owned(),
+        mean_ui_ms(&mut harness),
+        VIEW_BUDGET,
+    ));
     println!("| Window | Mean ui (ms) | Budget (ms) |\n|---|---|---|");
     for (name, mean, budget) in &rows {
         let mark = if mean > budget { " OVER" } else { "" };
@@ -5519,7 +5536,7 @@ fn plain_sliders(harness: &Harness<'static, SounderApp>, area: Rect) -> Vec<Rect
         .into_iter()
         .filter(|(_, role, rect)| {
             *role == egui::Role::Slider
-                && rect.width() > rect.height() * 2.0
+                && rect.width() > rect.height() * 1.3
                 && area.contains_rect(*rect)
         })
         .map(|(_, _, rect)| rect)
@@ -5565,6 +5582,8 @@ fn controls_keep_their_rects_while_values_change() {
     };
     let mut harness = window();
     harness.state_mut().view = View::Mixer;
+    // The open detail area leaves a short mixer: the strips fold.
+    harness.state_mut().set_detail_hidden(false);
     frames(&mut harness, 4);
     let view = harness.state().layout_rects.0;
     let strip = rects_of(&harness, "Routing and sends")[0];
@@ -7005,7 +7024,7 @@ fn the_view_of_each_project_comes_back() {
     assert_eq!(state.arrangement.view_place(), place);
     assert_eq!(state.selected_track, Some(tracks[1]));
     assert_eq!(state.settings.saved().detail_tab, DetailTab::Clip);
-    assert_eq!(state.settings.device_panel_height(), 240.0);
+    assert_eq!(state.detail_state().height, 240.0);
     assert!((state.layout_rects.1.height() - 240.0).abs() < 2.0);
 
     // The end of the window saves the view too.

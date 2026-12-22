@@ -71,6 +71,40 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
     response.on_hover_text("Volume. Double-click: 0 dB.")
 }
 
+/// Give the width of [`stereo_meter`] in points.
+pub fn stereo_meter_width() -> f32 {
+    BAR_WIDTH * 2.0 + 3.0
+}
+
+/// The lines between the parts of a [`parts_row`].
+#[derive(Debug, Default)]
+pub struct PartLines {
+    /// The place of each line from the left of the window in points.
+    places: Vec<f32>,
+}
+
+impl PartLines {
+    /// End a part: the next part comes after a line.
+    pub fn next(&mut self, ui: &mut Ui) {
+        let (rect, _) = ui.allocate_exact_size(vec2(6.0, 0.0), Sense::hover());
+        self.places.push(rect.center().x);
+    }
+}
+
+/// Show parts from the left with a line between two parts.
+///
+/// The lines are as high as the highest part. A separator of egui takes all the
+/// height of the area, so a box with one is as high as its panel.
+pub fn parts_row<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui, &mut PartLines) -> R) -> R {
+    let mut lines = PartLines::default();
+    let row = ui.horizontal_top(|ui| contents(ui, &mut lines));
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    for x in lines.places {
+        ui.painter().vline(x, row.response.rect.y_range(), stroke);
+    }
+    row.inner
+}
+
 /// Show a horizontal level slider in dB, for example for a send. Give the response.
 ///
 /// `gain` is a linear gain. The lowest position is silence. A double click sets silence.
@@ -169,7 +203,7 @@ pub fn level_bar(ui: &Ui, mesh: &mut egui::Mesh, rect: Rect, sides: &[MeterSide;
 /// The bar is the RMS level. The thin bright line is the peak level. The
 /// short line is the peak hold. The scale is -60 dB to +6 dB, with a mark at 0 dB.
 pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Response {
-    let size = vec2(BAR_WIDTH * 2.0 + 3.0, height);
+    let size = vec2(stereo_meter_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(rect) {
         return response;

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::{MIN_PANEL_HEIGHT, SounderApp, ViewTab, patch_editor, tabs};
+use super::{SounderApp, ViewTab, patch_editor, tabs};
 use crate::controller::Controller;
 use crate::project_views::ProjectView;
 
@@ -25,7 +25,7 @@ pub(super) fn tab_exists(controller: &Controller, tab: ViewTab) -> bool {
 
 impl SounderApp {
     /// Give the view of the open project now.
-    fn project_view(&self) -> ProjectView {
+    pub(super) fn project_view(&self) -> ProjectView {
         let (zoom, scroll, track_scroll) = self.arrangement.view_place();
         ProjectView {
             zoom,
@@ -34,7 +34,8 @@ impl SounderApp {
             tab: Some(self.active_tab()),
             track: self.selected_track,
             detail: self.settings.saved().detail_tab,
-            detail_height: self.settings.device_panel_height(),
+            detail_height: self.detail_state().height,
+            detail_states: self.settings.saved().detail_states.clone(),
         }
     }
 
@@ -73,13 +74,7 @@ impl SounderApp {
             self.arrangement
                 .set_view_place((view.zoom, view.scroll, view.track_scroll));
         }
-        if view.detail_height.is_finite() && view.detail_height >= MIN_PANEL_HEIGHT {
-            self.forced_panel_height = Some(view.detail_height);
-            if let Err(text) = self.settings.set_device_panel_height(view.detail_height) {
-                tracing::warn!("{text}");
-            }
-        }
-        self.show_detail(view.detail);
+        self.restore_details(&view);
         // The tracks of the project are not new: they do not select themselves.
         let tracks = controller.project().tracks();
         self.known_tracks = tracks.iter().map(|t| t.id).collect();

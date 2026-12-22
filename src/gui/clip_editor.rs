@@ -916,6 +916,8 @@ pub fn show(
                 track,
                 play: state.play,
                 play_steps,
+                bar: f64::from(signature.ticks_per_bar()),
+                follow: *follow,
             };
             super::drums::step_view(ui, controller, &view, midi, actions);
             return;

@@ -131,10 +131,15 @@ The text names the development phase that added or measured a function
 - `src/gui/layouts.rs` has the hand-made sections of the built-in devices
   (parameter names in each section). A test checks that each layout names
   each parameter one time.
-- The detail area at the bottom of the window (`SounderApp::detail_area` in
-  `src/gui/mod.rs`) has two tabs: the device panel and the clip editor. A
+- The detail area at the bottom of the window (`SounderApp::detail_panel` in
+  `src/gui/detail.rs`) has two tabs: the device panel and the clip editor. A
   wide window can show both side by side. The settings keep the tab
-  (`Settings::detail_tab`). The clip editor (`src/gui/clip_editor.rs`) gets
+  (`Settings::detail_tab`) and one `DetailState` (hidden, height) for each
+  `TabKind` (`Settings::detail_state`). `show_detail` selects a tab and opens a
+  hidden area. `restore_details` puts a saved view back and opens nothing. The
+  devices of a box divide with `sounder_ui::widgets::parts_row`: an egui
+  separator takes all the height of the panel. The clip editor
+  (`src/gui/clip_editor.rs`) gets
   the keys after a click in it (`ClipEditorUi::set_focus`): it takes its keys
   out of the input (`consume_key`) before the Session and Arrangement views
   read them, because the detail area shows before the center view.
@@ -739,6 +744,14 @@ limit: a first test with `alsa:null` (a device that never waits) got
   the main output, the output of each pad that plays to its pad chain, and
   the pad sends. The pad sends go to the send outputs of the track, after a
   delay of the track latency.
+- The mixer (`src/gui/mixer.rs`) has three areas: the tracks scroll, the return
+  tracks and the master are fixed. `StripLayout` gives all strips one head height
+  and the rest to the faders. `MixerUi` keeps the measured head of each strip, also
+  of the strips out of the view: these take only their place, and a scroll moves
+  nothing.
+- The step view (`src/gui/drums.rs`) shows one page of a clip (`Pages`). A step
+  belongs to the bar of its start. The page is in the egui memory for each clip. Rows
+  out of the view draw nothing, and a row reads only its own notes.
 - The step view does not keep its own data. `StepSettings` in a MIDI clip
   (step length, swing, row lengths) tells how to read the notes as steps.
   The note `chance` (1 to 100 %) is the only new note field: the MIDI clip
@@ -1468,6 +1481,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs` | Settings window                               |
+| `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |

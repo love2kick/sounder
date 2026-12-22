@@ -1,6 +1,8 @@
 //! The drum machine views: the pad view in the device panel and the step
 //! view of a MIDI clip on a drum track.
 
+use std::ops::Range;
+
 use eframe::egui::{
     self, Button, Color32, ComboBox, CornerRadius, CursorIcon, DragValue, Id, Pos2, Rect, RichText,
     Sense, Slider, Stroke, StrokeKind, Ui, Vec2,
@@ -47,18 +49,22 @@ const STEP_COLOR: Color32 = Color32::from_rgb(230, 150, 50);
 /// The color of a pad that plays.
 const LIT_COLOR: Color32 = Color32::from_rgb(250, 225, 120);
 
-/// The width of the row names of the step view.
-const ROW_NAME_WIDTH: f32 = 150.0;
+/// The smallest and the largest width of the row names of the step view: the
+/// column fits the longest pad name.
+const ROW_NAME_WIDTH: [f32; 2] = [60.0, 220.0];
+
+/// The space between the columns of a step row in points. The steps have no space.
+const COLUMN_GAP: f32 = 4.0;
 
 /// The width of the row length field of the step view.
-const ROW_LENGTH_WIDTH: f32 = 36.0;
+const ROW_LENGTH_WIDTH: f32 = 40.0;
 
 /// The height of a step row.
 const ROW_HEIGHT: f32 = 20.0;
 
-/// The smallest and the largest width of a step cell. The grid fits the
+/// The smallest and the largest width of a step cell. The page fits the
 /// width with cells of at least `MIN_CELL` points, else it scrolls.
-const MIN_CELL: f32 = 10.0;
+const MIN_CELL: f32 = 14.0;
 const MAX_CELL: f32 = 32.0;
 
 /// The width of the step count handle at the end of the grid.
@@ -67,7 +73,16 @@ const HANDLE_WIDTH: f32 = 12.0;
 /// The height of the velocity lane under the step grid.
 const LANE_HEIGHT: f32 = 56.0;
 
-/// The largest number of steps.
+/// The bars of a page that the user can select.
+const PAGE_BARS: [usize; 3] = [1, 2, 4];
+
+/// The largest width of a bar button in points.
+const BAR_WIDTH: f32 = 30.0;
+
+/// The smallest width of a bar button with its number in points.
+const BAR_NUMBER_WIDTH: f32 = 18.0;
+
+/// The largest number of steps that the toolbar and the handle set.
 const MAX_STEPS: usize = 64;
 
 /// The step lengths of the step view: name and divisor of a whole note.
@@ -190,7 +205,7 @@ pub fn show(
             actions.push(Action::OpenKitDialog(track, true));
         }
     });
-    ui.horizontal_top(|ui| {
+    sounder_ui::widgets::parts_row(ui, |ui, lines| {
         ui.vertical(|ui| {
             let look = (PAD_SIZE, &[false; PADS]);
             pads(
@@ -203,7 +218,7 @@ pub fn show(
                 actions,
             );
         });
-        ui.separator();
+        lines.next(ui);
         ui.vertical(|ui| pad_params(ui, controller, track, instrument, selected, actions));
     });
     ui.data_mut(|d| d.insert_temp(selected_id, selected));
@@ -464,6 +479,85 @@ pub struct StepView {
     pub play: Option<f64>,
     /// Tells if a click that sets a step also plays the pad.
     pub play_steps: bool,
+    /// The length of a bar in ticks.
+    pub bar: f64,
+    /// Tells if the page follows the play position ("Follow").
+    pub follow: bool,
+}
+
+/// The bars of a pattern and its pages. A step belongs to the bar of its start.
+#[derive(Debug, Clone, Copy)]
+struct Pages {
+    /// The steps in a bar. A step length that does not divide the bar gives a fraction.
+    bar_steps: f64,
+    /// The steps of the pattern.
+    count: usize,
+    /// The bars of a page.
+    size: usize,
+}
+
+impl Pages {
+    /// The number of bars of the pattern. The last bar can be shorter.
+    fn bars(&self) -> usize {
+        ((self.count as f64 / self.bar_steps) - 1e-6)
+            .ceil()
+            .max(1.0) as usize
+    }
+
+    /// The first step of `bar` (from 0), at most the end of the pattern.
+    fn start(&self, bar: usize) -> usize {
+        let step = (bar as f64 * self.bar_steps - 1e-6).ceil().max(0.0);
+        (step as usize).min(self.count)
+    }
+
+    /// The bar of `step`.
+    fn bar_of(&self, step: usize) -> usize {
+        ((step as f64 + 1e-6) / self.bar_steps) as usize
+    }
+
+    /// The first bar of the page with `bar`.
+    fn first(&self, bar: usize) -> usize {
+        bar.min(self.bars() - 1) / self.size * self.size
+    }
+
+    /// The steps of the page with `bar`.
+    fn steps(&self, bar: usize) -> Range<usize> {
+        let first = self.first(bar);
+        self.start(first)..self.start(first + self.size)
+    }
+
+    /// The step columns of a full page: all pages have cells of one width.
+    fn columns(&self) -> usize {
+        self.steps(0).len().max(1)
+    }
+}
+
+/// The page of the step view of one clip.
+#[derive(Debug, Clone, Copy, Default)]
+struct PageState {
+    /// A bar of the page that shows.
+    bar: usize,
+    /// The first bar of the page that played in the last frame, or `None`.
+    played: Option<usize>,
+    /// The rows that "Used rows" shows. A row does not go away while the user
+    /// clears its last step.
+    rows: [bool; PADS],
+}
+
+impl PageState {
+    /// Turn the page when the song goes to another page. A page that the user
+    /// selects stays until then. While a mouse button is down the page does
+    /// not turn: a click or a drag goes to the steps under the pointer.
+    fn follow(&mut self, ui: &Ui, pages: &Pages, playing: Option<usize>) {
+        if ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            return;
+        }
+        let page = playing.map(|step| pages.first(pages.bar_of(step)));
+        if let Some(first) = page.filter(|_| page != self.played) {
+            self.bar = first;
+        }
+        self.played = page;
+    }
 }
 
 /// The pattern that the step view edits: the clip, its notes and its steps.
@@ -533,6 +627,10 @@ struct PatternCopy {
 /// The data of all step cells of one view.
 struct CellView<'a> {
     pattern: &'a Pattern<'a>,
+    /// The steps of the page.
+    page: Range<usize>,
+    /// The width of the row names in points.
+    names: f32,
     /// The cell width in points.
     width: f32,
     /// The velocity of a new step.
@@ -541,13 +639,26 @@ struct CellView<'a> {
     playing: Option<usize>,
 }
 
+impl CellView<'_> {
+    /// The distance from the left edge of a row to its first step.
+    fn left(&self) -> f32 {
+        self.names + ROW_LENGTH_WIDTH + 2.0 * COLUMN_GAP
+    }
+
+    /// The width of a row with a full page of `columns` steps.
+    fn row_width(&self, columns: usize) -> f32 {
+        self.left() + columns as f32 * self.width + HANDLE_WIDTH
+    }
+}
+
 /// Show the step view of a MIDI clip on a drum track.
 ///
 /// The pads are on the left: a click plays a pad and selects its row. Each
 /// row of the grid is a pad, each column a step. A click sets or clears a
 /// step, Shift+click changes the accent, Alt+drag changes the velocity, a
 /// right-click opens the step settings. The lane under the grid shows the
-/// velocities of the selected row.
+/// velocities of the selected row. A long clip shows one page of its bars
+/// ([`Pages`]).
 pub fn step_view(
     ui: &mut Ui,
     controller: &Controller,
@@ -740,6 +851,167 @@ fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) -> u8 
     velocity
 }
 
+/// Show the page row: the bars of a page, "Used rows" and a button for each
+/// bar. Give the pages and tell if only the used rows show.
+///
+/// `room` is the width for the steps in points: "Auto" takes the largest page
+/// with cells of at least [`MIN_CELL`] points.
+fn page_row(
+    ui: &mut Ui,
+    view: &StepView,
+    pattern: &Pattern<'_>,
+    room: f32,
+    state: &mut PageState,
+) -> (Pages, bool) {
+    let pages = |size| Pages {
+        bar_steps: (view.bar / pattern.settings.step).max(1.0),
+        count: pattern.count,
+        size,
+    };
+    let size_id = Id::unique("drum-page-bars");
+    let used_id = Id::unique("drum-used-rows");
+    let mut choice = ui.data(|d| d.get_temp::<usize>(size_id)).unwrap_or(0);
+    let mut used = ui.data(|d| d.get_temp::<bool>(used_id)).unwrap_or(false);
+    let playing = view
+        .play
+        .map(|play| (play / pattern.settings.step).max(0.0) as usize);
+    let chosen = ui
+        .horizontal(|ui| {
+            ui.label("Page");
+            ui.selectable_value(&mut choice, 0, "Auto")
+                .hint("Show as many bars as fit: 4, 2 or 1");
+            for bars in PAGE_BARS {
+                let hint = if bars == 1 {
+                    "Show 1 bar on a page"
+                } else {
+                    "Show this number of bars on a page"
+                };
+                ui.selectable_value(&mut choice, bars, bars.to_string())
+                    .hint(hint);
+            }
+            ui.label("bars");
+            ui.separator();
+            let fits = |size: &&usize| pages(**size).columns() as f32 * MIN_CELL <= room;
+            let auto = PAGE_BARS.iter().rev().find(fits).copied().unwrap_or(1);
+            let pages = pages(if choice == 0 { auto } else { choice });
+            if ui
+                .selectable_label(used, "Used rows")
+                .hint(
+                    "Show only the pads with steps in this clip and the selected pad. \
+                     Click a pad at the left to add its row.",
+                )
+                .clicked()
+            {
+                used = !used;
+                state.rows = [false; PADS];
+            }
+            ui.separator();
+            if view.follow {
+                state.follow(ui, &pages, playing);
+            }
+            bar_buttons(ui, pattern, &pages, playing, state);
+            pages
+        })
+        .inner;
+    ui.data_mut(|d| {
+        d.insert_temp(size_id, choice);
+        d.insert_temp(used_id, used);
+    });
+    (chosen, used)
+}
+
+/// Show a button for each bar: the bars of the page have a frame, a bar with
+/// steps has a mark, and the bar that plays is lighter. A click shows the page of the bar.
+fn bar_buttons(
+    ui: &mut Ui,
+    pattern: &Pattern<'_>,
+    pages: &Pages,
+    playing: Option<usize>,
+    state: &mut PageState,
+) {
+    let bars = pages.bars();
+    let mut marks = vec![false; bars];
+    for note in pattern.midi.notes() {
+        let bar = pages.bar_of((note.start / pattern.settings.step).max(0.0) as usize);
+        if bar < bars && pattern.pitches.contains(&note.pitch) {
+            marks[bar] = true;
+        }
+    }
+    let height = ui.spacing().interact_size.y;
+    let width = (ui.available_width() / bars as f32).min(BAR_WIDTH);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(width * bars as f32, height), Sense::hover());
+    let palette = Palette::of_ui(ui);
+    // A narrow bar has no room for its number: then each 4th or 16th bar has one.
+    let every = [1, 4, 16]
+        .into_iter()
+        .find(|every| width * *every as f32 >= BAR_NUMBER_WIDTH)
+        .unwrap_or(bars);
+    for (bar, marked) in marks.into_iter().enumerate() {
+        let left = area.left() + bar as f32 * width;
+        let rect = Rect::from_min_size(Pos2::new(left, area.top()), Vec2::new(width, height));
+        let id = Id::unique(("drum-bar", pattern.track.0, bar));
+        let response = ui.interact(rect, id, Sense::click());
+        let shown = pages.first(state.bar) == pages.first(bar);
+        response.widget_info(|| {
+            let label = format!("Bar {}", bar + 1);
+            egui::WidgetInfo::selected(egui::Role::Button, true, shown, label)
+        });
+        let response = response.hint(
+            "Show the page with this bar. A bar with steps has a mark. \"Follow\" turns the page \
+             while the clip plays.",
+        );
+        let plays = playing.is_some_and(|step| pages.bar_of(step) == bar);
+        let fill = if plays {
+            palette.step[2]
+        } else {
+            palette.step[usize::from(!shown)]
+        };
+        let inner = rect.shrink2(Vec2::new(1.0_f32.min(width / 8.0), 1.0));
+        let painter = ui.painter();
+        painter.rect_filled(inner, CornerRadius::same(2), fill);
+        if marked {
+            let mark = inner.with_min_y(inner.bottom() - 3.0);
+            painter.rect_filled(mark, 0.0, STEP_COLOR);
+        }
+        if shown || response.hovered() {
+            let color = if shown {
+                palette.selected
+            } else {
+                palette.text
+            };
+            painter.rect_stroke(inner, 2.0, Stroke::new(1.0, color), StrokeKind::Inside);
+        }
+        if bar.is_multiple_of(every) {
+            painter.text(
+                Pos2::new(inner.left() + 4.0, inner.center().y - 1.0),
+                egui::Align2::LEFT_CENTER,
+                (bar + 1).to_string(),
+                super::label_font(ui.style()),
+                palette.text,
+            );
+        }
+        if response.clicked() {
+            state.bar = bar;
+        }
+    }
+}
+
+/// Give the width of the column with the row names: the longest name fits.
+fn names_width(ui: &Ui, names: &[String]) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let widest = names
+        .iter()
+        .map(|name| {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(name.clone(), font.clone(), Color32::WHITE);
+            galley.size().x
+        })
+        .fold(0.0, f32::max);
+    let width = widest + 2.0 * ui.spacing().button_padding.x + 2.0;
+    width.ceil().clamp(ROW_NAME_WIDTH[0], ROW_NAME_WIDTH[1])
+}
+
 /// Show the pattern menu: copy, paste, clear, double and halve.
 fn pattern_menu(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
     let clipboard_id = Id::unique("drum-pattern-clipboard");
@@ -805,8 +1077,8 @@ fn pattern_menu(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
     }
 }
 
-/// Show the step grid with the row names, the step count handle and the
-/// velocity lane of the selected row.
+/// Show the page row, the step grid with the row names, the step count handle
+/// and the velocity lane of the selected row.
 fn grid(
     ui: &mut Ui,
     view: &StepView,
@@ -816,59 +1088,78 @@ fn grid(
     selected: &mut usize,
     actions: &mut Vec<Action>,
 ) {
-    let count = pattern.count;
-    let area = ui.available_rect_before_wrap();
-    let fixed = ROW_NAME_WIDTH + ROW_LENGTH_WIDTH + HANDLE_WIDTH + 40.0;
+    let state_id = Id::unique(("drum-page", view.clip));
+    let mut state = ui
+        .data(|d| d.get_temp::<PageState>(state_id))
+        .unwrap_or_default();
+    let names: Vec<String> = (0..PADS)
+        .map(|pad| format!("{} {}", pad + 1, pad_name(instrument, pad)))
+        .collect();
+    let names_width = names_width(ui, &names);
+    let fixed = names_width + ROW_LENGTH_WIDTH + 2.0 * COLUMN_GAP + HANDLE_WIDTH;
+    let room = ui.available_width() - fixed - ui.spacing().scroll.allocated_width();
+    let (pages, only_used) = page_row(ui, view, pattern, room, &mut state);
+    let columns = pages.columns();
     let cells = CellView {
         pattern,
-        width: ((area.width() - fixed) / count as f32).clamp(MIN_CELL, MAX_CELL),
+        page: pages.steps(state.bar),
+        names: names_width,
+        width: (room / columns as f32).floor().clamp(MIN_CELL, MAX_CELL),
         velocity,
         playing: view
             .play
             .map(|play| (play / pattern.settings.step).floor().max(0.0) as usize),
     };
-    let rows_height = (area.height() - LANE_HEIGHT - 12.0).max(ROW_HEIGHT * 2.0);
+    for (shown, pitch) in state.rows.iter_mut().zip(&pattern.pitches) {
+        *shown |= pattern.midi.notes().iter().any(|n| n.pitch == *pitch);
+    }
+    ui.data_mut(|d| d.insert_temp(state_id, state));
+    let used = state.rows;
+    let area = ui.available_rect_before_wrap();
+    let rows_height = (area.height() - LANE_HEIGHT - HEADER_HEIGHT - 12.0).max(ROW_HEIGHT * 2.0);
     egui::ScrollArea::horizontal()
         .id_salt(("drum-grid", pattern.track.0))
         .show(ui, |ui| {
-            let header = header_row(ui);
-            let columns = egui::ScrollArea::vertical()
+            let header = header_row(ui, names_width);
+            let left = header.left() + cells.left();
+            step_numbers(ui, header, left, &cells);
+            egui::ScrollArea::vertical()
                 .id_salt(("drum-rows", pattern.track.0))
                 .max_height(rows_height)
                 // Start at the bottom: pad 1 (often the kick) is the lowest row.
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
-                    let mut columns = Vec::new();
-                    let mut grid = Rect::NOTHING;
+                    let top = ui.cursor().top();
                     for pad in (0..PADS).rev() {
-                        let row = step_row(ui, view, &cells, instrument, pad, selected, actions);
-                        grid = grid.union(row.iter().fold(Rect::NOTHING, |a, r| a.union(*r)));
-                        if pad == *selected {
-                            columns = row;
+                        if only_used && !used[pad] && pad != *selected {
+                            continue;
+                        }
+                        let size = Vec2::new(cells.row_width(columns), ROW_HEIGHT);
+                        let rect = Rect::from_min_size(ui.cursor().min, size);
+                        if ui.is_rect_visible(rect) {
+                            step_row(ui, view, &cells, (pad, &names[pad]), selected, actions);
+                        } else {
+                            ui.allocate_exact_size(size, Sense::hover());
                         }
                     }
-                    count_handle(ui, &cells, grid, actions);
-                    columns
-                })
-                .inner;
-            step_numbers(ui, header, &columns);
+                    let bottom = ui.cursor().top() - ui.spacing().item_spacing.y;
+                    if cells.page.end == pattern.count {
+                        let right = left + cells.page.len() as f32 * cells.width;
+                        let grid = Rect::from_x_y_ranges(left..=right, top..=bottom);
+                        count_handle(ui, &cells, grid, actions);
+                    }
+                });
             let pad = *selected;
-            velocity_lane(
-                ui,
-                &cells,
-                pad,
-                &pad_name(instrument, pad),
-                &columns,
-                actions,
-            );
+            velocity_lane(ui, &cells, pad, &pad_name(instrument, pad), left, actions);
         });
 }
 
 /// Show the header of the step grid: "Row" and "Len" over the columns of
 /// [`step_row`]. Give the rectangle of the header for [`step_numbers`].
-fn header_row(ui: &mut Ui) -> Rect {
+fn header_row(ui: &mut Ui, names: f32) -> Rect {
     ui.horizontal(|ui| {
-        ui.add_sized([ROW_NAME_WIDTH, HEADER_HEIGHT], egui::Label::new("Row"))
+        ui.spacing_mut().item_spacing.x = COLUMN_GAP;
+        ui.add_sized([names, HEADER_HEIGHT], egui::Label::new("Row"))
             .hint("Click a row name to play the pad. Right-click for the row menu.");
         ui.add_sized([ROW_LENGTH_WIDTH, HEADER_HEIGHT], egui::Label::new("Len"))
             .hint("The length of the row in steps. A shorter row repeats.");
@@ -879,12 +1170,15 @@ fn header_row(ui: &mut Ui) -> Rect {
 }
 
 /// Paint the numbers of the steps at each beat in the header, over the step
-/// cells `columns` of one row: the numbers stay over their cells.
-fn step_numbers(ui: &Ui, header: Rect, columns: &[Rect]) {
+/// cells from `left`: the numbers stay over their cells.
+fn step_numbers(ui: &Ui, header: Rect, left: f32, cells: &CellView<'_>) {
     let text = ui.visuals().text_color();
-    for (index, cell) in columns.iter().enumerate().step_by(4) {
+    for (column, index) in cells.page.clone().enumerate() {
+        if !index.is_multiple_of(4) {
+            continue;
+        }
         ui.painter().text(
-            egui::pos2(cell.left() + 2.0, header.center().y),
+            Pos2::new(left + column as f32 * cells.width + 2.0, header.center().y),
             egui::Align2::LEFT_CENTER,
             (index + 1).to_string(),
             super::label_font(ui.style()),
@@ -893,25 +1187,24 @@ fn step_numbers(ui: &Ui, header: Rect, columns: &[Rect]) {
     }
 }
 
-/// Show one row of the step grid: the name with the row menu, the row
-/// length and the steps. Give the rectangles of the steps.
+/// Show one row of the step grid: the name of the `pad` with the row menu, the
+/// row length and the steps of the page.
 fn step_row(
     ui: &mut Ui,
     view: &StepView,
     cells: &CellView<'_>,
-    instrument: &InstrumentModel,
-    pad: usize,
+    (pad, name): (usize, &str),
     selected: &mut usize,
     actions: &mut Vec<Action>,
-) -> Vec<Rect> {
+) {
     let pattern = cells.pattern;
     let (track, settings, length) = (pattern.track, &pattern.settings, pattern.length);
     let pitch = pattern.pitches[pad];
     ui.horizontal(|ui| {
-        let name = format!("{} {}", pad + 1, pad_name(instrument, pad));
+        ui.spacing_mut().item_spacing.x = COLUMN_GAP;
         let label = ui
             .add_sized(
-                [ROW_NAME_WIDTH, ROW_HEIGHT],
+                [cells.names, ROW_HEIGHT],
                 Button::new(name).truncate().selected(pad == *selected),
             )
             .hint("Click to play the pad and select the row. Right-click for the row menu.");
@@ -949,23 +1242,28 @@ fn step_row(
                 "Row length",
             ));
         }
-        let rects = (0..pattern.count)
-            .map(|index| {
-                let (set, rect) = step_cell(ui, cells, pitch, index, row, actions);
-                if let Some(velocity) = set.filter(|_| view.play_steps) {
-                    // A step click is short: the release follows at once, so a
-                    // note repeat stops after its first hit (D85).
-                    actions.push(Action::PreviewPad(track, pad, velocity));
-                    actions.push(Action::PreviewPad(track, pad, 0));
-                }
-                rect
-            })
+        ui.spacing_mut().item_spacing.x = 0.0;
+        // The cells read only the notes of their row: a long clip has many notes.
+        let notes: Vec<Note> = pattern
+            .midi
+            .notes()
+            .iter()
+            .filter(|n| n.pitch == pitch)
+            .copied()
             .collect();
+        for index in cells.page.clone() {
+            let step = settings.read(&notes, pitch, index);
+            let set = step_cell(ui, cells, (pitch, index, row), step, actions);
+            if let Some(velocity) = set.filter(|_| view.play_steps) {
+                // A step click is short: the release follows at once, so a
+                // note repeat stops after its first hit (D85).
+                actions.push(Action::PreviewPad(track, pad, velocity));
+                actions.push(Action::PreviewPad(track, pad, 0));
+            }
+        }
         // The room for the step count handle.
         ui.add_space(HANDLE_WIDTH);
-        rects
-    })
-    .inner
+    });
 }
 
 /// Show the right-click menu of a row: copy, paste, clear, shift, fill,
@@ -1067,6 +1365,22 @@ fn row_menu(ui: &mut Ui, cells: &CellView<'_>, pitch: u8, actions: &mut Vec<Acti
     });
 }
 
+/// Give the press position and the pointer position of a drag of `response`, also
+/// in the frame of the release: egui has no press position there any more.
+fn drag_span(ui: &Ui, response: &egui::Response) -> Option<(Pos2, Pos2)> {
+    let id = response.id.with("press");
+    if response.drag_started()
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+    {
+        ui.data_mut(|d| d.insert_temp(id, origin));
+    }
+    if !response.dragged() && !response.drag_stopped() {
+        return None;
+    }
+    let from = ui.data(|d| d.get_temp::<Pos2>(id))?;
+    Some((from, ui.input(|i| i.pointer.interact_pos())?))
+}
+
 /// Show the handle at the end of the grid: a drag changes the step count in
 /// steps of 4.
 fn count_handle(ui: &mut Ui, cells: &CellView<'_>, grid: Rect, actions: &mut Vec<Action>) {
@@ -1086,14 +1400,13 @@ fn count_handle(ui: &mut Ui, cells: &CellView<'_>, grid: Rect, actions: &mut Vec
         )
         .on_hover_cursor(CursorIcon::ResizeHorizontal)
         .hint("Drag to change the number of steps in steps of 4");
-    let column = cells.width + ui.spacing().item_spacing.x;
-    let dragged = ui
-        .input(|i| Some(i.pointer.interact_pos()? - i.pointer.press_origin()?))
-        .filter(|_| response.dragged() || response.drag_stopped())
-        .map(|delta| {
-            let groups = (delta.x / (column * 4.0)).round() as isize;
-            (pattern.count as isize + groups * 4).clamp(4, MAX_STEPS as isize) as usize
-        });
+    let column = cells.width;
+    let dragged = drag_span(ui, &response).map(|(from, to)| {
+        let groups = ((to.x - from.x) / (column * 4.0)).round() as isize;
+        // A longer clip keeps its steps when the drag does not move.
+        let most = MAX_STEPS.max(pattern.count) as isize;
+        (pattern.count as isize + groups * 4).clamp(4, most) as usize
+    });
     let painter = ui.painter();
     let active = response.hovered() || response.dragged();
     let palette = Palette::of_ui(ui);
@@ -1103,7 +1416,8 @@ fn count_handle(ui: &mut Ui, cells: &CellView<'_>, grid: Rect, actions: &mut Vec
         palette.ink(if active { 150 } else { 80 }),
     );
     if let Some(new_count) = dragged {
-        let x = grid.left() + new_count as f32 * column;
+        // An end before the page shows at the left edge.
+        let x = grid.left() + new_count.saturating_sub(cells.page.start) as f32 * column;
         painter.vline(x, grid.y_range(), Stroke::new(2.0, SELECTED_COLOR));
         painter.text(
             Pos2::new(x + 4.0, grid.top()),
@@ -1120,26 +1434,26 @@ fn count_handle(ui: &mut Ui, cells: &CellView<'_>, grid: Rect, actions: &mut Vec
 
 /// Show the velocity lane of the selected row under the grid. A drag sets
 /// the velocities on a line from the press to the pointer, so one drag makes
-/// a crescendo. `columns` are the step rectangles of the row.
+/// a crescendo. `steps_left` is the left edge of the first step of the page.
 fn velocity_lane(
     ui: &mut Ui,
     cells: &CellView<'_>,
     pad: usize,
     name: &str,
-    columns: &[Rect],
+    steps_left: f32,
     actions: &mut Vec<Action>,
 ) {
-    let (Some(first), Some(last)) = (columns.first(), columns.last()) else {
-        return;
-    };
     let pattern = cells.pattern;
     let pitch = pattern.pitches[pad];
     let left = ui.cursor().left();
+    let right = steps_left + cells.page.len() as f32 * cells.width;
     let (row_rect, _) = ui.allocate_exact_size(
-        Vec2::new(last.right() - left + HANDLE_WIDTH, LANE_HEIGHT),
+        Vec2::new(right - left + HANDLE_WIDTH, LANE_HEIGHT),
         Sense::hover(),
     );
-    let lane = Rect::from_x_y_ranges(first.left()..=last.right(), row_rect.y_range());
+    let lane = Rect::from_x_y_ranges(steps_left..=right, row_rect.y_range());
+    let center =
+        |index: usize| steps_left + ((index - cells.page.start) as f32 + 0.5) * cells.width;
     let painter = ui.painter();
     let palette = Palette::of_ui(ui);
     painter.text(
@@ -1170,29 +1484,28 @@ fn velocity_lane(
             .clamp(1.0, 127.0) as u8
     };
     // The new velocities while the drag runs: from the press to the pointer.
-    let line = ui
-        .input(|i| Some((i.pointer.press_origin()?, i.pointer.interact_pos()?)))
-        .filter(|_| response.dragged() || response.drag_stopped())
-        .map(|(from, to)| {
-            let column_of = |x: f32| columns.iter().position(|r| x < r.right() + 1.0);
-            let start = column_of(from.x).unwrap_or(columns.len() - 1);
-            let end = column_of(to.x).unwrap_or(columns.len() - 1);
-            let (low, high) = (start.min(end), start.max(end));
-            (low..=high)
-                .map(|index| {
-                    let x = columns[index].center().x;
-                    let part = if (to.x - from.x).abs() < 1.0 {
-                        1.0
-                    } else {
-                        ((x - from.x) / (to.x - from.x)).clamp(0.0, 1.0)
-                    };
-                    (index, velocity_at(from.y + (to.y - from.y) * part))
-                })
-                .collect::<Vec<_>>()
-        });
+    let line = drag_span(ui, &response).map(|(from, to)| {
+        let step_at = |x: f32| {
+            let column = ((x - steps_left) / cells.width).max(0.0) as usize;
+            cells.page.start + column.min(cells.page.len().saturating_sub(1))
+        };
+        let (start, end) = (step_at(from.x), step_at(to.x));
+        let (low, high) = (start.min(end), start.max(end));
+        (low..=high)
+            .map(|index| {
+                let x = center(index);
+                let part = if (to.x - from.x).abs() < 1.0 {
+                    1.0
+                } else {
+                    ((x - from.x) / (to.x - from.x)).clamp(0.0, 1.0)
+                };
+                (index, velocity_at(from.y + (to.y - from.y) * part))
+            })
+            .collect::<Vec<_>>()
+    });
     let row = pattern.settings.row_length(pitch, pattern.count).max(1);
     let notes = pattern.midi.notes();
-    for (index, column) in columns.iter().enumerate() {
+    for index in cells.page.clone() {
         let Some(step) = pattern.settings.read(notes, pitch, index % row) else {
             continue;
         };
@@ -1203,8 +1516,11 @@ fn velocity_lane(
         let velocity = preview.unwrap_or(step.velocity);
         let height = lane.height() * f32::from(velocity) / 127.0;
         let bar = Rect::from_min_max(
-            Pos2::new(column.left() + 1.5, lane.bottom() - height),
-            Pos2::new(column.right() - 1.5, lane.bottom()),
+            Pos2::new(
+                center(index) - cells.width / 2.0 + 1.5,
+                lane.bottom() - height,
+            ),
+            Pos2::new(center(index) + cells.width / 2.0 - 1.5, lane.bottom()),
         );
         let alpha = if index >= row { 70 } else { 220 };
         let color =
@@ -1212,7 +1528,7 @@ fn velocity_lane(
         painter.rect_filled(bar, CornerRadius::same(1), color);
         if preview.is_some() && index < row {
             painter.text(
-                Pos2::new(column.center().x, bar.top() - 1.0),
+                Pos2::new(center(index), bar.top() - 1.0),
                 egui::Align2::CENTER_BOTTOM,
                 velocity.to_string(),
                 super::label_font(ui.style()),
@@ -1231,31 +1547,32 @@ fn velocity_lane(
     }
 }
 
-/// Show one step of the step view. `row` is the row length in steps. Give
-/// the velocity of a step that a click set (else `None`), and the rectangle
-/// of the step.
+/// Show the step `index` of the row `pitch`, or an empty cell. `row` is the row
+/// length in steps. Give the velocity of a step that a click set, else `None`.
 fn step_cell(
     ui: &mut Ui,
     view: &CellView<'_>,
-    pitch: u8,
-    index: usize,
-    row: usize,
+    (pitch, index, row): (u8, usize, usize),
+    step: Option<Step>,
     actions: &mut Vec<Action>,
-) -> (Option<u8>, Rect) {
+) -> Option<u8> {
     let pattern = view.pattern;
     let (settings, length) = (&pattern.settings, pattern.length);
     let notes = pattern.midi.notes();
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(view.width, ROW_HEIGHT), Sense::click_and_drag());
-    let step = settings.read(notes, pitch, index);
     let copy = index >= row;
     let playing = view.playing.is_some_and(|step| step % row.max(1) == index);
     // Alt+drag: the new velocity of the step while the drag runs.
     let drag_id = Id::unique(("drum-step-drag", pattern.track.0, pitch, index));
-    let start_velocity = ui.data(|d| d.get_temp::<u8>(drag_id));
-    let dragged_velocity = start_velocity.and_then(|start| {
-        let delta = ui.input(|i| Some(i.pointer.interact_pos()? - i.pointer.press_origin()?))?;
-        Some((f32::from(start) - delta.y).round().clamp(1.0, 127.0) as u8)
+    let start = ui.data(|d| d.get_temp::<(u8, f32)>(drag_id));
+    let dragged_velocity = start.and_then(|(start, y)| {
+        let pointer = ui.input(|i| i.pointer.interact_pos())?;
+        Some(
+            (f32::from(start) - (pointer.y - y))
+                .round()
+                .clamp(1.0, 127.0) as u8,
+        )
     });
     let beat = index.is_multiple_of(4);
     let palette = Palette::of_ui(ui);
@@ -1309,7 +1626,7 @@ fn step_cell(
     }
     if copy {
         // A copy of an earlier step of a shorter row: it changes with that step.
-        return (None, rect);
+        return None;
     }
     let write = |new: Option<Step>, label: &'static str| {
         let notes = settings.write(notes, pitch, index, new, length);
@@ -1341,13 +1658,15 @@ fn step_cell(
         });
     }
     let Some(step) = step else {
-        return (set, rect);
+        return set;
     };
-    if response.drag_started() && ui.input(|i| i.modifiers.alt) {
-        ui.data_mut(|d| d.insert_temp(drag_id, step.velocity));
+    if response.drag_started()
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin().filter(|_| i.modifiers.alt))
+    {
+        ui.data_mut(|d| d.insert_temp(drag_id, (step.velocity, origin.y)));
     }
-    if response.drag_stopped() && start_velocity.is_some() {
-        ui.data_mut(|d| d.remove::<u8>(drag_id));
+    if response.drag_stopped() && start.is_some() {
+        ui.data_mut(|d| d.remove::<(u8, f32)>(drag_id));
         if let Some(velocity) = dragged_velocity.filter(|v| *v != step.velocity) {
             actions.push(write(Some(Step { velocity, ..step }), "Step velocity"));
         }
@@ -1394,7 +1713,7 @@ fn step_cell(
                 actions.push(write(Some(changed), "Step settings"));
             }
         });
-    (set, rect)
+    set
 }
 
 /// Draw a small picture of a MIDI clip in `rect`: the steps of each used
@@ -1516,5 +1835,39 @@ mod tests {
         assert_eq!(resolution_name(quarter / 8.0), "1/32");
         assert_eq!(resolution_name(quarter), "1/4");
         assert_eq!(resolution_name(100.0), "other");
+    }
+
+    #[test]
+    fn pages_divide_the_steps_at_the_bars() {
+        let pages = |bar_steps, count, size| Pages {
+            bar_steps,
+            count,
+            size,
+        };
+        let long = pages(16.0, 128, 2);
+        assert_eq!(long.bars(), 8);
+        assert_eq!(long.steps(0), 0..32);
+        assert_eq!(
+            long.steps(5),
+            64..96,
+            "bar 6 is on the page of the bars 5 and 6"
+        );
+        assert_eq!((long.first(5), long.bar_of(95), long.columns()), (4, 5, 32));
+        // The last page is shorter, and a lost bar gives the last page.
+        let odd = pages(16.0, 40, 2);
+        assert_eq!(
+            (odd.bars(), odd.steps(2), odd.steps(9)),
+            (3, 32..40, 32..40)
+        );
+        // A short clip has one page with its own steps.
+        assert_eq!(
+            (pages(16.0, 8, 4).columns(), pages(16.0, 8, 4).bars()),
+            (8, 1)
+        );
+        // 7/8 with steps of 1/4: a bar has 3.5 steps.
+        let uneven = pages(3.5, 14, 1);
+        let starts: Vec<usize> = (0..=4).map(|bar| uneven.start(bar)).collect();
+        assert_eq!(starts, [0, 4, 7, 11, 14]);
+        assert!((0..14).all(|s| uneven.steps(uneven.bar_of(s)).contains(&s)));
     }
 }

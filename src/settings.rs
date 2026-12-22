@@ -68,6 +68,34 @@ pub enum ViewTab {
     Patch(PatchTab),
 }
 
+/// The kind of a view tab. Each kind keeps its own state of the detail area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TabKind {
+    /// The Session view.
+    Session,
+    /// The Arrangement view.
+    Arrangement,
+    /// The mixer.
+    Mixer,
+    /// The clip editor tabs.
+    Clip,
+    /// The device chain tabs.
+    Devices,
+    /// The agent panel.
+    Agent,
+    /// The editors of a Sounder Patch.
+    Patch,
+}
+
+/// The state of the detail area for one kind of view tab.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DetailState {
+    /// Tells if only the bar of the detail area shows.
+    pub hidden: bool,
+    /// The height of the open area in points.
+    pub height: f32,
+}
+
 /// The Sounder Patch of a patch tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PatchTab {
@@ -84,6 +112,19 @@ impl ViewTab {
     /// Tell if the tab is one of the three main views, which have no close mark.
     pub fn is_main(self) -> bool {
         Self::MAIN.contains(&self)
+    }
+
+    /// The kind of the tab.
+    pub fn kind(self) -> TabKind {
+        match self {
+            ViewTab::Session => TabKind::Session,
+            ViewTab::Arrangement => TabKind::Arrangement,
+            ViewTab::Mixer => TabKind::Mixer,
+            ViewTab::TimelineClip(_) | ViewTab::SlotClip(..) => TabKind::Clip,
+            ViewTab::Devices(_) => TabKind::Devices,
+            ViewTab::Agent => TabKind::Agent,
+            ViewTab::Patch(_) => TabKind::Patch,
+        }
     }
 }
 
@@ -268,8 +309,13 @@ pub struct Settings {
     pub cue_volume: f32,
     /// The folder for cache files, or `None` for a folder in the system temporary folder.
     pub cache_dir: Option<PathBuf>,
-    /// The height of the detail area (devices or clip editor) in points.
+    /// The height of the detail area (devices or clip editor) in points for
+    /// the kinds of view tabs that are not in `detail_states`.
     pub device_panel_height: f32,
+    /// The states of the detail area that the user changed (see [`Settings::detail_state`]).
+    pub detail_states: Vec<(TabKind, DetailState)>,
+    /// Tells if the mixer shows narrow strips.
+    pub mixer_narrow: bool,
     /// The open tab of the detail area.
     pub detail_tab: DetailTab,
     /// Tells if a window wider than [`SIDE_BY_SIDE_WIDTH`] shows the devices
@@ -433,6 +479,8 @@ impl Default for Settings {
             cue_volume: 0.0,
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
+            detail_states: Vec::new(),
+            mixer_narrow: false,
             detail_tab: DetailTab::Devices,
             side_by_side: false,
             side_part: DEFAULT_SIDE_PART,
@@ -527,6 +575,27 @@ impl Settings {
 /// Give the path of the settings file, or `None` if the system gives no configuration folder.
 pub fn settings_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(FILE_NAME))
+}
+
+impl Settings {
+    /// Give the state of the detail area for a kind of view tab. A clip tab and
+    /// the mixer use the full window until the user opens the area.
+    pub fn detail_state(&self, kind: TabKind) -> DetailState {
+        let saved = self.detail_states.iter().find(|(k, _)| *k == kind);
+        saved.map_or(
+            DetailState {
+                hidden: matches!(kind, TabKind::Clip | TabKind::Mixer),
+                height: self.device_panel_height,
+            },
+            |(_, state)| *state,
+        )
+    }
+
+    /// Keep the state of the detail area for a kind of view tab.
+    pub fn set_detail_state(&mut self, kind: TabKind, state: DetailState) {
+        self.detail_states.retain(|(k, _)| *k != kind);
+        self.detail_states.push((kind, state));
+    }
 }
 
 /// Give an environment variable as a path, or `None` if it is not set or empty.
@@ -827,5 +896,30 @@ mod tests {
             assert_eq!(threads, (cores - 1).min(MAX_THREADS));
         }
         assert_eq!(Settings::default().threads, threads);
+    }
+
+    #[test]
+    fn detail_states_are_apart_and_old_files_have_the_defaults() {
+        let old: Settings = ron::from_str("(device_panel_height: 240.0)").unwrap();
+        for (kind, hidden) in [
+            (TabKind::Session, false),
+            (TabKind::Arrangement, false),
+            (TabKind::Mixer, true),
+            (TabKind::Clip, true),
+        ] {
+            let state = old.detail_state(kind);
+            assert_eq!((state.hidden, state.height), (hidden, 240.0), "{kind:?}");
+        }
+        let mut new = old;
+        let state = DetailState {
+            hidden: false,
+            height: 400.0,
+        };
+        new.set_detail_state(TabKind::Mixer, state);
+        new.set_detail_state(TabKind::Mixer, state);
+        let text = ron::to_string(&new).unwrap();
+        let read: Settings = ron::from_str(&text).unwrap();
+        assert_eq!(read.detail_states, [(TabKind::Mixer, state)]);
+        assert!(read.detail_state(TabKind::Clip).hidden);
     }
 }

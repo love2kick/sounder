@@ -170,7 +170,7 @@ pub fn title(
 ) {
     let project = controller.project();
     let target = resolve_channel(controller, panel);
-    color_bar(ui, channel_color(project, target));
+    color_bar(ui, channel_color(project, target), 18.0);
     let mut selected = target;
     ComboBox::from_id_salt("device_channel")
         .selected_text(RichText::new(channel_name(project, target)).strong())
@@ -199,6 +199,31 @@ pub fn title(
         let place = summary.union(add.response.rect);
         map_banner(ui, controller, target, modulator, place, actions);
     }
+}
+
+/// Give the channel color and the text of the bar of hidden devices, for
+/// example "6 Bass · Synth · 3 effects".
+pub fn bar_title(
+    controller: &Controller,
+    panel: &mut DevicePanelUi,
+) -> (eframe::egui::Color32, String) {
+    let target = resolve_channel(controller, panel);
+    let project = controller.project();
+    let name = channel_name(project, target);
+    let summary = channel_summary(controller, target);
+    (channel_color(project, target), format!("{name} {summary}"))
+}
+
+/// Give the track color and the text of the bar of a hidden clip editor.
+pub fn clip_bar_title(
+    controller: &Controller,
+    track: TrackId,
+    clip: &str,
+) -> (eframe::egui::Color32, String) {
+    let target = ChannelTarget::Track(track);
+    let project = controller.project();
+    let name = channel_name(project, target);
+    (channel_color(project, target), format!("{name} · {clip}"))
 }
 
 /// Show the banner of the map mode of `modulator` over the texts in `place`: no
@@ -247,7 +272,7 @@ fn map_banner(
 pub fn clip_title(ui: &mut Ui, controller: &Controller, track: TrackId, clip: &str) {
     let project = controller.project();
     let target = ChannelTarget::Track(track);
-    color_bar(ui, channel_color(project, target));
+    color_bar(ui, channel_color(project, target), 18.0);
     ui.label(RichText::new(format!("{} · {clip}", channel_name(project, target))).strong());
     ui.label(channel_summary(controller, target));
 }
@@ -259,9 +284,9 @@ const MIN_BOX_WIDTH: f32 = 140.0;
 /// and to grab (the default solid bar is 6 points).
 const CHAIN_BAR_WIDTH: f32 = 10.0;
 
-/// Show the color bar of a channel at the start of the title row.
-fn color_bar(ui: &mut Ui, color: eframe::egui::Color32) {
-    let (bar, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
+/// Show the color bar of a channel at the start of a title row.
+pub fn color_bar(ui: &mut Ui, color: eframe::egui::Color32, height: f32) {
+    let (bar, _) = ui.allocate_exact_size(vec2(6.0, height), Sense::hover());
     ui.painter().rect_filled(bar, 1.0, color);
 }
 
@@ -995,9 +1020,9 @@ pub(crate) fn device_box(
     };
     if device.kind.is_modulator() {
         // The targets go to the right of the knobs: the box stays low.
-        ui.horizontal_top(|ui| {
+        sounder_ui::widgets::parts_row(ui, |ui, lines| {
             ui.vertical(|ui| knobs(ui, actions));
-            ui.separator();
+            lines.next(ui);
             modulators::show(ui, controller, device, actions);
         });
         return;

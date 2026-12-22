@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sounder_model::TrackId;
 
-use crate::settings::{DetailTab, ViewTab};
+use crate::settings::{DetailState, DetailTab, TabKind, ViewTab};
 
 /// The name of the file in the state folder.
 const FILE_NAME: &str = "project_views.ron";
@@ -38,8 +38,11 @@ pub struct ProjectView {
     pub track: Option<TrackId>,
     /// The tab of the detail area.
     pub detail: DetailTab,
-    /// The height of the detail area in points.
+    /// The height of the detail area in points. A view of a version before
+    /// `detail_states` has only this height.
     pub detail_height: f32,
+    /// The states of the detail area for the kinds of view tabs.
+    pub detail_states: Vec<(TabKind, DetailState)>,
 }
 
 /// The view of the project at `path`.
