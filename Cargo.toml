@@ -155,6 +155,42 @@ debug = "line-tables-only"
 debug = false
 opt-level = 2
 
+# The audio code runs in real time: without optimization the demo songs need more than
+# one core, and the play position does not move. Debug assertions and the allocation
+# check of the audio thread stay on.
+[profile.dev.package.sounder-core]
+opt-level = 2
+
+[profile.dev.package.sounder-dsp]
+opt-level = 2
+
+[profile.dev.package.sounder-engine]
+opt-level = 2
+
+[profile.dev.package.sounder-modkit]
+opt-level = 2
+
+[profile.dev.package.sounder-patch]
+opt-level = 2
+
+[profile.dev.package.sounder-synths]
+opt-level = 2
+
+[profile.dev.package.sounder-sketch]
+opt-level = 2
+
+[profile.dev.package.sounder-mono]
+opt-level = 2
+
+[profile.dev.package.sounder-supernova]
+opt-level = 2
+
+[profile.dev.package.sounder-fm6]
+opt-level = 2
+
+[profile.dev.package.sounder-workstation]
+opt-level = 2
+
 # A release build for local runs: `cargo build --profile fast` (target/fast/sounder).
 # Incremental builds and 16 codegen units make a rebuild after a one-line change in
 # `src/gui/session.rs` take 40 s instead of 76 s (phase 122).

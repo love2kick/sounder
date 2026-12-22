@@ -117,6 +117,9 @@ Build profiles for development (phase 122, i5-1145G7, 4 cores):
   takes 6.5 min instead of about 1 min. The window tests wait for a worker at least
   400 frames and at least 20 s (`WAIT_TIME`): the frames are faster with optimized
   dependencies, and 400 frames can end before an export of the unoptimized engine.
+- The dev profile also builds the audio crates (engine, DSP, synths) with
+  `opt-level = 2`. Without it, a big song needs more than one core in a debug
+  build. The debug assertions and the allocation check stay on.
 
 The frame budget test measures the time of the Sounder code of one frame (the
 mean of 200 frames) with the demo in each view (budget 1.5 ms) and with the

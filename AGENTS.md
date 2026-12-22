@@ -89,7 +89,8 @@ The CI (`.github/workflows/ci.yml`) runs format, clippy and
 | Synth plugin files for other hosts | `scripts/build-plugins.sh release` |
 
 `cargo test --workspace` takes about 6 minutes on 4 cores. The dependencies
-build with `opt-level = 2` in the dev profile. The `fast` profile program is
+and the audio crates (engine, DSP, synths) build with `opt-level = 2` in the dev
+profile. The `fast` profile program is
 about 12 % slower than `--release`: use `--release` or `dist` for
 measurements. Details are in [docs/development.md](docs/development.md#checks).
 

@@ -4431,7 +4431,7 @@ shortcuts.
 | `--device <ID>`        | Use the output device with this ID, for example `alsa:default`. |
 | `--block-size <FRAMES>`| Set the block size (16 to 8192 frames). Without this flag, the settings or the driver select the size. |
 | `--sample-rate <HZ>`   | Set the output sample rate. Without this flag, the settings or the device select it. |
-| `--threads <N>`        | Use N worker threads for the tracks (0 to 16, 0 = only the audio thread). Without this flag, the settings give the number (default 0). |
+| `--threads <N>`        | Use N worker threads for the tracks (0 to 16, 0 = only the audio thread). Without this flag, the settings give the number (default: the physical cores less one). |
 | `--cache-dir <PATH>`   | Set the folder for cache files of long audio files. Without this flag, the settings give the folder (default `sounder-cache` in the system temporary folder). |
 | `--stream-threshold <SECONDS>` | Audio files longer than this stream from disk. Without this flag, the settings give the value (default 60 seconds). |
 | `--console`            | Use text commands in the console. Without this flag, Sounder opens a window. |
@@ -4823,7 +4823,7 @@ says, find its test there and write the result.
 | Problem | Cause and fix |
 |---------|---------------|
 | "No audio output" in the status bar. | Sounder cannot open the output device. It tries again every 2 seconds. Select another device in the Settings, or close the program that uses the device. |
-| Clicks or gaps in the sound, "Underruns" goes up. | The engine is too slow for the block size. Look at the CPU load. Use a larger block size. Set the worker threads to 0 on a busy system. Remove effects from tracks. |
+| Clicks or gaps in the sound, "Underruns" goes up. | The engine is too slow for the block size. Look at the CPU load. Use a larger block size. Use the default number of worker threads (Settings → "Use N"). On a busy system, try 0. Remove effects from tracks. |
 | The window does not open ("cannot open the window"). | Sounder needs an X11 or Wayland session. Use `--console` without a display. |
 | The file dialog does not open. | The XDG desktop portal is missing. Install `xdg-desktop-portal`, or drop the files on the window. |
 | "Demo files not found". | The `demo` folder is not next to the program. Extract the full package, or start with `--no-demo`. |
