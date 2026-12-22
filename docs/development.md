@@ -153,7 +153,8 @@ saved window state: the window is not maximized, and Sounder does not save the
 window state of this run.
 `SOUNDER_FRAME_STATS=5` logs the frame times of the window every 5 s (frames,
 frame rate, mean, 95th percentile and maximum of the Sounder code time and of
-the full frame CPU time).
+the full frame CPU time). It also shows the frame rate in the info view, like
+the setting "Frame times".
 `SOUNDER_BROWSE` is the text in the browser search at the start. The first
 result is selected, as Enter in the search does.
 `SOUNDER_PALETTE` is the text in the command

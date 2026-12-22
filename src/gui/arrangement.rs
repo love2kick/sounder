@@ -57,8 +57,11 @@ use sounder_model::{
 };
 
 use super::actions::{Action, EditAction, RangeEdit};
+use sounder_ui::widgets::level_bar;
+
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::menus;
+use super::mixer::MeterDisplay;
 use super::theme::{Palette, on_color};
 use super::track_controls;
 use crate::audio_edit::SliceMode;
@@ -88,6 +91,16 @@ const LANE_HEIGHT: f32 = 46.0;
 
 /// The smallest clip row height that shows the buttons of the track header.
 const BUTTONS_HEIGHT: f32 = 48.0;
+
+/// The distance of the buttons from the top of the track header in points.
+const BUTTONS_TOP: f32 = 25.0;
+
+/// The smallest clip row height with a place for the CPU load of the track
+/// under the buttons: the default height has it.
+const LOAD_CELL_HEIGHT: f32 = 56.0;
+
+/// The width of the level meter at the right edge of a track header in points.
+const METER_WIDTH: f32 = 4.0;
 
 /// The height of the zone at the bottom edge of a track header that a drag
 /// takes as a change of the track height, in points.
@@ -803,6 +816,7 @@ pub fn show(
     ui: &mut Ui,
     controller: &Controller,
     state: &mut ArrangementUi,
+    meters: &MeterDisplay,
     keyboard_piano: bool,
     actions: &mut Vec<Action>,
 ) {
@@ -1101,7 +1115,7 @@ pub fn show(
     if show_tempo {
         tempo_lane(ui, controller, state, actions);
     }
-    track_headers(ui, controller, state, actions);
+    track_headers(ui, controller, state, meters, actions);
 
     // The play head over all rows.
     let x = state.x_of(settings.position);
@@ -2646,6 +2660,7 @@ fn track_headers(
     ui: &mut Ui,
     controller: &Controller,
     state: &mut ArrangementUi,
+    meters: &MeterDisplay,
     actions: &mut Vec<Action>,
 ) {
     let project = controller.project();
@@ -2686,6 +2701,7 @@ fn track_headers(
     for row in state.channel_rows.clone() {
         channel_header(ui, controller, state, row, column, actions);
     }
+    let mut levels = egui::Mesh::default();
     for (index, track) in project.tracks().iter().enumerate() {
         if project.is_hidden(track.id) {
             continue;
@@ -2775,7 +2791,7 @@ fn track_headers(
             });
             if track.routing.group && height >= BUTTONS_HEIGHT {
                 let fold = Rect::from_min_size(
-                    Pos2::new(row.right() - 26.0, row.top() + 26.0),
+                    Pos2::new(row.right() - 26.0, row.top() + BUTTONS_TOP),
                     Vec2::new(22.0, 20.0),
                 );
                 let text = if track.routing.folded { "▸" } else { "▾" };
@@ -2790,6 +2806,15 @@ fn track_headers(
                     )));
                 }
             }
+        }
+        if height >= BUTTONS_HEIGHT {
+            // One point stays free at the top and the bottom, between two tracks.
+            let bar = Rect::from_x_y_ranges(
+                row.right() - METER_WIDTH..=row.right(),
+                row.top() + 1.0..=row.bottom() - 1.0,
+            );
+            let sides = meters.get(&ChannelTarget::Track(track.id));
+            level_bar(ui, &mut levels, bar, &sides.copied().unwrap_or_default());
         }
         let name: String = track.name.chars().take(18).collect();
         if row.top() + 18.0 > column.top() {
@@ -2834,7 +2859,7 @@ fn track_headers(
             }
         }
         // A low track shows only its name.
-        let buttons_y = row.top() + 28.0;
+        let buttons_y = row.top() + BUTTONS_TOP;
         if height < BUTTONS_HEIGHT || buttons_y < column.top() || buttons_y + 20.0 > column.bottom()
         {
             continue;
@@ -2842,7 +2867,7 @@ fn track_headers(
         let button = |x: f32| {
             Rect::from_min_size(Pos2::new(row.left() + x, buttons_y), Vec2::new(28.0, 20.0))
         };
-        let kit = Rect::from_min_max(button(10.0).min, button(74.0).max);
+        let kit = Rect::from_min_max(button(6.0).min, button(70.0).max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(kit), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -2850,7 +2875,7 @@ fn track_headers(
                 track_controls::buttons(ui, controller, track, true, size, actions);
             });
         });
-        ui.put(button(106.0), |ui: &mut Ui| {
+        ui.put(button(101.0), |ui: &mut Ui| {
             ui.menu_button("A", |ui| {
                 ui.label(RichText::new("Add an automation lane").strong());
                 // The list of all targets is long: make it only while the menu is open.
@@ -2875,9 +2900,17 @@ fn track_headers(
         });
         // The badge of the instrument after the buttons, in a small font:
         // the header is narrow.
-        let place = Pos2::new(row.left() + 136.0, buttons_y + 10.0);
+        let place = Pos2::new(row.left() + 131.0, buttons_y + 10.0);
         super::synth_skin::paint_badge(ui, place, track, 8.0);
+        let load = Rect::from_min_max(
+            Pos2::new(row.left() + 10.0, buttons_y + 20.0),
+            Pos2::new(row.left() + 74.0, row.bottom()),
+        );
+        if height >= LOAD_CELL_HEIGHT && load.bottom() <= column.bottom() {
+            super::engine_load::track_cell(ui, controller, track.id, load, actions);
+        }
     }
+    ui.painter().with_clip_rect(column).add(levels);
 }
 
 /// Make the bottom edge of a track header (`row`, the header of the clip

@@ -128,7 +128,7 @@ pub fn track_menu(
 
 /// Show the freeze items of a track: "Freeze to audio" (or "Back to MIDI"
 /// for a frozen track), "Bounce to new track" and "Freeze all MIDI tracks".
-fn freeze_items(ui: &mut Ui, controller: &Controller, id: TrackId, actions: &mut Vec<Action>) {
+pub fn freeze_items(ui: &mut Ui, controller: &Controller, id: TrackId, actions: &mut Vec<Action>) {
     let busy = controller.is_rendering();
     let Some(track) = controller.project().track(id) else {
         return;

@@ -880,7 +880,7 @@ fn messages(notices: &[Notice]) -> Vec<String> {
     notices
         .iter()
         .map(|n| match n.kind {
-            NoticeKind::Info => n.text.clone(),
+            NoticeKind::Info | NoticeKind::Log => n.text.clone(),
             NoticeKind::Error => format!("Error: {}", n.text),
         })
         .collect()

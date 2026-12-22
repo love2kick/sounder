@@ -533,19 +533,13 @@ impl Controller {
             return;
         }
         self.mix.heavy_told = Some(now);
-        let mut tracks: Vec<(f32, &str)> = self
-            .project
-            .tracks()
-            .iter()
-            .filter(|t| !self.is_frozen(t.id))
-            .map(|t| (load.track(t.id), t.name.as_str()))
-            .filter(|(track_load, _)| *track_load > 0.0)
-            .collect();
-        tracks.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let names: Vec<String> = tracks
-            .iter()
-            .take(3)
-            .map(|(track_load, name)| format!("{name} {:.0} %", track_load * 100.0))
+        let names: Vec<String> = self
+            .heaviest_tracks(3)
+            .into_iter()
+            .filter_map(|id| {
+                let name = &self.project.track(id)?.name;
+                Some(format!("{name} {}", super::load::whole(load.track(id))))
+            })
             .collect();
         let costly = if names.is_empty() {
             String::new()
@@ -558,6 +552,35 @@ impl Controller {
             load.average * 100.0
         );
         self.notice(NoticeKind::Info, text);
+    }
+
+    /// Give at most `count` tracks that use the most CPU, the heaviest first.
+    /// Frozen tracks and tracks without a load are not in the list.
+    pub fn heaviest_tracks(&self, count: usize) -> Vec<TrackId> {
+        let mut tracks: Vec<(f32, TrackId)> = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|track| !self.is_frozen(track.id))
+            .map(|track| (self.load.track(track.id), track.id))
+            .filter(|(load, _)| *load > 0.0)
+            .collect();
+        tracks.sort_by(|a, b| b.0.total_cmp(&a.0));
+        tracks.into_iter().take(count).map(|(_, id)| id).collect()
+    }
+
+    /// Tell why "Freeze to audio" does not work for a track now, or `None`
+    /// if it works.
+    pub fn freeze_problem(&self, id: TrackId) -> Option<String> {
+        if self.is_rendering() {
+            return Some("A render runs. Wait for it to end".to_owned());
+        }
+        if self.project.track(id).is_some_and(|track| !track.is_midi()) {
+            return Some(
+                "Only a MIDI track can be frozen. Bypass effects of this track".to_owned(),
+            );
+        }
+        self.check_render(id, RenderMode::Freeze).err()
     }
 
     /// Tell if a track is a frozen track: an audio track with an original to unfreeze.
@@ -2300,8 +2323,8 @@ mod tests {
         c.take_notices();
         c.load.playing = true;
         c.load.average = 0.9;
-        c.load.tracks.insert(a, 0.3);
-        c.load.tracks.insert(b, 0.5);
+        c.load.add_track(a, 0.3, Instant::now());
+        c.load.add_track(b, 0.5, Instant::now());
         let start = Instant::now();
         c.check_heavy(start);
         c.check_heavy(start + Duration::from_secs(4));
@@ -2317,6 +2340,11 @@ mod tests {
         );
         c.check_heavy(start + Duration::from_secs(20));
         assert!(c.take_notices().is_empty(), "one notice in two minutes");
+        assert_eq!(c.heaviest_tracks(3), [b, a]);
+        assert_eq!(c.heaviest_tracks(1), [b]);
+        assert_eq!(c.freeze_problem(b), None);
+        let audio = c.project.add_track("audio");
+        assert!(c.freeze_problem(audio).unwrap().contains("MIDI track"));
     }
 
     #[test]

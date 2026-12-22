@@ -27,6 +27,7 @@ mod curves;
 mod devices;
 mod dnd;
 mod drums;
+mod engine_load;
 mod envelope;
 mod file;
 mod fm_routing;
@@ -106,6 +107,7 @@ use crate::settings::{
 use actions::{AUDIO_EXTENSIONS, Action, EditAction, RangeEdit};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
+use engine_load::EngineFix;
 use file::{Answer, FileRequest, FileUi, MissingAnswer, Pending};
 use info::Hint;
 use keyboard::{ComputerKeyboard, KeyNote};
@@ -146,9 +148,6 @@ const WHATS_NEW_SHORT: usize = 5;
 
 /// The rise speed of the limiter display after a gain reduction, in dB for each second.
 const LIMITER_RELEASE_DB_PER_SECOND: f32 = 20.0;
-
-/// The engine load (peak of one block) from which the status bar shows a warning.
-const HIGH_LOAD: f32 = 0.8;
 
 /// The smallest height of the detail area in points.
 const MIN_PANEL_HEIGHT: f32 = 120.0;
@@ -438,6 +437,8 @@ struct SounderApp {
     /// text on the system clipboard, so the next Ctrl+V comes as a key.
     copy_key: bool,
     meters: MeterDisplay,
+    /// The warning about the engine load and its popup.
+    engine_load: engine_load::EngineLoadUi,
     /// The limiter gain that the display shows.
     limiter_gain: f32,
     last_frame: Instant,
@@ -563,6 +564,7 @@ impl SounderApp {
             project_loads: controller.project_loads(),
             controller: Some(controller),
             meters: MeterDisplay::new(),
+            engine_load: engine_load::EngineLoadUi::default(),
             limiter_gain: 1.0,
             last_frame: Instant::now(),
             log: messages::Log::default(),
@@ -1225,8 +1227,40 @@ impl SounderApp {
         }
     }
 
-    /// Keep a message in the log and show it as a toast.
+    /// Make the engine lighter as the user chose in the popup of the load
+    /// warning. A new number of threads or block size goes into the settings.
+    fn fix_engine(&mut self, controller: &mut Controller, fix: EngineFix) {
+        let result = match fix {
+            EngineFix::Threads(threads) => {
+                self.update_settings(move |s| s.threads = threads);
+                controller.set_threads(threads)
+            }
+            EngineFix::BlockSize(size) => {
+                self.update_settings(move |s| s.block_size = Some(size));
+                controller.set_block_size(size);
+                Ok(())
+            }
+            EngineFix::StopAllSound => {
+                controller.stop_all_sound();
+                Ok(())
+            }
+        };
+        self.engine_load.open = false;
+        if let Err(text) = result {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
+        }
+    }
+
+    /// Keep a message in the log and show it as a toast. A result that no
+    /// person waits for goes into the log only.
     fn add_notice(&mut self, notice: Notice) {
+        if notice.kind == NoticeKind::Log {
+            self.log.push(notice);
+            return;
+        }
         self.toast = Some(Toast {
             text: notice.text.clone(),
             kind: notice.kind,
@@ -2029,7 +2063,7 @@ impl SounderApp {
     ) {
         let settings = controller.settings();
         match shortcut {
-            Shortcut::PlayStop => actions.push(if settings.playing {
+            Shortcut::PlayStop => actions.push(if controller.wants_play() {
                 Action::Stop
             } else {
                 Action::Play
@@ -2204,11 +2238,8 @@ impl SounderApp {
         let load = controller.cpu_load();
         let threads = controller.threads();
         let text = load.status_text(threads);
-        let color = if load.peak >= HIGH_LOAD {
-            theme::Palette::of_ui(ui).error
-        } else {
-            ui.visuals().text_color()
-        };
+        let color =
+            engine_load::level_color(ui, load.level(Instant::now()), ui.visuals().text_color());
         // A cell of the longest load text: the status texts after it stay in place.
         let widest = if threads == 0 {
             "CPU 100 %".to_owned()
@@ -2220,6 +2251,7 @@ impl SounderApp {
             format!(
                 "The engine processing time as a part of the audio time: {} on \
              the audio thread, peak {}. Each worker thread: {} of the audio time. \
+             The workers are idle while the audio thread can do the work alone. \
              At 100 % on the audio thread the output has gaps.",
                 percent(load.average),
                 percent(load.peak),
@@ -2227,8 +2259,7 @@ impl SounderApp {
             )
         });
         ui.separator();
-        let text = format!("Underruns: {}", controller.xruns());
-        sounder_ui::cell::fixed_label(ui, &text, "Underruns: 0000", ui.visuals().text_color());
+        engine_load::underruns(ui, controller, &mut self.engine_load);
         let pending = controller.pending_imports();
         if pending > 0 {
             ui.separator();
@@ -2714,6 +2745,18 @@ fn plugin_scan_text(progress: Option<&crate::controller::ScanState>) -> String {
     )
 }
 
+/// Give the times of the transport bar and the state of the Play button.
+fn play_state(controller: &Controller) -> transport::PlayState {
+    let timeline = controller.tempo_timeline_48k();
+    let seconds = |ticks: f64| timeline.ticks_to_samples(ticks) / 48_000.0;
+    let settings = controller.settings();
+    transport::PlayState {
+        position: seconds(settings.position),
+        length: seconds(controller.project().arrangement_end(settings.tempo)),
+        waits: controller.play_waits(Instant::now()),
+    }
+}
+
 /// Give the short audio text of the status bar, for example "48 kHz · 240".
 fn audio_text(sample_rate: u32, block_size: Option<u32>) -> String {
     let rate = f64::from(sample_rate) / 1000.0;
@@ -2931,6 +2974,9 @@ impl eframe::App for SounderApp {
                 if let Some(request) = file::menu(ui, &mut self.file, |ui| {
                     menu_keys = edit_menu(ui, &mut actions);
                     view_choice = view_menu(ui, zoom, fullscreen);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        engine_load::show(ui, &controller, &mut self.engine_load, &mut actions);
+                    });
                 }) {
                     file_request = Some(request);
                 }
@@ -2957,6 +3003,7 @@ impl eframe::App for SounderApp {
                     controller.settings(),
                     controller.project().song().scale,
                     automation,
+                    play_state(&controller),
                     &mut actions,
                 );
                 ui.add_space(4.0);
@@ -2968,8 +3015,14 @@ impl eframe::App for SounderApp {
         });
         self.bottom_top = status.response.rect.top();
         if self.settings.saved().show_info {
-            let meter = self.frame_meter.text();
-            let info = info::panel(ui, self.info_text.as_deref(), self.info_area, &meter);
+            let times = self.settings.saved().show_frame_times || self.frame_stats.is_some();
+            let meter = times.then(|| self.frame_meter.text());
+            let info = info::panel(
+                ui,
+                self.info_text.as_deref(),
+                self.info_area,
+                meter.as_deref(),
+            );
             self.bottom_top = self.bottom_top.min(info.top());
         }
         if let Some(startup) = self.startup.take() {
@@ -3158,6 +3211,7 @@ impl eframe::App for SounderApp {
                 ui,
                 &controller,
                 &mut self.arrangement,
+                &self.meters,
                 self.keyboard.enabled,
                 &mut actions,
             ),
@@ -3492,6 +3546,10 @@ impl eframe::App for SounderApp {
                             text,
                         }),
                     }
+                    continue;
+                }
+                Action::EngineFix(fix) => {
+                    self.fix_engine(&mut controller, fix);
                     continue;
                 }
                 Action::OpenRecordedClip(open) => {

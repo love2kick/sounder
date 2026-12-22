@@ -315,7 +315,12 @@ fn track_strip(
         } else {
             audio_controls(ui, track, actions);
         }
-        cpu_line(ui, load.track(track.id), controller.is_frozen(track.id));
+        cpu_line(
+            ui,
+            load.track(track.id),
+            load.is_heavy(track.id, std::time::Instant::now()),
+            controller.is_frozen(track.id),
+        );
         // A short mixer area puts the routing, the devices and the sends into
         // a fold: the fader keeps its room.
         let details = |ui: &mut Ui, actions: &mut Vec<Action>| {
@@ -761,20 +766,17 @@ fn routing_row(
     });
 }
 
-/// A track load from which the CPU text of a strip has the warning color.
-const HEAVY_TRACK: f32 = 0.10;
-
-/// Show the CPU load of a track, in the warning color above [`HEAVY_TRACK`],
-/// or "Frozen" for a frozen track.
-fn cpu_line(ui: &mut Ui, load: f32, frozen: bool) {
+/// Show the CPU load of a track, in the warning color for a heavy track, or
+/// "Frozen" for a frozen track.
+fn cpu_line(ui: &mut Ui, load: f32, heavy: bool, frozen: bool) {
     if frozen {
         ui.weak("Frozen · CPU low")
             .hint("The track plays its audio. Unfreeze it in the track menu to edit it");
         return;
     }
     let text = format!("CPU {}", percent(load));
-    let label = if load >= HEAVY_TRACK {
-        ui.colored_label(ui.visuals().warn_fg_color, text)
+    let label = if heavy {
+        ui.colored_label(super::theme::Palette::of_ui(ui).warning, text)
     } else {
         ui.label(text)
     };

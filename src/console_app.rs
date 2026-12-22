@@ -60,7 +60,7 @@ pub fn run(mut controller: Controller) {
 fn print_notices(controller: &mut Controller) {
     for notice in controller.take_notices() {
         match notice.kind {
-            NoticeKind::Info => say!("{}", notice.text),
+            NoticeKind::Info | NoticeKind::Log => say!("{}", notice.text),
             NoticeKind::Error => say!("Error: {}", notice.text),
         }
     }

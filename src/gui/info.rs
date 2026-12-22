@@ -150,13 +150,20 @@ fn one_line(text: &str) -> String {
 }
 
 /// Show the info view in a bottom panel of `ui`, with the frame rate text `meter` on the right.
-pub fn panel(ui: &mut Ui, text: Option<&str>, area: Option<Area>, meter: &str) -> egui::Rect {
+pub fn panel(
+    ui: &mut Ui,
+    text: Option<&str>,
+    area: Option<Area>,
+    meter: Option<&str>,
+) -> egui::Rect {
     egui::Panel::bottom("info-view").show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(meter).on_hover_text(
-                    "The frames per second of the window and the time of the Sounder code in one frame",
-                );
+                if let Some(meter) = meter {
+                    ui.weak(meter).on_hover_text(
+                        "The frames per second of the window and the time of the Sounder code in one frame",
+                    );
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     show(ui, text, area);
                 });

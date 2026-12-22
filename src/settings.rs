@@ -274,6 +274,8 @@ pub struct Settings {
     pub browser_window: bool,
     /// Tells if the info view under the window shows what the control under the pointer does.
     pub show_info: bool,
+    /// Tells if the info view shows the frame rate and the frame time of the window.
+    pub show_frame_times: bool,
     /// The user folders with samples, kits and presets that the browser shows.
     pub user_folders: Vec<PathBuf>,
     /// The browser items that the user marked as favorites (see `BrowserItem::key`).
@@ -420,6 +422,7 @@ impl Default for Settings {
             show_browser: true,
             browser_window: false,
             show_info: true,
+            show_frame_times: false,
             user_folders: Vec::new(),
             favorites: Vec::new(),
             recent: Vec::new(),
@@ -614,6 +617,7 @@ mod tests {
             show_browser: false,
             browser_window: true,
             show_info: false,
+            show_frame_times: true,
             detail_tab: DetailTab::Clip,
             side_by_side: true,
             open_recorded_clip: false,

@@ -434,6 +434,11 @@ impl EngineHandle {
             .map_err(|rtrb::PushError::Full(c)| c)
     }
 
+    /// The number of commands that the command queue can take now.
+    pub fn free_commands(&self) -> usize {
+        self.commands.slots()
+    }
+
     /// Give the next status message, or `None` if the status queue is empty.
     pub fn pop_status(&mut self) -> Option<Status> {
         self.status.pop().ok()

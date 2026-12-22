@@ -455,7 +455,7 @@ impl Controller {
             let retry = self.plugins.has_missing();
             self.plugins.set_scan_running(false);
             self.plugins.set_catalog(catalog);
-            self.notice(NoticeKind::Info, text);
+            self.notice(NoticeKind::Log, text);
             if retry {
                 self.rebuild_graph();
             }

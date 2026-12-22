@@ -43,6 +43,7 @@ mod devices;
 mod drop_plan;
 mod drums;
 mod edits;
+mod engine_link;
 mod feedback;
 mod hardware;
 mod keys;
@@ -82,7 +83,7 @@ pub use clips::MAX_CLIP_BARS;
 pub use devices::DeviceChoice;
 pub use drop_plan::DropPlan;
 pub use feedback::VoiceTime;
-pub use load::{CpuLoad, percent};
+pub use load::{CpuLoad, LoadLevel, percent, whole};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
 pub use mixing::{
@@ -126,6 +127,9 @@ const DEFAULT_PLUGIN_BLOCK: u32 = 1024;
 pub enum NoticeKind {
     /// Information, for example a loaded file.
     Info,
+    /// A result that no person waits for, for example the plugin scan of the
+    /// start. It goes to the "Messages" window only.
+    Log,
     /// An error, for example a file that cannot be decoded.
     Error,
 }
@@ -275,6 +279,8 @@ pub struct Controller {
     /// The real-time priority of the audio thread and the workers.
     realtime: Realtime,
     load: CpuLoad,
+    /// The transport commands that wait for the engine.
+    link: engine_link::EngineLink,
     scenes: scenes::SceneState,
     /// The device that [`Controller::copy_device`] copied.
     device_clipboard: Option<DeviceModel>,
@@ -337,6 +343,7 @@ impl Controller {
             pool: None,
             realtime: Realtime::default(),
             load: CpuLoad::default(),
+            link: engine_link::EngineLink::default(),
             scenes: scenes::SceneState::default(),
             device_clipboard: None,
             feedback: feedback::Feedback::default(),
@@ -413,9 +420,9 @@ impl Controller {
         self.start_waiting_imports(rate);
         // The new engine starts without session clips. It reports its state.
         self.session.clear();
-        if let Some(gain) = self.cue {
-            self.send(Command::SetCue(Some(gain)));
-        }
+        // The loads of the old engine say nothing about the new one.
+        self.load = CpuLoad::default();
+        self.link.new_engine();
 
         let output = device.start(move |buffer, channels| engine.process(buffer, channels))?;
 
@@ -441,7 +448,10 @@ impl Controller {
             self.rebuild_graph();
         }
         self.restart_at = None;
-        // The new engine starts without the MIDI states that are not in the project.
+        // The new engine starts without the states that are not in the project.
+        if let Some(gain) = self.cue {
+            self.send(Command::SetCue(Some(gain)));
+        }
         self.send_clock_settings();
         self.send(Command::SetOverdub(self.overdub()));
         self.keys.engine_restarted();
@@ -457,6 +467,7 @@ impl Controller {
     /// finished imports, restart a lost output and follow the default device.
     pub fn tick(&mut self) {
         self.read_engine_status();
+        self.send_waiting();
         self.check_heavy(Instant::now());
         self.spectrum_tick();
         self.handle_plugins();
@@ -495,9 +506,13 @@ impl Controller {
     }
 
     /// The time of the next job of [`Controller::tick`] that must not wait
-    /// for the next idle frame of the window: a restart of the output.
+    /// for the next idle frame of the window: a restart of the output, the
+    /// commands that wait for the engine, or the "Wait" of the Play button.
     pub fn next_due(&self) -> Option<Instant> {
-        self.restart_at
+        [self.restart_at, self.link_due()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     // --- State for the views ---
@@ -604,6 +619,24 @@ impl Controller {
         }
     }
 
+    /// Use another block size in frames. It starts the audio output again. If
+    /// the device does not take the size, the driver chooses it.
+    pub fn set_block_size(&mut self, frames: u32) {
+        self.set_output_request(OutputRequest {
+            block_size: Some(frames),
+            ..self.request.clone()
+        });
+    }
+
+    /// The block size of the output in frames, else the size that the user
+    /// asked for, or `None` if only the driver knows it.
+    pub fn block_size(&self) -> Option<u32> {
+        self.audio
+            .as_ref()
+            .and_then(|audio| audio.output.block_size())
+            .or(self.request.block_size)
+    }
+
     /// Set the length in seconds above which new imports stream from disk.
     pub fn set_stream_threshold(&mut self, seconds: f64) {
         self.importer.set_stream_threshold(seconds);
@@ -664,11 +697,13 @@ impl Controller {
     /// Start to play from the current position.
     pub fn play(&mut self) {
         self.note_play_owner();
+        self.expect_play();
         self.send(Command::Play);
     }
 
     /// Stop. If the transport is already stopped, go to the start.
     pub fn stop(&mut self) {
+        self.link.play_sent = None;
         self.send(Command::Stop);
     }
 
@@ -1514,6 +1549,9 @@ impl Controller {
                     self.record.count_in_beats = block.count_in;
                     self.settings.position = block.position;
                     self.settings.playing = block.playing;
+                    if block.playing {
+                        self.link.play_sent = None;
+                    }
                     timings.push(block);
                     if stopped {
                         stops = true;
@@ -1531,7 +1569,7 @@ impl Controller {
                     hold[1] = hold[1].max(levels.peak[1]);
                 }
                 Status::TrackLoad(track, load) => {
-                    self.load.tracks.insert(track, load);
+                    self.load.add_track(track, load, Instant::now());
                 }
                 Status::Device(id, status) => self.feedback.device(id, status),
                 Status::Instrument(track, status) => {
@@ -1869,6 +1907,7 @@ impl Controller {
                 match event {
                     StreamEvent::Xrun => {
                         self.xruns += 1;
+                        self.load.add_underrun(Instant::now());
                         tracing::debug!(total = self.xruns, "Buffer underrun");
                     }
                     StreamEvent::Rerouted => tracing::info!("The driver moved the audio stream"),
@@ -1893,12 +1932,27 @@ impl Controller {
     /// available, use the default device.
     fn try_restart(&mut self) {
         let result = self.start_audio().or_else(|error| {
-            if self.request.device_id.is_none() {
+            if self.request.device_id.is_none() || self.refused_block_size(&error).is_some() {
                 return Err(error);
             }
             tracing::warn!(%error, "Requested output device not available. Using the default device");
             self.request.device_id = None;
             self.start_audio()
+        });
+        let result = result.or_else(|error| {
+            let Some(size) = self.refused_block_size(&error) else {
+                return Err(error);
+            };
+            self.request.block_size = None;
+            self.start_audio()?;
+            self.notice(
+                NoticeKind::Error,
+                format!(
+                    "The audio device does not take a block size of {size} frames. \
+                     Sounder uses the block size of the driver."
+                ),
+            );
+            Ok(())
         });
         match result {
             Ok(()) => {
@@ -1910,6 +1964,16 @@ impl Controller {
                 self.restart_at = Some(Instant::now() + RESTART_INTERVAL);
             }
         }
+    }
+
+    /// Give the block size of the request if `error` says that the device does
+    /// not take it.
+    fn refused_block_size(&self, error: &anyhow::Error) -> Option<u32> {
+        let refused = matches!(
+            error.downcast_ref(),
+            Some(audio::AudioError::BlockSizeOutOfRange { .. })
+        );
+        self.request.block_size.filter(|_| refused)
     }
 
     /// Restart the output when the system changes its default device.
@@ -1931,8 +1995,6 @@ impl Controller {
         }
     }
 
-    /// Send a command to the engine. If the output does not run, the next
-    /// engine gets the state from `settings` and `project`.
     /// The link of the audio input to the engine, or `None` if the output does not run.
     fn input_link(&self) -> Option<Arc<sounder_core::input::InputLink>> {
         self.audio.as_ref().map(|audio| audio.engine.input_link())
@@ -1955,17 +2017,6 @@ impl Controller {
     /// output is on and the output device has 4 or more channels.
     pub fn cue_active(&self) -> bool {
         self.cue.is_some() && self.device_info().is_some_and(|d| d.channels >= 4)
-    }
-
-    fn send(&mut self, command: Command) {
-        let Some(audio) = &mut self.audio else {
-            #[cfg(test)]
-            self.sent.push(format!("{command:?}"));
-            return;
-        };
-        if let Err(command) = audio.engine.send(command) {
-            tracing::warn!(?command, "Engine command queue is full. Command dropped");
-        }
     }
 }
 

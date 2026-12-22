@@ -23,6 +23,13 @@ use sounder_model::PluginFormat;
 /// The block sizes that the window offers, in frames.
 const BLOCK_SIZES: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
 
+/// Give the next larger block size after `current` (frames), or `None` if no
+/// larger one is offered. An unknown size (`None`) counts as 512 frames.
+pub fn next_block_size(current: Option<u32>) -> Option<u32> {
+    let current = current.unwrap_or(512);
+    BLOCK_SIZES.into_iter().find(|&size| size > current)
+}
+
 /// The sample rates that the window offers, in Hz.
 const SAMPLE_RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
 
@@ -523,6 +530,14 @@ impl SettingsUi {
                 "The frames per second of the window while the transport plays. A lower rate \
                  uses less CPU, the play head and the meters move less smoothly.",
             );
+            ui.end_row();
+
+            ui.label("Frame times");
+            ui.checkbox(
+                &mut self.draft.show_frame_times,
+                "Show the frame rate in the info view",
+            )
+            .hint("The frames per second of the window and the time of one frame, for tests");
             ui.end_row();
 
             ui.label("Clip editor");

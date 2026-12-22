@@ -66,6 +66,8 @@ pub enum Action {
     AddTrack(NewTrack, Option<TrackId>),
     /// Put a copy of a track directly after it.
     DuplicateTrack(TrackId),
+    /// Make the engine lighter: threads, block size, or stop all sound.
+    EngineFix(super::engine_load::EngineFix),
     /// Freeze each MIDI track that is not frozen, as one undo step.
     FreezeAllMidi,
     /// Change the routing of the mix: groups, outputs, inputs, side-chains.
@@ -831,6 +833,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::ShowDetail(_)
         | Action::EditNotes(_)
         | Action::OpenRecordedClip(_)
+        | Action::EngineFix(_)
         | Action::OpenRecentProject(_)
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)

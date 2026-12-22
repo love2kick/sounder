@@ -1,7 +1,10 @@
 //! The transport bar: play, stop, position, tempo, time signature, metronome,
 //! loop and the recording buttons with the "Record" menu.
 
-use eframe::egui::{Button, ComboBox, DragValue, Id, RichText, Ui};
+use eframe::egui::{
+    Align2, Button, Color32, ComboBox, DragValue, Id, Response, RichText, Role, Sense, TextStyle,
+    Ui, WidgetInfo, vec2,
+};
 use sounder_core::midi::{NOTE_NAMES, Scale};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, MusicalPosition, TimeSignature};
 use sounder_engine::{EngineSettings, Quantization};
@@ -9,6 +12,7 @@ use sounder_model::ProjectScale;
 use sounder_ui::cell;
 
 use super::actions::{Action, EditAction, loop_bars};
+use super::theme::Palette;
 use crate::gui::info::Hint;
 
 /// The denominators that the time signature menu offers.
@@ -49,12 +53,82 @@ pub struct RecordButtons {
     pub open_recorded_clip: bool,
 }
 
+/// The times and the state of the engine for the transport bar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayState {
+    /// The play position in seconds.
+    pub position: f64,
+    /// The end of the last clip of the arrangement in seconds.
+    pub length: f64,
+    /// Tells if a Play waits for the engine.
+    pub waits: bool,
+}
+
+/// Give a time as minutes and seconds, for example `3:07`.
+fn time_text(seconds: f64) -> String {
+    let seconds = seconds.max(0.0) as u64;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// Show the Play button. Its width is the same with "Play" and "Wait".
+fn play_button(ui: &mut Ui, playing: bool, waits: bool) -> Response {
+    const PLAY: &str = "▶ Play";
+    const WAIT: &str = "▶ Wait";
+    let font = TextStyle::Button.resolve(ui.style());
+    let width = [PLAY, WAIT].map(|text| {
+        let painter = ui.painter();
+        let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
+        galley.size().x
+    });
+    let width = width[0].max(width[1]) + ui.spacing().button_padding.x * 2.0;
+    let palette = Palette::of_ui(ui);
+    let (text, hint) = if waits {
+        (
+            RichText::new(WAIT).color(palette.warning),
+            "The engine did not start to play yet: it is overloaded, or the audio output \
+             starts. The song plays when the engine is ready. Stop cancels it",
+        )
+    } else {
+        (RichText::new(PLAY), "Play (Space)")
+    };
+    let button = Button::new(text)
+        .selected(playing)
+        .min_size(vec2(width.ceil(), 0.0));
+    let response = ui.add(button);
+    if waits {
+        super::engine_load::button_frame(ui, &response, palette.warning);
+    }
+    response.hint(hint)
+}
+
+/// Show the play position and the song length as `min:sec`, one above the
+/// other, in a cell for `999:59`.
+fn time_cell(ui: &mut Ui, play: PlayState) {
+    let font = super::small_mono(ui.style());
+    let digit =
+        ui.painter()
+            .layout_no_wrap("000:00".to_owned(), font.clone(), Color32::PLACEHOLDER);
+    let size = vec2(digit.size().x.ceil(), ui.spacing().interact_size.y);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let (position, length) = (time_text(play.position), time_text(play.length));
+    let text = format!("Time {position} of {length}");
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), &text));
+    let visuals = ui.visuals();
+    let (strong, normal) = (visuals.strong_text_color(), visuals.text_color());
+    let painter = ui.painter();
+    let center = rect.right_center();
+    painter.text(center, Align2::RIGHT_BOTTOM, position, font.clone(), strong);
+    painter.text(center, Align2::RIGHT_TOP, length, font, normal);
+    response.hint("The play position and the song length (the end of the last clip) in min:sec");
+}
+
 /// Show the transport bar. Add the actions of the user to `actions`.
 pub fn show(
     ui: &mut Ui,
     settings: &EngineSettings,
     scale: Option<ProjectScale>,
     automation: RecordButtons,
+    play: PlayState,
     actions: &mut Vec<Action>,
 ) {
     // A narrow window puts the last controls on a second line. A small
@@ -64,11 +138,7 @@ pub fn show(
         if ui.button("⏮").hint("Go to bar 1").clicked() {
             actions.push(Action::ToStart);
         }
-        if ui
-            .add(Button::new("▶ Play").selected(settings.playing))
-            .hint("Play (Space)")
-            .clicked()
-        {
+        if play_button(ui, settings.playing, play.waits).clicked() {
             actions.push(Action::Play);
         }
         if ui
@@ -89,8 +159,9 @@ pub fn show(
             MusicalPosition::from_ticks(settings.position, signature).to_string()
         };
         let position = format!("{position:>10}");
-        ui.label(RichText::new(position).monospace().size(20.0))
+        ui.label(RichText::new(position).monospace().size(17.0))
             .hint("Position: bar.beat.tick. During a count-in: the beats that are left.");
+        time_cell(ui, play);
 
         ui.separator();
         let mut tempo = settings.tempo;
@@ -121,13 +192,11 @@ pub fn show(
         signature_controls(ui, signature, actions);
         scale_menu(ui, scale, actions);
 
-        ui.separator();
         let mut metronome = settings.metronome;
         if ui.toggle_value(&mut metronome, "Metronome").changed() {
             actions.push(Action::Metronome(metronome));
         }
 
-        ui.separator();
         loop_controls(ui, settings, actions);
 
         ui.separator();
@@ -283,7 +352,7 @@ fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>
 
 /// The project scale: a menu with "No scale" and each root and scale.
 fn scale_menu(ui: &mut Ui, scale: Option<ProjectScale>, actions: &mut Vec<Action>) {
-    // A short text keeps the transport bar on one row: "Am", "C", "D dor".
+    // A short text keeps the transport bar on one row: "Key Am", "Key D dor".
     let text = scale.map_or_else(
         || "Key".to_owned(),
         |s| {
@@ -302,7 +371,7 @@ fn scale_menu(ui: &mut Ui, scale: Option<ProjectScale>, actions: &mut Vec<Action
                 Scale::Blues => " blues",
                 Scale::Chromatic => " chrom",
             };
-            format!("{}{mode}", NOTE_NAMES[usize::from(s.root % 12)])
+            format!("Key {}{mode}", NOTE_NAMES[usize::from(s.root % 12)])
         },
     );
     ui.menu_button(text, |ui| {
@@ -411,8 +480,8 @@ fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Actio
 fn nudge_buttons(ui: &mut Ui, actions: &mut Vec<Action>) {
     let mut direction = 0;
     for (label, value, text) in [
-        ("◀", -1, "Hold to play a little slower (nudge down)"),
-        ("▶", 1, "Hold to play a little faster (nudge up)"),
+        ("−3 %", -1, "Hold to play 3 % slower (nudge down)"),
+        ("+3 %", 1, "Hold to play 3 % faster (nudge up)"),
     ] {
         let response = ui.small_button(label).hint(text);
         if response.is_pointer_button_down_on() {
@@ -424,5 +493,18 @@ fn nudge_buttons(ui: &mut Ui, actions: &mut Vec<Action>) {
     if direction != previous {
         ui.data_mut(|d| d.insert_temp(id, direction));
         actions.push(Action::Nudge(direction));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_show_minutes_and_seconds() {
+        assert_eq!(time_text(0.0), "0:00");
+        assert_eq!(time_text(67.9), "1:07");
+        assert_eq!(time_text(3_600.0), "60:00");
+        assert_eq!(time_text(-1.0), "0:00");
     }
 }

@@ -149,6 +149,21 @@ pub struct MeterSide {
     pub rms: MeterBallistics,
 }
 
+/// Add a narrow level meter to `mesh`: the peak level of the louder side as
+/// one bar in `rect`, on the scale of [`stereo_meter`]. One mesh for all
+/// meters of a view costs less to draw than one widget for each meter.
+pub fn level_bar(ui: &Ui, mesh: &mut egui::Mesh, rect: Rect, sides: &[MeterSide; 2]) {
+    let level = sides[0].peak.level_db.max(sides[1].peak.level_db);
+    mesh.add_colored_rect(rect, meter_background(ui));
+    if level > METER_MIN_DB {
+        let top = level_y(rect, level);
+        mesh.add_colored_rect(
+            Rect::from_min_max(pos2(rect.left(), top), rect.right_bottom()),
+            zone_color(level),
+        );
+    }
+}
+
 /// Show a stereo meter: one bar for each side.
 ///
 /// The bar is the RMS level. The thin bright line is the peak level. The

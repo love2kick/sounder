@@ -5354,6 +5354,30 @@ fn mean_ui_ms(harness: &mut Harness<'static, SounderApp>) -> f64 {
     total / BUDGET_FRAMES as f64
 }
 
+/// The tracks of [`many_tracks_window`].
+const MANY_TRACKS: usize = 64;
+
+/// Make a window of the Arrangement view with [`MANY_TRACKS`] tracks, so high
+/// that each track header shows. Each track is heavy: the headers show their load.
+fn many_tracks_window() -> Harness<'static, SounderApp> {
+    let mut harness = window();
+    let live = controller_mut(&mut harness);
+    while live.project().tracks().len() < MANY_TRACKS {
+        live.add_track(crate::controller::NewTrack::Midi(None), None)
+            .expect("the track comes");
+    }
+    let ids: Vec<TrackId> = live.project().tracks().iter().map(|t| t.id).collect();
+    let later = std::time::Instant::now() + Duration::from_secs(60);
+    for id in ids {
+        live.cpu_load_mut().add_track(id, 0.2, later);
+    }
+    harness.state_mut().view = View::Arrangement;
+    harness.set_size(Vec2::new(1920.0, 5000.0));
+    frames(&mut harness, 5);
+    assert_eq!(rects_of(&harness, "CPU 20 %").len(), MANY_TRACKS);
+    harness
+}
+
 /// P-4: the mean `ui` time of the demo in each view (budget 1.5 ms) and with
 /// each synth window in the device area (budget 2.5 ms). Prints a table.
 /// A timing test: run it with `cargo test --release -- --ignored frame_budget`.
@@ -5362,6 +5386,8 @@ fn mean_ui_ms(harness: &mut Harness<'static, SounderApp>) -> f64 {
 fn frame_budget() {
     const VIEW_BUDGET: f64 = 1.5;
     const SYNTH_BUDGET: f64 = 2.5;
+    /// All headers show, in a window that no screen has: the worst case.
+    const MANY_TRACKS_BUDGET: f64 = 2.5;
     let mut harness = window();
     let mut rows = Vec::new();
     for view in [View::Session, View::Arrangement, View::Mixer] {
@@ -5376,6 +5402,12 @@ fn frame_budget() {
     each_synth(&mut harness, |harness, _, synth| {
         rows.push((format!("Synth {synth}"), mean_ui_ms(harness), SYNTH_BUDGET));
     });
+    let mut harness = many_tracks_window();
+    rows.push((
+        format!("View Arrangement, {MANY_TRACKS} tracks"),
+        mean_ui_ms(&mut harness),
+        MANY_TRACKS_BUDGET,
+    ));
     println!("| Window | Mean ui (ms) | Budget (ms) |\n|---|---|---|");
     for (name, mean, budget) in &rows {
         let mark = if mean > budget { " OVER" } else { "" };
@@ -6386,4 +6418,296 @@ fn a_knob_of_a_rack_chain_instrument_takes_no_new_lfo() {
     assert_eq!(controller(&harness).history_labels().0.len(), steps);
     let devices = controller(&harness).project().devices(channel).unwrap();
     assert!(devices.is_empty());
+}
+
+/// Give the engine of the window blocks of `load` for the next 2 s.
+fn load_engine(harness: &mut Harness<'static, SounderApp>, load: f32) {
+    let now = std::time::Instant::now();
+    let meter = controller_mut(harness).cpu_load_mut();
+    for ms in [0, 500, 1_000, 1_500, 2_000] {
+        meter.add_block(load, 0.0, true, now + Duration::from_millis(ms));
+    }
+}
+
+/// The controls outside the load warning: the transport row, the views and
+/// the status bar.
+fn below_the_menu(harness: &Harness<'static, SounderApp>) -> (Rect, Vec<(String, Rect)>) {
+    let top = rects_of(harness, "■ Stop")[0].top();
+    let area = Rect::from_min_max(egui::pos2(0.0, top), SIZE.to_pos2());
+    (area, control_rects(harness, area))
+}
+
+/// A1: a high load and an overload show in the reserved cell, in the three
+/// themes, and no control moves. The warning stays for its hold time.
+#[test]
+fn the_overload_warning_shows_and_moves_nothing() {
+    use crate::settings::Theme;
+    for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+        let mut harness = window();
+        // The test window starts with the theme of the harness.
+        settings::apply_theme(&harness.ctx, theme);
+        frames(&mut harness, 3);
+        assert_eq!(theme::Palette::of_ctx(&harness.ctx).theme, theme);
+        assert!(labels_with(&harness, "Overloaded").is_empty());
+        let (area, before) = below_the_menu(&harness);
+        load_engine(&mut harness, 0.85);
+        frames(&mut harness, 2);
+        let high = rects_of(&harness, "CPU 85 %");
+        assert!(!high.is_empty(), "{:?}", labels_with(&harness, "CPU"));
+        assert_same_rects(&harness, area, &before, "a high load");
+        *controller_mut(&mut harness).cpu_load_mut() = Default::default();
+        load_engine(&mut harness, 1.26);
+        // One light block: the warning does not blink.
+        controller_mut(&mut harness).cpu_load_mut().add_block(
+            0.2,
+            0.0,
+            true,
+            std::time::Instant::now(),
+        );
+        frames(&mut harness, 2);
+        let over = rects_of(&harness, "Overloaded 126 % · Fix…")[0];
+        assert!(over.right() <= SIZE.x && over.width() >= high[0].width());
+        assert_same_rects(&harness, area, &before, "an overload");
+        let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+        assert_eq!(overlaps(&texts_in(&harness, all)), []);
+    }
+}
+
+/// A1: "Fix…" opens the popup, and its worker threads, block size and "Stop
+/// all sound" work.
+#[test]
+fn the_fix_popup_changes_the_engine() {
+    let suggested = crate::settings::suggested_threads().max(1);
+    let mut harness = window_with(|s| s.threads = 0);
+    assert_eq!(controller(&harness).threads(), 0);
+    let open = |harness: &mut Harness<'static, SounderApp>| {
+        load_engine(harness, 1.26);
+        frames(harness, 2);
+        click_label(harness, "Overloaded 126 %");
+        frames(harness, 3);
+    };
+    if crate::settings::suggested_threads() > 0 {
+        open(&mut harness);
+        click_exact(&mut harness, &format!("Use {suggested} worker threads"));
+        frames(&mut harness, 2);
+        assert_eq!(controller(&harness).threads(), suggested);
+        assert_eq!(harness.state().settings.saved().threads, suggested);
+        assert!(!harness.state().engine_load.open, "a fix closes the popup");
+    }
+    open(&mut harness);
+    click_exact(&mut harness, "Larger block size: 1024 frames");
+    frames(&mut harness, 2);
+    assert_eq!(harness.state().settings.saved().block_size, Some(1_024));
+    assert_eq!(controller(&harness).block_size(), Some(1_024));
+    open(&mut harness);
+    controller_mut(&mut harness).wait_for_output();
+    controller_mut(&mut harness).play();
+    click_exact(&mut harness, "■ Stop all sound");
+    frames(&mut harness, 2);
+    assert!(!controller(&harness).wants_play());
+    // A click outside closes the popup.
+    open(&mut harness);
+    assert!(harness.state().engine_load.open);
+    click_at(&mut harness, Pos2::new(300.0, 500.0), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(!harness.state().engine_load.open);
+}
+
+/// A1: the popup names the heaviest tracks, keeps their order while it is
+/// open, and "Freeze" renders a MIDI track.
+#[test]
+fn the_fix_popup_freezes_a_heavy_track() {
+    let mut harness = window();
+    let project = controller(&harness).project();
+    let midi = (project.tracks().iter())
+        .find(|t| t.is_midi() && (!t.clips.is_empty() || t.slots.iter().flatten().count() > 0))
+        .expect("the demo has a MIDI track with clips");
+    let audio = (project.tracks().iter())
+        .find(|t| !t.is_midi())
+        .expect("the demo has an audio track");
+    let ((midi, midi_name), (audio, audio_name)) = (
+        (midi.id, format!("{} {}", midi.id, midi.name)),
+        (audio.id, format!("{} {}", audio.id, audio.name)),
+    );
+    let now = std::time::Instant::now();
+    let load = controller_mut(&mut harness).cpu_load_mut();
+    load.add_track(midi, 0.6, now);
+    load.add_track(audio, 0.3, now);
+    load_engine(&mut harness, 1.26);
+    frames(&mut harness, 2);
+    click_label(&mut harness, "Overloaded 126 %");
+    frames(&mut harness, 3);
+    let popup = |h: &Harness<'static, SounderApp>, name: &str| {
+        let area = Rect::from_min_max(Pos2::new(SIZE.x - 360.0, 30.0), Pos2::new(SIZE.x, 300.0));
+        let texts = texts_in(h, area);
+        texts
+            .into_iter()
+            .find(|(text, _)| text == name)
+            .unwrap_or_else(|| panic!("no row {name}"))
+            .1
+            .center()
+            .y
+    };
+    let first = popup(&harness, &midi_name);
+    let second = popup(&harness, &audio_name);
+    assert!(first < second, "the heaviest track is the first");
+    let load = controller_mut(&mut harness).cpu_load_mut();
+    for ms in [600, 1_200] {
+        load.add_track(audio, 0.9, now + Duration::from_millis(ms));
+    }
+    frames(&mut harness, 2);
+    assert_eq!(
+        popup(&harness, &midi_name),
+        first,
+        "the rows keep their order"
+    );
+    let freeze = |h: &Harness<'static, SounderApp>, y: f32| {
+        *(rects_of(h, "Freeze").iter())
+            .find(|rect| rect.y_range().contains(y))
+            .expect("each row has Freeze")
+    };
+    // An audio track has no instrument to freeze: its button is off.
+    let button = freeze(&harness, second);
+    click_at(&mut harness, button.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(!controller(&harness).is_rendering());
+    let button = freeze(&harness, first);
+    click_at(&mut harness, button.center(), Modifiers::NONE);
+    wait_for(&mut harness, "the frozen track", |h| {
+        let project = controller(h).project();
+        (project.tracks().iter()).any(|t| controller(h).is_frozen(t.id))
+    });
+}
+
+/// A1: an underrun lights the counter up, and a click on it opens the popup.
+#[test]
+fn a_click_on_the_underruns_opens_the_popup() {
+    let mut harness = window();
+    frames(&mut harness, 2);
+    let color = |h: &Harness<'static, SounderApp>, text: &str| {
+        h.output()
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no text {text}"))
+    };
+    let palette = theme::Palette::of_ctx(&harness.ctx);
+    assert_eq!(color(&harness, "Underruns: 0"), palette.text);
+    controller_mut(&mut harness).add_test_underrun();
+    frames(&mut harness, 2);
+    assert_eq!(color(&harness, "Underruns: 1"), palette.error);
+    click_exact(&mut harness, "Underruns: 1");
+    frames(&mut harness, 3);
+    assert!(shows_text(&harness, "Make the song lighter"));
+}
+
+/// A1: a Play that the engine does not confirm shows "Wait" in the button of
+/// the same size. A second Space cancels it.
+#[test]
+fn the_play_button_shows_that_it_waits_for_the_engine() {
+    let mut harness = window();
+    frames(&mut harness, 2);
+    let button = rects_of(&harness, "▶ Play")[0];
+    let (area, before) = below_the_menu(&harness);
+    controller_mut(&mut harness).wait_for_output();
+    press_key(&mut harness, Key::Space, Modifiers::NONE);
+    assert!(controller(&harness).wants_play());
+    wait_for(&mut harness, "the wait of Play", |h| {
+        !rects_of(h, "▶ Wait").is_empty()
+    });
+    assert_eq!(rects_of(&harness, "▶ Wait")[0], button);
+    let names = |list: &[(String, Rect)]| list.iter().map(|(_, r)| *r).collect::<Vec<_>>();
+    let after = control_rects(&harness, area);
+    assert_eq!(names(&after), names(&before), "no control moves");
+    press_key(&mut harness, Key::Space, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(!controller(&harness).wants_play());
+    assert_eq!(rects_of(&harness, "▶ Play")[0], button);
+}
+
+/// A7: the transport controls stay on one row at 1400 points, also with the
+/// automation mode, a long scale name and a long song.
+#[test]
+fn the_transport_is_one_row_at_1400_points() {
+    let mut harness = window();
+    let scale = sounder_model::ProjectScale {
+        root: 1,
+        scale: sounder_core::midi::Scale::Minor,
+    };
+    let live = controller_mut(&mut harness);
+    live.set_project_scale(Some(scale));
+    live.set_automation_write(true);
+    frames(&mut harness, 3);
+    let row = rects_of(&harness, "■ Stop")[0].center().y;
+    for label in [
+        "−3 %",
+        "+3 %",
+        "Key C#m",
+        "Capture MIDI",
+        "● Automation",
+        "Touch",
+    ] {
+        let rect = *rects_of(&harness, label)
+            .first()
+            .unwrap_or_else(|| panic!("no {label}"));
+        assert!(rect.y_range().contains(row), "{label}: {rect:?}");
+        assert!(rect.right() < SIZE.x, "{label}: {rect:?}");
+    }
+    // The last clip of the demo ends at bar 20, at 120 BPM.
+    let end = controller(&harness).project().arrangement_end(120.0) / 1_920.0;
+    let text = format!("Time 0:00 of 0:{:02}", end as u32);
+    assert!(!rects_of(&harness, &text).is_empty(), "no {text}");
+}
+
+/// A7: the frame rate of the info view shows only with its setting.
+#[test]
+fn the_frame_rate_shows_only_with_the_setting() {
+    let mut harness = window();
+    frames(&mut harness, 2);
+    assert!(!shows_text(&harness, "Window: "));
+    let mut harness = window_with(|s| s.show_frame_times = true);
+    frames(&mut harness, 2);
+    assert!(shows_text(&harness, "Window: "));
+}
+
+/// A9: the header of a heavy track shows its CPU load in the reserved cell
+/// and freezes the track from the menu of the cell.
+#[test]
+fn a_heavy_track_shows_its_load_in_the_arrangement_header() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    let track = plugin_track(&mut harness, sounder_mono::ID);
+    controller_mut(&mut harness)
+        .insert_timeline_midi_clip(track, 0.0, 3_840.0)
+        .expect("the clip comes");
+    // The new track is the last one: give it the first place.
+    controller_mut(&mut harness)
+        .move_track(track, 0)
+        .expect("the track moves");
+    frames(&mut harness, 3);
+    let (view, _) = harness.state().layout_rects;
+    let before = control_rects(&harness, view);
+    let load = controller_mut(&mut harness).cpu_load_mut();
+    load.add_track(track, 0.08, std::time::Instant::now());
+    frames(&mut harness, 2);
+    assert!(rects_of(&harness, "CPU 8 %").is_empty(), "under 10 %");
+    let load = controller_mut(&mut harness).cpu_load_mut();
+    let later = std::time::Instant::now() + Duration::from_secs(1);
+    load.add_track(track, 0.16, later);
+    frames(&mut harness, 2);
+    let cell = rects_of(&harness, "CPU 12 %")[0];
+    let after = control_rects(&harness, view);
+    let kept: Vec<_> = after.into_iter().filter(|(_, r)| *r != cell).collect();
+    assert_eq!(kept, before, "only the cell is new");
+    assert_eq!(overlaps(&texts_in(&harness, view)), []);
+    click_at(&mut harness, cell.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    click_exact(&mut harness, "Freeze to audio");
+    frames(&mut harness, 2);
+    assert!(controller(&harness).is_rendering());
 }

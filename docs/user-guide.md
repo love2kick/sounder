@@ -228,12 +228,13 @@ Transport bar, from left to right:
 | Control          | Function                                                        |
 |------------------|-----------------------------------------------------------------|
 | ⏮               | Go to bar 1.                                                    |
-| Play             | Start to play. The button is blue while the transport plays.    |
+| Play             | Start to play. The button is blue while the transport plays. "Wait" in orange: the engine did not start to play yet, because it is overloaded or the audio output starts. The song plays when the engine is ready. Stop or Space cancels it. |
 | Stop             | Stop. Click again to go to bar 1.                               |
 | Position         | The play position as bar.beat.tick. During a count-in it shows the beats that are left ("3…"). |
+| Time             | Two small lines: the play position and the song length (the end of the last clip) in min:sec. |
 | BPM              | The tempo. Drag the value, or double-click and type it.         |
 | Tap              | Tap tempo. Click two or more times in the beat: the tempo is the mean time between the last taps (at most 5). A pause of more than 2 s starts a new count. |
-| ◀ ▶              | Tempo nudge. Hold ◀ to play 3 % slower, hold ▶ to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. Warped audio clips play their audio 3 % slower or faster too (with the same pitch), so the whole set moves and the clips stay on the grid. The set tempo and the undo history do not change. |
+| −3 % +3 %        | Tempo nudge. Hold −3 % to play 3 % slower, hold +3 % to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. Warped audio clips play their audio 3 % slower or faster too (with the same pitch), so the whole set moves and the clips stay on the grid. The set tempo and the undo history do not change. |
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
 | Metronome        | Turn the metronome on or off.                                   |
 | Loop             | Turn the loop on or off. "bar" and "bars" set the first bar and the length of the loop. |
@@ -394,6 +395,10 @@ Help for actions that do nothing:
 
 ### Status bar
 
+A warning about the engine load shows at the top right of the window, in the
+line of the menus (see [CPU load](#cpu-load)). Its place is always free, so no
+control moves.
+
 From left to right: the audio output ("48 kHz · 240": the sample rate and the
 block size, the hover text gives the device, the format and the channels), the
 CPU load, the underruns, the computer keyboard ("Keys"), the current tool, the
@@ -444,9 +449,9 @@ The info view is always one line, so the views above it do not move. A text of
 more lines shows its lines in one line with " · " between them. A long text ends
 with "…": put the pointer on it to see all of it.
 
-The right end of the info view shows the frame rate of the window and the
-time of the Sounder code in one frame, for example "Window: 4 fps · UI 1.3
-ms". Without a change on the screen, the window draws 4 frames per second.
+With the setting "Frame times", the right end of the info view shows the frame
+rate of the window and the time of the Sounder code in one frame, for example
+"Window: 4 fps · UI 1.3 ms".
 
 Press F2, or click "Info" in the status bar, to show or hide the info view.
 Sounder keeps the setting.
@@ -694,6 +699,7 @@ button, the scene buttons and the track button.
 | + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
 | Mixer row            | Show a row under the grid with a small volume slider and a pan slider for each track column. Right-click a slider for MIDI learn. Double-click the pan slider: center. |
 | Track header         | Click: select the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
+| Level meter (track header) | The narrow bar at the right edge: the peak level of the track, on the scale of the mixer meters. It shows from a height of 48 points. |
 | ● M S (track header) | Arm, mute and solo the track. Ctrl+click "S": solo this track only. Ctrl+click "●": arm one more MIDI track. Right-click "M" or "S": MIDI learn. The Arrangement view and the Mixer have the same buttons, colors and hints. |
 | ■ (last row)         | Stop the session clip of this track at the next grid step.   |
 
@@ -1600,8 +1606,8 @@ of several timeline clips, use "Consolidate".
 ### Project scale
 
 The project has one scale, or no scale. Set it in the transport bar (the
-button after the time signature: "Key" for no scale, "Am" for A minor, "D dor"
-for D dorian), or in the "Scale" menu of the piano roll. The piano roll, the
+button after the time signature: "Key" for no scale, "Key Am" for A minor,
+"Key D dor" for D dorian), or in the "Scale" menu of the piano roll. The piano roll, the
 tool "Scale step" and the generators use it.
 
 ## 8. MIDI, instruments and recording
@@ -3469,7 +3475,8 @@ MIDI tracks.
   of the last search and searches the changed files in the background. The
   status bar shows the progress, for example "Plugins: 12 of 50 scanned".
   A plugin of the project that the last search did not find shows "waiting
-  for the scan". It loads when the search ends.
+  for the scan". It loads when the search ends. The result goes to the
+  "Messages" window.
 - During a scan, the browser shows a line with the progress and the file that
   Sounder reads now, for example "Plugin scan: 34 of 120 · Surge XT.clap".
 - Settings → Plugins shows the number of CLAP and VST3 plugins and the list
@@ -4310,6 +4317,7 @@ folder when you leave its field. "Defaults" sets the default settings.
 | Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
 | Play frame rate          | The frames per second of the window while the transport plays: 60, 30 (default) or 20. A lower rate uses less CPU, and the play head and the meters move less smoothly. While the transport stops and nothing moves, the window draws one frame every 2 seconds. A note, a meter over the silence, a recording, a MIDI controller or an agent call shows at once. |
+| Frame times              | "Show the frame rate in the info view" (default: off): the frames per second of the window and the time of one frame. |
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
 | Browser folders          | Your folders with samples, kits and presets. The browser shows each folder as a section. "Add" (type the path) or "Choose…" adds a folder, "✕" removes it. |
 | Agents                   | "Allow MCP connections" starts the server for AI agents, with the port and the token. "Allow the browser folders" lets agents use the browser folders too. The change applies at once (see [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)). |
@@ -4336,8 +4344,8 @@ Worker threads:
   of 2.0 ms for a block of 512 frames.
 - On a busy system, other programs can stop a worker thread for a short
   time. Then the audio thread waits, and the output can have gaps
-  (underruns). Thus the default is 0. "Use N" sets the suggested number for
-  your processor.
+  (underruns). Then try a smaller number. "Use N" sets the suggested number
+  for your processor, which is also the default.
 - A track with a CLAP plugin always processes on the audio thread.
 
 Real-time priority:
@@ -4362,11 +4370,30 @@ Real-time priority:
   example "CPU 8 % · workers 3 × 12 %". The first number is the audio
   thread: its processing time as a part of the audio time. At 100 %, the
   output has gaps. The second part is the number of worker threads and the
-  mean load of one worker. From a peak of 80 % on the audio thread, the text
-  is red. Hold the pointer on the text to see the peak.
+  mean load of one worker, or "workers idle" while the audio thread does the
+  work alone. Hold the pointer on the text to see the peak.
+- **The warning at the top right.** From a peak of 80 % it shows "CPU 85 %" in
+  orange. When the mean of 0.5 s is 100 % or more, or after 3 underruns in 2 s,
+  it shows "Overloaded 126 % · Fix…" in red. A warning stays for 2 s after its
+  cause. The CPU text of the status bar has the same color.
+- **"Fix…"** (a click on the warning or on "Underruns" in the status bar) shows
+  what helps:
+  - the three tracks that use the most CPU, each with "Freeze" (MIDI tracks),
+  - "Use N worker threads": the suggested number for your processor,
+  - "Larger block size": the next size. If the device does not take it, the
+    driver chooses the size and a message tells it,
+  - "Stop all sound": the song, the held notes, the tails and the preview stop
+    at once, and the audio output starts again,
+  - in a debug build, the advice to use a release build.
+- "Underruns" is red for 2 s after each new underrun.
+- An overloaded engine gets each Play, Stop and position change, in their
+  order, also if it cannot take them at once.
 - While the transport stops and the engine has almost no work, the text is
   "CPU idle".
-- Each channel strip of a track shows the load of the track.
+- Each channel strip of a track shows the load of the track (the mean of
+  0.5 s). In the Arrangement view, the header of a track shows "CPU 12 %" from
+  10 %. A click on it opens a menu with "Freeze to audio". The track needs the
+  default height or more.
 - Each device box and the instrument box show their own load (see
   [Effects and plugins](#9-effects-and-plugins)). The instrument load
   includes the clips of the track.
@@ -4851,7 +4878,7 @@ says, find its test there and write the result.
 | Problem | Cause and fix |
 |---------|---------------|
 | "No audio output" in the status bar. | Sounder cannot open the output device. It tries again every 2 seconds. Select another device in the Settings, or close the program that uses the device. |
-| Clicks or gaps in the sound, "Underruns" goes up. | The engine is too slow for the block size. Look at the CPU load. Use a larger block size. Use the default number of worker threads (Settings → "Use N"). On a busy system, try 0. Remove effects from tracks. |
+| Clicks or gaps in the sound, "Underruns" goes up. | The engine is too slow for the block size. Look at the CPU load. Click "Fix…" at the top right, or "Underruns". Use a larger block size. Use the default number of worker threads (Settings → "Use N"). On a busy system, try 0. Remove effects from tracks. |
 | The window does not open ("cannot open the window"). | Sounder needs an X11 or Wayland session. Use `--console` without a display. |
 | The file dialog does not open. | The XDG desktop portal is missing. Install `xdg-desktop-portal`, or drop the files on the window. |
 | "Demo files not found". | The `demo` folder is not next to the program. Extract the full package, or start with `--no-demo`. |

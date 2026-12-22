@@ -44,9 +44,12 @@ impl Log {
         self.lines.push_back(Line { notice, count });
     }
 
-    /// The newest line.
+    /// The newest line for the status bar: not a line that only the window shows.
     pub fn last(&self) -> Option<&Line> {
-        self.lines.back()
+        self.lines
+            .iter()
+            .rev()
+            .find(|line| line.notice.kind != NoticeKind::Log)
     }
 
     /// The lines that the window shows, the oldest first.
@@ -99,7 +102,7 @@ impl Log {
 /// Give the text of a message: errors in the `error` color of `palette`.
 pub fn notice_text(notice: &Notice, palette: &Palette) -> RichText {
     match notice.kind {
-        NoticeKind::Info => RichText::new(&notice.text),
+        NoticeKind::Info | NoticeKind::Log => RichText::new(&notice.text),
         NoticeKind::Error => RichText::new(&notice.text).color(palette.error),
     }
 }
@@ -165,6 +168,15 @@ mod tests {
     fn counts_have_the_right_noun() {
         assert_eq!(count_text(1, "message"), "1 message");
         assert_eq!(count_text(0, "error"), "0 errors");
+    }
+
+    #[test]
+    fn a_log_line_does_not_go_to_the_status_bar() {
+        let mut log = Log::default();
+        log.push(notice(NoticeKind::Info, "Saved."));
+        log.push(notice(NoticeKind::Log, "Plugin scan: 5 plugins."));
+        assert_eq!(log.last().unwrap().notice.text, "Saved.");
+        assert_eq!(log.shown().count(), 2);
     }
 
     #[test]

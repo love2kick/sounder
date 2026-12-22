@@ -67,7 +67,12 @@ The text names the development phase that added or measured a function
    lock-free queue.
 4. The audio thread sends the old render graph back. The UI thread drops it.
    Thus the audio thread never frees memory.
-5. Small changes, for example a fader value, go through a command queue.
+5. Small changes, for example a fader value, go through a command queue
+   (1024 places). If it is full, Play, Stop, Locate and the count-in wait in
+   the controller in their order (`src/controller/engine_link.rs`), and each
+   tick sends them again. A lost value of another command comes from the
+   project when the queue has room: the controller sends the engine settings
+   and a new render graph.
 6. The audio thread sends the play position and meter levels back through a
    status queue.
 
@@ -465,7 +470,8 @@ Phase 81 removed the spikes and made the worker pool the default:
   block when no automation lane reads inside it. The loudness meter of the
   master measures the block in one loop (`LoudnessMeter::process_block`).
 - **The status bar** shows the audio thread and the workers apart:
-  "CPU 8 % · workers 3 × 12 %", and "CPU idle" while nothing plays.
+  "CPU 8 % · workers 3 × 12 %", "workers idle" while the pool is off, and
+  "CPU idle" while nothing plays.
 
 Phase 82 made the window cheap while nothing moves:
 
@@ -593,7 +599,22 @@ limit: a first test with `alsa:null` (a device that never waits) got
 - Each track adds its processing time. Every meter interval (30 ms), the
   engine sends the load of each track (`Status::TrackLoad`).
 - The controller averages the engine load over 0.5 s and keeps the peak.
-  The window shows it in the status bar and in each track strip.
+  The window shows it in the status bar and in each track strip. The track
+  loads are means of 0.5 s too.
+- `CpuLoad::level` gives the warning level: high (a block of 80 % or more) or
+  overloaded (a mean of 100 % or more, 3 underruns in 2 s, or a full command
+  queue). Each level and the mark of a heavy track (10 %) hold for 2 s after
+  the cause, so the colors do not blink. `src/gui/engine_load.rs` shows the
+  warning in a reserved cell and the "Fix…" popup.
+- An overloaded engine takes commands at the start of each block. The test
+  `crates/sounder-engine/tests/overload.rs` runs an engine at 300 % load: each
+  transport command takes effect with the next block, at most two block times
+  after the click (130 ms with blocks of 1024 frames). Thus the engine has no
+  mode that skips the render for commands.
+- The Play button waits for a block status that plays. After 0.3 s without it,
+  the button shows "Wait".
+- "Stop all sound" starts the audio output again: a graph swap keeps the tails
+  of the devices, a new engine does not.
 - A device chain reads the clock one time for each device and part (see
   [Blocks and worker threads](#blocks-and-worker-threads)), not for each
   frame. Every meter interval the engine sends `Status::Device` (output peak,
@@ -1389,7 +1410,8 @@ job `engine-release` runs the other engine tests in a release build
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
 | `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
-| `src/controller/load.rs` | CPU load of the engine and of each track    |
+| `src/controller/load.rs` | CPU load of the engine and of each track, the warning levels |
+| `src/controller/engine_link.rs` | Commands that wait for the engine, "Stop all sound" |
 | `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/gui/curves.rs`   | Response curves of the EQ and the filter, with handles |
@@ -1415,6 +1437,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
 | `src/gui/browser.rs`  | Browser panel: sections, search, double-click, drag and drop, hot-swap |
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
+| `src/gui/engine_load.rs` | The load warning at the top right, the "Fix…" popup, the CPU cell of a track header |
 | `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |
 | `src/gui/synth_panel.rs` | Panel of the synth: pages, pictures, modulation rings and badges, matrix table, scope, preset header with A/B compare |
 | `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
