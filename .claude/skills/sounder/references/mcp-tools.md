@@ -1,6 +1,6 @@
 # Sounder MCP tools
 
-This list comes from `src/mcp/tools.snapshot.json` (74 tools). An argument with `*` is required.
+This list comes from `src/mcp/tools.snapshot.json` (78 tools). An argument with `*` is required.
 The full description and the schema of each tool come from the server (`tools/list`).
 Numbers of tracks, scenes, clips, devices and bars start at 1.
 
@@ -8,7 +8,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
-| `project_info` | - | Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. | `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`. |
+| `project_info` | - | Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. | `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`. |
 | `project_new` | - | Start a new empty project. The old project closes without a save. | a `summary` text only (`result` is empty). |
 | `project_open` | `path`* | Open a project file (`.sounder`). | the fields of `project_info`. |
 | `project_save` | `path` | Save the project. A new project without a path goes into the agent folder of Sounder. | `saved` (the path). |
@@ -51,6 +51,10 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `pattern_view` | `range`, `step`, `track`* | Give the notes of one MIDI track as a text grid: one row for each pitch (drum pads by name), one column for each step, a digit 1 to 9 for a note start with its velocity, `-` for a held note, `.` for silence, `\|` at each bar. | `track`, `name`, `range`, `first_bar`, `step`, `grid`, `legend`. |
 | `clip_groove` | `clip`, `groove`, `scene`, `timing_percent`, `track`, `velocity_percent` | Play a MIDI clip with a groove of the groove pool, or remove its groove. | a `summary` text only (`result` is empty). |
 | `clip_warp` | `bars`, `bpm`, `clip`, `mode`, `quantize`, `scene`, `strength`, `track`, `warp` | Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio or the length in bars, and the warp mode. | `warp_bpm`, `quantized_hits`. |
+| `clip_stretch` | `clip`*, `factor`* | Stretch a timeline clip with its content: the notes, the clip envelopes and the loop of a MIDI clip, or the warp of an audio clip. An audio clip without warp gets warp. The start stays. | `clip`, `start_beat`, `end_beat`, `warp_bpm`, `warp_turned_on`. |
+| `section_move` | `before`, `section`* | Move a section of the song before another section (without `before`: to the end). A section goes from its locator to the next locator, the last one to the end of the song. Its clips, take lanes, automation, tempo points, time signatures and locators on all tracks move with it. | `sections` (list of `section`, `name`, `start_beat`, `end_beat`). |
+| `section_duplicate` | `before`, `section`* | Put a copy of a section of the song after it, or before another section. The later sections move later. | `sections`. |
+| `section_delete` | `section`* | Delete a section of the song with its time on all tracks. The later sections move earlier. | `sections`. |
 | `sampler_warp` | `bpm`, `mode`, `on`, `sample`, `track`* | Make a sampler sample follow the project tempo with its pitch (warp), or play at its own speed. | `track`, `sample`, `warp` (`bpm`, `mode`). |
 
 ## Browser, devices and parameters
@@ -82,8 +86,8 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
-| `automation_read` | `owner`*, `points`, `replace`, `target`* | Give the target name, its value without automation (the fader or the knob) and the points of an automation lane in beats. | `target`, `value`, `value_text`, `points` (list of `beat`, `value`). |
-| `automation_write` | `owner`*, `points`, `replace`, `target`* | Add points to an automation lane, or replace its points. | `target`, `value`, `value_text`, `points`. |
+| `automation_read` | `owner`*, `points`, `replace`, `shape`, `target`* | Give the target name, its value without automation (the fader or the knob) and the points of an automation lane in beats. | `target`, `value`, `value_text`, `points` (list of `beat`, `value`). |
+| `automation_write` | `owner`*, `points`, `replace`, `shape`, `target`* | Add points to an automation lane, or replace its points. `shape` (`kind`, `from`, `to`, `cycle`, `low`, `high`) writes a ramp, saw, triangle, sine, square or pump (side-chain pumping) into a beat range as normal points. | `target`, `value`, `value_text`, `points`. |
 
 ## Render and analysis
 

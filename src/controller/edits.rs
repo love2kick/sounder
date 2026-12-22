@@ -412,7 +412,8 @@ impl Controller {
         if model.is_midi() {
             let merged = audio_edit::merge_midi(&clips, start, end, tempo);
             self.checkpoint("Consolidate", None);
-            self.project.clear_range(track, start, end, tempo);
+            let map = self.tempo_timeline_48k();
+            self.project.clear_range(track, start, end, &map);
             let content = TimelineContent::Midi(MidiArrangementClip {
                 clip: Arc::new(merged),
                 start,
@@ -589,7 +590,6 @@ impl Controller {
         start: f64,
         end: f64,
     ) -> Result<(), String> {
-        let tempo = self.settings.tempo;
         if !self
             .project
             .track(track)
@@ -598,7 +598,8 @@ impl Controller {
             return Err(format!("Track {track} has no take {}.", lane + 1));
         }
         self.checkpoint("Comp take", None);
-        self.project.comp(track, lane, start, end, tempo);
+        let map = self.tempo_timeline_48k();
+        self.project.comp(track, lane, start, end, &map);
         self.rebuild_graph();
         self.refresh_warp();
         Ok(())

@@ -15,6 +15,7 @@ pub mod project;
 pub mod project_file;
 pub mod rack;
 pub mod routing;
+pub mod sections;
 pub mod session;
 pub mod song;
 pub mod steps;
@@ -53,6 +54,7 @@ pub use rack::{
 pub use routing::{
     AudioInput, Crossfade, ExternalInput, MAX_TRACK_DELAY_MS, Sidechain, Tap, TrackRouting,
 };
+pub use sections::{Section, SongTime};
 pub use session::{
     ClipLaunch, FollowAction, FollowKind, LaunchMode, Quantization, SceneModel, SlotClip,
     SlotModel, SlotState,
@@ -69,5 +71,5 @@ pub use steps::{
 pub use takes::TakeLane;
 pub use timeline::{
     AudioTimelineClip, ClipId, ClipTempo, MAX_BARS, MIN_CLIP_TICKS, RenderPlan, Stretched,
-    TimelineClip, TimelineContent, frames_per_tick,
+    TimelineClip, TimelineContent, WARP_TEMPO_RANGE, frames_per_tick,
 };

@@ -1,7 +1,7 @@
 [
   {
     "name": "project_info",
-    "description": "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first. Answer `result`: `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`.",
+    "description": "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first. Answer `result`: `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1364,6 +1364,86 @@
             "value"
           ],
           "type": "object"
+        },
+        "ShapeArgs": {
+          "additionalProperties": false,
+          "description": "A shape for `automation_write`. It replaces the points of its range. The\nvalues outside the range do not change.",
+          "properties": {
+            "cycle": {
+              "description": "The length of one cycle in beats, for example 1 for one cycle on each\nbeat (the default). A ramp has no cycle.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "from": {
+              "description": "The start of the range in beats (0 is the start of the song or the clip).",
+              "format": "double",
+              "type": "number"
+            },
+            "high": {
+              "description": "The high value. Without it: the highest value of the lane in the range."
+            },
+            "kind": {
+              "$ref": "#/$defs/ShapeKind",
+              "description": "The kind of the shape."
+            },
+            "low": {
+              "description": "The low value: a number, or a text as in `points`. Without it: the lowest\nvalue of the lane in the range, or the bottom of the scale on a flat lane."
+            },
+            "to": {
+              "description": "The end of the range in beats.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "ShapeKind": {
+          "description": "The kind of an automation shape.",
+          "oneOf": [
+            {
+              "const": "ramp_up",
+              "description": "One line from low to high over the range.",
+              "type": "string"
+            },
+            {
+              "const": "ramp_down",
+              "description": "One line from high to low over the range.",
+              "type": "string"
+            },
+            {
+              "const": "saw",
+              "description": "Up in each cycle, then a jump back.",
+              "type": "string"
+            },
+            {
+              "const": "triangle",
+              "description": "Up in the first half of each cycle, down in the second half.",
+              "type": "string"
+            },
+            {
+              "const": "sine",
+              "description": "A sine that starts in the middle.",
+              "type": "string"
+            },
+            {
+              "const": "square",
+              "description": "High in the first half of each cycle, low in the second half.",
+              "type": "string"
+            },
+            {
+              "const": "pump",
+              "description": "Low at the start of each cycle, back to high after three quarters: side-chain pumping.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1386,6 +1466,17 @@
           "description": "For `automation_write`: remove the old points first.",
           "type": "boolean"
         },
+        "shape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShapeArgs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `automation_write`: write a shape into a range, in place of `points`."
+        },
         "target": {
           "description": "The target: `volume`, `pan`, `mute`, `xfade`, `send:r1`, `d3:2` (device 3, parameter 2)\nor `inst:4` (instrument parameter 4).",
           "type": "string"
@@ -1401,7 +1492,7 @@
   },
   {
     "name": "automation_write",
-    "description": "Add points to an automation lane, or replace its points. Answer `result`: `target`, `value`, `value_text`, `points`.",
+    "description": "Add points to an automation lane, or replace its points. `shape` writes a ramp, saw, triangle, sine, square or pump (side-chain pumping) into a beat range as normal points. Answer `result`: `target`, `value`, `value_text`, `points`.",
     "inputSchema": {
       "$defs": {
         "PointArgs": {
@@ -1422,6 +1513,86 @@
             "value"
           ],
           "type": "object"
+        },
+        "ShapeArgs": {
+          "additionalProperties": false,
+          "description": "A shape for `automation_write`. It replaces the points of its range. The\nvalues outside the range do not change.",
+          "properties": {
+            "cycle": {
+              "description": "The length of one cycle in beats, for example 1 for one cycle on each\nbeat (the default). A ramp has no cycle.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "from": {
+              "description": "The start of the range in beats (0 is the start of the song or the clip).",
+              "format": "double",
+              "type": "number"
+            },
+            "high": {
+              "description": "The high value. Without it: the highest value of the lane in the range."
+            },
+            "kind": {
+              "$ref": "#/$defs/ShapeKind",
+              "description": "The kind of the shape."
+            },
+            "low": {
+              "description": "The low value: a number, or a text as in `points`. Without it: the lowest\nvalue of the lane in the range, or the bottom of the scale on a flat lane."
+            },
+            "to": {
+              "description": "The end of the range in beats.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "ShapeKind": {
+          "description": "The kind of an automation shape.",
+          "oneOf": [
+            {
+              "const": "ramp_up",
+              "description": "One line from low to high over the range.",
+              "type": "string"
+            },
+            {
+              "const": "ramp_down",
+              "description": "One line from high to low over the range.",
+              "type": "string"
+            },
+            {
+              "const": "saw",
+              "description": "Up in each cycle, then a jump back.",
+              "type": "string"
+            },
+            {
+              "const": "triangle",
+              "description": "Up in the first half of each cycle, down in the second half.",
+              "type": "string"
+            },
+            {
+              "const": "sine",
+              "description": "A sine that starts in the middle.",
+              "type": "string"
+            },
+            {
+              "const": "square",
+              "description": "High in the first half of each cycle, low in the second half.",
+              "type": "string"
+            },
+            {
+              "const": "pump",
+              "description": "Low at the start of each cycle, back to high after three quarters: side-chain pumping.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1443,6 +1614,17 @@
           "default": false,
           "description": "For `automation_write`: remove the old points first.",
           "type": "boolean"
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShapeArgs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `automation_write`: write a shape into a range, in place of `points`."
         },
         "target": {
           "description": "The target: `volume`, `pan`, `mute`, `xfade`, `send:r1`, `d3:2` (device 3, parameter 2)\nor `inst:4` (instrument parameter 4).",
@@ -2660,6 +2842,118 @@
         }
       },
       "title": "ClipWarpArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "clip_stretch",
+    "description": "Stretch a timeline clip with its content: the notes, the clip envelopes and the loop of a MIDI clip, or the warp of an audio clip. An audio clip without warp gets warp. The start stays. Answer `result`: `clip`, `start_beat`, `end_beat`, `warp_bpm`, `warp_turned_on`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `clip_stretch`.",
+      "properties": {
+        "clip": {
+          "description": "The number of a timeline clip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "factor": {
+          "description": "The new length as a factor of the old one: 0.5 is half as long (double speed).",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "clip",
+        "factor"
+      ],
+      "title": "ClipStretchArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "section_move",
+    "description": "Move a section of the song before another section. A section goes from its locator to the next locator, the last one to the end of the song. Its clips, take lanes, automation, tempo points, time signatures and locators on all tracks move with it. Answer `result`: `sections` (list of `section`, `name`, `start_beat`, `end_beat`).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `section_move` and `section_duplicate`.",
+      "properties": {
+        "before": {
+          "description": "Put it before the section with this number. Without it, `section_move`\nuses the end of the song, and `section_duplicate` the place after the section.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "section": {
+          "description": "The number of the section in `project_info` (1 is the first section).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "SectionPlaceArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "section_duplicate",
+    "description": "Put a copy of a section of the song after it, or before another section. The later sections move later. Answer `result`: `sections`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `section_move` and `section_duplicate`.",
+      "properties": {
+        "before": {
+          "description": "Put it before the section with this number. Without it, `section_move`\nuses the end of the song, and `section_duplicate` the place after the section.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "section": {
+          "description": "The number of the section in `project_info` (1 is the first section).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "SectionPlaceArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "section_delete",
+    "description": "Delete a section of the song with its time on all tracks. The later sections move earlier. Answer `result`: `sections`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `section_delete`.",
+      "properties": {
+        "section": {
+          "description": "The number of the section in `project_info` (1 is the first section).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "SectionArgs",
       "type": "object"
     }
   },

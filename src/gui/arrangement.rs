@@ -33,6 +33,9 @@
 //!   into the view. The automation lanes scale with the track.
 //! - Ctrl+Shift+L and "Loop this" set the loop to the time selection or the
 //!   selected clips on the grid.
+//! - The section bar above the ruler shows the sections of the song: see
+//!   [`section_bar`].
+//! - Alt and a drag of the right edge of a clip stretch it.
 //! - A clip drag gives a [`ClipPayload`]: after a rest on the Session tab, a
 //!   slot takes a copy. A slot of the Session view dropped on a row puts its
 //!   clip there.
@@ -52,11 +55,11 @@ use sounder_core::time::{
 };
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId};
 use sounder_model::{
-    AutomationLane, AutomationOwner, ClipId, ClipParams, GrooveAmounts, Quantization, TimelineClip,
-    TimelineContent, TrackModel,
+    AutomationLane, AutomationOwner, ClipId, ClipParams, GrooveAmounts, MIN_CLIP_TICKS,
+    Quantization, Section, TimelineClip, TimelineContent, TrackModel,
 };
 
-use super::actions::{Action, EditAction, RangeEdit};
+use super::actions::{Action, EditAction, RangeEdit, SectionEdit};
 use sounder_ui::widgets::level_bar;
 
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
@@ -113,6 +116,12 @@ const EDGE_HEIGHT: f32 = 5.0;
 /// The width of the trim zone at each clip edge in points.
 const EDGE_WIDTH: f32 = 6.0;
 
+/// The stretch factors that hold the edge of a clip in an Alt+drag.
+const STRETCH_FACTORS: [f64; 6] = [0.5, 2.0 / 3.0, 0.75, 1.0, 1.5, 2.0];
+
+/// The distance in points from a stretch factor where it holds the edge.
+const STRETCH_HOLD: f32 = 8.0;
+
 /// The default and the limits of the zoom, in points for one quarter note.
 const DEFAULT_ZOOM: f32 = 24.0;
 const MIN_ZOOM: f32 = 2.0;
@@ -126,12 +135,16 @@ const MIN_LINE_SPACING: f32 = 6.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClipPayload(pub ClipId);
 
+mod section_bar;
+
 /// What a drag on a clip changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DragKind {
     Move,
     TrimStart,
     TrimEnd,
+    /// Alt+drag of the right edge: the content stretches with the clip.
+    Stretch,
 }
 
 /// A drag on a clip that is in progress.
@@ -146,7 +159,8 @@ struct ClipDrag {
     end: f64,
     /// The track under the pointer (for a move).
     track: TrackId,
-    /// The new position in ticks: the start for a move and a start trim, the end for an end trim.
+    /// The new position in ticks: the start for a move and a start trim, the end for an end
+    /// trim and a stretch.
     value: f64,
 }
 
@@ -370,6 +384,11 @@ pub struct ArrangementUi {
     /// Tells if a clip delete or move closes the gap or moves the later
     /// clips of its track ("Ripple").
     ripple: bool,
+    /// The selected section: it is found by its name and its start again, so
+    /// an edit or an undo cannot select another section.
+    section: Option<Section>,
+    /// The index of the section that a drag on the section bar moves.
+    section_drag: Option<usize>,
     /// The tick of the last scrub of the ruler while Shift+drag runs.
     scrub: Option<f64>,
     /// The clip row height of each track of the last frame, in the track order.
@@ -466,6 +485,8 @@ impl Default for ArrangementUi {
             overview_drag: None,
             overview_mesh: None,
             ripple: false,
+            section: None,
+            section_drag: None,
             scrub: None,
             clip_rows: Vec::new(),
             height_drag: None,
@@ -577,11 +598,51 @@ impl ArrangementUi {
         }
     }
 
-    /// Clear the clip selection and the time selection.
+    /// Clear the clip selection, the time selection and the section selection.
     pub fn clear_selection(&mut self) {
+        self.section = None;
         self.selected = None;
         self.extra.clear();
         self.range = None;
+    }
+
+    /// Select a section: Delete removes it, and the song starts there.
+    pub fn select_section(&mut self, section: &Section) {
+        self.clear_selection();
+        self.lanes.clear();
+        self.section = Some(section.clone());
+        self.start = section.start;
+    }
+
+    /// The index of the selected section in `sections`, or `None`.
+    fn selected_section(&self, sections: &[Section]) -> Option<usize> {
+        let selected = self.section.as_ref()?;
+        sections
+            .iter()
+            .position(|s| s.start == selected.start && s.name == selected.name)
+    }
+
+    /// The rectangle of a section in the section bar, for the window tests.
+    #[cfg(test)]
+    pub fn section_rect(&self, section: &Section) -> Rect {
+        Rect::from_x_y_ranges(
+            self.x_of(section.start)..=self.x_of(section.end),
+            self.ruler_top - section_bar::HEIGHT..=self.ruler_top,
+        )
+    }
+
+    /// Give the new end of a clip for a stretch of `length` ticks from `start`
+    /// to `raw` (not snapped): a factor of [`STRETCH_FACTORS`] near the pointer,
+    /// else the snap grid.
+    fn stretch_end(&self, start: f64, length: f64, raw: f64, signature: TimeSignature) -> f64 {
+        let hold = f64::from(STRETCH_HOLD) / self.points_per_tick();
+        STRETCH_FACTORS
+            .iter()
+            .map(|factor| start + length * factor)
+            .filter(|end| (end - raw).abs() <= hold)
+            .min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs()))
+            .unwrap_or_else(|| self.snapped(raw, signature))
+            .max(start + MIN_CLIP_TICKS)
     }
 
     /// Move the time selection by `ticks`, after a duplicate of it.
@@ -599,9 +660,14 @@ impl ArrangementUi {
         self.insert.unwrap_or(play)
     }
 
-    /// Tell if a clip is selected.
-    pub fn has_selected_clip(&self) -> bool {
+    /// Tell if something of the view is selected that is not a track: a clip, a
+    /// time range, a section, or points or a range of an automation lane. The
+    /// Delete key then acts on it and not on the selected track.
+    pub fn takes_delete(&self) -> bool {
         self.selected.is_some()
+            || self.range.is_some()
+            || self.section.is_some()
+            || self.lanes.is_active()
     }
 
     /// The selected clip on the timeline, or `None`.
@@ -946,7 +1012,7 @@ pub fn show(
         Pos2::new(area.left() + HEADER_WIDTH, area.top()),
         Pos2::new(area.right(), area.top() + overview_height),
     );
-    state.ruler_top = area.top() + overview_height;
+    state.ruler_top = area.top() + overview_height + section_bar::HEIGHT;
     state.timeline = Rect::from_min_max(
         Pos2::new(
             area.left() + HEADER_WIDTH,
@@ -1210,6 +1276,11 @@ pub fn show(
     if state.overview {
         overview(ui, controller, state);
     }
+    // A selection of something else takes the place of the section selection.
+    if state.selected.is_some() || state.range.is_some() || state.lanes.has_selection() {
+        state.section = None;
+    }
+    section_bar::show(ui, controller, state, actions);
     ruler(ui, controller, state, actions);
     if show_tempo {
         tempo_lane(ui, controller, state, actions);
@@ -1974,6 +2045,8 @@ fn automation_lanes(
             color: color.gamma_multiply(1.4),
             base: controller.target_value(owner.channel(), lane.target),
             signature,
+            cycle: snap_state.0.ticks(signature),
+            shape_values: &|range| controller.shape_values(owner, lane.target, range),
         };
         envelope::show_lane(
             ui,
@@ -2783,7 +2856,18 @@ fn track_headers(
         Pos2::new(column.right(), state.ruler_top + RULER_HEIGHT),
     );
     let painter = ui.painter();
-    painter.rect_filled(corner, 0.0, ui.visuals().faint_bg_color);
+    let bar = Rect::from_min_size(
+        corner.left_top() - Vec2::new(0.0, section_bar::HEIGHT),
+        Vec2::new(HEADER_WIDTH, section_bar::HEIGHT),
+    );
+    painter.rect_filled(bar.union(corner), 0.0, ui.visuals().faint_bg_color);
+    painter.text(
+        bar.left_center() + Vec2::new(6.0, 0.0),
+        Align2::LEFT_CENTER,
+        "Sections",
+        super::label_font(ui.style()),
+        ui.visuals().text_color(),
+    );
     painter.text(
         corner.left_center() + Vec2::new(6.0, 0.0),
         Align2::LEFT_CENTER,
@@ -3167,7 +3251,11 @@ fn clip_block(
 ) {
     let settings = controller.settings();
     let signature = settings.time_signature;
-    let tempo = settings.tempo;
+    // The length of a clip without warp follows the tempo map.
+    let tempo = state
+        .tempo_map
+        .as_ref()
+        .map_or(settings.tempo, |map| clip.mean_tempo(map, clip.end_on(map)));
     let row = row_timeline_rect(state, index);
     let left = state.x_of(clip.start());
     let right = state.x_of(clip.end(tempo)).max(left + 3.0);
@@ -3266,11 +3354,16 @@ fn clip_block(
             }
         )
     });
+    let alt = ui.input(|input| input.modifiers.alt);
     let edge_at = |p: Pos2| {
         if p.x - rect.left() < EDGE_WIDTH {
             DragKind::TrimStart
         } else if rect.right() - p.x < EDGE_WIDTH {
-            DragKind::TrimEnd
+            if alt {
+                DragKind::Stretch
+            } else {
+                DragKind::TrimEnd
+            }
         } else {
             DragKind::Move
         }
@@ -3278,6 +3371,7 @@ fn clip_block(
     let edge = response.hover_pos().map(edge_at);
     if response.hovered() {
         let icon = match edge {
+            Some(DragKind::Stretch) => CursorIcon::ResizeColumn,
             Some(DragKind::TrimStart | DragKind::TrimEnd) => CursorIcon::ResizeHorizontal,
             _ => CursorIcon::Grab,
         };
@@ -3337,7 +3431,7 @@ fn clip_block(
         state.selected_track = Some(track.id);
         let value = match kind {
             DragKind::Move | DragKind::TrimStart => clip.start(),
-            DragKind::TrimEnd => clip.end(tempo),
+            DragKind::TrimEnd | DragKind::Stretch => clip.end(tempo),
         };
         if kind == DragKind::Move {
             egui::DragAndDrop::set_payload(ui.ctx(), ClipPayload(clip.id));
@@ -3359,9 +3453,13 @@ fn clip_block(
         let delta = state.tick_of(position.x) - drag.origin;
         let base = match drag.kind {
             DragKind::Move | DragKind::TrimStart => drag.start,
-            DragKind::TrimEnd => drag.end,
+            DragKind::TrimEnd | DragKind::Stretch => drag.end,
         };
-        let value = state.snapped(base + delta, signature);
+        let value = if drag.kind == DragKind::Stretch {
+            state.stretch_end(drag.start, drag.end - drag.start, base + delta, signature)
+        } else {
+            state.snapped(base + delta, signature)
+        };
         let target = if drag.kind == DragKind::Move {
             state
                 .rows
@@ -3415,6 +3513,9 @@ fn clip_block(
             }
             DragKind::TrimEnd if drag.value != drag.end => {
                 actions.push(Action::TrimClipEnd(clip.id, drag.value));
+            }
+            DragKind::Stretch if drag.value != drag.end => {
+                actions.push(Action::StretchClip(clip.id, stretch_factor(&drag)));
             }
             _ => {}
         }
@@ -3995,7 +4096,18 @@ fn draw_new_clip(
     );
 }
 
-/// Tell if a clip drag copies: Ctrl is down now.
+/// Give the stretch factor of a drag of the right edge.
+fn stretch_factor(drag: &ClipDrag) -> f64 {
+    (drag.value - drag.start) / (drag.end - drag.start)
+}
+
+/// Give the text of a stretch factor, for example "× 0.5" or "× 0.667".
+fn factor_text(factor: f64) -> String {
+    let text = format!("{factor:.3}");
+    format!("× {}", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// Tell if a drag of the section bar or of a clip copies: Ctrl is down now.
 fn copies(ui: &Ui) -> bool {
     ui.input(|input| input.modifiers.command)
 }
@@ -4012,7 +4124,7 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
     let (start, end) = match drag.kind {
         DragKind::Move => (drag.value, drag.value + clip.length(tempo)),
         DragKind::TrimStart => (drag.value.min(drag.end - 1.0), drag.end),
-        DragKind::TrimEnd => (drag.start, drag.value.max(drag.start + 1.0)),
+        DragKind::TrimEnd | DragKind::Stretch => (drag.start, drag.value.max(drag.start + 1.0)),
     };
     let Some(index) = state.rows.iter().position(|(id, _)| *id == drag.track) else {
         return;
@@ -4042,17 +4154,23 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
         );
     }
     let position = MusicalPosition::from_ticks(
-        if drag.kind == DragKind::TrimEnd {
-            end
-        } else {
-            start
+        match drag.kind {
+            DragKind::Move | DragKind::TrimStart => start,
+            DragKind::TrimEnd | DragKind::Stretch => end,
         },
         controller.settings().time_signature,
     );
+    let text = if drag.kind == DragKind::Stretch {
+        let warps = matches!(&clip.content, TimelineContent::Audio(a) if a.warp.is_none());
+        let warp = if warps { " · turns warp on" } else { "" };
+        format!("{}{warp}", factor_text(stretch_factor(&drag)))
+    } else {
+        position.to_string()
+    };
     painter.text(
         rect.left_bottom() + Vec2::new(4.0, -3.0),
         Align2::LEFT_BOTTOM,
-        position.to_string(),
+        text,
         FontId::monospace(11.0),
         palette.strong,
     );
@@ -4124,6 +4242,11 @@ fn keyboard(
     }
     if ui.input(|input| input.key_pressed(Key::Escape)) {
         state.clear_selection();
+        state.lanes.clear();
+    }
+    if delete && let Some(index) = state.selected_section(&controller.sections()) {
+        actions.push(Action::Section(SectionEdit::Delete(index)));
+        return;
     }
     // Ctrl+Delete: delete the time selection on all tracks and close the gap.
     let delete_time = ui.input(|input| {

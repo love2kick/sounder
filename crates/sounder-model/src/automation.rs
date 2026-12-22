@@ -286,6 +286,119 @@ impl Envelope {
         });
     }
 
+    /// Multiply the positions of the points by `factor`.
+    pub fn stretch(&mut self, factor: f64) {
+        for point in &mut self.points {
+            point.tick *= factor;
+        }
+    }
+
+    /// Put the time ranges `parts` (start and end ticks) one after the other
+    /// from tick 0: the curve of a section edit. `hold` tells that the values
+    /// hold between the points (see [`Self::value_at`]).
+    ///
+    /// Each part starts with its value of now. Where the value jumps between
+    /// two parts, the jump takes the last tick of the first part.
+    pub fn arrange(&mut self, parts: &[(f64, f64)], hold: bool) {
+        if self.points.is_empty() {
+            return;
+        }
+        let mut points = Vec::with_capacity(self.points.len());
+        let mut at = 0.0;
+        for &(start, end) in parts.iter().filter(|p| p.1 > p.0) {
+            points.extend(self.slice(start, end, hold).into_iter().map(|mut p| {
+                p.point.tick += at - start;
+                p
+            }));
+            at += end - start;
+        }
+        self.points = without_idle(points);
+    }
+
+    /// Put `points` in place of the curve from `start` to `end` ticks. The curve
+    /// before `start` and from `end` on does not change, also at the edges: the
+    /// jumps to and from the new points take one tick inside the range.
+    /// `base` is the value of an empty envelope. `hold` tells that the values
+    /// hold between the points.
+    pub fn replace_range(
+        &mut self,
+        (start, end): (f64, f64),
+        points: &[AutomationPoint],
+        base: f32,
+        hold: bool,
+    ) {
+        if self.points.is_empty() {
+            self.points.push(AutomationPoint::new(start, base));
+        }
+        let old_start = self.value_at(start, hold);
+        // A jump at the start of the range needs one tick after the old value.
+        let jumps = start > 0.0 && !hold && points.first().map(|p| p.value) != old_start;
+        let mut new = Envelope::new(points.to_vec()).slice(start, end, hold);
+        let mut all = if start > 0.0 {
+            self.slice(0.0, start, hold)
+        } else {
+            Vec::new()
+        };
+        if let Some(value) = old_start.filter(|_| jumps) {
+            // The old curve reaches its value at `start`, not one tick before.
+            all.pop_if(|p| p.added && p.point.tick > start - 1.5);
+            all.push(EdgePoint::added(start, value));
+            // The first new point is one tick later and keeps its curve.
+            new.retain(|p| p.point.tick <= start || p.point.tick > start + 1.0);
+            if let Some(first) = new.first_mut() {
+                first.point.tick = start + 1.0;
+            }
+        }
+        all.extend(new);
+        all.extend(self.slice(end, f64::INFINITY, hold));
+        self.points = without_idle(all);
+    }
+
+    /// Give the curve from `start` up to `end` ticks as points. A point that
+    /// the envelope does not have marks each cut: at `start`, and one tick
+    /// before `end`. An `end` that is not finite has no cut.
+    fn slice(&self, start: f64, end: f64, hold: bool) -> Vec<EdgePoint> {
+        let index_at = |tick: f64| {
+            self.points
+                .partition_point(|p| p.tick < tick - POINT_EPSILON)
+        };
+        let (first, last) = (index_at(start), index_at(end));
+        let mut points = Vec::with_capacity(last.saturating_sub(first) + 2);
+        let has_start = self.points[first..last]
+            .first()
+            .is_some_and(|p| p.tick <= start + POINT_EPSILON);
+        if !has_start && let Some(value) = self.value_at(start, hold) {
+            points.push(EdgePoint::added(start, value));
+            // The rest of a bent segment is no power curve: straight parts follow it.
+            let bent = first > 0 && !hold && self.points[first - 1].curve != 0.0;
+            if bent && let Some(next) = self.points.get(first) {
+                let to = next.tick.min(end - 1.0);
+                for part in 1..CUT_PARTS {
+                    let tick = start + (to - start) * f64::from(part) / f64::from(CUT_PARTS);
+                    let value = self.value_at(tick, hold).unwrap_or(value);
+                    points.push(EdgePoint::added(tick, value));
+                }
+            }
+        }
+        points.extend(self.points[first..last].iter().map(|&point| EdgePoint {
+            point,
+            added: false,
+        }));
+        // The first part of a bent segment keeps its curve: a power curve that
+        // is cut is the same power curve.
+        if end.is_finite() && !hold {
+            let edge = end - 1.0;
+            if points
+                .last()
+                .is_some_and(|p| p.point.tick < edge - POINT_EPSILON)
+                && let Some(value) = self.value_at(edge, hold)
+            {
+                points.push(EdgePoint::added(edge, value));
+            }
+        }
+        points
+    }
+
     /// Remove the points after `start` up to and with `end` (ticks).
     pub fn clear_range(&mut self, start: f64, end: f64) {
         self.points
@@ -368,6 +481,42 @@ impl Envelope {
         let part = shape(((tick - before.tick) / span) as f32, before.curve);
         Some(before.value + (after.value - before.value) * part)
     }
+}
+
+/// The straight parts that replace the rest of a bent segment after a cut.
+const CUT_PARTS: u32 = 16;
+
+/// A point of a part of an envelope.
+#[derive(Debug, Clone, Copy)]
+struct EdgePoint {
+    point: AutomationPoint,
+    /// Tells if the cut made the point: the envelope does not have it.
+    added: bool,
+}
+
+impl EdgePoint {
+    fn added(tick: f64, value: f32) -> Self {
+        Self {
+            point: AutomationPoint::new(tick, value),
+            added: true,
+        }
+    }
+}
+
+/// Give the points without the added points that change nothing: the points
+/// before and after them have the same value. One point always stays.
+fn without_idle(points: Vec<EdgePoint>) -> Vec<AutomationPoint> {
+    let mut kept: Vec<AutomationPoint> = Vec::with_capacity(points.len());
+    for (index, p) in points.iter().enumerate() {
+        let same = |other: Option<&AutomationPoint>| other.is_none_or(|o| o.value == p.point.value);
+        let next = points.get(index + 1).map(|n| &n.point);
+        let idle =
+            p.added && same(kept.last()) && same(next) && (next.is_some() || !kept.is_empty());
+        if !idle {
+            kept.push(p.point);
+        }
+    }
+    kept
 }
 
 /// Tell if a point has a finite position at or after tick 0 and a finite value.
@@ -621,5 +770,103 @@ mod tests {
         assert_eq!(lanes.len(), 1);
         assert!(lane(&lanes, AutomationTarget::Pan).is_some());
         assert!(lane(&lanes, AutomationTarget::Volume).is_none());
+    }
+
+    fn line(points: &[(f64, f32)]) -> Envelope {
+        Envelope::new(
+            points
+                .iter()
+                .map(|&(t, v)| AutomationPoint::new(t, v))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn arranged_parts_keep_their_curves_and_jump_in_one_tick() {
+        let old = line(&[(0.0, 0.0), (1_000.0, 1.0), (2_000.0, 0.2)]);
+        let mut new = old.clone();
+        new.arrange(&[(0.0, 500.0), (1_000.0, 2_000.0), (500.0, 1_000.0)], false);
+        let same = |new_tick: f64, old_tick: f64| {
+            let (a, b) = (new.value_at(new_tick, false), old.value_at(old_tick, false));
+            assert!(
+                (a.unwrap() - b.unwrap()).abs() < 1e-4,
+                "{new_tick}: {a:?} {b:?}"
+            );
+        };
+        for (new_tick, old_tick) in [
+            (0.0, 0.0),
+            (250.0, 250.0),
+            (499.0, 499.0),
+            (500.0, 1_000.0),
+            (900.0, 1_400.0),
+            (1_499.0, 1_999.0),
+            (1_500.0, 500.0),
+            (1_800.0, 800.0),
+        ] {
+            same(new_tick, old_tick);
+        }
+        // The same order changes nothing.
+        let mut same = old.clone();
+        same.arrange(&[(0.0, f64::INFINITY)], false);
+        assert_eq!(same, old);
+    }
+
+    #[test]
+    fn a_bent_segment_keeps_its_curve_at_a_cut() {
+        let mut points = vec![
+            AutomationPoint::new(0.0, 0.0),
+            AutomationPoint::new(1_600.0, 1.0),
+        ];
+        points[0].curve = 0.6;
+        let old = Envelope::new(points);
+        let mut new = old.clone();
+        new.arrange(&[(800.0, 1_600.0), (0.0, 800.0)], false);
+        for tick in (0..790).step_by(37).map(f64::from) {
+            let right =
+                new.value_at(tick, false).unwrap() - old.value_at(tick + 800.0, false).unwrap();
+            let left =
+                new.value_at(tick + 800.0, false).unwrap() - old.value_at(tick, false).unwrap();
+            assert!(
+                right.abs() < 0.01 && left.abs() < 0.01,
+                "{tick}: {right} {left}"
+            );
+        }
+    }
+
+    #[test]
+    fn held_values_stay_steps_in_a_new_order() {
+        let mut lane = line(&[(0.0, 1.0), (1_000.0, 3.0)]);
+        lane.arrange(&[(1_500.0, 2_000.0), (0.0, 1_500.0)], true);
+        let values: Vec<_> = lane.points().iter().map(|p| (p.tick, p.value)).collect();
+        assert_eq!(values, [(0.0, 3.0), (500.0, 1.0), (1_500.0, 3.0)]);
+    }
+
+    #[test]
+    fn a_new_range_does_not_change_the_values_outside() {
+        let old = line(&[(0.0, 0.0), (4_000.0, 1.0)]);
+        let mut new = old.clone();
+        let shape = [
+            AutomationPoint::new(1_000.0, 0.9),
+            AutomationPoint::new(2_500.0, 0.1),
+        ];
+        new.replace_range((1_000.0, 2_000.0), &shape, 0.5, false);
+        for tick in [
+            0.0, 500.0, 999.0, 1_000.0, 2_000.0, 2_001.0, 3_000.0, 5_000.0,
+        ] {
+            let (a, b) = (new.value_at(tick, false), old.value_at(tick, false));
+            assert!(
+                (a.unwrap() - b.unwrap()).abs() < 1e-4,
+                "{tick}: {a:?} {b:?}"
+            );
+        }
+        assert!((new.value_at(1_001.0, false).unwrap() - 0.9).abs() < 0.01);
+        assert!(new.value_at(1_998.0, false).unwrap() < 0.4);
+
+        // An empty lane has the value of the fader outside the shape.
+        let mut empty = Envelope::default();
+        empty.replace_range((1_000.0, 2_000.0), &shape, 0.5, false);
+        assert_eq!(empty.value_at(0.0, false), Some(0.5));
+        assert_eq!(empty.value_at(2_000.0, false), Some(0.5));
+        assert_eq!(empty.value_at(9_000.0, false), Some(0.5));
     }
 }

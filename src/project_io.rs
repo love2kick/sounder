@@ -1786,4 +1786,172 @@ mod tests {
             PathBuf::from("/out/song-Keys-S2-Riff.flac")
         );
     }
+
+    /// A controller at 48 kHz with the part `order` of a song: 0 is the Verse
+    /// (one bar), 1 the Drop (two bars, 90 to 150 BPM). An Intro of one bar comes first.
+    fn song_in_order(order: &[usize]) -> crate::controller::Controller {
+        use sounder_model::{AutomationOwner, AutomationTarget, Note};
+
+        const BAR: f64 = 3_840.0;
+        let mut c = crate::controller::offline_controller();
+        let keys = c
+            .add_track(
+                crate::controller::NewTrack::Midi(Some(
+                    crate::controller::InstrumentChoice::Builtin(
+                        sounder_model::InstrumentKind::Synth2,
+                    ),
+                )),
+                None,
+            )
+            .unwrap();
+        let audio = c
+            .add_track(crate::controller::NewTrack::Audio, None)
+            .unwrap();
+        let delay = crate::controller::DeviceChoice::Builtin(sounder_engine::DeviceKind::Delay);
+        c.insert_device(sounder_engine::ChannelTarget::Track(keys), None, &delay)
+            .unwrap();
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/vocal_word_up.wav");
+        let mut at = 0.0;
+        for part in std::iter::once(2).chain(order.iter().copied()) {
+            let (name, bars, tempo, pitch) = [
+                ("Verse", 1.0, 120.0, 60),
+                ("Drop", 2.0, 90.0, 48),
+                ("Intro", 1.0, 120.0, 72),
+            ][part];
+            let clip = c.insert_timeline_midi_clip(keys, at, bars * BAR).unwrap();
+            // The last note ends with the bar: its tail and its echoes cross the edge.
+            let notes = (0..bars as u32 * 4)
+                .map(|i| Note::new(f64::from(i) * 960.0, 960.0, pitch + i as u8, 100))
+                .collect();
+            c.set_notes(crate::controller::ClipRef::Timeline(clip), notes, "Notes")
+                .unwrap();
+            // Two seconds: one bar at 120 BPM.
+            c.add_clip_from_file(audio, file.clone(), at).unwrap();
+            for (beat, value) in [
+                (0.0, 0.3),
+                (1.0, 0.3 + 0.2 * part as f32),
+                (3.0, 0.9),
+                // A jump at the edge: a ramp over it would go to another value.
+                (bars * 4.0 - 1.0 / 960.0, 0.9),
+            ] {
+                let owner = AutomationOwner::Track(keys);
+                let tick = at + beat * 960.0;
+                c.add_automation_point(owner, AutomationTarget::Volume, tick, value)
+                    .unwrap();
+            }
+            c.add_tempo_point(at, tempo, false).unwrap();
+            if part == 1 {
+                c.add_tempo_point(at + BAR + 960.0, 150.0, false).unwrap();
+            }
+            if part != 2 {
+                c.add_locator(at, name);
+            }
+            at += bars * BAR;
+        }
+        assert!(c.wait_for_imports(std::time::Duration::from_secs(20)));
+        c
+    }
+
+    #[test]
+    fn a_song_with_moved_sections_exports_the_bytes_of_the_song_built_by_hand() {
+        let out = dir("export-sections");
+        let request = ExportRequest {
+            path: out.join("mix"),
+            file_type: FileType::Wav,
+            format: WavFormat::Float32,
+            dither: false,
+            range: ExportRange::Arrangement,
+            tail_seconds: 1.0,
+            content: ExportContent::Mix,
+            mp3: Mp3Options::default(),
+        };
+        let bytes = |c: &crate::controller::Controller| {
+            let (project, warnings) =
+                memory_project(c.project(), c.settings().tempo, 48_000, &demo_options());
+            assert!(warnings.is_empty(), "{warnings:?}");
+            export_bytes(&project, c.settings(), &request, 0)
+                .1
+                .remove(0)
+        };
+        let mut moved = song_in_order(&[0, 1]);
+        let old = bytes(&moved);
+        let file = moved.project_file_text();
+
+        moved.move_section(1, 0).unwrap();
+        assert!(bytes(&moved) == bytes(&song_in_order(&[1, 0])), "move");
+        moved.undo().unwrap();
+        assert_eq!(moved.project_file_text(), file);
+        assert!(bytes(&moved) == old, "undo");
+
+        moved.duplicate_section(0, 2).unwrap();
+        assert!(bytes(&moved) == bytes(&song_in_order(&[0, 1, 0])), "copy");
+        moved.undo().unwrap();
+
+        moved.delete_section(0).unwrap();
+        assert!(bytes(&moved) == bytes(&song_in_order(&[1])), "delete");
+        fs::remove_dir_all(out).unwrap();
+    }
+
+    #[test]
+    fn a_volume_pump_moves_the_level_of_the_render() {
+        use crate::controller::{AutomationShape, ShapeEdit};
+
+        const BEAT: f64 = 960.0;
+        let mut c = crate::controller::offline_controller();
+        let track = c
+            .add_track(crate::controller::NewTrack::Audio, None)
+            .unwrap();
+        let out = dir("export-pump");
+        // A constant level of 0.5 for four seconds: 8 beats at 120 BPM.
+        let file = out.join("level.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = hound::WavWriter::create(&file, spec).unwrap();
+        for _ in 0..2 * 4 * 48_000 {
+            writer.write_sample(0.5_f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        c.add_clip_from_file(track, file, 0.0).unwrap();
+        assert!(c.wait_for_imports(std::time::Duration::from_secs(20)));
+        let edit = ShapeEdit {
+            shape: AutomationShape::Pump,
+            range: (2.0 * BEAT, 6.0 * BEAT),
+            cycle: BEAT,
+            values: Some((0.1, 1.0)),
+        };
+        let owner = sounder_model::AutomationOwner::Track(track);
+        c.write_automation_shape(owner, sounder_model::AutomationTarget::Volume, edit)
+            .unwrap();
+        let request = ExportRequest {
+            path: out.join("mix"),
+            file_type: FileType::Wav,
+            format: WavFormat::Float32,
+            dither: false,
+            range: ExportRange::Arrangement,
+            tail_seconds: 0.0,
+            content: ExportContent::Mix,
+            mp3: Mp3Options::default(),
+        };
+        let (project, _) = memory_project(c.project(), 120.0, 48_000, &demo_options());
+        let (summary, _) = export_bytes(&project, c.settings(), &request, 0);
+        let samples: Vec<f32> = hound::WavReader::open(&summary.files[0])
+            .unwrap()
+            .samples::<f32>()
+            .map(Result::unwrap)
+            .collect();
+        // The level against the level before the range, at a beat of the song.
+        let level = |beat: f64| samples[2 * (beat * 24_000.0) as usize] / samples[2 * 24_000];
+        for beat in 2..6 {
+            let beat = f64::from(beat);
+            assert!(level(beat + 0.02) < 0.35, "{beat}: {}", level(beat + 0.02));
+            assert!(level(beat + 0.4) > level(beat + 0.1), "{beat}");
+            assert!((level(beat + 0.85) - 1.0).abs() < 0.02, "{beat}");
+        }
+        assert!((level(1.9) - 1.0).abs() < 1e-3 && (level(6.1) - 1.0).abs() < 1e-3);
+        fs::remove_dir_all(out).unwrap();
+    }
 }

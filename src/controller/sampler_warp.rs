@@ -11,10 +11,9 @@ use std::sync::Arc;
 
 use sounder_model::{
     AudioTimelineClip, ClipModel, ClipParams, ClipSource, ClipTempo, InstrumentKind, SampleRender,
-    SampleWarp, SamplerSample, Stretched, TrackId,
+    SampleWarp, SamplerSample, Stretched, TrackId, WARP_TEMPO_RANGE,
 };
 
-use super::timeline::WARP_TEMPO_RANGE;
 use super::{Controller, NoticeKind};
 
 /// Give the audio clip that the warp render of a sampler sample uses: the

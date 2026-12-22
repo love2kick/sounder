@@ -5,6 +5,8 @@
 //! part of a take lane in a time range to the main lane and replaces what the
 //! main lane had there.
 
+use sounder_core::time::TempoTimeline;
+
 use crate::project::{Project, TrackId};
 use crate::timeline::TimelineClip;
 
@@ -56,14 +58,14 @@ impl Project {
     /// lane of the track. The main lane loses its clips in that range first.
     ///
     /// Gives the number of clips that the comp added, or `None` if the track
-    /// or the lane does not exist. `tempo` is the project tempo in BPM.
+    /// or the lane does not exist. `map` is the tempo map of the project.
     pub fn comp(
         &mut self,
         track: TrackId,
         lane: usize,
         start: f64,
         end: f64,
-        tempo: f64,
+        map: &TempoTimeline,
     ) -> Option<usize> {
         let parts: Vec<TimelineClip> = self
             .track(track)?
@@ -71,10 +73,10 @@ impl Project {
             .get(lane)?
             .clips
             .iter()
-            .filter(|c| c.start() < end && c.end(tempo) > start)
-            .filter_map(|clip| clip.part(start, end, tempo))
+            .filter(|c| c.start() < end && c.end_on(map) > start)
+            .filter_map(|clip| clip.part(start, end, map))
             .collect();
-        self.clear_range(track, start, end, tempo);
+        self.clear_range(track, start, end, map);
         let count = parts.len();
         for part in parts {
             let part = TimelineClip {
@@ -121,6 +123,7 @@ mod tests {
 
     #[test]
     fn comp_replaces_the_range_with_the_take() {
+        let map = TempoTimeline::constant(48_000.0, 120.0, Default::default());
         let mut project = Project::new();
         let track = project.add_track("t");
         project.add_take(track, &[clip(60, 0.0, 3_840.0)]).unwrap();
@@ -130,7 +133,7 @@ mod tests {
         let id = project.new_clip_id();
         project.insert_clip(track, TimelineClip { id, ..first });
 
-        assert_eq!(project.comp(track, 1, 960.0, 1_920.0, 120.0), Some(1));
+        assert_eq!(project.comp(track, 1, 960.0, 1_920.0, &map), Some(1));
         let names: Vec<(String, f64, f64)> = project
             .track(track)
             .unwrap()
@@ -159,6 +162,6 @@ mod tests {
         assert_eq!(ids.len(), 5);
         assert!(project.remove_take(track, 0));
         assert!(!project.remove_take(track, 5));
-        assert_eq!(project.comp(track, 3, 0.0, 1.0, 120.0), None);
+        assert_eq!(project.comp(track, 3, 0.0, 1.0, &map), None);
     }
 }

@@ -5,6 +5,8 @@
 //! - Ctrl+click on a point adds it to the selection or removes it. Shift+drag
 //!   on the lane selects the points in a range. A drag on a selected point
 //!   moves all selected points. The Delete key (in the view) removes them.
+//! - Shift+drag also keeps its time range on the grid. The context menu writes a
+//!   shape into it, and scales or stretches the selected points.
 //! - Alt+drag up or down on a segment bends its curve. The context menu of a
 //!   point has the curve of the segment after it.
 //! - In draw mode, a drag on the lane draws points on the grid.
@@ -13,15 +15,17 @@
 //!   to a point or the line under the pointer, and next to a moved point.
 //! - An empty lane shows the value without automation as a dashed line.
 
+use eframe::egui::containers::menu::{MenuConfig, SubMenuButton};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontId, Id, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2,
+    self, Align2, Color32, CursorIcon, FontId, Id, Modifiers, PopupCloseBehavior, Pos2, Rect,
+    Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_model::automation::shape;
 use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget, Envelope, MAX_CURVE};
 
 use super::actions::Action;
-use crate::controller::ValueScale;
+use crate::controller::{AutomationShape, ScaleFrom, ShapeEdit, ValueScale};
 use crate::gui::info::Hint;
 
 /// The radius of a point in points.
@@ -90,6 +94,11 @@ pub struct LaneState {
     drag: Option<(AutomationOwner, AutomationTarget, LaneDrag)>,
     /// The lane and the indexes of its selected points.
     selection: Option<(AutomationOwner, AutomationTarget, Vec<usize>)>,
+    /// The lane and the time range (ticks on the grid) of the last Shift+drag:
+    /// the place of a shape.
+    range: Option<(AutomationOwner, AutomationTarget, (f64, f64))>,
+    /// The value that stays when the menu scales points.
+    scale_from: ScaleFrom,
     /// Tells if a drag on a lane draws points.
     pub draw: bool,
 }
@@ -99,6 +108,24 @@ impl LaneState {
     pub fn take_delete(&mut self) -> Option<Action> {
         let (owner, target, indexes) = self.selection.take()?;
         (!indexes.is_empty()).then_some(Action::RemoveAutomationPoints(owner, target, indexes))
+    }
+
+    /// Tell if points or a time range are selected.
+    pub fn is_active(&self) -> bool {
+        self.selection.is_some() || self.range.is_some()
+    }
+
+    /// Clear the point selection and the time range.
+    pub fn clear(&mut self) {
+        self.selection = None;
+        self.range = None;
+    }
+
+    /// The time range of a lane, or `None`.
+    fn range_of(&self, owner: AutomationOwner, target: AutomationTarget) -> Option<(f64, f64)> {
+        self.range
+            .filter(|(o, t, _)| *o == owner && *t == target)
+            .map(|(_, _, range)| range)
     }
 
     /// Tell if points are selected.
@@ -133,6 +160,11 @@ pub struct LaneEdit<'a> {
     pub base: Option<f32>,
     /// The time signature for the time labels.
     pub signature: TimeSignature,
+    /// The cycle length of a shape in ticks: the snap of the view, or `None`
+    /// without snap.
+    pub cycle: Option<f64>,
+    /// Gives the low and the high value of a shape in a time range.
+    pub shape_values: &'a dyn Fn((f64, f64)) -> Option<(f32, f32)>,
 }
 
 impl LaneEdit<'_> {
@@ -302,6 +334,13 @@ pub fn show_lane(
         painter.rect_filled(band, 0.0, color.gamma_multiply(0.2));
     }
 
+    if let Some((from, to)) = state.range_of(owner, target) {
+        let band = Rect::from_x_y_ranges(axis.x_of(from)..=axis.x_of(to), area.y_range());
+        let selection = ui.visuals().selection;
+        painter.rect_filled(band, 0.0, selection.bg_fill.gamma_multiply(0.3));
+        painter.rect_stroke(band, 0.0, selection.stroke, StrokeKind::Inside);
+    }
+
     lane_background(ui, area, rect, axis, lane, snap, state, actions);
 
     let selected = state.selected(owner, target).to_vec();
@@ -421,8 +460,9 @@ fn lane_background(
         ));
     }
     if background.clicked() && !modifiers.ctrl {
-        state.selection = None;
+        state.clear();
     }
+    background.context_menu(|ui| lane_menu(ui, lane, state, actions));
     if background.drag_started()
         && let Some(pointer) = pointer
     {
@@ -444,8 +484,10 @@ fn lane_background(
                 curve: lane.points[index].curve,
             })
         } else if modifiers.shift {
+            // The pointer moves some points before a drag starts.
+            let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
             Some(LaneDrag::Band {
-                from: tick,
+                from: axis.tick_of(origin.x),
                 to: tick,
             })
         } else {
@@ -495,6 +537,10 @@ fn lane_background(
             }
             LaneDrag::Band { from, to } => {
                 let (low, high) = (from.min(to), from.max(to));
+                let (start, end) = (snap(low).max(0.0), snap(high).max(0.0));
+                state.range = (end > start).then_some((owner, target, (start, end)));
+                // The points on the edges of the shown range are in the selection too.
+                let (low, high) = (low.min(start), high.max(end));
                 let indexes = lane
                     .points
                     .iter()
@@ -511,13 +557,145 @@ fn lane_background(
         "Draw mode: drag to draw points on the grid."
     } else {
         "Double-click to add a point. Drag a point to move it. Ctrl+click selects points, \
-         Shift+drag selects a range, Alt+drag on a segment bends it."
+         Shift+drag selects a range (right-click: shapes), Alt+drag on a segment bends it."
     };
     background.hint(if lane.overridden {
         format!("Off: a manual change overrides this lane. {help}")
     } else {
         help.to_owned()
     });
+}
+
+/// The factors of the menu for the values of the selected points.
+const SCALE_FACTORS: [(&str, f32); 6] = [
+    ("25 %", 0.25),
+    ("50 %", 0.5),
+    ("75 %", 0.75),
+    ("125 %", 1.25),
+    ("150 %", 1.5),
+    ("200 %", 2.0),
+];
+
+/// The factors of the menu for the time of the selected points.
+const TIME_FACTORS: [(&str, f64); 5] = [
+    ("× 0.5", 0.5),
+    ("× 0.667", 2.0 / 3.0),
+    ("× 0.75", 0.75),
+    ("× 1.5", 1.5),
+    ("× 2", 2.0),
+];
+
+/// The context menu of a lane: the shapes, the scale and the stretch.
+fn lane_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions: &mut Vec<Action>) {
+    let (owner, target) = (lane.owner, lane.target);
+    let range = state.range_of(owner, target);
+    let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
+    ui.add_enabled_ui(range.is_some(), |ui| {
+        ui.menu_button("Shape", |ui| {
+            let Some(range) = range else {
+                return;
+            };
+            if let Some((low, high)) = (lane.shape_values)(range) {
+                let (low, high) = (lane.scale.format(low), lane.scale.format(high));
+                ui.label(format!("{low} to {high}"))
+                    .hint("The values of the shape: the lowest and the highest value of the range");
+            }
+            for shape in AutomationShape::ALL {
+                let cycle = lane.cycle.unwrap_or(quarter);
+                let hint = if shape.repeats() {
+                    format!(
+                        "One cycle is one step of the Snap: {} beats",
+                        ((cycle / quarter) * 1_000.0).round() / 1_000.0
+                    )
+                } else {
+                    "One line over the range".to_owned()
+                };
+                if ui.button(shape.name()).hint(hint).clicked() {
+                    // The indexes of the points change. The range stays for the next shape.
+                    state.selection = None;
+                    let edit = ShapeEdit {
+                        shape,
+                        range,
+                        cycle,
+                        values: None,
+                    };
+                    actions.push(Action::AutomationShape(owner, target, edit));
+                    ui.close();
+                }
+            }
+        });
+    })
+    .response
+    .why("Shape: select a range first (Shift+drag on the lane)");
+    points_menu(ui, lane, state, actions);
+}
+
+/// The menu parts that change the selected points, or the points inside the
+/// range if no point is selected.
+fn points_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions: &mut Vec<Action>) {
+    let (owner, target) = (lane.owner, lane.target);
+    let mut indexes = state.selected(owner, target).to_vec();
+    if indexes.is_empty()
+        && let Some((start, end)) = state.range_of(owner, target)
+    {
+        // The points on the edges keep the values outside the range.
+        indexes = (0..lane.points.len())
+            .filter(|&i| lane.points[i].tick > start && lane.points[i].tick < end)
+            .collect();
+    }
+    let why = "Select two or more points first (Shift+drag on the lane, or Ctrl+click)";
+    let enabled = indexes.len() > 1;
+    ui.add_enabled_ui(enabled, |ui| {
+        // A click on "From" keeps the menu open.
+        let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let menu = SubMenuButton::new("Scale the values").config(stays);
+        menu.ui(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("From");
+                for (from, name) in [
+                    (ScaleFrom::Top, "Top"),
+                    (ScaleFrom::Middle, "Middle"),
+                    (ScaleFrom::Bottom, "Bottom"),
+                ] {
+                    ui.selectable_value(&mut state.scale_from, from, name)
+                        .hint("The value that stays the same");
+                }
+            });
+            for (text, factor) in SCALE_FACTORS {
+                if ui.button(text).clicked() {
+                    let from = state.scale_from;
+                    let indexes = indexes.clone();
+                    actions.push(Action::ScaleAutomationPoints(
+                        owner, target, indexes, factor, from,
+                    ));
+                    ui.close();
+                }
+            }
+        });
+    })
+    .response
+    .why(why);
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.menu_button("Stretch the points", |ui| {
+            for (text, factor) in TIME_FACTORS {
+                if ui
+                    .button(text)
+                    .hint("The first point stays. The points replace the points that they cover.")
+                    .clicked()
+                {
+                    // The indexes and the range do not fit the new points.
+                    state.clear();
+                    let indexes = indexes.clone();
+                    actions.push(Action::StretchAutomationPoints(
+                        owner, target, indexes, factor,
+                    ));
+                    ui.close();
+                }
+            }
+        });
+    })
+    .response
+    .why(why);
 }
 
 /// Show one point and handle its input: move, select, remove and curve menu.
@@ -660,6 +838,9 @@ fn lane_point(
                 ui.close();
             }
         }
+        // A shape has many points: a right-click often finds one of them.
+        lane_menu(ui, lane, state, actions);
+        ui.separator();
         if ui.button("Delete point").clicked() {
             actions.push(Action::RemoveAutomationPoint(owner, target, index));
             ui.close();

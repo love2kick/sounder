@@ -1661,13 +1661,13 @@ impl SounderApp {
     /// Tell if the Delete key removes the selected track in this frame.
     ///
     /// The Delete key removes the selected track in the Session view and the
-    /// mixer, and in the Arrangement view when no clip is selected (else it
-    /// removes the clip). A text field with the focus gets the key first.
+    /// mixer, and in the Arrangement view when nothing else is selected there
+    /// (else it removes that). A text field with the focus gets the key first.
     fn delete_key_removes_track(&self, ctx: &egui::Context) -> bool {
         let view_allows = match self.shown_view() {
             Some(View::Session) => !self.session.has_selected_slot(),
             Some(View::Mixer) => true,
-            Some(View::Arrangement) => !self.arrangement.has_selected_clip(),
+            Some(View::Arrangement) => !self.arrangement.takes_delete(),
             None => false,
         };
         view_allows
@@ -3126,7 +3126,10 @@ impl eframe::App for SounderApp {
                 None => actions.push(Action::Load(dropped)),
             }
         }
+        // The view takes the selected points of a lane in this frame.
+        let points = |action: &Action| matches!(action, Action::RemoveAutomationPoints(..));
         if self.delete_key_removes_track(&ctx)
+            && !actions.iter().any(points)
             && let Some(track) = self.selected_track.take()
         {
             actions.push(Action::RemoveTrack(track));
@@ -3298,6 +3301,22 @@ impl eframe::App for SounderApp {
                                 text,
                             });
                         }
+                    }
+                    continue;
+                }
+                Action::Section(edit) => {
+                    match edit.apply(&mut controller) {
+                        Ok((text, section)) => {
+                            self.arrangement.clear_selection();
+                            if let Some(section) = section {
+                                self.arrangement.select_section(&section);
+                            }
+                            self.show_done(text);
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
                     }
                     continue;
                 }

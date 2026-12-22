@@ -265,6 +265,37 @@ impl MidiClip {
         clip.with_controls(self.controls.clone())
     }
 
+    /// Give a copy that is `factor` times as long: the notes (also the hidden
+    /// notes), the controller values, the loop and the grid of the step view.
+    /// A live groove keeps its own grid.
+    pub fn stretched(&self, factor: f64) -> Self {
+        let stretch = |note: &Note| Note {
+            start: note.start * factor,
+            length: (note.length * factor).max(1.0),
+            ..*note
+        };
+        Self {
+            notes: self.notes.iter().map(stretch).collect(),
+            controls: self
+                .controls
+                .iter()
+                .map(|c| ControlPoint {
+                    tick: c.tick * factor,
+                    ..*c
+                })
+                .collect(),
+            length: self.length * factor,
+            looped: self.looped,
+            steps: self.steps.clone().map(|steps| StepSettings {
+                step: steps.step * factor,
+                ..steps
+            }),
+            hidden: self.hidden.iter().map(stretch).collect(),
+            loop_start: self.loop_start * factor,
+            groove: self.groove.clone(),
+        }
+    }
+
     /// The settings of the step view, or `None`.
     pub fn steps(&self) -> Option<&StepSettings> {
         self.steps.as_ref()

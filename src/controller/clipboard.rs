@@ -6,7 +6,7 @@
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::{DeviceId, TrackId};
-use sounder_model::{ClipId, MIN_CLIP_TICKS, TimelineClip, TimelineContent, TrackModel};
+use sounder_model::{ClipId, TimelineClip, TimelineContent, TrackModel};
 
 use super::Controller;
 
@@ -91,7 +91,7 @@ impl Controller {
     /// Make a copy of the content of `tracks` from `start` to `end` ticks.
     /// Clips over a range edge lose the part outside the range.
     fn range_copy(&self, tracks: &[TrackId], start: f64, end: f64) -> Option<ClipCopy> {
-        let tempo = self.settings.tempo;
+        let map = self.tempo_timeline_48k();
         let rows: Vec<(usize, TrackId)> = tracks
             .iter()
             .filter_map(|t| Some((self.track_row(*t)?, *t)))
@@ -103,10 +103,10 @@ impl Controller {
                 continue;
             };
             for clip in &model.clips {
-                if clip.start() >= end || clip.end(tempo) <= start {
+                if clip.start() >= end || clip.end_on(&map) <= start {
                     continue;
                 }
-                let Some(mut part) = clip.part(start, end, tempo) else {
+                let Some(mut part) = clip.part(start, end, &map) else {
                     continue;
                 };
                 part.set_start(part.start() - start);
@@ -253,13 +253,13 @@ impl Controller {
     /// Remove the content of `tracks` from `start` to `end` ticks. Clips over
     /// a range edge keep the part outside the range.
     pub fn delete_range(&mut self, tracks: &[TrackId], start: f64, end: f64) {
-        let tempo = self.settings.tempo;
+        let map = self.tempo_timeline_48k();
         let has_clips = tracks.iter().any(|t| {
             self.project.track(*t).is_some_and(|model| {
                 model
                     .clips
                     .iter()
-                    .any(|c| c.start() < end && c.end(tempo) > start)
+                    .any(|c| c.start() < end && c.end_on(&map) > start)
             })
         });
         if has_clips && end > start {
@@ -269,9 +269,9 @@ impl Controller {
 
     fn clear_ranges(&mut self, tracks: &[TrackId], start: f64, end: f64, label: &str) {
         self.checkpoint(label, None);
-        let tempo = self.settings.tempo;
+        let map = self.tempo_timeline_48k();
         for track in tracks {
-            self.project.clear_range(*track, start, end, tempo);
+            self.project.clear_range(*track, start, end, &map);
         }
         self.rebuild_graph();
     }
@@ -305,9 +305,9 @@ impl Controller {
     /// `at` move later, and a clip over `at` is cut in two. The clips of the
     /// take lanes and the automation points of the tracks move the same way.
     pub fn insert_time(&mut self, tracks: &[TrackId], at: f64, length: f64) {
-        let tempo = self.settings.tempo;
+        let map = self.tempo_timeline_48k();
         let changes = |track: &TrackModel| {
-            let later = |clips: &[TimelineClip]| clips.iter().any(|c| c.end(tempo) > at);
+            let later = |clips: &[TimelineClip]| clips.iter().any(|c| c.end_on(&map) > at);
             later(&track.clips)
                 || track.takes.iter().any(|take| later(&take.clips))
                 || track
@@ -324,53 +324,7 @@ impl Controller {
             return;
         }
         self.checkpoint("Insert time", None);
-        for track in tracks {
-            let Some(model) = self.project.track(track) else {
-                continue;
-            };
-            let later: Vec<ClipId> = model
-                .clips
-                .iter()
-                .filter(|c| c.end(tempo) > at)
-                .map(|c| c.id)
-                .collect();
-            for id in later {
-                let Some((_, clip)) = self.project.remove_clip(id) else {
-                    continue;
-                };
-                let (first, right) = insert_time_into(clip, at, length, tempo);
-                self.project.insert_clip(track, first);
-                if let Some(mut right) = right {
-                    right.id = self.project.new_clip_id();
-                    self.project.insert_clip(track, right);
-                }
-            }
-            let takes = self.project.track(track).map_or(0, |t| t.takes.len());
-            for lane in 0..takes {
-                let Some(model) = self.project.track_mut(track) else {
-                    continue;
-                };
-                let clips = std::mem::take(&mut model.takes[lane].clips);
-                let mut parts = Vec::with_capacity(clips.len());
-                for clip in clips {
-                    let (first, right) = insert_time_into(clip, at, length, tempo);
-                    parts.push(first);
-                    if let Some(mut right) = right {
-                        right.id = self.project.new_clip_id();
-                        parts.push(right);
-                    }
-                }
-                parts.sort_by(|a, b| a.start().total_cmp(&b.start()));
-                if let Some(model) = self.project.track_mut(track) {
-                    model.takes[lane].clips = parts;
-                }
-            }
-            if let Some(model) = self.project.track_mut(track) {
-                for lane in &mut model.automation {
-                    lane.envelope.insert_time(at, length);
-                }
-            }
-        }
+        self.project.insert_time(&tracks, at, length, &map);
         self.rebuild_graph();
     }
 
@@ -380,26 +334,9 @@ impl Controller {
     /// changes move earlier. One undo step. Give `false` if nothing comes at
     /// or after `start`.
     pub fn delete_time(&mut self, start: f64, end: f64) -> bool {
-        let tempo = self.settings.tempo;
-        let start = start.max(0.0);
-        if end.is_nan() || end <= start {
-            return false;
-        }
-        let mut copy = self.project.clone();
-        if !copy.delete_time(start, end, tempo) {
-            return false;
-        }
-        self.checkpoint("Delete time (close the gap)", None);
-        let song = self.project.song().clone();
-        self.project.delete_time(start, end, tempo);
-        if self.project.song().tempo != song.tempo
-            || self.project.song().signatures != song.signatures
-        {
-            self.tempo_map_changed();
-        } else {
-            self.rebuild_graph();
-        }
-        true
+        self.edit_time("Delete time (close the gap)", |project, time| {
+            project.delete_time(start.max(0.0), end, time)
+        })
     }
 
     /// Tell if the clipboard has clips.
@@ -457,33 +394,6 @@ impl Controller {
         let parts: Vec<String> = clips.into_iter().chain(device).collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
-}
-
-/// Insert `length` ticks of time at `at` into one clip. Give the clip, or its
-/// left part, and the right part that needs a new ID.
-///
-/// A part shorter than [`MIN_CLIP_TICKS`] is not cut off: the whole clip
-/// moves (a short left part) or stays (a short right part).
-fn insert_time_into(
-    mut clip: TimelineClip,
-    at: f64,
-    length: f64,
-    tempo: f64,
-) -> (TimelineClip, Option<TimelineClip>) {
-    if clip.end(tempo) <= at {
-        return (clip, None);
-    }
-    if clip.start() < at {
-        if let Some((left, mut right)) = clip.split(at, tempo) {
-            right.set_start(right.start() + length);
-            return (left, Some(right));
-        }
-        if at - clip.start() >= MIN_CLIP_TICKS {
-            return (clip, None);
-        }
-    }
-    clip.set_start(clip.start() + length);
-    (clip, None)
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use sounder_engine::{
 use sounder_model::{
     AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, ExternalInput, FollowAction,
     GrooveAmounts, InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note,
-    RackOwner, StepSettings, WarpMode,
+    RackOwner, Section, StepSettings, WarpMode,
 };
 use sounder_plugin::Owner;
 
@@ -24,6 +24,7 @@ use crate::browser::BrowserItem;
 use crate::controller::mods::ModOwner;
 use crate::controller::{
     ChainChange, ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack, Place,
+    ScaleFrom, ShapeEdit,
 };
 
 /// The file name extensions for the file dialog.
@@ -102,6 +103,8 @@ pub enum Action {
     TrimClipStart(ClipId, f64),
     /// Move the end of a timeline clip to a position in ticks.
     TrimClipEnd(ClipId, f64),
+    /// Stretch a clip with its content (factor of the length).
+    StretchClip(ClipId, f64),
     /// Split a timeline clip at a position in ticks.
     SplitClip(ClipId, f64),
     /// Put a copy of a timeline clip directly after it.
@@ -574,6 +577,20 @@ pub enum Action {
     RemoveAutomationPoints(AutomationOwner, AutomationTarget, Vec<usize>),
     /// Draw automation points (tick and value of each).
     DrawAutomation(AutomationOwner, AutomationTarget, Vec<(f64, f32)>),
+    /// Write an automation shape into a time range of a lane.
+    AutomationShape(AutomationOwner, AutomationTarget, ShapeEdit),
+    /// Scale the values of automation points (indexes, factor, the value that stays).
+    ScaleAutomationPoints(
+        AutomationOwner,
+        AutomationTarget,
+        Vec<usize>,
+        f32,
+        ScaleFrom,
+    ),
+    /// Stretch automation points in time from the first one (indexes, factor).
+    StretchAutomationPoints(AutomationOwner, AutomationTarget, Vec<usize>, f64),
+    /// Move, copy or delete a section of the song.
+    Section(SectionEdit),
     /// Add a locator at a position in ticks.
     AddLocator(f64),
     /// Rename a locator (index, name).
@@ -892,6 +909,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::MoveClip(id, start, track) => controller.move_clip(id, start, track)?,
         Action::TrimClipStart(id, start) => controller.trim_clip_start(id, start)?,
         Action::TrimClipEnd(id, end) => controller.trim_clip_end(id, end)?,
+        Action::StretchClip(id, factor) => controller.stretch_clip(id, factor)?,
         Action::SplitClip(id, at) => {
             controller.split_clip(id, at)?;
         }
@@ -1311,6 +1329,18 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::DrawAutomation(owner, target, points) => {
             controller.draw_automation(owner, target, &points, false)?;
         }
+        Action::AutomationShape(owner, target, edit) => {
+            controller.write_automation_shape(owner, target, edit)?;
+        }
+        Action::ScaleAutomationPoints(owner, target, indexes, factor, from) => {
+            controller.scale_automation_points(owner, target, &indexes, factor, from)?;
+        }
+        Action::StretchAutomationPoints(owner, target, indexes, factor) => {
+            controller.stretch_automation_points(owner, target, &indexes, factor)?;
+        }
+        Action::Section(edit) => {
+            edit.apply(controller)?;
+        }
         Action::AddLocator(tick) => {
             controller.add_locator(tick, "");
         }
@@ -1518,6 +1548,51 @@ impl RoutingAction {
             Self::MoveTrack(track, index) => controller.move_track(track, index),
             Self::Render(track, mode) => controller.render_track(track, mode),
             Self::Unfreeze(track) => controller.unfreeze(track),
+        }
+    }
+}
+
+/// An edit of a section of the song, by its index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionEdit {
+    /// Move the section before another one (the number of sections is the end).
+    Move(usize, usize),
+    /// Put a copy of the section before another one.
+    Duplicate(usize, usize),
+    /// Remove the section with its time.
+    Delete(usize),
+}
+
+impl SectionEdit {
+    /// Do the edit. Give the text for the status bar, and the section at its
+    /// new place (a deleted section has none).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a section does not exist.
+    pub fn apply(self, controller: &mut Controller) -> Result<(String, Option<Section>), String> {
+        match self {
+            Self::Move(index, before) => Ok(match controller.move_section(index, before)? {
+                Some(section) => (
+                    format!("Moved the section {} with all tracks.", section.name),
+                    Some(section),
+                ),
+                None => ("The section is already there.".to_owned(), None),
+            }),
+            Self::Duplicate(index, before) => {
+                let section = controller.duplicate_section(index, before)?;
+                Ok((
+                    format!("Copied the section {} with all tracks.", section.name),
+                    Some(section),
+                ))
+            }
+            Self::Delete(index) => {
+                let section = controller.delete_section(index)?;
+                Ok((
+                    format!("Deleted the section {} with its time.", section.name),
+                    None,
+                ))
+            }
         }
     }
 }

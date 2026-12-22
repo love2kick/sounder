@@ -17,7 +17,7 @@ use sounder_model::automation::lane_or_insert;
 use sounder_model::{
     AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipSource, ClipTempo,
     MIN_CLIP_TICKS, MidiArrangementClip, Monitor, POINT_EPSILON, Project, SlotClip, TimelineClip,
-    TimelineContent,
+    TimelineContent, WARP_TEMPO_RANGE,
 };
 
 use super::scenes::{keys_scene_map, scene_keys};
@@ -39,9 +39,6 @@ type WarpNeed = (
 
 /// The number of block timings that the controller keeps (about 20 s of audio).
 const MAX_TIMINGS: usize = 4_000;
-
-/// The lowest and the highest original tempo of a warped clip in BPM.
-pub(super) const WARP_TEMPO_RANGE: std::ops::RangeInclusive<f64> = 20.0..=999.0;
 
 /// The timeline state of the controller.
 pub(super) struct TimelineState {
@@ -317,7 +314,10 @@ impl Controller {
     ///
     /// Gives a message if the clip does not exist.
     pub fn trim_clip_start(&mut self, id: ClipId, start: f64) -> Result<(), String> {
-        self.edit_clip(id, "Trim clip", |clip, tempo| clip.trim_start(start, tempo))
+        let map = self.tempo_timeline_48k();
+        self.edit_clip(id, "Trim clip", |clip, _| {
+            clip.trim_start(start, clip.mean_tempo(&map, start));
+        })
     }
 
     /// Move the end of a clip to `end` ticks.
@@ -326,7 +326,46 @@ impl Controller {
     ///
     /// Gives a message if the clip does not exist.
     pub fn trim_clip_end(&mut self, id: ClipId, end: f64) -> Result<(), String> {
-        self.edit_clip(id, "Trim clip", |clip, tempo| clip.trim_end(end, tempo))
+        let map = self.tempo_timeline_48k();
+        self.edit_clip(id, "Trim clip", |clip, _| {
+            clip.trim_end(end, clip.mean_tempo(&map, end));
+        })
+    }
+
+    /// Stretch a clip to `factor` times its length: a MIDI clip with its
+    /// notes, an audio clip with its warp (see [`TimelineClip::stretch`]). An
+    /// audio clip without warp gets warp in the same undo step, and a notice
+    /// tells it.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clip does not exist or cannot stretch so far.
+    pub fn stretch_clip(&mut self, id: ClipId, factor: f64) -> Result<(), String> {
+        let map = self.tempo_timeline_48k();
+        let (_, clip) = self
+            .project
+            .clip(id)
+            .ok_or_else(|| format!("Clip {id} is gone. Select another clip."))?;
+        let mut new = clip.clone();
+        new.stretch(factor, &map)?;
+        if (factor - 1.0).abs() < 1e-6 {
+            return Ok(());
+        }
+        let warp_of = |clip: &TimelineClip| match &clip.content {
+            TimelineContent::Audio(audio) => audio.warp,
+            TimelineContent::Midi(_) => None,
+        };
+        let warp_on = warp_of(clip).is_none() && warp_of(&new).is_some();
+        self.edit_clip(id, "Stretch clip", |clip, _| *clip = new)?;
+        self.refresh_warp();
+        if warp_on {
+            self.notice(
+                NoticeKind::Info,
+                "Warp on: a stretched clip follows the project tempo and keeps its pitch."
+                    .to_owned(),
+            );
+        }
+        Ok(())
     }
 
     /// Repeat the clip content for `length` ticks, or play it one time (`None`).
@@ -364,11 +403,11 @@ impl Controller {
     /// Gives a message if the clip does not exist or `at` is not inside it.
     pub fn split_clip(&mut self, id: ClipId, at: f64) -> Result<ClipId, String> {
         let track = self.clip_track(id)?;
-        let tempo = self.settings.tempo;
+        let map = self.tempo_timeline_48k();
         let (left, mut right) = self
             .project
             .clip(id)
-            .and_then(|(_, clip)| clip.split(at, tempo))
+            .and_then(|(_, clip)| clip.split(at, &map))
             .ok_or("The split position must be inside the clip.")?;
         self.checkpoint("Split clip", None);
         right.id = self.project.new_clip_id();
@@ -1503,7 +1542,8 @@ impl Controller {
             }),
         };
         self.checkpoint("Record session", None);
-        self.project.clear_range(track, start, end, tempo);
+        let map = self.tempo_timeline_48k();
+        self.project.clear_range(track, start, end, &map);
         if let Some(id) =
             self.project
                 .add_clip(track, model.name.clone(), model.file.clone(), content)
@@ -1608,7 +1648,8 @@ impl Controller {
                 (content, length)
             }
         };
-        self.project.clear_range(track, at, at + length, tempo);
+        let map = self.tempo_timeline_48k();
+        self.project.clear_range(track, at, at + length, &map);
         let id = self
             .project
             .add_clip(track, model.name.clone(), model.file.clone(), content)?;

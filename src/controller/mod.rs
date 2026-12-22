@@ -67,6 +67,8 @@ mod route;
 mod routing;
 mod sampler_warp;
 mod scenes;
+mod sections;
+mod shapes;
 mod song;
 mod surfaces;
 pub mod synth_edit;
@@ -99,6 +101,7 @@ pub use project::{
 pub use racks::ChainChange;
 pub use route::RoutePreset;
 pub use routing::KEYBOARD_PORT_NAME;
+pub use shapes::{AutomationShape, ScaleFrom, ShapeEdit};
 pub use surfaces::open_surface_index;
 pub use tracks::{InstrumentChoice, NewTrack};
 
@@ -1808,7 +1811,8 @@ impl Controller {
                     }
                     if replace {
                         let (start, end) = (timeline_clip.start(), timeline_clip.end(tempo));
-                        self.project.clear_range(track, start, end, tempo);
+                        let map = self.tempo_timeline_48k();
+                        self.project.clear_range(track, start, end, &map);
                     }
                     self.project.insert_clip(track, timeline_clip);
                 }

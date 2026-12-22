@@ -37,7 +37,8 @@ use super::{
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
-    ClipRef, Controller, Generator, InstrumentChoice, NewTrack, NoteTool, Notice, NoticeKind, Place,
+    AutomationShape, ClipRef, Controller, Generator, InstrumentChoice, NewTrack, NoteTool, Notice,
+    NoticeKind, Place, ShapeEdit,
 };
 use crate::project_io::{ExportContent, ExportProgress, ExportRange, range_ticks};
 
@@ -500,6 +501,10 @@ impl Agent {
             "chain_instrument" => chain_instrument(c, input(args)?),
             "clip_groove" => clip_groove(c, input(args)?),
             "clip_warp" => clip_warp(c, input(args)?),
+            "clip_stretch" => clip_stretch(c, input(args)?),
+            "section_move" => section_move(c, input(args)?),
+            "section_duplicate" => section_duplicate(c, input(args)?),
+            "section_delete" => section_delete(c, input(args)?),
             "plugin_restart" => plugin_restart(c, input(args)?),
             "console" => self.console(c, &input::<ConsoleArgs>(args)?.line),
             "pattern_view" => {
@@ -1060,6 +1065,7 @@ fn project_info(c: &Controller) -> Value {
         "returns": returns,
         "master_devices": devices(project.devices(ChannelTarget::Master).unwrap_or_default()),
         "audio_buffers": audio_buffers(project),
+        "sections": sections_json(c),
         "scenes": scenes,
         "surfaces": c
             .surfaces()
@@ -1074,6 +1080,22 @@ fn project_info(c: &Controller) -> Value {
         "undo": undo.iter().rev().take(10).collect::<Vec<_>>(),
         "redo": redo.iter().take(10).collect::<Vec<_>>(),
     })
+}
+
+/// Give the sections of the song (see [`Controller::sections`]).
+fn sections_json(c: &Controller) -> Value {
+    c.sections()
+        .iter()
+        .enumerate()
+        .map(|(index, section)| {
+            json!({
+                "section": index + 1,
+                "name": section.name,
+                "start_beat": beats(section.start),
+                "end_beat": beats(section.end),
+            })
+        })
+        .collect()
 }
 
 /// A buffer in memory, its file and the number of its users.
@@ -1743,6 +1765,52 @@ fn clip_groove(c: &mut Controller, args: ClipGrooveArgs) -> Result<Value, String
     Ok(json!("Done."))
 }
 
+fn clip_stretch(c: &mut Controller, args: ClipStretchArgs) -> Result<Value, String> {
+    let id = ClipId(args.clip);
+    let warp = |c: &Controller| match c.project().clip(id).map(|(_, clip)| &clip.content) {
+        Some(TimelineContent::Audio(audio)) => audio.warp,
+        _ => None,
+    };
+    let before = warp(c);
+    c.stretch_clip(id, args.factor)?;
+    let (_, clip) = c.project().clip(id).ok_or("The clip is gone.")?;
+    Ok(json!({
+        "clip": args.clip,
+        "start_beat": beats(clip.start()),
+        "end_beat": beats(clip.end_on(&c.tempo_timeline_48k())),
+        "warp_bpm": warp(c),
+        "warp_turned_on": before.is_none() && warp(c).is_some(),
+    }))
+}
+
+/// Give the index of a section or of a place from its number.
+fn section_index(number: usize) -> Result<usize, String> {
+    number
+        .checked_sub(1)
+        .ok_or_else(|| "Sections start at 1. `project_info` lists them.".to_owned())
+}
+
+fn section_move(c: &mut Controller, args: SectionPlaceArgs) -> Result<Value, String> {
+    let before = match args.before {
+        Some(number) => section_index(number)?,
+        None => c.sections().len(),
+    };
+    c.move_section(section_index(args.section)?, before)?;
+    Ok(json!({ "sections": sections_json(c) }))
+}
+
+fn section_duplicate(c: &mut Controller, args: SectionPlaceArgs) -> Result<Value, String> {
+    let index = section_index(args.section)?;
+    let before = args.before.map_or(Ok(index + 1), section_index)?;
+    c.duplicate_section(index, before)?;
+    Ok(json!({ "sections": sections_json(c) }))
+}
+
+fn section_delete(c: &mut Controller, args: SectionArgs) -> Result<Value, String> {
+    c.delete_section(section_index(args.section)?)?;
+    Ok(json!({ "sections": sections_json(c) }))
+}
+
 fn clip_warp(c: &mut Controller, args: ClipWarpArgs) -> Result<Value, String> {
     let clip = clip_ref(c, args.clip, args.track, args.scene)?;
     if args.warp.is_none()
@@ -2317,22 +2385,29 @@ fn automation_write(c: &mut Controller, args: AutomationArgs) -> Result<Value, S
         Some(crate::controller::ValueScale::Param(info)) => Some(info),
         _ => None,
     };
+    let read_value = |value: &Value| match value {
+        Value::Number(n) => n
+            .as_f64()
+            .map(|v| v as f32)
+            .ok_or_else(|| "The value is not a number.".to_owned()),
+        Value::String(text) => match param {
+            Some(info) => param_value(info, value),
+            None => console::parse_automation_value(text),
+        },
+        Value::Bool(on) => Ok(f32::from(u8::from(*on))),
+        _ => Err("A value must be a number or a text.".to_owned()),
+    };
+    if let Some(shape) = &args.shape {
+        if !args.points.is_empty() || args.replace {
+            return Err("Give `shape`, or `points` with `replace`, not both.".to_owned());
+        }
+        return automation_shape(c, &args, (owner, target), shape, read_value);
+    }
     let points = args
         .points
         .iter()
         .map(|p| {
-            let value = match &p.value {
-                Value::Number(n) => n
-                    .as_f64()
-                    .map(|v| v as f32)
-                    .ok_or("The value is not a number.")?,
-                Value::String(text) => match param {
-                    Some(info) => param_value(info, &p.value)?,
-                    None => console::parse_automation_value(text)?,
-                },
-                Value::Bool(on) => f32::from(u8::from(*on)),
-                _ => return Err("A value must be a number or a text.".to_owned()),
-            };
+            let value = read_value(&p.value)?;
             if !p.beat.is_finite() || p.beat < 0.0 {
                 return Err("A beat must be 0 or more.".to_owned());
             }
@@ -2350,6 +2425,37 @@ fn automation_write(c: &mut Controller, args: AutomationArgs) -> Result<Value, S
         c.add_automation_point(owner, target, tick, value)?;
     }
     automation_read(c, &args)
+}
+
+/// Write the shape of `automation_write`.
+fn automation_shape(
+    c: &mut Controller,
+    args: &AutomationArgs,
+    (owner, target): (sounder_model::AutomationOwner, AutomationTarget),
+    shape: &ShapeArgs,
+    read_value: impl Fn(&Value) -> Result<f32, String>,
+) -> Result<Value, String> {
+    let range = (ticks(shape.from), ticks(shape.to));
+    let (low, high) = c
+        .shape_values(owner, target, range)
+        .ok_or_else(|| format!("The {} has no {target}.", owner.channel()))?;
+    let value = |given: &Option<Value>, default| given.as_ref().map_or(Ok(default), &read_value);
+    let edit = ShapeEdit {
+        shape: match shape.kind {
+            ShapeKind::RampUp => AutomationShape::RampUp,
+            ShapeKind::RampDown => AutomationShape::RampDown,
+            ShapeKind::Saw => AutomationShape::Saw,
+            ShapeKind::Triangle => AutomationShape::Triangle,
+            ShapeKind::Sine => AutomationShape::Sine,
+            ShapeKind::Square => AutomationShape::Square,
+            ShapeKind::Pump => AutomationShape::Pump,
+        },
+        range,
+        cycle: ticks(shape.cycle.unwrap_or(1.0)),
+        values: Some((value(&shape.low, low)?, value(&shape.high, high)?)),
+    };
+    c.write_automation_shape(owner, target, edit)?;
+    automation_read(c, args)
 }
 
 /// Remove the oldest files of `dir` whose names start with `prefix` and end
@@ -4520,6 +4626,10 @@ pub(super) mod tests {
         let device = c.project().tracks()[0].devices.last().map_or(0, |d| d.id.0);
         let clip = c.project().tracks()[0].clips[0].id.0;
         c.add_scene("one");
+        // Sections after the content: their edits do not change the other tools.
+        for bar in [100.0, 104.0, 108.0] {
+            c.add_locator(bar * 3_840.0, "Part");
+        }
         let preset = agent
             .catalog(&c)
             .entries
@@ -4549,6 +4659,10 @@ pub(super) mod tests {
             "preset_info": { "preset": preset },
             "preset_preview": { "preset": preset },
             "clip_warp": { "clip": clip, "bars": 1 },
+            "clip_stretch": { "clip": clip, "factor": 2.0 },
+            "section_move": { "section": 1 },
+            "section_duplicate": { "section": 1 },
+            "section_delete": { "section": 1 },
             "synth_patch_read": { "track": track, "only_changed": true },
             "synth_patch_write": { "track": track,
                 "patch": { "params": { "Filter 1 cutoff": "900 Hz" } } },

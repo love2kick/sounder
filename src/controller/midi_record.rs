@@ -427,7 +427,7 @@ impl Controller {
         if end - start < MIN_CLIP_TICKS {
             return;
         }
-        let tempo = self.settings.tempo;
+        let map = self.tempo_timeline_48k();
         let mut ids: Vec<TrackId> = takes.keys().copied().collect();
         ids.sort();
         for track in ids {
@@ -442,7 +442,7 @@ impl Controller {
             };
             let count = clip.notes().len();
             self.checkpoint("Record MIDI", None);
-            self.project.clear_range(track, start, end, tempo);
+            self.project.clear_range(track, start, end, &map);
             let content = TimelineContent::Midi(MidiArrangementClip {
                 clip: Arc::new(clip),
                 start,
@@ -734,9 +734,9 @@ impl Controller {
         }
         self.checkpoint("Capture MIDI", None);
         let mut ids = Vec::new();
+        let map = self.tempo_timeline_48k();
         for (track, start, end, clip) in made {
-            self.project
-                .clear_range(track, start, end, self.settings.tempo);
+            self.project.clear_range(track, start, end, &map);
             let content = TimelineContent::Midi(MidiArrangementClip {
                 clip: Arc::new(clip),
                 start,

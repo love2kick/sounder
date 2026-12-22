@@ -952,6 +952,7 @@ Mouse:
 - Click a clip to select it. Drag a clip to move it, also to another track
   of the same kind (audio or MIDI). Drag the left or the right edge of a clip
   to trim it. The positions snap to the grid.
+- Alt+drag the right edge of a clip to stretch it (see [Stretch a clip](#stretch-a-clip)).
 - Ctrl+drag a clip to copy it: the clip stays, and the copy goes to the drop
   place, also on another track of the same kind. The dragged clip shows "+".
   With more selected clips, all of them are copied and keep their tracks and
@@ -1128,6 +1129,49 @@ Shift+Space (or Shift+click "Play") to continue from the stop position.
 - Settings → "Space starts at" → "Play position" gives the old way: Space, "Play"
   and a recording start at the play position, and the ruler shows no "▶".
 - The console command `play` and the MCP tools start at the play position.
+
+### Stretch a clip
+
+Hold Alt and drag the right edge of a clip. The start stays, and the content gets longer
+or shorter with the clip. A label shows the factor, for example "× 0.5".
+
+- The edge holds at × 0.5, 0.667, 0.75, 1, 1.5 and 2 of the old length. Between them it
+  goes to the grid (Snap).
+- A MIDI clip stretches its notes, its controller values, its loop and its clip envelopes.
+- An audio clip stretches its warp: the original tempo and the warp markers change, the
+  pitch stays (not in the warp mode Re-Pitch). An audio clip without warp gets warp in the same
+  undo step. The label shows "turns warp on" during the drag, and a message tells it after it.
+- The original tempo stays between 20 and 999 BPM. A stretch past this gives a message.
+- Without Alt, the same drag trims the clip as before. The stretch changes one clip, also when more
+  clips are selected.
+
+### Sections
+
+A section is a part of the song: from a locator to the next locator. The last section goes to
+the bar line after the last clip or point of the song. The bar above the ruler shows one
+block for each section. Without locators the bar tells how to add them.
+
+- Drag a block to move the section. A line over the tracks and a text ("Move Drop before
+  Verse") show the place. Esc stops the drag.
+- Ctrl+drag a block to copy the section. The later sections move later.
+- Click a block to select the section. Delete then removes it with its time: the later
+  sections move earlier. Esc clears the selection.
+- Double-click a block to loop the section.
+- Right-click a block for "Loop this", "Duplicate section" and "Delete section".
+
+Each edit is one undo step. All content of the time range moves: the clips and the take lanes of all
+tracks (also of folded and hidden tracks), the automation of the tracks, the return tracks and the master, the
+tempo points, the time signature changes and the locators. The Session view does not change.
+
+- The time before the first locator is in no section and stays.
+- A clip over the edge of a section is cut there. Each part goes with its section. The new
+  edges get a short fade. A part shorter than a 1/64 note goes away.
+- An automation line over the edge is cut too: each section keeps its values. Where two sections do not
+  meet at one value, the line jumps in the last tick before the edge.
+- The tail of a reverb or a synth is not in a clip: it sounds over the start of the section
+  that comes next.
+- Put the locators on bar lines. A section with a part of a bar moves the bar lines
+  of the later sections against their content.
 
 ### Locators
 
@@ -4135,6 +4179,17 @@ Arrangement lanes (Arrangement view):
   points in a range. Drag a selected point to move all selected points.
   Delete removes them.
 - "✏ Draw" in the toolbar: a drag on a lane draws points on the snap grid.
+- Shapes: Shift+drag on a lane to select a time range (on the grid), then right-click the
+  lane → "Shape". "Ramp up" and "Ramp down" draw one line over the range. "Saw", "Triangle", "Sine",
+  "Square" and "Pump" repeat with one cycle for each step of the Snap (one beat with the snap
+  off). "Pump" drops at the start of each cycle and comes back, like a side-chain compressor.
+  The menu shows the values that the shape uses: the lowest and the highest value of the lane in the
+  range. A flat lane gives the bottom of the scale and its value. A shape writes normal points in one undo
+  step. The values outside the range do not change. The clip envelopes have the same menu.
+- "Scale the values" in the same menu makes the selected points deeper or flatter (25 to
+  200 %) from the top, the middle or the bottom value. "Stretch the points" makes them × 0.5 to × 2 as
+  long: the first point stays. With a range and no selected points, both use the points
+  inside the range.
 - The return tracks and the master have lanes too ("Mixer lanes" in the
   toolbar, then "A" in their row). The master has a crossfader lane.
 - The faders and the pan controls of the mixer show the automation value
@@ -4559,7 +4614,7 @@ the focus.
 | Ctrl+Shift+G   | Show or hide the agent panel.                    |
 | F2             | Show or hide the info view.                      |
 | Esc            | Stop the wait of MIDI learn or of a key mapping. |
-| Delete         | Remove the selected device (see [Effects and plugins](#9-effects-and-plugins)). Else remove the selected track: in the Arrangement view only when no clip is selected, in the Session view only when no slot is selected. |
+| Delete         | Remove the selected device (see [Effects and plugins](#9-effects-and-plugins)). Else remove the selected track: in the Arrangement view only when no clip, time range, section or automation point is selected, in the Session view only when no slot is selected. |
 | Ctrl+D, Ctrl+C, Ctrl+V | With a selected device: duplicate, copy, paste the device. |
 | Ctrl+G     | With a selected device: put the device into a new rack. |
 
@@ -5093,7 +5148,9 @@ during the call. The description of each tool names the main fields of
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
-| `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). |
+| `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |
+| `clip_stretch` | Stretch a timeline clip with its content by `factor` (0.5 is half as long). An audio clip without warp gets warp (`warp_turned_on`). |
+| `section_move`, `section_duplicate`, `section_delete` | Move, copy or delete a section of the song (from a locator to the next one) with all tracks, automation and tempo points. `project_info` gives the `sections` with their numbers. `before` is the number of the section that comes after the place. |
 | `synth_patch_read` | Read the full state of a synth as JSON: Synth v2, Supernova, Mono, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It gives each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names and the kit LFOs, envelopes and lanes, the user wavetables (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch with its module parameters by names. `only_changed` gives only the parameters that are not at their default. |
 | `synth_patch_write` | Change a synth with a JSON patch in the shape of `synth_patch_read`. Only the given parts and parameters change. `params` can be an object such as `{"Filter 1 cutoff": "800 Hz"}`. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`), and then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes, but changes nothing. |
 | `mod_route` | Add, change or remove one route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to a target (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with `amount`, `bipolar`, `curve` and `aux`. `settings` sets the kit LFO, envelope or lane of the source, for example `{"rate": 0.3, "shape": "sine"}`. The shape of `synth_patch_read` is also correct (`"mode": "Free"`, `points` as a list of objects). |
@@ -5329,7 +5386,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 74 tools.
+   `sounder` shows as connected with 78 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

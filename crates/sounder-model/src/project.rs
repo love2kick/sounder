@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
-use sounder_core::time::TimeSignature;
+use sounder_core::time::{TempoTimeline, TimeSignature};
 
 use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
@@ -20,7 +20,7 @@ use crate::routing::{Sidechain, TrackRouting};
 use crate::session::{SceneModel, SlotModel};
 use crate::song::SongModel;
 use crate::takes::TakeLane;
-use crate::timeline::{AudioTimelineClip, ClipId, MIN_CLIP_TICKS, TimelineClip, TimelineContent};
+use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 
 /// The ID of a track. Track IDs start at 1 and are not used again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -299,23 +299,23 @@ pub struct ReturnModel {
 /// The project: the full editable state of the mix.
 #[derive(Debug, Clone)]
 pub struct Project {
-    tracks: Vec<TrackModel>,
-    returns: Vec<ReturnModel>,
+    pub(crate) tracks: Vec<TrackModel>,
+    pub(crate) returns: Vec<ReturnModel>,
     scenes: Vec<SceneModel>,
     master: ChannelModel,
-    master_devices: Vec<DeviceModel>,
+    pub(crate) master_devices: Vec<DeviceModel>,
     /// The crossfader position: -1 is side A, 1 is side B.
     crossfader: f32,
     /// The locators, the tempo map, the groove pool and the master automation.
-    song: SongModel,
+    pub(crate) song: SongModel,
     next_track: u32,
     next_return: u32,
     next_device: u32,
-    next_clip: u32,
+    pub(crate) next_clip: u32,
     /// The original tracks of the frozen tracks. A frozen track has the ID of
     /// its original. The project file does not keep this list: a save writes
     /// the originals. The undo history keeps it with the tracks.
-    frozen: Vec<TrackModel>,
+    pub(crate) frozen: Vec<TrackModel>,
     /// The transport values that the user set, for the undo history. The
     /// project file keeps the transport in its own part.
     pub transport: TransportValues,
@@ -1409,9 +1409,9 @@ impl Project {
     /// Remove the timeline content of a track from `start` to `end` ticks.
     ///
     /// Clips inside the range go away. Clips over a range edge lose the part
-    /// in the range: a clip over the full range becomes two clips. `tempo` is
-    /// the project tempo in BPM.
-    pub fn clear_range(&mut self, track: TrackId, start: f64, end: f64, tempo: f64) {
+    /// in the range: a clip over the full range becomes two clips. `map` is
+    /// the tempo map of the project.
+    pub fn clear_range(&mut self, track: TrackId, start: f64, end: f64, map: &TempoTimeline) {
         self.touch();
         let Some(model) = self.track(track) else {
             return;
@@ -1419,107 +1419,27 @@ impl Project {
         let overlapping: Vec<ClipId> = model
             .clips
             .iter()
-            .filter(|c| c.start() < end && c.end(tempo) > start)
+            .filter(|c| c.start() < end && c.end_on(map) > start)
             .map(|c| c.id)
             .collect();
         for id in overlapping {
             let Some((_, clip)) = self.remove_clip(id) else {
                 continue;
             };
-            let clip_end = clip.end(tempo);
+            let clip_end = clip.end_on(map);
             // A part shorter than `MIN_CLIP_TICKS` goes: it cannot stay outside the range.
-            if let Some(left) = clip.part(clip.start(), start, tempo) {
+            if clip.start() < start - 1.0
+                && let Some(left) = clip.part(clip.start(), start, map)
+            {
                 self.insert_clip(track, left);
             }
-            if let Some(mut right) = clip.part(end, clip_end, tempo) {
+            if clip_end > end + 1.0
+                && let Some(mut right) = clip.part(end, clip_end, map)
+            {
                 right.id = self.new_clip_id();
                 self.insert_clip(track, right);
             }
         }
-    }
-
-    /// Delete the time from `start` to `end` ticks on the full song: the
-    /// content of all tracks and their take lanes in the range goes, and all
-    /// later clips, automation points of the tracks, the return tracks and the
-    /// master, locators, tempo points and time signature changes move
-    /// `end - start` ticks earlier. `tempo` is the project tempo in BPM. Give
-    /// `true` if something changed.
-    ///
-    /// The automation of session slots stays: it is relative to its clip.
-    pub fn delete_time(&mut self, start: f64, end: f64, tempo: f64) -> bool {
-        let length = end - start;
-        if length <= 0.0 {
-            return false;
-        }
-        let later = |clips: &[TimelineClip]| clips.iter().any(|c| c.end(tempo) > start);
-        let has_clips = self
-            .tracks
-            .iter()
-            .any(|t| later(&t.clips) || t.takes.iter().any(|lane| later(&lane.clips)));
-        let mut changed = has_clips;
-        if has_clips {
-            let ids: Vec<TrackId> = self.tracks.iter().map(|t| t.id).collect();
-            for id in ids {
-                self.clear_range(id, start, end, tempo);
-                let lanes = self.track(id).map_or(0, |t| t.takes.len());
-                for lane in 0..lanes {
-                    let clips = self
-                        .track_mut(id)
-                        .map(|t| std::mem::take(&mut t.takes[lane].clips))
-                        .unwrap_or_default();
-                    let mut parts = Vec::with_capacity(clips.len());
-                    for clip in clips {
-                        let clip_end = clip.end(tempo);
-                        if clip_end <= start || clip.start() >= end {
-                            parts.push(clip);
-                            continue;
-                        }
-                        let left = clip.part(clip.start(), start, tempo);
-                        let right = clip.part(end, clip_end, tempo);
-                        let both = left.is_some() && right.is_some();
-                        parts.extend(left);
-                        if let Some(mut right) = right {
-                            if both {
-                                right.id = self.new_clip_id();
-                            }
-                            parts.push(right);
-                        }
-                    }
-                    if let Some(track) = self.track_mut(id) {
-                        track.takes[lane].clips = parts;
-                    }
-                }
-                if let Some(track) = self.track_mut(id) {
-                    let clips = track
-                        .clips
-                        .iter_mut()
-                        .chain(track.takes.iter_mut().flat_map(|l| l.clips.iter_mut()));
-                    for clip in clips.filter(|c| c.start() >= end - MIN_CLIP_TICKS / 2.0) {
-                        clip.set_start((clip.start() - length).max(start));
-                    }
-                    track.sort_clips();
-                    for lane in &mut track.takes {
-                        lane.clips.sort_by(|a, b| a.start().total_cmp(&b.start()));
-                    }
-                }
-            }
-        }
-        self.touch();
-        for track in &mut self.tracks {
-            for lane in &mut track.automation {
-                changed |= lane.envelope.delete_time(start, end);
-            }
-        }
-        for ret in &mut self.returns {
-            for lane in &mut ret.automation {
-                changed |= lane.envelope.delete_time(start, end);
-            }
-        }
-        for lane in &mut self.song.master_automation {
-            changed |= lane.envelope.delete_time(start, end);
-        }
-        changed |= self.song.delete_time(start, end);
-        changed
     }
 
     /// Add a return track. Give its ID.
@@ -2915,6 +2835,7 @@ mod tests {
 
     #[test]
     fn clear_range_cuts_clips() {
+        let map = TempoTimeline::constant(48_000.0, 120.0, TimeSignature::default());
         // At 120 BPM, 48000 frames are 1920 ticks.
         let mut project = Project::new();
         let track = project.add_track("a");
@@ -2924,7 +2845,7 @@ mod tests {
         let inside = project
             .add_clip(track, "in", None, audio_content(2_500, 800.0))
             .unwrap();
-        project.clear_range(track, 500.0, 1_000.0, 120.0);
+        project.clear_range(track, 500.0, 1_000.0, &map);
         assert!(project.clip(inside).is_none());
         let clips = &project.track(track).unwrap().clips;
         assert_eq!(clips.len(), 2);
@@ -2935,7 +2856,8 @@ mod tests {
     }
 
     #[test]
-    fn delete_time_leaves_no_stub() {
+    fn clear_range_leaves_no_stub() {
+        let map = TempoTimeline::constant(48_000.0, 120.0, TimeSignature::default());
         // D40: a part shorter than MIN_CLIP_TICKS grew to 60 ticks inside the range.
         let mut project = Project::new();
         let track = project.add_track("a");
@@ -2943,11 +2865,11 @@ mod tests {
         project
             .add_clip(track, "a", None, audio_content(96_000, 0.0))
             .unwrap();
-        project.clear_range(track, 30.0, 3_000.0, 120.0);
+        project.clear_range(track, 30.0, 3_000.0, &map);
         let clips = &project.track(track).unwrap().clips;
         let parts: Vec<(f64, f64)> = clips.iter().map(|c| (c.start(), c.end(120.0))).collect();
         assert_eq!(parts, [(3_000.0, 3_840.0)]);
-        project.clear_range(track, 3_000.0, 3_800.0, 120.0);
+        project.clear_range(track, 3_000.0, 3_800.0, &map);
         assert!(project.track(track).unwrap().clips.is_empty());
     }
 

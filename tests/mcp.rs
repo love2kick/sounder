@@ -836,3 +836,83 @@ async fn companion_tools_answer_without_a_person() {
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Phase 134: the shapes, the clip stretch and the sections.
+#[tokio::test(flavor = "current_thread")]
+async fn an_agent_shapes_stretches_and_moves_sections() {
+    let home = home("sections");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await["track"].clone();
+    let clip = ok(
+        &client,
+        "clip_create",
+        json!({ "track": track, "bar": 1, "bars": 1 }),
+    )
+    .await["clip"]
+        .clone();
+    ok(
+        &client,
+        "notes_write",
+        json!({ "clip": clip, "notes": notes(&[(60, 0.0, 1.0)]) }),
+    )
+    .await;
+
+    let stretched = ok(
+        &client,
+        "clip_stretch",
+        json!({ "clip": clip, "factor": 2.0 }),
+    )
+    .await;
+    assert_eq!(stretched["end_beat"], json!(8.0), "{stretched}");
+    assert_eq!(stretched["warp_turned_on"], json!(false));
+    let read = ok(&client, "notes_read", json!({ "clip": clip })).await;
+    assert_eq!(read["notes"][0]["length"], json!(2.0), "{read}");
+    let wrong = fails(
+        &client,
+        "clip_stretch",
+        json!({ "clip": clip, "factor": 0.0 }),
+    )
+    .await;
+    assert!(wrong.contains("above 0"), "{wrong}");
+
+    let shape = json!({ "kind": "pump", "from": 4, "to": 8, "low": "-12 db", "high": 1.0 });
+    let args = json!({ "owner": "master", "target": "volume", "shape": shape });
+    let lane = ok(&client, "automation_write", args).await;
+    let points = lane["points"].as_array().unwrap();
+    assert!(points.len() >= 12, "{lane}");
+    let both = json!({ "owner": "master", "target": "volume", "shape": shape,
+        "points": [{ "beat": 0, "value": 1 }] });
+    assert!(
+        fails(&client, "automation_write", both)
+            .await
+            .contains("not both")
+    );
+
+    let none = fails(&client, "section_delete", json!({ "section": 1 })).await;
+    assert!(none.contains("locator"), "{none}");
+    for (bar, name) in [(1, "Verse"), (3, "Drop")] {
+        let command = format!("loc {bar} {name}");
+        ok(&client, "console", json!({ "line": command })).await;
+    }
+    let names = |answer: &Value| -> Vec<String> {
+        let sections = answer["sections"].as_array().unwrap();
+        sections
+            .iter()
+            .map(|s| s["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let info = ok(&client, "project_info", json!({})).await;
+    assert_eq!(names(&info), ["Verse", "Drop"]);
+    let moved = ok(&client, "section_move", json!({ "section": 1 })).await;
+    assert_eq!(names(&moved), ["Drop", "Verse"]);
+    assert_eq!(moved["sections"][1]["start_beat"], json!(4.0), "{moved}");
+    let copy = ok(&client, "section_duplicate", json!({ "section": 2 })).await;
+    assert_eq!(names(&copy), ["Drop", "Verse", "Verse"]);
+    let less = ok(&client, "section_delete", json!({ "section": 1 })).await;
+    assert_eq!(names(&less), ["Verse", "Verse"]);
+    let info = ok(&client, "project_info", json!({})).await;
+    assert_eq!(info["tracks"][0]["clips"].as_array().unwrap().len(), 2);
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}

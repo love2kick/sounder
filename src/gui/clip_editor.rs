@@ -3362,6 +3362,8 @@ fn clip_envelopes(
         color: Color32::from_rgb(255, 170, 60),
         base: controller.target_value(track, info.target),
         signature,
+        cycle: state.snap_step(signature),
+        shape_values: &|range| controller.shape_values(owner, info.target, range),
     };
     let step = state.snap_step(signature);
     let snap = move |tick: f64| {

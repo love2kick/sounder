@@ -696,6 +696,21 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Arrangement",
+        "Alt+drag the right edge of a clip",
+        "Stretch the clip with its notes or its audio. It holds at × 0.5, 0.667, 0.75, 1.5 and 2",
+    ),
+    (
+        "Arrangement",
+        "Drag a section above the ruler",
+        "Move the section with all tracks, automation and tempo points (Ctrl: copy). Double-click loops it, Delete removes it with its time",
+    ),
+    (
+        "Arrangement, Clip editor",
+        "Shift+drag on an automation lane, right-click",
+        "Write a shape into the range (ramp, saw, triangle, sine, square, pump), scale or stretch its points",
+    ),
+    (
+        "Arrangement",
         "Shift+drag on the ruler",
         "Scrub: hear the audio under the pointer",
     ),

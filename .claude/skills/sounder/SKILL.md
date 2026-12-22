@@ -12,7 +12,7 @@ the sound.
 
 Reference files:
 
-- [references/mcp-tools.md](references/mcp-tools.md): all 74 tools with
+- [references/mcp-tools.md](references/mcp-tools.md): all 78 tools with
   their arguments and answer fields.
 - [references/workflow.md](references/workflow.md): a client in Python, the
   console commands for agents, the demo build scripts as worked examples,
@@ -110,7 +110,8 @@ Each call that changes the project is one undo step "Agent: <tool>".
    keys come from `browser_search`.). Return tracks, sends, side-chains,
    groups and locators are console commands (`console` tool, see
    [references/workflow.md](references/workflow.md#console-commands-for-agents)).
-   `automation_write` moves volumes and parameters over time.
+   `automation_write` moves volumes and parameters over time (`shape`: ramps, a pump).
+   `section_move`, `section_duplicate` and `section_delete` change the song form.
 6. **Check**: `render` and the analysis tools (section 7). Change, then
    check again. Stop when the numbers do not get better.
 7. **Save and export**: `project_save`. Then the `console` tool with

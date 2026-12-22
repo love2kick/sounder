@@ -3409,7 +3409,7 @@ pub fn parse_automation_value(value: &str) -> Result<f32, String> {
         _ => {}
     }
     match value.to_ascii_lowercase().strip_suffix("db") {
-        Some(db) => Ok(db_to_gain(parse_number(db)?)),
+        Some(db) => Ok(db_to_gain(parse_number(db.trim_end())?)),
         None => parse_number(value),
     }
 }

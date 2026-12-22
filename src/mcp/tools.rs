@@ -323,6 +323,49 @@ pub struct AutomationArgs {
     /// For `automation_write`: remove the old points first.
     #[serde(default)]
     pub replace: bool,
+    /// For `automation_write`: write a shape into a range, in place of `points`.
+    pub shape: Option<ShapeArgs>,
+}
+
+/// A shape for `automation_write`. It replaces the points of its range. The
+/// values outside the range do not change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShapeArgs {
+    /// The kind of the shape.
+    pub kind: ShapeKind,
+    /// The start of the range in beats (0 is the start of the song or the clip).
+    pub from: f64,
+    /// The end of the range in beats.
+    pub to: f64,
+    /// The length of one cycle in beats, for example 1 for one cycle on each
+    /// beat (the default). A ramp has no cycle.
+    pub cycle: Option<f64>,
+    /// The low value: a number, or a text as in `points`. Without it: the lowest
+    /// value of the lane in the range, or the bottom of the scale on a flat lane.
+    pub low: Option<serde_json::Value>,
+    /// The high value. Without it: the highest value of the lane in the range.
+    pub high: Option<serde_json::Value>,
+}
+
+/// The kind of an automation shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    /// One line from low to high over the range.
+    RampUp,
+    /// One line from high to low over the range.
+    RampDown,
+    /// Up in each cycle, then a jump back.
+    Saw,
+    /// Up in the first half of each cycle, down in the second half.
+    Triangle,
+    /// A sine that starts in the middle.
+    Sine,
+    /// High in the first half of each cycle, low in the second half.
+    Square,
+    /// Low at the start of each cycle, back to high after three quarters: side-chain pumping.
+    Pump,
 }
 
 /// The input of `modulation_set`.
@@ -1310,6 +1353,35 @@ pub enum AudioGridArg {
     ThirtySecond,
 }
 
+/// The input of `clip_stretch`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClipStretchArgs {
+    /// The number of a timeline clip.
+    pub clip: u32,
+    /// The new length as a factor of the old one: 0.5 is half as long (double speed).
+    pub factor: f64,
+}
+
+/// The input of `section_move` and `section_duplicate`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SectionPlaceArgs {
+    /// The number of the section in `project_info` (1 is the first section).
+    pub section: usize,
+    /// Put it before the section with this number. Without it, `section_move`
+    /// uses the end of the song, and `section_duplicate` the place after the section.
+    pub before: Option<usize>,
+}
+
+/// The input of `section_delete`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SectionArgs {
+    /// The number of the section in `project_info` (1 is the first section).
+    pub section: usize,
+}
+
 /// The input of `plugin_restart`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1338,10 +1410,10 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 45] = [
+const ANSWER_FIELDS: [(&str, &str); 49] = [
     (
         "project_info",
-        "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `scenes`, `returns`, `rendering`, `undo`",
+        "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`",
     ),
     ("project_open", "the fields of `project_info`"),
     ("project_save", "`saved` (the path)"),
@@ -1381,6 +1453,16 @@ const ANSWER_FIELDS: [(&str, &str); 45] = [
     ("scene_set", "`scene`, `name`, `tempo`, `signature`"),
     ("sampler_warp", "`track`, `sample`, `warp` (`bpm`, `mode`)"),
     ("clip_warp", "`warp_bpm`, `quantized_hits`"),
+    (
+        "clip_stretch",
+        "`clip`, `start_beat`, `end_beat`, `warp_bpm`, `warp_turned_on`",
+    ),
+    (
+        "section_move",
+        "`sections` (list of `section`, `name`, `start_beat`, `end_beat`)",
+    ),
+    ("section_duplicate", "`sections`"),
+    ("section_delete", "`sections`"),
     (
         "render",
         "`seconds`, `files` (list of `file`, `analysis`), `stems` (list of `name`, `kind`, `group`, `file`, `loudness_lufs`, `rms_dbfs`, `peak_dbfs`, `share_percent`, `under_100hz_percent`, `note`, `bands`), `stems_table`, `stems_note`, `detail`, `pictures` (list of `name`, `file`)",
@@ -1658,7 +1740,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<AutomationArgs>(
             "automation_write",
-            "Add points to an automation lane, or replace its points.",
+            "Add points to an automation lane, or replace its points. `shape` writes a ramp, saw, triangle, sine, square or pump (side-chain pumping) into a beat range as normal points.",
         ),
         tool::<NotesTransformArgs>(
             "notes_transform",
@@ -1695,6 +1777,22 @@ pub fn definitions() -> Vec<Tool> {
         tool::<ClipWarpArgs>(
             "clip_warp",
             "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio or the length in bars, and the warp mode. `quantize` puts the hits of a timeline clip on a grid with warp markers. `project_info` gives the warp of each audio clip.",
+        ),
+        tool::<ClipStretchArgs>(
+            "clip_stretch",
+            "Stretch a timeline clip with its content: the notes, the clip envelopes and the loop of a MIDI clip, or the warp of an audio clip. An audio clip without warp gets warp. The start stays.",
+        ),
+        tool::<SectionPlaceArgs>(
+            "section_move",
+            "Move a section of the song before another section. A section goes from its locator to the next locator, the last one to the end of the song. Its clips, take lanes, automation, tempo points, time signatures and locators on all tracks move with it.",
+        ),
+        tool::<SectionPlaceArgs>(
+            "section_duplicate",
+            "Put a copy of a section of the song after it, or before another section. The later sections move later.",
+        ),
+        tool::<SectionArgs>(
+            "section_delete",
+            "Delete a section of the song with its time on all tracks. The later sections move earlier.",
         ),
         tool::<PluginRestartArgs>(
             "plugin_restart",

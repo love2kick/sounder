@@ -1050,12 +1050,24 @@ the test program `sounder-plugin-host`.
 - Changes that are not edits of the user (the audio of an import for a new
   sample rate, a warp render, the clips of the demo) go into the current
   project and into all states of the history.
-- "Delete time" (`Project::delete_time`) cuts a range out of the full song:
-  the clips and take lanes of all tracks, the automation of the tracks, the
-  return tracks and the master, the locators, the tempo points and the time
-  signature changes. The automation of session slots stays, because it is
+- The edits of the song time are one function, `Project::arrange_time`
+  (`crates/sounder-model/src/sections.rs`): it puts time ranges of the song one
+  after the other. "Delete time" gives the range before and the range after
+  the gap, a section move gives a new order, a copy gives a range two times.
+  It changes the clips and take lanes of all tracks, the originals of frozen
+  tracks, the automation of the tracks, the return tracks and the master, the
+  locators, the tempo points and the time signature changes. Ranges that stay
+  together have no cut between them. The automation of session slots stays, because it is
   relative to its clip. A ripple delete or move of clips changes only the
   clips of their tracks.
+- A cut (`TimelineClip::part`) reads the tempo map: the content position of an
+  audio clip without warp depends on all tempo changes since its start
+  (`TimelineClip::mean_tempo`). A new edge gets at most the default fade.
+- An automation lane that is cut (`Envelope::arrange`, `Envelope::replace_range`)
+  gets a point on each side of the edge. The jump takes the last tick before
+  the edge, because one lane cannot have two points at one tick. A stepped
+  parameter gets no such point: the model does not know the parameters, so the
+  controller gives it a function (`SongTime::holds`).
 - A scrub (`Command::Scrub`) plays the transport for 0.12 s after each
   pointer move. The block status does not count it as a play: no loudness,
   no resample recording, no metronome and no MIDI clock start. The controller
@@ -1444,6 +1456,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
 | `src/controller/load.rs` | CPU load of the engine and of each track, the warning levels |
 | `src/controller/engine_link.rs` | Commands that wait for the engine, "Stop all sound" |
+| `src/controller/sections.rs` | Sections of the song: move, copy, delete |
+| `src/controller/shapes.rs` | Automation shapes, scale and stretch of automation points |
+| `src/gui/arrangement/section_bar.rs` | The section bar above the ruler |
 | `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/gui/curves.rs`   | Response curves of the EQ and the filter, with handles |
