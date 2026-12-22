@@ -9,6 +9,7 @@ pub mod auto_pan;
 pub mod beat_repeat;
 pub mod biquad;
 pub mod chorus;
+pub mod clipper;
 pub mod compressor;
 pub mod convolution;
 pub mod echo;
@@ -26,6 +27,7 @@ pub mod phaser;
 pub mod redux;
 pub mod reverb;
 pub mod saturator;
+pub mod time_shaper;
 pub mod tools;
 pub mod utility;
 pub mod vocoder;
@@ -110,6 +112,11 @@ impl<const N: usize> Ramps<N> {
     /// The current value of parameter `index`.
     pub(crate) fn get(&self, index: usize) -> f32 {
         self.values[index].current()
+    }
+
+    /// The target value of parameter `index`, or `None` for an index out of range.
+    pub(crate) fn target_of(&self, index: usize) -> Option<f32> {
+        self.values.get(index).map(SmoothedValue::target)
     }
 
     /// The target value of parameter `index`.

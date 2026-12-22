@@ -526,6 +526,7 @@ mod tests {
                             tail_seconds: 1.0,
                             content: ExportContent::Mix,
                             mp3: Default::default(),
+                            target: None,
                         };
                         let summary =
                             c.export_task_of(project, settings, request, Arc::default())().ok()?;
@@ -610,6 +611,7 @@ mod tests {
                         tail_seconds: 1.0,
                         content: ExportContent::Mix,
                         mp3: Default::default(),
+                        target: None,
                     };
                     let summary =
                         c.export_task_of(project, settings, request, Arc::default())().ok()?;

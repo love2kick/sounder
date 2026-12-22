@@ -844,6 +844,53 @@ fn devices_do_not_allocate() {
     assert_eq!(scope.len(), 120 * 256);
 }
 
+/// The buffer of the time shaper is made one time for the lowest tempo. No
+/// tempo, pattern, jump or bar length makes a new one, also at 384 kHz.
+#[test]
+fn the_time_shaper_does_not_allocate_at_the_highest_rate_and_the_lowest_tempo() {
+    use sounder_dsp::effects::{clipper, time_shaper};
+    use sounder_dsp::{Clipper, Device, TimeShaper, TransportInfo};
+
+    const RATE: f32 = 384_000.0;
+    const BLOCK: usize = 1_024;
+    let mut params = defaults(&time_shaper::PARAMS);
+    params[time_shaper::PATTERN] = 3.0;
+    params[time_shaper::LENGTH] = 1.0;
+    let mut shaper = TimeShaper::new(RATE, &params);
+    let mut clip = Clipper::new(RATE, &defaults(&clipper::PARAMS));
+    let (mut left, mut right) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+    let per_frame = 20.0 / 60.0 / f64::from(RATE);
+    // 26 seconds: two bars at 20 BPM are 24 seconds.
+    let blocks = 26 * RATE as usize / BLOCK;
+    let mut peak = 0.0_f32;
+    assert_no_alloc(|| {
+        for block in 0..blocks {
+            let part = block * 8 / blocks;
+            if block * 8 % blocks < 8 && part >= 4 {
+                shaper.set_param(time_shaper::PATTERN, part as f32);
+                shaper.set_param(time_shaper::LENGTH, (part % 2) as f32);
+            }
+            // A jump back near the end.
+            let place = if part == 7 { block / 2 } else { block };
+            shaper.set_transport(&TransportInfo {
+                playing: true,
+                tempo: 20.0,
+                beats: (place * BLOCK) as f64 * per_frame,
+                beats_per_frame: per_frame,
+                ..TransportInfo::default()
+            });
+            for (n, (l, r)) in left.iter_mut().zip(&mut right).enumerate() {
+                *l = if n % 64 < 32 { 0.5 } else { -0.5 };
+                *r = *l;
+            }
+            shaper.process_block(&mut left, &mut right);
+            clip.process_block(&mut left, &mut right);
+            peak = left.iter().fold(peak, |peak, x| peak.max(x.abs()));
+        }
+    });
+    assert!(peak > 0.3 && peak <= 1.0, "{peak}");
+}
+
 /// A project with many timeline clips: audio clips with loop offsets, a warped
 /// clip with stretched audio, and MIDI clips with content offsets.
 fn timeline_project() -> Project {

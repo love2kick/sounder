@@ -568,6 +568,22 @@ Synth version 2 tracks: about half of the audio work):
   until a value moves, and run one channel for a mono input.
 - **Ring buffers** go to the next index with a compare instead of `%`.
 
+The time shaper (`effects/time_shaper.rs`) has no clock. Its output is a
+function of the song position and of the audio since the last start or jump:
+
+- The engine gives `TransportInfo` with the bar origin (`bar_origin`), so the
+  pattern starts on the bar lines of a changed time signature too.
+- A device behind a latency gets its audio late. `Device::set_transport_lead`
+  tells it by how many frames (`graph::set_transport_leads`, after each
+  compile), and the pattern stays on the beat of the audio.
+- The buffer has 8 quarter notes at 20 BPM (24 s). It is made with the device,
+  never on the audio thread. Each 64 frames the device notes the song
+  position of the buffer, so a tempo change does not move a slice.
+- In front of each step the device fades to the audio before the next slice.
+  Thus the first frame of a slice has its full level.
+- Return tracks and the master get a jump of the transport at the start of
+  the next graph block (at most 256 frames).
+
 Phase 128 made the synths cheaper with the same samples to the bit:
 
 - **The CPU level.** The x86-64 builds use `x86-64-v2` (`.cargo/config.toml`,
@@ -1344,6 +1360,9 @@ the test program `sounder-plugin-host`.
   projects went from 1.5 MB to 0.33 MB (`tbm_v3.sounder`) and 0.83 MB
   (`neon_sakura_overdrive.sounder`). A version 22 build cannot open a version
   23 file.
+- Version 24 (phase 135) adds the device kinds `Clipper` and `TimeShaper`. A
+  version 23 file has neither of them and opens without a change. A version 23
+  build cannot open a version 24 file.
 
 ## Offline render and export
 
@@ -1385,7 +1404,11 @@ the test program `sounder-plugin-host`.
    encodes them at the end, with blocks of 4096 frames. `flacenc` puts the
    size of a short last block into the minimum block size of STREAMINFO;
    Sounder sets the minimum to 4096 again, because the format leaves out the
-   last block and `symphonia` does not read the stream otherwise.
+   last block and `symphonia` does not read the stream otherwise. The encoder
+   counts the size of a block in 28 bits. Loud noise in 24 bits can overflow
+   it, and the block gets many megabytes that no decoder reads (found in phase
+   135). Sounder finds a block that is larger than its samples and writes it
+   without compression.
 5. Dither (optional): TPDF noise of one step of the last bit, from a fixed
    xorshift sequence, so an export gives the same file each time.
 6. Session clips: `project_io::session_jobs` makes one stem project for each
@@ -1396,6 +1419,17 @@ the test program `sounder-plugin-host`.
 8. The mix export measures the integrated loudness, the loudness range and the
    true peak of the written samples. The notice, the export window and the
    output of `--export` give them.
+9. Loudness target (`ExportRequest::target`, `project_io/loudness.rs`): the
+   mix renders one time into a temporary file (`Spool`, 32-bit float, next to
+   the export, removed at the end, also after a cancel). The gain is the
+   smaller one of target minus loudness and limit minus true peak. The file
+   gets the samples times this gain. The dither is in the writer, after the
+   gain. A loudness can change by more than the gain (the gate of the
+   measure), and an encoder adds peaks: Sounder measures the written samples
+   or the decoded MP3 and writes again with a corrected gain, at most 5
+   passes. For stems, the mix renders first only for the measure, and all
+   stems get its gain. An export without a target takes the old path and
+   gives the same bytes.
 
 The MIDI export of the arrangement (`Controller::export_arrangement_midi`,
 `midi_file::write_song`) writes a standard MIDI file of type 1: a track with
@@ -1449,6 +1483,7 @@ job `engine-release` runs the other engine tests in a release build
 | `tests/mcp.rs`        | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
 | `src/importer.rs`     | Background import of files and the disk thread |
 | `src/overview.rs`     | Waveform overviews (peak levels) of clips in memory and of clips that stream from disk, kept in `<cache file>.peaks` |
+| `src/project_io/loudness.rs` | Loudness target of an export: the gain, the passes, the result text, the temporary file of the render |
 | `src/project_io.rs`   | Data folder, autosave paths and their lock files, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
 | `src/demo.rs`         | Finds the demo folder                         |
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
@@ -1508,6 +1543,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/limiter.rs` | Lookahead limiter (window minimum and moving average) |
 | `crates/sounder-dsp/src/effects/glue.rs` | Bus compressor with fixed steps, auto release and soft clip |
 | `crates/sounder-dsp/src/effects/multiband.rs` | Three-band compressor with Linkwitz-Riley crossovers |
+| `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |
 | `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: four curves, 2x oversampling |
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
 | `crates/sounder-dsp/src/effects/redux.rs` | Bit depth and sample rate reduction |
@@ -1515,6 +1551,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan and tremolo, tempo sync |
 | `crates/sounder-dsp/src/effects/ensemble.rs` | Chorus, ensemble and vibrato |
 | `crates/sounder-dsp/src/effects/phaser.rs` | Phaser and flanger, tempo sync |
+| `crates/sounder-dsp/src/effects/time_shaper.rs` | Time shaper: reads the last one or two bars along a position curve |
 | `crates/sounder-dsp/src/effects/beat_repeat.rs` | Beat repeat on the transport grid |
 | `crates/sounder-dsp/src/effects/grain_delay.rs` | Grain delay with pitch and spray |
 | `crates/sounder-dsp/src/effects/filter_delay.rs` | Three delay lines with band-pass filters |

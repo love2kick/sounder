@@ -13,18 +13,18 @@
 //! meters. One device can also send its output to the spectrum display.
 
 use sounder_dsp::effects::{
-    auto_filter, auto_pan, beat_repeat, compressor, convolution, echo, ensemble, eq, filter,
-    filter_delay, gate, glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb,
-    saturator, tools, utility, vocoder,
+    auto_filter, auto_pan, beat_repeat, clipper, compressor, convolution, echo, ensemble, eq,
+    filter, filter_delay, gate, glue, grain_delay, limiter, multiband, overdrive, phaser, redux,
+    reverb, saturator, time_shaper, tools, utility, vocoder,
 };
 use sounder_dsp::loudness::Loudness;
 use sounder_dsp::modulator;
 use sounder_dsp::{
-    AutoFilter, AutoPan, BeatRepeat, Compressor, Convolution, DelayLine, Device, Echo, Ensemble,
-    EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue, GrainDelay, LfoModulator,
-    LimiterEffect, LoudnessDevice, Multiband, Overdrive, ParamInfo, PassThrough, Phaser,
-    RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator, TransportInfo,
-    Utility, Vocoder,
+    AutoFilter, AutoPan, BeatRepeat, Clipper, Compressor, Convolution, DelayLine, Device, Echo,
+    Ensemble, EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue, GrainDelay,
+    LfoModulator, LimiterEffect, LoudnessDevice, Multiband, Overdrive, ParamInfo, PassThrough,
+    Phaser, RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator, TimeShaper,
+    TransportInfo, Utility, Vocoder,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -58,6 +58,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Glue => &glue::PARAMS,
         DeviceKind::Multiband => &multiband::PARAMS,
         DeviceKind::Saturator => &saturator::PARAMS,
+        DeviceKind::Clipper => &clipper::PARAMS,
         DeviceKind::Overdrive => &overdrive::PARAMS,
         DeviceKind::Redux => &redux::PARAMS,
         DeviceKind::AutoFilter => &auto_filter::PARAMS,
@@ -65,6 +66,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Chorus => &ensemble::PARAMS,
         DeviceKind::Phaser => &phaser::PARAMS,
         DeviceKind::BeatRepeat => &beat_repeat::PARAMS,
+        DeviceKind::TimeShaper => &time_shaper::PARAMS,
         DeviceKind::GrainDelay => &grain_delay::PARAMS,
         DeviceKind::FilterDelay => &filter_delay::PARAMS,
         DeviceKind::Vocoder => &vocoder::PARAMS,
@@ -90,6 +92,7 @@ pub fn device_latency(kind: DeviceKind, params: &[f32], sample_rate: u32) -> u32
         DeviceKind::Compressor => compressor::latency(params, sample_rate as f32),
         DeviceKind::Limiter => limiter::latency(params, sample_rate as f32),
         DeviceKind::Saturator => saturator::LATENCY,
+        DeviceKind::Clipper => clipper::latency(params),
         DeviceKind::Overdrive => overdrive::LATENCY,
         DeviceKind::Convolution => convolution::BLOCK as u32,
         _ => 0,
@@ -103,6 +106,7 @@ pub fn param_changes_latency(kind: DeviceKind, index: usize) -> bool {
     match kind {
         DeviceKind::Compressor => index == compressor::LOOKAHEAD,
         DeviceKind::Limiter => index == limiter::LOOKAHEAD || index == limiter::TRUE_PEAK,
+        DeviceKind::Clipper => index == clipper::OVERSAMPLING,
         DeviceKind::Convolution => index == convolution::SPACE,
         _ => false,
     }
@@ -213,6 +217,7 @@ fn create_device(
         DeviceKind::Glue => Box::new(Glue::new(rate, params)),
         DeviceKind::Multiband => Box::new(Multiband::new(rate, params)),
         DeviceKind::Saturator => Box::new(Saturator::new(rate, params)),
+        DeviceKind::Clipper => Box::new(Clipper::new(rate, params)),
         DeviceKind::Overdrive => Box::new(Overdrive::new(rate, params)),
         DeviceKind::Redux => Box::new(Redux::new(rate, params)),
         DeviceKind::AutoFilter => Box::new(AutoFilter::new(rate, params)),
@@ -220,6 +225,7 @@ fn create_device(
         DeviceKind::Chorus => Box::new(Ensemble::new(rate, params)),
         DeviceKind::Phaser => Box::new(Phaser::new(rate, params)),
         DeviceKind::BeatRepeat => Box::new(BeatRepeat::new(rate, params)),
+        DeviceKind::TimeShaper => Box::new(TimeShaper::new(rate, params)),
         DeviceKind::GrainDelay => Box::new(GrainDelay::new(rate, params)),
         DeviceKind::FilterDelay => Box::new(FilterDelay::new(rate, params)),
         DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params)),
@@ -296,6 +302,8 @@ struct DeviceNode {
     sidechain: Option<Sidechain>,
     /// The side-chain input, after [`DeviceChain::connect_sidechain`].
     side: Option<SideInput>,
+    /// The frames that the transport is ahead of the input of the device.
+    lead: i64,
 }
 
 impl DeviceNode {
@@ -311,6 +319,8 @@ impl DeviceNode {
             running.take_from(fresh);
         }
         self.device.device_mut().set_params(&self.params);
+        // The running device has the lead of its old place in the chain.
+        self.device.device_mut().set_transport_lead(self.lead);
         self.dry.copy_state_from(&previous.dry);
         self.active = crate::mixer::continued(previous.active, self.active.target());
         self.meter = previous.meter;
@@ -353,6 +363,7 @@ impl DeviceChain {
                     scope: None,
                     sidechain: model.sidechain.filter(|_| model.kind.takes_sidechain()),
                     side: None,
+                    lead: 0,
                 }
             })
             .collect();
@@ -817,6 +828,18 @@ impl DeviceChain {
     pub(crate) fn set_transport(&mut self, transport: &TransportInfo) {
         for node in &mut self.nodes {
             node.device.device_mut().set_transport(transport);
+        }
+    }
+
+    /// Tell all devices how many frames the transport of
+    /// [`DeviceChain::set_transport`] is ahead of the input of the chain. Each
+    /// device gets this less the latency of the devices before it.
+    pub(crate) fn set_transport_lead(&mut self, mut frames: i64) {
+        for node in &mut self.nodes {
+            node.lead = frames;
+            let device = node.device.device_mut();
+            device.set_transport_lead(frames);
+            frames -= i64::from(device.latency());
         }
     }
 

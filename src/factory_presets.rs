@@ -433,6 +433,84 @@ const SATURATOR: &[Preset] = &[
     ),
 ];
 
+/// The presets of the clipper.
+const CLIPPER: &[Preset] = &[
+    ("Init", &[]),
+    ("Kick", &[("Gain", 6.0), ("Ceiling", -1.0), ("Knee", 0.0)]),
+    (
+        "Hardcore kick",
+        &[
+            ("Gain", 18.0),
+            ("Ceiling", -1.0),
+            ("Knee", 0.6),
+            ("Oversampling", 1.0),
+        ],
+    ),
+    (
+        "Drum bus",
+        &[
+            ("Gain", 4.0),
+            ("Ceiling", -1.0),
+            ("Knee", 0.4),
+            ("Mix", 0.8),
+        ],
+    ),
+    (
+        "Master",
+        &[
+            ("Gain", 2.0),
+            ("Ceiling", -2.0),
+            ("Knee", 0.3),
+            ("Oversampling", 1.0),
+        ],
+    ),
+];
+
+/// The presets of the time shaper.
+const TIME_SHAPER: &[Preset] = &[
+    ("Init", &[]),
+    ("Tape stop", &[("Pattern", 1.0)]),
+    ("Brake", &[("Pattern", 2.0)]),
+    ("Half-time", &[("Pattern", 3.0), ("Length", 1.0)]),
+    ("Reverse", &[("Pattern", 4.0)]),
+    ("Stutter", &[("Pattern", 7.0)]),
+    (
+        "Stutter gate",
+        &[("Pattern", 6.0), ("Gate", 4.0), ("Gate width", 0.6)],
+    ),
+    ("Scratch", &[("Pattern", 9.0)]),
+    ("Trance gate", &[("Gate", 3.0), ("Gate width", 0.55)]),
+    (
+        "Break fill",
+        // Three beats as they are, then the start of the bar for 1/8, 1/16
+        // and two times 1/32: the hits of the last beat get faster.
+        &[
+            ("Pattern", 10.0),
+            ("Points", 10.0),
+            ("Point 1 time", 0.0),
+            ("Point 1 back", 0.0),
+            ("Point 2 time", 0.75),
+            ("Point 2 back", 0.0),
+            ("Point 3 time", 0.75),
+            ("Point 3 back", 0.75),
+            ("Point 4 time", 0.875),
+            ("Point 4 back", 0.75),
+            ("Point 5 time", 0.875),
+            ("Point 5 back", 0.875),
+            ("Point 6 time", 0.9375),
+            ("Point 6 back", 0.875),
+            ("Point 7 time", 0.9375),
+            ("Point 7 back", 0.9375),
+            ("Point 8 time", 0.96875),
+            ("Point 8 back", 0.9375),
+            ("Point 9 time", 0.96875),
+            ("Point 9 back", 0.96875),
+            ("Point 10 time", 1.0),
+            ("Point 10 back", 0.96875),
+        ],
+    ),
+];
+
 /// The presets of the overdrive.
 const OVERDRIVE: &[Preset] = &[
     ("Init", &[]),
@@ -689,6 +767,8 @@ fn tables() -> Vec<(String, &'static [ParamInfo], &'static [Preset])> {
         device(DeviceKind::Glue, GLUE),
         device(DeviceKind::Multiband, MULTIBAND),
         device(DeviceKind::Saturator, SATURATOR),
+        device(DeviceKind::Clipper, CLIPPER),
+        device(DeviceKind::TimeShaper, TIME_SHAPER),
         device(DeviceKind::Overdrive, OVERDRIVE),
         device(DeviceKind::Redux, REDUX),
         device(DeviceKind::AutoFilter, AUTO_FILTER),

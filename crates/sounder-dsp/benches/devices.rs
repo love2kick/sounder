@@ -7,15 +7,16 @@ use std::hint::black_box;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use sounder_core::denormal::flush_denormals;
 use sounder_dsp::effects::{
-    auto_filter, auto_pan, beat_repeat, compressor, echo, ensemble, eq, filter, filter_delay, glue,
-    grain_delay, limiter, multiband, overdrive, phaser, redux, reverb, saturator, utility, vocoder,
+    auto_filter, auto_pan, beat_repeat, clipper, compressor, echo, ensemble, eq, filter,
+    filter_delay, glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb,
+    saturator, time_shaper, utility, vocoder,
 };
 use sounder_dsp::param::defaults;
 use sounder_dsp::{
-    AutoFilter, AutoPan, BeatRepeat, Compressor, Device, DrumMachine, Echo, Ensemble, Eq,
+    AutoFilter, AutoPan, BeatRepeat, Clipper, Compressor, Device, DrumMachine, Echo, Ensemble, Eq,
     FilterDelay, FilterEffect, Glue, GrainDelay, Instrument, LimiterEffect, Multiband, Overdrive,
-    Phaser, Redux, Reverb, Saturator, Synth, Synth2, TransportInfo, Utility, Vocoder, drums, synth,
-    synth2,
+    Phaser, Redux, Reverb, Saturator, Synth, Synth2, TimeShaper, TransportInfo, Utility, Vocoder,
+    drums, synth, synth2,
 };
 
 const RATE: f32 = 48_000.0;
@@ -82,9 +83,22 @@ fn devices(c: &mut Criterion) {
         Box::new(Utility::new(RATE, &defaults(&utility::PARAMS))),
     );
 
+    // A time shaper with a playing transport.
+    let shaper = |pattern: f32| -> Box<dyn Device> {
+        let mut params = defaults(&time_shaper::PARAMS);
+        params[time_shaper::PATTERN] = pattern;
+        let mut device = TimeShaper::new(RATE, &params);
+        device.set_transport(&TransportInfo {
+            playing: true,
+            beats_per_frame: 2.0 / f64::from(RATE),
+            ..TransportInfo::default()
+        });
+        Box::new(device)
+    };
+
     // The effects of phase 31, each with its default values. Beat repeat
     // runs with a playing transport, so it records and repeats.
-    let new_effects: [(&str, Box<dyn Device>); 15] = [
+    let new_effects: [(&str, Box<dyn Device>); 19] = [
         (
             "limiter",
             Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
@@ -98,6 +112,17 @@ fn devices(c: &mut Criterion) {
             "saturator",
             Box::new(Saturator::new(RATE, &defaults(&saturator::PARAMS))),
         ),
+        (
+            "clipper 2x",
+            Box::new(Clipper::new(RATE, &defaults(&clipper::PARAMS))),
+        ),
+        ("clipper 4x", {
+            let mut params = defaults(&clipper::PARAMS);
+            params[clipper::OVERSAMPLING] = 1.0;
+            Box::new(Clipper::new(RATE, &params))
+        }),
+        ("time shaper stutter", shaper(7.0)),
+        ("time shaper half-time", shaper(3.0)),
         (
             "overdrive",
             Box::new(Overdrive::new(RATE, &defaults(&overdrive::PARAMS))),

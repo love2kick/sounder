@@ -924,6 +924,7 @@ pub fn compile_with(
         overdub: false,
     });
     graph.connect_sidechains(project, &routing, &instrument_latencies, return_latency);
+    graph.set_transport_leads(&routing, &instrument_latencies, return_latency);
     graph.update_solo();
     graph
 }
@@ -1107,6 +1108,29 @@ impl RenderGraph {
     /// Make a graph without tracks and return tracks.
     pub fn empty(sample_rate: u32) -> Box<Self> {
         compile(&Project::new(), sample_rate)
+    }
+
+    /// Tell the devices of all channels how far the transport is ahead of their
+    /// input (see [`sounder_dsp::Device::set_transport_lead`]). The tracks get
+    /// the position with the read-ahead, the return tracks and the master the
+    /// position of the output.
+    fn set_transport_leads(&mut self, routing: &Routing, instruments: &[u32], returns: u32) {
+        for (index, track) in self.tracks.iter_mut().enumerate() {
+            let entry = i64::from(routing.tracks[index].entry);
+            track
+                .devices
+                .set_transport_lead(-entry - i64::from(instruments[index]));
+            if let Some(rack) = track.instrument.as_mut().and_then(rack_of) {
+                for devices in rack.chain_devices_mut() {
+                    devices.set_transport_lead(-entry);
+                }
+            }
+        }
+        let master = i64::from(self.master_devices.latency());
+        for ret in &mut self.returns {
+            ret.devices.set_transport_lead(i64::from(returns) + master);
+        }
+        self.master_devices.set_transport_lead(master);
     }
 
     /// Connect the side-chain inputs of the devices of all channels to their
@@ -1900,7 +1924,7 @@ impl RenderGraph {
             slot_records: self.tracks.iter().any(|t| t.session.takes_record()),
             sample_rate: f64::from(self.sample_rate),
         };
-        let info = transport_info(first, input.signature, f64::from(self.sample_rate));
+        let info = transport_info(first, input, f64::from(self.sample_rate));
         for chain in self
             .returns
             .iter_mut()
@@ -2313,9 +2337,10 @@ fn run_or_sleep(
 /// Give the transport of `frame` for the devices.
 fn transport_info(
     frame: &TransportFrame,
-    signature: TimeSignature,
+    input: &BlockInput<'_>,
     sample_rate: f64,
 ) -> TransportInfo {
+    let signature = input.signature;
     let ticks_per_quarter = f64::from(TICKS_PER_QUARTER);
     let beats_per_frame = 1.0 / (frame.samples_per_tick * ticks_per_quarter);
     TransportInfo {
@@ -2325,6 +2350,7 @@ fn transport_info(
         beats_per_frame,
         numerator: u16::from(signature.numerator()),
         denominator: u16::from(signature.denominator()),
+        bar_origin: input.bar_origin / ticks_per_quarter,
     }
 }
 
@@ -2616,7 +2642,7 @@ impl TrackNode {
         if frame == 0 || ahead.generation != self.transport_generation {
             self.render_instrument(frame, context);
             self.transport_generation = ahead.generation;
-            let info = transport_info(&ahead, input.signature, context.sample_rate);
+            let info = transport_info(&ahead, input, context.sample_rate);
             self.devices.set_transport(&info);
             if let Some(node) = &mut self.instrument {
                 node.instrument.set_transport(&info);

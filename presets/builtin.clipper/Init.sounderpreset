@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.clipper",
+    name: "Init",
+    state: Some(""),
+)

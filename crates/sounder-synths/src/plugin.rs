@@ -493,6 +493,7 @@ fn transport_info(event: &TransportEvent, sample_rate: f32) -> TransportInfo {
         } else {
             defaults.denominator
         },
+        bar_origin: defaults.bar_origin,
     }
 }
 

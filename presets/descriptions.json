@@ -195,6 +195,36 @@
       "chorus"
     ]
   },
+  "builtin.clipper/Drum bus": {
+    "description": "Clipper: Gain 4.0 dB, Ceiling -1.0 dB, Knee 40 %, Mix 80 %.",
+    "tags": [
+      "clipper"
+    ]
+  },
+  "builtin.clipper/Hardcore kick": {
+    "description": "Clipper: Gain 18.0 dB, Ceiling -1.0 dB, Knee 60 %, Oversampling 4x.",
+    "tags": [
+      "clipper"
+    ]
+  },
+  "builtin.clipper/Init": {
+    "description": "Clipper with the default values.",
+    "tags": [
+      "clipper"
+    ]
+  },
+  "builtin.clipper/Kick": {
+    "description": "Clipper: Gain 6.0 dB, Ceiling -1.0 dB, Knee 0 %.",
+    "tags": [
+      "clipper"
+    ]
+  },
+  "builtin.clipper/Master": {
+    "description": "Clipper: Gain 2.0 dB, Ceiling -2.0 dB, Knee 30 %, Oversampling 4x.",
+    "tags": [
+      "clipper"
+    ]
+  },
   "builtin.compressor/Drum punch": {
     "description": "Compressor: Threshold -20.0 dB, Attack 15 ms, Release 100 ms, Makeup 4.0 dB.",
     "tags": [
@@ -1896,6 +1926,66 @@
       "tonal",
       "short",
       "synth"
+    ]
+  },
+  "builtin.timeshaper/Brake": {
+    "description": "Time shaper: Pattern Brake.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Break fill": {
+    "description": "Time shaper: a drawn curve. The hits of the last beat repeat the start of the bar and get faster.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Half-time": {
+    "description": "Time shaper: Pattern Half-time, Length 2 bars.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Init": {
+    "description": "Time shaper with the default values.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Reverse": {
+    "description": "Time shaper: Pattern Reverse 1/4.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Scratch": {
+    "description": "Time shaper: Pattern Scratch.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Stutter": {
+    "description": "Time shaper: Pattern Stutter 1/16.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Stutter gate": {
+    "description": "Time shaper: Pattern Stutter 1/8, Gate 1/32, Gate width 60 %.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Tape stop": {
+    "description": "Time shaper: Pattern Tape stop.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Trance gate": {
+    "description": "Time shaper: Gate 1/16, Gate width 55 %.",
+    "tags": [
+      "timeshaper"
     ]
   },
   "builtin.tuner/Baroque 415": {

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.timeshaper",
+    name: "Stutter gate",
+    state: Some("UGF0dGVybiA9IDYKR2F0ZSA9IDQKR2F0ZSB3aWR0aCA9IDAuNgo="),
+)

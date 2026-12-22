@@ -1065,6 +1065,8 @@ fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
                 beats_per_frame: f64::from_bits(value(3)),
                 numerator: value(4) as u16,
                 denominator: value(5) as u16,
+                // The plugin formats have no bar origin.
+                ..TransportInfo::default()
             }
         });
         let [left, right] = &mut output;

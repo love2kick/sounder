@@ -308,6 +308,8 @@ fn export_headless(
                 .unwrap_or_default(),
             ..Mp3Options::default()
         },
+        target: project_io::LoudnessTarget::from_values(cli.lufs, cli.true_peak)
+            .map_err(anyhow::Error::msg)?,
     };
     let plugins = controller::scan_catalog(Some(&controller::scan_cache_file(&cache_dir)), false);
     let summary = project_io::export(
@@ -347,6 +349,9 @@ fn export_headless(
             "The loudness is of the decoded MP3. True peak before the encoder: {:.1} dBTP.",
             input.true_peak
         );
+    }
+    if let Some(text) = summary.target_text() {
+        println!("{text}");
     }
     if let Some(warning) = summary.lossy_warning() {
         println!("Warning: {warning}");

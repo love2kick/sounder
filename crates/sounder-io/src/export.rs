@@ -295,10 +295,57 @@ impl FlacExport {
     ///
     /// Gives an error if the encoder fails or the file cannot be written.
     pub fn finish(self) -> io::Result<()> {
-        use flacenc::component::BitRepr;
+        use flacenc::component::{BitRepr, Frame, Stream};
+
+        let encoder_error =
+            |e: &dyn std::fmt::Debug| io::Error::other(format!("FLAC encoder: {e:?}"));
+        let mut config = flacenc::config::Encoder::default();
+        let mut stream = self.encode(&config)?;
+        // The encoder (`flacenc` 0.5) adds up the size of a block in 28 bits.
+        // For loud noise in 24 bits the sum can overflow, and the block gets
+        // many megabytes, which no decoder reads. Such a block gets its
+        // samples without compression.
+        let largest = config.block_size * usize::from(self.channels) * (self.bits as usize + 1);
+        let is_bad = |frame: &Frame| frame.count_bits() > largest + 512;
+        if (0..stream.frame_count()).any(|n| stream.frame(n).is_some_and(is_bad)) {
+            config.subframe_coding.use_fixed = false;
+            config.subframe_coding.use_lpc = false;
+            let plain = self.encode(&config)?;
+            let mut repaired = Stream::new(
+                self.sample_rate as usize,
+                usize::from(self.channels),
+                self.bits as usize,
+            )
+            .map_err(|e| encoder_error(&e))?;
+            for n in 0..stream.frame_count() {
+                let frame = stream.frame(n).filter(|frame| !is_bad(frame));
+                if let Some(frame) = frame.or_else(|| plain.frame(n)) {
+                    repaired.add_frame(frame.clone());
+                }
+            }
+            let info = repaired.stream_info_mut();
+            info.set_md5_digest(plain.stream_info().md5_digest());
+            info.set_total_samples(plain.stream_info().total_samples());
+            info.set_block_sizes(config.block_size, config.block_size)
+                .map_err(|e| encoder_error(&e))?;
+            stream = repaired;
+        }
+        let mut sink = flacenc::bitsink::ByteSink::new();
+        stream.write(&mut sink).map_err(|e| encoder_error(&e))?;
+        let temp = temp_path(&self.path)?;
+        if let Err(error) = fs::write(&temp, sink.as_slice()) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        fs::rename(&temp, &self.path)
+    }
+
+    /// Encode the samples with `config`.
+    fn encode(&self, config: &flacenc::config::Encoder) -> io::Result<flacenc::component::Stream> {
         use flacenc::error::Verify;
 
-        let config = flacenc::config::Encoder::default()
+        let config = config
+            .clone()
             .into_verified()
             .map_err(|(_, e)| io::Error::other(format!("FLAC settings: {e:?}")))?;
         let source = flacenc::source::MemSource::from_samples(
@@ -316,16 +363,7 @@ impl FlacExport {
             .stream_info_mut()
             .set_block_sizes(config.block_size, config.block_size)
             .map_err(|e| io::Error::other(format!("FLAC encoder: {e:?}")))?;
-        let mut sink = flacenc::bitsink::ByteSink::new();
-        stream
-            .write(&mut sink)
-            .map_err(|e| io::Error::other(format!("FLAC encoder: {e:?}")))?;
-        let temp = temp_path(&self.path)?;
-        if let Err(error) = fs::write(&temp, sink.as_slice()) {
-            let _ = fs::remove_file(&temp);
-            return Err(error);
-        }
-        fs::rename(&temp, &self.path)
+        Ok(stream)
     }
 }
 
@@ -561,6 +599,35 @@ mod tests {
             FlacExport::create(&path, WavFormat::Float32, false, 44_100, 2).is_err(),
             "FLAC has no float samples"
         );
+    }
+
+    /// Phase 135: a hit after silence and full-scale noise lost blocks.
+    #[test]
+    fn loud_noise_in_a_24_bit_flac_file_keeps_all_blocks() {
+        let dir = dir("flac-loud");
+        for (index, level) in [0.4, 0.7, 1.0].into_iter().enumerate() {
+            let path = dir.join(format!("{index}.flac"));
+            let mut state = 0x1234_5678_u32;
+            let signal: Vec<f32> = (0..2 * 20_000)
+                .map(|n| {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    let noise = state as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                    if n < 9_000 { 0.0 } else { noise * level }
+                })
+                .collect();
+            let mut export = FlacExport::create(&path, WavFormat::Int24, false, 44_100, 2).unwrap();
+            export.write(&signal);
+            export.finish().unwrap();
+            // Noise does not get smaller, but not much larger either.
+            assert!(fs::metadata(&path).unwrap().len() < 6 * 20_000 + 1_000);
+            let (_, left) = decode(&path);
+            assert_eq!(left.len(), 20_000);
+            for (n, value) in left.iter().enumerate() {
+                assert!((value - signal[2 * n]).abs() < 1e-6, "{level}, frame {n}");
+            }
+        }
     }
 
     #[test]

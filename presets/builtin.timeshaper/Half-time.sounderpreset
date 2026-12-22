@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.timeshaper",
+    name: "Half-time",
+    state: Some("UGF0dGVybiA9IDMKTGVuZ3RoID0gMQo="),
+)

@@ -555,6 +555,7 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Limiter => "Keeps the peaks below a ceiling, with lookahead",
         DeviceKind::Glue => "Bus compressor with fixed steps and an auto release",
         DeviceKind::Multiband => "Three bands, each with its own compressor",
+        DeviceKind::Clipper => "Cuts the peaks at a ceiling, with a hard or a soft knee",
         DeviceKind::Saturator => "Warm or hard drive with four curves",
         DeviceKind::Overdrive => "Tube-like drive on a frequency band",
         DeviceKind::Redux => "Bit depth and sample rate reduction",
@@ -563,6 +564,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Chorus => "Chorus, ensemble and vibrato",
         DeviceKind::Phaser => "Phaser and flanger with tempo sync",
         DeviceKind::BeatRepeat => "Repeats short parts on the tempo grid",
+        DeviceKind::TimeShaper => {
+            "Tape stop, half-time, reverse and stutter on the beat, or a drawn time curve"
+        }
         DeviceKind::GrainDelay => "A delay of short grains with pitch and spray",
         DeviceKind::FilterDelay => "Three echoes, each with a band-pass filter",
         DeviceKind::Vocoder => "The input shapes a side-chain carrier or noise",

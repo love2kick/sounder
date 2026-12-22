@@ -69,6 +69,14 @@ pub trait Device: Send {
     /// jump. Plugins and devices that follow the song position use it.
     fn set_transport(&mut self, _transport: &TransportInfo) {}
 
+    /// Tell the device how many frames the position of [`Device::set_transport`]
+    /// is ahead of its input: the latency compensation reads the song ahead,
+    /// and the devices before this one delay the audio.
+    ///
+    /// A device that cuts the audio on the grid to the frame uses it. The
+    /// others follow the transport as it is.
+    fn set_transport_lead(&mut self, _frames: i64) {}
+
     /// Clear the internal state (delay lines, filter memory, envelopes).
     fn reset(&mut self) {}
 

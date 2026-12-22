@@ -154,6 +154,8 @@ pub(super) struct ProjectState {
     export: Option<ExportJob>,
     /// The loudness of the last finished mix export, or `None`.
     last_export: Option<sounder_engine::Loudness>,
+    /// The text of the loudness target of the last export, if it had one.
+    last_export_target: Option<String>,
     /// The first file of the last finished export, for "Show in folder".
     last_export_file: Option<PathBuf>,
     /// The audio files of an opened project that wait for a running output.
@@ -185,6 +187,7 @@ impl Default for ProjectState {
             share_autosave: false,
             export: None,
             last_export: None,
+            last_export_target: None,
             last_export_file: None,
             waiting: Vec::new(),
             loads: 0,
@@ -1132,6 +1135,12 @@ impl Controller {
         self.file.last_export
     }
 
+    /// Give the text of the loudness target of the last export, or `None`
+    /// if it had no target.
+    pub fn last_export_target(&self) -> Option<&str> {
+        self.file.last_export_target.as_deref()
+    }
+
     /// Give the result of a finished export as a notice. `tick` calls this.
     pub(super) fn poll_export(&mut self) {
         let Some(job) = &self.file.export else {
@@ -1171,6 +1180,7 @@ impl Controller {
         match result {
             Ok(summary) => {
                 self.file.last_export = summary.loudness;
+                self.file.last_export_target = summary.target_text();
                 self.file.last_export_file = summary.files.first().cloned();
                 self.notice(NoticeKind::Info, export_text(&summary));
             }
@@ -1204,7 +1214,8 @@ pub fn export_text(summary: &ExportSummary) -> String {
         )
     });
     let warning = summary
-        .lossy_warning()
+        .target_text()
+        .or_else(|| summary.lossy_warning())
         .map_or_else(String::new, |w| format!(" {w}"));
     format!(
         "Exported {} ({:.1} s of audio, {:.0}x real time, {}).{loudness}{warning}",
@@ -1823,6 +1834,7 @@ mod tests {
                 tail_seconds: 0.0,
                 content: ExportContent::default(),
                 mp3: Default::default(),
+                target: None,
             })
             .unwrap();
         controller.cancel_export();
@@ -1887,6 +1899,7 @@ mod tests {
                     margin_db,
                     ..Default::default()
                 },
+                target: None,
             };
             controller.export_task(request, Arc::default())().unwrap()
         };
@@ -1944,6 +1957,7 @@ mod tests {
                 tail_seconds: 0.0,
                 content: ExportContent::Mix,
                 mp3: Default::default(),
+                target: None,
             })
             .unwrap();
         let start = Instant::now();

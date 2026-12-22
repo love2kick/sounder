@@ -1920,7 +1920,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<ConsoleArgs>(
             "console",
-            "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. `export` answers when the file is done, with progress messages. An MP3 export gives the loudness and the true peak of the decoded MP3, and a warning with a `margin=` value when the encoder put the true peak over -1 dBTP and over the mix. Gives the printed answer and the messages.",
+            "Run one console command of Sounder (see the resource sounder://console-help). It has all functions, for example `transform`, `generate`, `scale`, `quantize`, `send`, `scene`, `follow`. Commands that read files can use only the allowed folders. `export` answers when the file is done, with progress messages. An MP3 export gives the loudness and the true peak of the decoded MP3, and a warning with a `margin=` value when the encoder put the true peak over -1 dBTP and over the mix. `export lufs=-9 tp=-1` brings the file to a loudness with one gain under a true peak limit and tells how much is missing. Gives the printed answer and the messages.",
         ),
     ]
 }

@@ -3244,6 +3244,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Glue compressor | A bus compressor: threshold, ratio (2:1, 4:1, 10:1), attack (0.01 ms to 30 ms), release (0.1 s to 1.2 s, or Auto), makeup, range, soft clip, mix. Side-chain. |
 | Multiband dynamics | Three bands (low and high split). Each band has a threshold, a ratio and a gain. Attack, release and output for all bands. |
 | Limiter    | Gain, ceiling, release, lookahead, true peak. No sample goes above the ceiling. The lookahead is the latency of the device. With **True peak** on, the limiter also finds the peaks between the samples (4 times oversampling, as the loudness meter): the true peak stays under the ceiling, and the ceiling shows "dBTP". The mode adds 6 frames of latency. The "Mastering chain" and "Safe master" presets have it on. |
+| Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with the level of the input and a clip meter: the part of the peaks that the clip cuts. See "Clipper" below. |
 | Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. |
 | Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. |
 | Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, mix.            |
@@ -3252,11 +3253,70 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Auto pan   | Amount, shape, free rate or sync, phase of the right side (180° pans, 0° is a tremolo), offset. |
 | Filter delay | Three echoes: line 1 takes the left side, line 2 the mono sum, line 3 the right side. Each line has sync or time, a band-pass frequency, feedback, pan and volume (the lowest volume turns the line off). Dry level. |
 | Grain delay | Sync or time, spray (a random delay), frequency (grains in each second), pitch (−24 to +24 semitones), feedback, mix. |
+| Time shaper | Plays the last one or two bars again with another time: tape stop, brake, half-time, reverse, stutter, scratch or a curve that you draw, with a gate. It follows the song position. See "Time shaper" below. |
 | Beat repeat | On the tempo grid: interval, offset (sixteenths), grid, gate (sixteenths), chance, decay, pitch decay (each repeat plays lower by 0 to 12 semitones, like a slower tape), mode (mix, insert, gate), volume. It repeats only while the transport plays. |
 | Vocoder    | The input is the modulator. The carrier is the side-chain, noise, or "Pitch": a saw wave at the pitch of the input (60 Hz to 1 kHz), so a voice keeps its melody. Bands (8 to 32), low and high band, width, attack, release, gain, mix. |
 | Utility    | Gain, pan, stereo width (0 is mono).                                    |
 | Spectrum   | Shows the spectrum of the signal. It does not change the signal.        |
 | Tuner      | Shows the note, the cents and the frequency of the signal. Reference pitch for A4 (415 to 466 Hz). It does not change the signal. |
+
+**Clipper**
+
+- "Gain" brings the signal up into the clip. "Ceiling" is the highest sample
+  of the output, at each setting of the mix. "Knee" bends the curve before the
+  ceiling: 0 % cuts hard, higher values are softer and add less high
+  harmonics.
+- The ceiling is for the samples. The true peak between the samples can be
+  higher: about 0.4 to 0.8 dB for a hard clip of a loud mix. For a master with
+  a true peak under -1 dBTP, set the ceiling to -2 dB (the preset "Master"),
+  or put a limiter with "True peak" after it.
+- "Oversampling" at 2x has a latency of 15 frames, 4x has 22 frames and takes
+  about two times the CPU. 4x helps with a soft knee. For a hard knee the
+  difference is small.
+- The curve shows the output level over the input level, from -36 dB to
+  +12 dB. The dot is the level now, the dashed line is the ceiling.
+- Presets: Kick, Hardcore kick, Drum bus, Master.
+
+**Time shaper**
+
+- The device keeps the last one or two bars of its input. The pattern tells
+  how far back in time the output plays at each place of the bar.
+
+| Pattern | Function |
+|---------|----------|
+| Off | The input. The gate still works. |
+| Tape stop, Brake | The tape gets slower until it stops: over the full pattern, or over its last quarter. |
+| Half-time | The first half of the pattern plays at half speed, one octave lower. |
+| Reverse 1/4, 1/8 | Each part plays the part before it backward. |
+| Stutter 1/8, 1/16, 1/32 | Each group of four parts plays its first part four times. |
+| Scratch | The tape moves back and forward. |
+| Drawn | Your own curve. |
+
+- "Length" is one or two bars. "Change" is the grid for a new pattern: with
+  "1/16", a pattern from a click, an automation lane, a clip envelope or a
+  modulator starts on the next 1/16. Draw steps in an automation lane of
+  "Pattern" to change patterns in the song.
+- "Gate" cuts the sound on a grid from 1/4 to 1/32, "Gate width" is the open
+  part. "Smooth" is the length of the fades at the steps (3 ms by default):
+  longer is softer, shorter is harder.
+- The display shows the pattern. The top is the sound now, the bottom is the
+  full length back in time. Dark parts are closed by the gate. The line is the
+  play position.
+- "Drawn" makes the display an editor with up to 16 points on a grid of 1/16.
+  Drag on the empty part to add a point, drag a point to move it (with Shift
+  without the grid), right-click a point to remove it. A flat line plays at
+  the normal speed, a line down plays slower, a steep line down plays
+  backward, a line up plays faster, a step down plays a part again. Two points at the same time make a
+  step.
+- The curve reads only the past. After the start of the play, after a jump and
+  after each pass of the loop the device has no old audio: where the pattern
+  asks for it, you hear the input. Thus the first quarter note of "Reverse
+  1/4" is the input. Start one bar earlier to hear the full pattern.
+- The pattern follows the song position, so the export has the sound of the
+  playback. It works with tempo changes and with each time signature. Bars
+  longer than 24 seconds play the input. When the transport stops, the input
+  goes through.
+- The latency is 0.
 
 The device panel at the bottom of the window shows the devices of one
 channel as compact boxes, side by side. Each box has a title bar and knobs in
@@ -3290,6 +3350,7 @@ What the boxes show:
 |--------------------|-----------------------------------------------------------------|
 | Meter and % in the title bar | The output peak of the device over the last 30 ms, and its CPU load. Hold the pointer on it to see the peak in dB. |
 | GR (dynamics)      | The gain reduction of the compressor, the gate, the glue compressor, the multiband dynamics (the band with the most reduction) and the limiter, from 0 to −24 dB. |
+| Clip (clipper)     | The part of the peaks that the clip cuts, 0 to -24 dB. The bar falls slowly, so you can read short peaks. |
 | Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB, the filter curve from +24 dB to −36 dB. |
 | Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, filter or auto filter that is on. |
 | Auto filter curve  | The response at the cutoff that the LFO and the envelope move, while the device plays. Else the response at the cutoff of the knob. |
@@ -4417,6 +4478,26 @@ Export:
     `--mp3-margin` on the command line) sends the mix lower into the
     encoder. The true peak and the loudness of the MP3 go down by about the
     margin. WAV and FLAC files do not change.
+- Loudness target ("Loudness: Target" in the export window, `lufs=-9 tp=-1`
+  in the console, `--lufs -9 --true-peak -1` on the command line): the export
+  brings the mix to this loudness.
+  - Sounder renders the mix, measures it, and writes the file with one constant
+    gain. No limiter and no other effect works on the mix. The dither comes
+    after the gain.
+  - The target is -36 to -3 LUFS. The true peak limit is -12 to 0 dBTP (the
+    default is -1). If both are not possible, the true peak limit wins. The
+    message then tells how many dB are missing. To get louder, put a clipper
+    or a limiter on the master.
+  - WAV, FLAC and MP3 have the target. For an MP3 the limit is for the decoded
+    file: Sounder measures it and encodes again with less gain if necessary.
+    The margin has no effect then.
+  - Stems get the gain of the mix, so they still add up to the mix. A single
+    stem can go over 0 dBFS: the message gives a warning, and 32-bit float WAV
+    files keep the peaks.
+  - Session clips have no target. A silent mix, or a mix under 0.4 seconds,
+    gets no gain.
+  - During the export, a temporary file next to the export keeps the render (8
+    bytes for each frame, about 23 MB for each minute at 48 kHz).
 - Loudness: at the end of a mix export, the message and the export window give
   the integrated loudness (LUFS) and the true peak (dBTP) of the file.
   Streaming services play at about -14 LUFS. Keep the true peak under -1
@@ -4653,6 +4734,8 @@ shortcuts.
 | `--stems`              | Export one file for each track instead of the mix. |
 | `--bitrate <RATE>`     | The bit rate of an MP3 export: `128`, `192`, `256`, `320` (the default), `v0` or `v2`. |
 | `--export-rate <HZ>`   | The sample rate of the export. The default is 48000 Hz. MP3 needs 44100 or 48000. |
+| `--lufs <LUFS>`        | The loudness of the export, -36 to -3 LUFS, for example `--lufs -9`: one gain for the full file. |
+| `--true-peak <DBTP>`   | The limit of the true peak for `--lufs`, -12 to 0 dBTP (the default is -1). It wins over the loudness. |
 | `--mp3-margin <DB>`    | The margin of an MP3 export, 0 to 6 dB (the default is 0): the mix goes this much lower into the encoder, so the true peak of the MP3 stays under the limiter ceiling. |
 | `--no-demo`            | Start without the last project and without the demo project. The default template opens if it exists, else the project is empty. |
 | `--record-dir <PATH>`  | Set the folder for audio recordings. The default is `Sounder/Recordings` in the home folder. |
@@ -4802,8 +4885,9 @@ Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is one of
 these names:
 
 - Audio effects: `eq`, `filter`, `autofilter`, `compressor`, `glue`,
-  `multiband`, `limiter`, `gate`, `saturator`, `overdrive`, `redux`, `chorus`,
+  `multiband`, `limiter`, `gate`, `clipper`, `saturator`, `overdrive`, `redux`, `chorus`,
   `phaser`, `autopan`, `delay`, `filterdelay`, `graindelay`, `beatrepeat`,
+  `timeshaper`,
   `reverb`, `vocoder`, `utility`, `spectrum`, `tuner`.
 - MIDI effects: `arp`, `chord`, `scale`, `length`, `velocity`, `random`.
 - Racks: `audiorack`, `midirack`.
@@ -4964,7 +5048,7 @@ Project:
 | `savetemplate <NAME>`      | Save the project as a template. `Default` starts each new project. |
 | `template <N>`             | Start a new project from template N.                      |
 | `collect <PATH>`           | Copy all audio files into the `audio` folder next to PATH, then save to PATH. |
-| `export [wav\|flac\|mp3] [16\|24\|32f] [128\|192\|256\|320\|v0\|v2] [44.1k\|48k] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] [title=T] [artist=A] [album=B] [margin=DB] <PATH>` | Render to WAV, FLAC or MP3 (from the file type word or the extension of PATH). A bit rate or a sample rate word without a file type gives MP3. MP3 uses 320 kbps and 44.1 kHz if not set. The sample rate words are for MP3 only. WAV and FLAC files use the sample rate of the audio engine. Put a tag with spaces in quotes: `artist="The Band"`. Example: `export mp3 320 "song.mp3"`. The answer of an MP3 export gives the true peak of the decoded MP3. `margin=0.5` sends the mix 0.5 dB lower into the encoder (0 to 6 dB). `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. The export runs in the background. When the console input closes, Sounder waits for the end of the export. The `console` tool of an agent answers when the file is done. |
+| `export [wav\|flac\|mp3] [16\|24\|32f] [128\|192\|256\|320\|v0\|v2] [44.1k\|48k] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] [title=T] [artist=A] [album=B] [margin=DB] [lufs=LUFS] [tp=DBTP] <PATH>` | Render to WAV, FLAC or MP3 (from the file type word or the extension of PATH). A bit rate or a sample rate word without a file type gives MP3. MP3 uses 320 kbps and 44.1 kHz if not set. The sample rate words are for MP3 only. WAV and FLAC files use the sample rate of the audio engine. Put a tag with spaces in quotes: `artist="The Band"`. Example: `export mp3 320 "song.mp3"`. The answer of an MP3 export gives the true peak of the decoded MP3. `margin=0.5` sends the mix 0.5 dB lower into the encoder (0 to 6 dB). `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. The export runs in the background. When the console input closes, Sounder waits for the end of the export. The `console` tool of an agent answers when the file is done. |
 | `missing`                  | Show the files that the last load did not find.           |
 | `relink <N> <PATH>`        | Use another file for missing file N.                      |
 | `skip`                     | Forget the missing files. Their clips stay silent.        |

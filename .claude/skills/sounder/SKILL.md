@@ -106,7 +106,7 @@ Each call that changes the project is one undo step "Agent: <tool>".
    (section 5).
 5. **Mix**: `track_set` (`volume_db`, `pan`, `mute`, `solo`), `device_add`
    with `effect:<kind>` (`eq`, `compressor`, `glue`, `limiter`, `reverb`,
-   `delay`, `filter`, `saturator`, `overdrive`, `utility` and others. The
+   `delay`, `filter`, `clipper`, `saturator`, `overdrive`, `timeshaper`, `utility` and others. The
    keys come from `browser_search`.). Return tracks, sends, side-chains,
    groups and locators are console commands (`console` tool, see
    [references/workflow.md](references/workflow.md#console-commands-for-agents)).
@@ -193,17 +193,21 @@ do not change. A render is at most 10 minutes long.
 - `render` writes WAV files to `Agent/Renders` next to the project (at most
   20 stay) and gives the analysis. Use it to check, not to deliver.
 - Export the final file with the `console` tool:
-  `export [wav|flac|mp3] [16|24|32f] [128|192|256|320|v0|v2] [44.1k|48k] [all|loop|A-B] [dither] [tail=SECONDS] [stems|session] [title=T] [artist=A] [album=B] [margin=DB] <PATH>`.
+  `export [wav|flac|mp3] [16|24|32f] [128|192|256|320|v0|v2] [44.1k|48k] [all|loop|A-B] [dither] [tail=SECONDS] [stems|session] [title=T] [artist=A] [album=B] [margin=DB] [lufs=LUFS] [tp=DBTP] <PATH>`.
   The answer comes when the file is done. Put a path with spaces in quotes.
   A relative path is in the project folder.
 - MP3: the answer gives the loudness and the true peak of the decoded MP3.
   If the encoder put the true peak over the limiter ceiling, the answer has
   a warning with a `margin=` value. Export again with that margin.
+- Loudness: `lufs=-9 tp=-1` brings the mix to -9 LUFS with one gain, and the
+  true peak limit wins. The answer tells how many dB are missing. Then put a
+  `clipper` or a `limiter` on the master and export again. Do not use it with
+  `margin=`.
 - WAV and FLAC use the sample rate of the engine. The words `44.1k` and
   `48k` are for MP3 only.
 - `exportsong <PATH>` writes the MIDI of the arrangement. `exportmidi`
   writes one clip.
-- Without MCP: `sounder song.sounder --export song.mp3 --bitrate 320 --mp3-margin 0.5`.
+- Without MCP: `sounder song.sounder --export song.mp3 --bitrate 320 --lufs -9 --true-peak -1`.
 
 ## 9. Worked examples
 

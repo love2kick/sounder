@@ -109,11 +109,16 @@ pub enum DeviceKind {
     /// A modular patch: the user builds the effect from modules.
     /// [`DeviceModel::patch`] has the patch.
     Patch,
+    /// A clipper: cuts the peaks at a ceiling (version 24 and later).
+    Clipper,
+    /// Plays the last bars with a position curve: tape stop, half-time,
+    /// stutter, reverse (version 24 and later).
+    TimeShaper,
 }
 
 impl DeviceKind {
     /// All built-in audio effects and the modulators, in the order of the menu.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::Eq,
         Self::Filter,
         Self::AutoFilter,
@@ -122,6 +127,7 @@ impl DeviceKind {
         Self::Multiband,
         Self::Limiter,
         Self::Gate,
+        Self::Clipper,
         Self::Saturator,
         Self::Overdrive,
         Self::Redux,
@@ -132,6 +138,7 @@ impl DeviceKind {
         Self::FilterDelay,
         Self::GrainDelay,
         Self::BeatRepeat,
+        Self::TimeShaper,
         Self::Reverb,
         Self::Convolution,
         Self::Vocoder,
@@ -206,6 +213,7 @@ impl DeviceKind {
             Self::Limiter => "limiter",
             Self::Glue => "glue",
             Self::Multiband => "multiband",
+            Self::Clipper => "clipper",
             Self::Saturator => "saturator",
             Self::Overdrive => "overdrive",
             Self::Redux => "redux",
@@ -214,6 +222,7 @@ impl DeviceKind {
             Self::Chorus => "chorus",
             Self::Phaser => "phaser",
             Self::BeatRepeat => "beatrepeat",
+            Self::TimeShaper => "timeshaper",
             Self::GrainDelay => "graindelay",
             Self::FilterDelay => "filterdelay",
             Self::Vocoder => "vocoder",
@@ -253,6 +262,7 @@ impl DeviceKind {
             Self::Limiter => "Limiter",
             Self::Glue => "Glue compressor",
             Self::Multiband => "Multiband dynamics",
+            Self::Clipper => "Clipper",
             Self::Saturator => "Saturator",
             Self::Overdrive => "Overdrive",
             Self::Redux => "Redux",
@@ -261,6 +271,7 @@ impl DeviceKind {
             Self::Chorus => "Chorus-ensemble",
             Self::Phaser => "Phaser-flanger",
             Self::BeatRepeat => "Beat repeat",
+            Self::TimeShaper => "Time shaper",
             Self::GrainDelay => "Grain delay",
             Self::FilterDelay => "Filter delay",
             Self::Vocoder => "Vocoder",

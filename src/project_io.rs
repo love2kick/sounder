@@ -38,6 +38,10 @@ use sounder_model::{
 };
 use sounder_plugin::{Catalog, PluginHost};
 
+mod loudness;
+use loudness::Spool;
+pub use loudness::{LUFS_RANGE, LoudnessResult, LoudnessTarget, TRUE_PEAK_RANGE};
+
 /// The file name extension of an autosave file, after the project extension.
 const AUTOSAVE_SUFFIX: &str = ".autosave";
 
@@ -726,6 +730,11 @@ pub struct ExportRequest {
     pub content: ExportContent,
     /// The settings of an MP3 export. Other file types ignore them.
     pub mp3: Mp3Options,
+    /// The loudness of the file, or `None` for the level of the mix. The stems
+    /// get the gain of the mix. Session clips cannot have a target. With a
+    /// target, the margin of an MP3 has no effect: the limit of the true peak
+    /// is for the decoded file.
+    pub target: Option<LoudnessTarget>,
 }
 
 /// The settings of an MP3 export.
@@ -848,13 +857,24 @@ pub struct ExportSummary {
     pub encoder_input: Option<sounder_engine::Loudness>,
     /// The margin of an MP3 export in dB (see [`Mp3Options::margin_db`]), 0 for other files.
     pub margin_db: f32,
+    /// What the loudness target did, or `None` without a target.
+    pub target: Option<LoudnessResult>,
+    /// The number of files with samples over 0 dBFS that the file format cuts.
+    /// The text of a loudness target tells it (see [`ExportSummary::target_text`]).
+    pub clipped_files: usize,
 }
 
 impl ExportSummary {
     /// Give a warning when the encoder put the true peak of an MP3 mix over
     /// -1 dBTP and over the true peak of the mix (the limiter ceiling), with
     /// the margin that keeps that true peak (or -1 dBTP).
+    ///
+    /// An export with a loudness target has no warning: its gain already
+    /// follows the peaks of the decoded file.
     pub fn lossy_warning(&self) -> Option<String> {
+        if self.target.is_some() {
+            return None;
+        }
         let decoded = self.loudness?.true_peak;
         let input = self.encoder_input?.true_peak;
         // The true peak of the mix before the margin.
@@ -869,6 +889,20 @@ impl ExportSummary {
              near {target:.1} dBTP.",
             decoded - input
         ))
+    }
+
+    /// Give the text of the loudness target: if the export reached it, and a
+    /// warning for files that clip. `None` without a target.
+    pub fn target_text(&self) -> Option<String> {
+        let mut text = self.target?.text();
+        if self.clipped_files > 0 {
+            text.push_str(&format!(
+                " Warning: {} file(s) go over 0 dBFS and clip. Export 32-bit float WAV files, \
+                 or use a lower target.",
+                self.clipped_files
+            ));
+        }
+        Some(text)
     }
 
     /// The speed of the export as a multiple of real time.
@@ -917,6 +951,8 @@ struct ExportJob {
     project: Project,
     start: f64,
     end: f64,
+    /// Tells if the output limiter is on: for the mix only.
+    limiter: bool,
 }
 
 /// The settings that all files of one export share.
@@ -928,7 +964,8 @@ struct ExportContext<'a> {
     plugins: &'a Catalog,
     options: &'a ImportOptions,
     progress: &'a ExportProgress,
-    /// The gain of the samples before the file: the MP3 margin, else 1.
+    /// The gain of the samples before the file: the MP3 margin, else 1. A
+    /// loudness target replaces it.
     gain: f32,
     /// The worker threads beside the export thread.
     workers: usize,
@@ -962,7 +999,13 @@ pub fn export(
     let (sample_rate, gain) = match request.file_type {
         FileType::Mp3 => (
             request.mp3.sample_rate,
-            sounder_core::level::db_to_gain(-request.mp3.margin_db.clamp(0.0, MAX_MP3_MARGIN_DB)),
+            if request.target.is_some() {
+                1.0
+            } else {
+                sounder_core::level::db_to_gain(
+                    -request.mp3.margin_db.clamp(0.0, MAX_MP3_MARGIN_DB),
+                )
+            },
         ),
         FileType::Wav | FileType::Flac => (sample_rate, 1.0),
     };
@@ -989,6 +1032,157 @@ pub fn export_threads() -> usize {
 
 /// Export a project like [`export`] with the settings of `context`.
 fn export_in(project: &Project, context: &ExportContext<'_>) -> Result<ExportSummary, String> {
+    let request = context.request;
+    match (request.target, request.content) {
+        (None, _) => export_files(project, context, 0.0),
+        (Some(_), ExportContent::SessionClips) => Err(
+            "A loudness target works for the mix and the stems, not for the session clips.".into(),
+        ),
+        (Some(target), ExportContent::Mix) => export_mix_to(project, context, target),
+        (Some(target), ExportContent::Stems) => export_stems_to(project, context, target),
+    }
+}
+
+/// The part of the progress of an export with a target that the render of the mix takes.
+const RENDER_PART: f32 = 0.9;
+
+/// Export the mix with the gain that brings it to `target`.
+///
+/// The render goes into a temporary file, so the gain, and an encoder that
+/// needs a second pass, do not render the song again.
+fn export_mix_to(
+    project: &Project,
+    context: &ExportContext<'_>,
+    target: LoudnessTarget,
+) -> Result<ExportSummary, String> {
+    let started = Instant::now();
+    let request = context.request;
+    let mut jobs = export_jobs(project, context.settings, request)?;
+    let job = jobs.remove(0);
+    let path = &job.path;
+    let error = |e: std::io::Error| write_error(path, &e);
+    let mut spool = Spool::create(path).map_err(error)?;
+    let mut meter = LoudnessMeter::new(context.sample_rate as f32);
+    let seconds = render_audio(
+        &job,
+        context,
+        context.workers,
+        |block| {
+            measure(&mut meter, block);
+            spool.write(block)
+        },
+        |done| context.progress.set(done * RENDER_PART),
+    )?;
+    let mut gain_db = target.gain_db(&meter.loudness());
+    let mut pass = 0;
+    let (input, loudness) = loop {
+        let gain = sounder_core::level::db_to_gain(gain_db);
+        let mut meter = LoudnessMeter::new(context.sample_rate as f32);
+        let mut file = create_file(project, &job, context)?;
+        let written = spool.read(|block| {
+            if context.progress.cancelled() {
+                return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+            }
+            for sample in block.iter_mut() {
+                *sample *= gain;
+            }
+            measure(&mut meter, block);
+            file.write(block)
+        });
+        finish_file(path, context, file, written)?;
+        let input = meter.loudness();
+        // The limit is for the file that the user gets: measure the decoded MP3.
+        let loudness = match request.file_type {
+            FileType::Mp3 => decoded_loudness(path, context.sample_rate, context.options)?,
+            FileType::Wav | FileType::Flac => input,
+        };
+        match target.correction_db(&loudness, pass) {
+            Some(change) if pass + 1 < loudness::MAX_PASSES => gain_db += change,
+            _ => break (input, loudness),
+        }
+        pass += 1;
+    };
+    context.progress.set(1.0);
+    let mp3 = request.file_type == FileType::Mp3;
+    Ok(ExportSummary {
+        files: vec![job.path],
+        seconds,
+        elapsed: started.elapsed().as_secs_f64(),
+        threads: context.workers + 1,
+        loudness: Some(loudness),
+        encoder_input: mp3.then_some(input),
+        margin_db: 0.0,
+        target: Some(LoudnessResult {
+            target,
+            gain_db,
+            loudness,
+        }),
+        clipped_files: 0,
+    })
+}
+
+/// Export the stems with the gain that brings the mix to `target`: together
+/// the stems give the mix with this gain. The mix renders first, without a file.
+fn export_stems_to(
+    project: &Project,
+    context: &ExportContext<'_>,
+    target: LoudnessTarget,
+) -> Result<ExportSummary, String> {
+    let started = Instant::now();
+    let mix = ExportRequest {
+        content: ExportContent::Mix,
+        ..context.request.clone()
+    };
+    let job = export_jobs(project, context.settings, &mix)?.remove(0);
+    let part = 1.0 / (project.tracks().len() + 1) as f32;
+    let mut meter = LoudnessMeter::new(context.sample_rate as f32);
+    render_audio(
+        &job,
+        context,
+        context.workers,
+        |block| {
+            measure(&mut meter, block);
+            Ok(())
+        },
+        |done| context.progress.set(done * part),
+    )?;
+    let before = meter.loudness();
+    let gain_db = target.gain_db(&before);
+    let context = ExportContext {
+        gain: sounder_core::level::db_to_gain(gain_db),
+        ..*context
+    };
+    let summary = export_files(project, &context, part)?;
+    Ok(ExportSummary {
+        elapsed: started.elapsed().as_secs_f64(),
+        margin_db: 0.0,
+        target: Some(LoudnessResult {
+            target,
+            gain_db,
+            loudness: sounder_engine::Loudness {
+                integrated: before.integrated + gain_db,
+                true_peak: before.true_peak + gain_db,
+                ..before
+            },
+        }),
+        ..summary
+    })
+}
+
+/// Add a block of stereo samples to a loudness meter.
+fn measure(meter: &mut LoudnessMeter, block: &[f32]) {
+    for [left, right] in block.as_chunks::<{ EXPORT_CHANNELS as usize }>().0 {
+        meter.process(*left, *right);
+    }
+}
+
+/// Render and write the files of an export with the gain of `context`.
+/// `before` is the part of the progress that is done before the files.
+fn export_files(
+    project: &Project,
+    context: &ExportContext<'_>,
+    before: f32,
+) -> Result<ExportSummary, String> {
     let started = Instant::now();
     let request = context.request;
     let jobs = export_jobs(project, context.settings, request)?;
@@ -1002,7 +1196,8 @@ fn export_in(project: &Project, context: &ExportContext<'_>) -> Result<ExportSum
             .iter()
             .map(|f| f32::from_bits(f.load(Ordering::Relaxed)))
             .sum();
-        context.progress.set(sum / jobs.len() as f32);
+        let done = sum / jobs.len() as f32;
+        context.progress.set(before + (1.0 - before) * done);
     };
     let (results, threads) = if let [job] = jobs.as_slice() {
         let result = render_job(
@@ -1021,8 +1216,12 @@ fn export_in(project: &Project, context: &ExportContext<'_>) -> Result<ExportSum
     };
     let mut files = Vec::new();
     let mut seconds = 0.0;
+    let mut clipped_files = 0;
+    let float = request.file_type == FileType::Wav && request.format == WavFormat::Float32;
     for (job, result) in jobs.into_iter().zip(results) {
-        seconds += result?;
+        let rendered = result?;
+        seconds += rendered.seconds;
+        clipped_files += usize::from(rendered.peak > 1.0 && !float);
         files.push(job.path);
     }
     let input = meter.map(|m| m.loudness());
@@ -1050,6 +1249,8 @@ fn export_in(project: &Project, context: &ExportContext<'_>) -> Result<ExportSum
             FileType::Mp3 => request.mp3.margin_db.clamp(0.0, MAX_MP3_MARGIN_DB),
             FileType::Wav | FileType::Flac => 0.0,
         },
+        target: None,
+        clipped_files,
     })
 }
 
@@ -1061,7 +1262,7 @@ fn render_parallel(
     jobs: &[ExportJob],
     context: &ExportContext<'_>,
     report: &(dyn Fn(usize, f32) + Sync),
-) -> (Vec<Result<f64, String>>, usize) {
+) -> (Vec<Result<Rendered, String>>, usize) {
     let threads = (context.workers + 1).min(jobs.len());
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
@@ -1078,7 +1279,7 @@ fn render_parallel(
         }
         results
     };
-    let mut results: Vec<Option<Result<f64, String>>> = jobs.iter().map(|_| None).collect();
+    let mut results: Vec<Option<Result<Rendered, String>>> = jobs.iter().map(|_| None).collect();
     thread::scope(|scope| {
         let handles: Vec<_> = (0..threads).map(|_| scope.spawn(run)).collect();
         for handle in handles {
@@ -1099,9 +1300,18 @@ fn render_parallel(
     (results, threads)
 }
 
+/// What the render of one file gives.
+#[derive(Debug, Clone, Copy)]
+struct Rendered {
+    /// The length of the audio in seconds.
+    seconds: f64,
+    /// The highest absolute sample, after the gain.
+    peak: f32,
+}
+
 /// Render one file of an export with `workers` worker threads for its
 /// tracks. `meter` gets the samples of the file. `done` gets the part of the
-/// file that is done. Gives the length of the audio in seconds.
+/// file that is done.
 ///
 /// # Errors
 ///
@@ -1114,8 +1324,109 @@ fn render_job(
     workers: usize,
     mut meter: Option<&mut LoudnessMeter>,
     done: impl FnMut(f32),
+) -> Result<Rendered, String> {
+    let mut file = create_file(project, job, context)?;
+    let mut scaled = Vec::new();
+    let mut peak = 0.0_f32;
+    let rendered = render_audio(
+        job,
+        context,
+        workers,
+        |block| {
+            let block = if context.gain == 1.0 {
+                block
+            } else {
+                scaled.clear();
+                scaled.extend(block.iter().map(|x| x * context.gain));
+                &scaled
+            };
+            if let Some(meter) = meter.as_deref_mut() {
+                measure(meter, block);
+            }
+            peak = block.iter().fold(peak, |peak, x| peak.max(x.abs()));
+            file.write(block)
+        },
+        done,
+    );
+    let seconds = match rendered {
+        Ok(seconds) => seconds,
+        Err(message) => {
+            drop(file);
+            if context.progress.cancelled() {
+                remove_unfinished(&job.path);
+            }
+            return Err(message);
+        }
+    };
+    finish_file(&job.path, context, file, Ok(()))?;
+    Ok(Rendered { seconds, peak })
+}
+
+/// Give the message of an error of the file at `path`.
+fn write_error(path: &Path, error: &std::io::Error) -> String {
+    format!("Cannot write {}: {error}", path.display())
+}
+
+/// Remove a file that is not complete. A failed removal leaves a broken file,
+/// which is no worse than the cancel itself.
+fn remove_unfinished(path: &Path) {
+    let _ = fs::remove_file(path);
+}
+
+/// Make the file of `job` with the format and the tags of the export.
+fn create_file(
+    project: &Project,
+    job: &ExportJob,
+    context: &ExportContext<'_>,
+) -> Result<AudioExport, String> {
+    let request = context.request;
+    let mp3 = request
+        .mp3
+        .settings(&job.path, request.content, project, context.settings.tempo);
+    AudioExport::create(
+        &job.path,
+        request.file_type,
+        request.format,
+        request.dither,
+        &mp3,
+        context.sample_rate,
+        EXPORT_CHANNELS,
+    )
+    .map_err(|e| write_error(&job.path, &e))
+}
+
+/// Finish the file at `path` after the write of its samples gave `written`,
+/// or remove it if the export is cancelled.
+fn finish_file(
+    path: &Path,
+    context: &ExportContext<'_>,
+    file: AudioExport,
+    written: std::io::Result<()>,
+) -> Result<(), String> {
+    if context.progress.cancelled() {
+        drop(file);
+        remove_unfinished(path);
+        return Err(EXPORT_CANCELLED.into());
+    }
+    written
+        .and_then(|()| file.finish())
+        .map_err(|e| write_error(path, &e))
+}
+
+/// Render the audio of `job` into `sink`, without the gain of `context`.
+/// Gives the length in seconds.
+///
+/// # Errors
+///
+/// Gives a message for an error of `sink` and for a cancelled export.
+fn render_audio(
+    job: &ExportJob,
+    context: &ExportContext<'_>,
+    workers: usize,
+    mut sink: impl FnMut(&[f32]) -> std::io::Result<()>,
+    done: impl FnMut(f32),
 ) -> Result<f64, String> {
-    let (settings, request, sample_rate) = (context.settings, context.request, context.sample_rate);
+    let (settings, sample_rate) = (context.settings, context.sample_rate);
     let (memory, warnings) =
         memory_project(&job.project, settings.tempo, sample_rate, context.options);
     for warning in &warnings {
@@ -1125,8 +1436,8 @@ fn render_job(
         sample_rate,
         start: job.start,
         end: job.end,
-        tail_seconds: request.tail_seconds,
-        limiter: request.content == ExportContent::Mix,
+        tail_seconds: context.request.tail_seconds,
+        limiter: job.limiter,
         workers,
     };
     let timeline = memory.song().timeline(
@@ -1137,24 +1448,8 @@ fn render_job(
     let seconds = (render_settings.range_frames_in(&timeline) + render_settings.tail_frames())
         as f64
         / f64::from(sample_rate);
-    let path = &job.path;
-    let error = |e: std::io::Error| format!("Cannot write {}: {e}", path.display());
-    let mp3 = request
-        .mp3
-        .settings(path, request.content, project, settings.tempo);
-    let mut file = AudioExport::create(
-        path,
-        request.file_type,
-        request.format,
-        request.dither,
-        &mp3,
-        sample_rate,
-        EXPORT_CHANNELS,
-    )
-    .map_err(error)?;
     // The export has its own plugin instances: the live engine keeps its instances.
     let mut host = PluginHost::new(context.plugins.clone());
-    let mut scaled = Vec::new();
     let rendered = render_with(
         &memory,
         settings,
@@ -1164,31 +1459,14 @@ fn render_job(
             if context.progress.cancelled() {
                 return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
             }
-            let block = if context.gain == 1.0 {
-                block
-            } else {
-                scaled.clear();
-                scaled.extend(block.iter().map(|x| x * context.gain));
-                &scaled
-            };
-            if let Some(meter) = meter.as_deref_mut() {
-                for [left, right] in block.as_chunks::<{ EXPORT_CHANNELS as usize }>().0 {
-                    meter.process(*left, *right);
-                }
-            }
-            file.write(block)
+            sink(block)
         },
         done,
     );
     if context.progress.cancelled() {
-        drop(file);
-        // The file is not complete. A failed removal leaves a broken file, which
-        // is no worse than the cancel itself.
-        let _ = fs::remove_file(path);
         return Err(EXPORT_CANCELLED.into());
     }
-    rendered.map_err(error)?;
-    file.finish().map_err(error)?;
+    rendered.map_err(|e| write_error(&job.path, &e))?;
     Ok(seconds)
 }
 
@@ -1254,6 +1532,7 @@ fn export_jobs(
                 project: project.clone(),
                 start,
                 end,
+                limiter: true,
             }]
         }
         ExportContent::Stems => project
@@ -1265,6 +1544,7 @@ fn export_jobs(
                 project: stem_project(project, track.id),
                 start,
                 end,
+                limiter: false,
             })
             .collect(),
         ExportContent::SessionClips => session_jobs(project, settings.tempo, &path),
@@ -1352,6 +1632,7 @@ fn session_jobs(project: &Project, tempo: f64, mix: &Path) -> Vec<ExportJob> {
                 project: job,
                 start: 0.0,
                 end,
+                limiter: false,
             });
         }
     }
@@ -1678,6 +1959,7 @@ mod tests {
             tail_seconds: 0.5,
             content,
             mp3: Mp3Options::default(),
+            target: None,
         };
         let mix = request("mix", ExportContent::Mix, 4);
         let (one, one_bytes) = export_bytes(&project, &settings, &mix, 0);
@@ -1697,6 +1979,198 @@ mod tests {
         fs::remove_dir_all(out).unwrap();
     }
 
+    /// A project with two tracks: a bass tone and short noise hits, in files of
+    /// `out`. The mix is quiet, with high peaks.
+    fn hits_and_bass(out: &Path) -> crate::controller::Controller {
+        let mut c = crate::controller::offline_controller();
+        let mut state = 0x1234_5678_u32;
+        let mut hit = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let decay = (-((n % 24_000) as f32) / 1_500.0).exp();
+            0.5 * decay * (state as f32 / u32::MAX as f32 * 2.0 - 1.0)
+        };
+        let bass = |n: usize| 0.06 * (std::f32::consts::TAU * 110.0 * n as f32 / 48_000.0).sin();
+        let parts: [(&str, &mut dyn FnMut(usize) -> f32); 2] =
+            [("hits", &mut hit), ("bass", &mut { bass })];
+        for (name, sample) in parts {
+            let track = c
+                .add_track(crate::controller::NewTrack::Audio, None)
+                .unwrap();
+            let file = out.join(format!("{name}.wav"));
+            let spec = hound::WavSpec {
+                channels: 2,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            };
+            let mut writer = hound::WavWriter::create(&file, spec).unwrap();
+            for n in 0..4 * 48_000 {
+                let value = sample(n);
+                writer.write_sample(value).unwrap();
+                writer.write_sample(value).unwrap();
+            }
+            writer.finalize().unwrap();
+            c.add_clip_from_file(track, file, 0.0).unwrap();
+        }
+        assert!(c.wait_for_imports(std::time::Duration::from_secs(20)));
+        c
+    }
+
+    #[test]
+    fn an_export_reaches_its_loudness_or_its_true_peak_limit() {
+        let out = dir("export-lufs");
+        let c = hits_and_bass(&out);
+        let (project, _) = memory_project(c.project(), 120.0, 48_000, &demo_options());
+        let export = |name: &str, file_type, format, target: Option<LoudnessTarget>, content| {
+            let request = ExportRequest {
+                path: out.join(name),
+                file_type,
+                format,
+                dither: true,
+                range: ExportRange::Arrangement,
+                tail_seconds: 0.0,
+                content,
+                mp3: Mp3Options {
+                    sample_rate: 48_000,
+                    ..Mp3Options::default()
+                },
+                target,
+            };
+            export_bytes(&project, c.settings(), &request, 0).0
+        };
+        let mix = ExportContent::Mix;
+        let plain = export("plain", FileType::Wav, WavFormat::Float32, None, mix);
+        assert_eq!((plain.target, plain.target_text()), (None, None));
+        let before = plain.loudness.unwrap();
+        let near = |lufs: f32, true_peak: f32| Some(LoudnessTarget { lufs, true_peak });
+        // The first target has room, the second one goes against the true peak.
+        let targets = [
+            (near(before.integrated + 1.0, -1.0), true),
+            (near(before.integrated + 20.0, -1.0), false),
+            (near(before.integrated - 6.0, -1.0), true),
+        ];
+        for (index, (target, reached)) in targets.into_iter().enumerate() {
+            let aim = target.unwrap();
+            for (file_type, format) in [
+                (FileType::Wav, WavFormat::Float32),
+                (FileType::Wav, WavFormat::Int16),
+                (FileType::Flac, WavFormat::Int24),
+                (FileType::Mp3, WavFormat::Int16),
+            ] {
+                let name = format!("{index}-{format:?}");
+                let summary = export(&name, file_type, format, target, mix);
+                let result = summary.target.unwrap();
+                // Measure the file that the user gets.
+                let file = decoded_loudness(&summary.files[0], 48_000, &demo_options()).unwrap();
+                let case = format!("{name} {file_type:?} {result:?} {file:?}");
+                assert!(file.true_peak <= aim.true_peak + 0.02, "{case}");
+                assert!(
+                    (file.integrated - result.loudness.integrated).abs() < 0.05,
+                    "{case}"
+                );
+                assert!(
+                    (file.true_peak - result.loudness.true_peak).abs() < 0.05,
+                    "{case}"
+                );
+                if reached {
+                    assert!((file.integrated - aim.lufs).abs() < 0.1, "{case}");
+                    assert_eq!(result.missing_db(), 0.0, "{case}");
+                } else {
+                    // The gain uses the full room under the limit.
+                    assert!(file.true_peak > aim.true_peak - 0.6, "{case}");
+                    let missing = aim.lufs - file.integrated;
+                    assert!((result.missing_db() - missing).abs() < 0.1, "{case}");
+                    assert!(summary.target_text().unwrap().contains("not reached"));
+                }
+                assert_eq!(summary.lossy_warning(), None);
+            }
+        }
+        // No temporary file stays.
+        let names: Vec<String> = fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.iter().all(|n| !n.contains("render")), "{names:?}");
+
+        // One constant gain: the file is the plain mix times the gain. The
+        // stems with the target add up to it.
+        let read = |path: &Path| -> Vec<f32> {
+            let mut reader = hound::WavReader::open(path).unwrap();
+            reader.samples::<f32>().map(Result::unwrap).collect()
+        };
+        let target = targets[0].0;
+        let scaled = export("scaled", FileType::Wav, WavFormat::Float32, target, mix);
+        let gain = sounder_core::level::db_to_gain(scaled.target.unwrap().gain_db);
+        let (plain, scaled) = (read(&plain.files[0]), read(&scaled.files[0]));
+        assert_eq!(plain.len(), scaled.len());
+        assert!(plain.iter().zip(&scaled).all(|(a, b)| a * gain == *b));
+        let stems = export(
+            "stems",
+            FileType::Wav,
+            WavFormat::Float32,
+            target,
+            ExportContent::Stems,
+        );
+        assert_eq!(stems.files.len(), 2);
+        assert!((stems.target.unwrap().loudness.integrated - target.unwrap().lufs).abs() < 0.05);
+        let parts: Vec<Vec<f32>> = stems.files.iter().map(|f| read(f)).collect();
+        for (n, mix) in scaled.iter().enumerate() {
+            let sum: f32 = parts.iter().map(|p| p[n]).sum();
+            assert!((sum - mix).abs() < 1e-5, "{n}: {sum} {mix}");
+        }
+        fs::remove_dir_all(out).unwrap();
+    }
+
+    #[test]
+    fn a_target_without_a_result_gives_a_clear_message() {
+        let out = dir("export-lufs-edges");
+        let request = |content| ExportRequest {
+            path: out.join("mix"),
+            file_type: FileType::Wav,
+            format: WavFormat::Int16,
+            dither: false,
+            range: ExportRange::Bars(1, 1),
+            tail_seconds: 0.0,
+            content,
+            mp3: Mp3Options::default(),
+            target: Some(LoudnessTarget::default()),
+        };
+        let mut c = crate::controller::offline_controller();
+        c.add_track(crate::controller::NewTrack::Audio, None)
+            .unwrap();
+        let run = |request: &ExportRequest, progress: &ExportProgress| {
+            export(
+                c.project(),
+                c.settings(),
+                request,
+                48_000,
+                &Catalog::default(),
+                &demo_options(),
+                progress,
+            )
+        };
+        // Silence keeps its level.
+        let silent = run(&request(ExportContent::Mix), &ExportProgress::default()).unwrap();
+        assert_eq!(silent.target.unwrap().gain_db, 0.0);
+        assert!(silent.target_text().unwrap().contains("silent"));
+        // Session clips have no mix.
+        let clips = run(
+            &request(ExportContent::SessionClips),
+            &ExportProgress::default(),
+        );
+        assert!(clips.unwrap_err().contains("not for the session clips"));
+        // A cancelled export leaves no file.
+        fs::remove_file(&silent.files[0]).unwrap();
+        let progress = ExportProgress::default();
+        progress.cancel();
+        let cancelled = run(&request(ExportContent::Mix), &progress);
+        assert_eq!(cancelled.unwrap_err(), EXPORT_CANCELLED);
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+        fs::remove_dir_all(out).unwrap();
+    }
+
     #[test]
     fn an_mp3_over_its_input_and_over_minus_one_dbtp_gets_a_warning() {
         let loudness = |true_peak| sounder_engine::Loudness {
@@ -1711,6 +2185,8 @@ mod tests {
             loudness: Some(loudness(decoded)),
             encoder_input: input.map(loudness),
             margin_db: 0.0,
+            target: None,
+            clipped_files: 0,
         };
         // D118: the TBM v3 case, -1.1 dBTP into the encoder, -0.6 dBTP out.
         let warning = summary(-0.6, Some(-1.1)).lossy_warning().unwrap();
@@ -1864,6 +2340,7 @@ mod tests {
             tail_seconds: 1.0,
             content: ExportContent::Mix,
             mp3: Mp3Options::default(),
+            target: None,
         };
         let bytes = |c: &crate::controller::Controller| {
             let (project, warnings) =
@@ -1935,6 +2412,7 @@ mod tests {
             tail_seconds: 0.0,
             content: ExportContent::Mix,
             mp3: Mp3Options::default(),
+            target: None,
         };
         let (project, _) = memory_project(c.project(), 120.0, 48_000, &demo_options());
         let (summary, _) = export_bytes(&project, c.settings(), &request, 0);

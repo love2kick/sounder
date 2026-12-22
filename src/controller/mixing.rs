@@ -775,6 +775,7 @@ impl Controller {
                     tail_seconds,
                     content: ExportContent::Mix,
                     mp3: Default::default(),
+                    target: None,
                 };
                 let progress = project_io::ExportProgress::default();
                 project_io::export(
@@ -2052,6 +2053,7 @@ mod tests {
             tail_seconds: 3.0,
             content: ExportContent::Mix,
             mp3: Default::default(),
+            target: None,
         };
         let task = c.export_task(request, Arc::new(project_io::ExportProgress::default()));
         task().unwrap();

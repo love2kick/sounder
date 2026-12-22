@@ -12,7 +12,9 @@ use sounder_io::export::{FileType, WavFormat};
 use sounder_io::mp3::{MP3_RATES, Mp3Bitrate};
 
 use crate::gui::info::Hint;
-use crate::project_io::{ExportContent, ExportRange, Mp3Options};
+use crate::project_io::{
+    ExportContent, ExportRange, LUFS_RANGE, LoudnessTarget, Mp3Options, TRUE_PEAK_RANGE,
+};
 
 /// The longest export tail in seconds.
 const MAX_TAIL_SECONDS: f64 = 60.0;
@@ -114,6 +116,10 @@ pub struct ExportForm {
     pub content: ExportContent,
     /// The MP3 settings.
     pub mp3: Mp3Options,
+    /// Tells if the export has a loudness target.
+    pub to_target: bool,
+    /// The loudness target. It keeps its values while it is off.
+    pub target: LoudnessTarget,
 }
 
 impl Default for ExportForm {
@@ -128,11 +134,18 @@ impl Default for ExportForm {
             tail_seconds: crate::console::DEFAULT_EXPORT_TAIL,
             content: ExportContent::default(),
             mp3: Mp3Options::default(),
+            to_target: false,
+            target: LoudnessTarget::default(),
         }
     }
 }
 
 impl ExportForm {
+    /// The loudness target of the export. Session clips have none.
+    pub fn target(&self) -> Option<LoudnessTarget> {
+        (self.to_target && self.content != ExportContent::SessionClips).then_some(self.target)
+    }
+
     /// The export range of the form.
     pub fn range(&self) -> ExportRange {
         match self.range {
@@ -361,14 +374,20 @@ pub enum ExportClick {
 /// Show the export window. Gives the button that the user pushed, or `None`.
 ///
 /// `running` is the progress of a running export (0 to 1), or `None`.
-/// `last` is the loudness of the last mix export, or `None`.
+/// `last` is the loudness of the last mix export, or `None`. `last_target`
+/// tells what the loudness target of the last export did.
 /// `default_file` is the file of "Export", `last_file` the first file of the
 /// last finished export. `threads` is the thread count of an export.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the window shows the form, the running export and the last one"
+)]
 pub fn export_window(
     ctx: &egui::Context,
     form: &mut ExportForm,
     running: Option<f32>,
     last: Option<sounder_engine::Loudness>,
+    last_target: Option<&str>,
     default_file: &std::path::Path,
     last_file: Option<&std::path::Path>,
     threads: usize,
@@ -389,7 +408,8 @@ pub fn export_window(
                 });
                 ui.end_row();
                 if form.file_type == FileType::Mp3 {
-                    mp3_rows(ui, &mut form.mp3);
+                    let to_target = form.target().is_some();
+                    mp3_rows(ui, &mut form.mp3, to_target);
                 } else {
                     sample_rows(ui, form);
                 }
@@ -414,6 +434,7 @@ pub fn export_window(
                     );
                 });
                 ui.end_row();
+                loudness_row(ui, form);
                 ui.label("Range");
                 ui.add_enabled_ui(form.content != ExportContent::SessionClips, |ui| {
                     ui.horizontal(|ui| {
@@ -524,6 +545,10 @@ pub fn export_window(
                     }
                 });
             }
+            if let Some(text) = last_target {
+                // The text wraps: the window keeps its width.
+                ui.add(egui::Label::new(text).wrap());
+            }
             if let Some(loudness) = last {
                 let text = format!(
                     "Last mix: {} LUFS integrated, true peak {} dBTP",
@@ -543,6 +568,45 @@ pub fn export_window(
         });
     form.open = open;
     click
+}
+
+/// Show the row of the loudness target.
+fn loudness_row(ui: &mut Ui, form: &mut ExportForm) {
+    ui.label("Loudness");
+    let clips = form.content == ExportContent::SessionClips;
+    ui.add_enabled_ui(!clips, |ui| {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut form.to_target, "Target").hint(
+                "Bring the mix to a loudness with one gain for the full file. No limiter \
+                 works here: the balance stays. Stems get the gain of the mix.",
+            );
+            ui.add_enabled_ui(form.to_target, |ui| {
+                let (low, high) = LUFS_RANGE;
+                let lufs = egui::DragValue::new(&mut form.target.lufs)
+                    .range(low..=high)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix(" LUFS");
+                sounder_ui::cell::drag_box(ui, lufs, 11).hint(
+                    "The loudness of the full mix (integrated). Hardcore and breakcore masters \
+                     are at about -9 to -6 LUFS, streaming services play at about -14 LUFS.",
+                );
+                ui.label("true peak");
+                let (low, high) = TRUE_PEAK_RANGE;
+                let peak = egui::DragValue::new(&mut form.target.true_peak)
+                    .range(low..=high)
+                    .speed(0.05)
+                    .fixed_decimals(1)
+                    .suffix(" dBTP");
+                sounder_ui::cell::drag_box(ui, peak, 10).hint(
+                    "The limit of the true peak. It wins: if both are not possible, the export \
+                     stays quieter and tells how much is missing. For an MP3 it is the peak \
+                     of the decoded file.",
+                );
+            });
+        });
+    });
+    ui.end_row();
 }
 
 /// Show the rows of the sample format and the dither of WAV and FLAC files.
@@ -576,7 +640,8 @@ fn sample_rows(ui: &mut Ui, form: &mut ExportForm) {
 }
 
 /// Show the rows of the bit rate, the sample rate and the tags of MP3 files.
-fn mp3_rows(ui: &mut Ui, mp3: &mut Mp3Options) {
+/// With a loudness target the margin is off.
+fn mp3_rows(ui: &mut Ui, mp3: &mut Mp3Options, to_target: bool) {
     ui.label("Bit rate");
     ui.horizontal(|ui| {
         for bitrate in Mp3Bitrate::ALL {
@@ -604,13 +669,15 @@ fn mp3_rows(ui: &mut Ui, mp3: &mut Mp3Options) {
     });
     ui.end_row();
     ui.label("Margin");
-    ui.add(
+    ui.add_enabled(
+        !to_target,
         egui::DragValue::new(&mut mp3.margin_db)
             .range(0.0..=crate::project_io::MAX_MP3_MARGIN_DB)
             .speed(0.05)
             .fixed_decimals(1)
             .suffix(" dB"),
     )
+    .why("Margin: the loudness target limits the true peak of the decoded MP3")
     .hint(
         "The mix goes this much lower into the encoder. The encoder adds peaks: \
          a margin keeps the true peak of the MP3 under the limiter ceiling.",

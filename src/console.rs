@@ -17,7 +17,9 @@ use sounder_model::{
 };
 
 use crate::controller::{ChainChange, ClipRef, Generator, NoteTool};
-use crate::project_io::{ExportContent, ExportRange, ExportRequest, MAX_MP3_MARGIN_DB, Mp3Options};
+use crate::project_io::{
+    ExportContent, ExportRange, ExportRequest, LoudnessTarget, MAX_MP3_MARGIN_DB, Mp3Options,
+};
 use sounder_io::export::{FileType, WavFormat};
 use sounder_io::mp3::Mp3Bitrate;
 use sounder_model::ProjectScale;
@@ -432,7 +434,7 @@ Project (a project file has the extension .sounder):
   collect <PATH>      Copy all audio files into the `audio` folder next to PATH, then save to PATH.
   export [wav|flac|mp3] [16|24|32f] [128|192|256|320|v0|v2] [44.1k|48k] [all|loop|A-B]
          [dither] [tail=SECONDS] [stems|session] [title=T] [artist=A] [album=B]
-         [margin=DB] <PATH>
+         [margin=DB] [lufs=LUFS] [tp=DBTP] <PATH>
                       Render the arrangement (all), the loop range or bars A to B. The file
                       type word or the path extension `.wav`, `.flac` or `.mp3` gives the
                       file type. The default is 24-bit, all, a tail of 2 seconds. `dither`
@@ -446,6 +448,11 @@ Project (a project file has the extension .sounder):
                       The answer gives the true peak of the decoded MP3. The encoder can
                       put it over the limiter ceiling: `margin=0.5` sends the mix 0.5 dB
                       lower into the encoder (0 to 6 dB).
+                      Loudness: `lufs=-9` brings the mix to -9 LUFS (-36 to -3) with one gain
+                      for the full file, `tp=-1` is the limit of the true peak in dBTP (-12 to
+                      0, the default is -1). The true peak wins: the answer tells how much
+                      loudness is missing. Stems get the gain of the mix. Not with `margin=`
+                      or `session`.
   missing             Show the audio files that the last load did not find.
   relink <N> <PATH>   Use another file for missing file N.
   skip                Forget the missing files. Their clips stay silent.
@@ -1106,7 +1113,9 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
         tail_seconds: DEFAULT_EXPORT_TAIL,
         content: ExportContent::Mix,
         mp3: Mp3Options::default(),
+        target: None,
     };
+    let (mut lufs, mut true_peak) = (None, None);
     let mut file_type = None;
     let mut mp3_option = None;
     let mut rest = text.trim();
@@ -1153,6 +1162,10 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
                 .filter(|m| (0.0..=MAX_MP3_MARGIN_DB).contains(m))
                 .ok_or("The MP3 margin must be 0 to 6 dB, for example `margin=0.5`.")?;
             mp3_option = Some(word);
+        } else if let Some(value) = word.strip_prefix("lufs=") {
+            lufs = Some(level_option(value, "lufs=-9")?);
+        } else if let Some(value) = word.strip_prefix("tp=") {
+            true_peak = Some(level_option(value, "tp=-1")?);
         } else if let Some(seconds) = word.strip_prefix("tail=") {
             request.tail_seconds = seconds
                 .parse::<f64>()
@@ -1169,6 +1182,13 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
         return Err("`export` needs the path of a WAV, FLAC or MP3 file.".into());
     }
     request.path = PathBuf::from(path);
+    request.target = LoudnessTarget::from_values(lufs, true_peak)?;
+    if request.target.is_some() && request.content == ExportContent::SessionClips {
+        return Err("`lufs=` works for the mix and the stems, not with `session`.".into());
+    }
+    if request.target.is_some() && request.mp3.margin_db > 0.0 {
+        return Err("Use `margin=` or `lufs=`, not both: `tp=` limits the decoded MP3.".into());
+    }
     // A bit rate without a file type or a known extension gives an MP3 file.
     request.file_type = file_type
         .or_else(|| FileType::of_path(&request.path))
@@ -1186,6 +1206,13 @@ fn parse_export(text: &str) -> Result<ConsoleCommand, String> {
         ));
     }
     Ok(ConsoleCommand::Export(request))
+}
+
+/// Read the level of an export option. `example` is for the message.
+fn level_option(value: &str, example: &str) -> Result<f32, String> {
+    value
+        .parse()
+        .map_err(|_| format!("The option needs a number, for example `{example}`."))
 }
 
 /// Read an MP3 sample rate: `44.1k` or `48k`.
@@ -4841,6 +4868,21 @@ mod tests {
         };
         assert_eq!(request.mp3.margin_db, 0.5);
         assert!(parse("export margin=9 x.mp3").is_err());
+        let Ok(Some(ConsoleCommand::Export(request))) = parse("export lufs=-8.5 tp=-0.5 x.mp3")
+        else {
+            panic!("export must parse");
+        };
+        let target = request.target.unwrap();
+        assert_eq!((target.lufs, target.true_peak), (-8.5, -0.5));
+        for wrong in [
+            "export tp=-1 x.wav",
+            "export lufs=9 x.wav",
+            "export lufs=loud x.wav",
+            "export lufs=-9 session x.wav",
+            "export lufs=-9 margin=1 x.mp3",
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
         assert!(parse("export margin=1 x.wav").is_err());
         assert!(parse("export 192 x.wav").is_err());
         assert!(parse("export wav 48k x").is_err());

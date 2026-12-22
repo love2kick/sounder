@@ -63,6 +63,7 @@ mod routing;
 mod screenshot;
 mod session;
 mod settings;
+mod shapers;
 mod shortcuts;
 mod source_rail;
 mod step_sequencer;
@@ -1483,6 +1484,7 @@ impl SounderApp {
             &mut self.file.export,
             controller.export_progress(),
             controller.last_export_loudness(),
+            controller.last_export_target(),
             &default_file,
             controller.last_export_file(),
             crate::project_io::export_threads(),
@@ -1519,6 +1521,7 @@ impl SounderApp {
                 tail_seconds: form.tail_seconds,
                 content: form.content,
                 mp3: form.mp3.clone(),
+                target: form.target(),
             };
             if click == Some(file::ExportClick::Export) {
                 if let Some(folder) = default_file.parent()

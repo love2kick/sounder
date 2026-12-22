@@ -133,7 +133,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 23;
+pub const FORMAT_VERSION: u32 = 24;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2143,6 +2143,37 @@ mod tests {
         let read = ProjectFile::from_text(&text).unwrap();
         assert_eq!(read.version, FORMAT_VERSION);
         assert_eq!(read.into_project(None).project.tracks()[0].height, None);
+    }
+
+    #[test]
+    fn version_24_keeps_the_new_effects_and_version_23_files_open() {
+        let mut project = Project::new();
+        let track = project.add_track("drums");
+        let target = ChannelTarget::Track(track);
+        for kind in [DeviceKind::Clipper, DeviceKind::TimeShaper] {
+            project.add_device(target, kind, vec![0.5, 1.0]).unwrap();
+        }
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        assert!(text.contains("version: 24"), "{text}");
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let devices = |project: &Project| project.devices(target).unwrap().to_vec();
+        assert_eq!(devices(&loaded.project), devices(&project));
+
+        // A version 23 file has none of them and opens without a change.
+        let mut old = Project::new();
+        let track = old.add_track("drums");
+        let target = ChannelTarget::Track(track);
+        old.add_device(target, DeviceKind::Saturator, vec![6.0]);
+        let (file, _) = ProjectFile::new(&old, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 23");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let loaded = read.into_project(None).project;
+        assert_eq!(loaded.devices(target), old.devices(target));
     }
 
     #[test]

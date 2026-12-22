@@ -224,6 +224,8 @@ written here.
   input of `--mcp` closes, Sounder waits for a running export.
 - MP3: the answer gives the true peak of the decoded MP3. If it is over the
   ceiling, export again with the `margin=` value of the warning.
+- `lufs=-9 tp=-1` sets the loudness and the true peak limit of the file. The
+  stems get the gain of the mix.
 - WAV and FLAC use the engine sample rate. `44.1k` and `48k` are for MP3
   only.
 

@@ -980,10 +980,17 @@ pub(crate) fn device_box(
         let reduction = controller
             .device_status(device.id)
             .map_or(0.0, |s| s.reduction);
+        let (label, hint) = if device.kind == sounder_engine::DeviceKind::Clipper {
+            (
+                "Clip",
+                "The part of the peaks that the clip cuts (0 to -24 dB)",
+            )
+        } else {
+            ("GR", "The gain reduction of the device (0 to -24 dB)")
+        };
         ui.horizontal(|ui| {
-            ui.small("GR");
-            sounder_ui::widgets::gain_reduction_bar(ui, reduction, REDUCTION_WIDTH)
-                .hint("The gain reduction of the device (0 to -24 dB)");
+            ui.small(label);
+            sounder_ui::widgets::gain_reduction_bar(ui, reduction, REDUCTION_WIDTH).hint(hint);
             // `-24.0 dB`.
             let text = format!("{reduction:.1} dB");
             sounder_ui::cell::small_value_text(ui, &text, 8);
@@ -1009,7 +1016,7 @@ pub(crate) fn device_box(
             ui,
             controller,
             ("device", id.0),
-            model_params(device),
+            layouts::panel_params(device.kind, model_params(device)),
             &device.params,
             layouts::device_layout(device.kind),
             &target,
@@ -1299,6 +1306,7 @@ fn is_dynamics(kind: sounder_engine::DeviceKind) -> bool {
             | DeviceKind::Glue
             | DeviceKind::Multiband
             | DeviceKind::Limiter
+            | DeviceKind::Clipper
     )
 }
 

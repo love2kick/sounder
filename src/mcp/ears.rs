@@ -168,6 +168,7 @@ pub(super) fn request(
         tail_seconds: tail,
         content,
         mp3: Default::default(),
+        target: None,
     }
 }
 

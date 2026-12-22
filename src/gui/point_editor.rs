@@ -29,6 +29,25 @@ pub fn edit(
     hint: &str,
     background: impl FnOnce(&Painter, Rect),
 ) -> Option<Vec<[f32; 2]>> {
+    edit_snapped(ui, id, label, size, points, None, hint, background)
+}
+
+/// Show the editor like [`edit`]. With `snap`, the points go to a grid of so
+/// many steps in `x` and in `y`, except while Shift is down.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the editor needs its place, its points, its grid and its texts"
+)]
+pub fn edit_snapped(
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    size: Vec2,
+    points: &[[f32; 2]],
+    snap: Option<[f32; 2]>,
+    hint: &str,
+    background: impl FnOnce(&Painter, Rect),
+) -> Option<Vec<[f32; 2]>> {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let enabled = ui.is_enabled();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, enabled, label));
@@ -43,11 +62,16 @@ pub fn edit(
             rect.bottom() - p[1] * rect.height(),
         )
     };
+    let snap = snap.filter(|_| !ui.input(|i| i.modifiers.shift));
     let to_curve = |pos: Pos2| {
-        [
+        let point = [
             ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0),
             ((rect.bottom() - pos.y) / rect.height()).clamp(0.0, 1.0),
-        ]
+        ];
+        match snap {
+            Some([x, y]) => [(point[0] * x).round() / x, (point[1] * y).round() / y],
+            None => point,
+        }
     };
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();

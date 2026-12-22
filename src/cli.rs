@@ -84,6 +84,21 @@ pub struct Cli {
     #[arg(long, value_name = "DB", default_value_t = 0.0, value_parser = parse_margin)]
     pub mp3_margin: f32,
 
+    /// The loudness of the export in LUFS (-36 to -3), for example -9: one gain
+    /// for the full file. The stems get the gain of the mix.
+    #[arg(long, value_name = "LUFS", allow_negative_numbers = true)]
+    pub lufs: Option<f32>,
+
+    /// The limit of the true peak in dBTP (-12 to 0) for `--lufs`. The default
+    /// is -1. It wins over the loudness.
+    #[arg(
+        long,
+        value_name = "DBTP",
+        allow_negative_numbers = true,
+        requires = "lufs"
+    )]
+    pub true_peak: Option<f32>,
+
     /// The range of the export: all (the arrangement), loop, or bars A-B (for example 5-8).
     #[arg(long, value_name = "RANGE", default_value = "all", value_parser = parse_range)]
     pub range: ExportRange,

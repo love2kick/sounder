@@ -23,6 +23,7 @@ use crate::controller::offline_controller;
 use crate::mcp::{Answer, Call};
 use crate::settings::Theme;
 
+mod shapers;
 mod space;
 
 /// The window size of the tests: the size of the plan (1400 × 860 points).

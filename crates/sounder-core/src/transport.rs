@@ -15,6 +15,9 @@ pub struct TransportInfo {
     pub numerator: u16,
     /// The denominator of the time signature.
     pub denominator: u16,
+    /// A bar line in quarter notes: the start of the time signature. The bar
+    /// lines count from it, also before it.
+    pub bar_origin: f64,
 }
 
 impl Default for TransportInfo {
@@ -26,6 +29,7 @@ impl Default for TransportInfo {
             beats_per_frame: 0.0,
             numerator: 4,
             denominator: 4,
+            bar_origin: 0.0,
         }
     }
 }

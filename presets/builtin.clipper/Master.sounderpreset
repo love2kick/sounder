@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.clipper",
+    name: "Master",
+    state: Some("R2FpbiA9IDIKQ2VpbGluZyA9IC0yCktuZWUgPSAwLjMKT3ZlcnNhbXBsaW5nID0gMQo="),
+)

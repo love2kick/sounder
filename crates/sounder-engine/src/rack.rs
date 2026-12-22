@@ -614,6 +614,12 @@ impl Device for Rack {
         self.tell_transport(transport);
     }
 
+    fn set_transport_lead(&mut self, frames: i64) {
+        for chain in &mut self.chains {
+            chain.devices.set_transport_lead(frames);
+        }
+    }
+
     fn instance_key(&self) -> u64 {
         // A rack is never the same instance as a plugin.
         u64::from(self.has_plugin())
