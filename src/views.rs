@@ -7,7 +7,8 @@ use sounder_engine::{
     ChannelTarget, ClipSource, EngineSettings, TrackId, instrument_model_params, model_params,
 };
 use sounder_model::{
-    AutomationOwner, ChannelModel, FollowAction, MidiClip, Project, SlotState, TimelineContent,
+    AutomationOwner, ChannelModel, FollowAction, MidiClip, PluginFormat, Project, SlotState,
+    TimelineContent,
 };
 
 use crate::controller::{ClipRef, Controller, Meters, midi_inputs, midi_outputs};
@@ -603,11 +604,26 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
     Ok(())
 }
 
+/// Show the plugin folders of each format with the number of their plugins.
+pub fn print_plugin_folders(controller: &Controller) {
+    for format in [PluginFormat::Vst3, PluginFormat::Clap] {
+        say!("{} folders:", format.label());
+        for line in controller.plugin_folder_lines(format) {
+            let kind = if line.standard { " (standard)" } else { "" };
+            say!("  {}{kind}: {}", line.path.display(), line.state_text());
+            for text in line.warnings() {
+                say!("     {text}");
+            }
+        }
+    }
+    say!("Settings → Plugins in the window changes the folders.");
+}
+
 /// Show the known plugins with their numbers, and the files that the scan could not read.
 pub fn print_plugins(catalog: &sounder_plugin::Catalog) {
     if catalog.plugins().is_empty() {
         say!(
-            "No plugins found. Put CLAP plugins in ~/.clap or CLAP_PATH and VST3 plugins in ~/.vst3 or VST3_PATH, then type `rescan`."
+            "No plugins found. Type `pluginfolders` to see the folders, put plugins there and type `rescan`."
         );
     }
     for (index, plugin) in catalog.plugins().iter().enumerate() {

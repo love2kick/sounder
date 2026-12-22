@@ -907,7 +907,7 @@ fn crossfader(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     });
 }
 
-/// Show the volume of the cue output while it is on (see Settings → Cue output).
+/// Show the volume of the cue output while it is on (see Settings → Audio → Cue output).
 fn cue_volume(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     let Some(mut db) = controller.cue_db() else {
         return;

@@ -309,6 +309,8 @@ struct BaseState {
 /// The plugin host. It lives on the UI thread.
 pub struct PluginHost {
     catalog: Catalog,
+    /// Goes up with each other catalog.
+    catalog_revision: u64,
     entries: HashMap<PathBuf, PluginEntry>,
     vst3_modules: HashMap<PathBuf, Arc<vst3::Module>>,
     records: HashMap<Owner, Record>,
@@ -374,6 +376,7 @@ impl PluginHost {
             .expect("the host information has no zero byte");
         Self {
             catalog,
+            catalog_revision: 0,
             entries: HashMap::new(),
             vst3_modules: HashMap::new(),
             records: HashMap::new(),
@@ -501,8 +504,16 @@ impl PluginHost {
     ///
     /// The plugins that were missing get a new try at the next compile.
     pub fn set_catalog(&mut self, catalog: Catalog) {
-        self.catalog = catalog;
+        if self.catalog != catalog {
+            self.catalog = catalog;
+            self.catalog_revision += 1;
+        }
         self.missing.clear();
+    }
+
+    /// The number of times that the known plugins changed.
+    pub fn catalog_revision(&self) -> u64 {
+        self.catalog_revision
     }
 
     /// Tell if the plugin `id` is a built-in Sounder synth.

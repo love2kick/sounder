@@ -264,7 +264,8 @@ Browser (N is a number from `browse`):
   stoppreview         Stop the preview.
 CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
   plugins             Show the found plugins.
-  rescan              Search the plugin folders again (~/.clap, /usr/lib/clap, CLAP_PATH, ~/.vst3, /usr/lib/vst3, VST3_PATH).
+  pluginfolders       Show the VST3 folders and the CLAP folders with the number of plugins. Settings → Plugins changes them.
+  rescan              Search the plugin folders again (see `pluginfolders`).
   addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
   plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument. The keys play it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
@@ -618,6 +619,8 @@ pub enum ConsoleCommand {
     LearnFx(DeviceId, usize),
     /// Show the found plugins.
     Plugins,
+    /// Show the plugin folders of the settings.
+    PluginFolders,
     /// Search the plugin folders again.
     Rescan,
     /// Add a plugin effect to a channel (plugin number or ID).
@@ -1555,6 +1558,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("previewitem", [number]) => ConsoleCommand::PreviewItem(parse_list_number(number)?),
         ("stoppreview", []) => ConsoleCommand::StopPreview,
         ("plugins", []) => ConsoleCommand::Plugins,
+        ("pluginfolders", []) => ConsoleCommand::PluginFolders,
         ("rescan", []) => ConsoleCommand::Rescan,
         ("addplugin", [target, plugin]) => {
             ConsoleCommand::AddPlugin(parse_target(target)?, (*plugin).to_owned())
@@ -2035,7 +2039,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "crossfader" | "movetrack" | "bounce" | "bouncerange" | "freeze" | "flatten" | "unfreeze"
             | "routing" | "instrument" | "convertsynth" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
-            | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
+            | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "pluginfolders" | "rack" | "addchain"
             | "chaininst" | "chainsample"
             | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "isolate" | "restartplugin" | "dropouts" | "preset" | "savepreset"
@@ -4140,6 +4144,12 @@ mod tests {
     #[test]
     fn reads_plugin_commands() {
         assert_eq!(parse("plugins"), Ok(Some(ConsoleCommand::Plugins)));
+        assert_eq!(
+            parse("pluginfolders"),
+            Ok(Some(ConsoleCommand::PluginFolders))
+        );
+        // An agent has the console too: only the user changes the folders.
+        assert!(parse("pluginfolders add clap /tmp").is_err());
         assert_eq!(parse("rescan"), Ok(Some(ConsoleCommand::Rescan)));
         assert_eq!(
             parse("addplugin 2 org.example.verb"),

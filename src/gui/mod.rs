@@ -180,7 +180,7 @@ pub fn run(
         "Sounder",
         options,
         Box::new(|context| {
-            settings::apply_theme(&context.egui_ctx, settings.theme());
+            settings::apply_look(&context.egui_ctx, settings.saved());
             settings::apply_interface(&context.egui_ctx, settings.saved());
             watch_terminate(context.egui_ctx.clone());
             Ok(Box::new(SounderApp::new(controller, settings)))
@@ -326,7 +326,7 @@ impl View {
 }
 
 /// Tell if `SOUNDER_WINDOWS` (names with commas, for example
-/// `mappings,history`) opens the window `name` at the start, for screenshots
+/// `mappings,history` or `settings:plugins`) opens the window `name` at the start, for screenshots
 /// of the live checks.
 fn window_from_env(name: &str) -> bool {
     std::env::var("SOUNDER_WINDOWS").is_ok_and(|names| names.split(',').any(|n| n.trim() == name))
@@ -553,6 +553,12 @@ impl SounderApp {
         let mut agents = agents::AgentsUi::new(settings.saved());
         agents.show_panel = window_from_env("agent");
         settings.open |= window_from_env("settings");
+        for tab in settings::Tab::ALL {
+            if window_from_env(&format!("settings:{}", tab.label().to_lowercase())) {
+                settings.open = true;
+                settings.tab = tab;
+            }
+        }
         let saved = settings.saved();
         let same_project = saved.view_tabs_project.as_deref() == controller.project_path();
         let tabs = tabs::Tabs::new(&saved.view_tabs, same_project);
@@ -3802,7 +3808,7 @@ fn view_menu(ui: &mut Ui, zoom: f32, fullscreen: bool, detail_shown: bool) -> Op
     })
     .response
     .hint(
-        "Full screen, the detail area and the size of the interface. Settings → Window has more.",
+        "Full screen, the detail area and the size of the interface. Settings → Appearance has more.",
     );
     chosen
 }

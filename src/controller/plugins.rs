@@ -9,12 +9,17 @@
 //! they need no plugin file and no build step.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use sounder_model::{AutomationOwner, AutomationTarget, DeviceId};
-use sounder_plugin::catalog::{self, Scanner};
+use sounder_model::{AutomationOwner, AutomationTarget, DeviceId, PluginFormat};
+use sounder_plugin::catalog::{self, FolderReport, ScanRequest, ScanResult, Scanner};
+use sounder_plugin::folders::{
+    FolderState, MAX_ENTRIES, PluginFolders, SearchFolder, StandardFolders, VST2_EXTENSION,
+};
 use sounder_plugin::{BuiltinPlugin, Catalog, Owner, OwnerChange, PluginStatus, builtin};
 use sounder_synths::SynthEntry;
 
@@ -30,12 +35,26 @@ const SCAN_CACHE_NAME: &str = "clap-scan.ron";
 pub(crate) struct PluginScan {
     /// The folder of the scan cache, or `None` for no cache.
     cache_dir: Option<PathBuf>,
-    running: Option<Receiver<ScanMessage>>,
+    running: Option<RunningScan>,
     /// The file that the running scan reads now.
     progress: Option<ScanState>,
-    /// The folders and the scanner of a test, or `None` for the standard
-    /// folders and a child process of this program.
-    source: Option<(Vec<PathBuf>, Scanner)>,
+    /// The folder lists of the settings.
+    folders: PluginFolders,
+    /// The folders that Sounder searches without a setting.
+    standard: StandardFolders,
+    /// The reports of the last scan, one for each folder.
+    reports: Vec<FolderReport>,
+    /// The scanner of a test, or `None` for a child process of this program.
+    scanner: Option<Scanner>,
+}
+
+/// A scan in its worker thread.
+struct RunningScan {
+    messages: Receiver<ScanMessage>,
+    /// The files that this scan reads again.
+    rescan: Rescan,
+    /// Stops the scan. The folder lists changed then, and a new scan starts after it.
+    cancel: Arc<AtomicBool>,
 }
 
 impl PluginScan {
@@ -44,13 +63,124 @@ impl PluginScan {
             cache_dir,
             running: None,
             progress: None,
-            source: None,
+            folders: PluginFolders::default(),
+            standard: StandardFolders::of_system(),
+            reports: Vec::new(),
+            scanner: None,
         }
     }
 
     /// Give the scan cache file, or `None` for no cache.
     fn cache_file(&self) -> Option<PathBuf> {
         self.cache_dir.as_deref().map(scan_cache_file)
+    }
+
+    /// Give the folders to search.
+    fn search_list(&self) -> Vec<SearchFolder> {
+        self.folders.search_list(&self.standard)
+    }
+
+    /// Give the scanner, or `None` if the program path is unknown.
+    fn scanner(&self) -> Option<Scanner> {
+        self.scanner.clone().or_else(isolated_scanner)
+    }
+}
+
+/// One line of a folder list in the settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderLine {
+    /// The folder.
+    pub path: PathBuf,
+    /// Tells if Sounder searches the folder without a setting.
+    pub standard: bool,
+    /// Tells if the search uses the folder. Only a standard folder can be off.
+    pub on: bool,
+    /// What the last scan found, or `None` before the first scan of the folder.
+    pub report: Option<FolderReport>,
+    /// The number of plugin files that only the list of the other format loads,
+    /// or 0 if the folder is in that list too.
+    pub other: usize,
+}
+
+impl FolderLine {
+    /// Give the short state of the folder: the number of its plugins.
+    pub fn state_text(&self) -> String {
+        if !self.on {
+            return "off".into();
+        }
+        let Some(report) = &self.report else {
+            return "not searched yet".into();
+        };
+        if report.state == FolderState::Missing {
+            return "no folder".into();
+        }
+        let mut text = count_text(report.plugins, "plugin");
+        if report.failed > 0 {
+            text += &format!(", {} failed", report.failed);
+        }
+        text
+    }
+
+    /// Give the texts of the problems of the folder: a missing or a closed
+    /// folder and files that this list does not load. A standard folder that
+    /// does not exist is normal.
+    pub fn warnings(&self) -> Vec<String> {
+        let Some(report) = &self.report else {
+            return Vec::new();
+        };
+        let mut texts = Vec::new();
+        match &report.state {
+            FolderState::Missing if !self.standard => {
+                texts.push("The folder does not exist.".into());
+            }
+            FolderState::Unreadable(error) => {
+                texts.push(format!("Sounder cannot read the folder: {error}."));
+            }
+            FolderState::TooLarge => texts.push(format!(
+                "The folder has more than {MAX_ENTRIES} files. The search stopped there. \
+                 Select the folder of the plugins."
+            )),
+            FolderState::Ok if !self.standard && report.files == 0 => {
+                texts.push(format!(
+                    "No {} files in this folder.",
+                    report.folder.format.label()
+                ));
+            }
+            FolderState::Missing | FolderState::Ok => {}
+        }
+        if self.other > 0 {
+            let other = other_format(report.folder.format).label();
+            texts.push(format!(
+                "{} in this folder. {other} files load only from the {other} folders.",
+                count_text(self.other, &format!("{other} file")),
+            ));
+        }
+        if report.duplicates > 0 {
+            texts.push(format!(
+                "{} not used: another file has the same plugin, or it is built in.",
+                count_text(report.duplicates, "plugin"),
+            ));
+        }
+        if report.vst2 > 0 {
+            texts.push(format!(
+                "{} (VST2 plugins or libraries): Sounder loads VST3 and CLAP, not VST2.",
+                count_text(report.vst2, &format!(".{VST2_EXTENSION} file")),
+            ));
+        }
+        texts
+    }
+}
+
+/// Give `count` and `word`, with an "s" for the plural.
+fn count_text(count: usize, word: &str) -> String {
+    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+}
+
+/// Give the format of the other folder list.
+pub fn other_format(format: PluginFormat) -> PluginFormat {
+    match format {
+        PluginFormat::Clap => PluginFormat::Vst3,
+        PluginFormat::Vst3 => PluginFormat::Clap,
     }
 }
 
@@ -68,7 +198,8 @@ pub struct ScanState {
 /// A message of the scan thread.
 enum ScanMessage {
     Progress(ScanState),
-    Done(Catalog),
+    /// The scan ended. `None`: it was cancelled.
+    Done(Option<ScanResult>),
 }
 
 /// Which files a scan reads again instead of taking the cache.
@@ -82,31 +213,37 @@ pub enum Rescan {
     File(PathBuf),
 }
 
-/// Scan the standard plugin folders and the folder of the plugins that come
-/// with Sounder. Each file loads in a child process of this program.
-///
-/// `cache` is the scan cache file. `rescan` ignores the cache.
-pub fn scan_catalog(cache: Option<&std::path::Path>, rescan: bool) -> Catalog {
-    let rescan = if rescan { Rescan::All } else { Rescan::Changed };
-    match standard_source() {
-        Some((folders, scanner)) => {
-            scan_catalog_with(&folders, &scanner, cache, &rescan, &mut |_| {})
+impl Rescan {
+    /// Tell if the scan reads the file `path` again.
+    fn reads(&self, path: &std::path::Path) -> bool {
+        match self {
+            Rescan::Changed => false,
+            Rescan::All => true,
+            Rescan::File(file) => file == path,
         }
-        None => Catalog::default(),
     }
 }
 
-/// Give the standard plugin folders and a scanner that reads each file in a
-/// child process of this program, or `None` if the program path is unknown.
-fn standard_source() -> Option<(Vec<PathBuf>, Scanner)> {
+/// Scan the plugin folders of the settings for a run without a controller.
+/// Each file loads in a child process of this program.
+///
+/// `cache` is the scan cache file.
+pub fn scan_catalog(folders: &PluginFolders, cache: Option<&std::path::Path>) -> Catalog {
+    let list = folders.search_list(&StandardFolders::of_system());
+    isolated_scanner()
+        .and_then(|scanner| run_scan(&list, &scanner, cache, &Rescan::Changed))
+        .map(|result| result.catalog)
+        .unwrap_or_default()
+}
+
+/// Give a scanner that reads each file in a child process of this program, or
+/// `None` if the program path is unknown.
+fn isolated_scanner() -> Option<Scanner> {
     match std::env::current_exe() {
-        Ok(program) => Some((
-            catalog::standard_folders(),
-            Scanner::Isolated {
-                program,
-                timeout: SCAN_TIMEOUT,
-            },
-        )),
+        Ok(program) => Some(Scanner::Isolated {
+            program,
+            timeout: SCAN_TIMEOUT,
+        }),
         Err(error) => {
             tracing::warn!(%error, "The program path is unknown: no plugin scan");
             None
@@ -114,20 +251,21 @@ fn standard_source() -> Option<(Vec<PathBuf>, Scanner)> {
     }
 }
 
-/// Scan `folders` with `scanner`, with the files of `rescan` and a `progress` callback.
-fn scan_catalog_with(
-    folders: &[PathBuf],
+/// Scan `folders` in this thread and wait for the result.
+fn run_scan(
+    folders: &[SearchFolder],
     scanner: &Scanner,
     cache: Option<&std::path::Path>,
     rescan: &Rescan,
-    progress: &mut dyn FnMut(catalog::ScanProgress<'_>),
-) -> Catalog {
-    let again = |path: &std::path::Path| match rescan {
-        Rescan::Changed => false,
-        Rescan::All => true,
-        Rescan::File(file) => file == path,
+) -> Option<ScanResult> {
+    let request = ScanRequest {
+        folders,
+        scanner,
+        cache,
+        rescan: &|path| rescan.reads(path),
+        cancel: &AtomicBool::new(false),
     };
-    catalog::scan_with(folders, scanner, cache, &again, progress)
+    catalog::scan_with(&request, &mut |_| {})
 }
 
 /// Register the Sounder synths as built-in plugins.
@@ -172,33 +310,93 @@ impl Controller {
         if self.plugin_scan.running.is_some() {
             return;
         }
-        let Some((folders, scanner)) = self.plugin_scan.source.clone().or_else(standard_source)
-        else {
+        let Some(scanner) = self.plugin_scan.scanner() else {
             return;
         };
+        let folders = self.plugin_scan.search_list();
         let cache = self.plugin_scan.cache_file();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let progress_tx = tx.clone();
-            let catalog =
-                scan_catalog_with(&folders, &scanner, cache.as_deref(), &rescan, &mut |p| {
-                    let file = p.path.file_name().map_or_else(
-                        || p.path.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    );
-                    // The receiver is gone only when Sounder stops.
-                    let _ = progress_tx.send(ScanMessage::Progress(ScanState {
-                        done: p.done,
-                        total: p.total,
-                        file,
-                    }));
-                });
-            // The receiver is gone only when Sounder stops.
-            let _ = tx.send(ScanMessage::Done(catalog));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, messages) = mpsc::channel();
+        self.plugin_scan.running = Some(RunningScan {
+            messages,
+            rescan: rescan.clone(),
+            cancel: Arc::clone(&cancel),
         });
-        self.plugin_scan.running = Some(rx);
+        thread::spawn(move || {
+            let request = ScanRequest {
+                folders: &folders,
+                scanner: &scanner,
+                cache: cache.as_deref(),
+                rescan: &|path| rescan.reads(path),
+                cancel: &cancel,
+            };
+            let result = catalog::scan_with(&request, &mut |p| {
+                let file = p.path.file_name().map_or_else(
+                    || p.path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                // The receiver is gone only when Sounder stops.
+                let _ = tx.send(ScanMessage::Progress(ScanState {
+                    done: p.done,
+                    total: p.total,
+                    file,
+                }));
+            });
+            // The receiver is gone only when Sounder stops.
+            let _ = tx.send(ScanMessage::Done(result));
+        });
         self.plugin_scan.progress = None;
         self.plugins.set_scan_running(true);
+    }
+
+    /// Use the folder lists `folders` from the next scan on. `main` calls it
+    /// before the first scan.
+    pub fn use_plugin_folders(&mut self, folders: PluginFolders) {
+        self.plugin_scan.folders = folders;
+    }
+
+    /// Change the folder lists and search the folders at once in a worker
+    /// thread. A scan that runs stops first and keeps what it read. The cache
+    /// gives the files that did not change, so only new files load.
+    pub fn set_plugin_folders(&mut self, folders: PluginFolders) {
+        if folders == self.plugin_scan.folders {
+            return;
+        }
+        self.plugin_scan.folders = folders;
+        match &self.plugin_scan.running {
+            // The end of this scan starts the new one (see `poll_plugin_scan`).
+            Some(scan) => scan.cancel.store(true, Ordering::Relaxed),
+            None => self.start_scan(Rescan::Changed),
+        }
+    }
+
+    /// Give the lines of the folder list of `format`: the standard folders,
+    /// then the folders of the user.
+    pub fn plugin_folder_lines(&self, format: PluginFormat) -> Vec<FolderLine> {
+        let scan = &self.plugin_scan;
+        let folders = scan.folders.of(format);
+        let line = |folder: SearchFolder, standard: bool| {
+            let on = !standard || !folders.off.contains(&folder.path);
+            let report = scan.reports.iter().find(|r| on && r.folder == folder);
+            let listed = scan.folders.of(other_format(format));
+            let other = match report {
+                Some(report) if !listed.own.contains(&folder.path) => report.other,
+                _ => 0,
+            };
+            FolderLine {
+                on,
+                standard,
+                other,
+                report: report.cloned(),
+                path: folder.path,
+            }
+        };
+        let standard = scan.standard.of(format).iter();
+        let own = folders.own.iter();
+        standard
+            .map(|path| line(SearchFolder::standard(path.clone(), format), true))
+            .chain(own.map(|path| line(SearchFolder::own(path.clone(), format), false)))
+            .collect()
     }
 
     /// Take the plugins of the scan cache without a scan, then start a scan
@@ -209,7 +407,8 @@ impl Controller {
     /// compile. A plugin that is not in the cache waits as a missing plugin
     /// and loads when the scan ends.
     pub fn start_with_plugin_cache(&mut self) {
-        let catalog = catalog::cached(self.plugin_scan.cache_file().as_deref());
+        let folders = self.plugin_scan.search_list();
+        let catalog = catalog::cached(self.plugin_scan.cache_file().as_deref(), &folders);
         self.plugins.set_catalog(catalog);
         self.rebuild_graph();
         self.start_scan(Rescan::Changed);
@@ -219,7 +418,11 @@ impl Controller {
     /// child process of this program. For tests.
     #[cfg(test)]
     pub(crate) fn set_plugin_scan_source(&mut self, folders: Vec<PathBuf>, scanner: Scanner) {
-        self.plugin_scan.source = Some((folders, scanner));
+        self.plugin_scan.standard = StandardFolders {
+            clap: folders,
+            vst3: Vec::new(),
+        };
+        self.plugin_scan.scanner = Some(scanner);
     }
 
     /// The progress of the running plugin scan, or `None` if no scan runs or
@@ -233,9 +436,46 @@ impl Controller {
     /// The console `rescan` command uses it: the next command finds the new
     /// plugins. `rescan` ignores the scan cache.
     pub fn scan_plugins_now(&mut self, rescan: bool) {
-        let catalog = scan_catalog(self.plugin_scan.cache_file().as_deref(), rescan);
-        self.plugins.set_catalog(catalog);
-        self.rebuild_graph();
+        let Some(scanner) = self.plugin_scan.scanner() else {
+            return;
+        };
+        let folders = self.plugin_scan.search_list();
+        let cache = self.plugin_scan.cache_file();
+        let rescan = if rescan { Rescan::All } else { Rescan::Changed };
+        if let Some(result) = run_scan(&folders, &scanner, cache.as_deref(), &rescan) {
+            self.use_scan_result(result);
+            self.rebuild_graph();
+        }
+    }
+
+    /// Use the plugins of a finished scan. A plugin of the project whose
+    /// folder is not searched any more stops: its state goes into the project
+    /// first, and it shows as missing after the next compile. Gives `true` if
+    /// the graph must compile again.
+    fn use_scan_result(&mut self, result: ScanResult) -> bool {
+        let folders = self.plugin_scan.search_list();
+        let old = self.plugins.catalog();
+        let left = |id: &str| {
+            result.catalog.find(id).is_none()
+                && old
+                    .find(id)
+                    .is_some_and(|info| !folders.iter().any(|f| f.covers(&info.path)))
+        };
+        let gone: Vec<Owner> = self
+            .plugin_owners()
+            .into_iter()
+            .filter(|owner| self.plugin_ref(*owner).is_some_and(|p| left(&p.id)))
+            .collect();
+        if !gone.is_empty() {
+            self.store_plugin_states();
+        }
+        let retry = self.plugins.has_missing() || !gone.is_empty();
+        self.plugins.set_catalog(result.catalog);
+        for owner in gone {
+            self.plugins.retire(owner);
+        }
+        self.plugin_scan.reports = result.folders;
+        retry
     }
 
     /// Tell if a plugin scan runs.
@@ -246,6 +486,11 @@ impl Controller {
     /// The known plugins.
     pub fn plugin_catalog(&self) -> &Catalog {
         self.plugins.catalog()
+    }
+
+    /// The number of times that the known plugins changed.
+    pub fn plugin_catalog_revision(&self) -> u64 {
+        self.plugins.catalog_revision()
     }
 
     /// The state of the plugin of `owner`, or `None` if `owner` has no plugin.
@@ -450,38 +695,51 @@ impl Controller {
         self.plugins.collect(&owners);
     }
 
+    /// Take the messages of the running scan. A scan that ends gives the new
+    /// catalog, or starts again if the folder lists changed meanwhile.
+    fn poll_plugin_scan(&mut self) {
+        let Some(scan) = &self.plugin_scan.running else {
+            return;
+        };
+        let mut finished = None;
+        for message in scan.messages.try_iter() {
+            match message {
+                ScanMessage::Progress(state) => self.plugin_scan.progress = Some(state),
+                ScanMessage::Done(result) => finished = Some(result),
+            }
+        }
+        let Some(result) = finished else {
+            return;
+        };
+        let again = (scan.cancel.load(Ordering::Relaxed)).then(|| scan.rescan.clone());
+        self.plugin_scan.running = None;
+        self.plugin_scan.progress = None;
+        if let Some(rescan) = again {
+            self.start_scan(rescan);
+            return;
+        }
+        self.plugins.set_scan_running(false);
+        let Some(result) = result else {
+            return;
+        };
+        let text = format!(
+            "Plugin scan: {} plugins, {} files with errors.",
+            result.catalog.plugins().len(),
+            result.catalog.errors().len()
+        );
+        for error in result.catalog.errors() {
+            tracing::warn!(path = %error.path.display(), error = error.message, "Plugin scan");
+        }
+        self.notice(NoticeKind::Log, text);
+        if self.use_scan_result(result) {
+            self.rebuild_graph();
+        }
+    }
+
     /// Do the plugin work of [`Controller::tick`]: the scan result, the plugin
     /// callbacks, the parameter changes from plugin windows and restarts.
     pub(crate) fn handle_plugins(&mut self) {
-        let mut finished = None;
-        if let Some(rx) = &self.plugin_scan.running {
-            for message in rx.try_iter() {
-                match message {
-                    ScanMessage::Progress(state) => self.plugin_scan.progress = Some(state),
-                    ScanMessage::Done(catalog) => finished = Some(catalog),
-                }
-            }
-        }
-        if let Some(catalog) = finished {
-            self.plugin_scan.running = None;
-            self.plugin_scan.progress = None;
-            let text = format!(
-                "Plugin scan: {} plugins, {} files with errors.",
-                catalog.plugins().len(),
-                catalog.errors().len()
-            );
-            for error in catalog.errors() {
-                tracing::warn!(path = %error.path.display(), error = error.message, "Plugin scan");
-            }
-            let retry = self.plugins.has_missing();
-            self.plugins.set_scan_running(false);
-            self.plugins.set_catalog(catalog);
-            self.notice(NoticeKind::Log, text);
-            if retry {
-                self.rebuild_graph();
-            }
-        }
-
+        self.poll_plugin_scan();
         let (changes, mut restarts) = self.plugins.poll();
         for change in changes {
             self.keep_plugin_change(change);
@@ -654,7 +912,8 @@ mod tests {
                 .any(|n| n.text.starts_with("Plugin scan:"))
         );
         // The next start finds the result in the cache.
-        let cached = catalog::cached(Some(&scan_cache_file(&cache)));
+        let folders = controller.plugin_scan.search_list();
+        let cached = catalog::cached(Some(&scan_cache_file(&cache)), &folders);
         assert_eq!(cached.errors().len(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }

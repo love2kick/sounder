@@ -146,7 +146,8 @@ the question and loses the changes. `SOUNDER_VIEW=arrangement`
 `SOUNDER_CLIP` opens that clip as a view tab. `SOUNDER_WINDOWS=mappings,history`
 opens these windows at the start. The window names are `mappings`, `history`,
 `help`, `whats_new`, `palette`, `settings`, `agent` (the agent panel) and
-`messages`.
+`messages`. `settings:plugins` opens the Settings window with this tab (the tab
+names are in lower case).
 `SOUNDER_WINDOW_SIZE=1920x1080` sets the start size of the window in points
 (each side 320 to 8000), for screenshots of other sizes. It wins over the
 saved window state: the window is not maximized, and Sounder does not save the

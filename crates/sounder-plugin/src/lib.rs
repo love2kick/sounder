@@ -2,6 +2,7 @@
 //!
 //! - [`builtin`] has the plugins that are part of the program (the Sounder synths).
 //! - [`catalog`] finds the plugin files and reads their plugin descriptions.
+//! - [`folders`] has the plugin folders of the settings and the search in a folder.
 //! - [`PluginHost`] makes plugin instances on the UI thread and gives their
 //!   processors to the render graph (it is a [`sounder_engine::PluginProvider`]).
 //! - [`PluginProcessor`] runs a plugin in the audio thread, block by block.
@@ -17,6 +18,7 @@
 pub mod builtin;
 pub mod catalog;
 mod clap_runner;
+pub mod folders;
 mod host;
 pub mod isolation;
 mod processor;
@@ -28,6 +30,7 @@ use clack_host::prelude::PluginEntry;
 
 pub use builtin::BuiltinPlugin;
 pub use catalog::{Catalog, PluginInfo, SCAN_FLAG, ScanError, ScanProgress, Scanner};
+pub use folders::PluginFolders;
 pub use host::{Owner, OwnerChange, PluginHost, PluginStatus, SounderHost};
 pub use isolation::{HostProgram, PLUGIN_HOST_FLAG, RemoteProcessor};
 pub use processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role};

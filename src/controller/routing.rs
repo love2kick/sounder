@@ -101,7 +101,7 @@ impl Controller {
     }
 
     /// Compile the project into a render graph with the port indices of the open MIDI ports.
-    pub(super) fn compile_graph(&mut self, rate: u32) -> Box<RenderGraph> {
+    pub(crate) fn compile_graph(&mut self, rate: u32) -> Box<RenderGraph> {
         let mut graph = compile_with(&self.project, rate, &mut self.plugins);
         graph.set_tempo_timeline(&self.tempo_timeline(f64::from(rate)));
         let mut inputs = self.midi.input_names();

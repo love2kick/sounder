@@ -9,7 +9,7 @@
 
 use eframe::egui::{self, Color32, Rgba, Stroke, Visuals};
 
-use crate::settings::Theme;
+use crate::settings::{Accent, Theme};
 
 /// The white keys of the piano keyboards in each theme.
 pub const KEY_WHITE: Color32 = Color32::from_gray(215);
@@ -374,10 +374,40 @@ pub fn high_contrast_visuals() -> Visuals {
     visuals
 }
 
-/// Give the egui visuals of `theme`. The warning and error texts of egui
-/// widgets get the `warning` and `error` tokens: egui's own colors are under
-/// 4.5:1 (red on dark grey, orange on white).
-pub fn visuals(theme: Theme) -> Visuals {
+/// Give the base color of `accent`. The visuals and the synth panels move it
+/// to the luminance that they need.
+pub fn accent_color(accent: Accent) -> Color32 {
+    match accent {
+        Accent::Blue => Color32::from_rgb(0, 143, 199),
+        Accent::Teal => Color32::from_rgb(0, 165, 145),
+        Accent::Green => Color32::from_rgb(70, 165, 60),
+        Accent::Amber => Color32::from_rgb(215, 135, 10),
+        Accent::Pink => Color32::from_rgb(225, 75, 140),
+        Accent::Violet => Color32::from_rgb(145, 105, 235),
+    }
+}
+
+/// Put `accent` into the selection and the links of `visuals`. The new colors
+/// keep the luminance of the blue ones, so they keep their contrast too. The
+/// blue accent changes nothing.
+fn use_accent(visuals: &mut Visuals, accent: Accent) {
+    if accent == Accent::Blue {
+        return;
+    }
+    let color = accent_color(accent);
+    for token in [
+        &mut visuals.selection.bg_fill,
+        &mut visuals.selection.stroke.color,
+        &mut visuals.hyperlink_color,
+    ] {
+        *token = with_luminance(color, luminance(*token));
+    }
+}
+
+/// Give the egui visuals of `theme` with `accent`. The warning and error texts
+/// of egui widgets get the `warning` and `error` tokens: egui's own colors are
+/// under 4.5:1 (red on dark grey, orange on white).
+pub fn visuals(theme: Theme, accent: Accent) -> Visuals {
     let mut visuals = match theme {
         Theme::Dark => Visuals::dark(),
         Theme::Light => Visuals::light(),
@@ -386,6 +416,7 @@ pub fn visuals(theme: Theme) -> Visuals {
     let tokens = base(theme);
     visuals.warn_fg_color = tokens.warning;
     visuals.error_fg_color = tokens.error;
+    use_accent(&mut visuals, accent);
     visuals
 }
 
@@ -393,6 +424,25 @@ pub fn visuals(theme: Theme) -> Visuals {
 pub fn luminance(color: Color32) -> f32 {
     let rgba = Rgba::from(color);
     0.2126 * rgba.r() + 0.7152 * rgba.g() + 0.0722 * rgba.b()
+}
+
+/// Give `color` with the luminance `target`: darker in the same hue, or
+/// lighter to white.
+pub fn with_luminance(color: Color32, target: f32) -> Color32 {
+    let rgba = Rgba::from(color);
+    let now = luminance(color).max(1e-4);
+    let target = target.clamp(0.0, 1.0);
+    // Scale only the color: the alpha stays 1.
+    let (r, g, b) = (rgba.r(), rgba.g(), rgba.b());
+    let moved = if target <= now {
+        let k = target / now;
+        Rgba::from_rgb(r * k, g * k, b * k)
+    } else {
+        let t = (target - now) / (1.0 - now).max(1e-4);
+        let lift = |c: f32| c * (1.0 - t) + t;
+        Rgba::from_rgb(lift(r), lift(g), lift(b))
+    };
+    Color32::from(moved)
 }
 
 /// Give the contrast ratio of two opaque colors (1 to 21, WCAG).
@@ -431,7 +481,7 @@ mod tests {
     #[test]
     fn each_text_token_keeps_4_5_to_1_in_each_theme() {
         for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
-            let visuals = visuals(theme);
+            let visuals = visuals(theme, Accent::Blue);
             assert_eq!(theme_of(&visuals), theme);
             let palette = Palette::of(&visuals);
             assert_eq!(visuals.warn_fg_color, palette.warning);
@@ -450,6 +500,53 @@ mod tests {
             for (what, text, back) in pairs {
                 let ratio = contrast(over(text, back), back);
                 assert!(ratio >= 4.5, "{theme:?}: {what} {ratio:.2} < 4.5");
+            }
+        }
+    }
+
+    /// V-2: each accent keeps 4.5:1 for the text of a selected item and for
+    /// the accent as a text or a line, in each theme. The blue accent is the
+    /// look of egui, as before the choice.
+    #[test]
+    fn each_accent_keeps_4_5_to_1_in_each_theme() {
+        for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let blue = visuals(theme, Accent::Blue);
+            let egui_look = match theme {
+                Theme::Light => Visuals::light(),
+                Theme::Dark | Theme::HighContrast => Visuals::dark(),
+            };
+            assert_eq!(blue.selection.bg_fill, egui_look.selection.bg_fill);
+            assert_eq!(
+                blue.selection.stroke.color,
+                egui_look.selection.stroke.color
+            );
+            assert_eq!(blue.hyperlink_color, egui_look.hyperlink_color);
+            for accent in Accent::ALL {
+                let visuals = visuals(theme, accent);
+                assert_eq!(theme_of(&visuals), theme);
+                let (fill, line) = (visuals.selection.bg_fill, visuals.selection.stroke.color);
+                for (what, text, back) in [
+                    ("selected text", line, fill),
+                    (
+                        "strong text on a selection",
+                        visuals.strong_text_color(),
+                        fill,
+                    ),
+                    ("line on the panel", line, visuals.panel_fill),
+                    ("line on a window", line, visuals.window_fill),
+                    ("line on a display", line, visuals.extreme_bg_color),
+                    ("line on a lane", line, base(theme).lane),
+                ] {
+                    let ratio = contrast(text, back);
+                    assert!(
+                        ratio >= 4.5,
+                        "{theme:?} {accent:?}: {what} {ratio:.2} < 4.5"
+                    );
+                }
+                // The selection stands out from the panel as much as the blue one.
+                let out = contrast(fill, visuals.panel_fill);
+                let blue_out = contrast(blue.selection.bg_fill, blue.panel_fill);
+                assert!(out >= blue_out - 0.05, "{theme:?} {accent:?}: {out:.2}");
             }
         }
     }
@@ -490,7 +587,7 @@ mod tests {
     #[test]
     fn the_modulation_colors_show_in_each_theme() {
         for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
-            let palette = Palette::of(&visuals(theme));
+            let palette = Palette::of(&visuals(theme, Accent::Blue));
             for (n, &color) in palette.modulation.iter().enumerate() {
                 let panel = contrast(color, palette.panel);
                 assert!(panel >= 3.0, "{theme:?} {n}: {panel:.2} on the panel");

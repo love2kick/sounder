@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn the_numbered_sources_of_a_kind_have_different_colors() {
         for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
-            let visuals = super::super::theme::visuals(theme);
+            let visuals = super::super::theme::visuals(theme, Default::default());
             let colors = |count: usize, source: fn(u8) -> Source| -> Vec<Color32> {
                 (0..count as u8).map(|n| kit(&visuals, source(n))).collect()
             };
@@ -111,7 +111,7 @@ mod tests {
             }
         }
         for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
-            let visuals = super::super::theme::visuals(theme);
+            let visuals = super::super::theme::visuals(theme, Default::default());
             let colors: Vec<Color32> = lfos.iter().map(|id| chain(&visuals, &c, *id)).collect();
             assert_different(&colors, "chain modulators");
             assert_ne!(colors[0], kit(&visuals, Source::Lfo(0)));

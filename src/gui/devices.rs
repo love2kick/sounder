@@ -1171,7 +1171,7 @@ pub fn plugin_status(
         Some(PluginStatus::Missing(reason)) => {
             ui.colored_label(ui.visuals().error_fg_color, "missing")
                 .hint_with(|| format!(
-                    "{reason}\nThe project keeps the plugin state. Install the plugin and rescan."
+                    "{reason}\nThe project keeps the plugin state. Install the plugin, or add its folder in Settings → Plugins."
                 ));
         }
         Some(PluginStatus::Crashed(reason)) => {

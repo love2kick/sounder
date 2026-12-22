@@ -103,7 +103,7 @@ fn run() -> anyhow::Result<()> {
         .unwrap_or_else(|| std::env::temp_dir().join(CACHE_DIR_NAME));
 
     if let Some(path) = &cli.export {
-        return export_headless(&cli, project.as_deref(), path, cache_dir);
+        return export_headless(&cli, project.as_deref(), path, cache_dir, &saved);
     }
 
     let request = OutputRequest {
@@ -114,6 +114,7 @@ fn run() -> anyhow::Result<()> {
     let importer = Importer::new(cache_dir.clone(), settings.stream_threshold)
         .context("cannot start the disk thread")?;
     let mut controller = Controller::new(request, importer, Some(cache_dir));
+    controller.use_plugin_folders(settings.plugin_folders.clone());
     let window = !cli.mcp && !cli.console;
     if window {
         // The window opens at once with the cached plugins. The scan runs meanwhile.
@@ -263,12 +264,13 @@ fn open_midi_ports(controller: &mut Controller, settings: &Settings) {
 }
 
 /// Render a project to WAV, FLAC or MP3 without an audio device and stop. Without a
-/// project file, the demo project renders.
+/// project file, the demo project renders. `saved` gives the plugin folders.
 fn export_headless(
     cli: &cli::Cli,
     project: Option<&Path>,
     path: &Path,
     cache_dir: PathBuf,
+    saved: &Settings,
 ) -> anyhow::Result<()> {
     let project = match project {
         Some(project) => project.to_owned(),
@@ -312,7 +314,8 @@ fn export_headless(
         target: project_io::LoudnessTarget::from_values(cli.lufs, cli.true_peak)
             .map_err(anyhow::Error::msg)?,
     };
-    let plugins = controller::scan_catalog(Some(&controller::scan_cache_file(&cache_dir)), false);
+    let cache = controller::scan_cache_file(&cache_dir);
+    let plugins = controller::scan_catalog(&saved.plugin_folders, Some(&cache));
     let summary = project_io::export(
         &loaded.project,
         &settings,
@@ -369,7 +372,7 @@ fn open_start(controller: &mut Controller, start: StartProject, last: bool) -> b
             Ok(()) => {
                 if last {
                     controller.start_notice(format!(
-                        "Opened the last project {}. Settings → At start changes this.",
+                        "Opened the last project {}. Settings → General → At start changes this.",
                         path.file_stem().unwrap_or_default().to_string_lossy()
                     ));
                 }

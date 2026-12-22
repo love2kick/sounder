@@ -118,11 +118,11 @@ monitor of the start. The browser window does the same.
 - F11 (or View → Full screen) turns the full screen on or off.
 - Ctrl+Alt+= and Ctrl+Alt+- make all controls and texts larger or smaller in
   steps of 10 % (80 to 200 %). Ctrl+Alt+0 sets 100 %. The View menu has the
-  same items and shows the size. Settings → Window → "Interface size" sets
+  same items and shows the size. Settings → Appearance → "Interface size" sets
   the size too.
-- Settings → Window → "Larger text" makes all texts 1.5 points larger. The
+- Settings → Appearance → "Larger text" makes all texts 1.5 points larger. The
   controls keep their size.
-- Settings → Theme has three themes: "Dark", "Light" and "High contrast". The
+- Settings → Appearance has three themes: "Dark", "Light" and "High contrast". The
   high contrast theme has a black background, white text, frames on all
   buttons and lines of 1.5 points. In each theme, labels and values have a
   contrast of 4.5:1 or more on their background. Grey (weak) text is only for
@@ -1092,7 +1092,7 @@ Clip loop and warp:
   beat and keeps its speed. A name with "vocal", "vox", "fx", "hit", "shot"
   or "oneshot" gets no guess. The warp mode is Beats for drums (a name with
   "drum", "beat", "perc", "hat" and similar) and Complex for the rest. Turn
-  this off in Settings → "Warp new loops".
+  this off in Settings → General → "Warp new loops".
 - "Warp" on a clip with no tempo in its name and no clear beat uses the
   length of the clip: 1, 2, 4, 8 … bars, the tempo nearest to the project
   tempo. A notice tells the result, for example "Warp on: 2 bars at 128.0
@@ -1155,7 +1155,7 @@ Shift+Space (or Shift+click "Play") to continue from the stop position.
 - During a count-in, Space and "Stop" cancel the recording. No clip comes.
 - Space during a recording stops the song and ends the recording. The next Space
   plays the take from its start.
-- Settings → "Space starts at" → "Play position" gives the old way: Space, "Play"
+- Settings → General → "Space starts at" → "Play position" gives the old way: Space, "Play"
   and a recording start at the play position, and the ruler shows no "▶".
 - The console command `play` and the MCP tools start at the play position.
 
@@ -1874,7 +1874,7 @@ connections.
 ### Control surfaces
 
 Sounder drives a Mackie Control surface and a Launchpad. Add them in
-Settings → Controllers: "+ Add a controller", then select the protocol, the
+Settings → MIDI: "+ Add a controller", then select the protocol, the
 input port ("In") and the output port ("Out"). Do not also select these ports
 in "MIDI inputs". "Test" lights all lights for two seconds.
 
@@ -3727,17 +3727,53 @@ The instrument box of a MIDI track has two rows under its title:
   keys that play now are colored: the mouse key, and the computer keys while
   they play this track.
 
+### Plugin folders
+
+Settings → Plugins has two lists: "VST3 folders" and "CLAP folders".
+
+1. Click "Add folder…" in the list of your plugin type and select the folder.
+   You can also type the path (`~` is your home folder) and press Enter.
+2. Sounder searches the folder and its sub-folders at once. The top row shows the
+   progress. The new plugins are in the browser when the search ends.
+
+- Each line shows the folder and the number of plugins that Sounder uses from it.
+- "✕" removes a folder of yours from the list. The files stay on the disk. The
+  plugins leave the browser. A plugin of the open project that came from this folder
+  stops and shows "missing". The project keeps its state and its values: add the
+  folder again, and the plugin plays as before.
+- The standard folders have a check box. Turn it off to leave a folder out.
+
+| List | Standard folders |
+|------|------------------|
+| VST3 | The folders in the variable `VST3_PATH`. Linux: `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`. Windows: `%COMMONPROGRAMFILES%\VST3`, `%LOCALAPPDATA%\Programs\Common\VST3`. |
+| CLAP | The folders in the variable `CLAP_PATH`. Linux: `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`. macOS: `~/Library/Audio/Plug-Ins/CLAP`, `/Library/Audio/Plug-Ins/CLAP`. Windows: `%COMMONPROGRAMFILES%\CLAP`, `%LOCALAPPDATA%\Programs\Common\CLAP`. |
+
+A line with "⚠" tells a problem:
+
+| Text | Meaning |
+|------|---------|
+| The folder does not exist. | The folder was moved or its disk is not there. Correct this, then click "Scan all again". |
+| Sounder cannot read the folder | The system does not let you read the folder. The text gives the reason. |
+| No VST3 files in this folder. | The folder has no plugin of the type of the list. |
+| 3 CLAP files in this folder. | A folder of yours loads only the type of its list. Click "Add to the CLAP folders" to load these files too. A standard folder loads both types. |
+| 2 plugins not used | Another file has the same plugin, or the plugin is built into Sounder. |
+| 4 .so files (VST2 plugins or libraries) | Sounder loads VST3 and CLAP, not VST2. On Windows, these are `.dll` files. |
+| more than 200000 files | The search stopped. Select the folder of the plugins, not a full disk. |
+
+- Sounder does not watch the folders. After you install a plugin in a folder of the
+  list, click "Scan all again" or start Sounder again.
+- The console command `pluginfolders` shows both lists. `--mcp`, `--console` and
+  `--export` use the same folders. An AI agent cannot change them.
+
 ### CLAP plugins
 
 Sounder hosts CLAP plugins: effects in a device chain and instruments on
 MIDI tracks.
 
 - The synths of Sounder are built in: they need no file. At the start,
-  Sounder searches these folders and their sub-folders for `.clap` files:
-  the folders in `CLAP_PATH`, then `~/.clap`,
-  `/usr/lib/clap` and `/usr/local/lib/clap` (Linux). On macOS:
-  `~/Library/Audio/Plug-Ins/CLAP` and `/Library/Audio/Plug-Ins/CLAP`. On
-  Windows: `%COMMONPROGRAMFILES%\CLAP` and `%LOCALAPPDATA%\Programs\Common\CLAP`.
+  Sounder searches the CLAP folders and their sub-folders for `.clap` files:
+  the standard folders and the folders that you add (see
+  [Plugin folders](#plugin-folders)).
 - Each file loads in a separate process during the search. A plugin that
   crashes or hangs (10 s) at load time does not stop Sounder: the file goes
   into the scan errors.
@@ -3749,8 +3785,8 @@ MIDI tracks.
   "Messages" window.
 - During a scan, the browser shows a line with the progress and the file that
   Sounder reads now, for example "Plugin scan: 34 of 120 · Surge XT.clap".
-- Settings → Plugins shows the number of CLAP and VST3 plugins and the list
-  "Plugins that failed" with the reason for each file. "Scan again" reads
+- Settings → Plugins shows the plugin folders, the number of plugins and the
+  list "Plugins that failed" with the reason for each file. "Scan again" reads
   one file again (for example after an update). "Scan all again" reads all
   files again. The console command `plugins` also lists the scan errors.
 - The search keeps its results in `clap-scan.ron` in the cache folder. A file
@@ -3801,10 +3837,9 @@ Sounder also hosts VST3 plugins (Linux and Windows). They work like CLAP
 plugins: the same menus, device panel, automation, presets and "Run in own
 process".
 
-- Sounder searches these folders for `.vst3` bundles and files: the folders in
-  `VST3_PATH`, then `~/.vst3`, `/usr/lib/vst3` and `/usr/local/lib/vst3`
-  (Linux). On Windows: `%COMMONPROGRAMFILES%\VST3` and
-  `%LOCALAPPDATA%\Programs\Common\VST3`. VST3 on macOS is not supported yet.
+- Sounder searches the VST3 folders and their sub-folders for `.vst3` bundles
+  and files (see [Plugin folders](#plugin-folders)). VST3 on macOS is not
+  supported yet.
 - The browser shows `[VST3]` after the name. Type `vst3` in the search field
   to see only the VST3 plugins. If a plugin is installed as CLAP and as VST3,
   the CLAP version comes first.
@@ -4605,9 +4640,13 @@ Export:
 ## 12. Settings
 
 Click "Settings" in the status bar (or press Ctrl+,) to open the Settings
-window. Each change applies at once: it changes the running program and
-writes the settings file. A number field applies when its drag ends, the cache
-folder when you leave its field. "Defaults" sets the default settings.
+window. Its settings are in seven tabs. Each change applies at once: it changes
+the running program and writes the settings file. A number field applies when its
+drag ends, the cache folder when you leave its field. "Defaults" sets the default
+settings of the open tab. The other tabs keep their settings. On the tab "Plugins",
+it removes your plugin folders from the lists.
+
+Tab "Audio":
 
 | Setting                  | Function                                                       |
 |--------------------------|----------------------------------------------------------------|
@@ -4615,24 +4654,56 @@ folder when you leave its field. "Defaults" sets the default settings.
 | Block size               | The number of frames for each audio callback. A small block gives less latency and more CPU load. |
 | Sample rate              | The output sample rate. A rate that the device does not support gives the default rate. |
 | Input device (recording) | The audio input for the arrangement recording.                 |
-| MIDI input, MIDI output  | The MIDI ports. The MIDI window can also change them.          |
-| Interface size           | The size of all controls and texts, 80 to 200 % in steps of 10 %. The keys are Ctrl+Alt+=, Ctrl+Alt+- and Ctrl+Alt+0 (100 %). |
-| Text                     | "Larger text": all texts are 1.5 points larger. |
-| At start                 | The project that opens when the command line has no files: "Last project" (the default), "Default template", "Demo" or "Empty". Without a last project, the default template opens. Without a default template, the demo opens. A toast names the last project when it opens. |
-| Theme                    | Dark, Light or High contrast (black background, white text, 1.5-point lines, no grey text under 4.5:1). |
 | Worker threads           | The threads that process the tracks with the audio thread. 0 processes all tracks on the audio thread. The default is the number of physical cores less one. Each worker keeps to its own core. Sounder uses the workers only while the project needs more than half of each block, so a light project costs one core at most. |
 | Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
-| Warp new loops           | An imported loop gets warp with its tempo and follows the project tempo. |
 | Cue output               | The browser preview plays on the outputs 3 and 4 (headphones), not in the master. The field is the cue volume in dB. The output device needs 4 or more channels: with 2 channels the preview stays in the master. The master strip of the Mixer view shows "Cue" with the volume while the cue output is on. |
-| Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
-| Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
-| Space starts at          | "Start marker ▶" (default): Space and "Play" start at the mark in the ruler. "Play position": they continue from the last stop. See [Start marker](#start-marker). |
+
+Tab "MIDI":
+
+| Setting                  | Function                                                       |
+|--------------------------|----------------------------------------------------------------|
+| MIDI input, MIDI output  | The MIDI ports. The MIDI window can also change them.          |
+| Follow the clock of      | The MIDI input with the external clock.                        |
+| Controllers              | The control surfaces with their protocol and ports. |
+
+Tab "Plugins": the VST3 folders, the CLAP folders and the plugin scan. See
+[Plugin folders](#plugin-folders).
+
+Tab "Appearance":
+
+| Setting                  | Function                                                       |
+|--------------------------|----------------------------------------------------------------|
+| Theme                    | A click on a picture selects Dark, Light or High contrast (black background, white text, 1.5-point lines, no grey text under 4.5:1). |
+| Accent color             | The color of the selections, the lines of the displays and the links: Blue (default), Teal, Green, Amber, Pink or Violet. Each color has a contrast of 4.5:1 in the three themes. |
+| Synth panels             | "Own look of each synth" (default): each synth has its colors and its knobs. The menu of a synth gives it the colors and the knobs of another synth. The controls keep their places. "The look of the window": all synth panels have the background and the accent color of the window. |
+| Interface size           | The size of all controls and texts, 80 to 200 % in steps of 10 %. The keys are Ctrl+Alt+=, Ctrl+Alt+- and Ctrl+Alt+0 (100 %). |
+| Text                     | "Larger text": all texts are 1.5 points larger. |
 | Play frame rate          | The frames per second of the window while the transport plays: 60, 30 (default) or 20. A lower rate uses less CPU, and the play head and the meters move less smoothly. While the transport stops and nothing moves, the window draws one frame every 2 seconds. A note, a meter over the silence, a recording, a MIDI controller or an agent call shows at once. |
 | Frame times              | "Show the frame rate in the info view" (default: off): the frames per second of the window and the time of one frame. |
-| Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
+
+Tab "Folders":
+
+| Setting                  | Function                                                       |
+|--------------------------|----------------------------------------------------------------|
 | Browser folders          | Your folders with samples, kits and presets. The browser shows each folder as a section. "Add" (type the path) or "Choose…" adds a folder, "✕" removes it. |
+| Cache folder             | The folder for cache files. Empty: a folder in the system temporary folder. Sounder uses a new folder at the next start. |
+
+Tab "Agents":
+
+| Setting                  | Function                                                       |
+|--------------------------|----------------------------------------------------------------|
 | Agents                   | "Allow MCP connections" starts the server for AI agents, with the port and the token. "Allow the browser folders" lets agents use the browser folders too. The change applies at once (see [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)). |
+
+Tab "General":
+
+| Setting                  | Function                                                       |
+|--------------------------|----------------------------------------------------------------|
+| At start                 | The project that opens when the command line has no files: "Last project" (the default), "Default template", "Demo" or "Empty". Without a last project, the default template opens. Without a default template, the demo opens. A toast names the last project when it opens. |
+| Warp new loops           | An imported loop gets warp with its tempo and follows the project tempo. |
+| Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
+| Space starts at          | "Start marker ▶" (default): Space and "Play" start at the mark in the ruler. "Play position": they continue from the last stop. See [Start marker](#start-marker). |
+| Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
 
 - A change of the output device, the block size, the sample rate or the
   worker threads starts the audio output again. The transport continues at
@@ -5007,7 +5078,8 @@ these names:
 | `bypass <DEVICE> on`, `off`      | Turn the bypass of a device on or off.             |
 | `fxparam <DEVICE> <N> <VALUE>`   | Set parameter N, for example `fxparam d2 1 -24`.   |
 | `learnfx <DEVICE> <N>`           | Connect the next MIDI controller to parameter N.   |
-| `plugins`                        | Show the found CLAP plugins with their numbers and the files that did not load. |
+| `plugins`                        | Show the found plugins with their numbers and the files that did not load. |
+| `pluginfolders`                  | Show the VST3 folders and the CLAP folders with the number of plugins and the problems. |
 | `rescan`                         | Search the plugin folders again.                   |
 | `addplugin <CHANNEL> <PLUGIN>`   | Add a plugin effect. PLUGIN is a number from `plugins` or a plugin ID. |
 | `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument. The keys play it. |
@@ -5205,13 +5277,13 @@ says, find its test there and write the result.
 | Problem | Cause and fix |
 |---------|---------------|
 | "No audio output" in the status bar. | Sounder cannot open the output device. It tries again every 2 seconds. Select another device in the Settings, or close the program that uses the device. |
-| Clicks or gaps in the sound, "Underruns" goes up. | The engine is too slow for the block size. Look at the CPU load. Click "Fix…" at the top right, or "Underruns". Use a larger block size. Use the default number of worker threads (Settings → "Use N"). On a busy system, try 0. Remove effects from tracks. |
+| Clicks or gaps in the sound, "Underruns" goes up. | The engine is too slow for the block size. Look at the CPU load. Click "Fix…" at the top right, or "Underruns". Use a larger block size. Use the default number of worker threads (Settings → Audio → "Use N"). On a busy system, try 0. Remove effects from tracks. |
 | The window does not open ("cannot open the window"). | Sounder needs an X11 or Wayland session. Use `--console` without a display. |
 | The file dialog does not open. | The XDG desktop portal is missing. Install `xdg-desktop-portal`, or drop the files on the window. |
 | "Demo files not found". | The `demo` folder is not next to the program. Extract the full package, or start with `--no-demo`. |
 | A loop is out of time after a tempo change. | Clips without warp play at their original speed. Turn on "Warp" for the clip and set its original tempo. |
-| A CLAP plugin is "missing". | The plugin file is not in a plugin folder, or it did not load. Run `plugins` in the console to see the scan errors. Add the folder to `CLAP_PATH`, then "Rescan plugins". |
-| A VST3 plugin is "missing". | The bundle is not in a VST3 folder, or it has no binary for this system. Run `plugins` in the console to see the scan errors. Add the folder to `VST3_PATH`, then "Rescan plugins". |
+| A CLAP plugin is "missing". | The plugin file is not in a CLAP folder, or it did not load. Settings → Plugins shows the folders and the files that failed. Add the folder there with "Add folder…". |
+| A VST3 plugin is "missing". | The bundle is not in a VST3 folder, or it has no binary for this system. Settings → Plugins shows the folders and the files that failed. Add the folder there with "Add folder…". |
 | A file of a project is missing. | The "Missing files" window opens. Click "Relink…" and select the file. |
 | The settings file has an error. | Sounder starts with the default settings and writes a warning to the log. Change a setting in the Settings window to write a new file. |
 | An agent cannot connect to Sounder. | Settings → Agents shows the state of the server. "Cannot use the port" means that another program uses the port: set another port. Check the token in the agent configuration. |

@@ -229,7 +229,10 @@ pub fn show(
     )
     .with_menu(&menu)
     .with_kit(kit.as_ref())
-    .with_skin(Some(&super::synth_skin::SYNTH_V2));
+    .with_skin(Some(&super::synth_skin::shown(
+        ui.ctx(),
+        &super::synth_skin::SYNTH_V2,
+    )));
     let panel = Panel {
         controller,
         track,

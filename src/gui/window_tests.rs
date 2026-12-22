@@ -24,6 +24,7 @@ use crate::controller::offline_controller;
 use crate::mcp::{Answer, Call};
 use crate::settings::Theme;
 
+mod settings_tabs;
 mod shapers;
 mod space;
 mod workflow;
@@ -66,7 +67,7 @@ fn open_window(
     saved: crate::settings::Settings,
     view: View,
 ) -> Harness<'static, SounderApp> {
-    let theme = saved.theme;
+    let look = saved.clone();
     let mut harness = Harness::builder()
         .with_size(SIZE)
         .with_max_steps(WAIT_FRAMES as u64)
@@ -78,7 +79,7 @@ fn open_window(
             app
         });
     // The harness sets its own theme after the build of the app.
-    settings::apply_theme(&harness.ctx, theme);
+    settings::apply_look(&harness.ctx, &look);
     frames(&mut harness, 3);
     harness
 }
@@ -2033,7 +2034,9 @@ fn a_settings_change_applies_at_once() {
     click_label(&mut harness, "Settings");
     frames(&mut harness, 2);
     assert!(rects_of(&harness, "Apply").is_empty(), "no Apply button");
-    click_label(&mut harness, "Light");
+    click_exact(&mut harness, "Appearance");
+    frames(&mut harness, 2);
+    click_exact(&mut harness, "Light");
     frames(&mut harness, 2);
     assert_eq!(
         harness.state().settings.saved().theme,
@@ -2041,7 +2044,7 @@ fn a_settings_change_applies_at_once() {
     );
     assert_eq!(harness.ctx.theme(), egui::Theme::Light);
     // U-8: the high contrast theme is egui's dark theme with wide lines.
-    click_label(&mut harness, "High contrast");
+    click_exact(&mut harness, "High contrast");
     frames(&mut harness, 2);
     assert_eq!(
         harness.state().settings.saved().theme,
@@ -2059,6 +2062,8 @@ fn a_settings_change_applies_at_once() {
 fn settings_add_a_controller_without_ports() {
     let mut harness = window();
     click_label(&mut harness, "Settings");
+    frames(&mut harness, 2);
+    click_exact(&mut harness, "MIDI");
     frames(&mut harness, 2);
     assert!(!rects_of(&harness, "No controllers.").is_empty());
     click_label(&mut harness, "+ Add a controller");

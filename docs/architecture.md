@@ -723,9 +723,18 @@ limit: a first test with `alsa:null` (a device that never waits) got
   configuration folder. Each value has a default (`#[serde(default)]`), so
   an old file loads.
 - Command line flags change the settings for one start, not the file.
-- The Settings window (`src/gui/settings.rs`) applies the values through
-  the controller. A change of the output, the sample rate or the threads
+- The Settings window (`src/gui/settings.rs`, the tabs "Plugins" and
+  "Appearance" in `src/gui/settings/`) applies the values through
+  the controller. Each tab scrolls in the window, so the window keeps its size. A change of the output, the sample rate or the threads
   restarts the output with the restart path of a lost device.
+
+- `Settings::accent` changes the selection and the link colors of the egui visuals
+  (`theme::visuals`). Each accent gets the luminance of the blue color that it
+  replaces, so it keeps its contrast. Blue changes nothing.
+- `Settings::synth_looks` changes the skins of the synth panels.
+  `synth_skin::shown` gives the skin that a panel paints: the layout (pages, knob
+  size, header) of the synth with the colors and the knob style of the look. The
+  choice is in the temporary memory of egui, so the panels need no settings.
 
 ## Devices
 
@@ -929,6 +938,29 @@ that is not in the cache waits ("waiting for the scan", no error notice).
 At the end of the scan the catalog changes and the render graph compiles
 again, so the plugin loads. `--mcp` and `--console` scan before the first
 command, as before.
+
+The plugin folders are in `sounder_plugin::folders`. `PluginFolders` (in the
+settings) has one list for each format: the folders of the user (`own`) and the
+standard folders that are off (`off`). `StandardFolders` has the folders of
+`CLAP_PATH`, `VST3_PATH` and the system. `PluginFolders::search_list` joins
+them to `SearchFolder`s: an own folder gives the files of its format only, a
+standard folder gives both formats (the behavior of old versions, and an old
+settings file has only these folders). `SearchFolder::search` goes through the
+sub-folders, the near ones first. It follows a link only to a folder that it did not
+visit (by the canonical path), and it stops after 200 000 entries (`MAX_ENTRIES`).
+There is no file watch.
+
+`Controller::set_plugin_folders` starts a scan at once. If a scan runs, a flag
+stops it and its child process. The cache keeps the files that it read, and the next
+scan starts with the new lists. The scan gives a `FolderReport` for each folder:
+its state, plugins, duplicates, failed files, files of the other format and
+VST2 files. `catalog::cached` leaves out the files that no folder covers, so a removed
+folder is also gone at the next start before the scan ends. When the folder of a running
+plugin leaves the lists, `use_scan_result` stores the plugin state in the project
+and stops the plugin: it is missing after the next compile. A plugin whose file is only
+gone or fails in a scan goes on, as before. `main` gives the lists to the controller
+before the first scan, for the window, `--console`, `--mcp` and `--export`. The scan
+process gets one file and needs no list.
 
 The scan (`catalog::scan_with`) tells a callback about each file before it
 reads it, and reads again only the files that a filter selects. The
@@ -1574,7 +1606,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/clip_editor/midi_tools.rs` | Transform menu items, "Generate…" window, clip operations and step input of the piano roll |
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
-| `src/gui/settings.rs` | Settings window                               |
+| `src/gui/settings.rs`, `src/gui/settings/` | Settings window: the tabs, the plugin folders, the appearance |
 | `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |

@@ -1,22 +1,27 @@
-//! The Settings window: audio and MIDI devices, theme, threads and files.
+//! The Settings window: tabs for the audio, the MIDI ports, the plugin
+//! folders, the appearance, the folders, the agents and the general settings.
 //!
 //! Each change applies at once: it changes the running program and writes the
 //! settings file. A number field applies at the end of its drag, the cache
 //! folder at the end of its text edit. A change of the output device, the
 //! block size, the sample rate or the threads starts the audio output again.
 
+mod appearance;
+mod plugins;
+
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
-use eframe::egui::{self, ComboBox, DragValue, Grid, RichText, Ui};
+use eframe::egui::{self, ComboBox, DragValue, Grid, Label, RichText, ScrollArea, Ui, Vec2, vec2};
 use sounder_io::audio::{self, DeviceInfo, OutputRequest};
 use sounder_io::midi::MidiPort;
 
-use crate::controller::{Controller, Rescan, midi_inputs, midi_outputs};
+use crate::controller::{Controller, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
 use crate::settings::{
-    MAX_THREADS, MAX_ZOOM, MIN_ZOOM, SIDE_BY_SIDE_WIDTH, Settings, StartWith, SurfaceKind,
-    SurfaceSetting, Theme, ZOOM_STEP, clamp_zoom, suggested_threads,
+    MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, StartWith, SurfaceKind, SurfaceSetting, Theme,
+    clamp_zoom, suggested_threads,
 };
 use sounder_model::PluginFormat;
 
@@ -36,10 +41,77 @@ const SAMPLE_RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
 /// The points that "Larger text" adds to each text style.
 pub const LARGER_TEXT: f32 = 1.5;
 
+/// The size of the content of the window at its first opening, in points.
+const WINDOW_SIZE: Vec2 = vec2(660.0, 620.0);
+
+/// The smallest size of the content of the window, in points.
+const MIN_WINDOW_SIZE: Vec2 = vec2(480.0, 260.0);
+
+/// A tab of the Settings window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    /// The audio devices, the threads and the cue output.
+    #[default]
+    Audio,
+    /// The MIDI ports, the MIDI clock and the control surfaces.
+    Midi,
+    /// The plugin folders and the plugin scan.
+    Plugins,
+    /// The theme, the colors and the sizes.
+    Appearance,
+    /// The browser folders and the cache folder.
+    Folders,
+    /// The MCP server for AI agents.
+    Agents,
+    /// The start project, the transport and the editors.
+    General,
+}
+
+impl Tab {
+    /// All tabs in their order.
+    pub const ALL: [Tab; 7] = [
+        Tab::Audio,
+        Tab::Midi,
+        Tab::Plugins,
+        Tab::Appearance,
+        Tab::Folders,
+        Tab::Agents,
+        Tab::General,
+    ];
+
+    /// The name of the tab.
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Audio => "Audio",
+            Tab::Midi => "MIDI",
+            Tab::Plugins => "Plugins",
+            Tab::Appearance => "Appearance",
+            Tab::Folders => "Folders",
+            Tab::Agents => "Agents",
+            Tab::General => "General",
+        }
+    }
+}
+
+/// What the folder of the folder dialog is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderFor {
+    /// A folder of the browser.
+    Browser,
+    /// A folder of the plugin list of this format.
+    Plugins(PluginFormat),
+}
+
+/// A function that asks the user for a folder. It gets the title of the
+/// dialog and blocks until the dialog closes.
+type FolderPicker = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
 /// The state of the Settings window.
 pub struct SettingsUi {
     /// Tells if the window is open.
     pub open: bool,
+    /// The tab that shows.
+    pub tab: Tab,
     /// The settings in the file.
     saved: Settings,
     /// The settings in the window.
@@ -59,8 +131,14 @@ pub struct SettingsUi {
     message: Option<(bool, String)>,
     /// The text for a new browser folder.
     folder_text: String,
+    /// The text for a new VST3 folder.
+    vst3_text: String,
+    /// The text for a new CLAP folder.
+    clap_text: String,
+    /// The folder dialog of the system. Tests put their answer here.
+    pub(super) folder_picker: FolderPicker,
     /// The result of an open folder dialog.
-    folder_dialog: Option<Receiver<Option<PathBuf>>>,
+    folder_dialog: Option<(FolderFor, Receiver<Option<PathBuf>>)>,
     /// The text for a new folder that agents can use.
     agent_folder_text: String,
 }
@@ -70,6 +148,7 @@ impl SettingsUi {
     pub fn new(saved: Settings, path: Option<PathBuf>) -> Self {
         Self {
             open: false,
+            tab: Tab::default(),
             draft: saved.clone(),
             applied: saved.clone(),
             saved,
@@ -81,14 +160,12 @@ impl SettingsUi {
             cache_text: String::new(),
             message: None,
             folder_text: String::new(),
+            vst3_text: String::new(),
+            clap_text: String::new(),
+            folder_picker: Arc::new(|title| rfd::FileDialog::new().set_title(title).pick_folder()),
             folder_dialog: None,
             agent_folder_text: String::new(),
         }
-    }
-
-    /// The theme of the saved settings.
-    pub fn theme(&self) -> Theme {
-        self.saved.theme
     }
 
     /// The saved settings.
@@ -151,47 +228,31 @@ impl SettingsUi {
         controller: &mut Controller,
         agent_state: &(bool, String),
     ) {
+        self.take_folder(controller);
         let mut open = self.open;
+        let screen = ctx.content_rect().size() - vec2(40.0, 80.0);
         egui::Window::new("Settings")
             .open(&mut open)
-            .default_width(460.0)
+            .default_size(WINDOW_SIZE.min(screen))
+            .min_size(MIN_WINDOW_SIZE.min(screen))
             .show(ctx, |ui| {
-                self.window_section(ui);
+                ui.horizontal(|ui| {
+                    for tab in Tab::ALL {
+                        ui.selectable_value(&mut self.tab, tab, tab.label());
+                    }
+                });
                 ui.separator();
-                self.audio_section(ui);
+                // The tab scrolls in the rest of the window, so the window
+                // keeps its size when the tab changes.
+                let line = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                let height = (ui.available_height() - 3.0 * line).max(60.0);
+                ScrollArea::vertical()
+                    .id_salt(("settings", self.tab.label()))
+                    .auto_shrink(false)
+                    .max_height(height)
+                    .show(ui, |ui| self.tab_content(ui, controller, agent_state));
                 ui.separator();
-                self.midi_section(ui);
-                ui.separator();
-                self.controller_section(ui, controller);
-                ui.separator();
-                self.other_section(ui);
-                ui.separator();
-                self.folder_section(ui);
-                ui.separator();
-                plugin_section(ui, controller);
-                ui.separator();
-                self.agent_section(ui, agent_state);
-                ui.separator();
-                if ui
-                    .button("Defaults")
-                    .hint("Use the default settings. They apply at once.")
-                    .clicked()
-                {
-                    self.draft = Settings::default();
-                    self.cache_text.clear();
-                }
-                if let Some((error, text)) = &self.message {
-                    let text = RichText::new(text);
-                    ui.label(if *error {
-                        text.color(super::theme::Palette::of_ui(ui).error)
-                    } else {
-                        text
-                    });
-                }
-                match &self.path {
-                    Some(path) => ui.weak(format!("Settings file: {}", path.display())),
-                    None => ui.weak("No configuration folder: the settings are not saved."),
-                };
+                self.footer(ui);
             });
         // Each change applies at once, after a drag of a number field ends.
         if self.draft != self.applied && !ctx.egui_is_using_pointer() {
@@ -200,50 +261,122 @@ impl SettingsUi {
         self.open = open;
     }
 
-    /// Show the interface size, the text size and the start project.
-    fn window_section(&mut self, ui: &mut Ui) {
-        ui.strong("Window");
-        Grid::new("settings-window").num_columns(2).show(ui, |ui| {
-            ui.label("Interface size");
-            let mut percent = (self.draft.zoom * 100.0).round();
-            let changed = ui
-                .add(
-                    DragValue::new(&mut percent)
-                        .range(MIN_ZOOM * 100.0..=MAX_ZOOM * 100.0)
-                        .speed(1.0)
-                        .suffix(" %"),
-                )
-                .hint(format!(
-                    "The size of all controls and texts, in steps of {:.0} %. Keys: \
-                     Ctrl+Alt+= larger, Ctrl+Alt+- smaller, Ctrl+Alt+0 100 %.",
-                    ZOOM_STEP * 100.0
-                ))
-                .changed();
-            if changed {
-                self.draft.zoom = clamp_zoom(percent / 100.0);
+    /// Show the settings of the open tab.
+    fn tab_content(
+        &mut self,
+        ui: &mut Ui,
+        controller: &mut Controller,
+        agent_state: &(bool, String),
+    ) {
+        match self.tab {
+            Tab::Audio => {
+                self.audio_section(ui);
+                ui.separator();
+                self.processing_section(ui);
             }
-            ui.end_row();
+            Tab::Midi => {
+                self.midi_section(ui);
+                ui.separator();
+                self.controller_section(ui, controller);
+            }
+            Tab::Plugins => self.plugins_tab(ui, controller),
+            Tab::Appearance => self.appearance_tab(ui),
+            Tab::Folders => {
+                self.folder_section(ui);
+                ui.separator();
+                self.cache_section(ui);
+            }
+            Tab::Agents => self.agent_section(ui, agent_state),
+            Tab::General => self.general_section(ui),
+        }
+    }
 
-            ui.label("Text");
-            ui.checkbox(&mut self.draft.larger_text, "Larger text")
-                .hint("All texts are 1.5 points larger. The controls keep their size.");
-            ui.end_row();
-
-            ui.label("At start");
-            ComboBox::from_id_salt("settings-start")
-                .selected_text(self.draft.start_with.label())
-                .show_ui(ui, |ui| {
-                    for choice in StartWith::ALL {
-                        ui.selectable_value(&mut self.draft.start_with, choice, choice.label());
-                    }
-                })
-                .response
-                .hint(
-                    "The project that opens when Sounder starts without a file. Without the \
-                     last project, the default template opens, else the demo.",
-                );
-            ui.end_row();
+    /// Show "Defaults", the last message and the place of the settings file:
+    /// two rows that keep their height.
+    fn footer(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui
+                .button("Defaults")
+                .hint(format!(
+                    "Use the default settings of the tab {}. They apply at once.",
+                    self.tab.label()
+                ))
+                .clicked()
+            {
+                self.reset_tab();
+            }
+            if let Some((error, text)) = &self.message {
+                let shown = RichText::new(text);
+                let shown = if *error {
+                    shown.color(super::theme::Palette::of_ui(ui).error)
+                } else {
+                    shown
+                };
+                ui.add(Label::new(shown).truncate()).on_hover_text(text);
+            }
         });
+        let text = match &self.path {
+            Some(path) => format!("Settings file: {}", path.display()),
+            None => "No configuration folder: the settings are not saved.".to_owned(),
+        };
+        ui.add(Label::new(RichText::new(&text).weak()).truncate())
+            .on_hover_text(&text);
+    }
+
+    /// Put the default values of the open tab into the draft. The other tabs
+    /// keep their settings.
+    fn reset_tab(&mut self) {
+        let new = Settings::default();
+        let draft = &mut self.draft;
+        match self.tab {
+            Tab::Audio => {
+                draft.output_device = new.output_device;
+                draft.block_size = new.block_size;
+                draft.sample_rate = new.sample_rate;
+                draft.input_device = new.input_device;
+                draft.threads = new.threads;
+                draft.realtime = new.realtime;
+                draft.stream_threshold = new.stream_threshold;
+                draft.cue_output = new.cue_output;
+                draft.cue_volume = new.cue_volume;
+            }
+            Tab::Midi => {
+                draft.midi_inputs = new.midi_inputs;
+                draft.midi_outputs = new.midi_outputs;
+                draft.clock_outputs = new.clock_outputs;
+                draft.clock_follow = new.clock_follow;
+                draft.surfaces = new.surfaces;
+            }
+            Tab::Plugins => draft.plugin_folders = new.plugin_folders,
+            Tab::Appearance => {
+                draft.theme = new.theme;
+                draft.accent = new.accent;
+                draft.synth_looks = new.synth_looks;
+                draft.zoom = new.zoom;
+                draft.larger_text = new.larger_text;
+                draft.play_frame_rate = new.play_frame_rate;
+                draft.show_frame_times = new.show_frame_times;
+            }
+            Tab::Folders => {
+                draft.user_folders = new.user_folders;
+                draft.cache_dir = new.cache_dir;
+                self.cache_text.clear();
+            }
+            Tab::Agents => {
+                draft.agent_server = new.agent_server;
+                draft.agent_port = new.agent_port;
+                draft.agent_token = new.agent_token;
+                draft.agent_paths = new.agent_paths;
+            }
+            Tab::General => {
+                draft.start_with = new.start_with;
+                draft.space_start = new.space_start;
+                draft.warp_new_loops = new.warp_new_loops;
+                draft.side_by_side = new.side_by_side;
+                draft.open_recorded_clip = new.open_recorded_clip;
+                draft.play_steps = new.play_steps;
+            }
+        }
     }
 
     fn audio_section(&mut self, ui: &mut Ui) {
@@ -399,18 +532,10 @@ impl SettingsUi {
         }
     }
 
-    fn other_section(&mut self, ui: &mut Ui) {
-        ui.strong("Interface and processing");
+    /// Show the threads, the priority, the disk streams and the cue output.
+    fn processing_section(&mut self, ui: &mut Ui) {
+        ui.strong("Processing");
         Grid::new("settings-other").num_columns(2).show(ui, |ui| {
-            ui.label("Theme");
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.draft.theme, Theme::Dark, "Dark");
-                ui.radio_value(&mut self.draft.theme, Theme::Light, "Light");
-                ui.radio_value(&mut self.draft.theme, Theme::HighContrast, "High contrast")
-                    .hint("Bright text and wider lines on a black background");
-            });
-            ui.end_row();
-
             ui.label("Worker threads");
             ui.horizontal(|ui| {
                 ui.add(DragValue::new(&mut self.draft.threads).range(0..=MAX_THREADS))
@@ -461,18 +586,12 @@ impl SettingsUi {
                 .hint("The volume of the cue output");
             });
             ui.end_row();
+        });
+    }
 
-            ui.label("Warp new loops");
-            ui.checkbox(
-                &mut self.draft.warp_new_loops,
-                "Loops follow the project tempo",
-            )
-            .hint(
-                "An imported loop with a tempo in its name, or with a clear beat, gets warp \
-                     with its tempo. Other files keep their speed.",
-            );
-            ui.end_row();
-
+    /// Show the folder for the cache files.
+    fn cache_section(&mut self, ui: &mut Ui) {
+        Grid::new("settings-cache").num_columns(2).show(ui, |ui| {
             ui.label("Cache folder");
             let cache = ui
                 .add(
@@ -484,6 +603,37 @@ impl SettingsUi {
                 let text = self.cache_text.trim();
                 self.draft.cache_dir = (!text.is_empty()).then(|| PathBuf::from(text));
             }
+            ui.end_row();
+        });
+    }
+
+    /// Show the start project, the transport and the settings of the editors.
+    fn general_section(&mut self, ui: &mut Ui) {
+        Grid::new("settings-general").num_columns(2).show(ui, |ui| {
+            ui.label("At start");
+            ComboBox::from_id_salt("settings-start")
+                .selected_text(self.draft.start_with.label())
+                .show_ui(ui, |ui| {
+                    for choice in StartWith::ALL {
+                        ui.selectable_value(&mut self.draft.start_with, choice, choice.label());
+                    }
+                })
+                .response
+                .hint(
+                    "The project that opens when Sounder starts without a file. Without the \
+                     last project, the default template opens, else the demo.",
+                );
+            ui.end_row();
+
+            ui.label("Warp new loops");
+            ui.checkbox(
+                &mut self.draft.warp_new_loops,
+                "Loops follow the project tempo",
+            )
+            .hint(
+                "An imported loop with a tempo in its name, or with a clear beat, gets warp \
+                     with its tempo. Other files keep their speed.",
+            );
             ui.end_row();
 
             ui.label("Bottom area");
@@ -512,27 +662,6 @@ impl SettingsUi {
             );
             ui.end_row();
 
-            ui.label("Play frame rate");
-            ui.horizontal(|ui| {
-                for rate in crate::settings::PLAY_FRAME_RATES {
-                    ui.radio_value(&mut self.draft.play_frame_rate, rate, format!("{rate} fps"));
-                }
-            })
-            .response
-            .hint(
-                "The frames per second of the window while the transport plays. A lower rate \
-                 uses less CPU, the play head and the meters move less smoothly.",
-            );
-            ui.end_row();
-
-            ui.label("Frame times");
-            ui.checkbox(
-                &mut self.draft.show_frame_times,
-                "Show the frame rate in the info view",
-            )
-            .hint("The frames per second of the window and the time of one frame, for tests");
-            ui.end_row();
-
             ui.label("Clip editor");
             ui.vertical(|ui| {
                 ui.checkbox(
@@ -550,16 +679,6 @@ impl SettingsUi {
     fn folder_section(&mut self, ui: &mut Ui) {
         ui.strong("Browser folders");
         ui.weak("The browser shows the samples, kits and presets in these folders.");
-        if let Some(path) = self
-            .folder_dialog
-            .as_ref()
-            .and_then(|receiver| receiver.try_recv().ok())
-        {
-            self.folder_dialog = None;
-            if let Some(path) = path {
-                self.add_folder(path);
-            }
-        }
         let mut remove = None;
         for (index, folder) in self.saved.user_folders.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -608,20 +727,55 @@ impl SettingsUi {
         });
     }
 
-    /// Open the folder dialog for a new sample folder of the browser. The
-    /// chosen folder goes into the list of the Settings window.
+    /// Open the folder dialog for a new sample folder of the browser and show
+    /// the tab "Folders". The chosen folder goes into the list there.
     pub fn choose_folder(&mut self, ctx: &egui::Context) {
+        self.tab = Tab::Folders;
+        self.open_folder_dialog(ctx, FolderFor::Browser);
+    }
+
+    /// Open the folder dialog in a thread: the dialog blocks, the window must
+    /// not. Nothing happens while a dialog is open.
+    fn open_folder_dialog(&mut self, ctx: &egui::Context, target: FolderFor) {
         if self.folder_dialog.is_some() {
             return;
         }
+        let title = match target {
+            FolderFor::Browser => "Add a folder to the browser".to_owned(),
+            FolderFor::Plugins(format) => format!("Add a folder with {} plugins", format.label()),
+        };
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
+        let picker = Arc::clone(&self.folder_picker);
         std::thread::spawn(move || {
             // The receiver can be gone when the window closed: nothing to do then.
-            let _ = sender.send(rfd::FileDialog::new().pick_folder());
+            let _ = sender.send(picker(&title));
             ctx.request_repaint();
         });
-        self.folder_dialog = Some(receiver);
+        self.folder_dialog = Some((target, receiver));
+    }
+
+    /// Take the folder of a closed dialog, also when another tab shows.
+    fn take_folder(&mut self, controller: &mut Controller) {
+        let Some((target, receiver)) = &self.folder_dialog else {
+            return;
+        };
+        let folder = match receiver.try_recv() {
+            Ok(folder) => folder,
+            Err(mpsc::TryRecvError::Empty) => return,
+            // The dialog thread failed: a new dialog can open.
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        let target = *target;
+        self.folder_dialog = None;
+        match (folder, target) {
+            (Some(path), FolderFor::Browser) => self.add_folder(path),
+            (Some(path), FolderFor::Plugins(format)) => {
+                self.add_plugin_folder(controller, format, path);
+            }
+            // The user closed the dialog without a choice.
+            (None, _) => {}
+        }
     }
 
     /// Show the MCP server for AI agents. A change applies and saves at once.
@@ -759,7 +913,7 @@ impl SettingsUi {
             }
             if ui
                 .button("Allow the browser folders")
-                .hint("Agents can also use the browser folders above.")
+                .hint("Agents can also use the folders of the tab Folders.")
                 .clicked()
             {
                 let result = self.update(|s| {
@@ -834,7 +988,8 @@ impl SettingsUi {
         controller.set_stream_threshold(draft.stream_threshold);
         controller.set_warp_new_loops(draft.warp_new_loops);
         controller.set_cue(draft.cue_output.then_some(draft.cue_volume));
-        apply_theme(ctx, draft.theme);
+        controller.set_plugin_folders(draft.plugin_folders.clone());
+        apply_look(ctx, &draft);
         apply_interface(ctx, &draft);
 
         if let Some(path) = &self.path
@@ -851,20 +1006,31 @@ impl SettingsUi {
     }
 }
 
-/// Use a theme in the window. The high contrast theme replaces the visuals
-/// of egui's dark theme. The visuals of each theme have the warning and error
-/// colors of the palette.
-pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
+/// Use the theme, the accent color and the synth looks of `settings` in the
+/// window. The high contrast theme replaces the visuals of egui's dark theme.
+/// The visuals of each theme have the warning and error colors of the palette.
+pub fn apply_look(ctx: &egui::Context, settings: &Settings) {
+    let (theme, accent) = (settings.theme, settings.accent);
     let dark = match theme {
         Theme::HighContrast => theme,
         Theme::Dark | Theme::Light => Theme::Dark,
     };
-    ctx.set_visuals_of(egui::Theme::Dark, super::theme::visuals(dark));
-    ctx.set_visuals_of(egui::Theme::Light, super::theme::visuals(Theme::Light));
+    let light = super::theme::visuals(Theme::Light, accent);
+    ctx.set_visuals_of(egui::Theme::Dark, super::theme::visuals(dark, accent));
+    ctx.set_visuals_of(egui::Theme::Light, light);
     ctx.set_theme(match theme {
         Theme::Dark | Theme::HighContrast => egui::ThemePreference::Dark,
         Theme::Light => egui::ThemePreference::Light,
     });
+    super::synth_skin::set_looks(ctx, &settings.synth_looks, accent);
+}
+
+/// Use `theme` with the default accent and the default synth looks.
+#[cfg(test)]
+pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
+    let mut settings = Settings::default();
+    settings.theme = theme;
+    apply_look(ctx, &settings);
 }
 
 /// Use the interface size and the text size of `settings` in the window.
@@ -996,76 +1162,6 @@ fn option_combo(
             ui.selectable_value(value, None, default);
             for &option in values {
                 ui.selectable_value(value, Some(option), label(option));
-            }
-        });
-}
-
-/// Show the plugin scan: the progress, "Scan all again", the files that Sounder
-/// does not use (copies of the built-in synths) and the files that failed
-/// with the reason and "Scan again".
-fn plugin_section(ui: &mut Ui, controller: &mut Controller) {
-    ui.strong("Plugins");
-    let running = controller.plugin_scan_running();
-    let catalog = controller.plugin_catalog();
-    let (clap, vst3) = catalog
-        .plugins()
-        .iter()
-        .fold((0, 0), |(c, v), p| match p.format {
-            PluginFormat::Clap => (c + 1, v),
-            PluginFormat::Vst3 => (c, v + 1),
-        });
-    let failed = catalog.errors().to_vec();
-    let duplicates = catalog.duplicates().to_vec();
-    ui.horizontal(|ui| {
-        ui.label(format!(
-            "{clap} CLAP and {vst3} VST3 plugins. The Sounder synths are built in."
-        ));
-        if ui
-            .add_enabled(!running, egui::Button::new("Scan all again"))
-            .why("A plugin scan runs. Wait for it to end")
-            .on_hover_text("Read all plugin files again, also the files that did not change")
-            .clicked()
-        {
-            controller.start_scan(Rescan::All);
-        }
-    });
-    if running {
-        super::browser::scan_line(ui, controller.plugin_scan_progress());
-    }
-    for path in &duplicates {
-        ui.weak(format!(
-            "Not used: {} (Sounder has this synth built in)",
-            path.display()
-        ));
-    }
-    if failed.is_empty() {
-        ui.weak("No plugin file failed.");
-        return;
-    }
-    ui.label(format!("Plugins that failed ({}):", failed.len()));
-    egui::ScrollArea::vertical()
-        .id_salt("failed plugins")
-        .max_height(120.0)
-        .show(ui, |ui| {
-            for error in failed {
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Scan again").small())
-                        .why("A plugin scan runs. Wait for it to end")
-                        .on_hover_text("Read this file again, for example after an update")
-                        .clicked()
-                    {
-                        controller.start_scan(Rescan::File(error.path.clone()));
-                    }
-                    let name = error.path.file_name().map_or_else(
-                        || error.path.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    );
-                    ui.label(RichText::new(name).color(ui.visuals().error_fg_color))
-                        .on_hover_text(error.path.display().to_string());
-                    ui.add(egui::Label::new(RichText::new(&error.message).weak()).truncate())
-                        .on_hover_text(&error.message);
-                });
             }
         });
 }

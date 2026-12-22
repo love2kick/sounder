@@ -1,4 +1,6 @@
 Sounder 0.5.0 (2026-12-22)
+Settings → Plugins: add your own VST3 folders and CLAP folders. Sounder searches them at once, and each line tells its plugins and problems.
+Settings has tabs. "Appearance" has the themes as pictures, an accent color and the looks of the synth panels.
 A click on a track selects it and does not arm it. The computer keys play the selected MIDI track. "●" arms a track for a recording.
 The lane under the steps of a drum clip sets the velocity, the pitch, the pan or the decay of each step: use the menu at its left.
 "Bounce to audio" in the menu of a time selection renders it to a new track or in place, with the effects in the audio.
@@ -33,7 +35,7 @@ AI agents can use Sounder through MCP (Settings → Agents). Ctrl+Shift+G shows 
 VST3 plugins load like CLAP plugins. Settings → Plugins lists the plugin files that failed, with "Scan again".
 VST3 plugins get MPE note expressions, a side-chain input, sections from their units and the automation in their controller.
 A crashed plugin can start again with its default values ("Restart with defaults").
-The audio thread and the worker threads get real-time priority (Settings → "Real-time priority", Linux).
+The audio thread and the worker threads get real-time priority (Settings → Audio → "Real-time priority", Linux).
 The export window has a "Cancel" button. The status bar keeps its buttons in a narrow window.
 Drops of effects on instruments, knobs, pads and rack chains work. A drop with no target tells where items go.
 Ctrl+V in the Arrangement view pastes after the selected clip and selects the copy. The Edit menu and "Edit keys" in the status bar show where the keys go.

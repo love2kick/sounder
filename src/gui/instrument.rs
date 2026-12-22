@@ -165,10 +165,19 @@ pub fn show(
         return;
     }
     // The skin of a synth colors its header and its panel.
-    let skin = super::synth_skin::instrument_skin(instrument);
-    super::synth_skin::apply(ui, skin, |ui| {
+    let skin = shown_skin(ui, instrument);
+    super::synth_skin::apply(ui, skin.as_ref(), |ui| {
         body(ui, controller, track, header, preset_favorites, actions);
     });
+}
+
+/// Give the skin of `instrument` with the look that the user selected.
+fn shown_skin(
+    ui: &Ui,
+    instrument: &sounder_model::InstrumentModel,
+) -> Option<super::synth_skin::SynthSkin> {
+    super::synth_skin::instrument_skin(instrument)
+        .map(|skin| super::synth_skin::shown(ui.ctx(), skin))
 }
 
 /// Show the preset header, the inputs and the panel of the instrument of
@@ -185,7 +194,8 @@ fn body(
         return;
     };
     let owner = Owner::Instrument(track.id);
-    let skin = super::synth_skin::instrument_skin(instrument);
+    let skin = shown_skin(ui, instrument);
+    let skin = skin.as_ref();
     if header {
         // One row for the presets and the routes keeps the box low.
         ui.horizontal(|ui| {

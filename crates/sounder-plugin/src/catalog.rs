@@ -1,16 +1,19 @@
 //! The search for CLAP and VST3 plugins and the plugin catalog.
 //!
-//! A scan finds the `.clap` and `.vst3` files in the standard folders and
-//! reads the plugin descriptions of each file. A plugin can crash when it loads, so
+//! A scan finds the `.clap` and `.vst3` files in the plugin folders (see
+//! [`crate::folders`]) and reads the plugin descriptions of each file. A plugin can crash when it loads, so
 //! [`Scanner::Isolated`] reads each file in a child process: a crash stops
 //! only the child, and the file goes into the scan errors. A cache file keeps
 //! the results: a file with the same size and modification time is not read
 //! again.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -18,6 +21,7 @@ use clack_host::prelude::PluginEntry;
 use serde::{Deserialize, Serialize};
 use sounder_model::PluginFormat;
 
+use crate::folders::{FolderContent, FolderState, SearchFolder};
 use crate::{PluginError, builtin, load_entry, vst3};
 
 /// The command line flag that makes the program scan one file and stop. It
@@ -26,6 +30,9 @@ pub const SCAN_FLAG: &str = "--clap-scan";
 
 /// The time between two checks of a child process.
 const CHILD_POLL: Duration = Duration::from_millis(10);
+
+/// The longest wait for the output of a child process that ended.
+const OUTPUT_WAIT: Duration = Duration::from_secs(2);
 
 /// The description of one plugin in a plugin file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,102 +133,6 @@ pub enum Scanner {
     },
 }
 
-/// Give the folders in `CLAP_PATH` and the standard CLAP folders of this
-/// system, then the folders in `VST3_PATH` and the standard VST3 folders.
-pub fn standard_folders() -> Vec<PathBuf> {
-    let mut folders = clap_folders();
-    folders.extend(vst3_folders());
-    folders
-}
-
-/// Give the folders in `VST3_PATH`, then the standard VST3 folders of this system.
-pub fn vst3_folders() -> Vec<PathBuf> {
-    let mut folders = Vec::new();
-    if let Some(paths) = std::env::var_os("VST3_PATH") {
-        folders.extend(std::env::split_paths(&paths));
-    }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
-    if cfg!(target_os = "macos") {
-        if let Some(home) = &home {
-            folders.push(home.join("Library/Audio/Plug-Ins/VST3"));
-        }
-        folders.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
-    } else if cfg!(windows) {
-        if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
-            folders.push(PathBuf::from(common).join("VST3"));
-        }
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            folders.push(PathBuf::from(local).join("Programs/Common/VST3"));
-        }
-    } else {
-        if let Some(home) = &home {
-            folders.push(home.join(".vst3"));
-        }
-        folders.push(PathBuf::from("/usr/lib/vst3"));
-        folders.push(PathBuf::from("/usr/local/lib/vst3"));
-    }
-    folders
-}
-
-/// Give the folders in `CLAP_PATH`, then the standard CLAP folders of this system.
-pub fn clap_folders() -> Vec<PathBuf> {
-    let mut folders = Vec::new();
-    if let Some(paths) = std::env::var_os("CLAP_PATH") {
-        folders.extend(std::env::split_paths(&paths));
-    }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
-    if cfg!(target_os = "macos") {
-        if let Some(home) = &home {
-            folders.push(home.join("Library/Audio/Plug-Ins/CLAP"));
-        }
-        folders.push(PathBuf::from("/Library/Audio/Plug-Ins/CLAP"));
-    } else if cfg!(windows) {
-        if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
-            folders.push(PathBuf::from(common).join("CLAP"));
-        }
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            folders.push(PathBuf::from(local).join("Programs/Common/CLAP"));
-        }
-    } else {
-        if let Some(home) = &home {
-            folders.push(home.join(".clap"));
-        }
-        folders.push(PathBuf::from("/usr/lib/clap"));
-        folders.push(PathBuf::from("/usr/local/lib/clap"));
-    }
-    folders
-}
-
-/// Find all `.clap` and `.vst3` files and bundles in `folders` and their sub-folders.
-pub fn find_files(folders: &[PathBuf]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut stack: Vec<PathBuf> = folders.to_vec();
-    while let Some(folder) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let is_plugin = path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("clap"))
-                || vst3::is_vst3(&path);
-            if is_plugin {
-                files.push(path);
-            } else if path.is_dir() {
-                stack.push(path);
-            }
-        }
-    }
-    files.sort();
-    files.dedup();
-    files
-}
-
 /// Read the plugin descriptions of one file in this process.
 ///
 /// # Errors
@@ -311,26 +222,91 @@ pub struct ScanProgress<'a> {
     pub path: &'a Path,
 }
 
-/// Scan `folders`.
+/// What a scan reads and how.
+pub struct ScanRequest<'a> {
+    /// The folders to search.
+    pub folders: &'a [SearchFolder],
+    /// How the scan reads a file.
+    pub scanner: &'a Scanner,
+    /// The cache file: a file with the same size and modification time as in
+    /// the cache is not read again. The cache file gets the new results.
+    pub cache: Option<&'a Path>,
+    /// Tells for a file that the scan reads it again and ignores the cache.
+    pub rescan: &'a dyn Fn(&Path) -> bool,
+    /// Stops the scan when it becomes `true`.
+    pub cancel: &'a AtomicBool,
+}
+
+/// What a scan found in one folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderReport {
+    /// The folder.
+    pub folder: SearchFolder,
+    /// Tells if the scan read the folder.
+    pub state: FolderState,
+    /// The number of plugin files that the folder gives.
+    pub files: usize,
+    /// The number of plugin files of the other format, which the folder does not give.
+    pub other: usize,
+    /// The number of files with the VST2 extension outside the bundles.
+    pub vst2: usize,
+    /// The number of plugins in the catalog that come from the folder.
+    pub plugins: usize,
+    /// The number of plugins that Sounder does not use from this folder:
+    /// another file has the same plugin, or the plugin is built in.
+    pub duplicates: usize,
+    /// The number of files that did not load.
+    pub failed: usize,
+}
+
+/// The result of a scan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanResult {
+    /// The plugins of all folders and the built-in plugins.
+    pub catalog: Catalog,
+    /// One report for each folder of the request, in its order.
+    pub folders: Vec<FolderReport>,
+}
+
+/// Scan `folders` for the files of both formats.
 ///
 /// With `cache`, a file with the same size and modification time as in the
 /// cache is not read again. `rescan` ignores the cache. The cache file gets
 /// the new results.
 pub fn scan(folders: &[PathBuf], scanner: &Scanner, cache: Option<&Path>, rescan: bool) -> Catalog {
-    scan_with(folders, scanner, cache, &|_| rescan, &mut |_| {})
+    let folders: Vec<_> = folders
+        .iter()
+        .map(|path| SearchFolder::standard(path.clone(), PluginFormat::Clap))
+        .collect();
+    let request = ScanRequest {
+        folders: &folders,
+        scanner,
+        cache,
+        rescan: &|_| rescan,
+        cancel: &AtomicBool::new(false),
+    };
+    scan_with(&request, &mut |_| {})
+        .map(|result| result.catalog)
+        .unwrap_or_default()
 }
 
-/// Scan `folders` like [`scan`], but read again only the files for which
-/// `rescan` is `true`, and tell `progress` about each file before it is read.
+/// Run the scan `request` and tell `progress` about each file before it is read.
+///
+/// Gives `None` if the request was cancelled. The cache then keeps the files
+/// that the scan read.
 pub fn scan_with(
-    folders: &[PathBuf],
-    scanner: &Scanner,
-    cache: Option<&Path>,
-    rescan: &dyn Fn(&Path) -> bool,
+    request: &ScanRequest<'_>,
     progress: &mut dyn FnMut(ScanProgress<'_>),
-) -> Catalog {
-    let old = read_cache(cache);
-    let files = find_files(folders);
+) -> Option<ScanResult> {
+    let old = read_cache(request.cache);
+    let contents: Vec<FolderContent> = request
+        .folders
+        .iter()
+        .map(|folder| folder.search(request.cancel))
+        .collect::<Option<_>>()?;
+    let mut files: Vec<&PathBuf> = contents.iter().flat_map(|c| &c.files).collect();
+    files.sort();
+    files.dedup();
     let mut entries = Vec::new();
     for (done, path) in files.iter().enumerate() {
         progress(ScanProgress {
@@ -338,39 +314,101 @@ pub fn scan_with(
             total: files.len(),
             path,
         });
-        let path = path.clone();
-        let (modified, size) = file_stamp(&path);
-        let cached = old
-            .iter()
-            .filter(|_| !rescan(&path))
-            .find(|e| e.path == path && e.modified == modified && e.size == size);
-        let result = match cached {
-            Some(entry) => entry.result.clone(),
-            None => match scanner {
-                Scanner::InProcess => scan_file(&path).map_err(|e| e.to_string()),
-                Scanner::Isolated { program, timeout } => scan_isolated(program, &path, *timeout),
-            },
-        };
-        entries.push(CacheEntry {
-            path,
-            modified,
-            size,
-            result,
-        });
+        let entry = scan_entry(path, request, &old);
+        if request.cancel.load(Ordering::Relaxed) {
+            // The next scan goes on with the files that this scan read.
+            let unread = old
+                .into_iter()
+                .filter(|e| !entries.iter().any(|new: &CacheEntry| new.path == e.path));
+            let unread: Vec<_> = unread.collect();
+            entries.extend(unread);
+            write_cache(request.cache, &entries);
+            return None;
+        }
+        entries.push(entry);
     }
-    if let Some(path) = cache {
-        write_cache(path, &entries);
+    write_cache(request.cache, &entries);
+    Some(scan_result(request.folders, contents, entries))
+}
+
+/// Give the scan result of the file `path`: from the cache entries `old`, or a new one.
+fn scan_entry(path: &Path, request: &ScanRequest<'_>, old: &[CacheEntry]) -> CacheEntry {
+    let (modified, size) = file_stamp(path);
+    let cached = old
+        .iter()
+        .find(|e| e.path == path && e.modified == modified && e.size == size)
+        .filter(|_| !(request.rescan)(path));
+    let result = match (cached, request.scanner) {
+        (Some(entry), _) => entry.result.clone(),
+        (None, Scanner::InProcess) => scan_file(path).map_err(|e| e.to_string()),
+        (None, Scanner::Isolated { program, timeout }) => {
+            scan_isolated(program, path, *timeout, request.cancel)
+        }
+    };
+    CacheEntry {
+        path: path.to_owned(),
+        modified,
+        size,
+        result,
     }
-    build_catalog(entries)
+}
+
+/// Make the catalog of `entries` and the reports of `folders` with their `contents`.
+fn scan_result(
+    folders: &[SearchFolder],
+    contents: Vec<FolderContent>,
+    entries: Vec<CacheEntry>,
+) -> ScanResult {
+    // The number of plugins in each file, or `None` for a file that failed.
+    let found: HashMap<PathBuf, Option<usize>> = entries
+        .iter()
+        .map(|e| (e.path.clone(), e.result.as_ref().ok().map(Vec::len)))
+        .collect();
+    let catalog = build_catalog(entries);
+    let mut used: HashMap<&Path, usize> = HashMap::new();
+    for plugin in &catalog.plugins {
+        *used.entry(&plugin.path).or_default() += 1;
+    }
+    let folders = folders
+        .iter()
+        .zip(contents)
+        .map(|(folder, content)| {
+            let counts = |file| found.get(file).copied().flatten();
+            let all: usize = content.files.iter().filter_map(counts).sum();
+            let plugins = content
+                .files
+                .iter()
+                .filter_map(|file| used.get(file.as_path()))
+                .sum();
+            FolderReport {
+                folder: folder.clone(),
+                plugins,
+                duplicates: all.saturating_sub(plugins),
+                failed: content
+                    .files
+                    .iter()
+                    .filter(|f| counts(*f).is_none())
+                    .count(),
+                files: content.files.len(),
+                state: content.state,
+                other: content.other,
+                vst2: content.vst2,
+            }
+        })
+        .collect();
+    ScanResult { catalog, folders }
 }
 
 /// Give the catalog of the scan cache `cache` and the built-in plugins,
 /// without a scan. A missing or broken cache gives the built-in plugins only.
+/// A file that is in none of `folders` is left out.
 ///
 /// The cache can be old: a file that changed or went away since the last
 /// scan is still in it. Use it to start fast, and start a scan after it.
-pub fn cached(cache: Option<&Path>) -> Catalog {
-    build_catalog(read_cache(cache))
+pub fn cached(cache: Option<&Path>, folders: &[SearchFolder]) -> Catalog {
+    let mut entries = read_cache(cache);
+    entries.retain(|entry| folders.iter().any(|folder| folder.covers(&entry.path)));
+    build_catalog(entries)
 }
 
 /// Read the entries of the scan cache file `cache`. A missing or broken file gives none.
@@ -418,7 +456,11 @@ fn build_catalog(entries: Vec<CacheEntry>) -> Catalog {
     catalog
 }
 
-fn write_cache(path: &Path, entries: &[CacheEntry]) {
+/// Write `entries` to the cache file `path`. `None` writes nothing.
+fn write_cache(path: Option<&Path>, entries: &[CacheEntry]) {
+    let Some(path) = path else {
+        return;
+    };
     let Ok(text) = ron::to_string(entries) else {
         return;
     };
@@ -442,11 +484,12 @@ fn file_stamp(path: &Path) -> (u64, u64) {
     (modified, metadata.len())
 }
 
-/// Scan one file in a child process. A crash or a timeout gives an error.
+/// Scan one file in a child process. A crash, a timeout or `cancel` gives an error.
 fn scan_isolated(
     program: &Path,
     path: &Path,
     timeout: Duration,
+    cancel: &AtomicBool,
 ) -> Result<Vec<PluginInfo>, String> {
     let mut child = Command::new(program)
         .arg(SCAN_FLAG)
@@ -456,11 +499,15 @@ fn scan_isolated(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("cannot start the scan process: {e}"))?;
+    // A file with many plugins fills the pipe: without a reader the child waits forever.
+    let output = child.stdout.take().map(read_in_thread);
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < timeout => thread::sleep(CHILD_POLL),
+            Ok(None) if started.elapsed() < timeout && !cancel.load(Ordering::Relaxed) => {
+                thread::sleep(CHILD_POLL);
+            }
             Ok(None) => {
                 // Stop only our own child process.
                 let _ = child.kill();
@@ -473,14 +520,28 @@ fn scan_isolated(
             Err(error) => return Err(format!("cannot check the scan process: {error}")),
         }
     };
-    let mut output = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let _ = stdout.read_to_string(&mut output);
-    }
     if !status.success() {
         return Err(format!("the plugin stopped the scan process ({status})"));
     }
+    // A process that the plugin started can keep the pipe open: do not wait for its end.
+    let output = output
+        .and_then(|output| output.recv_timeout(OUTPUT_WAIT).ok())
+        .unwrap_or_default();
+    let output = String::from_utf8_lossy(&output);
     let line = output.lines().last().unwrap_or_default();
     ron::from_str::<Result<Vec<PluginInfo>, String>>(line)
         .map_err(|e| format!("the scan process gave no result: {e}"))?
+}
+
+/// Read `pipe` to its end in a thread. The receiver gets the bytes.
+fn read_in_thread(mut pipe: ChildStdout) -> Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        // A broken pipe gives the bytes before it: the parent then tells that the result is bad.
+        let _ = pipe.read_to_end(&mut bytes);
+        // The receiver is gone after a timeout.
+        let _ = tx.send(bytes);
+    });
+    rx
 }

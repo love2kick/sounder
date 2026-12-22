@@ -630,6 +630,10 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             views::print_plugins(controller.plugin_catalog());
             Ok(())
         }
+        ConsoleCommand::PluginFolders => {
+            views::print_plugin_folders(controller);
+            Ok(())
+        }
         ConsoleCommand::Rescan => {
             controller.scan_plugins_now(true);
             views::print_plugins(controller.plugin_catalog());

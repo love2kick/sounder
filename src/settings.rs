@@ -15,6 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sounder_plugin::PluginFolders;
 
 /// The name of the settings file.
 const FILE_NAME: &str = "settings.ron";
@@ -35,6 +36,59 @@ pub enum Theme {
     Light,
     /// Bright text and 1.5-point lines on a black background.
     HighContrast,
+}
+
+/// The accent color of the window: selections, lines of the displays and links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Accent {
+    /// The blue of the versions before the choice.
+    #[default]
+    Blue,
+    /// Teal.
+    Teal,
+    /// Green.
+    Green,
+    /// Amber.
+    Amber,
+    /// Pink.
+    Pink,
+    /// Violet.
+    Violet,
+}
+
+impl Accent {
+    /// All accents, in the order of the Settings window.
+    pub const ALL: [Accent; 6] = [
+        Accent::Blue,
+        Accent::Teal,
+        Accent::Green,
+        Accent::Amber,
+        Accent::Pink,
+        Accent::Violet,
+    ];
+
+    /// The name in the Settings window.
+    pub fn label(self) -> &'static str {
+        match self {
+            Accent::Blue => "Blue",
+            Accent::Teal => "Teal",
+            Accent::Green => "Green",
+            Accent::Amber => "Amber",
+            Accent::Pink => "Pink",
+            Accent::Violet => "Violet",
+        }
+    }
+}
+
+/// The colors and the knobs of the synth panels.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SynthLooks {
+    /// Tells if all synth panels have the look of the window.
+    pub window: bool,
+    /// The synths with the look of another synth: (name of the synth, name of
+    /// the look). A synth that is not in the list has its own look.
+    pub changed: Vec<(String, String)>,
 }
 
 /// The tab of the detail area at the bottom of the window.
@@ -290,6 +344,12 @@ pub struct Settings {
     midi_output: Option<String>,
     /// The color theme.
     pub theme: Theme,
+    /// The accent color.
+    pub accent: Accent,
+    /// The look of the synth panels.
+    pub synth_looks: SynthLooks,
+    /// The plugin folders (Settings → Plugins).
+    pub plugin_folders: PluginFolders,
     /// The number of worker threads for the tracks. 0 processes all tracks on the
     /// audio thread. The default is the physical cores less one (see [`suggested_threads`]).
     pub threads: usize,
@@ -358,7 +418,7 @@ pub struct Settings {
     pub agent_token: String,
     /// The folders that agents can read and write, in addition to the project and data folders.
     pub agent_paths: Vec<PathBuf>,
-    /// The control surfaces (Settings → Controllers).
+    /// The control surfaces (Settings → MIDI).
     pub surfaces: Vec<SurfaceSetting>,
     /// The open tabs of the view tab bar in their order. Empty gives the
     /// three main views.
@@ -473,6 +533,9 @@ impl Default for Settings {
             midi_input: None,
             midi_output: None,
             theme: Theme::Dark,
+            accent: Accent::Blue,
+            synth_looks: SynthLooks::default(),
+            plugin_folders: PluginFolders::default(),
             threads: suggested_threads(),
             realtime: true,
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
@@ -842,6 +905,31 @@ mod tests {
         assert_eq!(old.window, None);
         assert_eq!(old.start_with, StartWith::LastProject);
         assert!(!old.larger_text);
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Phase 142: the plugin folders and the look round-trip. An old file has
+    /// only the standard folders, the blue accent and the own look of each synth.
+    #[test]
+    fn plugin_folders_and_looks_round_trip_and_old_files_get_defaults() {
+        let path = temp_file("plugin-folders.ron");
+        let mut settings = Settings {
+            accent: Accent::Amber,
+            synth_looks: SynthLooks {
+                window: true,
+                changed: vec![("FM6".into(), "Mono".into())],
+            },
+            ..Settings::default()
+        };
+        settings.plugin_folders.vst3.own = vec!["/plugins/vst3 with space".into()];
+        settings.plugin_folders.clap.off = vec!["/usr/lib/clap".into()];
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), settings);
+        fs::write(&path, "(theme: Light)").unwrap();
+        let old = Settings::load(&path).unwrap();
+        assert_eq!(old.plugin_folders, PluginFolders::default());
+        assert_eq!(old.accent, Accent::Blue);
+        assert_eq!(old.synth_looks, SynthLooks::default());
         let _ = fs::remove_file(&path);
     }
 

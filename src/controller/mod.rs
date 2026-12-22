@@ -97,7 +97,10 @@ pub use mixing::{
 };
 pub use modulation::{MAP_AMOUNT, is_bipolar};
 pub use patches::PatchOwner;
-pub use plugins::{Rescan, ScanState, register_builtin_synths, scan_cache_file, scan_catalog};
+pub use plugins::{
+    FolderLine, Rescan, ScanState, other_format, register_builtin_synths, scan_cache_file,
+    scan_catalog,
+};
 pub use preview::{PREVIEW_TEMPO, PresetFacts};
 pub use project::{
     Exporter, engine_settings, export_text, read_project, threads_text, transport_file,

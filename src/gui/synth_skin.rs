@@ -11,12 +11,15 @@
 //! moves the accent to a luminance that keeps a contrast of 3:1 between the
 //! panel, the knob arcs and the lines (see the tests).
 
-use eframe::egui::{self, Color32, Rgba, Ui, Visuals};
+use std::sync::Arc;
+
+use eframe::egui::{self, Color32, Ui, Visuals};
 use sounder_model::{InstrumentKind, InstrumentModel, TrackModel};
 pub use sounder_ui::knob::KnobStyle;
 
 pub use super::theme::on_color;
-use super::theme::{Palette, luminance};
+use super::theme::{Palette, accent_color, luminance, with_luminance};
+use crate::settings::{Accent, SynthLooks};
 
 /// The tabs of the pages of a synth panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +56,7 @@ pub enum Hero {
 }
 
 /// The fill and the frame of a synth panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelStyle {
     /// A fill of its own (dark, light), or `None` for the panel fill of the
     /// theme with a little of the accent.
@@ -62,6 +65,8 @@ pub struct PanelStyle {
     pub frames: bool,
     /// A line in the accent color along the top of the panel.
     pub top_line: bool,
+    /// The part of the accent in a panel without a fill of its own.
+    pub tint: f32,
 }
 
 /// The look of one synth.
@@ -110,6 +115,7 @@ const PLAIN: PanelStyle = PanelStyle {
     fill: None,
     frames: false,
     top_line: false,
+    tint: TINT,
 };
 
 /// The skin of the built-in synth (version 2): the workbench. The reference skin.
@@ -149,7 +155,7 @@ pub const MONO: SynthSkin = SynthSkin {
     panel: PanelStyle {
         fill: Some((hex(0x24201C), hex(0xF1E9DD))),
         frames: true,
-        top_line: false,
+        ..PLAIN
     },
     knob: KnobStyle::Cap,
     density: 0.85,
@@ -165,8 +171,7 @@ pub const FM6: SynthSkin = SynthSkin {
     accent: (hex(0x4FE3C1), hex(0x0E8C73)),
     panel: PanelStyle {
         fill: Some((hex(0x16202A), hex(0xE4EEF2))),
-        frames: false,
-        top_line: false,
+        ..PLAIN
     },
     knob: KnobStyle::Slim,
     density: 1.0,
@@ -227,8 +232,7 @@ pub const PATCH: SynthSkin = SynthSkin {
     home: None,
 };
 
-/// All skins, for the tests.
-#[cfg(test)]
+/// All skins, in the order of the Settings window.
 pub const ALL: [&SynthSkin; 8] = [
     &SYNTH_V2,
     &SUPERNOVA,
@@ -239,6 +243,75 @@ pub const ALL: [&SynthSkin; 8] = [
     &CLASSIC,
     &PATCH,
 ];
+
+/// The choices of the user for the look of the synth panels, for one frame of the window.
+#[derive(Debug, Clone, Default)]
+struct Looks {
+    synths: SynthLooks,
+    accent: Accent,
+}
+
+/// The place of the [`Looks`] in the memory of egui.
+fn looks_id() -> egui::Id {
+    egui::Id::unique("synth looks")
+}
+
+/// Use `synths` and the accent of the window for the synth panels.
+pub fn set_looks(ctx: &egui::Context, synths: &SynthLooks, accent: Accent) {
+    let looks = Arc::new(Looks {
+        synths: synths.clone(),
+        accent,
+    });
+    ctx.data_mut(|data| data.insert_temp(looks_id(), looks));
+}
+
+/// Give the skin that the window shows for the synth of `skin`: its layout
+/// with the look that the user selected.
+pub fn shown(ctx: &egui::Context, skin: &SynthSkin) -> SynthSkin {
+    let looks: Option<Arc<Looks>> = ctx.data(|data| data.get_temp(looks_id()));
+    looks.map_or(*skin, |looks| looks.of(skin))
+}
+
+impl Looks {
+    /// Give `skin` with the look that the user selected for it.
+    fn of(&self, skin: &SynthSkin) -> SynthSkin {
+        if self.synths.window {
+            return window_look(skin, self.accent);
+        }
+        let look = self.synths.changed.iter().find(|(s, _)| s == skin.name);
+        look.and_then(|(_, look)| ALL.into_iter().find(|s| s.name == look))
+            .map_or(*skin, |look| with_look(skin, look))
+    }
+}
+
+/// Give `skin` with the colors and the knobs of `look`. The layout of the
+/// synth stays: its pages, its frames, its header and its knob sizes.
+pub fn with_look(skin: &SynthSkin, look: &SynthSkin) -> SynthSkin {
+    SynthSkin {
+        accent: look.accent,
+        knob: look.knob,
+        panel: PanelStyle {
+            frames: skin.panel.frames,
+            ..look.panel
+        },
+        ..*skin
+    }
+}
+
+/// Give `skin` with the panel fill, the accent and the plain knobs of the window.
+fn window_look(skin: &SynthSkin, accent: Accent) -> SynthSkin {
+    let color = accent_color(accent);
+    SynthSkin {
+        accent: (color, color),
+        knob: KnobStyle::Ring,
+        panel: PanelStyle {
+            frames: skin.panel.frames,
+            tint: 0.0,
+            ..PLAIN
+        },
+        ..*skin
+    }
+}
 
 /// Give the skin of the Sounder synth plugin `plugin_id`, or `None` for another plugin.
 pub fn plugin_skin(plugin_id: &str) -> Option<&'static SynthSkin> {
@@ -333,7 +406,7 @@ fn badge_text(ui: &Ui, track: &TrackModel, font: f32) -> (std::sync::Arc<egui::G
     let (code, skin) = badge(track);
     let (fill, text) = match skin {
         Some(skin) => {
-            let fill = accent(skin, ui.visuals().dark_mode);
+            let fill = badge_fill(ui.ctx(), skin, ui.visuals().dark_mode);
             (fill, on_color(fill))
         }
         None => {
@@ -347,6 +420,16 @@ fn badge_text(ui: &Ui, track: &TrackModel, font: f32) -> (std::sync::Arc<egui::G
     (galley, fill)
 }
 
+/// Give the fill of the badge of `skin`: the accent of its look. The badge
+/// tells the synths apart, so the look of the window does not change it.
+fn badge_fill(ctx: &egui::Context, skin: &SynthSkin, dark: bool) -> Color32 {
+    let looks: Option<Arc<Looks>> = ctx.data(|data| data.get_temp(looks_id()));
+    match looks {
+        Some(looks) if !looks.synths.window => accent(&looks.of(skin), dark),
+        _ => accent(skin, dark),
+    }
+}
+
 /// Give the accent of `skin` for the dark or the light theme.
 pub fn accent(skin: &SynthSkin, dark: bool) -> Color32 {
     if dark { skin.accent.0 } else { skin.accent.1 }
@@ -356,7 +439,7 @@ pub fn accent(skin: &SynthSkin, dark: bool) -> Color32 {
 const CONTRAST: f32 = 3.1;
 
 /// The part of the accent in the panel fill of a skin without a fill of its own.
-const TINT: (f32, f32) = (0.05, 0.05);
+const TINT: f32 = 0.05;
 
 /// The colors that a skin puts on the widgets in one theme.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -384,10 +467,7 @@ impl SkinColors {
                     on_light
                 }
             }
-            None => {
-                let tint = if dark { TINT.0 } else { TINT.1 };
-                visuals.panel_fill.lerp_to_gamma(accent, tint)
-            }
+            None => visuals.panel_fill.lerp_to_gamma(accent, skin.panel.tint),
         };
         let back = luminance(panel);
         let (fill, line) = if dark {
@@ -405,7 +485,7 @@ impl SkinColors {
             panel,
             fill: with_luminance(accent, fill),
             line: with_luminance(accent, line),
-            faint: panel.lerp_to_gamma(accent, 2.0 * TINT.0),
+            faint: panel.lerp_to_gamma(accent, 2.0 * TINT),
         }
     }
 }
@@ -449,25 +529,6 @@ pub fn apply<R>(ui: &mut Ui, skin: Option<&SynthSkin>, add: impl FnOnce(&mut Ui)
     shown.inner
 }
 
-/// Give `color` with the luminance `target`: darker in the same hue, or
-/// lighter to white.
-fn with_luminance(color: Color32, target: f32) -> Color32 {
-    let rgba = Rgba::from(color);
-    let now = luminance(color).max(1e-4);
-    let target = target.clamp(0.0, 1.0);
-    // Scale only the color: the alpha stays 1.
-    let (r, g, b) = (rgba.r(), rgba.g(), rgba.b());
-    let moved = if target <= now {
-        let k = target / now;
-        Rgba::from_rgb(r * k, g * k, b * k)
-    } else {
-        let t = (target - now) / (1.0 - now).max(1e-4);
-        let lift = |c: f32| c * (1.0 - t) + t;
-        Rgba::from_rgb(lift(r), lift(g), lift(b))
-    };
-    Color32::from(moved)
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::theme::contrast;
@@ -476,7 +537,8 @@ mod tests {
     /// The contrast rule: on the panel of each skin in the three themes, the
     /// text (and the weak text of the high contrast theme) reaches 4.5:1,
     /// the lines, the knob arcs and the text of the selected tabs 3:1, and
-    /// the badge text 4.5:1 on the accent.
+    /// the badge text 4.5:1 on the accent. It applies to the look of the
+    /// window with each accent and to each synth with the look of another synth.
     #[test]
     fn each_skin_keeps_the_contrast_in_each_theme() {
         for visuals in [
@@ -484,7 +546,12 @@ mod tests {
             Visuals::light(),
             super::super::theme::high_contrast_visuals(),
         ] {
-            for skin in ALL {
+            let looks = ALL.into_iter().flat_map(|skin| {
+                let other = ALL.into_iter().map(move |look| with_look(skin, look));
+                other.chain(Accent::ALL.map(|accent| window_look(skin, accent)))
+            });
+            for skin in ALL.into_iter().copied().chain(looks) {
+                let skin = &skin;
                 let theme = super::super::theme::theme_of(&visuals);
                 let colors = SkinColors::of(skin, &visuals);
                 let checks = [
@@ -520,6 +587,39 @@ mod tests {
                 assert!(badge >= 4.5, "{} ({theme:?}): badge {badge:.2}", skin.name);
             }
         }
+    }
+
+    /// V-3: the default and a wrong name keep the own look. Another look changes
+    /// the colors and the knobs, and the layout of the synth stays.
+    #[test]
+    fn a_look_changes_the_colors_and_keeps_the_layout() {
+        let ctx = egui::Context::default();
+        assert_eq!(shown(&ctx, &FM6), FM6);
+        let mut looks = SynthLooks::default();
+        set_looks(&ctx, &looks, Accent::Pink);
+        for skin in ALL {
+            assert_eq!(shown(&ctx, skin), *skin);
+        }
+        looks.changed = vec![
+            ("FM6".into(), "Mono".into()),
+            ("Mono".into(), "No such synth".into()),
+        ];
+        set_looks(&ctx, &looks, Accent::Pink);
+        let fm6 = shown(&ctx, &FM6);
+        assert_eq!((fm6.accent, fm6.knob), (MONO.accent, MONO.knob));
+        assert_eq!(fm6.panel.fill, MONO.panel.fill);
+        assert_eq!((fm6.home, fm6.tabs, fm6.density), (FM6.home, FM6.tabs, 1.0));
+        assert_eq!((fm6.name, fm6.panel.frames), ("FM6", false));
+        assert_eq!(badge_fill(&ctx, &FM6, true), MONO.accent.0);
+        assert_eq!(shown(&ctx, &MONO), MONO);
+
+        looks.window = true;
+        set_looks(&ctx, &looks, Accent::Pink);
+        for theme in [Visuals::dark(), Visuals::light()] {
+            let colors = SkinColors::of(&shown(&ctx, &FM6), &theme);
+            assert_eq!(colors.panel, theme.panel_fill, "the fill of the window");
+        }
+        assert_eq!(badge_fill(&ctx, &FM6, true), FM6.accent.0);
     }
 
     #[test]

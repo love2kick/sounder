@@ -65,8 +65,8 @@ pub struct BrowserUi {
     catalog: Catalog,
     /// The catalog that a worker thread makes now.
     scan: Option<Receiver<Catalog>>,
-    /// The folders and the number of plugins of the last scan. A change starts a new scan.
-    scanned: Option<(Vec<PathBuf>, usize)>,
+    /// The folders and the revision of the plugin catalog of the last scan. A change starts a new scan.
+    scanned: Option<(Vec<PathBuf>, u64)>,
     /// The key of the selected item.
     selected: Option<String>,
     /// The device that a double-click replaces, and its name for people.
@@ -291,9 +291,9 @@ impl BrowserUi {
         }
         // A copy of the plugin list only for a new scan: this runs in each frame.
         let catalog = controller.plugin_catalog();
-        let count = catalog.effects().count() + catalog.instruments().count();
+        let revision = controller.plugin_catalog_revision();
         let same = self.scanned.as_ref().is_some_and(|(folders, plugins)| {
-            *folders == settings.user_folders && *plugins == count
+            *folders == settings.user_folders && *plugins == revision
         });
         if self.scan.is_some() || same {
             return;
@@ -303,7 +303,7 @@ impl BrowserUi {
             .chain(catalog.instruments())
             .cloned()
             .collect();
-        let state = (settings.user_folders.clone(), plugins.len());
+        let state = (settings.user_folders.clone(), revision);
         let input = ScanInput {
             plugins,
             factory_presets: crate::presets::factory_root(),
