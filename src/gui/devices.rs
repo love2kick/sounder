@@ -83,7 +83,7 @@ enum Selected {
 /// The state of the device panel.
 #[derive(Debug, Default)]
 pub struct DevicePanelUi {
-    /// The channel that the panel shows. `None` selects the armed track.
+    /// The channel that the panel shows. `None` selects the keys track.
     channel: Option<ChannelTarget>,
     selected: Option<Selected>,
     /// Tells if the chain scrolls to the selected device in the next frame.
@@ -149,7 +149,7 @@ impl DevicePanelUi {
 }
 
 /// Give the channel that the panel shows. A channel that does not exist
-/// selects the armed track (or the first track, or the master).
+/// selects the keys track (or the first track, or the master).
 fn resolve_channel(controller: &Controller, panel: &mut DevicePanelUi) -> ChannelTarget {
     let target = match panel.channel {
         Some(target) if controller.project().has_channel(target) => target,
@@ -750,12 +750,12 @@ fn channel_summary(controller: &Controller, target: ChannelTarget) -> String {
     }
 }
 
-/// Give the channel to show when the selected channel is gone: the armed
-/// track, the first track or the master.
+/// Give the channel to show when the selected channel is gone: the keys
+/// track, an armed track, the first track or the master.
 fn default_channel(controller: &Controller) -> ChannelTarget {
     let project = controller.project();
     controller
-        .armed_track()
+        .played_track()
         .or_else(|| project.tracks().first().map(|t| t.id))
         .map_or(ChannelTarget::Master, ChannelTarget::Track)
 }

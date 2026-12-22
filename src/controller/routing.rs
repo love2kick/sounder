@@ -181,7 +181,8 @@ impl Controller {
     /// Arm a track for the recording, or disarm it.
     ///
     /// An armed MIDI track records its MIDI input, and with the monitor
-    /// setting "Auto" it plays the input. An armed audio track records the
+    /// setting "Auto" it plays the input. The keys play a track without the
+    /// arm too (see [`Controller::set_keys_track`]). An armed audio track records the
     /// audio input in the arrangement recording, and with "Auto" it plays
     /// the input device channels. More than one track can be armed.
     ///
@@ -195,6 +196,7 @@ impl Controller {
             .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
         model.armed = armed;
         self.send(Command::SetArmed(track, armed));
+        self.sync_keys();
         Ok(())
     }
 

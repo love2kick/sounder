@@ -479,9 +479,6 @@ struct SounderApp {
     selected_track: Option<TrackId>,
     /// The tracks of the last frame. A track that comes new selects itself.
     known_tracks: Vec<TrackId>,
-    /// Tells if the computer keyboard stays on the armed track. Else a click on
-    /// a MIDI track arms it, so the keys play the selected track.
-    keys_pinned: bool,
     /// Tells if the user changes the height of the device panel with the mouse now.
     panel_resized: bool,
     /// The height that the detail area gets in the next frame: a click on a
@@ -593,7 +590,6 @@ impl SounderApp {
             startup: screenshot::Startup::from_env(),
             selected_track: None,
             known_tracks: Vec::new(),
-            keys_pinned: false,
             panel_resized: false,
             forced_panel_height: None,
             side_resized: false,
@@ -1147,7 +1143,7 @@ impl SounderApp {
         if let Some(&track) = new.last()
             && (kept || new.len() == 1)
         {
-            self.select_and_arm(controller, track);
+            self.select_with_keys(controller, track);
             // The device panel of the new track: its instrument, its pads. A
             // new track with an open clip (a slice) keeps the Clip tab.
             let clip_here = self.editor.clip().is_some_and(|clip| match clip {
@@ -1164,25 +1160,13 @@ impl SounderApp {
         self.known_tracks = ids;
     }
 
-    /// Select a track like a click on its header, and give it the computer
-    /// keyboard: a MIDI track is armed alone, unless the keys are pinned or a
-    /// recording runs.
-    fn select_and_arm(&mut self, controller: &mut Controller, track: TrackId) {
+    /// Select a track like a click on its header. The computer keyboard and the
+    /// MIDI inputs then play a MIDI track, unless the keys are pinned. The
+    /// selection does not arm the track.
+    fn select_with_keys(&mut self, controller: &mut Controller, track: TrackId) {
         self.select_track(track);
-        let midi = controller
-            .project()
-            .track(track)
-            .is_some_and(|t| t.is_midi() && !t.armed);
-        if midi
-            && !self.keys_pinned
-            && !controller.is_arrangement_recording()
-            && let Err(text) = controller.arm_only(track)
-        {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            });
-        }
+        // An audio track does not take the keys: they stay on their track.
+        let _ = controller.set_keys_track(track);
     }
 
     /// Select a track: the Delete key and the device panel use it, and the Session view scrolls to it.
@@ -2174,7 +2158,7 @@ impl SounderApp {
         self.show_done(format!("Interface size {:.0} %.", zoom * 100.0));
     }
 
-    fn status_bar(&mut self, ui: &mut Ui, controller: &Controller) {
+    fn status_bar(&mut self, ui: &mut Ui, controller: &mut Controller) {
         // The buttons first, from the right: they stay in the window, and the
         // texts on the left are cut when the window is narrow.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2190,7 +2174,7 @@ impl SounderApp {
 
     /// Show the texts of the status bar: the device, the load, the keys, the
     /// tool, the selection and the last message.
-    fn status_texts(&mut self, ui: &mut Ui, controller: &Controller) {
+    fn status_texts(&mut self, ui: &mut Ui, controller: &mut Controller) {
         match controller.device_info() {
             Some(device) => {
                 // One short text: the rest is in the hover, so the bar has room.
@@ -2297,33 +2281,43 @@ impl SounderApp {
                 );
         }
         ui.separator();
-        let target = controller
-            .armed_track()
-            .and_then(|id| controller.project().track(id))
-            .map(|t| format!("{} {}", t.id, t.name));
+        let live = controller.live_tracks();
+        let target = live
+            .first()
+            .and_then(|&id| controller.project().track(id))
+            .map(|t| match live.len() - 1 {
+                0 => format!("{} {}", t.id, t.name),
+                more => format!("{} {} + {more} armed", t.id, t.name),
+            });
         let mut text = keys_text(
             self.keyboard.enabled,
             self.keyboard.octave(),
             self.keyboard.velocity(),
             target.as_deref(),
         );
-        if self.keys_pinned && self.keyboard.enabled {
+        let mut pinned = controller.keys_pinned();
+        if pinned && self.keyboard.enabled {
             text.push_str(" (pinned)");
         }
         let keys = ui.selectable_label(self.keyboard.enabled, text).hint(
-            "The computer keyboard plays the armed track: A to K are the notes, \
-                 Z and X change the octave, C and V the velocity. A click on a MIDI track \
-                 arms it, so the keys follow the selection. Click to turn the keys on or off. \
-                 Right-click to pin the keys to the armed track.",
+            "The track that the computer keyboard and the MIDI inputs play: the selected \
+                 MIDI track. The armed tracks play too. A to K are the notes, Z and X change \
+                 the octave, C and V the velocity. Click to turn the keys on or off. \
+                 Right-click to pin the keys to their track.",
         );
         if keys.clicked() {
             self.keyboard.enabled = !self.keyboard.enabled;
         }
         keys.context_menu(|ui| {
             if ui
-                .checkbox(&mut self.keys_pinned, "Pin the keys to the armed track")
+                .checkbox(&mut pinned, "Pin the keys to this track")
                 .changed()
             {
+                controller.set_keys_pinned(pinned);
+                // Free keys go to the selected track at once.
+                if let Some(track) = self.selected_track.filter(|_| !pinned) {
+                    let _ = controller.set_keys_track(track);
+                }
                 ui.close();
             }
         });
@@ -2905,7 +2899,7 @@ impl eframe::App for SounderApp {
         {
             actions.push(Action::ModulationMap(None));
         }
-        // The computer keyboard: notes for the armed track. A text field gets
+        // The computer keyboard: notes for the keys track and the armed tracks. A text field gets
         // the keys first. Without the focus, the held notes end.
         let focused = ctx.input(|input| input.focused);
         let notes = if !focused || !self.keyboard.enabled {
@@ -2970,7 +2964,7 @@ impl eframe::App for SounderApp {
             .response
             .rect;
         let status = egui::Panel::bottom("status").show(ui, |ui| {
-            self.status_bar(ui, &controller);
+            self.status_bar(ui, &mut controller);
         });
         self.bottom_top = status.response.rect.top();
         if self.settings.saved().show_info {
@@ -3533,7 +3527,7 @@ impl eframe::App for SounderApp {
                     continue;
                 }
                 Action::SelectTrack(track) => {
-                    self.select_and_arm(&mut controller, track);
+                    self.select_with_keys(&mut controller, track);
                     continue;
                 }
                 Action::ChooseSampleFolder => {
@@ -3581,13 +3575,15 @@ impl eframe::App for SounderApp {
                 }
                 Action::SelectDevice(target, device) => {
                     if let ChannelTarget::Track(track) = target {
-                        self.select_track(track);
+                        self.select_with_keys(&mut controller, track);
                     }
                     self.devices.select_device(target, device);
                     continue;
                 }
-                // The armed track gets the keys: the device panel shows it.
-                Action::Arm(track, true) | Action::ArmOnly(track) => self.select_track(track),
+                // The device panel shows the armed track.
+                Action::Arm(track, true) | Action::ArmOnly(track) => {
+                    self.select_with_keys(&mut controller, track);
+                }
                 Action::Agent(step) => {
                     if let Some(notice) = self.agents.act(step, &mut controller) {
                         self.add_notice(notice);
@@ -4054,12 +4050,12 @@ fn view_name(view: View) -> &'static str {
     }
 }
 
-/// `Keys: C3 · vel 100 → 12 Lead`. `target` is the armed track.
+/// `Keys: C3 · vel 100 → 12 Lead`. `target` is the track that the keys play.
 fn keys_text(enabled: bool, octave: i32, velocity: u8, target: Option<&str>) -> String {
     if !enabled {
         return "Keys: off".to_owned();
     }
-    let target = target.unwrap_or("no armed track");
+    let target = target.unwrap_or("no track (click a MIDI track)");
     format!("Keys: C{octave} · vel {velocity} → {target}")
 }
 
@@ -4420,7 +4416,7 @@ mod tests {
         );
         assert_eq!(
             keys_text(true, 4, 64, None),
-            "Keys: C4 · vel 64 → no armed track"
+            "Keys: C4 · vel 64 → no track (click a MIDI track)"
         );
         assert_eq!(keys_text(false, 3, 100, Some("1 Bass")), "Keys: off");
     }

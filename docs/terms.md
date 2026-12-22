@@ -56,6 +56,7 @@ The documentation uses these terms. Each term has one meaning.
 | Pad        | One sound of the drum machine: a sample or a synthesized voice, played by one MIDI note. |
 | Step view  | The editor of a drum clip: a grid of pads and steps. It edits the notes of the clip. |
 | Arm        | The state of a track that records: a MIDI track gets the MIDI input, an audio track gets the audio input. |
+| Keys track | The MIDI track that the computer keyboard and the MIDI inputs play without the arm. It follows the selection. |
 | Note       | A MIDI note in a clip: start, length, pitch, velocity and chance.      |
 | MIDI learn | A connection from a MIDI controller (CC) to a parameter.               |
 | Key mapping | A connection from a computer key to a parameter, a scene or a clip slot. |

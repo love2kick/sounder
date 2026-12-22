@@ -46,7 +46,7 @@ pub use engine::{
     BlockStatus, Command, DeviceStatus, Engine, EngineHandle, EngineSettings, InstrumentStatus,
     MAX_FREQUENCY, MIN_FREQUENCY, Status, ToneParams,
 };
-pub use graph::{RenderGraph, compile, compile_with};
+pub use graph::{KeysInput, RenderGraph, compile, compile_with};
 pub use input::InputStats;
 pub use midi::{
     ALL_PORTS, MidiBytes, MidiClock, MidiMessage, MpeInput, MpeOutput, NO_PORT, TimedMidi,

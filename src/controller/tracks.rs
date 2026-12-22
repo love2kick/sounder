@@ -42,7 +42,7 @@ pub enum NewTrack {
 impl Controller {
     /// Add a track at the end, or directly after the track `after`. Give its ID.
     ///
-    /// A new MIDI track takes the arm from the other MIDI tracks.
+    /// A new MIDI track gets the keys (see [`Controller::set_keys_track`]). It is not armed.
     ///
     /// # Errors
     ///
@@ -86,7 +86,7 @@ impl Controller {
         self.rebuild_graph();
         if midi {
             // A new MIDI track is ready to play the MIDI input.
-            let _ = self.arm_only(id);
+            let _ = self.set_keys_track(id);
         }
         Ok(id)
     }
@@ -350,8 +350,9 @@ mod tests {
         assert_eq!(name(d), "MIDI 1");
         let midi = controller.project().track(d).unwrap();
         assert!(midi.is_midi() && midi.instrument.is_none());
-        // The new MIDI track took the arm.
-        assert_eq!(controller.armed_track(), Some(d));
+        // The new MIDI track has the keys, and no track is armed.
+        assert_eq!(controller.keys_track(), Some(d));
+        assert_eq!(controller.armed_track(), None);
         assert!(
             controller
                 .add_track(NewTrack::Audio, Some(TrackId(99)))

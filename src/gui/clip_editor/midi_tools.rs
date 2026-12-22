@@ -604,8 +604,8 @@ fn state_has_selection(range: (f64, f64), midi: &MidiClip) -> bool {
 }
 
 /// The step input: while the transport stops and "Step" is on, the notes
-/// that the armed tracks play go in at the insert marker (only the clip track
-/// when it is armed). When all keys are
+/// that the keys track and the armed tracks play go in at the insert marker
+/// (only the notes of the clip track when the keys play it). When all keys are
 /// up, the chord goes into the clip and the marker moves one grid step.
 pub(super) fn step_input(
     controller: &Controller,
@@ -625,9 +625,9 @@ pub(super) fn step_input(
         state.step_chord.clear();
         return;
     }
-    // The notes of the clip track, or of all armed tracks when the clip
-    // track is not armed: the user can play into a clip of another track.
-    let own = controller.project().track(track).is_some_and(|t| t.armed);
+    // The notes of the clip track, or of all played tracks when the keys do
+    // not play the clip track: the user can play into a clip of another track.
+    let own = controller.live_tracks().contains(&track);
     let played: Vec<MidiEvent> = events
         .into_iter()
         .filter(|(_, from, _)| !own || *from == track)

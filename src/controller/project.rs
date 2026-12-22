@@ -867,6 +867,7 @@ impl Controller {
         self.history.clear();
         self.session.clear();
         self.record.clear();
+        self.keys.clear();
         self.set_midi_map(&midi_map);
         self.set_key_map(&key_map);
         self.automation.touches.clear();

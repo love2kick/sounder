@@ -80,7 +80,7 @@ pub enum Shortcut {
     ZoomToFit,
     /// Zoom to the selected clips.
     ZoomToSelection,
-    /// Make clips of the notes that the armed tracks played with no recording.
+    /// Make clips of the notes that the keys and the armed tracks played with no recording.
     CaptureMidi,
     /// Add a locator at the play position.
     AddLocator,
@@ -764,7 +764,7 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     (
         "Piano",
         "A to L, W E T Y U O P",
-        "Play the armed track (Ctrl+Shift+K: keyboard on or off)",
+        "Play the selected MIDI track and the armed tracks (Ctrl+Shift+K: keyboard on or off)",
     ),
     (
         "Device panel",

@@ -104,7 +104,7 @@ Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like
   sigchange <POSITION> <N>/<D>  Change the time signature from the bar at the position.
   sigdel <N>          Remove time signature change N.
   tempomap            Show the tempo points and the time signature changes.
-  capturemidi         Make clips of the notes that the armed tracks played with no recording.
+  capturemidi         Make clips of the notes that you played with no recording.
   grooves             Show the groove pool and the factory grooves.
   groove add <N>      Add factory groove N to the pool. `groove del <N>` removes groove N.
   groove extract <CLIP> [GRID] [STEPS]  Make a groove from a MIDI clip (default 1/16, 16 steps).
@@ -117,6 +117,7 @@ Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like
   redo                Do the last undone edit again.
   rec on|off          Start or stop the arrangement recording: the audio input goes to the
                       armed audio tracks, and the session clips that play go to the timeline.
+                      With no armed track, the notes of the keys track record.
 Notes (CLIP is a timeline clip like c3, or a slot TRACK:SCENE like 10:2;
 POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   notes <CLIP>        Show the notes of a MIDI clip with their numbers.
@@ -150,11 +151,13 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   exportsong <PATH>   Write the MIDI clips of the arrangement as one MIDI file (.mid):
                       one track for each MIDI track, with the tempo map.
   newclip <TRACK>:<SCENE>  Put an empty MIDI clip of one bar into a slot.
-  captureslot <TRACK>:<SCENE>  Make a clip in an empty slot of the notes that the armed
-                      track played while the transport ran.
+  captureslot <TRACK>:<SCENE>  Make a clip in an empty slot of the notes that you
+                      played on the track while the transport ran.
   recslot <TRACK>:<SCENE>  Record MIDI into an empty slot from the next grid step (after
                       the count-in from stop). `recslot` on the same slot ends it.
   cancelrec <TRACK>   Cancel the slot recording of a track: no clip comes of it.
+  overdubclip <TRACK>:<SCENE>  Record the notes that you play into this MIDI clip only. The clip
+                      plays. The same command ends the overdub.
   kit <TRACK> <PATH>  Load a drum kit file into the drum machine of a track.
   savekit <TRACK> <PATH>  Save the drum machine of a track as a kit file.
   step <CLIP> <PAD> <STEP> [VELOCITY]  Set a step of a drum clip (velocity 0 clears it).
@@ -256,7 +259,7 @@ CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
   plugins             Show the found plugins.
   rescan              Search the plugin folders again (~/.clap, /usr/lib/clap, CLAP_PATH, ~/.vst3, /usr/lib/vst3, VST3_PATH).
   addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
-  plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument and arm it.
+  plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument. The keys play it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
   presets <DEVICE>|<TRACK>  Show the presets of an effect or of an instrument.
   isolate <DEVICE>|<TRACK> on|off  Run a plugin in its own process (a crash does not stop Sounder).
@@ -267,9 +270,11 @@ CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
   importsyx <TRACK> <FILE>  Import a SysEx voice or bank as FM6 presets and load the first voice.
   exportsyx <TRACK> <FILE>  Save the voice of an FM6 track as a SysEx file.
   vstpreset <DEVICE>|<TRACK> load|save <FILE>  Load or save a .vstpreset file of a VST3 plugin.
-MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monitor in`):
+MIDI (a MIDI track plays its MIDI input when the keys play it or when it is armed, or always
+with `monitor in`):
+  keystrack <TRACK>   Let the keys (`note`, the MIDI inputs) play a MIDI track. It is not armed.
   miditrack synth|classic|patch|sampler|drums|rack|none
-                      Add a MIDI track with an instrument (or none) and arm it.
+                      Add a MIDI track with an instrument (or none). The keys play it.
                       `classic` is the first synth of Sounder.
   instrument <TRACK> synth|classic|patch|sampler|drums|rack|none
                       Replace or remove the instrument of a MIDI track.
@@ -278,7 +283,8 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   midiin <N> [off]    Open MIDI input port N, or close it. `midiin off` closes all inputs.
   midiout <N> [off]   Open MIDI output port N, or close it. `midiout off` closes all outputs.
   arm <TRACK> on|off  Arm a track for recording. More than one track can be armed.
-  monitor <TRACK> in|auto|off  Play the input (MIDI or input channels) always, when armed, or never.
+  monitor <TRACK> in|auto|off  Play the input (MIDI or input channels) always, when armed
+                      (or when the keys play the track), or never.
   midiroute <TRACK> in all|keyboard|<N> [CH|all|mpe]   Set the MIDI input port and channel.
                       `mpe`: an MPE controller (channel 1 for all notes, 2 to 16 one note each).
   midiroute <TRACK> out off|all|<N> [CH|mpe]       Set the MIDI output port and channel (mpe: a channel per note).
@@ -290,6 +296,7 @@ MIDI (a MIDI track plays its MIDI input when it is armed, or always with `monito
   bend <VALUE>        Send a pitch bend from -8192 to 8191 on the computer keyboard input.
   cc <N> <VALUE>      Send controller N (for example 1: mod wheel, 64: sustain) with a value.
   overdub on|off      Record the MIDI input of the armed tracks into the session clips that play.
+                      With no armed MIDI track, the keys track records.
   record <TRACK> <SCENE>   Record MIDI into an empty slot. `launch` on the slot ends it.
   recquant <Q>        Set the record quantization: none, 1/16, 1/8, 1/4, 1, 2 or 4.
   params <TRACK>      Show the instrument parameters of a MIDI track.
@@ -842,15 +849,19 @@ pub enum ConsoleCommand {
     RecordSlot(TrackId, usize),
     /// Cancel the slot recording of a track.
     CancelRecord(TrackId),
+    /// Start the overdub of the MIDI clip in a slot (track, scene index), or end it.
+    OverdubClip(TrackId, usize),
+    /// Let the keys play a MIDI track without the arm.
+    KeysTrack(TrackId),
     /// Set or clear a step of the step view (clip, pad index, step index, velocity or 0).
     Step(ClipRef, usize, usize, u8),
     /// Show the steps of a clip on a drum track.
     Steps(ClipRef),
     /// Turn the note repeat of a track on with a step in ticks, or off (`None`).
     NoteRepeat(TrackId, Option<f64>),
-    /// Start a note on the armed track (pitch, velocity).
+    /// Start a note on the keys track and the armed tracks (pitch, velocity).
     Note(u8, u8),
-    /// End a note on the armed track.
+    /// End a note on the keys track and the armed tracks.
     NoteOff(u8),
     /// Record MIDI into an empty slot (track, scene index).
     Record(TrackId, usize),
@@ -1689,6 +1700,11 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ClipRef::Slot(track, scene) => ConsoleCommand::RecordSlot(track, scene),
             ClipRef::Timeline(_) => return Err("Type `recslot <TRACK>:<SCENE>`.".into()),
         },
+        ("overdubclip", [slot]) => match parse_clip_ref(slot)? {
+            ClipRef::Slot(track, scene) => ConsoleCommand::OverdubClip(track, scene),
+            ClipRef::Timeline(_) => return Err("Type `overdubclip <TRACK>:<SCENE>`.".into()),
+        },
+        ("keystrack", [track]) => ConsoleCommand::KeysTrack(parse_track(track)?),
         ("cancelrec", [track]) => ConsoleCommand::CancelRecord(parse_track(track)?),
         ("newclip", [slot]) => match parse_clip_ref(slot)? {
             ClipRef::Slot(track, scene) => ConsoleCommand::NewClip(track, scene),
@@ -1983,7 +1999,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
             | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
             | "humanize" | "transform" | "generate" | "scale" | "midiloop" | "cropclip"
-            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "exportmidi" | "exportsong" | "kit" | "savekit" | "newclip" | "step" | "steps" | "noterepeat"
+            | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "overdubclip" | "keystrack" | "exportmidi" | "exportsong" | "kit" | "savekit" | "newclip" | "step" | "steps" | "noterepeat"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "mapkey" | "unmapkey" | "keys" | "presskey" | "tap" | "history" | "templates"
             | "savetemplate" | "template"
@@ -4651,6 +4667,14 @@ mod tests {
         assert_eq!(
             parse("cancelrec 2"),
             Ok(Some(ConsoleCommand::CancelRecord(TrackId(2))))
+        );
+        assert_eq!(
+            parse("overdubclip 2:3"),
+            Ok(Some(ConsoleCommand::OverdubClip(TrackId(2), 2)))
+        );
+        assert_eq!(
+            parse("keystrack 2"),
+            Ok(Some(ConsoleCommand::KeysTrack(TrackId(2))))
         );
         assert_eq!(
             parse("noterepeat 3 1/16"),

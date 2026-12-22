@@ -62,7 +62,7 @@ impl Controller {
             .pad_notes(track)
             .and_then(|notes| notes.get(pad).copied())
         {
-            // A pad plays like the MIDI input: it repeats and an armed track records it.
+            // A pad plays like the MIDI input: it repeats, and the keys track or an armed track records it.
             self.send(Command::PadNote(track, note.min(127), velocity.min(127)));
         }
     }

@@ -38,8 +38,8 @@ const SOLO_SAFE_HINT: &str = "Solo. Solo safe: plays while other return tracks a
      Ctrl+click: solo this channel only. Right-click: solo safe, MIDI learn.";
 
 /// The hint of the arm button of a MIDI track.
-const ARM_MIDI_HINT: &str =
-    "Arm: the track records its MIDI input. Ctrl+click arms more than one track.";
+const ARM_MIDI_HINT: &str = "Arm: the track records its MIDI input, and the keys play it. The selection does not \
+     arm a track. Ctrl+click arms more than one track.";
 
 /// The hint of the arm button of an audio track.
 const ARM_AUDIO_HINT: &str = "Arm: the arrangement recording records the audio input here";

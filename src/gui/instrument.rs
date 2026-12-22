@@ -51,8 +51,8 @@ pub fn sampler_at(ctx: &egui::Context, position: Pos2) -> Option<TrackId> {
 
 /// Show the instrument of a MIDI track. Add the actions of the user to `actions`.
 ///
-/// `keys` tells if the computer keyboard plays notes: an armed track then
-/// shows how to play. `preset_favorites` are the favourite browser items of the
+/// `keys` tells if the computer keyboard plays notes: the track that it plays
+/// then shows how to play. `preset_favorites` are the favourite browser items of the
 /// settings, for the preset browser of the synth header.
 pub fn show(
     ui: &mut Ui,
@@ -134,7 +134,7 @@ pub fn show(
         if header && !collapsed {
             keys_and_scope(ui, controller, track, instrument.kind, actions);
         }
-        if track.armed && keys && !collapsed {
+        if keys && !collapsed && controller.live_tracks().contains(&track.id) {
             ui.weak("Press A to K to play (Z and X: octave) · Ctrl+Shift+K: keys off.");
         }
     });
@@ -409,7 +409,8 @@ fn keys_and_scope(
     kind: InstrumentKind,
     actions: &mut Vec<Action>,
 ) {
-    piano(ui, track.id, track.armed, actions);
+    let played = controller.live_tracks().contains(&track.id);
+    piano(ui, track.id, played, actions);
     if kind == InstrumentKind::Synth2 {
         super::synth_panel::scope(ui, controller, track.id);
     }
@@ -425,9 +426,10 @@ const WHITE_KEY_WIDTH: f32 = 14.0;
 const PIANO_HEIGHT: f32 = 32.0;
 
 /// Show a piano strip of two octaves from the octave of the computer
-/// keyboard. A click plays a note on the instrument of the track. The held
+/// keyboard. A click plays a note on the instrument of the track. `played`
+/// tells if the computer keyboard plays the track. The held
 /// notes (mouse and computer keyboard) show in color.
-fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
+fn piano(ui: &mut Ui, track: TrackId, played: bool, actions: &mut Vec<Action>) {
     const WHITE: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
     const BLACK: [(i32, f32); 5] = [(1, 1.0), (3, 2.0), (6, 4.0), (8, 5.0), (10, 6.0)];
     let keys = ui
@@ -481,7 +483,7 @@ fn piano(ui: &mut Ui, track: TrackId, armed: bool, actions: &mut Vec<Action>) {
     }
     let lit = |pitch: i32| {
         now.is_some_and(|p| i32::from(p) == pitch)
-            || (armed && keys.held.iter().any(|p| i32::from(*p) == pitch))
+            || (played && keys.held.iter().any(|p| i32::from(*p) == pitch))
     };
     let painter = ui.painter_at(rect);
     let accent = ui.visuals().selection.bg_fill;

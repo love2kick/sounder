@@ -135,7 +135,7 @@ pub fn show(
             (
                 Monitor::Auto,
                 "Auto",
-                "Play the MIDI input when the track is armed",
+                "Play the MIDI input when the track is armed or has the keys (the selected track)",
             ),
             (Monitor::Off, "Off", "Never play the MIDI input"),
         ] {

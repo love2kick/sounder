@@ -677,6 +677,14 @@ fn midi_instruments_and_recording_need_no_allocation() {
             }
             120 => handle.send(Command::PlaySlotFrom(sampler, 0, 0.0)).unwrap(),
             150 => handle.send(Command::SetArmed(synth, false)).unwrap(),
+            // The keys move while notes are down, and a clip overdub starts.
+            165 | 175 | 185 => handle
+                .send(Command::SetKeys(sounder_engine::KeysInput {
+                    track: Some(if i == 175 { sampler } else { synth }),
+                    records: i == 165,
+                    overdub_slot: (i == 185).then_some(0),
+                }))
+                .unwrap(),
             130 => handle.send(Command::SetOverdub(true)).unwrap(),
             140 => handle
                 .send(Command::SetClock(sounder_engine::ClockSettings {

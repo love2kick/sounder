@@ -1127,6 +1127,7 @@ impl Controller {
     ///
     /// - The audio input, on each armed audio track.
     /// - The MIDI input, on each armed MIDI track (see [`super::midi_record`]).
+    ///   With no armed track: on the keys track (see [`super::keys`]).
     /// - The session clips that play, as timeline clips on their tracks.
     ///
     /// A start with the transport stopped starts the transport. A transport
@@ -1192,7 +1193,9 @@ impl Controller {
         }
         self.timeline.record_tracks = tracks;
         self.timeline.recording = true;
-        if self.project.tracks().iter().any(|t| t.armed && t.is_midi()) {
+        self.start_keys_take();
+        let mut midi = self.project.tracks().iter().filter(|t| t.is_midi());
+        if midi.any(|t| self.track_records(t.id)) {
             self.start_midi_take();
         }
         self.timeline.capture.clear();
@@ -1306,6 +1309,7 @@ impl Controller {
             self.capture_clip(track, capture, end);
         }
         self.end_midi_take(end);
+        self.end_keys_take();
         self.end_resample();
         let Some(recorder) = self.timeline.recorder.take() else {
             return;

@@ -197,14 +197,22 @@ the Help window at the keys of the view.
 
 The computer keyboard item in the status bar, for example
 `Keys: C3 · vel 100 → 12 Lead`, shows the octave of the A key, the velocity
-and the armed track that the keys play. Click it, or press Ctrl+Shift+K, to
-turn the computer keyboard on or off.
+and the track that the keys play. Click it, or press Ctrl+Shift+K, to turn the
+computer keyboard on or off.
 
-The keys follow the selection: a click on the header of a MIDI track arms it
-alone, so the keys play the track that you see. To keep the keys on one track,
-right-click "Keys" and turn on "Pin the keys to the armed track". The item then
-ends with "(pinned)". During an arrangement recording a click does not change
-the armed track.
+The keys follow the selection: a click on the header of a MIDI track lets the
+computer keyboard and the MIDI inputs play it. This track is the **keys
+track**. The selection does not arm the track: nothing records.
+
+- An armed track ("●") plays too. The item then shows it, for example
+  `→ 12 Lead + 1 armed`. To hear only the selected track, turn off "●" on the
+  other track. A project from an older version can open with an armed track.
+- To keep the keys on one track, right-click "Keys" and turn on "Pin the keys to
+  this track". The item then ends with "(pinned)".
+- During an arrangement recording a click does not move the keys. They move
+  when the recording ends.
+- While a slot records, or a clip has its overdub, the keys play that track.
+  Then they go back to the keys track.
 
 A new track selects itself: a track from the "+ Track" menu, the browser, a
 duplicate or an AI agent. Its device panel shows at once, for example the pads
@@ -230,9 +238,9 @@ Transport bar, from left to right:
 | Metronome        | Turn the metronome on or off.                                   |
 | Loop             | Turn the loop on or off. "bar" and "bars" set the first bar and the length of the loop. |
 | ●                | Start or stop the arrangement recording (Ctrl+R).               |
-| ● Overdub        | MIDI overdub into the session clips that play.                  |
+| ● Overdub        | MIDI overdub of the armed tracks into the session clips that play. With no armed MIDI track, the keys track records. For one clip only, use "●" on the clip (see [Session view](#4-session-view)). |
 | Record ⏷         | The options of a recording: count-in, record quantization, overdub, loop passes, punch in and out, open the clip after a slot recording. See [Recording takes](#recording-takes). |
-| Capture MIDI     | Make clips of the notes that the armed tracks played with no recording. See [Capture MIDI](#capture-midi). |
+| Capture MIDI     | Make clips of the notes that you played with no recording. See [Capture MIDI](#capture-midi). |
 | ● Automation     | Automation recording. While it is on, "Touch" or "Latch" next to it selects the mode. "Re-enable automation" shows when a manual change turned off a lane. |
 
 The File menu also has "Load files…" (Ctrl+I: each file goes into a new
@@ -702,14 +710,15 @@ slot is a dim plate with a thin border.
 | Clip name (right)     | Click: select the slot (white frame). Double-click: open the clip editor. Drag to another slot: move the clip. Ctrl+drag: copy the clip. Right-click: the slot menu. |
 
 An empty slot shows its actions when the pointer is on it. The first slot of
-the selected track without clips shows them always.
+the selected track without clips always shows "+ clip". An armed MIDI track
+always shows "● rec" in its empty slots.
 
 | Part of an empty slot | Mouse                                                       |
 |-----------------------|-------------------------------------------------------------|
 | ■ (left)              | Stop the clip of the track at the next grid step.            |
 | + clip (MIDI track)   | Make an empty MIDI clip of one bar and open it in the clip editor. |
 | + file… (audio track) | Load an audio file or a MIDI file into the slot.             |
-| ● rec (armed MIDI track) | Click: record into the slot (see [MIDI, instruments and recording](#8-midi-instruments-and-recording)). A second click ends the recording. A double-click makes an empty clip. |
+| ● rec (MIDI track)    | Click: record the notes that you play into the slot (see [MIDI, instruments and recording](#8-midi-instruments-and-recording)). A second click ends the recording. A double-click makes an empty clip. |
 | All of the slot       | Drop target for clips, files and browser items. Right-click: the slot menu. |
 
 A clip that you drag onto a full slot replaces its clip. An audio clip can
@@ -1032,8 +1041,8 @@ Clip loop and warp:
 
 Arrangement recording ("● Rec" or `rec on` in the console):
 
-1. Arm the audio tracks that record the input ("●" in the track header or
-   "●" in the mixer).
+1. Arm the tracks that record ("●" in the track header or in the mixer). With
+   no armed track, the notes of the keys track record, and a message tells it.
 2. Push "● Rec". If the transport is stopped, it starts.
 3. The audio input goes into a WAV file (32-bit float) in the recording
    folder. The session clips that you launch go to the timeline of their tracks.
@@ -1081,7 +1090,8 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 
 ### Capture MIDI
 
-Arm a MIDI track and play while the transport runs, with no recording. Then
+Select a MIDI track and play while the transport runs, with no recording. It
+needs no arm. An armed track gives its notes too. Then
 click "Capture MIDI" in the transport bar (Ctrl+Shift+C). Sounder makes a clip of
 the notes, from the bar line before the first note to the bar line after the
 last note. With the loop on, the last pass of the loop goes into the clip.
@@ -1556,9 +1566,9 @@ selection. "Replace the notes in the range" removes the old notes there first.
 Step input puts notes into the clip one grid step at a time while the
 transport stops.
 
-1. Arm the track of the clip, or another MIDI track with your keyboard. If
-   the track of the clip is armed, only its notes go in. Else the notes of
-   all armed tracks go in.
+1. Select the track of the clip, or another MIDI track with your keyboard. If
+   the keys play the track of the clip, only its notes go in. Else the notes of
+   the keys track and of all armed tracks go in.
 2. Click "Step" in the toolbar (Ctrl+Shift+E). The insert marker becomes a
    yellow band of one step. Click in the notes to move it.
 3. Play a note or a chord on a MIDI keyboard or the computer keyboard piano.
@@ -1598,10 +1608,10 @@ tool "Scale step" and the generators use it.
 
 Sounder records in two ways:
 
-- MIDI into a clip slot of an armed MIDI track, or into the session clip
-  that plays ("Overdub"), see below.
+- MIDI into a clip slot of a MIDI track, or into a session clip ("Overdub"),
+  see below. The track needs no arm.
 - MIDI onto the timeline of the armed MIDI tracks during the arrangement
-  recording. If the transport loop wraps, the clip covers the loop range and
+  recording. With no armed track, the keys track records. If the transport loop wraps, the clip covers the loop range and
   keeps the notes of all passes (loop record). Turn off "Loop record keeps
   all passes" in the "Record ⏷" menu to keep only the last pass.
 - Audio from an input device onto the armed audio tracks of the timeline,
@@ -1620,9 +1630,10 @@ output.
 Each MIDI track has these MIDI settings (mixer strip):
 
 - ● (arm): the track records its MIDI input. A click arms only this MIDI
-  track. Ctrl+click arms more than one track.
+  track. Ctrl+click arms more than one track. Only "●", the track menu, a
+  control surface or a command arms a track. A selection and a new track do not.
 - Monitor In / Auto / Off: the track plays its MIDI input always, only when
-  it is armed (default), or never.
+  it is armed or is the keys track (default), or never.
 - In: the input port ("All ports", "Computer keyboard" or one open port) and
   the channel ("All ch.", 1 to 16, or "MPE").
 - "MPE" is for an MPE controller (lower zone). Channel 1 is for all notes. Each
@@ -1657,11 +1668,11 @@ connections.
 
 | Control (window)        | Function                                                   |
 |-------------------------|------------------------------------------------------------|
-| + Track → Add MIDI track | Add a MIDI track with an instrument or without one. The new track is armed. A right-click on a track header inserts it after that track. |
+| + Track → Add MIDI track | Add a MIDI track with an instrument or without one. The keys play the new track. It is not armed. A right-click on a track header inserts it after that track. |
 | ● (track header, mixer) | Arm the track. A click arms only this MIDI track, Ctrl+click arms more tracks. |
 | In / Auto / Off, In, Out (mixer) | The monitor setting and the MIDI routes of the track. |
 | ● (transport bar)       | Start or stop the arrangement recording (Ctrl+R). |
-| ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. The clips continue to play. A track with no session clip that plays records its controller values into the timeline MIDI clip at the play position. |
+| ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. With no armed MIDI track, the keys track records. The clips continue to play. A track with no session clip that plays records its controller values into the timeline MIDI clip at the play position. |
 | Record ⏷ (transport bar) | All options of a recording: count-in, quantization of the recorded notes, overdub, "Loop record keeps all passes", punch in and out, "Open the clip after a slot recording". |
 | Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a control sets the default value. |
 | Sample zone (sampler)   | Drop an audio file on it, or click it to load a sample. The root note (default C4) plays the sample at the original speed. |
@@ -1723,7 +1734,7 @@ Make an empty MIDI clip:
 
 - Session view: click "+ clip" in an empty slot of a MIDI track (the text
   shows when the pointer is on the slot). The slot gets a clip of one bar,
-  and the clip editor opens it. A double-click on "● rec" of an armed track
+  and the clip editor opens it. A double-click on "● rec"
   does the same: the first click starts a recording, the double-click
   cancels it. A free row under the last scene becomes a scene.
 - Arrangement view: double-click an empty place of a MIDI track. The clip
@@ -1735,8 +1746,9 @@ Make an empty MIDI clip:
 
 Recording into a clip slot:
 
-1. Arm a MIDI track.
-2. Click "● rec" in an empty slot of the track. The recording starts at the
+1. Move the pointer to an empty slot of a MIDI track. "● rec" shows. The track
+   needs no arm and no selection.
+2. Click "● rec". The recording starts at the
    next grid step ("◌ Record at grid"). With the transport stopped, the
    count-in of the "Record ⏷" menu plays first: the slot and the position
    display show the beats that are left ("3…", "2…", "1…"). Then the
@@ -1746,6 +1758,20 @@ Recording into a clip slot:
 5. The new clip goes into the slot and continues to play in a loop. The clip
    length is the recording length. The clip editor opens the clip ("Open the
    clip after a slot recording" in the "Record ⏷" menu, on by default).
+
+From the click to the end of the recording, the keys play the track of the slot,
+also when they are pinned to another track. The notes go only into this slot.
+Then the keys go back to their track. The arm of the tracks does not change.
+
+Overdub into one clip:
+
+1. Move the pointer to a MIDI clip in a slot. "●" shows at the right end of the
+   clip. The slot menu has the same function: "● Overdub".
+2. Click "●". The clip starts at the next grid step if it does not play. "●"
+   stays red.
+3. Play notes. They go into this clip only, with the record quantization.
+4. Click "●" again to end the overdub. The clip continues to play. The overdub
+   also ends when the clip stops.
 
 - Record quantization ("Record ⏷" in the transport bar, or "Also when you
   record" in the quantize settings of the clip editor, Ctrl+Shift+U): the
@@ -2941,7 +2967,7 @@ The pad view (device panel of a drum track):
 - The factory presets "Industrial kit", "Hardcore kit", "Electro kit" and
   "Acoustic-ish kit" load the kits in `demo/kits`: the pad values and the
   samples of all pads. The samples load in the background.
-- To play the pads with the computer keyboard, arm the drum track and press
+- To play the pads with the computer keyboard, select the drum track and press
   `Z` one time: the `A` key plays C2 (pad 1).
 
 Pad parameters:
@@ -3103,7 +3129,7 @@ parameter groups.
 
 | Control            | Function                                                        |
 |--------------------|-----------------------------------------------------------------|
-| Channel (menu)     | In the title row of the detail area. Select the channel: a track, a return track or the master. At the start, the armed track. The color bar is the track color. The text after the menu shows the instrument (with its preset) and the number of effects. Each channel keeps its scroll position of the chain. |
+| Channel (menu)     | In the title row of the detail area. Select the channel: a track, a return track or the master. At the start, the armed track or the first track. The color bar is the track color. The text after the menu shows the instrument (with its preset) and the number of effects. Each channel keeps its scroll position of the chain. |
 | Chain strip        | A chain with two or more devices shows a row of small boxes under the title row: the power state (● on, ○ off), the name and the meter of each device. Click a box to select the device and scroll the chain to it. Drag a box onto another box to move the device there (Ctrl at the drop makes a copy). |
 | + Add effect       | Add a device at the end of the chain. The large "+" at the end of the chain does the same. Its menu also has "Paste device" when you copied a device. |
 | Search field       | The add menus for effects and instruments start with a search field. Type a part of the name to show only the items that have it. |
@@ -3423,7 +3449,7 @@ The instrument box of a MIDI track has two rows under its title:
 - A piano strip of two octaves from the octave of the computer keyboard (`Z`
   and `X` change it). Click a key to play the instrument of this track. The
   keys that play now are colored: the mouse key, and the computer keys while
-  the track is armed.
+  they play this track.
 
 ### CLAP plugins
 
@@ -3459,7 +3485,7 @@ In the window:
 | Control                      | Function                                              |
 |------------------------------|-------------------------------------------------------|
 | + Add effect → CLAP plugins  | Add a plugin effect at the end of the chain.          |
-| + Track → Add MIDI track → CLAP plugins | Add a MIDI track with a plugin instrument. The new track is armed. |
+| + Track → Add MIDI track → CLAP plugins | Add a MIDI track with a plugin instrument. The keys play the new track. |
 | Rescan plugins               | Search the plugin folders again (in both menus).      |
 | Open window                  | Open the plugin window (only for plugins with a window). |
 | Presets menu                 | Load a preset. The menu shows the factory presets, then your presets. |
@@ -4535,7 +4561,7 @@ Timeline. `<CLIP>` is a clip ID like `c3` (`clips` shows them). `<POS>` is
 | `tempopoint <POSITION> <BPM> [ramp]`, `tempodel <N>` | Add or remove a tempo point.     |
 | `sigchange <POSITION> <N>/<D>`, `sigdel <N>` | Add or remove a time signature change.  |
 | `tempomap`                     | Show the tempo points and the time signature changes.    |
-| `capturemidi`                  | Make clips of the notes that the armed tracks played with no recording. |
+| `capturemidi`                  | Make clips of the notes that you played with no recording. |
 | `grooves`, `groove add\|del\|extract\|commit\|live …` | Show and edit the groove pool, commit a groove into a clip, set the live groove of a clip. |
 | `curve <OWNER> <TARGET> <POINT> <CURVE>` | Bend the segment after an automation point (-0.95 to 0.95). |
 | `dupclips`, `delclips`, `moveclips <BEATS> <ROWS>` with clips | Edit more than one clip. |
@@ -4631,7 +4657,7 @@ these names:
 | `plugins`                        | Show the found CLAP plugins with their numbers and the files that did not load. |
 | `rescan`                         | Search the plugin folders again.                   |
 | `addplugin <CHANNEL> <PLUGIN>`   | Add a plugin effect. PLUGIN is a number from `plugins` or a plugin ID. |
-| `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument and arm it. |
+| `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument. The keys play it. |
 | `window <DEVICE>`, `window <TRACK>` | Open the window of a plugin effect or of a plugin instrument. |
 | `isolate <DEVICE> on\|off`, `isolate <TRACK> on\|off` | Run a plugin in its own process, or in the Sounder process. |
 | `restartplugin <DEVICE>`, `restartplugin <TRACK>` | Start a crashed plugin process again with the last state. Add `defaults` to start it with the default values and without the state. |
@@ -4650,15 +4676,16 @@ MIDI:
 
 | Command                          | Function                                                  |
 |----------------------------------|-----------------------------------------------------------|
-| `miditrack synth\|classic\|patch\|sampler\|drums\|rack\|none` | Add a MIDI track with an instrument (or none) and arm it. `classic` is the classic synth, `patch` a Sounder Patch. |
+| `miditrack synth\|classic\|patch\|sampler\|drums\|rack\|none` | Add a MIDI track with an instrument (or none). The keys (`note`, the MIDI inputs) play it. `classic` is the classic synth, `patch` a Sounder Patch. |
 | `instrument <TRACK> synth\|classic\|patch\|sampler\|drums\|rack\|none` | Replace or remove the instrument of a MIDI track. |
 | `patch <TRACK>\|<DEVICE> [COMMAND]` | Show or change the patch of a Sounder Patch instrument or effect: `kinds`, `add`, `remove`, `connect`, `disconnect`, `set`, `code`, `name`, `voicing`, `voices`, `knob`, `load`, `save`, `clear`, `arrange`, `panel`, `sample` (see "Sounder Patch"). |
 | `convertsynth <TRACK>` | Change the classic synth of a track into the synth with the same settings. |
 | `mididevices`                    | Show the MIDI input and output ports with their numbers.  |
 | `midiin <N> [off]`               | Open MIDI input port N, or close it. `midiin off` closes all inputs. |
 | `midiout <N> [off]`              | Open MIDI output port N, or close it. `midiout off` closes all outputs. |
+| `keystrack <TRACK>`              | Let the keys (`note`, the MIDI inputs) play a MIDI track. It is not armed. |
 | `arm <TRACK> on\|off`            | Arm a track for recording. More than one track can be armed. |
-| `monitor <TRACK> in\|auto\|off`  | Play the input (MIDI or input channels) always, when armed, or never. |
+| `monitor <TRACK> in\|auto\|off`  | Play the input (MIDI or input channels) always, when armed (or when the keys play the track), or never. |
 | `midiroute <TRACK> in all\|keyboard\|<N> [CH\|all\|mpe]` | Set the MIDI input port and channel of a track. `mpe`: an MPE controller. |
 | `midiroute <TRACK> out off\|all\|<N> [CH\|mpe]` | Set the MIDI output port and channel of a track. `mpe`: a channel for each note. |
 | `sendout <TRACK> on\|off`        | Send the MIDI of a track to all output ports on channel 1, or stop it. |
@@ -4668,14 +4695,15 @@ MIDI:
 | `noteoff <PITCH>`                | End a note on the computer keyboard input.                |
 | `bend <VALUE>`                   | Send a pitch bend from −8192 to 8191.                     |
 | `cc <N> <VALUE>`                 | Send controller N with a value (1: mod wheel, 64: sustain). |
-| `overdub on\|off`                | Record the MIDI input of the armed tracks into the session clips that play. |
+| `overdub on\|off`                | Record the MIDI input of the armed tracks into the session clips that play. With no armed MIDI track, the keys track records. |
+| `overdubclip <TRACK>:<SCENE>`    | Record the notes that you play into this MIDI clip only. The clip plays. The same command ends the overdub. |
 | `record <TRACK> <SCENE>`         | Record into an empty slot from the next grid step. `launch <TRACK> <SCENE>` ends the recording. |
 | `recquant <Q>`                   | Set the record quantization: `none`, `1/16`, `1/8`, `1/4`, `1`, `2` or `4`. |
 | `params <TRACK>`                 | Show the instrument parameters with their numbers and ranges. |
 | `param <TRACK> <N> <VALUE>`      | Set instrument parameter N, for example `param 10 4 800` (cutoff 800 Hz). |
 | `sample <TRACK>[:<PAD>] <PATH>`  | Load a sample into the sampler of a track, or into a drum pad (1 to 16), for example `sample 11:3 snare.wav`. |
 | `newclip <TRACK>:<SCENE>`        | Put an empty MIDI clip of one bar into a slot.            |
-| `captureslot <TRACK>:<SCENE>`    | Make a clip in an empty slot of the notes that the armed track played while the transport ran. |
+| `captureslot <TRACK>:<SCENE>`    | Make a clip in an empty slot of the notes that you played on the track while the transport ran. |
 | `recslot <TRACK>:<SCENE>`        | Record MIDI into an empty slot from the next grid step, after the count-in from stop. `recslot` on the same slot ends the recording. |
 | `cancelrec <TRACK>`              | Cancel the slot recording of a track: no clip comes of it. |
 | `kit <TRACK> <PATH>`             | Load a drum kit file into the drum machine of a track.    |

@@ -2358,7 +2358,7 @@
             },
             {
               "const": "auto",
-              "description": "Only when the track is armed.",
+              "description": "Only when the track is armed, or when the keys play it (the selected\nMIDI track of the window).",
               "type": "string"
             },
             {

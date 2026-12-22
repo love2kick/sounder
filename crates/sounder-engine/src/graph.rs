@@ -48,7 +48,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rtrb::Producer;
-use sounder_core::midi::MidiEvent;
+use sounder_core::midi::{BEND_CENTER, ControlKind, MidiEvent};
 use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TempoTimeline, TimeSignature};
 use sounder_dsp::{
     DelayLine, DrumMachine, ExternalInstrument, Instrument, Sampler, SamplerZone, SmoothedValue,
@@ -233,8 +233,69 @@ struct TrackContext<'a> {
     record_midi: bool,
     /// Tells if the armed MIDI tracks record into the session clips that play.
     overdub: bool,
+    /// The track that the live MIDI input plays without the arm.
+    keys: KeysInput,
+    /// Tells if a track records into a slot or waits for it: these tracks
+    /// take the live input in place of the keys track.
+    slot_records: bool,
     /// The sample rate in Hz.
     sample_rate: f64,
+}
+
+/// The track that the live MIDI input plays without the arm: the keys track.
+///
+/// The computer keyboard and the MIDI input devices play this track and the
+/// armed tracks. While a track records into a slot, the live input goes to that
+/// track in place of the keys track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeysInput {
+    /// The keys track, or `None`.
+    pub track: Option<TrackId>,
+    /// Tells if the keys track records the arrangement take and the overdub
+    /// like an armed track. Else its notes go only to "Capture MIDI".
+    pub records: bool,
+    /// The slot (scene index) of the keys track whose clip gets the notes
+    /// while it plays, or `None`.
+    pub overdub_slot: Option<usize>,
+}
+
+/// The live MIDI input of one track.
+#[derive(Debug, Clone, Copy, Default)]
+struct LiveInput {
+    /// Tells if the track takes the live input: it is armed, the keys track,
+    /// or it records into a slot.
+    takes: bool,
+    /// Tells if the track plays the live input.
+    plays: bool,
+    /// The live notes that did not end yet: bit `n` is pitch `n`.
+    held: u128,
+    /// Tells if the sustain pedal of the live input is down.
+    pedal: bool,
+    /// Tells if the pitch bend of the live input is not in the center.
+    bend: bool,
+}
+
+/// The controller of the sustain pedal.
+const SUSTAIN_PEDAL: ControlKind = ControlKind::Cc(64);
+
+impl LiveInput {
+    /// Keep what `event` leaves behind: a held note, the pedal or the pitch bend.
+    fn follow(&mut self, event: MidiEvent) {
+        match event {
+            MidiEvent::NoteOn { pitch, velocity } if velocity > 0 => self.held |= note_bit(pitch),
+            MidiEvent::NoteOn { pitch, .. } | MidiEvent::NoteOff { pitch, .. } => {
+                self.held &= !note_bit(pitch);
+            }
+            MidiEvent::Control { kind, value } if kind == SUSTAIN_PEDAL => {
+                self.pedal = value >= 64;
+            }
+            MidiEvent::Control {
+                kind: ControlKind::PitchBend,
+                value,
+            } => self.bend = value != BEND_CENTER,
+            MidiEvent::Control { .. } => {}
+        }
+    }
 }
 
 impl TrackContext<'_> {
@@ -290,6 +351,8 @@ struct TrackNode {
     midi: bool,
     /// Tells if the track records the MIDI input.
     armed: bool,
+    /// The live MIDI input of the track in this block.
+    live: LiveInput,
     /// When the track plays the MIDI input.
     monitor: Monitor,
     /// The MIDI input route of the model. [`RenderGraph::set_midi_ports`] finds its port.
@@ -483,6 +546,8 @@ pub struct RenderGraph {
     record_midi: bool,
     /// Tells if the armed MIDI tracks record into the session clips that play.
     overdub: bool,
+    /// The track that the live MIDI input plays without the arm.
+    keys: KeysInput,
 }
 
 impl std::fmt::Debug for RenderGraph {
@@ -683,6 +748,7 @@ pub fn compile_with(
                 midi_players,
                 midi: track.is_midi(),
                 armed: track.armed,
+                live: LiveInput::default(),
                 monitor: track.monitor,
                 input_port: track.midi_input.port.as_ref().map(|_| NO_PORT),
                 input_route: track.midi_input.clone(),
@@ -854,6 +920,7 @@ pub fn compile_with(
         scene_map: None,
         edited_slots: Vec::new(),
         record_midi: false,
+        keys: KeysInput::default(),
         overdub: false,
     });
     graph.connect_sidechains(project, &routing, &instrument_latencies, return_latency);
@@ -1247,6 +1314,7 @@ impl RenderGraph {
                 // The running instrument holds the notes of the old graph.
                 track.held_notes = previous.held_notes;
             }
+            track.live = previous.live;
             track.devices.take_state_from(&mut previous.devices);
             track.compensation.copy_state_from(&previous.compensation);
             // The notes of an MPE output keep their channels, so their ends go to the same channel.
@@ -1287,6 +1355,7 @@ impl RenderGraph {
         }
         self.record_midi = old.record_midi;
         self.overdub = old.overdub;
+        self.keys = old.keys;
         // Tell the devices the tempo at the next frame.
         self.tempo = 0.0;
         // Read the automation at the next frame.
@@ -1473,20 +1542,23 @@ impl RenderGraph {
     }
 
     /// Arm a track for the MIDI recording, or disarm it. A track that stops
-    /// to play its input ends the notes of its instrument.
+    /// to play its input ends the live notes in the next block.
     pub(crate) fn set_armed(&mut self, track: TrackId, armed: bool) {
         if let Some(node) = self.track_mut(track) {
-            let monitor = node.monitor;
-            node.set_input_state(armed, monitor);
+            node.armed = armed;
         }
     }
 
     /// Change when a track plays its MIDI input.
     pub(crate) fn set_monitor(&mut self, track: TrackId, monitor: Monitor) {
         if let Some(node) = self.track_mut(track) {
-            let armed = node.armed;
-            node.set_input_state(armed, monitor);
+            node.monitor = monitor;
         }
+    }
+
+    /// Change the track that the live MIDI input plays without the arm.
+    pub(crate) fn set_keys(&mut self, keys: KeysInput) {
+        self.keys = keys;
     }
 
     /// Record the MIDI input of the armed tracks for the arrangement, or stop it.
@@ -1541,6 +1613,15 @@ impl RenderGraph {
     pub(crate) fn cancel_record(&mut self, track: TrackId) {
         if let Some(lane) = self.session_mut(track) {
             lane.cancel_record();
+        }
+    }
+
+    /// Cancel the slot recordings that wait for their start.
+    pub(crate) fn cancel_waiting_records(&mut self) {
+        for track in &mut self.tracks {
+            if track.session.recording_slot().is_none() && track.session.takes_record() {
+                track.session.cancel_record();
+            }
         }
     }
 
@@ -1815,6 +1896,8 @@ impl RenderGraph {
             returns: self.returns.len(),
             record_midi: self.record_midi,
             overdub: self.overdub,
+            keys: self.keys,
+            slot_records: self.tracks.iter().any(|t| t.session.takes_record()),
             sample_rate: f64::from(self.sample_rate),
         };
         let info = transport_info(first, input.signature, f64::from(self.sample_rate));
@@ -2262,6 +2345,7 @@ impl TrackNode {
         let frames = input.transports.len().min(MAX_BLOCK);
         self.routed.clear();
         self.track_midi_cursor = 0;
+        self.follow_live_input(context);
         if self.sleeps(context, frames) {
             self.direct_out[..frames].fill((0.0, 0.0));
             self.send_out[..frames * context.returns].fill((0.0, 0.0));
@@ -2816,9 +2900,10 @@ impl TrackNode {
 
     /// Give a MIDI input message to the track if its input route accepts it.
     ///
-    /// The track plays the event if its monitor setting allows it. An armed
-    /// track records the event while it records a slot or the arrangement,
-    /// and during an overdub of the session clip that plays.
+    /// The track plays the event if it takes the live input (see
+    /// [`TrackNode::follow_live_input`]) and its monitor setting allows it. It
+    /// records the event while it records a slot or the arrangement, and
+    /// during an overdub of the session clip that plays.
     fn midi_input(
         &mut self,
         input: &ScheduledMidi,
@@ -2854,7 +2939,8 @@ impl TrackNode {
         transport: &TransportFrame,
         context: &TrackContext<'_>,
     ) {
-        if self.monitor.plays(self.armed) {
+        if self.live.plays {
+            self.live.follow(event);
             self.repeat.live(event, &mut self.notes);
         }
         self.record_event(event, transport, context);
@@ -2875,26 +2961,33 @@ impl TrackNode {
     }
 
     /// Keep an event of the live input for the recording, the overdub, "Capture
-    /// MIDI" or the step input, if the track is armed.
+    /// MIDI" or the step input, if the track takes the live input.
     fn record_event(
         &mut self,
         event: MidiEvent,
         transport: &TransportFrame,
         context: &TrackContext<'_>,
     ) {
-        if !self.armed || self.recorded.len() >= TRACK_RECORD_CAPACITY {
+        if !self.live.takes || self.recorded.len() >= TRACK_RECORD_CAPACITY {
             return;
         }
         let mut captured = false;
         let mut step = false;
-        let overdub = if self.session.recording_slot().is_some() || context.record_midi {
+        let keys = context.keys.track == Some(self.id);
+        // The keys track is not armed: it records only if the user asked for it.
+        let records = self.armed || (keys && context.keys.records);
+        let phase = self
+            .session
+            .playing_phase(transport.position, transport.samples_per_tick);
+        let own_clip = phase.filter(|&(slot, _)| keys && context.keys.overdub_slot == Some(slot));
+        let overdub = if self.session.recording_slot().is_some() {
             None
-        } else if context.overdub
-            && let Some(phase) = self
-                .session
-                .playing_phase(transport.position, transport.samples_per_tick)
-        {
-            Some(phase)
+        } else if own_clip.is_some() {
+            own_clip
+        } else if context.record_midi && records {
+            None
+        } else if context.overdub && records && phase.is_some() {
+            phase
         } else if transport.playing {
             // No recording: keep the event for "Capture MIDI".
             captured = true;
@@ -2913,18 +3006,42 @@ impl TrackNode {
         });
     }
 
-    /// Change the arm and the monitor setting. A track that stops to play its
-    /// input ends the notes of its instrument.
-    fn set_input_state(&mut self, armed: bool, monitor: Monitor) {
-        if self.monitor.plays(self.armed)
-            && !monitor.plays(armed)
-            && let Some(instrument) = &mut self.instrument
-        {
-            instrument.instrument.release_all();
-            self.held_notes = 0;
+    /// Find if the track takes and plays the live MIDI input in this block.
+    ///
+    /// An armed track takes it, and the keys track. While a track records into
+    /// a slot, or waits for it, that track takes the input in place of the keys
+    /// track. A track that stops to play the input ends its live notes: the
+    /// note ends go through the note repeat, the MIDI devices and the MIDI
+    /// output. The notes of the clips go on.
+    fn follow_live_input(&mut self, context: &TrackContext<'_>) {
+        let keys = if context.slot_records {
+            self.session.takes_record()
+        } else {
+            context.keys.track == Some(self.id)
+        };
+        self.live.takes = self.midi && (self.armed || keys);
+        let plays = self.midi && self.monitor.plays(self.live.takes);
+        if self.live.plays && !plays {
+            for pitch in 0..128 {
+                if self.live.held & note_bit(pitch) != 0 {
+                    self.repeat
+                        .live(MidiEvent::note_off(pitch), &mut self.notes);
+                }
+            }
+            for (moved, kind, rest) in [
+                (self.live.pedal, SUSTAIN_PEDAL, 0),
+                (self.live.bend, ControlKind::PitchBend, BEND_CENTER),
+            ] {
+                if moved {
+                    self.notes.push(MidiEvent::Control { kind, value: rest });
+                }
+            }
+            self.live = LiveInput {
+                takes: self.live.takes,
+                ..LiveInput::default()
+            };
         }
-        self.armed = armed;
-        self.monitor = monitor;
+        self.live.plays = plays;
     }
 
     /// Read the automation at `position` (ticks) and set the parameters.

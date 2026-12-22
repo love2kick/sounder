@@ -1199,7 +1199,8 @@ pub struct SamplerWarpArgs {
 pub enum MonitorMode {
     /// Always, also when the track is not armed.
     In,
-    /// Only when the track is armed.
+    /// Only when the track is armed, or when the keys play it (the selected
+    /// MIDI track of the window).
     Auto,
     /// Never. An armed track records the input but does not play it.
     Off,

@@ -45,6 +45,7 @@ mod drums;
 mod edits;
 mod feedback;
 mod hardware;
+mod keys;
 mod load;
 #[cfg(test)]
 mod message_style;
@@ -233,6 +234,8 @@ pub struct Controller {
     midi: MidiIo,
     /// The MIDI recordings in progress and the overdub.
     record: midi_record::RecordState,
+    /// The keys track and the overdub of one clip.
+    keys: keys::KeysState,
     /// The MIDI clock output and the clock follow.
     clock: routing::ClockState,
     learn: midi::Learn,
@@ -314,6 +317,7 @@ impl Controller {
             play_owner: agent_marks::PlayOwner::Person,
             midi: MidiIo::new(),
             record: midi_record::RecordState::default(),
+            keys: keys::KeysState::default(),
             clock: routing::ClockState::default(),
             learn: midi::Learn::default(),
             surfaces: surfaces::Surfaces::default(),
@@ -440,6 +444,8 @@ impl Controller {
         // The new engine starts without the MIDI states that are not in the project.
         self.send_clock_settings();
         self.send(Command::SetOverdub(self.overdub()));
+        self.keys.engine_restarted();
+        self.sync_keys();
         self.send_scope();
         if self.timeline.recording {
             self.send(Command::SetRecordMidi(true));
@@ -1473,6 +1479,8 @@ impl Controller {
             }
             self.send(Command::SwapGraph(graph));
         }
+        // An undo or a removed track can change the keys track.
+        self.sync_keys();
         self.refresh_warp();
         self.load_impulses();
     }
@@ -1565,6 +1573,7 @@ impl Controller {
         }
         for (track, lane) in sessions {
             self.capture_session(track, &lane);
+            self.follow_clip_overdub(track, &lane);
         }
         if stops {
             // A transport stop ends the arrangement recording.

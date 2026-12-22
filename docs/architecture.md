@@ -217,10 +217,23 @@ The text names the development phase that added or measured a function
    An input route with MPE maps the pitch bend, CC 74 and the pressure of
    the note channels 2 to 16 to the note of the channel (`MpeInput`:
    `NoteBend`, `NoteSlide` and `PolyPressure` of that note). The track plays
-   the events if its monitor setting allows it (In, or Auto and armed). An
-   armed track records them for a slot, for the arrangement recording or for
-   an overdub. While the transport stops, an armed track reports them for the
-   step input of the clip editor.
+   the events if its monitor setting allows it: In, or Auto on a track that
+   takes the live input. These tracks take it:
+   - The armed tracks. They record the events for the arrangement recording or
+     for an overdub.
+   - The keys track: the MIDI track that the selection gives to the keys
+     (`Command::SetKeys` with `KeysInput`, `src/controller/keys.rs`). It is not
+     armed and it is not in the project file. It records a take or an overdub
+     only when `KeysInput::records` is on (no track is armed), or into one clip
+     (`overdub_slot`).
+   - A track that records into a slot, or waits for it, in place of the keys
+     track. The engine finds this in each block from the session lanes, so each
+     end of the recording gives the keys back.
+
+   A track that stops to take the input ends its live notes, the sustain pedal
+   and the pitch bend (`TrackNode::follow_live_input`). The notes of the clips go
+   on. All other events of these tracks are for "Capture MIDI", or for the step
+   input of the clip editor while the transport stops.
 4. The MIDI clip players (timeline and session) give notes and controller
    values at the read-ahead position. A looped clip plays from 0 to its
    length one time, then repeats from its loop start. The player skips muted
@@ -1389,6 +1402,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
+| `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |

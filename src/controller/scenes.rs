@@ -645,6 +645,8 @@ impl Controller {
     /// the clips that play in their rows with `map` (see [`scene_map`]).
     pub(super) fn rebuild_after_scene_change(&mut self, map: Vec<Option<usize>>) {
         self.remap_capture(&map);
+        self.remap_overdub_content(&map);
+        self.remap_clip_overdub(&map);
         // The engine reports the new rows later: show them now.
         let new = |scene: usize| map.get(scene).copied().flatten();
         for lane in self.session.values_mut() {
@@ -664,6 +666,7 @@ impl Controller {
             graph.set_scene_map(map);
             self.send(Command::SwapGraph(graph));
         }
+        self.sync_keys();
     }
 
     /// Keep the selected scene in the scene list after a change of the scenes.

@@ -1159,6 +1159,7 @@ fn toolbar(
             .add(record)
             .hint(
                 "Arrangement recording: the audio input goes to the armed audio tracks, \
+                 the notes to the armed MIDI tracks (with no armed track: to the keys track), \
                  and the session clips that play go to the timeline",
             )
             .clicked()

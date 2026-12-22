@@ -332,6 +332,9 @@ pub enum Action {
     MidiOutputRoute(TrackId, Option<MidiOutputRoute>),
     /// Turn the overdub into the session clips that play on or off.
     Overdub(bool),
+    /// Record the notes of the keys into the MIDI clip of a slot (track,
+    /// scene index), or end this overdub.
+    OverdubClip(TrackId, usize),
     /// Record into an empty clip slot (track, scene index).
     RecordSlot(TrackId, usize),
     /// Cancel the slot recording of a track that waits or runs. No clip comes of it.
@@ -349,9 +352,9 @@ pub enum Action {
     /// Copy the clips of slots (track, scene index) to the timeline at the play
     /// position, one pass each, in one undo step.
     CopyToArrangement(Vec<(TrackId, usize)>),
-    /// Start a note on the armed track (pitch, velocity).
+    /// Start a note on the keys track and the armed tracks (pitch, velocity).
     NoteOn(u8, u8),
-    /// End a note on the armed track.
+    /// End a note on the keys track and the armed tracks.
     NoteOff(u8),
     /// Open (`true`) or close a MIDI input port by its ID.
     MidiInput(String, bool),
@@ -587,7 +590,7 @@ pub enum Action {
     AddSignatureChange(f64, TimeSignature),
     /// Remove a time signature change (index).
     RemoveSignatureChange(usize),
-    /// Make clips of the notes that the armed tracks played with no recording.
+    /// Make clips of the notes that the keys and the armed tracks played with no recording.
     CaptureMidi,
     /// Add a factory groove to the groove pool (index).
     AddFactoryGroove(usize),
@@ -1092,6 +1095,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::MidiInputRoute(track, route) => controller.set_midi_input(track, route)?,
         Action::MidiOutputRoute(track, route) => controller.set_midi_output(track, route)?,
         Action::Overdub(on) => controller.set_overdub(on),
+        Action::OverdubClip(track, scene) => controller.toggle_clip_overdub(track, scene)?,
         Action::RecordSlot(track, scene) => controller.record_slot(track, scene)?,
         Action::CancelSlotRecord(track) => controller.cancel_slot_record(track),
         Action::LoopRecordAllPasses(all) => controller.set_loop_record_all_passes(all),

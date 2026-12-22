@@ -1,6 +1,7 @@
 //! MIDI recording: into empty slots, into the arrangement, and overdub into session clips.
 //!
-//! The engine reports the recorded events of the armed tracks
+//! The engine reports the recorded events of the armed tracks, of the keys
+//! track (see [`super::keys`]) and of the tracks that record into a slot
 //! ([`sounder_engine::Status::Recorded`]). The controller keeps them:
 //!
 //! - A slot recording makes a new looped clip when it ends.
@@ -8,7 +9,7 @@
 //!   track when it ends. If the transport loop wrapped during the recording,
 //!   the clip covers the loop range and has the notes of all passes (loop record).
 //! - An overdub adds the notes and controller values to the session clip that
-//!   plays, a few times each second. The clip continues to play.
+//!   plays, or only to the clip that the user selected, a few times each second. The clip continues to play.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -57,12 +58,12 @@ pub(super) struct RecordState {
     /// clip plays on the track), by clip, in content ticks.
     pending_timeline: HashMap<ClipId, Vec<ControlPoint>>,
     last_update: Instant,
-    /// The events that armed tracks played with no recording on, for "Capture MIDI".
+    /// The events that the keys track and the armed tracks played with no recording on, for "Capture MIDI".
     captured: HashMap<TrackId, Vec<RecordedEvent>>,
     /// The slots (track, scene index) that got a recorded clip since the last
     /// [`Controller::take_recorded_slots`].
     recorded: Vec<(TrackId, usize)>,
-    /// The last events that armed tracks played while the transport stopped,
+    /// The last events that the keys track and the armed tracks played while the transport stopped,
     /// each with its number, for the step input.
     step_events: VecDeque<(u64, TrackId, MidiEvent)>,
     /// The number of the last step event.
@@ -166,7 +167,8 @@ impl Controller {
 
     // --- Slot recording ---
 
-    /// Record MIDI into an empty clip slot from the next grid step. The track gets the arm.
+    /// Record MIDI into an empty clip slot from the next grid step. The track gets the
+    /// keys until the recording ends. The arm of the tracks does not change.
     ///
     /// With the transport stopped, the count-in of the settings comes first
     /// and the recording starts with the play. A press on the slot ends the
@@ -186,9 +188,7 @@ impl Controller {
                 scene + 1
             ));
         }
-        if !self.project.track(track).is_some_and(|t| t.armed) {
-            self.set_armed(track, true)?;
-        }
+        self.end_clip_overdub();
         self.record.slots.remove(&track);
         self.record.started_transport.retain(|t| *t != track);
         if !self.settings.playing {
@@ -243,6 +243,7 @@ impl Controller {
         }
         if event.captured {
             if self.record.overdub
+                && self.track_records(track)
                 && let MidiEvent::Control { kind, value } = event.event
             {
                 self.overdub_timeline_control(track, event.tick, kind, value);
@@ -262,14 +263,17 @@ impl Controller {
             return;
         }
         if let Some((slot, position)) = event.overdub {
-            self.overdub_event(track, slot, position, event.event);
+            // The engine can report some events after the end of the overdub.
+            if self.record.overdub || self.clip_overdub() == Some((track, slot)) {
+                self.overdub_event(track, slot, position, event.event);
+            }
             return;
         }
         let slot_recording = self
             .session
             .get(&track)
             .is_some_and(|lane| lane.recording.is_some());
-        let events = if self.timeline.recording && !slot_recording {
+        let events = if self.timeline.recording && !slot_recording && self.track_records(track) {
             &mut self.record.takes
         } else {
             &mut self.record.slots
@@ -277,7 +281,7 @@ impl Controller {
         events.entry(track).or_default().push(event);
     }
 
-    /// Give the events that the armed tracks played while the transport
+    /// Give the events that the keys track and the armed tracks played while the transport
     /// stopped, with numbers after `after`, oldest first. Each event has its
     /// number: the next call gives the events after it.
     pub fn step_events(&self, after: u64) -> impl Iterator<Item = (u64, TrackId, MidiEvent)> + '_ {
@@ -365,7 +369,8 @@ impl Controller {
 
     // --- Arrangement recording ---
 
-    /// Start to record the MIDI input of the armed MIDI tracks for the arrangement.
+    /// Start to record the MIDI input of the armed MIDI tracks for the
+    /// arrangement, or of the keys track with no armed track.
     pub(super) fn start_midi_take(&mut self) {
         self.record.takes.clear();
         self.record.pass_start.clear();
@@ -460,32 +465,59 @@ impl Controller {
         self.record.overdub
     }
 
-    /// Record the MIDI input of the armed tracks into the session clips that play, or stop it.
+    /// Record the MIDI input of the armed tracks into the session clips that
+    /// play, or stop it. With no armed MIDI track, the keys track records.
     pub fn set_overdub(&mut self, on: bool) {
         self.record.overdub = on;
         self.send(Command::SetOverdub(on));
+        self.sync_keys();
         if !on {
-            // Notes that did not end get one grid step, or one sixteenth note.
-            let length = self.record_step().unwrap_or(240.0);
-            let open: Vec<((TrackId, u8), OpenNote)> = self.record.open.drain().collect();
-            for ((track, pitch), (slot, start, velocity)) in open {
-                let note = Note {
-                    start,
-                    length,
-                    pitch,
-                    velocity,
-                    chance: sounder_model::FULL_CHANCE,
-                    ..Default::default()
-                };
-                self.record
-                    .pending
-                    .entry((track, slot))
-                    .or_default()
-                    .0
-                    .push(note);
-            }
-            self.apply_overdub();
+            self.close_overdub_notes(|_| true);
         }
+    }
+
+    /// End the open overdub notes of the tracks that `of` accepts, and put all
+    /// waiting content into the clips.
+    pub(super) fn close_overdub_notes(&mut self, of: impl Fn(TrackId) -> bool) {
+        // Notes that did not end get one grid step, or one sixteenth note.
+        let length = self.record_step().unwrap_or(240.0);
+        let open: Vec<((TrackId, u8), OpenNote)> = self
+            .record
+            .open
+            .extract_if(|(track, _), _| of(*track))
+            .collect();
+        for ((track, pitch), (slot, start, velocity)) in open {
+            let note = Note {
+                start,
+                length,
+                pitch,
+                velocity,
+                chance: sounder_model::FULL_CHANCE,
+                ..Default::default()
+            };
+            self.record
+                .pending
+                .entry((track, slot))
+                .or_default()
+                .0
+                .push(note);
+        }
+        self.apply_overdub();
+    }
+
+    /// Move the slot indices of the overdub content that waits after a change
+    /// of the scene rows (see [`super::scenes::scene_map`]).
+    pub(super) fn remap_overdub_content(&mut self, map: &[Option<usize>]) {
+        let new = |slot: usize| map.get(slot).copied().flatten();
+        let record = &mut self.record;
+        record.pending = std::mem::take(&mut record.pending)
+            .into_iter()
+            .filter_map(|((track, slot), content)| Some(((track, new(slot)?), content)))
+            .collect();
+        record.open = std::mem::take(&mut record.open)
+            .into_iter()
+            .filter_map(|(key, (slot, at, velocity))| Some((key, (new(slot)?, at, velocity))))
+            .collect();
     }
 
     /// Keep an event of the overdub: a note goes to the clip when it ends.
@@ -658,7 +690,7 @@ impl Controller {
         format!("Capture {}", song.captures)
     }
 
-    /// Make arrangement clips of the notes that the armed tracks played with
+    /// Make arrangement clips of the notes that the user played with
     /// no recording on ("Capture MIDI"). The clips start and end on bar lines
     /// of the played range. Give the IDs of the new clips.
     ///
@@ -690,7 +722,8 @@ impl Controller {
         }
         if made.is_empty() {
             return Err(
-                "No notes to capture: arm a MIDI track and play while the transport runs.".into(),
+                "No notes to capture: select a MIDI track and play while the transport runs."
+                    .into(),
             );
         }
         self.checkpoint("Capture MIDI", None);
@@ -741,7 +774,7 @@ impl Controller {
             .map(|e| e.tick);
         let (Some(first), Some(last)) = (first, events.last()) else {
             return Err(format!(
-                "Track {track} has no notes to capture. Arm it and play first."
+                "Track {track} has no notes to capture. Select it and play first."
             ));
         };
         let start = (first / bar).floor() * bar;
@@ -951,6 +984,7 @@ mod tests {
         let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
         controller.set_record_quantization(Quantization::None);
         controller.settings.position = 960.0;
+        controller.set_armed(track, true).unwrap();
         controller.timeline.recording = true;
         controller.start_midi_take();
         controller.add_recorded(track, event(1_000.0, on(60), None));
@@ -984,6 +1018,7 @@ mod tests {
         controller.settings.loop_enabled = true;
         controller.settings.loop_range = LoopRange::new(0.0, 3_840.0).unwrap();
         controller.settings.position = 0.0;
+        controller.set_armed(track, true).unwrap();
         controller.timeline.recording = true;
         controller.start_midi_take();
         controller.add_recorded(track, event(100.0, on(60), None));
@@ -1011,7 +1046,7 @@ mod tests {
         controller.add_scene("");
         controller.set_count_in(1);
         controller.record_slot(track, 0).unwrap();
-        assert!(controller.project.track(track).unwrap().armed);
+        assert!(!controller.project.track(track).unwrap().armed);
         assert_eq!(controller.record.started_transport, [track]);
         controller.cancel_slot_record(track);
         assert!(controller.record.started_transport.is_empty());
@@ -1026,6 +1061,7 @@ mod tests {
         controller.set_loop_record_all_passes(false);
         controller.settings.loop_enabled = true;
         controller.settings.loop_range = LoopRange::new(0.0, 3_840.0).unwrap();
+        controller.set_armed(track, true).unwrap();
         controller.timeline.recording = true;
         controller.start_midi_take();
         controller.add_recorded(track, event(100.0, on(60), None));

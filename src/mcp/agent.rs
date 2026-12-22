@@ -855,6 +855,7 @@ fn console_takes_transport(command: &ConsoleCommand) -> bool {
             | ConsoleCommand::StopClip(_)
             | ConsoleCommand::BackToArrangement
             | ConsoleCommand::RecordSlot(..)
+            | ConsoleCommand::OverdubClip(..)
     )
 }
 
@@ -1011,6 +1012,7 @@ fn project_info(c: &Controller) -> Value {
                 },
                 "instrument": instrument,
                 "armed": t.armed,
+                "keys": c.keys_track() == Some(t.id),
                 "frozen": c.is_frozen(t.id),
                 "mute": t.channel.mute,
                 "solo": t.channel.solo,

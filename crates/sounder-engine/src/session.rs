@@ -395,6 +395,14 @@ impl SessionLane {
         self.finished.take()
     }
 
+    /// Tell if the lane records into a slot or waits for the start of a recording.
+    pub(crate) fn takes_record(&self) -> bool {
+        self.recording.is_some()
+            || self
+                .pending
+                .is_some_and(|p| matches!(p.action, Queued::Record(_)))
+    }
+
     /// Keep a finished recording for the next report.
     pub(crate) fn keep_finished(&mut self, finished: FinishedRecording) {
         self.finished = Some(finished);

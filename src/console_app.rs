@@ -424,6 +424,8 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 controller.record_slot(track, scene)
             }
         }
+        ConsoleCommand::OverdubClip(track, scene) => controller.toggle_clip_overdub(track, scene),
+        ConsoleCommand::KeysTrack(track) => controller.set_keys_track(track),
         ConsoleCommand::CancelRecord(track) => {
             controller.cancel_slot_record(track);
             Ok(())
@@ -643,7 +645,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     NewTrack::Midi(Some(InstrumentChoice::Plugin(id.clone()))),
                     None,
                 )
-                .map(|track| say!("Track {track}: {id} (armed)."))
+                .map(|track| say!("Track {track}: {id}. The keys play it."))
         }),
         ConsoleCommand::DeviceWindow(id) => {
             controller.open_plugin_window(sounder_plugin::Owner::Device(id))
@@ -768,7 +770,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     Some(kind) => (kind.label(), ""),
                     None => ("no instrument", ""),
                 };
-                say!("Track {id}: {label} (armed).{hint}");
+                say!("Track {id}: {label}. The keys play it.{hint}");
             }),
         ConsoleCommand::MidiDevices => views::print_midi_ports(controller),
         ConsoleCommand::MidiIn(port, open) => open_port(controller, port, open, true),

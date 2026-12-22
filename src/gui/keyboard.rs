@@ -4,7 +4,7 @@
 //! - `Z` and `X`: one octave down and up.
 //! - `C` and `V`: velocity down and up.
 //!
-//! The notes go to the armed track.
+//! The notes go to the keys track and the armed tracks (see `controller::keys`).
 
 use std::collections::HashMap;
 

@@ -18,17 +18,20 @@
 //! - The body (the clip name). A click selects the slot, a double-click opens
 //!   the clip editor, a drag moves the clip to another slot (with Ctrl: copies
 //!   it), a right-click opens the slot menu.
+//! - A MIDI clip has "●" at the right of the body under the pointer: a click
+//!   records the notes of the keys into this clip only, a second click ends it.
 //!
 //! An empty slot:
 //!
 //! - The launch area (■) stops the track.
 //! - The body shows its action under the pointer: "+ clip" on a MIDI track
 //!   (an empty clip of one bar, the editor opens), "+ file…" on an audio
-//!   track. The armed MIDI track has "●" on the left of the body: a click
-//!   records into the slot (after the count-in, if the transport stops), a
-//!   second click ends the recording. The body then shows the count-in beats
-//!   and the recorded bars. A double-click on "●" makes an empty clip and
-//!   cancels the recording that the first click started.
+//!   track. A MIDI slot has "● rec" on the left of the body, also under the
+//!   pointer only. An armed track shows it in all its empty slots. A click
+//!   records into the slot (after the count-in, if the transport stops) and
+//!   arms no track. A second click ends the recording. The body then shows the
+//!   count-in beats and the recorded bars. A double-click on "●" makes an empty
+//!   clip and cancels the recording that the first click started.
 //! - The cell takes clips, files and browser items.
 //!
 //! A scene has the same two parts: the launch area launches the scene, the
@@ -78,8 +81,11 @@ const CELL_HEIGHT: f32 = 30.0;
 /// The width of the launch area of a cell in points.
 const LAUNCH_WIDTH: f32 = 24.0;
 
-/// The width of the record mark (●) of an empty slot of the armed MIDI track.
+/// The width of the record mark ("● rec") of an empty MIDI slot.
 const RECORD_WIDTH: f32 = 34.0;
+
+/// The width of the overdub mark (●) of a MIDI clip in a slot.
+const OVERDUB_WIDTH: f32 = 18.0;
 
 /// The corner radius of a cell in points.
 const CORNER: f32 = 3.0;
@@ -143,7 +149,7 @@ pub struct SessionUi {
     launch_window: Option<Cell>,
     /// The track whose header the grid scrolls into view in the next frame.
     scroll_to: Option<TrackId>,
-    /// The selected track of this frame, or the armed track without a selection.
+    /// The selected track of this frame, or the keys track without a selection.
     selected_track: Option<TrackId>,
     /// The empty slot that the last press hit, for the double-click.
     empty_press: Option<Cell>,
@@ -256,8 +262,8 @@ pub fn show(
     selected: Option<TrackId>,
     actions: &mut Vec<Action>,
 ) {
-    // Without a selection the device panel shows the armed track: the hint follows it.
-    state.selected_track = selected.or_else(|| controller.armed_track());
+    // Without a selection the device panel shows this track: the hint follows it.
+    state.selected_track = selected.or_else(|| controller.played_track());
     // A slot of a track that is gone or hidden, or under the last row, is not selected.
     let shown = shown_tracks(controller.project());
     let rows = row_count(controller.project());
@@ -878,8 +884,8 @@ fn move_selection(
     }
 }
 
-/// Give the action of a press on a slot: a record on an empty slot of the
-/// armed MIDI track, else a slot press.
+/// Give the action of Enter on a slot: a record on an empty slot of an armed
+/// MIDI track, else a slot press.
 fn press_action(controller: &Controller, track: &TrackModel, scene: usize) -> Action {
     let empty = controller.slot_state(track.id, scene) == SlotState::Empty;
     if empty && track.armed && track.is_midi() {
@@ -1578,12 +1584,76 @@ fn full_slot(
     let press = launch
         .is_pointer_button_down_on()
         .then_some(Action::PressSlot(track, scene));
-    (press, launch.union(name))
+    let mut whole = launch.union(name);
+    if slot.clip.midi().is_some() {
+        whole = overdub_mark(ui, controller, body, cell, whole, actions);
+    }
+    (press, whole)
 }
 
+/// Show the overdub mark at the right end of the body of a MIDI clip: under
+/// the pointer, and always while the clip gets the notes of the keys. `whole`
+/// is the response of the cell. Give the response of the cell with the mark.
+fn overdub_mark(
+    ui: &Ui,
+    controller: &Controller,
+    body: Rect,
+    cell: Cell,
+    whole: Response,
+    actions: &mut Vec<Action>,
+) -> Response {
+    let on = controller.clip_overdub() == Some(cell);
+    if !on && !ui.rect_contains_pointer(whole.rect) {
+        return whole;
+    }
+    let area = Rect::from_min_max(
+        Pos2::new(body.right() - OVERDUB_WIDTH, body.top()),
+        body.max,
+    )
+    .shrink(1.0);
+    let id = egui::Id::unique(("session slot overdub", cell.0.0, cell.1));
+    let mark = ui.interact(area, id, Sense::click()).hint(if on {
+        END_OVERDUB_HINT
+    } else {
+        OVERDUB_HINT
+    });
+    mark.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, "● Overdub clip"));
+    let palette = Palette::of_ui(ui);
+    let (fill, ink) = if on {
+        (palette.record, palette.cell_text)
+    } else {
+        (ui.visuals().panel_fill, palette.record)
+    };
+    ui.painter().rect_filled(area, CORNER, fill);
+    if mark.hovered() {
+        let stroke = ui.visuals().widgets.hovered.fg_stroke;
+        ui.painter()
+            .rect_stroke(area, CORNER, stroke, egui::StrokeKind::Inside);
+    }
+    ui.painter().text(
+        area.center(),
+        egui::Align2::CENTER_CENTER,
+        "●",
+        egui::TextStyle::Button.resolve(ui.style()),
+        ink,
+    );
+    if mark.clicked() {
+        actions.push(Action::OverdubClip(cell.0, cell.1));
+    }
+    whole.union(mark)
+}
+
+/// The hint of the overdub mark of a clip.
+const OVERDUB_HINT: &str = "Overdub: the clip plays, and the notes that you play go into this \
+     clip only. A second click ends it. No track gets the arm.";
+
+/// The hint of the overdub mark of the clip that records.
+const END_OVERDUB_HINT: &str = "End the overdub. The clip continues to play.";
+
 /// Show an empty slot in `rect`: the stop mark (■) in the launch area, and
-/// in the body the record mark of the armed MIDI track and the action of the
-/// slot ("+ clip" or "+ file…"). Give the action of a press on the stop or
+/// in the body the record mark ("● rec") of a MIDI slot and the action of the
+/// slot ("+ clip" or "+ file…"). The two marks show under the pointer. An armed
+/// track shows its record marks always. Give the action of a press on the stop or
 /// the record mark and the response of the whole cell.
 #[allow(clippy::too_many_arguments)]
 fn empty_slot(
@@ -1606,11 +1676,11 @@ fn empty_slot(
         .hint("Stop the clip of this track at the next grid step");
     stop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "■"));
     let busy = record_text(controller, track, slot_state);
-    let armed = track_model.armed && track_model.is_midi();
-    // The record mark: the full body while the slot records or waits.
+    // The record mark: the full body while the slot records or waits. The place
+    // is always there, so "+ clip" does not move when the mark shows.
     let record_rect = match &busy {
         Some(_) => Some(body),
-        None if armed => Some(Rect::from_min_size(
+        None if track_model.is_midi() => Some(Rect::from_min_size(
             body.min,
             vec2(RECORD_WIDTH, body.height()),
         )),
@@ -1618,7 +1688,7 @@ fn empty_slot(
     };
     let record = record_rect.map(|area| {
         ui.interact(area, id.with("record"), Sense::click())
-            .hint("Record MIDI from the next grid step (after the count-in from stop). A second click ends the recording.")
+            .hint("Record MIDI from the next grid step (after the count-in from stop). A second click ends the recording. The notes that you play go only into this slot, and no track gets the arm.")
     });
     let action_rect = match record_rect {
         Some(area) if busy.is_none() => Some(Rect::from_min_max(
@@ -1643,13 +1713,14 @@ fn empty_slot(
     if let Some(add) = &add {
         add.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, action_text));
     }
-    if let Some(record) = &record {
-        let label = busy.as_deref().unwrap_or("● rec");
-        record.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    }
     let hovered = stop.hovered()
         || add.as_ref().is_some_and(Response::hovered)
         || record.as_ref().is_some_and(Response::hovered);
+    let shows_record = busy.is_some() || hovered || track_model.armed;
+    if let Some(record) = record.as_ref().filter(|_| shows_record) {
+        let label = busy.as_deref().unwrap_or("● rec");
+        record.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    }
 
     let palette = Palette::of_ui(ui);
     let mut plate = match slot_fill(&palette, slot_state, time) {
@@ -1667,7 +1738,7 @@ fn empty_slot(
             palette.strong
         };
         paint_text(ui, text_area(body), plain_job(ui, text, color));
-    } else if let Some(area) = record_rect {
+    } else if let Some(area) = record_rect.filter(|_| shows_record) {
         let red = palette.record;
         let color = if record.as_ref().is_some_and(Response::hovered) {
             red
@@ -1717,7 +1788,11 @@ fn empty_slot(
         .as_ref()
         .is_some_and(Response::is_pointer_button_down_on)
     {
-        Some(press_action(controller, track_model, scene))
+        Some(if busy.is_some() {
+            Action::PressSlot(track, scene)
+        } else {
+            Action::RecordSlot(track, scene)
+        })
     } else {
         None
     };
@@ -1927,6 +2002,16 @@ fn slot_menu(
             actions,
         );
         if matches!(slot.clip, sounder_model::SlotClip::Midi(_)) {
+            let on = controller.clip_overdub() == Some((track, scene));
+            let (text, hint) = if on {
+                ("End the overdub", END_OVERDUB_HINT)
+            } else {
+                ("● Overdub", OVERDUB_HINT)
+            };
+            if ui.button(text).hint(hint).clicked() {
+                actions.push(Action::OverdubClip(track, scene));
+                ui.close();
+            }
             super::menus::freeze_clip_item(ui, controller, track, actions);
         }
         if let Some(audio) = slot.clip.audio() {
@@ -1990,7 +2075,7 @@ fn slot_menu(
         }
         if ui
             .button("Capture MIDI here")
-            .hint("Make a clip of the notes that the armed track played while the transport ran")
+            .hint("Make a clip of the notes that you played on this track while the transport ran")
             .clicked()
         {
             actions.push(Action::CaptureMidiToSlot(track, scene));

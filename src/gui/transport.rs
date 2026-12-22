@@ -39,7 +39,7 @@ pub struct RecordButtons {
     pub count_in_beats: u32,
     /// The punch in and punch out settings.
     pub punch: (bool, bool),
-    /// Tells if the armed tracks played notes that "Capture MIDI" can keep.
+    /// Tells if the keys or the armed tracks played notes that "Capture MIDI" can keep.
     pub can_capture: bool,
     /// The grid for the note starts of a MIDI recording.
     pub quantization: Quantization,
@@ -134,9 +134,9 @@ pub fn show(
         record_buttons(ui, automation, actions);
         if ui
             .add_enabled(automation.can_capture, Button::new("Capture MIDI"))
-            .why("Capture MIDI: arm a MIDI track and play notes while the transport runs")
+            .why("Capture MIDI: select a MIDI track and play notes while the transport runs")
             .hint(
-                "Capture MIDI: make clips of the notes that the armed MIDI tracks played \
+                "Capture MIDI: make clips of the notes that you played on the MIDI tracks \
                  while the transport ran, with no recording (Ctrl+Shift+C)",
             )
             .clicked()
@@ -188,7 +188,8 @@ fn record_buttons(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Acti
         .toggle_value(&mut arrangement, "●")
         .hint(
             "Arrangement recording (Ctrl+R): the armed tracks record into the timeline, and the \
-             session clips that play go to the timeline",
+             session clips that play go to the timeline. With no armed track, the notes of \
+             the keys track record",
         )
         .changed()
     {
@@ -199,7 +200,7 @@ fn record_buttons(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Acti
         .toggle_value(&mut overdub, "● Overdub")
         .hint(
             "MIDI overdub: the armed MIDI tracks record their MIDI input into the \
-             session clips that play",
+             session clips that play. With no armed MIDI track, the keys track records",
         )
         .changed()
     {
