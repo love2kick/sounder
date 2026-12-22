@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use sounder_engine::InstrumentKind;
 use sounder_model::ClipId;
 use sounder_modkit::Source;
 
@@ -25,6 +26,7 @@ use crate::settings::Theme;
 
 mod shapers;
 mod space;
+mod workflow;
 
 /// The window size of the tests: the size of the plan (1400 × 860 points).
 const SIZE: Vec2 = Vec2::new(1400.0, 860.0);

@@ -7,6 +7,7 @@ use eframe::egui::{
     self, Button, Color32, ComboBox, CornerRadius, CursorIcon, DragValue, Id, Pos2, Rect, RichText,
     Sense, Slider, Stroke, StrokeKind, Ui, Vec2,
 };
+use sounder_core::midi::OffsetKind;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::ParamInfo;
 use sounder_dsp::drums::{self, PAD_PARAMS, PADS, VOICE, VOICE_NAMES, Voice, pad_param};
@@ -72,6 +73,9 @@ const HANDLE_WIDTH: f32 = 12.0;
 
 /// The height of the velocity lane under the step grid.
 const LANE_HEIGHT: f32 = 56.0;
+
+/// The width of the lane menu at the left of the lane in points.
+const LANE_MENU_WIDTH: f32 = 84.0;
 
 /// The bars of a page that the user can select.
 const PAGE_BARS: [usize; 3] = [1, 2, 4];
@@ -602,16 +606,120 @@ impl Pattern<'_> {
         self.set(notes, label)
     }
 
-    /// Make the action that gives steps of the row `pitch` new velocities.
-    fn set_velocities(&self, pitch: u8, velocities: &[(usize, u8)]) -> Action {
+    /// Make the action that gives steps of the row `pitch` new values of `lane`.
+    fn set_lane(&self, pitch: u8, lane: StepLane, values: &[(usize, i8)]) -> Action {
         let mut notes = self.midi.notes().to_vec();
-        for &(index, velocity) in velocities {
-            if let Some(step) = self.settings.read(&notes, pitch, index) {
-                let step = Some(Step { velocity, ..step });
-                notes = self.settings.write(&notes, pitch, index, step, self.length);
+        for &(index, value) in values {
+            notes = self
+                .settings
+                .change(&notes, pitch, index, self.length, |note| {
+                    lane.set(note, value);
+                });
+        }
+        self.set(notes, lane.label())
+    }
+}
+
+/// The value that the lane under the steps shows and edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum StepLane {
+    /// The velocity: a bar from the bottom.
+    #[default]
+    Velocity,
+    /// A change against the pad: a bar from the middle line.
+    Offset(OffsetKind),
+}
+
+impl StepLane {
+    /// All lanes, in the order of the menu.
+    const ALL: [Self; 4] = [
+        Self::Velocity,
+        Self::Offset(OffsetKind::Pitch),
+        Self::Offset(OffsetKind::Pan),
+        Self::Offset(OffsetKind::Decay),
+    ];
+
+    /// The name in the menu.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Velocity => "Velocity",
+            Self::Offset(kind) => kind.name(),
+        }
+    }
+
+    /// The name of the undo step.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Velocity => "Step velocity",
+            Self::Offset(OffsetKind::Pitch) => "Step pitch",
+            Self::Offset(OffsetKind::Pan) => "Step pan",
+            Self::Offset(OffsetKind::Decay) => "Step decay",
+        }
+    }
+
+    /// What the lane does, for the hint.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Velocity => {
+                "Drag on the bars to set the velocities. A drag over more steps draws a line. \
+                 A double-click gives a step the velocity of new steps."
+            }
+            Self::Offset(OffsetKind::Pitch) => {
+                "Drag to set the pitch of each step, at most 24 semitones up or down from the pad. \
+                 A drag over more steps draws a line. A double-click resets a step."
+            }
+            Self::Offset(OffsetKind::Pan) => {
+                "Drag to set the pan of each step against the pan of the pad: up is right, down is \
+                 left. A drag over more steps draws a line. A double-click resets a step."
+            }
+            Self::Offset(OffsetKind::Decay) => {
+                "Drag to set the decay of each step: from a quarter of the decay of the pad to 4 \
+                 times. A drag over more steps draws a line. A double-click resets a step."
             }
         }
-        self.set(notes, "Step velocity")
+    }
+
+    /// Give the value of a step.
+    fn get(self, step: &Step) -> i8 {
+        match self {
+            Self::Velocity => step.velocity.min(127) as i8,
+            Self::Offset(kind) => step.offsets.get(kind),
+        }
+    }
+
+    /// Set the value of a note.
+    fn set(self, note: &mut Note, value: i8) {
+        match self {
+            Self::Velocity => note.velocity = value.max(1) as u8,
+            Self::Offset(kind) => note.offsets = note.offsets.with(kind, value),
+        }
+    }
+
+    /// Give the value at `part` of the lane height, from 0 at the bottom to 1 at the top.
+    fn value_at(self, part: f32) -> i8 {
+        match self {
+            Self::Velocity => (part * 127.0).round().clamp(1.0, 127.0) as i8,
+            Self::Offset(kind) => {
+                let max = f32::from(kind.max());
+                ((part * 2.0 - 1.0) * max).round().clamp(-max, max) as i8
+            }
+        }
+    }
+
+    /// Give the part of the lane height where a value is, from 0 to 1.
+    fn part_of(self, value: i8) -> f32 {
+        match self {
+            Self::Velocity => f32::from(value) / 127.0,
+            Self::Offset(kind) => 0.5 + 0.5 * f32::from(value) / f32::from(kind.max()),
+        }
+    }
+
+    /// Give the text of a value.
+    fn text(self, value: i8) -> String {
+        match self {
+            Self::Velocity => value.to_string(),
+            Self::Offset(kind) => kind.text(value),
+        }
     }
 }
 
@@ -657,7 +765,7 @@ impl CellView<'_> {
 /// row of the grid is a pad, each column a step. A click sets or clears a
 /// step, Shift+click changes the accent, Alt+drag changes the velocity, a
 /// right-click opens the step settings. The lane under the grid shows the
-/// velocities of the selected row. A long clip shows one page of its bars
+/// velocities, the pitches, the pans or the decays of the selected row. A long clip shows one page of its bars
 /// ([`Pages`]).
 pub fn step_view(
     ui: &mut Ui,
@@ -1078,7 +1186,7 @@ fn pattern_menu(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
 }
 
 /// Show the page row, the step grid with the row names, the step count handle
-/// and the velocity lane of the selected row.
+/// and the lane of the selected row.
 fn grid(
     ui: &mut Ui,
     view: &StepView,
@@ -1150,7 +1258,7 @@ fn grid(
                     }
                 });
             let pad = *selected;
-            velocity_lane(ui, &cells, pad, &pad_name(instrument, pad), left, actions);
+            step_lane(ui, &cells, pad, &pad_name(instrument, pad), left, actions);
         });
 }
 
@@ -1432,10 +1540,33 @@ fn count_handle(ui: &mut Ui, cells: &CellView<'_>, grid: Rect, actions: &mut Vec
     }
 }
 
-/// Show the velocity lane of the selected row under the grid. A drag sets
-/// the velocities on a line from the press to the pointer, so one drag makes
-/// a crescendo. `steps_left` is the left edge of the first step of the page.
-fn velocity_lane(
+/// Show the menu of the lane under the grid. Give the lane.
+fn lane_menu(ui: &mut Ui, rect: Rect) -> StepLane {
+    let id = Id::unique("drum-step-lane");
+    let mut lane = ui.data(|d| d.get_temp::<StepLane>(id)).unwrap_or_default();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    ComboBox::from_id_salt("drum-lane-menu")
+        .width(LANE_MENU_WIDTH)
+        .selected_text(lane.name())
+        .show_ui(&mut child, |ui| {
+            for choice in StepLane::ALL {
+                ui.selectable_value(&mut lane, choice, choice.name());
+            }
+        })
+        .response
+        .hint(
+            "What the lane under the steps sets: the velocity, the pitch, the pan or the decay of \
+             each step of the selected row",
+        );
+    ui.data_mut(|d| d.insert_temp(id, lane));
+    lane
+}
+
+/// Show the lane of the selected row under the grid with its menu. A drag
+/// sets the values on a line from the press to the pointer, so one drag makes
+/// a crescendo. A double-click resets one step. `steps_left` is the left edge
+/// of the first step of the page.
+fn step_lane(
     ui: &mut Ui,
     cells: &CellView<'_>,
     pad: usize,
@@ -1452,43 +1583,43 @@ fn velocity_lane(
         Sense::hover(),
     );
     let lane = Rect::from_x_y_ranges(steps_left..=right, row_rect.y_range());
+    let kind = lane_menu(
+        ui,
+        Rect::from_min_max(row_rect.min, Pos2::new(steps_left, row_rect.bottom())),
+    );
     let center =
         |index: usize| steps_left + ((index - cells.page.start) as f32 + 0.5) * cells.width;
+    let y_of = |value: i8| lane.bottom() - lane.height() * kind.part_of(value);
     let painter = ui.painter();
     let palette = Palette::of_ui(ui);
-    painter.text(
-        Pos2::new(left + 4.0, lane.top() + 2.0),
-        egui::Align2::LEFT_TOP,
-        format!("Velocity · {}", pad + 1),
-        egui::FontId::proportional(11.0),
-        palette.text,
-    );
-    painter.text(
-        Pos2::new(left + 4.0, lane.top() + 16.0),
-        egui::Align2::LEFT_TOP,
-        name,
-        egui::FontId::proportional(11.0),
-        palette.text,
-    );
+    painter
+        .with_clip_rect(row_rect.with_max_x(steps_left - COLUMN_GAP))
+        .text(
+            Pos2::new(left + 4.0, lane.bottom() - 2.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{} · {name}", pad + 1),
+            super::label_font(ui.style()),
+            palette.text,
+        );
     painter.rect_filled(lane, CornerRadius::same(2), palette.lane);
     let response = ui
         .interact(
             lane,
-            Id::unique(("drum-velocity-lane", pattern.track.0)),
-            Sense::drag(),
+            Id::unique(("drum-step-lane", pattern.track.0)),
+            Sense::click_and_drag(),
         )
-        .hint("Drag on the bars to set the velocities. A drag over more steps draws a line.");
-    let velocity_at = |y: f32| {
-        (((lane.bottom() - y) / lane.height()) * 127.0)
-            .round()
-            .clamp(1.0, 127.0) as u8
+        .hint(kind.hint());
+    let step_at = |x: f32| {
+        let column = ((x - steps_left) / cells.width).max(0.0) as usize;
+        cells.page.start + column.min(cells.page.len().saturating_sub(1))
     };
-    // The new velocities while the drag runs: from the press to the pointer.
-    let line = drag_span(ui, &response).map(|(from, to)| {
-        let step_at = |x: f32| {
-            let column = ((x - steps_left) / cells.width).max(0.0) as usize;
-            cells.page.start + column.min(cells.page.len().saturating_sub(1))
-        };
+    let value_at = |y: f32| kind.value_at((lane.bottom() - y) / lane.height());
+    let pointer = response.interact_pointer_pos();
+    // A click sets one step, like a drag that does not move.
+    let span = drag_span(ui, &response)
+        .or_else(|| pointer.filter(|_| response.clicked()).map(|at| (at, at)));
+    // The new values while the drag runs: from the press to the pointer.
+    let line = span.map(|(from, to)| {
         let (start, end) = (step_at(from.x), step_at(to.x));
         let (low, high) = (start.min(end), start.max(end));
         (low..=high)
@@ -1499,12 +1630,25 @@ fn velocity_lane(
                 } else {
                     ((x - from.x) / (to.x - from.x)).clamp(0.0, 1.0)
                 };
-                (index, velocity_at(from.y + (to.y - from.y) * part))
+                (index, value_at(from.y + (to.y - from.y) * part))
             })
             .collect::<Vec<_>>()
     });
+    let base = match kind {
+        StepLane::Velocity => lane.bottom(),
+        StepLane::Offset(_) => {
+            painter.hline(
+                lane.x_range(),
+                y_of(0),
+                palette.stroke(1.0, palette.grid_line),
+            );
+            y_of(0)
+        }
+    };
     let row = pattern.settings.row_length(pitch, pattern.count).max(1);
     let notes = pattern.midi.notes();
+    // The step whose value shows as text: over the narrow cells, more texts do not fit.
+    let named = span.map(|(_, to)| step_at(to.x));
     for index in cells.page.clone() {
         let Some(step) = pattern.settings.read(notes, pitch, index % row) else {
             continue;
@@ -1513,36 +1657,66 @@ fn velocity_lane(
             .as_ref()
             .and_then(|l| l.iter().find(|(i, _)| *i == index % row))
             .map(|(_, v)| *v);
-        let velocity = preview.unwrap_or(step.velocity);
-        let height = lane.height() * f32::from(velocity) / 127.0;
-        let bar = Rect::from_min_max(
-            Pos2::new(
-                center(index) - cells.width / 2.0 + 1.5,
-                lane.bottom() - height,
-            ),
-            Pos2::new(center(index) + cells.width / 2.0 - 1.5, lane.bottom()),
-        );
+        let value = preview.unwrap_or(kind.get(&step));
+        // A step without a change shows a thin bar on the middle line.
+        let (top, bottom) = (y_of(value).min(base - 1.0), y_of(value).max(base));
+        let half = cells.width / 2.0 - 1.5;
+        let bar = Rect::from_x_y_ranges(center(index) - half..=center(index) + half, top..=bottom);
         let alpha = if index >= row { 70 } else { 220 };
         let color =
             Color32::from_rgba_unmultiplied(STEP_COLOR.r(), STEP_COLOR.g(), STEP_COLOR.b(), alpha);
         painter.rect_filled(bar, CornerRadius::same(1), color);
-        if preview.is_some() && index < row {
+        let shows = match kind {
+            StepLane::Velocity => preview.is_some() && index < row,
+            StepLane::Offset(_) => named == Some(index),
+        };
+        if shows {
+            // The text of an offset is on the other side of the middle line, in the lane.
+            let (y, align) = match kind {
+                StepLane::Velocity => (bar.top() - 1.0, egui::Align2::CENTER_BOTTOM),
+                StepLane::Offset(_) if value > 0 => (base + 2.0, egui::Align2::CENTER_TOP),
+                StepLane::Offset(_) => (base - 2.0, egui::Align2::CENTER_BOTTOM),
+            };
             painter.text(
-                Pos2::new(center(index), bar.top() - 1.0),
-                egui::Align2::CENTER_BOTTOM,
-                velocity.to_string(),
+                Pos2::new(center(index), y),
+                align,
+                kind.text(value),
                 super::label_font(ui.style()),
                 palette.strong,
             );
         }
     }
-    if response.drag_stopped()
+    if response.double_clicked()
+        && let Some(at) = pointer
+    {
+        let value = match kind {
+            StepLane::Velocity => cells.velocity.min(127) as i8,
+            StepLane::Offset(_) => 0,
+        };
+        actions.push(pattern.set_lane(pitch, kind, &[(step_at(at.x) % row, value)]));
+    } else if (response.drag_stopped() || response.clicked())
         && let Some(line) = line
     {
         // The copies of a shorter row change with their first step.
-        let changes: Vec<(usize, u8)> = line.into_iter().filter(|(i, _)| *i < row).collect();
+        let changes: Vec<(usize, i8)> = line.into_iter().filter(|(i, _)| *i < row).collect();
         if !changes.is_empty() {
-            actions.push(pattern.set_velocities(pitch, &changes));
+            actions.push(pattern.set_lane(pitch, kind, &changes));
+        }
+    }
+}
+
+/// Paint a mark at the bottom of a step for each value that its note changes:
+/// the pitch at the left, the pan in the middle, the decay at the right.
+fn offset_marks(painter: &egui::Painter, cell: Rect, step: &Step) {
+    let width = cell.width() / 3.0;
+    for (column, kind) in OffsetKind::ALL.into_iter().enumerate() {
+        if step.offsets.get(kind) != 0 {
+            let left = cell.left() + column as f32 * width;
+            let mark = Rect::from_x_y_ranges(
+                left + 0.75..=left + width - 0.75,
+                cell.bottom() - 3.5..=cell.bottom() - 1.0,
+            );
+            painter.rect_filled(mark, 0.0, Color32::BLACK);
         }
     }
 }
@@ -1615,6 +1789,7 @@ fn step_cell(
                 Color32::BLACK,
             );
         }
+        offset_marks(painter, inner, &step);
     }
     if playing {
         painter.rect_stroke(
@@ -1673,9 +1848,17 @@ fn step_cell(
     }
     response
         .hint_with(|| {
+            let offsets: String = OffsetKind::ALL
+                .into_iter()
+                .filter(|kind| step.offsets.get(*kind) != 0)
+                .map(|kind| {
+                    let text = kind.text(step.offsets.get(kind));
+                    format!(", {} {text}", kind.name().to_lowercase())
+                })
+                .collect();
             format!(
-                "Velocity {}, chance {} %, ratchet {}. Shift+click: accent. Alt+drag: velocity. \
-             Right-click: settings.",
+                "Velocity {}, chance {} %, ratchet {}{offsets}. Shift+click: accent. Alt+drag: \
+                 velocity. Right-click: settings.",
                 step.velocity, step.chance, step.ratchet
             )
         })

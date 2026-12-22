@@ -1212,9 +1212,22 @@ impl Project {
         self.touch();
         let index = self.track_index(id)?;
         let mut copy = self.tracks[index].clone();
+        copy.armed = false;
+        Some(self.adopt_track(index + 1, copy).0)
+    }
+
+    /// Put `copy` at `index` in the track list with new IDs for the track, its
+    /// clips and its devices. The macro mappings, the modulators and the
+    /// automation follow the new IDs. Give the track ID and the old and new
+    /// device IDs.
+    pub(crate) fn adopt_track(
+        &mut self,
+        index: usize,
+        mut copy: TrackModel,
+    ) -> (TrackId, Vec<(DeviceId, DeviceId)>) {
+        self.touch();
         copy.id = TrackId(self.next_track);
         self.next_track += 1;
-        copy.armed = false;
         for clip in &mut copy.clips {
             clip.id = self.new_clip_id();
         }
@@ -1251,8 +1264,8 @@ impl Project {
             .chain(copy.clips.iter_mut().flat_map(|clip| &mut clip.envelopes))
             .for_each(&follow);
         let copy_id = copy.id;
-        self.tracks.insert(index + 1, copy);
-        Some(copy_id)
+        self.tracks.insert(index.min(self.tracks.len()), copy);
+        (copy_id, new_ids)
     }
 
     /// Give a copy of the instrument of track `from` with new IDs for the

@@ -95,12 +95,11 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align, Color32, Key, Label, LayerId, Layout, Order, RichText, Ui};
 use messages::notice_text;
 use sounder_core::level::{db_to_gain, gain_to_db};
-use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
+use sounder_engine::{ChannelTarget, DeviceId, TrackId};
 use sounder_model::PROJECT_EXTENSION;
 
 use crate::controller::{
-    ClipRef, Controller, InstrumentChoice, NewTrack, Notice, NoticeKind, bars_text, clips_word,
-    percent,
+    ClipRef, Controller, NewTrack, Notice, NoticeKind, bars_text, clips_word, percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::project_views::ProjectViews;
@@ -388,6 +387,8 @@ enum RenameTarget {
     Scene(usize),
     /// The name of a new user preset of a plugin.
     Preset(sounder_plugin::Owner),
+    /// The name of a new track preset.
+    TrackPreset(TrackId),
 }
 
 /// A short message at the bottom right for some seconds.
@@ -1139,7 +1140,7 @@ impl SounderApp {
                     rfd::FileDialog::new()
                         .add_filter(request.file_type.to_string(), &[extension])
                         .set_title(match request.content {
-                            ExportContent::Mix => "Export the mix",
+                            ExportContent::Mix | ExportContent::Track => "Export the mix",
                             ExportContent::Stems => "Export stems: the files get the track names",
                             ExportContent::SessionClips => {
                                 "Export the session clips: the files get the track and clip names"
@@ -1691,6 +1692,7 @@ impl SounderApp {
                 RenameTarget::Track(track) => format!("Rename track {track}"),
                 RenameTarget::Scene(scene) => format!("Rename scene {}", *scene + 1),
                 RenameTarget::Preset(_) => "Save preset".to_owned(),
+                RenameTarget::TrackPreset(track) => format!("Save track {track} as a preset"),
             });
             let field = ui.text_edit_singleline(name);
             if matches!(target, RenameTarget::Preset(_)) {
@@ -1716,6 +1718,7 @@ impl SounderApp {
             actions.push(match *target {
                 RenameTarget::Track(track) => Action::RenameTrack(track, name.clone()),
                 RenameTarget::Scene(scene) => Action::RenameScene(scene, name.clone()),
+                RenameTarget::TrackPreset(track) => Action::SaveTrackPreset(track, name.clone()),
                 RenameTarget::Preset(owner) => Action::SavePreset(
                     owner,
                     name.clone(),
@@ -1981,10 +1984,9 @@ impl SounderApp {
             Shortcut::AddAudioTrack => {
                 actions.push(Action::AddTrack(NewTrack::Audio, self.selected_track));
             }
-            Shortcut::AddSynthTrack => actions.push(Action::AddTrack(
-                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2))),
-                self.selected_track,
-            )),
+            Shortcut::AddSynthTrack => {
+                actions.push(Action::AddDefaultMidiTrack(self.selected_track));
+            }
             Shortcut::AddReturn => actions.push(Action::AddReturn),
             Shortcut::AddScene => actions.push(Action::AddScene),
             Shortcut::StopAllClips => actions.push(Action::StopClips(None)),
@@ -3519,6 +3521,39 @@ impl eframe::App for SounderApp {
                     }
                     continue;
                 }
+                Action::OpenSaveTrackPreset(track) => {
+                    if let Some(model) = controller.project().track(track) {
+                        self.rename = Some((RenameTarget::TrackPreset(track), model.name.clone()));
+                    }
+                    continue;
+                }
+                Action::DefaultMidiTrack(path) => {
+                    let checked = path
+                        .as_deref()
+                        .map_or(Ok(()), Controller::check_midi_track_preset);
+                    match checked {
+                        Ok(()) => {
+                            let text = match &path {
+                                Some(path) => format!(
+                                    "Each new MIDI track is now a copy of '{}' (Ctrl+Shift+T).",
+                                    path.file_stem().unwrap_or_default().to_string_lossy()
+                                ),
+                                None => "New MIDI tracks have the instrument Synth again.".into(),
+                            };
+                            self.add_notice(Notice {
+                                kind: NoticeKind::Info,
+                                text,
+                            });
+                            controller.set_default_midi_track(path.clone());
+                            self.update_settings(move |s| s.default_midi_track.clone_from(&path));
+                        }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
+                }
                 Action::OpenSavePreset(owner) => {
                     let name = controller
                         .preset_name(owner)
@@ -3604,7 +3639,7 @@ impl eframe::App for SounderApp {
                     continue;
                 }
                 // A new user preset or SysEx voices show in the browser.
-                Action::SavePreset(..) => self.browser.rescan(),
+                Action::SavePreset(..) | Action::SaveTrackPreset(..) => self.browser.rescan(),
                 Action::Play => {
                     if let Some(text) = silent_play_hint(&controller) {
                         self.add_notice(Notice {

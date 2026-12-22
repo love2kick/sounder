@@ -379,6 +379,8 @@ pub struct Settings {
     pub start_with: StartWith,
     /// Where Space and the Play button start the song.
     pub space_start: SpaceStart,
+    /// The track preset for new MIDI tracks, or `None` for the factory default.
+    pub default_midi_track: Option<PathBuf>,
 }
 
 /// The protocol of a control surface in the settings file.
@@ -509,6 +511,7 @@ impl Default for Settings {
             browser_window_state: None,
             start_with: StartWith::LastProject,
             space_start: SpaceStart::Marker,
+            default_midi_track: None,
         }
     }
 }

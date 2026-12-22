@@ -1,0 +1,67 @@
+(
+  format: "sounder-project",
+  version: 25,
+  saved_by: Some("Sounder 0.5.0"),
+  transport: (
+    tempo: 120.0,
+    numerator: 4,
+    denominator: 4,
+    loop_start: 0.0,
+    loop_end: 15360.0,
+    loop_enabled: false,
+    metronome: true,
+    launch_quantization: Bar,
+  ),
+  master: (
+    volume: 1.0,
+    pan: 0.0,
+    mute: false,
+    solo: false,
+  ),
+  master_devices: [],
+  returns: [],
+  scenes: [],
+  tracks: [
+    (
+      id: 2,
+      name: "Breakbeat bus",
+      color: Some(1),
+      midi: false,
+      instrument: None,
+      armed: false,
+      channel: (
+        volume: 0.7943282,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+      ),
+      sends: [],
+      devices: [
+        (
+          id: 1,
+          kind: Glue,
+          params: [-18.0, 1.0, 3.0, 1.0, 4.0, 60.0, 0.0, 1.0],
+          bypass: false,
+        ),
+        (
+          id: 2,
+          kind: Clipper,
+          params: [4.0, -1.0, 0.4, 0.0, 0.8],
+          bypass: false,
+        ),
+        (
+          id: 3,
+          kind: TimeShaper,
+          params: [10.0, 0.0, 1.0, 0.0, 0.5, 0.003, 1.0, 10.0, 0.0, 0.0, 0.75, 0.0, 0.75, 0.75, 0.875, 0.75, 0.875, 0.875, 0.9375, 0.875, 0.9375, 0.9375, 0.96875, 0.9375, 0.96875, 0.96875, 1.0, 0.96875, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
+          bypass: false,
+        ),
+      ],
+      automation: [],
+      clips: [],
+      slots: [],
+      routing: (
+        group: true,
+      ),
+    ),
+  ],
+)

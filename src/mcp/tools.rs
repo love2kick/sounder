@@ -106,6 +106,43 @@ pub struct TrackArgs {
     pub track: u32,
 }
 
+/// The input of `track_preset_save`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackPresetSaveArgs {
+    /// The track number.
+    pub track: u32,
+    /// The name of the preset. A user preset with the same name is replaced.
+    pub name: String,
+}
+
+/// The input of `track_preset_load`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackPresetLoadArgs {
+    /// The key of the track preset from `browser_search` (category `tracks`).
+    pub key: String,
+    /// The track number that the new track comes after. Without it, the track
+    /// goes to the end.
+    pub after: Option<u32>,
+}
+
+/// The input of `bounce_range`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BounceRangeArgs {
+    /// The track numbers.
+    pub tracks: Vec<u32>,
+    /// The range: bars, for example `5-8`, or `loop`.
+    pub range: String,
+    /// `true` puts the audio in the place of the clips of the range. `false`
+    /// (the default) does not change the source, and the new track is muted.
+    pub in_place: Option<bool>,
+    /// Keep the note ends, the reverb and the delay after the range, at most
+    /// 10 seconds (default `true`).
+    pub tail: Option<bool>,
+}
+
 /// The input of `track_set`. Only the given fields change.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -170,6 +207,13 @@ pub struct NoteArgs {
     pub chance: Option<u8>,
     /// Mute the note.
     pub muted: Option<bool>,
+    /// Drum machine only: the pitch change of this hit in semitones (-24 to 24, default 0).
+    pub pitch_offset: Option<i8>,
+    /// Drum machine only: the pan change of this hit (-100 left to 100 right, default 0).
+    pub pan_offset: Option<i8>,
+    /// Drum machine only: the decay change of this hit (-100 to 100, default 0): -50 is half the
+    /// decay time, 50 is double, 100 is four times.
+    pub decay_offset: Option<i8>,
 }
 
 /// How `notes_write` changes the notes.
@@ -233,7 +277,7 @@ pub struct BrowserArgs {
     #[serde(default)]
     pub query: String,
     /// Only this category: `instruments`, `midi_effects`, `audio_effects`, `plugins`,
-    /// `presets`, `kits` or `samples`.
+    /// `presets`, `tracks` (track presets), `kits` or `samples`.
     pub category: Option<String>,
     /// The most entries in the result (default 50, at most 200).
     pub limit: Option<usize>,
@@ -1086,6 +1130,25 @@ pub enum Transform {
         /// The range (0 is no random change).
         range: i8,
     },
+    /// Set the pitch, pan or decay change of drum hits. Only the drum machine uses it.
+    DrumOffset {
+        /// What to change.
+        field: OffsetField,
+        /// The value: semitones from -24 to 24, or -100 to 100 for pan and decay (0 for no change).
+        value: i8,
+    },
+}
+
+/// The value of a drum hit that `drum_offset` changes.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OffsetField {
+    /// The pitch in semitones.
+    Pitch,
+    /// The pan.
+    Pan,
+    /// The decay time: -50 is half, 50 is double.
+    Decay,
 }
 
 /// The input of `notes_transform`.
@@ -1410,7 +1473,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 49] = [
+const ANSWER_FIELDS: [(&str, &str); 51] = [
     (
         "project_info",
         "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1418,6 +1481,8 @@ const ANSWER_FIELDS: [(&str, &str); 49] = [
     ("project_open", "the fields of `project_info`"),
     ("project_save", "`saved` (the path)"),
     ("track_add", "`track` (the number)"),
+    ("track_preset_save", "`key` (the browser key)"),
+    ("track_preset_load", "`track` (the number)"),
     (
         "clip_create",
         "`clip` (a timeline clip), or `track` and `scene` (a slot)",
@@ -1672,6 +1737,23 @@ pub fn definitions() -> Vec<Tool> {
             "Render a track after its effects to a new audio track after it and mute the track. \
              Runs in the background like `track_freeze`.",
         ),
+        tool::<TrackPresetSaveArgs>(
+            "track_preset_save",
+            "Save a track as a preset for other projects: the instrument, the devices, the color, \
+             the volume, the pan, the sends and the routing, without clips and automation.",
+        ),
+        tool::<TrackPresetLoadArgs>(
+            "track_preset_load",
+            "Add the track of a track preset, factory or user. Sends and routing go to the tracks \
+             with the same names. `messages` tells what this project does not have.",
+        ),
+        tool::<BounceRangeArgs>(
+            "bounce_range",
+            "Render a range of tracks after their effects, before the fader, to an audio track \
+             below each track with the same fader, pan and sends, as one undo step. `in_place` \
+             removes the clips of the range from the source, so the song sounds the same. Runs in \
+             the background like `track_freeze`.",
+        ),
         tool::<TrackSetArgs>(
             "track_set",
             "Change the name, mute, solo, arm, volume or pan of a track.",
@@ -1682,7 +1764,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<ClipArgs>(
             "notes_read",
-            "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted.",
+            "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted, and pitch_offset, pan_offset, decay_offset of drum hits.",
         ),
         tool::<NotesWriteArgs>(
             "notes_write",
@@ -1698,7 +1780,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<BrowserArgs>(
             "browser_search",
-            "Find instruments, effects, plugins, presets, kits and samples. Gives the keys for `device_add`.",
+            "Find instruments, effects, plugins, presets, track presets, kits and samples. Gives the keys for `device_add`.",
         ),
         tool::<DeviceAddArgs>(
             "device_add",
@@ -1744,7 +1826,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<NotesTransformArgs>(
             "notes_transform",
-            "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range. Gives the changed notes.",
+            "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range, drum_offset (pitch, pan, decay of drum hits). Gives the changed notes.",
         ),
         tool::<NotesGenerateArgs>(
             "notes_generate",

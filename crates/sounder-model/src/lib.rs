@@ -21,6 +21,7 @@ pub mod song;
 pub mod steps;
 pub mod takes;
 pub mod timeline;
+pub mod track_preset;
 pub mod transform;
 pub mod zones;
 
@@ -73,3 +74,4 @@ pub use timeline::{
     AudioTimelineClip, ClipId, ClipTempo, MAX_BARS, MIN_CLIP_TICKS, RenderPlan, Stretched,
     TimelineClip, TimelineContent, WARP_TEMPO_RANGE, frames_per_tick,
 };
+pub use track_preset::TRACK_PRESET_EXTENSION;

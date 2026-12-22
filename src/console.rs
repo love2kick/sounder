@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use sounder_core::level::db_to_gain;
-use sounder_core::midi::{ControlKind, NOTE_NAMES, Scale};
+use sounder_core::midi::{ControlKind, NOTE_NAMES, OffsetKind, Scale};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TICKS_PER_QUARTER, TimeSignature, bar_to_ticks};
 use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
@@ -59,6 +59,9 @@ Routing (TAP is pre, post or mixer):
   crossfader <-1..1>  Move the crossfader: -1 is side A, 1 is side B.
   movetrack <TRACK> <POSITION>  Move a track to a position (1 is the first).
   bounce|freeze|flatten <TRACK>  Render the arrangement of a track into audio.
+  bouncerange <TRACK,TRACK,…> <BARS> [inplace] [notail]  Render the bars (for example 5-8)
+                      of tracks into audio on a muted track below. With `inplace`, the audio
+                      takes the place of the clips.
   unfreeze <TRACK>    Put the original track back in place of a frozen track.
   routing             Show the routing of all tracks.
 Timeline (CLIP is a clip ID like c3. POS is BAR, BAR.BEAT or BAR.BEAT.TICK, like 5 or 5.3):
@@ -137,6 +140,8 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
                       arp <TICKS> up|down|updown|random, chop <PARTS>, join, ramp <FROM> <TO>,
                       spread <FACTOR> (under 1 compresses the velocities), length <TICKS>,
                       mute on|off, chance <PERCENT>, velrange <-127..127>.
+                      For the drum machine: pitchoffset <-24..24> (semitones),
+                      panoffset <-100..100>, decayoffset <-100..100> (-50 is half, 50 is double).
   generate <CLIP> <KIND> [ARGS] [from=POS] [to=POS] [add]  Fill the clip (or the range) with
                       new notes. The old notes in the range go away, except with `add`.
                       euclid <STEPS> <PULSES> <ROTATION> <PITCH> <STEP_TICKS>
@@ -420,6 +425,7 @@ Key map and control:
   tap                 One tap of tap tempo. Tap two or more times in the beat.
   history [STEPS]     Show the undo history, or go back (negative) or forward (positive).
   templates           Show the project templates.
+  savetrack <TRACK> <NAME>  Save a track without its clips as a track preset (browser: Tracks).
   savetemplate <NAME> Save the project as a template. `Default` starts each new project.
   template <N>        Start a new project from template N.
 Test tone:
@@ -532,6 +538,9 @@ pub enum ConsoleCommand {
     MoveTrack(TrackId, usize),
     /// Render a track into audio.
     Render(TrackId, crate::controller::RenderMode),
+    /// Render a range of tracks into audio: the tracks, the range, "in place"
+    /// and the tail.
+    BounceRange(Vec<TrackId>, ExportRange, bool, bool),
     /// Put the original track back in place of a frozen track.
     Unfreeze(TrackId),
     /// Show the routing of all tracks.
@@ -914,6 +923,8 @@ pub enum ConsoleCommand {
     Templates,
     /// Save the project as a template.
     SaveTemplate(String),
+    /// Save a track as a track preset with this name.
+    SaveTrackPreset(TrackId, String),
     /// Start a new project from a template (index from 0).
     Template(usize),
     /// Set the tone frequency in Hz.
@@ -1403,6 +1414,17 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         }
         ("flatten", [track]) => {
             ConsoleCommand::Render(parse_track(track)?, crate::controller::RenderMode::Flatten)
+        }
+        ("bouncerange", [tracks, range, options @ ..]) => {
+            if let Some(wrong) = options.iter().find(|o| !["inplace", "notail"].contains(o)) {
+                return Err(format!("`{wrong}` is not an option. Use `inplace` or `notail`."));
+            }
+            ConsoleCommand::BounceRange(
+                tracks.split(',').map(parse_track).collect::<Result<_, _>>()?,
+                ExportRange::parse(range).ok_or("The bars are, for example, `5-8`.")?,
+                options.contains(&"inplace"),
+                !options.contains(&"notail"),
+            )
         }
         ("unfreeze", [track]) => ConsoleCommand::Unfreeze(parse_track(track)?),
         ("routing", []) => ConsoleCommand::Routing,
@@ -1977,6 +1999,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
                 .parse()
                 .map_err(|_| format!("`{steps}` is not a number of steps, for example -2."))?,
         )),
+        ("savetrack", [track, name @ ..]) if !name.is_empty() => {
+            ConsoleCommand::SaveTrackPreset(parse_track(track)?, name.join(" "))
+        }
         ("templates", []) => ConsoleCommand::Templates,
         ("savetemplate", [_, ..]) => {
             ConsoleCommand::SaveTemplate(line.trim()["savetemplate".len()..].trim().to_owned())
@@ -2007,7 +2032,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
             | "remove" | "audiotrack" | "duptrack" | "rename" | "grouptracks" | "ungroup"
             | "fold" | "output" | "input" | "sidechain" | "trackdelay" | "xfade"
-            | "crossfader" | "movetrack" | "bounce" | "freeze" | "flatten" | "unfreeze"
+            | "crossfader" | "movetrack" | "bounce" | "bouncerange" | "freeze" | "flatten" | "unfreeze"
             | "routing" | "instrument" | "convertsynth" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
             | "addfx" | "removefx" | "movefx" | "movefxto" | "dupfx" | "copyfx" | "pastefx"
             | "favorite" | "bypass" | "fxparam" | "learnfx" | "plugins" | "rack" | "addchain"
@@ -2029,7 +2054,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "overdubclip" | "keystrack" | "exportmidi" | "exportsong" | "kit" | "savekit" | "newclip" | "step" | "steps" | "noterepeat"
             | "record" | "recquant" | "params" | "param" | "totimeline" | "learn" | "learned"
             | "mapkey" | "unmapkey" | "keys" | "presskey" | "tap" | "history" | "templates"
-            | "savetemplate" | "template"
+            | "savetemplate" | "savetrack" | "template"
             | "clips" | "trim" | "split" | "dup" | "copy" | "paste" | "delete" | "del" | "warp"
             | "undo" | "redo" | "rec" | "notes" | "addnote" | "delnote" | "quantize" | "auto"
             | "autopoint" | "autodel" | "autoclear" | "autorec" | "reenable" | "project" | "new"
@@ -3286,6 +3311,16 @@ fn number_of<T: std::str::FromStr>(args: &[&str], index: usize, what: &str) -> R
     parse_number(value)
 }
 
+/// Read the value of a drum note change and check its range.
+fn parse_offset(kind: OffsetKind, args: &[&str]) -> Result<NoteTool, String> {
+    let value: i8 = number_of(args, 0, "value")?;
+    let max = kind.max();
+    if !(-max..=max).contains(&value) {
+        return Err(format!("The value must be -{max} to {max}."));
+    }
+    Ok(NoteTool::Offset(kind, value))
+}
+
 /// Read a note tool and its arguments for `transform`.
 fn parse_note_tool(name: &str, args: &[&str]) -> Result<NoteTool, String> {
     let n = |index: usize, what: &str| number_of::<f64>(args, index, what);
@@ -3320,6 +3355,9 @@ fn parse_note_tool(name: &str, args: &[&str]) -> Result<NoteTool, String> {
             NoteTool::Chance(percent.clamp(1, 100))
         }
         "velrange" => NoteTool::VelocityRange(number_of(args, 0, "velocity range")?),
+        "pitchoffset" => parse_offset(OffsetKind::Pitch, args)?,
+        "panoffset" => parse_offset(OffsetKind::Pan, args)?,
+        "decayoffset" => parse_offset(OffsetKind::Decay, args)?,
         _ => return Err(format!("`{name}` is not a transform tool. Type `help`.")),
     })
 }
@@ -4641,6 +4679,39 @@ mod tests {
                 slot,
                 NoteTool::Mute(true),
                 None
+            )))
+        );
+        for (text, kind, value) in [
+            ("pitchoffset -7", OffsetKind::Pitch, -7),
+            ("panoffset 30", OffsetKind::Pan, 30),
+            ("decayoffset -100", OffsetKind::Decay, -100),
+        ] {
+            assert_eq!(
+                parse(&format!("transform 2:1 {text}")),
+                Ok(Some(ConsoleCommand::Transform(
+                    slot,
+                    NoteTool::Offset(kind, value),
+                    None
+                )))
+            );
+        }
+        assert!(parse("transform 2:1 pitchoffset 25").is_err());
+        assert!(parse("transform 2:1 panoffset").is_err());
+        assert_eq!(
+            parse("bouncerange 1,3 5-8 inplace"),
+            Ok(Some(ConsoleCommand::BounceRange(
+                vec![TrackId(1), TrackId(3)],
+                ExportRange::Bars(5, 8),
+                true,
+                true
+            )))
+        );
+        assert!(parse("bouncerange 1 5-8 wrong").is_err());
+        assert_eq!(
+            parse("savetrack 2 My kick"),
+            Ok(Some(ConsoleCommand::SaveTrackPreset(
+                TrackId(2),
+                "My kick".into()
             )))
         );
         assert!(parse("transform 2:1 wobble").is_err());

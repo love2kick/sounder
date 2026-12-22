@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::level::{db_to_gain, gain_to_db};
+use sounder_core::midi::OffsetKind;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::param::{ParamInfo, note_name};
 use sounder_engine::{ChannelParam, ChannelTarget, DeviceId, ReturnId, TrackId};
@@ -417,6 +418,28 @@ impl Agent {
             }
             "transport" => transport(c, input(args)?),
             "track_add" => track_add(c, input(args)?),
+            "track_preset_save" => {
+                let args: TrackPresetSaveArgs = input(args)?;
+                let path = c.save_track_preset(TrackId(args.track), &args.name)?;
+                Ok(json!({ "key": browser::BrowserItem::Track(path).key() }))
+            }
+            "track_preset_load" => {
+                let args: TrackPresetLoadArgs = input(args)?;
+                // An agent can save a preset and load it at once.
+                self.catalog = None;
+                let path = match self.catalog(c).find(&args.key).map(|e| &e.item) {
+                    Some(browser::BrowserItem::Track(path)) => path.clone(),
+                    _ => {
+                        return Err(format!(
+                            "`{}` is not a track preset. Use browser_search with the category \
+                             tracks.",
+                            args.key
+                        ));
+                    }
+                };
+                let id = c.add_track_preset(&path, args.after.map(TrackId))?;
+                Ok(json!({ "track": id.0 }))
+            }
             "track_remove" => {
                 c.remove_track(TrackId(input::<TrackArgs>(args)?.track))?;
                 Ok(json!("The track is removed."))
@@ -434,6 +457,20 @@ impl Agent {
                     "The render runs in the background. Read `rendering` in project_info: \
                      the track is ready when it is false."
                 ))
+            }
+            "bounce_range" => {
+                let args: BounceRangeArgs = input(args)?;
+                let tracks: Vec<TrackId> = args.tracks.iter().map(|t| TrackId(*t)).collect();
+                let range = ExportRange::parse(&args.range)
+                    .filter(|r| *r != ExportRange::Arrangement)
+                    .ok_or("The range is bars, for example `5-8`, or `loop`.")?;
+                let (in_place, tail) = (args.in_place.unwrap_or(false), args.tail.unwrap_or(true));
+                check_render_length(c, range, ExportContent::Mix, 0.0)?;
+                let count = c.bounce_export_range(&tracks, range, in_place, tail)?;
+                Ok(json!(format!(
+                    "The bounce runs in the background (tracks: {count}). Read `rendering` in \
+                     project_info: the audio is ready when it is false."
+                )))
             }
             "freeze_all" => {
                 input::<NoArgs>(args)?;
@@ -1346,7 +1383,7 @@ fn notes_read(c: &Controller, clip: ClipRef) -> Result<Value, String> {
         .iter()
         .enumerate()
         .map(|(index, n)| {
-            json!({
+            let mut note = json!({
                 "index": index,
                 "pitch": n.pitch,
                 "note": note_name(n.pitch),
@@ -1355,7 +1392,15 @@ fn notes_read(c: &Controller, clip: ClipRef) -> Result<Value, String> {
                 "velocity": n.velocity,
                 "chance": n.chance,
                 "muted": n.muted,
-            })
+            });
+            for kind in OffsetKind::ALL
+                .into_iter()
+                .filter(|k| n.offsets.get(*k) != 0)
+            {
+                let key = format!("{}_offset", kind.name().to_lowercase());
+                note[key] = json!(n.offsets.get(kind));
+            }
+            note
         })
         .collect();
     let drums = c
@@ -1456,6 +1501,14 @@ fn note_tool(transform: Transform) -> Result<NoteTool, String> {
         Transform::Mute { muted } => NoteTool::Mute(muted),
         Transform::Chance { percent } => NoteTool::Chance(in_range("percent", percent, 1..=100)?),
         Transform::VelocityRange { range } => NoteTool::VelocityRange(range),
+        Transform::DrumOffset { field, value } => {
+            let kind = match field {
+                OffsetField::Pitch => OffsetKind::Pitch,
+                OffsetField::Pan => OffsetKind::Pan,
+                OffsetField::Decay => OffsetKind::Decay,
+            };
+            NoteTool::Offset(kind, in_range("value", value, -kind.max()..=kind.max())?)
+        }
     })
 }
 
@@ -1962,6 +2015,18 @@ fn note(args: &NoteArgs) -> Result<Note, String> {
     let mut note = Note::new(ticks(args.start), ticks(args.length), args.pitch, velocity);
     note.chance = chance;
     note.muted = args.muted.unwrap_or(false);
+    for (kind, value) in [
+        (OffsetKind::Pitch, args.pitch_offset),
+        (OffsetKind::Pan, args.pan_offset),
+        (OffsetKind::Decay, args.decay_offset),
+    ] {
+        let value = in_range(
+            &format!("{}_offset", kind.name().to_lowercase()),
+            value.unwrap_or(0),
+            -kind.max()..=kind.max(),
+        )?;
+        note.offsets = note.offsets.with(kind, value);
+    }
     Ok(note)
 }
 
@@ -1991,11 +2056,12 @@ fn parse_category(text: &str) -> Result<Category, String> {
         "audio_effects" => Category::AudioEffects,
         "plugins" => Category::Plugins,
         "presets" => Category::Presets,
+        "tracks" => Category::Tracks,
         "kits" => Category::Kits,
         "samples" => Category::Samples,
         _ => {
             return Err(format!(
-                "`{text}` is not a category. Use instruments, midi_effects, audio_effects, plugins, presets, kits or samples."
+                "`{text}` is not a category. Use instruments, midi_effects, audio_effects, plugins, presets, tracks, kits or samples."
             ));
         }
     })
@@ -4240,10 +4306,15 @@ pub(super) mod tests {
             velocity: None,
             chance: Some(50),
             muted: None,
+            pitch_offset: Some(-7),
+            pan_offset: None,
+            decay_offset: Some(50),
         };
         let made = note(&good).unwrap();
         assert_eq!(made.start, 1.5 * f64::from(TICKS_PER_QUARTER));
         assert_eq!((made.velocity, made.chance), (100, 50));
+        let offsets = made.offsets;
+        assert_eq!((offsets.pitch, offsets.pan, offsets.decay), (-7, 0, 50));
         for bad in [
             NoteArgs {
                 pitch: 128,
@@ -4263,6 +4334,10 @@ pub(super) mod tests {
             },
             NoteArgs {
                 chance: Some(0),
+                ..good.clone()
+            },
+            NoteArgs {
+                pitch_offset: Some(25),
                 ..good.clone()
             },
         ] {

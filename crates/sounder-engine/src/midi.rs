@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use sounder_core::midi::{BEND_MAX, ControlKind, DEFAULT_RELEASE_VELOCITY, MidiEvent};
+use sounder_core::midi::{BEND_MAX, ControlKind, DEFAULT_RELEASE_VELOCITY, MidiEvent, NoteOffsets};
 
 /// The largest number of note events for one track in one frame.
 const NOTE_BUFFER_CAPACITY: usize = 64;
@@ -517,14 +517,20 @@ impl MidiClock {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NoteBuffer {
     events: [MidiEvent; NOTE_BUFFER_CAPACITY],
+    /// The pitch, pan and decay changes of the note starts, by event index.
+    offsets: [NoteOffsets; NOTE_BUFFER_CAPACITY],
     len: usize,
+    /// The changes that the next events get (see [`NoteBuffer::set_offsets`]).
+    current: NoteOffsets,
 }
 
 impl Default for NoteBuffer {
     fn default() -> Self {
         Self {
             events: [MidiEvent::default(); NOTE_BUFFER_CAPACITY],
+            offsets: [NoteOffsets::default(); NOTE_BUFFER_CAPACITY],
             len: 0,
+            current: NoteOffsets::default(),
         }
     }
 }
@@ -552,8 +558,23 @@ impl NoteBuffer {
         };
         if self.len < NOTE_BUFFER_CAPACITY {
             self.events[self.len] = event;
+            self.offsets[self.len] = self.current;
             self.len += 1;
         }
+    }
+
+    /// Set the pitch, pan and decay changes that the next events get, until
+    /// the next call or [`NoteBuffer::clear`].
+    pub(crate) fn set_offsets(&mut self, offsets: NoteOffsets) {
+        self.current = offsets;
+    }
+
+    /// The events and the changes of their notes.
+    pub(crate) fn with_offsets(&self) -> impl Iterator<Item = (MidiEvent, NoteOffsets)> + '_ {
+        self.events()
+            .iter()
+            .copied()
+            .zip(self.offsets.iter().copied())
     }
 
     /// The events in the order of arrival.
@@ -579,6 +600,7 @@ impl NoteBuffer {
     /// Remove all events.
     pub(crate) fn clear(&mut self) {
         self.len = 0;
+        self.current = NoteOffsets::default();
     }
 }
 

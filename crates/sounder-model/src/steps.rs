@@ -12,6 +12,7 @@
 //!   and so on.
 
 use serde::{Deserialize, Serialize};
+use sounder_core::midi::NoteOffsets;
 
 use crate::generate::euclid_pattern;
 use crate::midi::{FULL_CHANCE, Note, Random};
@@ -61,6 +62,8 @@ pub struct Step {
     pub ratchet: u8,
     /// The delay after the step start and the swing, as a part of one step (0 to [`MAX_NUDGE`]).
     pub nudge: f32,
+    /// The pitch, pan and decay changes of all notes of the step.
+    pub offsets: NoteOffsets,
 }
 
 impl Default for Step {
@@ -70,6 +73,7 @@ impl Default for Step {
             chance: FULL_CHANCE,
             ratchet: 1,
             nudge: 0.0,
+            offsets: NoteOffsets::default(),
         }
     }
 }
@@ -135,6 +139,7 @@ impl StepSettings {
             chance: first.chance,
             ratchet: ratchet.min(usize::from(MAX_RATCHET)) as u8,
             nudge: ((offset / self.step) as f32).clamp(0.0, MAX_NUDGE),
+            offsets: first.offsets,
         })
     }
 
@@ -166,6 +171,27 @@ impl StepSettings {
         out
     }
 
+    /// Give the notes with `change` applied to each note of step `index` of the
+    /// row `pitch` and of its copies in a shorter row. The starts and the
+    /// lengths of the notes stay as they are. `length` is the clip length in ticks.
+    pub fn change(
+        &self,
+        notes: &[Note],
+        pitch: u8,
+        index: usize,
+        length: f64,
+        change: impl Fn(&mut Note),
+    ) -> Vec<Note> {
+        let row = self.row_length(pitch, self.count(length));
+        let mut notes = notes.to_vec();
+        for note in &mut notes {
+            if note.pitch == pitch && self.index_of(note.start) % row == index % row {
+                change(note);
+            }
+        }
+        notes
+    }
+
     /// Make the notes of one step.
     fn step_notes(&self, pitch: u8, index: usize, step: Step) -> Vec<Note> {
         let begin = index as f64 * self.step;
@@ -181,6 +207,7 @@ impl StepSettings {
                 pitch,
                 velocity: step.velocity.clamp(1, 127),
                 chance: step.chance.clamp(1, FULL_CHANCE),
+                offsets: step.offsets,
                 ..Default::default()
             })
             .collect()
@@ -314,6 +341,11 @@ mod tests {
             chance: 50,
             ratchet: 3,
             nudge: 0.2,
+            offsets: NoteOffsets {
+                pitch: 7,
+                pan: -40,
+                decay: 20,
+            },
         };
         let notes = settings.write(&[], 36, 5, Some(step), BAR);
         assert_eq!(notes.len(), 3);
@@ -325,6 +357,8 @@ mod tests {
         let read = settings.read(&notes, 36, 5).unwrap();
         assert_eq!((read.velocity, read.chance, read.ratchet), (90, 50, 3));
         assert!((read.nudge - 0.2).abs() < 1e-4);
+        assert_eq!(read.offsets, step.offsets);
+        assert!(notes.iter().all(|n| n.offsets == step.offsets), "each hit");
         assert_eq!(settings.read(&notes, 36, 4), None);
         assert_eq!(settings.read(&notes, 38, 5), None);
         let cleared = settings.write(&notes, 36, 5, None, BAR);
@@ -353,6 +387,26 @@ mod tests {
         assert_eq!(starts, [1.0, 4.0, 7.0, 10.0, 13.0]);
         settings.set_row_length(42, 16, 16);
         assert!(settings.rows.is_empty());
+    }
+
+    #[test]
+    fn a_change_acts_on_each_hit_of_a_step_and_its_copies() {
+        let mut settings = StepSettings::new(STEP);
+        settings.set_row_length(42, 8, 16);
+        let step = Step {
+            ratchet: 2,
+            ..Step::default()
+        };
+        let mut notes = settings.write(&[], 42, 1, Some(step), BAR);
+        notes.push(Note::new(STEP, 10.0, 36, 100));
+        // A note by hand keeps its length and its place in the step.
+        notes[0].length = 31.0;
+        let changed = settings.change(&notes, 42, 1, BAR, |n| n.offsets.pitch = 5);
+        assert_eq!(changed[0].length, 31.0);
+        let pitches: Vec<i8> = changed.iter().map(|n| n.offsets.pitch).collect();
+        assert_eq!(pitches, [5, 5, 5, 5, 0]);
+        let starts = |notes: &[Note]| notes.iter().map(|n| n.start).collect::<Vec<_>>();
+        assert_eq!(starts(&changed), starts(&notes));
     }
 
     #[test]

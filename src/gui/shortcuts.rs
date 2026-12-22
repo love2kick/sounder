@@ -362,7 +362,7 @@ pub const GLOBAL: &[Binding] = &[
         Key::T,
         Shortcut::AddSynthTrack,
         "Ctrl+Shift+T",
-        "Add a MIDI track with the synth (after the selected track)",
+        "Add the default MIDI track (after the selected track)",
     ),
     bind(
         CMD_ALT,

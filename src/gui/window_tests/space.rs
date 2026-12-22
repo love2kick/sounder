@@ -49,7 +49,7 @@ fn hidden(harness: &Harness<'static, SounderApp>) -> bool {
 }
 
 /// Double-click at `at` with the primary button.
-fn double_click(harness: &mut Harness<'static, SounderApp>, at: Pos2) {
+pub(super) fn double_click(harness: &mut Harness<'static, SounderApp>, at: Pos2) {
     // A frame of the test takes a quarter of a second.
     (harness.ctx).options_mut(|o| o.input_options.max_double_click_delay = 0.6);
     let events = ui_driver::click_events(at, PointerButton::Primary, Modifiers::NONE, 2);
@@ -429,7 +429,11 @@ fn a_narrow_strip_opens_with_its_pan_routing_and_sends() {
 }
 
 /// The left edge and the width of the steps, and the center of the row `name`.
-fn step_grid(harness: &Harness<'static, SounderApp>, first: usize, name: &str) -> (f32, f32, f32) {
+pub(super) fn step_grid(
+    harness: &Harness<'static, SounderApp>,
+    first: usize,
+    name: &str,
+) -> (f32, f32, f32) {
     let texts = texts_in(harness, harness.state().layout_rects.0);
     let header = texts.iter().find(|(t, _)| t == "Row").unwrap().1;
     let number = |step: usize| {
@@ -523,12 +527,8 @@ fn the_velocity_lane_and_the_step_count_use_the_page() {
     frames(&mut harness, 2);
     let (left, width, y) = step_grid(&harness, 96, "1 ");
     let texts = texts_in(&harness, harness.state().layout_rects.0);
-    let lane = texts
-        .iter()
-        .find(|(t, _)| t.starts_with("Velocity · 1"))
-        .unwrap()
-        .1;
-    let at = |step: f32, up: f32| Pos2::new(left + (step - 95.5) * width, lane.top() + 54.0 - up);
+    let lane = texts.iter().find(|(t, _)| t.starts_with("1 · ")).unwrap().1;
+    let at = |step: f32, up: f32| Pos2::new(left + (step - 95.5) * width, lane.bottom() + 2.0 - up);
     drag(&mut harness, at(96.0, 10.0), at(124.0, 45.0));
     frames(&mut harness, 2);
     let pitch = controller(&harness).pad_notes(track).unwrap()[0];

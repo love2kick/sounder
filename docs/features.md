@@ -20,10 +20,11 @@ works inside.
 - **Session view**: a grid of clip slots and scenes. Launch modes, launch
   grids, follow actions, legato, scene tempo and time signature.
 - **Arrangement view**: a timeline with clips, time selection, split, trim,
-  ripple edits, locators, tempo points, loop, scrub and an overview strip.
+  ripple edits, locators, a section bar for the song form, tempo points, loop, scrub and an overview strip.
   Arrangement recording of the audio input and of the session clips.
 - **Clip editor**: a piano roll with note tools, transformations and
-  generators, a step view for drum clips, clip envelopes, warp markers and
+  generators, a step view for drum clips with velocity, pitch, pan and decay for
+  each step, clip envelopes, warp markers and
   audio edits.
 - **Instruments**: Synth v2, the classic synth, the sampler with zones, the
   drum machine with a step sequencer and kits, the external instrument, and
@@ -39,8 +40,10 @@ works inside.
 - **Racks**: audio effect racks, MIDI effect racks, instrument racks and drum
   pad chains, with macros.
 - **Mixer**: volume, pan, mute, solo, sends, return tracks, group tracks,
-  side-chains, track delay, crossfader, freeze, flatten and bounce.
-- **Automation**: automation lanes, automation recording, clip envelopes.
+  side-chains, track delay, crossfader, freeze, flatten and bounce, also of a
+  time range in place.
+- **Automation**: automation lanes, shapes, scale and stretch of points,
+  automation recording, clip envelopes.
 - **Plugins**: CLAP and VST3 plugins with plugin windows and presets. A
   plugin can run in a process of its own, so its crash does not stop Sounder.
 - **Audio**: import of WAV, FLAC, MP3, AAC, AIFF and ALAC files, warp
@@ -50,9 +53,9 @@ works inside.
   clock, MIDI file import and export, Mackie Control and Launchpad control
   surfaces.
 - **Projects**: project files with versions and migration, autosave and
-  recovery, backups, templates, collect.
-- **Export**: WAV, FLAC and MP3, with dither, bar ranges, stems and session
-  clips. An offline render with the worker pool.
+  recovery, backups, templates, track presets, collect.
+- **Export**: WAV, FLAC and MP3, with dither, bar ranges, stems, session
+  clips and a loudness target with a true peak limit. An offline render with the worker pool.
 - **Window**: three themes (Dark, Light, High contrast), interface size, a
   browser with search and preview, an info view, an undo history, a command
   palette.
@@ -60,7 +63,8 @@ works inside.
 - **AI agents**: an MCP server with tools for each function and an analysis
   of the sound for agents that cannot hear (see [mcp.md](mcp.md)).
 - **Real time**: no allocation, no lock and no file access on the audio
-  thread. A worker pool for the tracks.
+  thread. A worker pool for the tracks. A warning with fixes when the engine
+  is overloaded.
 
 ## Quick tour
 

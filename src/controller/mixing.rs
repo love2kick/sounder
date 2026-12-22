@@ -24,8 +24,12 @@ use super::{Controller, NoticeKind};
 use crate::importer::ImportKind;
 use crate::project_io::{self, EXPORT_RATE, ExportContent, ExportRange, ExportRequest};
 
+mod bounce;
+
+pub use bounce::RangeBounce;
+
 /// What a render of a track does with the result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RenderMode {
     /// Put the audio on a new audio track after the source track and mute the source.
     Bounce,
@@ -33,6 +37,8 @@ pub enum RenderMode {
     Freeze,
     /// Put an audio track in place of the source for good.
     Flatten,
+    /// Put the audio of a time range on an audio track below the source.
+    Range(RangeBounce),
 }
 
 impl RenderMode {
@@ -41,13 +47,14 @@ impl RenderMode {
             Self::Bounce => "Bounce track",
             Self::Freeze => "Freeze track",
             Self::Flatten => "Convert to audio",
+            Self::Range(_) => "Bounce to audio",
         }
     }
 
     /// The word for the end of a batch: "All 9 tracks are frozen".
     fn past(self) -> &'static str {
         match self {
-            Self::Bounce => "bounced",
+            Self::Bounce | Self::Range(_) => "bounced",
             Self::Freeze => "frozen",
             Self::Flatten => "converted to audio",
         }
@@ -56,7 +63,7 @@ impl RenderMode {
     /// The word for the progress text in the status bar.
     fn verb(self) -> &'static str {
         match self {
-            Self::Bounce => "Bouncing",
+            Self::Bounce | Self::Range(_) => "Bouncing",
             Self::Freeze => "Freezing",
             Self::Flatten => "Converting",
         }
@@ -90,6 +97,8 @@ pub struct RenderRegion {
     /// The short file of the clip and its tail (D94), or `None` before the
     /// render thread writes it. Its frames start at `from`.
     pub file: Option<PathBuf>,
+    /// The fade at the end of the audio clip in frames.
+    pub fade_out: u32,
 }
 
 impl RenderRegion {
@@ -728,27 +737,32 @@ impl Controller {
         let name = sanitize(&track.name);
         let mut jobs = Vec::new();
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
-        let regions = if mode == RenderMode::Bounce {
-            Vec::new()
-        } else {
-            clip_regions(
-                track,
-                self.settings.tempo,
-                &self.tempo_timeline(f64::from(rate)),
-            )
-        };
-        let tail_seconds = if mode == RenderMode::Bounce {
-            0.0
-        } else {
-            TAIL_SECONDS
-        };
-        let file = (!track.clips.is_empty()).then(|| {
-            let file = folder.join(format!("{name}-{stamp}.wav"));
-            jobs.push((render_project(project, id, mode), file.clone()));
+        let map = self.tempo_timeline(f64::from(rate));
+        let file = folder.join(format!("{name}-{stamp}.wav"));
+        let mut range = ExportRange::Arrangement;
+        let mut regions = Vec::new();
+        let mut tail_seconds = 0.0;
+        let mut arrangement = None;
+        match mode {
+            RenderMode::Range(bounce) => {
+                let render = bounce::BounceRender::new(project, id, &bounce, &map, rate);
+                range = ExportRange::Ticks(render.range.0, render.range.1);
+                regions.push(render.region);
+                arrangement = Some(render.project);
+            }
+            _ if track.clips.is_empty() => {}
+            _ => arrangement = Some(render_project(project, id, mode)),
+        }
+        if matches!(mode, RenderMode::Freeze | RenderMode::Flatten) {
+            regions = clip_regions(track, self.settings.tempo, &map);
+            tail_seconds = TAIL_SECONDS;
+        }
+        let file = arrangement.map(|project| {
+            jobs.push((project, file.clone()));
             file
         });
         let mut slots = Vec::new();
-        if mode != RenderMode::Bounce {
+        if matches!(mode, RenderMode::Freeze | RenderMode::Flatten) {
             for (scene, slot) in track.slots.iter().enumerate() {
                 if let Some(slot) = slot
                     && let SlotClip::Midi(_) = slot.clip
@@ -771,9 +785,9 @@ impl Controller {
                     file_type: sounder_io::export::FileType::Wav,
                     format: sounder_io::export::WavFormat::Float32,
                     dither: false,
-                    range: ExportRange::Arrangement,
+                    range,
                     tail_seconds,
-                    content: ExportContent::Mix,
+                    content: ExportContent::Track,
                     mp3: Default::default(),
                     target: None,
                 };
@@ -912,7 +926,13 @@ impl Controller {
         if let Some(label) = job.label {
             self.checkpoint(label, None);
         }
-        let id = self.put_render_track(&source, index, job.mode);
+        let id = match job.mode {
+            RenderMode::Range(bounce) => {
+                let end = self.region_end(job).unwrap_or(bounce.end);
+                self.put_bounce_track(&source, index, &bounce, end)
+            }
+            _ => self.put_render_track(&source, index, job.mode),
+        };
         self.rebuild_graph();
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
         // A freeze gives one short file for each clip (D94): the clips load
@@ -980,6 +1000,15 @@ impl Controller {
             format!("{}: {}{what}.", job.mode.label(), source.name),
         );
         Ok(())
+    }
+
+    /// Give the tick where the audio of the render ends, with its tail.
+    fn region_end(&self, job: &RenderJob) -> Option<f64> {
+        let region = job.regions.last()?;
+        let rate = f64::from(self.sample_rate().unwrap_or(EXPORT_RATE));
+        let map = self.tempo_timeline(rate);
+        let start = map.ticks_to_samples(region.start);
+        Some(map.samples_to_ticks(start + (region.end - region.from) as f64))
     }
 
     /// Put a rendered file onto the audio track `track` with no undo step:
@@ -1072,7 +1101,7 @@ impl Controller {
                 source_start: start,
                 source_end,
                 fade_in: 0,
-                fade_out: 0,
+                fade_out: region.fade_out,
                 ..sounder_model::ClipParams::full(frames, region.start, rate as f32)
             };
             let clip_id = self.project.new_clip_id();
@@ -1099,14 +1128,14 @@ impl Controller {
     /// list) and put it in its place. Give its ID. The caller makes the undo step.
     fn put_render_track(&mut self, source: &TrackModel, index: usize, mode: RenderMode) -> TrackId {
         let id = self.project.add_track(match mode {
-            RenderMode::Bounce => format!("{} (bounce)", source.name),
             RenderMode::Freeze | RenderMode::Flatten => source.name.clone(),
+            RenderMode::Bounce | RenderMode::Range(_) => format!("{} (bounce)", source.name),
         });
         if let Some(track) = self.project.track_mut(id) {
             track.color = source.color;
             track.routing.output = source.routing.output;
             track.routing.crossfade = source.routing.crossfade;
-            if mode != RenderMode::Bounce {
+            if matches!(mode, RenderMode::Freeze | RenderMode::Flatten) {
                 track.channel = source.channel;
                 track.sends.clone_from(&source.sends);
                 // The render is before the fader: the mixer automation stays.
@@ -1123,7 +1152,7 @@ impl Controller {
             }
         }
         match mode {
-            RenderMode::Bounce => {
+            RenderMode::Bounce | RenderMode::Range(_) => {
                 self.project.move_track(id, index + 1);
                 if let Some(channel) = self.project.channel_mut(ChannelTarget::Track(source.id)) {
                     channel.mute = true;
@@ -1190,6 +1219,7 @@ fn clip_regions(
                 to: frame(end),
                 end: frame(end),
                 file: None,
+                fade_out: 0,
             }),
         }
     }
@@ -2039,9 +2069,14 @@ mod tests {
         (c, a)
     }
 
-    /// Render the mix of the arrangement of the controller to a 32-bit float
-    /// WAV file and give its left channel.
+    /// Render the mix and give its left channel.
     fn mix_samples(c: &mut Controller, name: &str) -> Vec<f32> {
+        mix_frames(c, name).into_iter().step_by(2).collect()
+    }
+
+    /// Render the mix of the arrangement of the controller to a 32-bit float
+    /// WAV file and give its stereo samples.
+    pub(super) fn mix_frames(c: &mut Controller, name: &str) -> Vec<f32> {
         let path =
             std::env::temp_dir().join(format!("sounder-freeze-{}-{name}.wav", std::process::id()));
         let request = ExportRequest {
@@ -2058,12 +2093,7 @@ mod tests {
         let task = c.export_task(request, Arc::new(project_io::ExportProgress::default()));
         task().unwrap();
         let mut reader = hound::WavReader::open(&path).unwrap();
-        let channels = usize::from(reader.spec().channels);
-        let samples: Vec<f32> = reader
-            .samples::<f32>()
-            .step_by(channels)
-            .map(Result::unwrap)
-            .collect();
+        let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
         let _ = std::fs::remove_file(&path);
         samples
     }
@@ -2181,7 +2211,7 @@ mod tests {
     }
 
     /// Tick the controller until the renders and their imports end.
-    fn wait_render(controller: &mut Controller) {
+    pub(super) fn wait_render(controller: &mut Controller) {
         let start = Instant::now();
         while controller.is_rendering() || controller.importer.pending() > 0 {
             controller.tick();

@@ -3,7 +3,7 @@
 //! An instrument is a [`Device`] that also gets note events and controller
 //! values. Its [`Device::process`] adds the instrument signal to the input.
 
-use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MPE_BEND_RANGE};
+use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MPE_BEND_RANGE, NoteOffsets};
 
 use crate::device::Device;
 use crate::envelope::Adsr;
@@ -27,6 +27,13 @@ const BEND_GLIDE_SECONDS: f32 = 0.005;
 pub trait Instrument: Device {
     /// Start a note. `velocity` is from 1 to 127.
     fn note_on(&mut self, pitch: u8, velocity: u8);
+
+    /// Start a note with pitch, pan and decay changes. The default ignores
+    /// the changes: only the drum machine uses them.
+    fn note_on_offsets(&mut self, pitch: u8, velocity: u8, offsets: NoteOffsets) {
+        let _ = offsets;
+        self.note_on(pitch, velocity);
+    }
 
     /// End a note. The release stage starts.
     fn note_off(&mut self, pitch: u8);

@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MidiEvent};
+use sounder_core::midi::{CC_MODULATION, CC_SUSTAIN, ControlKind, MidiEvent, NoteOffsets};
 use sounder_model::{FULL_CHANCE, MidiClip, Note, Random};
 
 use crate::clip::TransportFrame;
@@ -369,7 +369,9 @@ impl MidiPlayer {
                 self.active[index] = self.active[self.active_len];
             }
             if self.active_len < MAX_ACTIVE {
+                out.set_offsets(note.offsets);
                 out.note_on(note.pitch, self.velocity(note, index));
+                out.set_offsets(NoteOffsets::default());
                 self.active[self.active_len] = (note.pitch, note.start + note.length);
                 self.active_len += 1;
             }

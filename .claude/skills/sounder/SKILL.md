@@ -96,6 +96,8 @@ Each call that changes the project is one undo step "Agent: <tool>".
    `browser_search` finds instruments, effects, presets, kits and samples and
    gives their keys. `device_add` with a `preset:...` key loads a preset.
    `preset_info` and `preset_preview` describe a preset before you use it.
+   `track_preset_load` adds a full track (`browser_search` with `category:
+   "tracks"`, for example "Hardcore kick" or "Breakbeat bus"), and `track_preset_save` saves one.
 3. **Clips and notes**: `clip_create` (`track`, `bar`, `bars`) on the
    timeline, or `scene` for a session slot. `notes_write` (at most 1000
    notes for each call: send more with `mode: "add"`). `notes_generate`
@@ -112,6 +114,7 @@ Each call that changes the project is one undo step "Agent: <tool>".
    [references/workflow.md](references/workflow.md#console-commands-for-agents)).
    `automation_write` moves volumes and parameters over time (`shape`: ramps, a pump).
    `section_move`, `section_duplicate` and `section_delete` change the song form.
+   `bounce_range` renders bars of tracks into audio, with `in_place: true` instead of their clips.
 6. **Check**: `render` and the analysis tools (section 7). Change, then
    check again. Stop when the numbers do not get better.
 7. **Save and export**: `project_save`. Then the `console` tool with
@@ -156,6 +159,9 @@ Supernova, FM6, Workstation (`plugin:org.sounder.<name>`) and Sounder Patch
 
 - `track_add` with `instrument: "drums"` makes a drum machine. The default
   pads follow the General MIDI drum map from note 36.
+- A drum note can have `pitch_offset` (-24 to 24 semitones), `pan_offset` and
+  `decay_offset` (-100 to 100) in `notes_write`: they change this hit only. Other
+  instruments ignore them.
 - Kit files (`.sounderkit`) hold the pad settings and samples. Load one with
   the console command `kit <TRACK> <PATH>`, or with `device_add` and a
   `kit:...` key from `browser_search` (`category: "kits"`). The demo kits

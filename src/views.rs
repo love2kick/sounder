@@ -314,6 +314,12 @@ pub fn print_notes(clip: &MidiClip, signature: TimeSignature) {
         if note.muted {
             extra += "  muted";
         }
+        for kind in sounder_core::midi::OffsetKind::ALL {
+            if note.offsets.get(kind) != 0 {
+                let text = kind.text(note.offsets.get(kind));
+                extra += &format!("  {} {text}", kind.name().to_lowercase());
+            }
+        }
         say!(
             "{:>4}  {}  {:>6} ticks  {:<4} ({})  velocity {}{extra}",
             index + 1,

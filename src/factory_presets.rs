@@ -17,6 +17,7 @@ use crate::presets;
 
 mod design;
 mod synth2;
+mod tracks;
 
 /// A preset: the name and the values that differ from the defaults (parameter name, value).
 type Preset = (&'static str, &'static [(&'static str, f32)]);

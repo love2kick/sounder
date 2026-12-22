@@ -38,15 +38,18 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `track_unfreeze` | `track`* | Give a frozen track its instrument, effects and MIDI clips back. | a `summary` text only (`result` is empty). |
 | `track_flatten` | `track`* | Convert a track to audio for good, like `track_freeze` but with no way back to MIDI. | a `summary` text only (`result` is empty). |
 | `track_bounce` | `track`* | Render a track after its effects to a new audio track after it and mute the track. | a `summary` text only (`result` is empty). |
+| `bounce_range` | `in_place`, `range`*, `tail`, `tracks`* | Render a range of tracks after their effects, before the fader, to an audio track below each track with the same fader, pan and sends, as one undo step. `in_place` removes the clips of the range from the source, so the song sounds the same. | a `summary` text only (`result` is empty). |
+| `track_preset_save` | `name`*, `track`* | Save a track as a preset for other projects: the instrument, the devices, the color, the volume, the pan, the sends and the routing, without clips and automation. | `key` (the browser key). |
+| `track_preset_load` | `after`, `key`* | Add the track of a track preset, factory or user. Sends and routing go to the tracks with the same names. `messages` tells what this project does not have. | `track` (the number). |
 
 ## Clips and notes
 
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
 | `clip_create` | `bar`, `bars`, `name`, `scene`, `track`* | Make an empty MIDI clip in a session slot (`scene`) or on the timeline (`bar`). | `clip` (a timeline clip), or `track` and `scene` (a slot). |
-| `notes_read` | `clip`, `scene`, `track` | Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted. | `clip`, `length_beats`, `looped`, `loop_start_beat`, `notes` (list of `start`, `length`, `pitch`, `velocity`), `grid`. |
+| `notes_read` | `clip`, `scene`, `track` | Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted, and `pitch_offset`, `pan_offset`, `decay_offset` of drum hits. | `clip`, `length_beats`, `looped`, `loop_start_beat`, `notes` (list of `start`, `length`, `pitch`, `velocity`), `grid`. |
 | `notes_write` | `clip`, `indices`, `mode`, `notes`, `scene`, `track` | Replace, add or remove notes of a MIDI clip. Times are in beats from the clip start. | `clip`, `notes` (the count). |
-| `notes_transform` | `clip`, `indices`, `scene`, `track`, `transform`* | Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range. | `tool`, `changed` (list of notes). |
+| `notes_transform` | `clip`, `indices`, `scene`, `track`, `transform`* | Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range, drum offset (pitch, pan, decay). | `tool`, `changed` (list of notes). |
 | `notes_generate` | `add`, `clip`, `from_beat`, `generate`*, `scene`, `to_beat`, `track` | Fill a MIDI clip, or a range of it, with new notes: a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. | `generator`, `new_notes` (list of notes). |
 | `pattern_view` | `range`, `step`, `track`* | Give the notes of one MIDI track as a text grid: one row for each pitch (drum pads by name), one column for each step, a digit 1 to 9 for a note start with its velocity, `-` for a held note, `.` for silence, `\|` at each bar. | `track`, `name`, `range`, `first_bar`, `step`, `grid`, `legend`. |
 | `clip_groove` | `clip`, `groove`, `scene`, `timing_percent`, `track`, `velocity_percent` | Play a MIDI clip with a groove of the groove pool, or remove its groove. | a `summary` text only (`result` is empty). |
@@ -61,7 +64,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
-| `browser_search` | `category`, `limit`, `query` | Find instruments, effects, plugins, presets, kits and samples. | `items` (list of `key`, `name`, `category`). |
+| `browser_search` | `category`, `limit`, `query` | Find instruments, effects, plugins, presets, track presets, kits and samples. | `items` (list of `key`, `name`, `category`). |
 | `device_add` | `channel`, `key`*, `pad`, `position`, `replace_device`, `scene`, `track` | Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. | `new_devices` (list of `device`, `name`), `new_tracks`, `preset`, `note`. |
 | `device_remove` | `bypass`, `device`* | Remove a device. | a `summary` text only (`result` is empty). |
 | `device_bypass` | `bypass`, `device`* | Turn the bypass of a device on or off. | a `summary` text only (`result` is empty). |

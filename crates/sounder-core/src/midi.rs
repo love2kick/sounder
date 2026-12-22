@@ -125,6 +125,129 @@ pub enum MidiEvent {
 /// start with velocity 0): the middle value of MIDI 1.0.
 pub const DEFAULT_RELEASE_VELOCITY: u8 = 64;
 
+/// The largest pitch change of a note in semitones to each side.
+pub const MAX_PITCH_OFFSET: i8 = 24;
+
+/// The largest pan or decay change of a note in percent to each side.
+pub const MAX_PERCENT_OFFSET: i8 = 100;
+
+/// The changes of one note against the settings of its drum pad.
+///
+/// Only the drum machine reads them, at the note start. Other instruments
+/// ignore them. MIDI has no message for them, so a MIDI file does not keep them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NoteOffsets {
+    /// The pitch change in semitones, from -24 to 24.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pitch: i8,
+    /// The pan change in percent: -100 moves a centered pad to the left, 100 to the right.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pan: i8,
+    /// The decay change in percent, from -100 to 100: a part of two octaves of
+    /// time (see [`NoteOffsets::decay_factor`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub decay: i8,
+}
+
+fn is_zero(value: &i8) -> bool {
+    *value == 0
+}
+
+/// One of the changes of [`NoteOffsets`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffsetKind {
+    /// The pitch in semitones.
+    Pitch,
+    /// The pan in percent.
+    Pan,
+    /// The decay in percent.
+    Decay,
+}
+
+impl OffsetKind {
+    /// All kinds, in the order of the menus.
+    pub const ALL: [Self; 3] = [Self::Pitch, Self::Pan, Self::Decay];
+
+    /// The name for people.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pitch => "Pitch",
+            Self::Pan => "Pan",
+            Self::Decay => "Decay",
+        }
+    }
+
+    /// The largest value to each side.
+    pub fn max(self) -> i8 {
+        match self {
+            Self::Pitch => MAX_PITCH_OFFSET,
+            Self::Pan | Self::Decay => MAX_PERCENT_OFFSET,
+        }
+    }
+
+    /// Give the text of a value: `+7 st`, `L 30`, `× 0.50`.
+    pub fn text(self, value: i8) -> String {
+        match self {
+            Self::Pitch => format!("{value:+} st"),
+            Self::Pan if value == 0 => "C".into(),
+            Self::Pan => format!(
+                "{} {}",
+                if value < 0 { 'L' } else { 'R' },
+                value.unsigned_abs()
+            ),
+            Self::Decay => {
+                let factor = NoteOffsets {
+                    decay: value,
+                    ..NoteOffsets::default()
+                }
+                .decay_factor();
+                format!("× {factor:.2}")
+            }
+        }
+    }
+}
+
+impl NoteOffsets {
+    /// Give one value.
+    pub fn get(&self, kind: OffsetKind) -> i8 {
+        match kind {
+            OffsetKind::Pitch => self.pitch,
+            OffsetKind::Pan => self.pan,
+            OffsetKind::Decay => self.decay,
+        }
+    }
+
+    /// Give a copy with another value of `kind`, limited to its range.
+    pub fn with(mut self, kind: OffsetKind, value: i8) -> Self {
+        match kind {
+            OffsetKind::Pitch => self.pitch = value,
+            OffsetKind::Pan => self.pan = value,
+            OffsetKind::Decay => self.decay = value,
+        }
+        self.clamped()
+    }
+
+    /// Tell if the note changes nothing.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Give the offsets in their ranges.
+    pub fn clamped(self) -> Self {
+        Self {
+            pitch: self.pitch.clamp(-MAX_PITCH_OFFSET, MAX_PITCH_OFFSET),
+            pan: self.pan.clamp(-MAX_PERCENT_OFFSET, MAX_PERCENT_OFFSET),
+            decay: self.decay.clamp(-MAX_PERCENT_OFFSET, MAX_PERCENT_OFFSET),
+        }
+    }
+
+    /// The factor for the decay time: from 0.25 (-100) to 4 (100), 1 at 0.
+    pub fn decay_factor(self) -> f32 {
+        (f32::from(self.decay) / 50.0).exp2()
+    }
+}
+
 impl Default for MidiEvent {
     fn default() -> Self {
         Self::note_off(0)

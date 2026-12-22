@@ -882,6 +882,19 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                     .push(Action::UseItem(entry.item.clone(), Place::NewTrack));
                 ui.close();
             }
+            if let BrowserItem::Track(path) = &entry.item {
+                if self.settings.default_midi_track.as_ref() == Some(path) {
+                    super::menus::factory_midi_track_item(ui, self.actions);
+                } else if ui
+                    .button("Use as default MIDI track")
+                    .hint("Each new MIDI track (Ctrl+Shift+T) is a copy of this track")
+                    .clicked()
+                {
+                    self.actions
+                        .push(Action::DefaultMidiTrack(Some(path.clone())));
+                    ui.close();
+                }
+            }
             if entry.item.can_preview() && ui.button("Preview").clicked() {
                 self.actions.push(Action::PreviewItem(entry.item.clone()));
                 ui.close();
@@ -926,6 +939,10 @@ impl<F> Rows<'_, F> {
                 }
                 response.on_hover_ui(|ui| preset_card(ui, entry))
             }
+            BrowserItem::Track(path) => match crate::presets::description(path) {
+                Some(description) => response.hint(format!("{text}\n{description}")),
+                None => response.hint(text),
+            },
             _ => response.hint(text),
         }
     }
@@ -970,6 +987,7 @@ fn kind_color(kind: Kind) -> Color32 {
         Kind::MidiEffect => Color32::from_rgb(117, 80, 123),
         Kind::AudioEffect => Color32::from_rgb(78, 154, 6),
         Kind::Preset => Color32::from_rgb(206, 92, 0),
+        Kind::Track => Color32::from_rgb(92, 53, 102),
         Kind::Kit => Color32::from_rgb(164, 0, 0),
         Kind::Sample => Color32::from_rgb(6, 152, 154),
         Kind::MidiFile => Color32::from_rgb(136, 138, 133),
@@ -1038,7 +1056,7 @@ fn default_place(
         (BrowserItem::Effect(_) | BrowserItem::Preset { .. }, Some(channel), _) => {
             Place::Chain(channel, None)
         }
-        (BrowserItem::Instrument(_), _, _) => Place::NewTrack,
+        (BrowserItem::Instrument(_) | BrowserItem::Track(_), _, _) => Place::NewTrack,
         (_, _, Some(track)) => Place::Track(track),
         _ => Place::NewTrack,
     }

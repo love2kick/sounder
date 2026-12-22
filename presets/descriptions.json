@@ -3671,5 +3671,50 @@
       "tonal",
       "workstation"
     ]
+  },
+  "tracks/Acid bass": {
+    "description": "A resonant bass line sound: Synth, Saturator and a delay in dotted eighths.",
+    "tags": [
+      "bass",
+      "acid"
+    ]
+  },
+  "tracks/Breakbeat bus": {
+    "description": "A group track for breakbeats: Glue compressor, Clipper and Time shaper, which repeats the end of each bar as a fill. Set the output of the drum tracks to it.",
+    "tags": [
+      "bus",
+      "breakbeat",
+      "drums",
+      "group"
+    ]
+  },
+  "tracks/Hardcore kick": {
+    "description": "A distorted kick for hardcore: Synth with a kick, Overdrive and Clipper. Play C1 to C2 for the tone of the tail.",
+    "tags": [
+      "kick",
+      "hardcore",
+      "drums"
+    ]
+  },
+  "tracks/Hyper lead": {
+    "description": "A wide saw lead: Synth, a ping-pong delay and a plate reverb.",
+    "tags": [
+      "lead",
+      "supersaw"
+    ]
+  },
+  "tracks/Lo-fi drums": {
+    "description": "The drum machine with a dark kit, Redux and Glue compressor.",
+    "tags": [
+      "drums",
+      "lo-fi"
+    ]
+  },
+  "tracks/Wide pad": {
+    "description": "A soft pad: Synth, an ensemble chorus and a large hall.",
+    "tags": [
+      "pad",
+      "ambient"
+    ]
   }
 }

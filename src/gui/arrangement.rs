@@ -1196,6 +1196,12 @@ pub fn show(
                 actions.push(Action::LoopTicks(start, end));
                 ui.close();
             }
+            if range_loop.is_some()
+                && let Some(range) = &state.range
+            {
+                let range = (range.tracks.as_slice(), range.start, range.end);
+                menus::bounce_menu(ui, controller, range, actions);
+            }
             let can_paste = controller.has_clipboard();
             let bar = sounder_core::time::MusicalPosition::from_ticks(
                 menu_at,
@@ -2465,6 +2471,10 @@ fn ruler(
             actions.push(Action::AddTempoPoint(at, tempo.tempo_at(at), false));
             ui.close();
         }
+        if let Some(range) = &state.range {
+            let range = (range.tracks.as_slice(), range.start, range.end);
+            menus::bounce_menu(ui, controller, range, actions);
+        }
         let range = state
             .range
             .as_ref()
@@ -3582,6 +3592,25 @@ fn clip_block(
                 actions.push(Action::LoopTicks(start, end));
             }
             ui.close();
+        }
+        // The time selection over this clip, else the time of the selected clips.
+        let over = |range: &&TimeRange| {
+            range.tracks.contains(&track.id)
+                && range.start < clip.end(settings.tempo)
+                && range.end > clip.start()
+        };
+        if let Some(range) = state.range.as_ref().filter(over) {
+            let range = (range.tracks.as_slice(), range.start, range.end);
+            menus::bounce_menu(ui, controller, range, actions);
+        } else if let Some((start, end)) = clips_span(controller, &ids) {
+            let project = controller.project();
+            let mut tracks: Vec<TrackId> = Vec::new();
+            for (owner, _) in ids.iter().filter_map(|id| project.clip(*id)) {
+                if !tracks.contains(&owner) {
+                    tracks.push(owner);
+                }
+            }
+            menus::bounce_menu(ui, controller, (&tracks, start, end), actions);
         }
         ui.separator();
         let edit = |actions: &mut Vec<Action>, ui: &mut Ui, edit: EditAction| {

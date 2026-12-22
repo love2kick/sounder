@@ -526,7 +526,7 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
 
 | Right-click on                  | Menu                                                     |
 |---------------------------------|----------------------------------------------------------|
-| A track header or a track strip | Insert an audio track or a MIDI track after this track, duplicate the track, rename it, select its color, replace or remove its instrument (MIDI track), delete the track. |
+| A track header or a track strip | Insert an audio track or a MIDI track after this track, duplicate the track, rename it, save it as a preset, select its color, replace or remove its instrument (MIDI track), delete the track. |
 | The empty area of a view        | Add an audio track, a MIDI track or a return track at the end. In the Session view and the mixer, this is the area right of and below the tracks. In the Arrangement view, it is the area below the last track. |
 | The instrument box (device panel) | Replace the instrument, remove it, copy it to another MIDI track ("Copy instrument to": the copy has the same sound, samples and racks), show the plugin window. |
 | An effect box (device panel)    | Insert an effect before or after it, replace it, bypass it, move it left or right, show the plugin window, remove it. |
@@ -541,6 +541,8 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
 - A duplicate track has copies of the clips, the clip slots, the devices,
   the automation and the sends. It comes directly after the original track
   and is not armed.
+- "Save track as preset…" saves the track for other projects (see
+  [Track presets](#track-presets)).
 - A new instrument starts with its default values. The automation lanes
   and the MIDI learn connections of the old instrument are removed.
 - A delete of a track asks for no confirmation. Undo is the protection.
@@ -566,6 +568,7 @@ While no row is selected, the line is one line, so the list gets the room.
 | Plugins       | The CLAP instruments and effects, with the vendor.                 |
 | Presets       | The factory presets and your presets, in one group for each device. Presets with tags are in one group for each category (the first tag), for example "Synth · Bass". |
 | Patches       | The Sounder Patch instruments and effects (the presets of the two Sounder Patch devices), in groups of the kind and the first tag, for example "Instruments · Keys". The search finds `instrument`, `effect` and the tags. See "Sounder Patch". |
+| Tracks        | The track presets of Sounder and your track presets (see [Track presets](#track-presets)). |
 | Drum kits     | The kit files of Sounder and of your folders.                      |
 | Samples       | The audio and MIDI files of Sounder (the demo).                    |
 | Wavetables    | The factory wavetables of Synth v2, in groups. Double-click or drag one onto a track with Synth v2: oscillator 1 plays it. |
@@ -628,7 +631,7 @@ Use an item:
   results. With no result, it names the most used tags, for example "No
   item for 'zz'. Try a tag: bass, lead, pad".
 - Each row starts with a colored badge of its kind: INST (instrument), MIDI
-  (MIDI effect), FX (audio effect), PRE (preset), KIT (drum kit), WAV (audio
+  (MIDI effect), FX (audio effect), PRE (preset), TRK (track preset), KIT (drum kit), WAV (audio
   file), MID (MIDI file).
 - Hold the pointer on an audio file for 0.5 s: a card shows its length, its
   sample rate, mono or stereo, a tempo guess and a waveform. Sounder reads
@@ -639,6 +642,29 @@ Use an item:
   Supernova". For a selected audio file it also shows the waveform.
 - The search and the folder tree keep their own open sections and scroll
   position, so a search does not open all your folders.
+
+#### Track presets
+
+A track preset is a track that you can use in each project. It has the
+instrument, the devices and the racks, the color, the volume, the pan, the
+sends and the routing. It has no clips and no automation.
+
+- Save: right-click a track (its header or its mixer strip) → "Save track as
+  preset…", and give a name. A preset with the same name is replaced. The files are in
+  `presets/tracks` in the data folder (`.soundertrack`).
+- Use: double-click the preset in the section "Tracks" of the browser. The new
+  track goes to the end. Or drag it to a track: the new track goes after it.
+- Sends go to the return tracks with the same names. The output, the inputs
+  and the side-chains go to the tracks with the same names. What this project
+  does not have is left out, and a message names it.
+- Samples stay in their files, as in other presets: the preset has their
+  paths. Do not move or delete the files.
+- Default MIDI track: right-click a preset of a MIDI track → "Use as default MIDI
+  track". Then Ctrl+Shift+T, and "Default: …" in the menu "Add MIDI track", add this
+  track. "Back to the factory default MIDI track" in the same menus gives a
+  track with Synth again.
+- Factory presets: "Hardcore kick", "Breakbeat bus" (a group track: set the
+  output of the drum tracks to it), "Lo-fi drums", "Acid bass", "Hyper lead" and "Wide pad".
 
 Keys of the browser:
 
@@ -1502,6 +1528,41 @@ session clip plays one pass of the clip, and the tail after the clip end is
 cut.
 
 A group track can only be bounced, not frozen.
+
+**Bounce a time range to audio.** Select a time range on one or more tracks
+(drag on an empty part of a track, Shift for more tracks). Right-click a clip or a track in the
+range, or the ruler, and choose **Bounce to audio**. Without a time
+range, the menu of a clip uses the time of the selected clips.
+
+| Item | Result |
+|------|--------|
+| Keep the tail | The audio has the sound after the range too: the note ends, the reverb and the delay, at most 10 s. Without it, the audio ends with the range (a short fade). |
+| To a new track | The audio goes on a new track below the source. The source does not change. The new track is muted, so the song sounds the same. |
+| In place | The audio goes on a track below the source, and the clips of the range go away. A clip over an edge of the range is cut. One undo brings the clips back. |
+
+- The audio has the sound after the devices of the track, before its fader. It
+  has no sends, no return tracks and no master.
+- The new track has the name "… (bounce)". It has the volume, the pan, the sends, the output, the track delay and the
+  mixer automation of the source, and no devices. The devices are in
+  the audio, so they do not process it a second time. The source keeps its
+  devices for its other clips.
+- After "In place" the song sounds the same. A second bounce in place of the same track uses the
+  same audio track, if the range is free there.
+- The difference from a freeze: a freeze changes the whole track and keeps the
+  MIDI for "Back to MIDI…". A bounce in place changes one range, and only undo
+  brings the clips back.
+- A note that starts before the range does not play in the bounce. A message
+  tells it. Start the range at the note to keep it.
+- A track that takes its side-chain or its input from the source does not hear the
+  bounce. A message names it.
+- A group track, a frozen track and a track that plays the audio or the notes of another track
+  cannot bounce in place: use "To a new track".
+- A free-running LFO, a compressor or a delay with sound from before the range can
+  make small differences: the render starts 2 s before the range, in silence.
+- A synth with random phases (for example the saws of Supernova) starts each note with
+  other random values when notes before it are gone. After a bounce in place, its later notes
+  have the same sound but not the same samples.
+- Console: `bouncerange <TRACK,TRACK,…> <BARS> [inplace] [notail]`.
 
 **Return tracks and the master.** Right-click a return strip or the master
 strip to add an effect, add a return track or delete a return track.
@@ -3142,7 +3203,7 @@ name. A header row above the steps names the columns: "Row" (the pad names),
 
 - Click a pad or the name of a row to play the pad and to select its row.
   The note ends at the release, so note repeat stops too. The selected row
-  has a blue name, and the velocity lane under the steps shows it.
+  has a blue name, and the lane under the steps shows it.
 - Drop a sample from the browser or the file manager on a pad to load it.
 - A pad lights for a short time when a note of the clip plays it.
 - The pad parameters, the kit buttons and the pad chains stay in the
@@ -3171,9 +3232,23 @@ The steps:
 - Right-click a step: Velocity, Nudge (a delay of 0 to 45 % of a step),
   Chance (25, 50, 75 or 100 %: the note plays at each pass by chance) and
   Ratchet (1 to 4 notes in the step).
-- The velocity lane under the steps shows the velocities of the selected row
-  as bars. Drag on a bar to set its velocity. Drag across more steps to draw
-  a line, for example a crescendo.
+- The lane under the steps shows one value of the selected row as bars. The
+  menu at its left selects the value: "Velocity", "Pitch", "Pan" or "Decay".
+  Click or drag in the lane to set the value of a step. Drag across more steps to draw
+  a line, for example a crescendo. Double-click a step to reset its value (a
+  velocity gets the value of the "Velocity" field).
+- Pitch, pan and decay change one hit, not the pad. The pitch goes from -24 to
+  +24 semitones. The pan goes from 100 left to 100 right and adds to the pan of the pad.
+  The decay multiplies the decay of the pad, from × 0.25 to × 4. In the middle of the
+  lane the hit has the sound of the pad.
+- A step with a change has a small mark at its bottom: left for the pitch,
+  middle for the pan, right for the decay. The hover text gives the values.
+- A hit takes its values at its start: a later hit does not change a hit
+  that still sounds. All notes of a ratchet have the values of the step.
+- Only the drum machine uses these values, and only the step view of a drum
+  track has the lane. Another instrument ignores them, but the notes keep
+  them. An arpeggiator makes new notes without them. A MIDI file has no place for them: an
+  export drops them.
 - While the clip plays, the column of the step that plays is lighter and has
   a green border.
 - A click that sets a step also plays the pad. The setting "Play steps on
@@ -4798,6 +4873,7 @@ Tracks:
 | `crossfader <-1..1>`      | Move the crossfader. |
 | `movetrack <TRACK> <POSITION>` | Move a track to a position (1 is the first). |
 | `bounce\|freeze\|flatten <TRACK>` | Render the arrangement of a track into audio. |
+| `bouncerange <TRACK,…> <BARS> [inplace] [notail]` | Render bars (for example `5-8`) of tracks into audio on a muted track below. With `inplace` the audio takes the place of the clips. |
 | `unfreeze <TRACK>`        | Give back the original track of a frozen track. |
 | `routing`                 | Show the routing of all tracks. |
 | `rename <TRACK> <NAME>`   | Give a track a new name.                                  |
@@ -5006,7 +5082,7 @@ POS is from the clip start: `1` is the clip start, `1.2` is its second beat):
 | `humanize <CLIP> <TICKS> <VEL>`  | Move the notes and change the velocities by chance.       |
 | `exportmidi <CLIP> <PATH>`       | Write the clip as a standard MIDI file.                   |
 | `exportsong <PATH>`              | Write the MIDI clips of the arrangement as one MIDI file. A path in quotes is correct, as for `export`. |
-| `transform <CLIP> <TOOL> [ARGS] [notes=N,N]` | Change all notes, or the notes with these numbers of `notes`. Tools: `scale <STEPS>`, `invert`, `reverse`, `stretch <FACTOR>`, `humanize <TICKS> <VEL> [LEN%]`, `strum <TICKS>`, `arp <TICKS> up\|down\|updown\|random`, `chop <PARTS>`, `join`, `ramp <FROM> <TO>`, `spread <FACTOR>`, `length <TICKS>`, `mute on\|off`, `chance <PERCENT>`, `velrange <N>`. |
+| `transform <CLIP> <TOOL> [ARGS] [notes=N,N]` | Change all notes, or the notes with these numbers of `notes`. Tools: `scale <STEPS>`, `invert`, `reverse`, `stretch <FACTOR>`, `humanize <TICKS> <VEL> [LEN%]`, `strum <TICKS>`, `arp <TICKS> up\|down\|updown\|random`, `chop <PARTS>`, `join`, `ramp <FROM> <TO>`, `spread <FACTOR>`, `length <TICKS>`, `mute on\|off`, `chance <PERCENT>`, `velrange <N>`. For the drum machine: `pitchoffset <-24..24>`, `panoffset <-100..100>`, `decayoffset <-100..100>`. |
 | `generate <CLIP> <KIND> [ARGS] [from=POS] [to=POS] [add]` | Fill the clip (or the range) with new notes. `euclid <STEPS> <PULSES> <ROTATION> <PITCH> <STEP>`, `chords <DEG,DEG> triad\|seventh [inv=N] [oct=N] [len=TICKS]`, `melody <STEP> <LOW> <HIGH> [rests=%] [seed=N]`, `bass <CHORD_CLIP> <STEP> [oct=N]`. `add` keeps the old notes. |
 | `scale [<ROOT> <SCALE>\|off]`   | Show or set the project scale, for example `scale a minor`. |
 | `midiloop <CLIP> <START> <END>`  | Set the loop of a MIDI clip, for example `midiloop 2:1 1.3 3`. |
@@ -5045,6 +5121,7 @@ Project:
 | `open <PATH>`              | Open a project file.                                      |
 | `new`                      | Start a new project: from the template `Default` if it exists, else empty. |
 | `templates`                | Show the project templates.                               |
+| `savetrack <TRACK> <NAME>` | Save a track without its clips as a track preset. `additem` adds it from the browser list. |
 | `savetemplate <NAME>`      | Save the project as a template. `Default` starts each new project. |
 | `template <N>`             | Start a new project from template N.                      |
 | `collect <PATH>`           | Copy all audio files into the `audio` folder next to PATH, then save to PATH. |
@@ -5218,8 +5295,10 @@ during the call. The description of each tool names the main fields of
 | `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |
 | `track_add`, `track_remove`, `track_set` | Add and remove tracks. Name, mute, solo, arm, volume, pan. |
-| `clip_create`, `notes_read`, `notes_write` | Make MIDI clips, and read and write their notes (times in beats). |
-| `notes_transform` | Change all notes of a clip or the notes with the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp and spread, length, mute, chance, velocity range. |
+| `track_preset_save`, `track_preset_load` | Save a track without its clips as a preset, and add the track of a preset (the key comes from `browser_search` with the category `tracks`). `messages` names the sends and connections that the project does not have. |
+| `bounce_range` | Render a range (`5-8`, `loop`) of `tracks` to audio tracks below them. `in_place` removes the clips of the range, else the new track is muted. `tail` keeps the sound after the range. It runs in the background: read `rendering` in `project_info`. |
+| `clip_create`, `notes_read`, `notes_write` | Make MIDI clips, and read and write their notes (times in beats). A note of a drum machine can have `pitch_offset`, `pan_offset` and `decay_offset`. |
+| `notes_transform` | Change all notes of a clip or the notes with the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp and spread, length, mute, chance, velocity range, drum offset (pitch, pan or decay). |
 | `notes_generate` | Fill a clip or a range with a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. |
 | `scale_set` | Set or remove the project scale. |
 | `clip_groove` | Play a MIDI clip with a groove of the groove pool (live groove), or remove it. |

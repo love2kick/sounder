@@ -85,6 +85,14 @@ pub enum Action {
     /// A step of the companion mode: ask the agent, stop a task, A/B, keep
     /// or throw away a proposal.
     Agent(super::agents::AgentAction),
+    /// Open the window that saves a track as a preset.
+    OpenSaveTrackPreset(TrackId),
+    /// Save a track as the track preset with this name.
+    SaveTrackPreset(TrackId, String),
+    /// Add the default MIDI track after a track, or at the end.
+    AddDefaultMidiTrack(Option<TrackId>),
+    /// Use a track preset for new MIDI tracks, or the factory default (`None`).
+    DefaultMidiTrack(Option<std::path::PathBuf>),
     /// Give a track a new name.
     RenameTrack(TrackId, String),
     /// Set the color of a track (palette index), or use the color of its position (`None`).
@@ -866,6 +874,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenRecentProject(_)
         | Action::OpenMidiExportDialog(_)
         | Action::OpenRename(_)
+        | Action::OpenSaveTrackPreset(_)
+        | Action::DefaultMidiTrack(_)
         | Action::OpenSavePreset(_)
         | Action::OpenSysexDialog(..)
         | Action::OpenVstPresetDialog(..)
@@ -891,6 +901,12 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::AddTrack(new, after) => {
             controller.add_track(new, after)?;
+        }
+        Action::AddDefaultMidiTrack(after) => {
+            controller.add_default_midi_track(after)?;
+        }
+        Action::SaveTrackPreset(track, name) => {
+            controller.save_track_preset(track, &name)?;
         }
         Action::DuplicateTrack(id) => {
             controller.duplicate_track(id)?;
@@ -1495,7 +1511,7 @@ mod tests {
 }
 
 /// A change of the routing of the mix.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RoutingAction {
     /// Put a track into a new group track.
     Group(TrackId),
@@ -1523,6 +1539,8 @@ pub enum RoutingAction {
     MoveTrack(TrackId, usize),
     /// Render a track into audio.
     Render(TrackId, crate::controller::RenderMode),
+    /// Render a time range of tracks into audio.
+    BounceRange(Vec<TrackId>, crate::controller::RangeBounce),
     /// Put the original track back in place of a frozen track.
     Unfreeze(TrackId),
 }
@@ -1547,6 +1565,9 @@ impl RoutingAction {
             }
             Self::MoveTrack(track, index) => controller.move_track(track, index),
             Self::Render(track, mode) => controller.render_track(track, mode),
+            Self::BounceRange(tracks, bounce) => {
+                controller.bounce_range(&tracks, bounce).map(|_| ())
+            }
             Self::Unfreeze(track) => controller.unfreeze(track),
         }
     }

@@ -1,4 +1,17 @@
-Sounder 0.5.0 (2026-12-18)
+Sounder 0.5.0 (2026-12-22)
+A click on a track selects it and does not arm it. The computer keys play the selected MIDI track. "●" arms a track for a recording.
+The lane under the steps of a drum clip sets the velocity, the pitch, the pan or the decay of each step: use the menu at its left.
+"Bounce to audio" in the menu of a time selection renders it to a new track or in place, with the effects in the audio.
+"Save track as preset…" in the track menu puts the track into the browser under "Tracks". A preset can be the default MIDI track.
+New effects: Clipper, and Time shaper with tape stop, half-time, stutter, scratch, gate and a drawn curve.
+The export can go to a loudness target with a true peak limit ("Loudness: Target").
+The bar above the ruler moves, copies and deletes sections of the song. Alt+drag of the right clip edge stretches a clip.
+Shift+drag on an automation lane, then right-click: "Shape" makes ramps, waves and a pump, and you can scale and stretch the points.
+The detail area hides with Ctrl+Alt+L. The mixer keeps the returns and the master in view, and "Narrow" makes small strips.
+The step view has pages with bar buttons, "Follow" and "Used rows".
+Space plays from the start marker ▶, Shift+Space continues. Ctrl+drag copies clips. Z zooms to the time selection.
+A drag from an empty slot selects a rectangle of Session slots. Each project opens with its last view.
+An overloaded engine shows a warning with "Fix…": freeze tracks, or change the workers or the block size.
 A new track selects itself: its device panel shows at once, and the computer keyboard plays it. Right-click "Keys" to pin the keys.
 A click on a drum pad plays it on any track. The step view has a header row, and the small pads show their names.
 "Copy to the arrangement at the play head" in the slot and scene menus. "● Record to the arrangement" in the Session view.

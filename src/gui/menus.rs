@@ -7,7 +7,7 @@
 
 use crate::mcp::companion::AskTarget;
 use eframe::egui::{
-    AsIdSalt, Button, Color32, Response, RichText, Sense, TextEdit, Ui, UiBuilder, vec2,
+    AsIdSalt, Button, Color32, Id, Response, RichText, Sense, TextEdit, Ui, UiBuilder, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceKind, InstrumentKind, TrackId};
 use sounder_model::{DeviceModel, TrackModel};
@@ -15,7 +15,9 @@ use sounder_plugin::{Owner, PluginStatus};
 
 use super::actions::{Action, RoutingAction};
 use super::devices::plugin_menu;
-use crate::controller::{Controller, DeviceChoice, InstrumentChoice, NewTrack, RenderMode};
+use crate::controller::{
+    Controller, DeviceChoice, InstrumentChoice, NewTrack, RangeBounce, RenderMode,
+};
 use crate::gui::info::Hint;
 use crate::settings::ViewTab;
 
@@ -86,6 +88,17 @@ pub fn track_menu(
     }
     if ui.button("Rename…").clicked() {
         actions.push(Action::OpenRename(track.id));
+        ui.close();
+    }
+    if ui
+        .button("Save track as preset…")
+        .hint(
+            "Save the instrument, the effects, the color, the volume, the sends and the routing, \
+             without clips and automation. The preset is in the browser under Tracks",
+        )
+        .clicked()
+    {
+        actions.push(Action::OpenSaveTrackPreset(track.id));
         ui.close();
     }
     ui.menu_button("Color", |ui| {
@@ -173,6 +186,70 @@ pub fn freeze_items(ui: &mut Ui, controller: &Controller, id: TrackId, actions: 
         actions.push(Action::FreezeAllMidi);
         ui.close();
     }
+}
+
+/// Show "Bounce to audio" for the time from `start` to `end` ticks of
+/// `tracks`: a submenu with the tail switch and the two places for the audio.
+pub fn bounce_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    (tracks, start, end): (&[TrackId], f64, f64),
+    actions: &mut Vec<Action>,
+) {
+    ui.menu_button("Bounce to audio", |ui| {
+        let busy = controller.is_rendering();
+        let tail_id = Id::unique("bounce-tail");
+        let mut tail = ui.data(|d| d.get_temp::<bool>(tail_id)).unwrap_or(true);
+        ui.checkbox(&mut tail, "Keep the tail").hint(
+            "Keep the note ends, the reverb and the delay after the range, at most 10 seconds. \
+             Without it, the audio ends with the range",
+        );
+        ui.data_mut(|d| d.insert_temp(tail_id, tail));
+        for (in_place, name, texts, hint) in [
+            (
+                false,
+                "To a new track",
+                [
+                    "The source does not change.",
+                    "The new track is muted: the song sounds the same.",
+                ],
+                "Render the range of each track after its effects to an audio track below it",
+            ),
+            (
+                true,
+                "In place",
+                [
+                    "The clips in the range go away, their audio is on a track below",
+                    "with the same fader, pan and sends. Undo brings the clips back.",
+                ],
+                "The effects are in the audio, so the track below has no effects. The source \
+                 track keeps its effects for its other clips",
+            ),
+        ] {
+            ui.separator();
+            if ui
+                .add_enabled(!busy, Button::new(name))
+                .why("A render runs. Wait for it to end")
+                .hint(hint)
+                .clicked()
+            {
+                let bounce = RangeBounce {
+                    start,
+                    end,
+                    in_place,
+                    tail,
+                };
+                actions.push(Action::Routing(RoutingAction::BounceRange(
+                    tracks.to_vec(),
+                    bounce,
+                )));
+                ui.close();
+            }
+            for text in texts {
+                ui.label(text);
+            }
+        }
+    });
 }
 
 /// Show "Freeze track to audio" for a MIDI clip of track `id`: it freezes
@@ -311,6 +388,19 @@ pub fn new_track_items(
         ui.close();
     }
     ui.menu_button(format!("{verb} MIDI track"), |ui| {
+        if let Some(path) = controller.default_midi_track() {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            if ui
+                .add(Button::new(format!("Default: {name}")).shortcut_text("Ctrl+Shift+T"))
+                .hint("Your default MIDI track, a track preset")
+                .clicked()
+            {
+                actions.push(Action::AddDefaultMidiTrack(after));
+                ui.close();
+            }
+            factory_midi_track_item(ui, actions);
+            ui.separator();
+        }
         instrument_items(
             ui,
             controller,
@@ -319,6 +409,18 @@ pub fn new_track_items(
             actions,
         );
     });
+}
+
+/// Show the item that takes the track preset for new MIDI tracks away.
+pub fn factory_midi_track_item(ui: &mut Ui, actions: &mut Vec<Action>) {
+    if ui
+        .button("Back to the factory default MIDI track")
+        .hint("Each new MIDI track has the instrument Synth again. The preset file stays")
+        .clicked()
+    {
+        actions.push(Action::DefaultMidiTrack(None));
+        ui.close();
+    }
 }
 
 /// Show the instruments as items: the built-in ones, "No instrument" (if

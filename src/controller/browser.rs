@@ -67,6 +67,19 @@ pub(super) fn wavetable_track(place: Place) -> Result<TrackId, String> {
     }
 }
 
+/// Give the track of a place, or `None` for a place without one track.
+pub(super) fn place_track(place: Place) -> Option<TrackId> {
+    match place {
+        Place::Track(track)
+        | Place::Timeline(track, _)
+        | Place::Slot(track, _)
+        | Place::Pad(track, _)
+        | Place::Chain(ChannelTarget::Track(track), _)
+        | Place::Replace(Owner::Instrument(track)) => Some(track),
+        _ => None,
+    }
+}
+
 impl Controller {
     /// Put a browser item at a place. Instruments, effects, presets, kits and
     /// samples each find the fitting action: a new instrument, a new device,
@@ -97,6 +110,9 @@ impl Controller {
             BrowserItem::Preset { device, path } => {
                 self.use_preset(device, path, place).map(|()| None)
             }
+            BrowserItem::Track(path) => self
+                .add_track_preset(path, place_track(place))
+                .map(|_| None),
             BrowserItem::Kit(path) => self.use_kit(path, place).map(|()| None),
             BrowserItem::Sample(path) => self.use_sample(path, place).map(|()| None),
             BrowserItem::Wavetable(name) => {

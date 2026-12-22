@@ -46,6 +46,19 @@ impl Controller {
             }
             BrowserItem::Effect(choice) => self.plan_effect(choice, place),
             BrowserItem::Preset { device, path } => self.plan_preset(device, path, place),
+            BrowserItem::Track(path) => {
+                let name = file_name(path);
+                Ok(match super::browser::place_track(place) {
+                    Some(track) => DropPlan::new(
+                        format!("Add the track {name} after {}", self.track_name(track)),
+                        format!("Track {name} added after {}", self.track_name(track)),
+                    ),
+                    None => DropPlan::new(
+                        format!("Add the track {name}"),
+                        format!("Track {name} added"),
+                    ),
+                })
+            }
             BrowserItem::Kit(path) => Ok(self.plan_kit(&file_name(path), place)),
             BrowserItem::Sample(path) => self.plan_sample(path, place),
             BrowserItem::Wavetable(name) => {
@@ -113,6 +126,7 @@ impl Controller {
             BrowserItem::Instrument(choice) => self.instrument_choice_name(choice),
             BrowserItem::Effect(choice) => self.device_choice_name(choice),
             BrowserItem::Preset { path, .. }
+            | BrowserItem::Track(path)
             | BrowserItem::Kit(path)
             | BrowserItem::Sample(path) => file_name(path),
             BrowserItem::Wavetable(name) => name.clone(),

@@ -353,6 +353,106 @@
     }
   },
   {
+    "name": "track_preset_save",
+    "description": "Save a track as a preset for other projects: the instrument, the devices, the color, the volume, the pan, the sends and the routing, without clips and automation. Answer `result`: `key` (the browser key).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `track_preset_save`.",
+      "properties": {
+        "name": {
+          "description": "The name of the preset. A user preset with the same name is replaced.",
+          "type": "string"
+        },
+        "track": {
+          "description": "The track number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track",
+        "name"
+      ],
+      "title": "TrackPresetSaveArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "track_preset_load",
+    "description": "Add the track of a track preset, factory or user. Sends and routing go to the tracks with the same names. `messages` tells what this project does not have. Answer `result`: `track` (the number).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `track_preset_load`.",
+      "properties": {
+        "after": {
+          "description": "The track number that the new track comes after. Without it, the track\ngoes to the end.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "The key of the track preset from `browser_search` (category `tracks`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "TrackPresetLoadArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "bounce_range",
+    "description": "Render a range of tracks after their effects, before the fader, to an audio track below each track with the same fader, pan and sends, as one undo step. `in_place` removes the clips of the range from the source, so the song sounds the same. Runs in the background like `track_freeze`. Answer `result`: a `summary` text only (`result` is empty).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `bounce_range`.",
+      "properties": {
+        "in_place": {
+          "description": "`true` puts the audio in the place of the clips of the range. `false`\n(the default) does not change the source, and the new track is muted.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "range": {
+          "description": "The range: bars, for example `5-8`, or `loop`.",
+          "type": "string"
+        },
+        "tail": {
+          "description": "Keep the note ends, the reverb and the delay after the range, at most\n10 seconds (default `true`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tracks": {
+          "description": "The track numbers.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tracks",
+        "range"
+      ],
+      "title": "BounceRangeArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "track_set",
     "description": "Change the name, mute, solo, arm, volume or pan of a track. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
@@ -475,7 +575,7 @@
   },
   {
     "name": "notes_read",
-    "description": "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted. Answer `result`: `clip`, `length_beats`, `looped`, `loop_start_beat`, `notes` (list of `start`, `length`, `pitch`, `velocity`), `grid`.",
+    "description": "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted, and pitch_offset, pan_offset, decay_offset of drum hits. Answer `result`: `clip`, `length_beats`, `looped`, `loop_start_beat`, `notes` (list of `start`, `length`, `pitch`, `velocity`), `grid`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -532,6 +632,16 @@
                 "null"
               ]
             },
+            "decay_offset": {
+              "description": "Drum machine only: the decay change of this hit (-100 to 100, default 0): -50 is half the\ndecay time, 50 is double, 100 is four times.",
+              "format": "int8",
+              "maximum": 127,
+              "minimum": -128,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "length": {
               "description": "The length in beats.",
               "format": "double",
@@ -544,12 +654,32 @@
                 "null"
               ]
             },
+            "pan_offset": {
+              "description": "Drum machine only: the pan change of this hit (-100 left to 100 right, default 0).",
+              "format": "int8",
+              "maximum": 127,
+              "minimum": -128,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "pitch": {
               "description": "The MIDI note number (60 is C4, 36 is the first drum pad).",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
               "type": "integer"
+            },
+            "pitch_offset": {
+              "description": "Drum machine only: the pitch change of this hit in semitones (-24 to 24, default 0).",
+              "format": "int8",
+              "maximum": 127,
+              "minimum": -128,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "start": {
               "description": "The start in beats from the clip start.",
@@ -707,14 +837,14 @@
   },
   {
     "name": "browser_search",
-    "description": "Find instruments, effects, plugins, presets, kits and samples. Gives the keys for `device_add`. Answer `result`: `items` (list of `key`, `name`, `category`).",
+    "description": "Find instruments, effects, plugins, presets, track presets, kits and samples. Gives the keys for `device_add`. Answer `result`: `items` (list of `key`, `name`, `category`).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "description": "The input of `browser_search`.",
       "properties": {
         "category": {
-          "description": "Only this category: `instruments`, `midi_effects`, `audio_effects`, `plugins`,\n`presets`, `kits` or `samples`.",
+          "description": "Only this category: `instruments`, `midi_effects`, `audio_effects`, `plugins`,\n`presets`, `tracks` (track presets), `kits` or `samples`.",
           "type": [
             "string",
             "null"
@@ -1641,7 +1771,7 @@
   },
   {
     "name": "notes_transform",
-    "description": "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range. Gives the changed notes. Answer `result`: `tool`, `changed` (list of notes).",
+    "description": "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range, drum_offset (pitch, pan, decay of drum hits). Gives the changed notes. Answer `result`: `tool`, `changed` (list of notes).",
     "inputSchema": {
       "$defs": {
         "ArpDirection": {
@@ -1665,6 +1795,26 @@
             {
               "const": "random",
               "description": "A random order.",
+              "type": "string"
+            }
+          ]
+        },
+        "OffsetField": {
+          "description": "The value of a drum hit that `drum_offset` changes.",
+          "oneOf": [
+            {
+              "const": "pitch",
+              "description": "The pitch in semitones.",
+              "type": "string"
+            },
+            {
+              "const": "pan",
+              "description": "The pan.",
+              "type": "string"
+            },
+            {
+              "const": "decay",
+              "description": "The decay time: -50 is half, 50 is double.",
               "type": "string"
             }
           ]
@@ -1986,6 +2136,33 @@
               "required": [
                 "kind",
                 "range"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Set the pitch, pan or decay change of drum hits. Only the drum machine uses it.",
+              "properties": {
+                "field": {
+                  "$ref": "#/$defs/OffsetField",
+                  "description": "What to change."
+                },
+                "kind": {
+                  "const": "drum_offset",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "The value: semitones from -24 to 24, or -100 to 100 for pan and decay (0 for no change).",
+                  "format": "int8",
+                  "maximum": 127,
+                  "minimum": -128,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "field",
+                "value"
               ],
               "type": "object"
             }

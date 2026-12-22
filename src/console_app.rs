@@ -189,6 +189,9 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::MoveTrack(track, position) => controller.move_track(track, position),
         ConsoleCommand::Render(track, mode) => controller.render_track(track, mode),
+        ConsoleCommand::BounceRange(tracks, range, in_place, tail) => controller
+            .bounce_export_range(&tracks, range, in_place, tail)
+            .map(|_| ()),
         ConsoleCommand::Unfreeze(track) => controller.unfreeze(track),
         ConsoleCommand::Routing => {
             print_routing(controller);
@@ -938,6 +941,9 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 say!("{:>3}  {}", index + 1, path.display());
             }
             Ok(())
+        }
+        ConsoleCommand::SaveTrackPreset(track, name) => {
+            controller.save_track_preset(track, &name).map(|_| ())
         }
         ConsoleCommand::SaveTemplate(name) => controller.save_template(&name).map(|_| ()),
         ConsoleCommand::Template(index) => match crate::project_io::templates().get(index) {

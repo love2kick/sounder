@@ -361,6 +361,21 @@ and these connections make a graph without loops:
   has a tail of 10 s for the last clip. A clip player that starts at or
   before its clip start has no declick ramp: the fade in of the clip is the
   ramp, so the first hit of a frozen clip stays sharp.
+- A bounce of a time range (phase 136, `src/controller/mixing/bounce.rs`) uses
+  the same render. Its project has only the clip parts in the range (also on
+  the member and input tracks). The render starts 2 s before the range on a
+  whole frame, so a device with latency gets the first note as in the song, and the
+  transport plays on in the tail, so synced effects go on. The audio goes on a
+  track without devices and with the mixer settings of the source. Thus the
+  engine needs no "processed" flag for clips.
+- The renders of tracks use `ExportContent::Track`: the mix without the
+  output limiter. Before phase 136, the limiter changed a freeze or a bounce of
+  a track over the ceiling.
+- Note offsets (phase 136): `NoteBuffer` keeps one `NoteOffsets` next to each
+  event. The MIDI effects and the MIDI routing pass them on, only the
+  arpeggiator makes notes without them. `Instrument::note_on_offsets` gives them to
+  the instrument, and only the drum machine uses them: each voice keeps its
+  own speed, gains and decay.
 
 ## Blocks and worker threads
 
@@ -1363,6 +1378,14 @@ the test program `sounder-plugin-host`.
 - Version 24 (phase 135) adds the device kinds `Clipper` and `TimeShaper`. A
   version 23 file has neither of them and opens without a change. A version 23
   build cannot open a version 24 file.
+- Version 25 (phase 136) adds `offsets` to the notes: the pitch, pan and decay
+  change of a drum hit (`NoteOffsets`). A note of an older file has no
+  offsets and sounds the same. A version 24 build cannot open a version 25 file.
+- A track preset (`.soundertrack`, `sounder-model/src/track_preset.rs`) is a
+  project file, with the same versions and `migrate`. Its first track is the
+  preset. Its other tracks and its return tracks are empty and give only the
+  names for the routing and the sends. `Project::add_track_preset` finds the
+  tracks by name, gives new IDs (`adopt_track`) and names what it leaves out.
 
 ## Offline render and export
 
@@ -1504,6 +1527,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/mod_card.rs` | The rings, the depth mode and the modulation card of a knob, for the routes of the Mod kit and the targets of the chain modulators |
 | `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
 | `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
+| `src/controller/mixing/bounce.rs` | Bounce of a time range to a new track or in place |
+| `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use sounder_dsp::param::ParamInfo;
 use sounder_model::project_file::{relative_path, resolve_path};
-use sounder_model::{PRESET_EXTENSION, PluginPreset};
+use sounder_model::{PRESET_EXTENSION, PluginPreset, TRACK_PRESET_EXTENSION};
 
 /// The name of the preset folder.
 const FOLDER: &str = "presets";
@@ -215,22 +215,39 @@ fn folder_name(plugin_id: &str) -> String {
         .collect()
 }
 
+/// The folder of the track presets in a preset folder.
+pub const TRACKS_FOLDER: &str = "tracks";
+
 /// List the presets of a plugin: factory presets first, then user presets, each sorted by name.
 pub fn list(plugin_id: &str, factory: Option<&Path>, user: Option<&Path>) -> Vec<PresetEntry> {
-    let folder = folder_name(plugin_id);
+    list_folder(&folder_name(plugin_id), PRESET_EXTENSION, factory, user)
+}
+
+/// List the track presets: factory presets first, then user presets, each sorted by name.
+pub fn list_tracks(factory: Option<&Path>, user: Option<&Path>) -> Vec<PresetEntry> {
+    list_folder(TRACKS_FOLDER, TRACK_PRESET_EXTENSION, factory, user)
+}
+
+/// List the files with `extension` in `folder` of the two preset roots.
+fn list_folder(
+    folder: &str,
+    extension: &str,
+    factory: Option<&Path>,
+    user: Option<&Path>,
+) -> Vec<PresetEntry> {
     let mut entries = Vec::new();
     let roots = factory
         .map(|root| (root, true))
         .into_iter()
         .chain(user.map(|root| (root, false)));
     for (root, is_factory) in roots {
-        let Ok(files) = fs::read_dir(root.join(&folder)) else {
+        let Ok(files) = fs::read_dir(root.join(folder)) else {
             continue;
         };
         let mut found: Vec<PresetEntry> = files
             .flatten()
             .map(|file| file.path())
-            .filter(|path| path.extension().is_some_and(|e| e == PRESET_EXTENSION))
+            .filter(|path| path.extension().is_some_and(|e| e == extension))
             .filter_map(|path| {
                 let name = path.file_stem()?.to_string_lossy().into_owned();
                 Some(PresetEntry {

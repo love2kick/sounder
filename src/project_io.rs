@@ -827,6 +827,9 @@ fn id3_key(scale: sounder_model::ProjectScale) -> Option<String> {
 /// What an export renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExportContent {
+    /// One file with the mix, without the output limiter: a render of a
+    /// track (freeze, bounce) keeps its level.
+    Track,
     /// One file with the mix of the arrangement.
     #[default]
     Mix,
@@ -1038,7 +1041,9 @@ fn export_in(project: &Project, context: &ExportContext<'_>) -> Result<ExportSum
         (Some(_), ExportContent::SessionClips) => Err(
             "A loudness target works for the mix and the stems, not for the session clips.".into(),
         ),
-        (Some(target), ExportContent::Mix) => export_mix_to(project, context, target),
+        (Some(target), ExportContent::Mix | ExportContent::Track) => {
+            export_mix_to(project, context, target)
+        }
         (Some(target), ExportContent::Stems) => export_stems_to(project, context, target),
     }
 }
@@ -1526,13 +1531,13 @@ fn export_jobs(
     let path = request.path.with_extension(extension);
     let (start, end) = range_ticks(project, settings, request.range);
     let jobs: Vec<ExportJob> = match request.content {
-        ExportContent::Mix => {
+        ExportContent::Mix | ExportContent::Track => {
             vec![ExportJob {
                 path,
                 project: project.clone(),
                 start,
                 end,
-                limiter: true,
+                limiter: request.content == ExportContent::Mix,
             }]
         }
         ExportContent::Stems => project

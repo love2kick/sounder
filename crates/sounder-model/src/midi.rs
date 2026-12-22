@@ -9,7 +9,7 @@ use crate::rack::RackModel;
 use crate::steps::StepSettings;
 use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
-use sounder_core::midi::{ControlKind, ControlPoint, MidiEvent};
+use sounder_core::midi::{ControlKind, ControlPoint, MidiEvent, NoteOffsets};
 use sounder_core::warp::WarpMode;
 
 /// One note of a MIDI clip.
@@ -39,6 +39,9 @@ pub struct Note {
         skip_serializing_if = "is_default_release"
     )]
     pub release_velocity: u8,
+    /// The pitch, pan and decay changes for the drum machine.
+    #[serde(default, skip_serializing_if = "NoteOffsets::is_default")]
+    pub offsets: NoteOffsets,
 }
 
 impl Default for Note {
@@ -53,6 +56,7 @@ impl Default for Note {
             muted: false,
             velocity_range: 0,
             release_velocity: DEFAULT_RELEASE,
+            offsets: NoteOffsets::default(),
         }
     }
 }
@@ -159,6 +163,7 @@ impl MidiClip {
             note.length = note.length.max(1.0).min(length - note.start);
             note.velocity = note.velocity.clamp(1, 127);
             note.chance = note.chance.clamp(1, FULL_CHANCE);
+            note.offsets = note.offsets.clamped();
         }
         notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
         Self {

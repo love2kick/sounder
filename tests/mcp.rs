@@ -798,6 +798,59 @@ async fn an_agent_freezes_and_unfreezes_a_midi_track() {
     }
     assert_eq!(info["tracks"][0]["frozen"], json!(true), "{info}");
     ok(&client, "track_unfreeze", json!({ "track": track })).await;
+    // "bounce_range" puts bar 3 on an audio track below, and one undo takes it back.
+    let wrong = fails(
+        &client,
+        "bounce_range",
+        json!({ "tracks": [track], "range": "9-9" }),
+    )
+    .await;
+    assert!(wrong.contains("nothing to render"), "{wrong}");
+    ok(
+        &client,
+        "bounce_range",
+        json!({ "tracks": [track], "range": "3-3", "in_place": true, "tail": false }),
+    )
+    .await;
+    let mut info = ok(&client, "project_info", json!({})).await;
+    for _ in 0..600 {
+        if info["rendering"] == json!(false) && info["tracks"][1]["kind"] == json!("audio") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        info = ok(&client, "project_info", json!({})).await;
+    }
+    assert_eq!(info["tracks"][0]["clips"], json!([]), "{info}");
+    let clip = &info["tracks"][1]["clips"][0];
+    assert_eq!(clip["start_beat"], json!(8.0), "{info}");
+    assert!((clip["length_beats"].as_f64().unwrap() - 4.0).abs() < 0.01);
+    ok(&client, "undo", json!({})).await;
+
+    // A track preset comes back through its browser key.
+    let saved = ok(
+        &client,
+        "track_preset_save",
+        json!({ "track": track, "name": "Agent track" }),
+    )
+    .await;
+    let loaded = ok(
+        &client,
+        "track_preset_load",
+        json!({ "key": saved["key"], "after": track }),
+    )
+    .await;
+    let info = ok(&client, "project_info", json!({})).await;
+    assert_eq!(info["tracks"][1]["track"], loaded["track"], "{info}");
+    assert_eq!(info["tracks"][1]["name"], json!("Agent track"), "{info}");
+    let found = ok(
+        &client,
+        "browser_search",
+        json!({ "query": "", "category": "tracks" }),
+    )
+    .await;
+    assert!(found.as_array().unwrap().len() >= 7, "{found}");
+    let wrong = fails(&client, "track_preset_load", json!({ "key": "track:/x" })).await;
+    assert!(wrong.contains("not a track preset"), "{wrong}");
     // A track without clips has nothing to freeze.
     let empty = ok(&client, "track_add", json!({ "kind": "midi" })).await;
     let wrong = fails(&client, "track_freeze", json!({ "track": empty["track"] })).await;

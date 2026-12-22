@@ -48,7 +48,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rtrb::Producer;
-use sounder_core::midi::{BEND_CENTER, ControlKind, MidiEvent};
+use sounder_core::midi::{BEND_CENTER, ControlKind, MidiEvent, NoteOffsets};
 use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TempoTimeline, TimeSignature};
 use sounder_dsp::{
     DelayLine, DrumMachine, ExternalInstrument, Instrument, Sampler, SamplerZone, SmoothedValue,
@@ -455,9 +455,9 @@ struct TrackNode {
     /// Tells if another track plays the MIDI of this track.
     routes_midi: bool,
     /// The MIDI events of this block after the MIDI effects (frame, event), for other tracks.
-    routed: Vec<(usize, MidiEvent)>,
+    routed: Vec<(usize, MidiEvent, NoteOffsets)>,
     /// The MIDI events of the source track for this block (frame, event).
-    track_midi: Vec<(usize, MidiEvent)>,
+    track_midi: Vec<(usize, MidiEvent, NoteOffsets)>,
     /// The next event of `track_midi`.
     track_midi_cursor: usize,
     /// The signal of the members and of the audio input for each frame of the block.
@@ -2676,13 +2676,15 @@ impl TrackNode {
             input.signature,
             &mut self.notes,
         );
-        while let Some(&(at, event)) = self.track_midi.get(self.track_midi_cursor) {
+        while let Some(&(at, event, offsets)) = self.track_midi.get(self.track_midi_cursor) {
             if at > frame {
                 break;
             }
+            self.notes.set_offsets(offsets);
             self.notes.push(event);
             self.track_midi_cursor += 1;
         }
+        self.notes.set_offsets(NoteOffsets::default());
         if !self.midi_fx.is_empty() {
             self.midi_fx.process(&mut self.notes, &ahead);
         }
@@ -2690,9 +2692,9 @@ impl TrackNode {
             // The frames before the events render first.
             self.render_instrument(frame, context);
         }
-        for &event in self.notes.events() {
+        for (event, offsets) in self.notes.with_offsets() {
             if self.routes_midi && self.routed.len() < TRACK_MIDI_OUT_CAPACITY {
-                self.routed.push((frame, event));
+                self.routed.push((frame, event, offsets));
             }
             match event {
                 MidiEvent::NoteOn { pitch, .. } => {
@@ -2706,7 +2708,7 @@ impl TrackNode {
             if let Some(node) = &mut self.instrument {
                 match event {
                     MidiEvent::NoteOn { pitch, velocity } => {
-                        node.instrument.note_on(pitch, velocity);
+                        node.instrument.note_on_offsets(pitch, velocity, offsets);
                     }
                     MidiEvent::NoteOff { pitch, velocity } => {
                         node.instrument.note_off_velocity(pitch, velocity);
@@ -4235,6 +4237,91 @@ mod tests {
             "the render plays 0.5 s: {warp_end}"
         );
         assert_eq!(plain_rising, warp_rising, "the same pitch");
+    }
+
+    /// Notes of a clip bring their pitch, pan and decay changes to the drum
+    /// machine: each hit of a ratchet, through MIDI effects and from another track.
+    #[test]
+    fn note_offsets_reach_the_drum_machine() {
+        use sounder_core::midi::NoteOffsets;
+        use sounder_model::{DeviceKind, Note, StepSettings};
+
+        let settings = StepSettings::new(240.0);
+        let hits = |offsets: NoteOffsets| {
+            let step = sounder_model::Step {
+                ratchet: 3,
+                offsets,
+                ..Default::default()
+            };
+            settings.write(&[], 36, 0, Some(step), 960.0)
+        };
+        let left_peak = |notes: Vec<Note>, effect: Option<DeviceKind>, routed: bool| {
+            let mut project = Project::new();
+            let instrument = sounder_model::InstrumentModel {
+                kind: InstrumentKind::Drums,
+                params: sounder_dsp::param::defaults(sounder_dsp::drums::params()),
+                samples: Vec::new(),
+                plugin: None,
+                rack: None,
+                pad_chains: Vec::new(),
+                zones: Vec::new(),
+                mods: Default::default(),
+                waves: Default::default(),
+                route: Default::default(),
+                patch: None,
+            };
+            let drums = project.add_midi_track("drums", Some(instrument));
+            let mut source = drums;
+            if routed {
+                source = project.add_midi_track("notes", None);
+                project.set_midi_input_track(drums, Some(source)).unwrap();
+            }
+            if let Some(kind) = effect {
+                let defaults =
+                    sounder_dsp::param::defaults(crate::midi_effect_params(kind).unwrap());
+                project
+                    .add_device(ChannelTarget::Track(source), kind, defaults)
+                    .unwrap();
+            }
+            let clip = Arc::new(sounder_model::MidiClip::new(notes, 960.0, false));
+            let id = project.new_clip_id();
+            let clip = sounder_model::TimelineClip {
+                color: None,
+                id,
+                name: "beat".into(),
+                file: None,
+                content: TimelineContent::Midi(sounder_model::MidiArrangementClip {
+                    clip,
+                    start: 0.0,
+                    length: 960.0,
+                    offset: 0.0,
+                }),
+                envelopes: Vec::new(),
+            };
+            assert!(project.insert_clip(source, clip));
+            let mut graph = compile(&project, RATE);
+            let out = run(&mut graph, &mut playing_transport(), 6_000);
+            out.iter().fold(0.0_f32, |p, s| p.max(s.abs()))
+        };
+        let pan = |pan: i8| NoteOffsets {
+            pan,
+            ..Default::default()
+        };
+        for (effect, routed) in [
+            (None, false),
+            (Some(DeviceKind::Velocity), false),
+            (Some(DeviceKind::NoteLength), false),
+            (Some(DeviceKind::Velocity), true),
+        ] {
+            // The left channel: hard right is silent, hard left is 3 dB louder than the center.
+            let [left, center, right] =
+                [-100, 0, 100].map(|p| left_peak(hits(pan(p)), effect, routed));
+            assert!(right < 1e-6, "{effect:?} {routed}: {right}");
+            assert!(
+                (left / center - 2.0_f32.sqrt()).abs() < 1e-3,
+                "{left} {center}"
+            );
+        }
     }
 
     #[test]

@@ -96,6 +96,9 @@
 //!     instead of the samples. The load makes the samples again. Tables with
 //!     samples (an older file, an imported file, an edited table) load as
 //!     before. No migration step: the new field has a default.
+//! 24. The device kinds `Clipper` and `TimeShaper`. An older file has none.
+//! 25. Note offsets: a note has the pitch, pan and decay change of a drum
+//!     hit (`offsets`). A note of an older file has none.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -133,7 +136,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 24;
+pub const FORMAT_VERSION: u32 = 25;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2155,7 +2158,10 @@ mod tests {
         }
         let (file, _) = ProjectFile::new(&project, transport(), None);
         let text = file.to_text().unwrap();
-        assert!(text.contains("version: 24"), "{text}");
+        assert!(
+            text.contains(&format!("version: {FORMAT_VERSION}")),
+            "{text}"
+        );
         let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
         let devices = |project: &Project| project.devices(target).unwrap().to_vec();
         assert_eq!(devices(&loaded.project), devices(&project));
@@ -2174,6 +2180,64 @@ mod tests {
         assert_eq!(read.version, FORMAT_VERSION);
         let loaded = read.into_project(None).project;
         assert_eq!(loaded.devices(target), old.devices(target));
+    }
+
+    #[test]
+    fn note_offsets_round_trip_and_version_24_notes_have_none() {
+        use sounder_core::midi::NoteOffsets;
+        let plain = Note::new(0.0, 240.0, 36, 100);
+        let changed = Note {
+            start: 480.0,
+            offsets: NoteOffsets {
+                pitch: -12,
+                pan: 0,
+                decay: 50,
+            },
+            ..plain
+        };
+        let project = |notes: Vec<Note>| {
+            let mut project = Project::new();
+            let track = project.add_midi_track("drums", None);
+            let clip = Arc::new(MidiClip::new(notes, 960.0, true));
+            let id = project.new_clip_id();
+            project.insert_clip(
+                track,
+                TimelineClip {
+                    color: None,
+                    id,
+                    name: "beat".into(),
+                    file: None,
+                    content: TimelineContent::Midi(MidiArrangementClip {
+                        clip,
+                        start: 0.0,
+                        length: 960.0,
+                        offset: 0.0,
+                    }),
+                    envelopes: Vec::new(),
+                },
+            );
+            project
+        };
+        let notes = |project: &Project| match &project.tracks()[0].clips[0].content {
+            TimelineContent::Midi(clip) => clip.clip.notes().to_vec(),
+            TimelineContent::Audio(_) => Vec::new(),
+        };
+        let (file, _) = ProjectFile::new(&project(vec![plain, changed]), transport(), None);
+        let text = file.to_text().unwrap();
+        assert_eq!(text.matches("offsets").count(), 1, "{text}");
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        assert_eq!(notes(&loaded.project), [plain, changed]);
+
+        // A version 24 file has no offsets: each note plays as its pad.
+        let (file, _) = ProjectFile::new(&project(vec![plain]), transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 24");
+        assert!(!text.contains("offsets"), "{text}");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        assert_eq!(notes(&read.into_project(None).project), [plain]);
     }
 
     #[test]

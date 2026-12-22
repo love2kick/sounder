@@ -9,7 +9,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sounder_model::{DeviceKind, InstrumentKind, PRESET_EXTENSION, PluginFormat};
+use sounder_model::{
+    DeviceKind, InstrumentKind, PRESET_EXTENSION, PluginFormat, TRACK_PRESET_EXTENSION,
+};
 use sounder_plugin::PluginInfo;
 
 use crate::controller::{DeviceChoice, InstrumentChoice};
@@ -46,6 +48,8 @@ pub enum Category {
     /// The Sounder Patch instruments and effects: the presets of the two
     /// Sounder Patch devices, with the kind as a tag.
     Patches,
+    /// The track presets: tracks with their instrument and devices.
+    Tracks,
     /// The drum kit files.
     Kits,
     /// The audio and MIDI files of Sounder (the demo).
@@ -58,13 +62,14 @@ pub enum Category {
 
 impl Category {
     /// The categories that do not depend on the user folders, in the order of the browser.
-    pub const FIXED: [Self; 9] = [
+    pub const FIXED: [Self; 10] = [
         Self::Instruments,
         Self::MidiEffects,
         Self::AudioEffects,
         Self::Plugins,
         Self::Presets,
         Self::Patches,
+        Self::Tracks,
         Self::Kits,
         Self::Samples,
         Self::Wavetables,
@@ -79,6 +84,7 @@ impl Category {
             Self::Plugins => "Plugins",
             Self::Presets => "Presets",
             Self::Patches => "Patches",
+            Self::Tracks => "Tracks",
             Self::Kits => "Drum kits",
             Self::Samples => "Samples",
             Self::Wavetables => "Wavetables",
@@ -101,6 +107,8 @@ pub enum BrowserItem {
         /// The preset file.
         path: PathBuf,
     },
+    /// A track preset file: it makes a new track.
+    Track(PathBuf),
     /// A drum kit file.
     Kit(PathBuf),
     /// An audio file or a MIDI file.
@@ -121,6 +129,7 @@ impl BrowserItem {
             Self::Effect(DeviceChoice::Builtin(kind)) => format!("effect:{}", kind.label()),
             Self::Effect(DeviceChoice::Plugin(id)) => format!("plugin:{id}"),
             Self::Preset { path, .. } => format!("preset:{}", path.display()),
+            Self::Track(path) => format!("track:{}", path.display()),
             Self::Kit(path) => format!("kit:{}", path.display()),
             Self::Sample(path) => format!("sample:{}", path.display()),
             Self::Wavetable(name) => format!("wavetable:{name}"),
@@ -240,6 +249,8 @@ pub enum Kind {
     AudioEffect,
     /// A preset file.
     Preset,
+    /// A track preset file.
+    Track,
     /// A drum kit file.
     Kit,
     /// An audio file.
@@ -258,6 +269,7 @@ impl Kind {
             Self::MidiEffect => "MIDI",
             Self::AudioEffect => "FX",
             Self::Preset => "PRE",
+            Self::Track => "TRK",
             Self::Kit => "KIT",
             Self::Sample => "WAV",
             Self::MidiFile => "MID",
@@ -272,6 +284,7 @@ impl Kind {
             Self::MidiEffect => "MIDI effect",
             Self::AudioEffect => "Audio effect",
             Self::Preset => "Preset",
+            Self::Track => "Track preset",
             Self::Kit => "Drum kit",
             Self::Sample => "Sample",
             Self::MidiFile => "MIDI file",
@@ -288,6 +301,7 @@ impl Entry {
             BrowserItem::Effect(_) if self.category == Category::MidiEffects => Kind::MidiEffect,
             BrowserItem::Effect(_) => Kind::AudioEffect,
             BrowserItem::Preset { .. } => Kind::Preset,
+            BrowserItem::Track(_) => Kind::Track,
             BrowserItem::Kit(_) => Kind::Kit,
             BrowserItem::Sample(path) if has_extension(path, MIDI_EXTENSIONS) => Kind::MidiFile,
             BrowserItem::Sample(_) => Kind::Sample,
@@ -422,6 +436,19 @@ pub fn scan(input: &ScanInput) -> Catalog {
         });
     }
     entries.extend(preset_entries(input));
+    let tracks = presets::list_tracks(
+        input.factory_presets.as_deref(),
+        input.user_presets.as_deref(),
+    );
+    entries.extend(tracks.into_iter().map(|preset| Entry {
+        name: preset.name,
+        detail: if preset.factory { "factory" } else { "user" }.to_owned(),
+        group: String::new(),
+        category: Category::Tracks,
+        tags: presets::all_tags(&preset.path, Vec::new()),
+        item: BrowserItem::Track(preset.path),
+        badge: "",
+    }));
     for (name, group) in sounder_dsp::wavefactory::names() {
         entries.push(Entry {
             group: group.to_owned(),
@@ -726,6 +753,8 @@ fn patch_entry(preset: &Entry) -> Option<Entry> {
 fn file_entry(path: &Path, root: &Path, category: Category) -> Option<Entry> {
     let item = if has_extension(path, AUDIO_EXTENSIONS) || has_extension(path, MIDI_EXTENSIONS) {
         BrowserItem::Sample(path.to_owned())
+    } else if has_extension(path, &[TRACK_PRESET_EXTENSION]) {
+        BrowserItem::Track(path.to_owned())
     } else if has_extension(path, &[KIT_EXTENSION]) {
         BrowserItem::Kit(path.to_owned())
     } else if has_extension(path, &[PRESET_EXTENSION]) {

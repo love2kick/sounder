@@ -589,7 +589,12 @@ mod tests {
         let out = std::env::temp_dir().join(format!("sounder-describe-{}", std::process::id()));
         std::fs::create_dir_all(&out).unwrap();
         let options = c.import_options(48_000);
-        let mut all = Descriptions::new();
+        // The descriptions of the track presets are written by hand.
+        let mut all: Descriptions = presets::descriptions()
+            .iter()
+            .filter(|(key, _)| key.starts_with(presets::TRACKS_FOLDER))
+            .map(|(key, described)| (key.clone(), described.clone()))
+            .collect();
         for (i, file) in factory_files(&root).into_iter().enumerate() {
             let key = presets::description_key(&file).unwrap();
             let preset = presets::read(&file).unwrap();

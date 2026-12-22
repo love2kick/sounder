@@ -22,7 +22,7 @@
 //! rack has that latency. The main output of a drum machine gets the same delay.
 
 use sounder_core::level::db_to_gain;
-use sounder_core::midi::ControlKind;
+use sounder_core::midi::{ControlKind, NoteOffsets};
 use sounder_dsp::rack::{MACROS, MIX, PARAMS, SELECTOR};
 use std::sync::Arc;
 
@@ -636,8 +636,12 @@ impl Device for Rack {
 
 impl Instrument for Rack {
     fn note_on(&mut self, pitch: u8, velocity: u8) {
+        self.note_on_offsets(pitch, velocity, NoteOffsets::default());
+    }
+
+    fn note_on_offsets(&mut self, pitch: u8, velocity: u8, offsets: NoteOffsets) {
         if let Source::Drums(machine) = &mut self.source {
-            machine.note_on(pitch, velocity);
+            machine.note_on_offsets(pitch, velocity, offsets);
             return;
         }
         let selector = self.selector();

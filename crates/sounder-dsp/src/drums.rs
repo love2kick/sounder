@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock};
 
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::level::db_to_gain;
+use sounder_core::midi::NoteOffsets;
 
 use crate::device::Device;
 use crate::envelope::{Adsr, Stage};
@@ -312,8 +313,10 @@ struct Pad {
     resonance: f32,
     /// The drive gain, or 1 for no drive.
     drive: f32,
-    /// The left and right gain from the level and the pan.
-    gains: (f32, f32),
+    /// The gain from the level.
+    level: f32,
+    /// The pan, from -1 to 1.
+    pan: f32,
     send: f32,
     send_to: usize,
     /// Tells if the pad plays to its effect chain.
@@ -328,8 +331,6 @@ struct Pad {
 impl Pad {
     fn new(values: &[f32]) -> Self {
         let step = |index: usize| values[index].round().max(0.0) as usize;
-        let (left, right) = constant_power_pan(values[PAN]);
-        let level = db_to_gain(values[LEVEL]);
         Self {
             voice: Voice::from_value(values[VOICE]),
             speed: 2.0_f32.powf(values[TUNE] / 12.0),
@@ -339,7 +340,8 @@ impl Pad {
             cutoff: values[CUTOFF],
             resonance: values[RESONANCE],
             drive: db_to_gain(values[DRIVE]),
-            gains: (left * level, right * level),
+            level: db_to_gain(values[LEVEL]),
+            pan: values[PAN],
             send: values[SEND],
             send_to: step(SEND_TO),
             chain: step(OUTPUT) == 1,
@@ -350,6 +352,24 @@ impl Pad {
             gate: step(MODE) == 1,
         }
     }
+
+    /// Give the left and right gain of a note with a pan change of `pan` percent.
+    fn gains(&self, pan: i8) -> (f32, f32) {
+        let pan = (self.pan + f32::from(pan) / 100.0).clamp(-1.0, 1.0);
+        let (left, right) = constant_power_pan(pan);
+        (left * self.level, right * self.level)
+    }
+}
+
+/// Set the envelope of a voice from the parameter values of its pad and the
+/// decay change of its note.
+fn set_envelope(voice: &mut DrumVoice, values: &[f32]) {
+    voice.amp.set(
+        values[ATTACK],
+        values[DECAY] * voice.offsets.decay_factor(),
+        values[SUSTAIN],
+        values[RELEASE],
+    );
 }
 
 /// The state of a synthesized voice.
@@ -385,6 +405,12 @@ struct DrumVoice {
     synth: SynthState,
     /// The pad filter for the left and the right channel.
     filters: [Svf; 2],
+    /// The changes of the note against the pad.
+    offsets: NoteOffsets,
+    /// The speed factor from the pitch change of the note.
+    speed: f32,
+    /// The left and right gain from the level and the pan of the pad and the pan change of the note.
+    gains: (f32, f32),
 }
 
 /// A small white noise generator (xorshift32).
@@ -442,6 +468,9 @@ impl DrumMachine {
             position: 0.0,
             synth: SynthState::default(),
             filters: [Svf::new(); 2],
+            offsets: NoteOffsets::default(),
+            speed: 1.0,
+            gains: (0.0, 0.0),
         };
         let ramp = SmoothedValue::ramp_samples_for(VOLUME_RAMP_SECONDS, sample_rate);
         let mut machine = Self {
@@ -485,8 +514,8 @@ impl DrumMachine {
         }
     }
 
-    /// Start a voice of `pad`.
-    fn trigger(&mut self, pad: usize, velocity: u8) {
+    /// Start a voice of `pad` with the changes `offsets` of the note.
+    fn trigger(&mut self, pad: usize, velocity: u8, offsets: NoteOffsets) {
         let settings = self.pads[pad];
         if settings.voice == Voice::Sample && self.samples[pad].is_none() {
             return;
@@ -517,7 +546,10 @@ impl DrumMachine {
         let start = f64::from(settings.start) * frames;
         let voice = &mut self.voices[index];
         voice.pad = pad;
-        voice.amp.set(p[ATTACK], p[DECAY], p[SUSTAIN], p[RELEASE]);
+        voice.offsets = offsets;
+        voice.speed = (f32::from(offsets.pitch) / 12.0).exp2();
+        voice.gains = settings.gains(offsets.pan);
+        set_envelope(voice, p);
         voice.amp.reset();
         voice.amp.gate_on();
         voice.velocity = 1.0 - settings.velocity_level + settings.velocity_level * gain;
@@ -535,18 +567,20 @@ impl DrumMachine {
         let pitch_drop_seconds = match settings.voice {
             Voice::Kick => 0.03 + 0.05 * (1.0 - settings.tone),
             Voice::Tom => 0.06,
-            Voice::Snare | Voice::Rim => 0.08 * p[DECAY].min(1.0) / 0.25,
+            Voice::Snare | Voice::Rim => 0.08 * (p[DECAY] * offsets.decay_factor()).min(1.0) / 0.25,
             _ => 0.01,
         };
         voice.synth.env = 1.0;
         voice.synth.env_coefficient = (-1.0 / (pitch_drop_seconds * self.sample_rate)).exp();
     }
 
-    /// Give the mono signal of a synthesized voice for one sample.
+    /// Give the mono signal of a synthesized voice for one sample. `speed` is
+    /// the pitch factor of the pad and the note.
     fn synth_sample(
         voice: &mut SynthState,
         kind: Voice,
         pad: &Pad,
+        speed: f32,
         noise: &mut Noise,
         rate: f32,
     ) -> f32 {
@@ -563,7 +597,7 @@ impl DrumMachine {
             Voice::Sample => 0.0,
             Voice::Kick => {
                 let depth = 1.0 + 6.0 * pad.tone;
-                let body = sine(0, 50.0 * pad.speed * (1.0 + depth * env));
+                let body = sine(0, 50.0 * speed * (1.0 + depth * env));
                 let click = if time < (0.002 * rate) as u32 {
                     noise.next() * 0.3 * pad.tone
                 } else {
@@ -572,11 +606,10 @@ impl DrumMachine {
                 body + click
             }
             Voice::Tom => {
-                let body = sine(0, 110.0 * pad.speed * (1.0 + 0.6 * env));
+                let body = sine(0, 110.0 * speed * (1.0 + 0.6 * env));
                 body + noise.next() * 0.15 * pad.tone * env
             }
             Voice::Snare => {
-                let speed = pad.speed;
                 let drum = 0.6 * sine(0, 185.0 * speed) + 0.4 * sine(1, 330.0 * speed);
                 let hiss = voice
                     .filter
@@ -584,10 +617,7 @@ impl DrumMachine {
                     .high;
                 drum * env * (1.0 - pad.tone) + hiss * (0.3 + pad.tone)
             }
-            Voice::Rim => {
-                let speed = pad.speed;
-                (0.6 * sine(0, 1_700.0 * speed) + 0.4 * sine(1, 480.0 * speed)) * env
-            }
+            Voice::Rim => (0.6 * sine(0, 1_700.0 * speed) + 0.4 * sine(1, 480.0 * speed)) * env,
             Voice::Clap => {
                 // Three short bursts 10 ms apart, then the tail (the amp envelope shapes it).
                 let burst = (0.01 * rate) as u32;
@@ -597,7 +627,7 @@ impl DrumMachine {
                 } else {
                     0.7
                 };
-                let center = (800.0 + 1_200.0 * pad.tone) * pad.speed;
+                let center = (800.0 + 1_200.0 * pad.tone) * speed;
                 let band = voice
                     .filter
                     .process_all(noise.next(), center, 0.3, rate)
@@ -608,7 +638,7 @@ impl DrumMachine {
                 let mut metal = 0.0;
                 for (index, base) in METAL_FREQUENCIES.iter().enumerate() {
                     let phase = voice.phases[index];
-                    voice.phases[index] = (phase + base * pad.speed / rate).fract();
+                    voice.phases[index] = (phase + base * speed / rate).fract();
                     metal += if phase < 0.5 { 1.0 } else { -1.0 };
                 }
                 metal /= METAL_FREQUENCIES.len() as f32;
@@ -662,6 +692,7 @@ impl DrumMachine {
                 // end, so its release starts after the decay. A sample plays to its end.
                 voice.amp.gate_off();
             }
+            let speed = pad.speed * voice.speed;
             let (mut left, mut right) = if pad.voice == Voice::Sample {
                 let Some(sample) = &self.samples[voice.pad] else {
                     voice.amp.reset();
@@ -683,15 +714,15 @@ impl DrumMachine {
                 let (l0, r0) = sample.stereo_frame(index as usize);
                 let (l1, r1) = sample.stereo_frame(index as usize + 1);
                 let end_gain = (remaining / self.end_fade).min(1.0) as f32;
-                let speed = f64::from(pad.speed);
+                let speed = f64::from(speed);
                 voice.position += if pad.reverse { -speed } else { speed };
                 (
                     (l0 + (l1 - l0) * fraction) * end_gain,
                     (r0 + (r1 - r0) * fraction) * end_gain,
                 )
             } else {
-                let mono =
-                    Self::synth_sample(&mut voice.synth, pad.voice, pad, &mut self.noise, rate);
+                let state = &mut voice.synth;
+                let mono = Self::synth_sample(state, pad.voice, pad, speed, &mut self.noise, rate);
                 (mono, mono)
             };
             if pad.drive > 1.0 {
@@ -711,8 +742,8 @@ impl DrumMachine {
             }
             let gain = voice.amp.next_level() * voice.velocity;
             let out = (
-                left * gain * pad.gains.0 * volume,
-                right * gain * pad.gains.1 * volume,
+                left * gain * voice.gains.0 * volume,
+                right * gain * voice.gains.1 * volume,
             );
             let target = match pads.as_deref_mut().and_then(|p| p.get_mut(voice.pad)) {
                 Some(slot) if pad.chain => slot,
@@ -737,8 +768,12 @@ impl Instrument for DrumMachine {
     }
 
     fn note_on(&mut self, pitch: u8, velocity: u8) {
+        self.note_on_offsets(pitch, velocity, NoteOffsets::default());
+    }
+
+    fn note_on_offsets(&mut self, pitch: u8, velocity: u8, offsets: NoteOffsets) {
         if let Some(pad) = self.pad_for_note(pitch) {
-            self.trigger(pad, velocity);
+            self.trigger(pad, velocity, offsets);
         }
     }
 
@@ -791,13 +826,13 @@ impl Device for DrumMachine {
             ATTACK | DECAY | SUSTAIN | RELEASE => {
                 for voice in self.voices.iter_mut().filter(|v| v.pad == pad) {
                     if voice.amp.stage() != Stage::Release {
-                        voice.amp.set(
-                            values[ATTACK],
-                            values[DECAY],
-                            values[SUSTAIN],
-                            values[RELEASE],
-                        );
+                        set_envelope(voice, values);
                     }
+                }
+            }
+            LEVEL | PAN => {
+                for voice in self.voices.iter_mut().filter(|v| v.pad == pad) {
+                    voice.gains = self.pads[pad].gains(voice.offsets.pan);
                 }
             }
             _ => {}
@@ -858,6 +893,99 @@ mod tests {
             );
             assert_eq!(machine.active_voices(), 0, "{voice:?} ended");
         }
+    }
+
+    /// A tone of 440 Hz for `seconds` on pad 1, held at full level by the sustain.
+    fn tone_machine(seconds: f32) -> DrumMachine {
+        let frames = (seconds * RATE) as usize;
+        let tone = (0..frames)
+            .map(|n| 0.5 * (std::f32::consts::TAU * 440.0 * n as f32 / RATE).sin())
+            .collect();
+        let sample = AudioBuffer::new(RATE as u32, vec![tone]);
+        let mut samples: [Option<Arc<AudioBuffer>>; PADS] = Default::default();
+        samples[0] = Some(Arc::new(sample));
+        let mut values = defaults(params());
+        values[pad_param(0, VOICE)] = Voice::Sample.value();
+        DrumMachine::new(RATE, &values, samples)
+    }
+
+    fn render(machine: &mut DrumMachine, frames: usize) -> (Vec<f32>, Vec<f32>) {
+        (0..frames).map(|_| machine.next_frame()).unzip()
+    }
+
+    #[test]
+    fn a_pitch_offset_changes_the_pitch_of_its_hit() {
+        for (pitch, expected) in [(0, 440.0), (12, 880.0), (-12, 220.0), (7, 659.3)] {
+            let mut machine = tone_machine(2.0);
+            let offsets = NoteOffsets {
+                pitch,
+                ..Default::default()
+            };
+            machine.note_on_offsets(36, 127, offsets);
+            let (left, _) = render(&mut machine, 9_600);
+            let found = crate::analysis::detect_pitch(&left[2_400..], RATE).unwrap();
+            assert!((found / expected - 1.0).abs() < 0.01, "{pitch}: {found}");
+        }
+    }
+
+    #[test]
+    fn pan_and_decay_offsets_add_to_the_pad() {
+        let hit = |pan: i8, decay: i8| {
+            let mut machine = tone_machine(4.0);
+            machine.set_param(pad_param(0, PAN), 0.5);
+            machine.set_param(pad_param(0, DECAY), 0.4);
+            let offsets = NoteOffsets {
+                pan,
+                decay,
+                ..Default::default()
+            };
+            machine.note_on_offsets(36, 127, offsets);
+            let (left, right) = render(&mut machine, 48_000);
+            let level = |s: &[f32]| crate::analysis::rms(&s[..4_800]);
+            let end = left.iter().rposition(|s| s.abs() > 0.005).unwrap_or(0);
+            (level(&left), level(&right), end)
+        };
+        let (left, right, _) = hit(-50, 0);
+        assert!((left - right).abs() < 1e-6, "back in the middle");
+        let (left, right, _) = hit(100, 0);
+        assert!(left < 1e-6 && right > 0.1, "at most hard right");
+        let (.., plain) = hit(0, 0);
+        let (.., half) = hit(0, -50);
+        let ratio = plain as f32 / half as f32;
+        assert!((ratio - 2.0).abs() < 0.1, "half the decay: {ratio}");
+    }
+
+    #[test]
+    fn a_new_hit_keeps_the_changes_of_the_hits_that_sound() {
+        // Pad 1 and pad 2 have the same tone. The second hit has other changes.
+        let play = |second: Option<NoteOffsets>| {
+            let mut machine = tone_machine(2.0);
+            let first = NoteOffsets {
+                pitch: 5,
+                pan: -100,
+                decay: 100,
+            };
+            machine.note_on_offsets(36, 127, first);
+            let mut out = render(&mut machine, 1_000).0;
+            if let Some(offsets) = second {
+                // The second hit is on the right only: the left is the first hit alone.
+                machine.set_param(pad_param(1, VOICE), Voice::Kick.value());
+                machine.note_on_offsets(37, 127, offsets);
+            }
+            out.extend(render(&mut machine, 4_000).0);
+            // An edit of the level reaches both hits and keeps their pans.
+            machine.set_param(pad_param(0, LEVEL), -6.0);
+            out.extend(render(&mut machine, 1_000).0);
+            out
+        };
+        let alone = play(None);
+        let both = play(Some(NoteOffsets {
+            pitch: -7,
+            pan: 100,
+            decay: -100,
+        }));
+        let error = (alone.iter().zip(&both)).fold(0.0_f32, |e, (a, b)| e.max((a - b).abs()));
+        assert!(error < 1e-6, "{error}");
     }
 
     #[test]
