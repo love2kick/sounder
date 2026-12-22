@@ -717,6 +717,10 @@ impl Controller {
             self.write_automation(channel, target, value);
             return;
         }
+        if self.is_grid_playing() {
+            // The lanes of the song are silent: the change does not fight with one.
+            return;
+        }
         let owner = AutomationOwner::of_channel(channel);
         let active = self
             .project
@@ -890,18 +894,21 @@ impl Controller {
 
     /// Give the owner and the position for an automation point of a channel
     /// now: the clip envelope of the session clip that plays on the track, or
-    /// the arrangement lane. A return track and the master have only arrangement lanes.
+    /// the arrangement lane. A return track and the master have only
+    /// arrangement lanes. `None` for a lane of the song while the grid plays:
+    /// its position is not a place of the song.
     fn write_position(&self, channel: ChannelTarget) -> Option<(AutomationOwner, f64)> {
-        let position = self.settings.position;
+        let position = self.play_position();
+        let song = |owner| (!self.is_grid_playing()).then_some((owner, position));
         let ChannelTarget::Track(track) = channel else {
-            return Some((AutomationOwner::of_channel(channel), position));
+            return song(AutomationOwner::of_channel(channel));
         };
         let lane_status = self.lane_status(track);
         let Some((scene, since)) = lane_status
             .filter(|lane| !lane.arrangement)
             .and_then(|lane| Some((lane.playing?, lane.since)))
         else {
-            return Some((AutomationOwner::Track(track), position));
+            return song(AutomationOwner::Track(track));
         };
         let slot = self.project.slot(track, scene)?;
         let elapsed = (position - since).max(0.0);
@@ -910,7 +917,7 @@ impl Controller {
         let tick = match &slot.clip {
             SlotClip::Midi(clip) => clip.loop_position(elapsed).1,
             SlotClip::Audio(clip) => {
-                let length = clip.content_ticks(self.settings.tempo);
+                let length = clip.content_ticks(self.play_tempo());
                 if clip.clip.params.looped && length > 0.0 {
                     elapsed % length
                 } else {
@@ -1093,9 +1100,9 @@ mod tests {
                     queued: None,
                     arrangement: false,
                     recording: None,
-                    record_start: 0.0,
                     since,
                     changed_at: since,
+                    ..LaneStatus::default()
                 },
             );
         }

@@ -149,7 +149,7 @@ impl Controller {
     /// Give the warp render jobs of the sampler samples with warp that have
     /// no render for the current tempo: (track, sample index, source, clip).
     pub(super) fn sample_warp_jobs(&self) -> Vec<(TrackId, usize, AudioTimelineClip)> {
-        let tempo = ClipTempo::constant(self.settings.tempo);
+        let tempo = ClipTempo::constant(self.play_tempo());
         let mut jobs = Vec::new();
         for track in self.project.tracks() {
             let Some(instrument) = track
@@ -167,7 +167,7 @@ impl Controller {
                 let rendered = sample
                     .render
                     .as_ref()
-                    .is_some_and(|r| r.fits(&warp, self.settings.tempo));
+                    .is_some_and(|r| r.fits(&warp, self.play_tempo()));
                 if !rendered && sample.buffer.frames() > 0 && audio.render_key_for(&tempo) != 0 {
                     jobs.push((track.id, index, audio));
                 }
@@ -189,7 +189,7 @@ impl Controller {
         let ClipSource::Memory(buffer) = &stretched.source else {
             return false;
         };
-        let tempo = self.settings.tempo;
+        let tempo = self.play_tempo();
         let mut taken = false;
         self.apply_everywhere(|project| {
             let Some(sample) = project

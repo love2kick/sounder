@@ -1099,6 +1099,10 @@ fn project_info(c: &Controller) -> Value {
         "tempo": tempo,
         "time_signature": settings.time_signature.to_string(),
         "playing": settings.playing,
+        "source": match c.source() {
+            sounder_engine::Source::Arrangement => "arrangement",
+            sounder_engine::Source::Grid => "session",
+        },
         "rendering": c.is_rendering(),
         "loading": c.pending_imports() > 0,
         "loop": {
@@ -2079,12 +2083,24 @@ fn launch(c: &mut Controller, args: LaunchArgs) -> Result<Value, String> {
             c.project()
                 .track(TrackId(track))
                 .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
+            let filled = c.project().slot(TrackId(track), args.scene - 1).is_some();
             c.press_slot(TrackId(track), args.scene - 1);
             c.release_slot(TrackId(track), args.scene - 1);
+            if !filled {
+                return Ok(json!("The slot is empty: the track stops."));
+            }
+        }
+        None if !c.settings().playing && !c.line_starts(args.scene - 1) => {
+            return Err(format!(
+                "Scene {} has no clips: nothing starts. Add a clip to it first.",
+                args.scene
+            ));
         }
         None => c.launch_scene(args.scene - 1)?,
     }
-    Ok(json!("Launched. The transport plays."))
+    Ok(json!(
+        "Launched. Only the clips of the Session grid play, the arrangement is silent."
+    ))
 }
 
 /// Read a browser category.
@@ -2693,6 +2709,25 @@ pub(super) mod tests {
     use sounder_model::InstrumentKind;
 
     use super::*;
+
+    #[test]
+    fn a_launch_tells_the_source_and_an_empty_scene_does_not_start() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        c.add_scene("Intro");
+        let source = |agent: &mut Agent, c: &mut Controller| {
+            let Answer::Json(info) = call(agent, c, "project_info", json!({})) else {
+                panic!("project_info gives JSON");
+            };
+            info.get("result").unwrap_or(&info)["source"].clone()
+        };
+        assert_eq!(source(&mut agent, &mut c), "arrangement");
+        let empty = call(&mut agent, &mut c, "launch", json!({ "scene": 1 }));
+        assert!(format!("{empty:?}").contains("has no clips"), "{empty:?}");
+        c.report_source_for_tests(sounder_engine::Source::Grid, true, 0.0);
+        assert_eq!(source(&mut agent, &mut c), "session");
+    }
 
     #[test]
     fn a_preset_on_an_instrument_names_the_device_and_the_changes() {

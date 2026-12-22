@@ -850,7 +850,7 @@ impl Controller {
         // A warped timeline clip follows the tempo map over its length. A
         // slot clip has no place on the timeline: it renders for the tempo now.
         let timeline = self.tempo_timeline(48_000.0);
-        let slot_tempo = ClipTempo::constant(self.settings.tempo);
+        let slot_tempo = ClipTempo::constant(self.play_tempo());
         let position = self.settings.position;
         let mut jobs = Vec::new();
         let mut add = |priority, target, audio: &AudioTimelineClip, tempo: ClipTempo| {
@@ -1020,7 +1020,7 @@ impl Controller {
             let source = Arc::as_ptr(&original) as usize;
             let original = ClipSource::Memory(original);
             let timeline = self.tempo_timeline(48_000.0);
-            let slot_tempo = ClipTempo::constant(self.settings.tempo);
+            let slot_tempo = ClipTempo::constant(self.play_tempo());
             // A render for an old tempo or old settings is not used: a newer render comes.
             let fits = |audio: &AudioTimelineClip, tempo: &ClipTempo| {
                 audio.render_key_for(&stretched.tempo) == stretched.key
@@ -1231,14 +1231,27 @@ impl Controller {
             self.timeline.recorder = Some(recorder);
         }
         self.timeline.record_tracks = tracks;
-        self.timeline.recording = true;
+        self.start_capture();
         self.start_keys_take();
         let mut midi = self.project.tracks().iter().filter(|t| t.is_midi());
         if midi.any(|t| self.track_records(t.id)) {
             self.start_midi_take();
         }
+        if !self.settings.playing {
+            self.send(sounder_engine::Command::CountIn(self.timeline.count_in));
+        }
+        Ok(())
+    }
+
+    /// Start the capture of the session clips: the clips that play now, from
+    /// the position of the transport.
+    pub(super) fn start_capture(&mut self) {
+        self.timeline.recording = true;
         self.timeline.capture.clear();
-        let position = self.settings.position;
+        // From now on the song position is the position of the transport.
+        self.send(sounder_engine::Command::SetArrangementRecord(true));
+        self.tell_other_tempo();
+        let position = self.play_position();
         let playing: Vec<(TrackId, Capture)> = self
             .session
             .iter()
@@ -1257,10 +1270,21 @@ impl Controller {
             .collect();
         self.timeline.capture.extend(playing);
         self.timeline.record_start = position;
-        if !self.settings.playing {
-            self.send(sounder_engine::Command::CountIn(self.timeline.count_in));
+    }
+
+    /// Tell the user that the recording of the grid will play with another
+    /// tempo: the line that plays has its own one, and the song keeps its tempo.
+    fn tell_other_tempo(&mut self) {
+        let (grid, song) = (self.play_tempo(), self.settings.tempo);
+        if self.is_grid_playing() && grid != song {
+            self.notice(
+                NoticeKind::Info,
+                format!(
+                    "The line plays at {grid} BPM and the song at {song} BPM. The recording \
+                     plays at the tempo of the song."
+                ),
+            );
         }
-        Ok(())
     }
 
     /// Set the count-in in bars before a recording from stop: 0, 1, 2 or 4.
@@ -1342,6 +1366,7 @@ impl Controller {
             return;
         }
         self.timeline.recording = false;
+        self.send(sounder_engine::Command::SetArrangementRecord(false));
         let end = self.settings.position;
         let open: Vec<(TrackId, Capture)> = self.timeline.capture.drain().collect();
         for (track, capture) in open {
@@ -1368,6 +1393,7 @@ impl Controller {
         if !std::mem::take(&mut self.timeline.recording) {
             return;
         }
+        self.send(sounder_engine::Command::SetArrangementRecord(false));
         self.timeline.capture.clear();
         self.timeline.record_tracks.clear();
         self.cancel_midi_take();
@@ -2627,11 +2653,7 @@ mod tests {
             start_position: start,
             time: time_ms * 1_000_000,
             samples_per_tick: 25.0,
-            load: 0.0,
-            worker_load: 0.0,
-            count_in: 0,
-            input: Default::default(),
-            resample_dropped: 0,
+            ..BlockStatus::default()
         }
     }
 
@@ -2659,9 +2681,9 @@ mod tests {
             queued: None,
             arrangement: false,
             recording: None,
-            record_start: 0.0,
             since,
             changed_at,
+            ..LaneStatus::default()
         };
         controller.capture_session(track, &lane(0, 0.0, 0.0));
         // A legato launch of "b" at bar 2 keeps the launch position 0.
@@ -2712,9 +2734,9 @@ mod tests {
             queued: None,
             arrangement: false,
             recording: None,
-            record_start: 0.0,
             since: 3_840.0,
             changed_at: 3_840.0,
+            ..LaneStatus::default()
         };
         controller.capture_session(track, &status);
         controller.settings.position = 3_840.0 + 1_920.0;

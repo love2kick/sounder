@@ -7,7 +7,9 @@
 use std::collections::VecDeque;
 
 use sounder_core::time::TICKS_PER_QUARTER;
-use sounder_engine::{ClockSettings, Command, MidiMessage, RenderGraph, TrackId, compile_with};
+use sounder_engine::{
+    ClockSettings, Command, MidiMessage, RenderGraph, Source, TrackId, compile_with,
+};
 use sounder_io::midi::MidiPort;
 use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor};
 
@@ -309,8 +311,11 @@ impl Controller {
     /// last start or song position. A distance of a quarter note or more is a jump.
     fn follow_pulse(&mut self, time: u64) {
         let pulse = f64::from(TICKS_PER_QUARTER) / FOLLOW_PULSES as f64;
+        let song_plays = self.settings.playing && self.source() == Source::Arrangement;
         let error = match &mut self.clock.external_tick {
-            Some(tick) if self.settings.playing => {
+            // The clips of the grid are not at a place of the song: the clock
+            // gives them only the tempo.
+            Some(tick) if song_plays => {
                 *tick += pulse;
                 Some(self.settings.position - *tick)
             }
@@ -349,7 +354,7 @@ impl Controller {
                 bpm = phase_corrected_tempo(bpm, error);
             }
         }
-        if (bpm - self.settings.tempo).abs() >= FOLLOW_STEP {
+        if (bpm - self.play_tempo()).abs() >= FOLLOW_STEP {
             self.apply_tempo((bpm * 100.0).round() / 100.0);
         }
     }

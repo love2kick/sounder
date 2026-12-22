@@ -41,6 +41,10 @@ const TAB_PAD: f32 = 9.0;
 /// The size of the icon of a tab in points.
 const ICON: f32 = 12.0;
 
+/// The room for the ▶ of the view that plays, at the right end of the Session
+/// and the Arrangement tab. It is always there, so the tabs do not move.
+const PLAY_MARK: f32 = 12.0;
+
 /// The size of the close mark of a tab in points.
 const CLOSE: f32 = 16.0;
 
@@ -237,12 +241,13 @@ impl Tabs {
 
     /// Show the tabs in the room of `ui`, from the left. `labels` has the
     /// name of each open tab in the order of [`Tabs::list`], and `keys` the
-    /// key of the main views for the hover text. Give the tab that the user
-    /// makes active, also after a close of the active tab.
+    /// key of the main views for the hover text. The tab `plays` gets a ▶. Give
+    /// the tab that the user makes active, also after a close of the active tab.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         active: ViewTab,
+        plays: Option<ViewTab>,
         labels: &[String],
         keys: impl Fn(ViewTab) -> &'static str,
     ) -> Option<ViewTab> {
@@ -260,7 +265,8 @@ impl Tabs {
         for &index in &shown {
             let width = natural[index].min(width);
             let selected = index == active_index;
-            let (rect, tab_op) = self.tab(ui, index, &labels[index], width, selected, &keys);
+            let mark = (selected, plays == Some(self.open[index].tab));
+            let (rect, tab_op) = self.tab(ui, index, &labels[index], width, mark, &keys);
             rects.push((index, rect));
             op = op.or(tab_op);
         }
@@ -294,7 +300,7 @@ impl Tabs {
         index: usize,
         label: &str,
         width: f32,
-        selected: bool,
+        (selected, plays): (bool, bool),
         keys: &impl Fn(ViewTab) -> &'static str,
     ) -> (Rect, Option<Op>) {
         let open = self.open[index];
@@ -319,7 +325,9 @@ impl Tabs {
             } else {
                 "Ctrl+9 for the last tab".to_owned()
             };
-            let mark = if open.agent {
+            let mark = if plays {
+                " It plays now."
+            } else if open.agent {
                 " An agent opened it."
             } else {
                 ""
@@ -330,6 +338,9 @@ impl Tabs {
             )
         });
         paint_tab(ui, rect, open.tab, label, selected, response.hovered());
+        if plays {
+            paint_play_mark(ui, rect);
+        }
         if let Some(close) = &close {
             paint_close(ui, close_rect, close.hovered(), selected);
         }
@@ -439,7 +450,28 @@ fn natural_width(ui: &Ui, label: &str, font: &FontId, tab: ViewTab) -> f32 {
             .x
     });
     let close = if tab.is_main() { 0.0 } else { CLOSE + 2.0 };
-    (2.0 * TAB_PAD + icon_width(tab) + text + close).clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
+    (2.0 * TAB_PAD + icon_width(tab) + text + close + play_width(tab))
+        .clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
+}
+
+/// Give the room of the ▶ of a tab: only the arrangement and the grid can play.
+fn play_width(tab: ViewTab) -> f32 {
+    match tab {
+        ViewTab::Session | ViewTab::Arrangement => PLAY_MARK,
+        _ => 0.0,
+    }
+}
+
+/// Paint the ▶ of the view that plays, at the right end of its tab.
+fn paint_play_mark(ui: &Ui, rect: Rect) {
+    let center = pos2(
+        rect.right() - TAB_PAD / 2.0 - PLAY_MARK / 2.0,
+        rect.center().y,
+    );
+    let points = [(-3.5, -4.5), (4.5, 0.0), (-3.5, 4.5)].map(|(x, y)| center + vec2(x, y));
+    let color = super::theme::Palette::of_ui(ui).playhead;
+    let mark = egui::Shape::convex_polygon(points.to_vec(), color, Stroke::NONE);
+    ui.painter().add(mark);
 }
 
 /// Give the room of the icon of a tab and the space after it. A clip tab has
@@ -563,7 +595,12 @@ fn paint_tab(ui: &Ui, rect: Rect, tab: ViewTab, label: &str, selected: bool, hov
     paint_icon(painter, icon, tab, text_color);
     let closable = !tab.is_main();
     let text_left = rect.left() + TAB_PAD + icon_width(tab);
-    let text_right = rect.right() - TAB_PAD - if closable { CLOSE + 2.0 } else { 0.0 };
+    let end = if closable {
+        CLOSE + 2.0
+    } else {
+        play_width(tab)
+    };
+    let text_right = rect.right() - TAB_PAD - end;
     let galley = egui::WidgetText::from(label).into_galley(
         ui,
         Some(TextWrapMode::Truncate),

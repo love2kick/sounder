@@ -30,7 +30,7 @@ pub use sounder_plugin::Owner as PluginOwner;
 /// The help text for the console commands.
 pub const HELP: &str = "\
 Transport:
-  play                Start to play from the current position.
+  play                Play the arrangement from the song position. The session clips stop.
   stop                Stop. Type `stop` again to go to the start.
   goto <BAR>          Go to the start of a bar, for example `goto 5`.
   pos                 Show the position, the tempo and the loop.
@@ -184,11 +184,13 @@ POS is on the timeline for a track, from the clip start for a slot):
 Session (SCENE is a scene number from 1):
   session             Show the clip slots: tracks are columns, scenes are rows.
   launch <TRACK> <SCENE>   Press a clip slot. The launch mode of the slot gives the effect.
+                      Only session clips play then, the arrangement is silent.
   release <TRACK> <SCENE>  Release a clip slot (stops gate and repeat slots).
-  scene [SCENE]       Launch all clips of a scene, or of the selected scene.
+  scene [SCENE]       Launch all clips of a scene, or of the selected scene. The other
+                      tracks are silent.
   selscene <SCENE>|up|down  Select a scene: the target of `scene` without a number.
-  stopclip <TRACK>|all     Stop the session clip of a track or of all tracks.
-  arrangement         Stop all session clips and play the arrangement again.
+  stopclip <TRACK>|all     Stop the session clip of a track or of all tracks: they are silent.
+  arrangement         Stop all session clips and go back to the arrangement, at the song position.
   quant <Q>           Set the launch grid: none, 1/16, 1/8, 1/4, 1, 2 or 4 bars.
   addscene [NAME]     Add a scene at the bottom.
   insertscene <SCENE> Insert an empty scene at a position.

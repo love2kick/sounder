@@ -58,6 +58,12 @@ pub struct RecordButtons {
 pub struct PlayState {
     /// The play position in seconds.
     pub position: f64,
+    /// The play position in ticks, of the song or of the grid.
+    pub ticks: f64,
+    /// The tempo in BPM that plays.
+    pub tempo: f64,
+    /// The time signature that plays.
+    pub signature: TimeSignature,
     /// The end of the last clip of the arrangement in seconds.
     pub length: f64,
     /// Tells if a Play waits for the engine.
@@ -91,8 +97,10 @@ fn play_button(ui: &mut Ui, playing: bool, waits: bool) -> Response {
     } else {
         (
             RichText::new(PLAY),
-            "Play from the start marker ▶ (Space), in the Session view from the play position. \
-             Shift+click: continue from the stop position (Shift+Space)",
+            "Play (Space). Arrangement view: the song from the start marker ▶, with Shift from \
+             the stop position (Shift+Space). Session view: only the clips of the grid, the \
+             ones that played last or the selected line. Other views: what played last. ▶ in a \
+             view tab shows what plays",
         )
     };
     let button = Button::new(text)
@@ -144,29 +152,31 @@ pub fn show(
         }
         if play_button(ui, settings.playing, play.waits).clicked() {
             // While the transport plays, the button changes nothing.
-            let go_on = settings.playing || ui.input(|i| i.modifiers.shift);
-            actions.push(if go_on {
-                Action::Play
-            } else {
-                Action::PlayStart
-            });
+            if !settings.playing {
+                let go_on = ui.input(|i| i.modifiers.shift);
+                actions.push(if go_on {
+                    Action::Continue
+                } else {
+                    Action::PlayStart
+                });
+            }
         }
         if ui
             .button("■ Stop")
-            .hint("Stop. Click again to go to the start. (Space)")
+            .hint("Stop at once. After a play of the grid the song keeps its position. Click again to go to the start. (Space)")
             .clicked()
         {
             actions.push(Action::Stop);
         }
 
         ui.separator();
-        let signature = settings.time_signature;
+        let signature = play.signature;
         // During a count-in the position shows the beats that are left: "3…".
         // Padded to `999.32.959` in the monospace font: the bar keeps its place.
         let position = if automation.count_in_beats > 0 {
             format!("{}…", automation.count_in_beats)
         } else {
-            MusicalPosition::from_ticks(settings.position, signature).to_string()
+            MusicalPosition::from_ticks(play.ticks, signature).to_string()
         };
         let position = format!("{position:>10}");
         ui.label(RichText::new(position).monospace().size(17.0))
@@ -174,7 +184,7 @@ pub fn show(
         time_cell(ui, play);
 
         ui.separator();
-        let mut tempo = settings.tempo;
+        let mut tempo = play.tempo;
         let drag = DragValue::new(&mut tempo)
             .range(MIN_TEMPO..=MAX_TEMPO)
             .speed(0.1)

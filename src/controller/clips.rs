@@ -210,7 +210,7 @@ impl Controller {
         if !self.settings.playing {
             return None;
         }
-        let position = self.settings.position;
+        let position = self.play_position();
         match clip {
             ClipRef::Slot(track, scene) => {
                 let lane = self.lane_status(track)?;
@@ -220,7 +220,7 @@ impl Controller {
                 let slot = self.project.slot(track, scene)?;
                 let (length, loop_start) = match &slot.clip {
                     SlotClip::Midi(midi) => (midi.length(), midi.loop_start()),
-                    SlotClip::Audio(audio) => (audio.content_ticks(self.settings.tempo), 0.0),
+                    SlotClip::Audio(audio) => (audio.content_ticks(self.play_tempo()), 0.0),
                 };
                 content_tick(
                     position - lane.since,

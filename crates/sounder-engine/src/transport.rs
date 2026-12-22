@@ -13,6 +13,10 @@
 //! players continue. A manual tempo or time signature change is also not a
 //! jump. Between two changes the tempo is constant. Without
 //! changes, the transport works as with one tempo.
+//!
+//! The Session grid plays outside of the song: [`Transport::leave_song`] keeps
+//! the tempo and the time signature of that moment, and the tempo map and
+//! the loop have no effect until [`Transport::follow_song`].
 
 use sounder_core::time::{TempoChange, TempoMap, TempoState, TimeSignature};
 
@@ -87,6 +91,8 @@ pub struct Transport {
     generation: u64,
     /// The number of tempo changes. See [`Transport::tempo_generation`].
     tempo_generation: u64,
+    /// Tells if the tempo map and the loop have effect.
+    follows_song: bool,
 }
 
 impl Transport {
@@ -113,6 +119,7 @@ impl Transport {
             next_beat: (0, 0),
             generation: 0,
             tempo_generation: 0,
+            follows_song: true,
         };
         transport.set_anchor(0.0);
         transport
@@ -153,9 +160,68 @@ impl Transport {
         self.tempo_map.samples_per_tick()
     }
 
-    /// The loop start in ticks if the loop is on, or `None`.
+    /// The loop start in ticks if the loop is on and has effect, or `None`.
     pub fn active_loop_start(&self) -> Option<f64> {
-        self.loop_enabled.then_some(self.loop_range.start)
+        (self.loop_enabled && self.follows_song).then_some(self.loop_range.start)
+    }
+
+    /// Tell if the tempo map and the loop have effect.
+    pub fn follows_song(&self) -> bool {
+        self.follows_song
+    }
+
+    /// Play on without the tempo map and the loop. The tempo and the time
+    /// signature of this moment stay. It is not a jump.
+    pub fn leave_song(&mut self) {
+        if self.follows_song {
+            self.follows_song = false;
+            self.retime(self.position());
+        }
+    }
+
+    /// Use the tempo and the time signature of the song, the tempo map and
+    /// the loop again, at the tick `at` or at the position (`None`). It is a jump.
+    pub fn follow_song(&mut self, at: Option<f64>) {
+        let at = at.unwrap_or(self.position());
+        self.follows_song = true;
+        self.tempo_map.set_tempo(self.start.tempo);
+        self.signature = self.start.signature;
+        self.set_anchor(at.max(0.0));
+    }
+
+    /// Set the tempo and the time signature of a line of the grid from `tick`
+    /// on. The values of the song do not change. A new time signature counts
+    /// its bars from `tick`. Give `true` if a value changed.
+    pub fn set_line(
+        &mut self,
+        tempo: Option<f64>,
+        signature: Option<TimeSignature>,
+        tick: f64,
+    ) -> bool {
+        let before = (self.tempo(), self.signature);
+        let position = self.position();
+        if let Some(tempo) = tempo {
+            self.tempo_map.set_tempo(tempo);
+        }
+        if let Some(signature) = signature.filter(|s| *s != self.signature) {
+            self.signature = signature;
+            self.bar_origin = tick;
+        }
+        let changed = (self.tempo(), self.signature) != before;
+        if changed {
+            self.retime(position);
+        }
+        changed
+    }
+
+    /// Play faster or slower for a moment. In the song it is the same as
+    /// [`Transport::set_tempo`]; the grid keeps the tempo of the song.
+    pub fn nudge(&mut self, tempo: f64) {
+        if self.follows_song {
+            self.set_tempo(tempo);
+        } else {
+            self.set_line(Some(tempo), None, 0.0);
+        }
     }
 
     /// The tempo in quarter notes per minute.
@@ -246,7 +312,15 @@ impl Transport {
         }
         self.changes.clear();
         self.changes.extend_from_slice(changes);
-        self.set_anchor(self.position());
+        self.anchor_song();
+    }
+
+    /// Set a new anchor after a change of the tempo map or the loop. The
+    /// grid plays on without a jump: they have no effect on it.
+    fn anchor_song(&mut self) {
+        if self.follows_song {
+            self.set_anchor(self.position());
+        }
     }
 
     /// Tell if the tempo map has changes.
@@ -262,7 +336,7 @@ impl Transport {
     /// Change the loop range.
     pub fn set_loop_range(&mut self, range: LoopRange) {
         self.loop_range = range;
-        self.set_anchor(self.position());
+        self.anchor_song();
     }
 
     /// Turn the loop on or off.
@@ -270,7 +344,7 @@ impl Transport {
     /// If the position is after the loop end, the transport plays on and does not wrap.
     pub fn set_loop_enabled(&mut self, enabled: bool) {
         self.loop_enabled = enabled;
-        self.set_anchor(self.position());
+        self.anchor_song();
     }
 
     /// Move one sample forward.
@@ -311,15 +385,22 @@ impl Transport {
         self.elapsed = 0;
         self.generation += 1;
 
-        let next = self.changes.partition_point(|c| c.tick <= tick);
-        if !self.changes.is_empty() {
+        // Outside of the song no change comes: the index after the last one.
+        let next = if self.follows_song {
+            self.changes.partition_point(|c| c.tick <= tick)
+        } else {
+            self.changes.len()
+        };
+        if !self.follows_song {
+            // The tempo, the time signature and the bar lines stay.
+        } else if !self.changes.is_empty() {
             let state = next
                 .checked_sub(1)
                 .map_or(self.start, |i| self.changes[i].state);
             self.tempo_map.set_tempo(state.tempo);
             self.signature = state.signature;
             self.bar_origin = state.bar_origin;
-        } else if self.changes.is_empty() {
+        } else {
             self.bar_origin = 0.0;
         }
 
@@ -331,7 +412,7 @@ impl Transport {
             )
         });
         let range = self.loop_range;
-        self.loop_end = (self.loop_enabled && tick < range.end)
+        self.loop_end = (self.loop_enabled && self.follows_song && tick < range.end)
             .then(|| ((range.end - tick) * samples_per_tick).ceil() as u64);
 
         // A beat plays at the first sample at or after its tick. Thus the anchor

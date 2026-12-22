@@ -8,7 +8,7 @@ works inside.
 ## Goals
 
 - Play audio clips and MIDI clips in time with a global tempo.
-- Start and stop clips in a grid (Session view).
+- Start and stop clips in a grid (Session view). The grid plays without the arrangement.
 - Record and edit clips on a timeline (Arrangement view).
 - Send each track through a chain of devices (instruments and effects).
 - Mix the tracks to one master output.

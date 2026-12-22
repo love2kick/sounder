@@ -172,7 +172,7 @@ pub const GLOBAL: &[Binding] = &[
         Key::Space,
         Shortcut::PlayStop,
         "Space",
-        "Play from the start marker (Session view: from the play position), or stop",
+        "Play from the start marker (Session view: the clips that played last, or the selected scene), or stop",
     ),
     bind(
         NONE,
@@ -404,7 +404,7 @@ pub const GLOBAL: &[Binding] = &[
         Key::B,
         Shortcut::BackToArrangement,
         "Ctrl+B",
-        "Back to arrangement",
+        "Back to the Arrangement: the clips of the grid stop, the arrangement plays",
     ),
     // The interface size keys come before the timeline zoom keys: Ctrl+=
     // matches Ctrl+Alt+= too.

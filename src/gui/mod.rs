@@ -95,7 +95,8 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align, Color32, Key, Label, LayerId, Layout, Order, RichText, Ui};
 use messages::notice_text;
 use sounder_core::level::{db_to_gain, gain_to_db};
-use sounder_engine::{ChannelTarget, DeviceId, TrackId};
+use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_engine::{ChannelTarget, DeviceId, Source, TrackId};
 use sounder_model::PROJECT_EXTENSION;
 
 use crate::controller::{
@@ -739,6 +740,13 @@ impl SounderApp {
         });
         let labels = self.tab_labels(controller);
         let active = self.active_tab();
+        let plays = controller
+            .settings()
+            .playing
+            .then(|| match controller.source() {
+                Source::Arrangement => ViewTab::Arrangement,
+                Source::Grid => ViewTab::Session,
+            });
         let bar = egui::Panel::top("view tabs")
             .frame(frame)
             .show_separator_line(false)
@@ -781,7 +789,7 @@ impl SounderApp {
                         }
                         let room = ui.available_size();
                         ui.allocate_ui_with_layout(room, Layout::left_to_right(Align::Max), |ui| {
-                            self.tabs.show(ui, active, &labels, |tab| match tab {
+                            self.tabs.show(ui, active, plays, &labels, |tab| match tab {
                                 ViewTab::Session | ViewTab::Arrangement | ViewTab::Mixer => ", Tab",
                                 ViewTab::Agent => ", Ctrl+Shift+G",
                                 _ => "",
@@ -1888,9 +1896,28 @@ impl SounderApp {
         })
     }
 
-    /// Tell if Space, Play and a recording from stop use the start marker of
-    /// the timeline. The Session view does not show the marker: there the
-    /// song goes on from the play position.
+    /// Give the action of a play from stop (Space and "▶ Play") in the shown
+    /// view: the Arrangement view plays the arrangement, the Session view the
+    /// grid, and the other views what played last. `go_on` continues from the
+    /// stop position (Shift).
+    fn play_action(&self, controller: &mut Controller, go_on: bool) -> Action {
+        let source = match self.shown_view() {
+            Some(View::Arrangement) => Source::Arrangement,
+            Some(View::Session) => Source::Grid,
+            _ => controller.source(),
+        };
+        if source == Source::Grid {
+            return Action::PlayGrid;
+        }
+        if !go_on {
+            self.go_to_start_marker(controller);
+        }
+        Action::Play
+    }
+
+    /// Tell if a play of the arrangement and a recording from stop use the
+    /// start marker of the timeline. The Session view does not show the
+    /// marker: there the song goes on from the song position.
     fn uses_start_marker(&self) -> bool {
         self.settings.saved().space_start == SpaceStart::Marker
             && self.shown_view() != Some(View::Session)
@@ -1923,7 +1950,7 @@ impl SounderApp {
                 actions.push(Action::Stop);
             }
             Shortcut::PlayStop => actions.push(Action::PlayStart),
-            Shortcut::Continue => actions.push(Action::Play),
+            Shortcut::Continue => actions.push(Action::Continue),
             Shortcut::ToStart => actions.push(Action::ToStart),
             Shortcut::Record => {
                 actions.push(Action::ArrangementRecord(
@@ -2605,8 +2632,18 @@ fn play_state(controller: &Controller) -> transport::PlayState {
     let timeline = controller.tempo_timeline_48k();
     let seconds = |ticks: f64| timeline.ticks_to_samples(ticks) / 48_000.0;
     let settings = controller.settings();
+    let (ticks, tempo) = (controller.play_position(), controller.play_tempo());
+    let position = if controller.is_grid_playing() {
+        // The grid has one tempo and no place on the timeline.
+        ticks / f64::from(TICKS_PER_QUARTER) * 60.0 / tempo
+    } else {
+        seconds(ticks)
+    };
     transport::PlayState {
-        position: seconds(settings.position),
+        position,
+        ticks,
+        tempo,
+        signature: controller.play_signature(),
         length: seconds(controller.project().arrangement_end(settings.tempo)),
         waits: controller.play_waits(Instant::now()),
     }
@@ -3225,11 +3262,12 @@ impl eframe::App for SounderApp {
             ctx.copy_text(format!("Sounder: {text}"));
         }
         for mut action in actions {
-            if matches!(action, Action::PlayStart | Action::ArrangementRecord(true)) {
-                self.go_to_start_marker(&mut controller);
+            if matches!(action, Action::PlayStart | Action::Continue) {
+                let go_on = matches!(action, Action::Continue);
+                action = self.play_action(&mut controller, go_on);
             }
-            if matches!(action, Action::PlayStart) {
-                action = Action::Play;
+            if matches!(action, Action::ArrangementRecord(true)) {
+                self.go_to_start_marker(&mut controller);
             }
             if let Action::CueVolume(db) = action {
                 self.update_settings(|s| s.cue_volume = db);

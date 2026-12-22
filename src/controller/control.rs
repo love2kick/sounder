@@ -166,7 +166,7 @@ impl Controller {
         self.tempo_tools.nudge = direction;
         let speed = 1.0 + NUDGE * f64::from(direction);
         // The warped clips read their render faster or slower: no new render.
-        self.send(Command::SetTempo(self.settings.tempo * speed));
+        self.send(Command::NudgeTempo(self.play_tempo() * speed));
     }
 
     // --- Undo history ---

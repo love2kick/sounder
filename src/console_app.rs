@@ -129,7 +129,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::Position => {
             controller.tick();
-            views::print_position(controller.settings());
+            views::print_position(controller);
             Ok(())
         }
         ConsoleCommand::Tempo(bpm) => {

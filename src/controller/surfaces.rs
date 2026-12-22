@@ -495,7 +495,7 @@ impl Controller {
                 Ok(())
             }
             MackieButton::Play => {
-                self.play();
+                self.play_last_source();
                 Ok(())
             }
             MackieButton::Stop => {

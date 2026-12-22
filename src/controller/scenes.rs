@@ -14,7 +14,7 @@ use sounder_model::{
     SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel,
 };
 
-use super::Controller;
+use super::{Controller, NoticeKind};
 
 /// The scene state of the controller.
 #[derive(Debug, Default)]
@@ -72,6 +72,15 @@ impl Controller {
     pub fn launch_scene_with_velocity(&mut self, scene: usize, velocity: u8) -> Result<(), String> {
         self.check_scene(scene)?;
         self.scenes.selected = scene;
+        if !self.settings.playing && !self.line_starts(scene) {
+            self.notice(
+                NoticeKind::Info,
+                format!("Line {} has no clips. Click + in a cell.", scene + 1),
+            );
+            return Ok(());
+        }
+        self.note_play_owner();
+        self.expect_play();
         self.send(Command::LaunchScene(scene, velocity.clamp(1, 127)));
         Ok(())
     }
@@ -706,6 +715,7 @@ impl Controller {
     /// the clips that play in their rows with `map` (see [`scene_map`]).
     pub(super) fn rebuild_after_scene_change(&mut self, map: Vec<Option<usize>>) {
         self.remap_capture(&map);
+        self.remap_cells(&map);
         self.remap_overdub_content(&map);
         self.remap_clip_overdub(&map);
         // The engine reports the new rows later: show them now.
@@ -1140,9 +1150,9 @@ mod tests {
             queued: None,
             arrangement: false,
             recording: None,
-            record_start: 0.0,
             since: 0.0,
             changed_at: 0.0,
+            ..Default::default()
         };
         controller.session.insert(TrackId(2), lane);
         assert_eq!(controller.capture_scene(), Ok(1));

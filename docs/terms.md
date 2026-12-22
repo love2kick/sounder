@@ -10,7 +10,7 @@ The documentation uses these terms. Each term has one meaning.
 | Worker thread | A thread of the worker pool that processes tracks with the audio thread. |
 | CPU load   | The processing time as a part of the audio time. At 100 %, the output has gaps. |
 | Settings file | The RON file with the user settings in the user configuration folder. |
-| Start marker | The "▶" in the ruler of the Arrangement view. Space and "Play" start the song there. |
+| Start marker | The "▶" in the ruler of the Arrangement view. In the Arrangement view, Space and "Play" start the song there. |
 | Insert marker | The place on a track where a paste or an insert puts its clips. |
 | Clip       | A part of audio or MIDI data that a track can play.                     |
 | Project file | A `.sounder` file: the model of a project as RON text, with paths to the audio files. |
@@ -21,6 +21,7 @@ The documentation uses these terms. Each term has one meaning.
 | Device     | A unit that changes or makes a signal: an instrument or an effect.      |
 | Track      | A line of clips with one device chain and one mixer channel.            |
 | Scene      | A row in the Session view. A scene starts one clip on each track.       |
+| Session grid (grid) | All clip slots of the Session view. The grid or the arrangement plays, not the two together. |
 | Clip slot  | A cell of the Session view. It can hold a clip that the user launches.  |
 | Launch grid | The note value or bar count that launches and stops wait for (launch quantization). |
 | Launch mode | What a press and a release of a clip slot do: trigger, gate, toggle or repeat. |

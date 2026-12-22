@@ -256,3 +256,8 @@ The most frequent:
 7. With the window, the person can play. While the person plays or records,
    the transport and launch tools answer "The person plays or records
    now": wait or ask.
+8. The Session grid and the arrangement do not play together. `launch` makes the
+   arrangement silent on all tracks, and the grid does not read the automation and
+   the tempo points of the song. `transport` with `action: play` plays the
+   arrangement again. `source` in `project_info` tells which one plays. Renders
+   always use the arrangement.

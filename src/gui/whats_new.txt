@@ -1,4 +1,6 @@
-Sounder 0.5.0 (2026-12-22)
+Sounder 0.5.0 (2026-12-23)
+The Session view plays only its grid: a click on a clip or a scene makes the arrangement silent. "Back to the Arrangement" (Ctrl+B) gives the song back.
+A ▶ in the tab "Session" or "Arrangement" shows what plays. Space in the Session view plays the clips that played last.
 Right-click a drum pad or a row name of the step view: "Mute" and "Solo". Silent pads are dim, a click still plays them. Exports follow the mutes.
 The knobs, MIDI learn and automation of the drum machine now work at once while the song plays.
 Settings → Plugins: add your own VST3 folders and CLAP folders. Sounder searches them at once, and each line tells its plugins and problems.

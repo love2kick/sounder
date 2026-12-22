@@ -24,6 +24,7 @@ use crate::controller::offline_controller;
 use crate::mcp::{Answer, Call};
 use crate::settings::Theme;
 
+mod grid_play;
 mod pad_mutes;
 mod settings_tabs;
 mod shapers;

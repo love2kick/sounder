@@ -58,6 +58,7 @@ mod mixing;
 pub mod mods;
 mod modulation;
 mod patches;
+mod play_source;
 mod plugins;
 mod presets;
 mod preview;
@@ -296,6 +297,8 @@ pub struct Controller {
     /// The transport commands that wait for the engine.
     link: engine_link::EngineLink,
     scenes: scenes::SceneState,
+    /// What plays, the arrangement or the grid, and the cells that played last.
+    play_source: play_source::PlaySource,
     /// The device that [`Controller::copy_device`] copied.
     device_clipboard: Option<DeviceModel>,
     feedback: feedback::Feedback,
@@ -307,6 +310,15 @@ pub struct Controller {
     note_repeat: Option<(TrackId, f64)>,
     /// The latency measures of external instruments and the loads of impulse files.
     hardware: hardware::HardwareState,
+}
+
+/// A report of the engine about what plays.
+enum Report {
+    Block(sounder_engine::BlockStatus),
+    Lane(TrackId, LaneStatus),
+    Scene(sounder_engine::SceneStatus),
+    /// The tempo and the time signature that play now.
+    Values(f64, TimeSignature),
 }
 
 impl Controller {
@@ -361,6 +373,7 @@ impl Controller {
             load: CpuLoad::default(),
             link: engine_link::EngineLink::default(),
             scenes: scenes::SceneState::default(),
+            play_source: play_source::PlaySource::default(),
             device_clipboard: None,
             feedback: feedback::Feedback::default(),
             preview: browser::PreviewState::default(),
@@ -383,7 +396,14 @@ impl Controller {
     pub fn start_audio(&mut self) -> anyhow::Result<()> {
         let device = OutputDevice::open(&self.request)?;
         let rate = device.sample_rate();
-        let (mut engine, mut handle) = Engine::new(rate as f32, &self.settings);
+        // A new engine plays the arrangement. The cells of a grid that plays
+        // start again when the output runs.
+        let resume_grid = self.is_grid_playing() && !self.timeline.recording;
+        let settings = EngineSettings {
+            playing: self.settings.playing && !resume_grid,
+            ..self.settings
+        };
+        let (mut engine, mut handle) = Engine::new(rate as f32, &settings);
         engine.set_midi_clock(self.midi.clock());
         engine.set_wake(self.wake.clone());
         self.midi.connect_engine(&mut handle);
@@ -474,7 +494,11 @@ impl Controller {
         self.sync_keys();
         self.send_scope();
         if self.timeline.recording {
+            self.send(Command::SetArrangementRecord(true));
             self.send(Command::SetRecordMidi(true));
+        }
+        if resume_grid {
+            self.resume_grid();
         }
         Ok(())
     }
@@ -710,7 +734,8 @@ impl Controller {
 
     // --- Transport ---
 
-    /// Start to play from the current position.
+    /// Play the arrangement from the song position. If the grid plays, its
+    /// clips stop. See [`Controller::play_grid`] for the grid.
     pub fn play(&mut self) {
         self.note_play_owner();
         self.expect_play();
@@ -734,7 +759,8 @@ impl Controller {
         self.locate(bar_to_ticks(bar, self.settings.time_signature));
     }
 
-    /// Go to a position in ticks. A negative position goes to the start.
+    /// Go to a position of the song in ticks. A negative position goes to
+    /// the start. While the grid plays, its clips play on.
     pub fn locate(&mut self, ticks: f64) {
         let ticks = ticks.max(0.0);
         self.located = Some(ticks);
@@ -781,6 +807,7 @@ impl Controller {
         }
         let bpm = bpm.clamp(sounder_core::time::MIN_TEMPO, sounder_core::time::MAX_TEMPO);
         self.settings.tempo = bpm;
+        self.set_play_values(Some(bpm), None);
         self.send(Command::SetTempo(bpm));
         // A drag sends many changes: the renders wait for the last one.
         self.timeline.warp_queue.tempo_changed();
@@ -801,6 +828,7 @@ impl Controller {
     /// Set the time signature without an undo step.
     pub(super) fn apply_signature(&mut self, signature: TimeSignature) {
         self.settings.time_signature = signature;
+        self.set_play_values(None, Some(signature));
         self.send(Command::SetTimeSignature(signature));
         if self.project.song().has_tempo_changes() {
             self.rebuild_graph();
@@ -1378,7 +1406,9 @@ impl Controller {
         self.send(Command::ReleaseSlot(track, scene));
     }
 
-    /// Launch all clips of a scene. Tracks with an empty slot stop.
+    /// Launch all clips of a scene. Tracks with an empty slot stop, and no
+    /// track plays the arrangement. With the transport stopped, an empty scene
+    /// gives a message and starts nothing.
     ///
     /// # Errors
     ///
@@ -1387,12 +1417,14 @@ impl Controller {
         self.launch_scene_with_velocity(scene, FULL_VELOCITY)
     }
 
-    /// Stop the session clip of a track, or of all tracks for `None`, at the next grid step.
+    /// Stop the session clip of a track, or of all tracks for `None`, at the
+    /// next grid step. The tracks are silent then: they do not go back to the arrangement.
     pub fn stop_clips(&mut self, track: Option<TrackId>) {
         self.send(Command::StopClips(track));
     }
 
-    /// Stop all session clips now and play the arrangement clips again.
+    /// Stop all session clips now and give all tracks back to the arrangement.
+    /// If the transport plays, the arrangement plays from the song position.
     pub fn back_to_arrangement(&mut self) {
         self.send(Command::BackToArrangement);
     }
@@ -1554,6 +1586,7 @@ impl Controller {
     }
 
     fn read_engine_status(&mut self) {
+        let values = (self.play_tempo(), self.play_signature());
         let Some(audio) = &mut self.audio else {
             return;
         };
@@ -1563,7 +1596,8 @@ impl Controller {
         let mut displays = Vec::new();
         let mut timings = Vec::new();
         let mut stops = false;
-        let mut tempo_changed = false;
+        // The reports of what plays, in their order.
+        let mut reports = Vec::new();
         while let Some(status) = audio.engine.pop_status() {
             match status {
                 Status::ResampleStarted(position) => self.timeline.resample_start = Some(position),
@@ -1580,8 +1614,9 @@ impl Controller {
                     self.recent_limiter_gain = self.recent_limiter_gain.min(block.limiter_gain);
                     let stopped = self.settings.playing && !block.playing;
                     self.record.count_in_beats = block.count_in;
-                    self.settings.position = block.position;
+                    self.settings.position = block.song_position;
                     self.settings.playing = block.playing;
+                    reports.push(Report::Block(block));
                     if block.playing {
                         self.link.play_sent = None;
                     }
@@ -1593,7 +1628,7 @@ impl Controller {
                 }
                 Status::Session(track, lane) => {
                     sessions.push((track, lane));
-                    self.session.insert(track, lane);
+                    reports.push(Report::Lane(track, lane));
                 }
                 Status::Meter(target, levels) => {
                     self.meters.levels.insert(target, levels);
@@ -1609,11 +1644,9 @@ impl Controller {
                     self.feedback.instrument(track, status);
                     displays.push((track, status.display));
                 }
-                Status::Scene(scene) => self.scenes.status = scene,
+                Status::Scene(scene) => reports.push(Report::Scene(scene)),
                 Status::Transport(tempo, signature) => {
-                    self.settings.tempo = tempo;
-                    self.settings.time_signature = signature;
-                    tempo_changed = true;
+                    reports.push(Report::Values(tempo, signature));
                 }
                 Status::Recorded(track, event) => recorded.push((track, event)),
                 Status::RecordingFinished(track, recording) => finished.push((track, recording)),
@@ -1628,6 +1661,20 @@ impl Controller {
         if freed {
             // The old graphs held plugin processors: their instances can go now.
             self.collect_plugins();
+        }
+        for report in reports {
+            match report {
+                Report::Block(block) => self.follow_source(&block),
+                Report::Lane(track, lane) => {
+                    self.follow_cells(track, &lane);
+                    self.session.insert(track, lane);
+                }
+                Report::Scene(scene) => {
+                    self.scenes.status = scene;
+                    self.follow_line(scene.playing);
+                }
+                Report::Values(tempo, signature) => self.follow_play_values(tempo, signature),
+            }
         }
         for (track, event) in recorded {
             self.add_recorded(track, event);
@@ -1653,8 +1700,9 @@ impl Controller {
             // A transport stop ends the arrangement recording.
             self.end_arrangement_recording();
         }
-        if tempo_changed {
-            // A scene launch changed the tempo: the warped clips follow it.
+        if values != (self.play_tempo(), self.play_signature()) {
+            // A line changed the tempo, or the arrangement plays again: the
+            // warped slot clips follow it.
             self.refresh_warp();
         }
     }

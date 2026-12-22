@@ -239,11 +239,11 @@ Transport bar, from left to right:
 | Control          | Function                                                        |
 |------------------|-----------------------------------------------------------------|
 | ⏮               | Go to bar 1.                                                    |
-| Play             | Start to play at the start marker (see [Start marker](#start-marker)). Shift+click continues from the stop position. The button is blue while the transport plays. "Wait" in orange: the engine did not start to play yet, because it is overloaded or the audio output starts. The song plays when the engine is ready. Stop or Space cancels it. |
+| Play             | Start to play, the same as Space. In the Arrangement view: the song from the start marker (see [Start marker](#start-marker)). In the Session view: the clips that played last (see [What plays](#what-plays)). In the Arrangement view, Shift+click continues from the stop position. While the transport plays, a click does nothing. The button is blue while the transport plays. "Wait" in orange: the engine did not start to play yet, because it is overloaded or the audio output starts. The song plays when the engine is ready. Stop or Space cancels it. |
 | Stop             | Stop. Click again to go to bar 1.                               |
-| Position         | The play position as bar.beat.tick. During a count-in it shows the beats that are left ("3…"). |
+| Position         | The play position as bar.beat.tick. While the Session grid plays, it counts on from the song position of the launch. During a count-in it shows the beats that are left ("3…"). |
 | Time             | Two small lines: the play position and the song length (the end of the last clip) in min:sec. |
-| BPM              | The tempo. Drag the value, or double-click and type it.         |
+| BPM              | The tempo. While the Session grid plays, it shows the tempo of the grid. Drag the value, or double-click and type it.         |
 | Tap              | Tap tempo. Click two or more times in the beat: the tempo is the mean time between the last taps (at most 5). A pause of more than 2 s starts a new count. |
 | −3 % +3 %        | Tempo nudge. Hold −3 % to play 3 % slower, hold +3 % to play 3 % faster. The release gives back the tempo. Use it to align Sounder by ear with other music. Warped audio clips play their audio 3 % slower or faster too (with the same pitch), so the whole set moves and the clips stay on the grid. The set tempo and the undo history do not change. |
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
@@ -279,9 +279,10 @@ The master strip also has the limiter gain reduction (orange bar).
 Other actions:
 
 - Drag audio files from a file manager onto the window to load them.
-- Press Space to play from the start marker, or to stop (when no text field has
-  the focus). Press Shift+Space to continue from the stop position. See
-  [Start marker](#start-marker), and [Keyboard shortcuts](#13-keyboard-shortcuts)
+- Press Space to play, or to stop (when no text field has the focus). In the
+  Arrangement view the song plays from the start marker, in the Session view the
+  clips play. In the Arrangement view, Shift+Space continues from the stop position. See
+  [What plays](#what-plays), [Start marker](#start-marker), and [Keyboard shortcuts](#13-keyboard-shortcuts)
   for all keys.
 - Press Ctrl+Z to undo the last edit, Ctrl+Shift+Z or Ctrl+Y to redo it. Undo
   works for the timeline, the mixer, the sends, the devices, the instruments,
@@ -299,7 +300,8 @@ Other actions:
 
 The tab bar at the top of the view works like the tabs of a web browser.
 The active tab has the color of the view under it. The other tabs are dim.
-The hover text of a tab shows its keys.
+The hover text of a tab shows its keys. A ▶ in the tab "Session" or
+"Arrangement" shows which of the two plays now.
 
 - "Session", "Arrangement" and "Mixer" are always open. They have no close
   mark.
@@ -730,8 +732,8 @@ button, the scene buttons and the track button.
 | Control              | Function                                                     |
 |----------------------|--------------------------------------------------------------|
 | Launch grid          | The global grid for launches and stops: None, 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars. The default is 1 bar. |
-| ■ Stop all clips     | Stop the session clips of all tracks at the next grid step. The scene follow action stops too. |
-| Back to the Arrangement | Stop all session clips now and play the arrangement clips again. The button is on only when a track does not play its arrangement. |
+| ■ Stop all clips     | Stop the session clips of all tracks at the next grid step. The scene follow action stops too. Then nothing plays, and the transport stops. |
+| Back to the Arrangement | Stop all session clips now and play the arrangement again, from the song position (Ctrl+B). The button is on only while the grid has the tracks. |
 | ● Record to the arrangement | Record the clips that you launch into the arrangement (the same as Ctrl+R). Click again to stop. |
 | + Scene              | Add a scene at the bottom (Ctrl+Shift+I). A new project (Ctrl+N) starts with one scene. |
 | Capture scene        | Capture and insert scene: a new scene below the selected scene gets a copy of each clip that plays now. |
@@ -785,8 +787,9 @@ timeline of its track, at the play position. The scene menu has the same item
 for all clips of the scene. The copies replace the timeline clips in their
 range, the Arrangement view selects them, and one Ctrl+Z takes them back.
 
-The Session view has no clip to play when you press Space without
-arrangement clips: a message then tells you to click ▶ of a scene or a slot.
+When the selected scene has no clips, Space tells you so: "Line 1 has no clips.
+Click + in a cell." When the full grid is empty and the arrangement has clips,
+Space plays the arrangement and a message tells it.
 
 The slot columns are 120 points wide. When the grid is wider than the view,
 a scroll bar shows at the bottom, and a selected track scrolls into the view. "Duplicate" puts the copy into the slot below. If that slot
@@ -797,7 +800,7 @@ Colors and marks of a slot:
 | Look                    | State                                          |
 |-------------------------|------------------------------------------------|
 | Gray, ▷                 | Stopped.                                       |
-| Blinking yellow, ◌      | Queued: the clip starts at the next grid step. |
+| Yellow, ◌, fills up     | Queued: the clip starts at the next grid step. The cell is full at the start. |
 | Green, ▶                | Playing.                                       |
 | Orange, ■               | Playing. The clip stops at the next grid step. |
 | Red, ●                  | Recording.                                     |
@@ -850,7 +853,7 @@ A scene button has two parts, the same as a full slot:
 
 The scene button of a free row: a click on the number makes the row a
 scene and selects it. A click on ▷ makes the row a scene and launches it:
-all tracks stop. Each new set of scenes is one undo step.
+all clips stop. When the transport is stopped, nothing starts. Each new set of scenes is one undo step.
 
 The scene menu: "Launch", "Select", "Insert scene above", "Insert scene
 below", "Duplicate scene" (with its clips), "Move up", "Move down",
@@ -858,7 +861,7 @@ below", "Duplicate scene" (with its clips), "Move up", "Move down",
 launch this scene" and "Remove scene". All scene edits are undo steps.
 
 The name of the selected scene is highlighted. The launch button tells the
-state: ▷ stopped, ◌ queued (blinks), ▶ the last launched scene. The tempo
+state: ▷ stopped, ◌ queued (fills up), ▶ the last launched scene. The tempo
 and the time signature of a launch show before the name ("2 140 7/8 ·
 Drop"). A ⚙ after the name tells that the scene has a follow action.
 
@@ -866,7 +869,8 @@ Scene settings ("Tempo, time signature and follow action…"):
 
 - **Tempo** and **Time signature**: when the scene launches, the transport
   gets these values on the launch grid step, exactly on the first sample of
-  the scene. The clips of the scene start with the new tempo.
+  the scene. The clips of the scene start with the new tempo. The tempo of the
+  song does not change: "Back to the Arrangement" gives it back.
 - **Follow action**: see the next section.
 
 ### Follow actions
@@ -899,7 +903,7 @@ separates two groups. A follow action acts exactly on its sample, without
 the launch grid. A legato setting of the next clip applies (not for
 "again").
 
-A new scene launch, "Stop all clips", "Back to arrangement" and a stop of the
+A new scene launch, "Stop all clips", "Back to the Arrangement" and a stop of the
 transport cancel the scene follow action.
 
 ### Keys
@@ -927,6 +931,40 @@ MIDI controller. A button acts when its value goes from below 64 to 64 or
 more. The scene connections use the scene number: a moved scene keeps its
 connection on the old number.
 
+### What plays
+
+One of the two plays at a time: the **grid** of the Session view or the
+**arrangement**.
+
+- A launch of a clip or a scene, or a recording into a slot, starts the grid.
+  All tracks leave the arrangement at the same moment. A track without a clip that
+  plays is silent.
+- ■ of a track and "Stop all clips" make the tracks silent. They do not start
+  the arrangement.
+- "Back to the Arrangement" (Ctrl+B, in the Session view and in the line over the
+  timeline) and a start in the Arrangement view play the arrangement.
+- A launch from stop keeps the song position. The arrangement continues there.
+  A click on the ruler moves only the song position while the grid plays.
+
+You see it in each view: the tab that plays has a ▶. In the Arrangement view the
+clips are dim, the play line is hollow, and a line tells "The Session grid plays.
+The arrangement is silent.".
+
+| View | Space or "Play" from stop | Space while it plays |
+|------|---------------------------|----------------------|
+| Session view | Launches the cells that played last. Without them: the selected scene. | Stops at once. |
+| Arrangement view | Plays the song from the start marker. | Stops at once. |
+| Mixer and other tabs | Plays the one that played last. | Stops at once. |
+
+A change of the view does not change the sound.
+
+The grid does not read the automation of the song and its tempo points: each pass
+of a loop sounds the same. The faders and knobs have the values that you
+set. Thus a track with volume automation can be louder or softer in the grid than
+in the song. Clip envelopes work. The tempo is the tempo of the scene, else the
+tempo at the launch. While the grid plays, "● Automation" writes nothing
+into the song.
+
 ### Rules
 
 - One session clip plays on each track at a time. A launch stops the clip
@@ -934,10 +972,9 @@ connection on the old number.
 - A launch and a stop wait for the next grid step. They start exactly on the
   sample of the grid step, the same as the metronome click.
 - When the transport is stopped, a launch starts the transport and the clip
-  at once.
-- A session clip takes the track from the arrangement: the arrangement clip
-  of the track fades out. The track name becomes orange. "Back to
-  arrangement" gives the track back.
+  at once. The transport also stops by itself when no clip plays, waits or
+  records, so the next launch does not wait. Reverb and delay tails sound to
+  their end.
 - A stop of the transport stops all session clips and cancels the queued
   launches.
 - A looped slot clip repeats until a stop. A slot clip that is not looped
@@ -949,7 +986,11 @@ connection on the old number.
   Files dropped elsewhere make new tracks.
 - The arrangement recording (Ctrl+R) records the session play: each clip
   that plays becomes a timeline clip, also the launches of follow actions. A
-  legato clip keeps its play position on the timeline.
+  legato clip keeps its play position on the timeline. During this recording a
+  launch takes only its own track, and the other tracks play the arrangement:
+  you hear what Sounder writes. When a recording starts while the grid plays, only
+  the grid sounds, and only its clips go to the timeline. The recording plays at
+  the tempo of the song: a message tells it when the grid has another tempo.
 
 ## 5. Arrangement view
 
@@ -1131,8 +1172,8 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 
 ### Start marker
 
-The start marker is the small "▶" in the ruler. Space, "Play" and an arrangement
-recording from stop start the song there.
+The start marker is the small "▶" in the ruler. In the Arrangement view, Space,
+"Play" and an arrangement recording from stop start the song there.
 
 These actions move it:
 
@@ -1147,9 +1188,8 @@ These actions move it:
 A stop does not move it: press Space to hear the same part again. Press
 Shift+Space (or Shift+click "Play") to continue from the stop position.
 
-- The Mixer and the tabs use the start marker too. The Session view does not
-  show it: there Space continues from the play position, so the song does not
-  jump under the clips.
+- The Mixer and the tabs use the start marker too, when the arrangement played last.
+  In the Session view, Space plays the grid: see [What plays](#what-plays).
 - With the loop on, the song starts at the marker and then stays in the loop. A
   marker after the loop end plays the song after the loop.
 - During a count-in, Space and "Stop" cancel the recording. No clip comes.
@@ -4403,8 +4443,8 @@ Arrangement lanes (Arrangement view):
   toolbar, then "A" in their row). The master has a crossfader lane.
 - The faders and the pan controls of the mixer show the automation value
   while a lane plays. A red frame marks an automated fader.
-- The lanes play while the track plays its arrangement. A session clip that
-  plays on the track stops them, "Back to arrangement" starts them again.
+- The lanes play while the arrangement plays. While the Session grid plays, no
+  lane plays, also not on the returns and the master: see [What plays](#what-plays).
 
 Clip envelopes (clip editor of a slot or of a timeline clip):
 
@@ -4832,7 +4872,7 @@ the focus.
 
 | Keys           | Function                                         |
 |----------------|--------------------------------------------------|
-| Space          | Play from the start marker, or stop. In the Session view: play from the play position. |
+| Space          | Play from the start marker, or stop. In the Session view: play the clips that played last, else the selected scene. See [What plays](#what-plays). |
 | Shift+Space    | Continue from the stop position, or stop.        |
 | Home           | Go to the start.                                 |
 | Ctrl+R         | Start or stop the arrangement recording.         |
@@ -4863,7 +4903,7 @@ the focus.
 | Ctrl+.         | Stop all session clips.                          |
 | Ctrl+Alt+B     | Show or hide the browser.                        |
 | Ctrl+F         | Search in the browser.                           |
-| Ctrl+B         | Back to arrangement.                             |
+| Ctrl+B         | Back to the Arrangement: the session clips stop and the song plays. |
 | Ctrl+= (or Ctrl++), Ctrl+- | Zoom in, zoom out on the timeline.   |
 | Ctrl+Alt+=, Ctrl+Alt+- | Larger, smaller interface (all controls and texts). |
 | Ctrl+Alt+0     | Interface size 100 %.                            |
@@ -5403,7 +5443,7 @@ during the call. The description of each tool names the main fields of
 
 | Tool | Function |
 |------|----------|
-| `project_info` | Read the project: tempo, tracks, devices, clips, scenes, undo history. The `kind` of a track is `midi`, `audio` or `group`. `audio_buffers` lists the decoded audio in memory: each buffer one time, with its file, the number of clips, slots and samples that use it (`uses`) and its size in MB. |
+| `project_info` | Read the project: the `source` that plays (`arrangement` or `session`), tempo, tracks, devices, clips, scenes, undo history. The `kind` of a track is `midi`, `audio` or `group`. `audio_buffers` lists the decoded audio in memory: each buffer one time, with its file, the number of clips, slots and samples that use it (`uses`) and its size in MB. |
 | `project_new`, `project_open`, `project_save` | Make, open and save projects. |
 | `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |
@@ -5421,7 +5461,7 @@ during the call. The description of each tool names the main fields of
 | `track_input` | Set the input monitor of a track, record the master output on an audio track (resampling), or let a MIDI track play the notes of another MIDI track (`midi_from_track`). |
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
 | `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |
-| `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. |
+| `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. A launch makes the arrangement silent on all tracks. `transport` with `play` plays the arrangement again. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
 | `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |

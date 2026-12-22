@@ -26,8 +26,8 @@ use crate::midi_clock::{ClockOut, ClockSettings};
 use crate::mixer::{ChannelParam, MeterLevels};
 use crate::preview::Preview;
 use crate::resample::{ResampleSet, Resampler};
-use crate::scenes::{SceneEvent, ScenePlayer, SceneStatus};
-use crate::session::{FinishedRecording, LaneStatus, next_step};
+use crate::scenes::{AT_START, SceneEvent, ScenePlayer, SceneStatus};
+use crate::session::{FinishedRecording, GRID_EPSILON, LaneStatus, Source, next_step};
 use crate::transport::{LoopRange, Transport};
 use crate::workers::WorkerPool;
 
@@ -94,11 +94,14 @@ pub enum Command {
     SetFrequency(f32),
     /// Change the tone volume as a linear gain in `0.0..=1.0`. The engine clamps the value.
     SetVolume(f32),
-    /// Start to play from the current position.
+    /// Play the arrangement from the song position. If the grid plays, its
+    /// clips stop. If the arrangement plays, nothing changes.
     Play,
-    /// Stop. If the transport is already stopped, go to the start of the timeline.
+    /// Stop. After a play of the grid, the position goes back to the song
+    /// position. If the transport is already stopped, go to the start of the timeline.
     Stop,
-    /// Go to a position in ticks.
+    /// Go to a position in ticks. While the grid plays, only the song position
+    /// moves, and the clips play on.
     Locate(f64),
     /// Play the audio at a position in ticks for a short time (a scrub of
     /// the ruler). A stopped transport plays at the position and stops again
@@ -108,8 +111,12 @@ pub enum Command {
     Scrub(f64),
     /// End a scrub: the transport stops at once if a scrub plays.
     ScrubEnd,
-    /// Change the tempo in quarter notes per minute. The engine clamps the value.
+    /// Change the tempo in quarter notes per minute, of the song and of the
+    /// grid. The engine clamps the value.
     SetTempo(f64),
+    /// Change only the tempo that plays now: a nudge, or the tempo of a line.
+    /// While the grid plays, the song keeps its tempo.
+    NudgeTempo(f64),
     /// Change the time signature.
     SetTimeSignature(TimeSignature),
     /// Change the loop range.
@@ -142,20 +149,35 @@ pub enum Command {
     },
     /// Press a clip slot (track, scene index). The launch mode of the slot
     /// gives the effect. A press with the transport stopped starts the
-    /// transport and acts at once.
+    /// transport and acts at once; an empty slot then does nothing. All tracks
+    /// go from the arrangement to the grid ([`Source`]) at the launch tick.
     PressSlot(TrackId, usize),
+    /// Queue the launch of a clip slot (track, scene index) for the next
+    /// [`Command::StartGrid`]. So more than one clip starts at the same sample.
+    PrepareSlot(TrackId, usize),
+    /// Start the transport with the slots of [`Command::PrepareSlot`]. Without
+    /// a slot, nothing starts.
+    StartGrid,
     /// Release a clip slot (track, scene index). Gate and repeat slots stop.
     ReleaseSlot(TrackId, usize),
     /// Change the launch mode of a clip slot (track, scene index).
     SetSlotMode(TrackId, usize, LaunchMode),
     /// Launch all slots of a scene with a velocity from 1 to 127. Tracks with
     /// an empty slot stop. At the launch tick, the tempo and the time signature
-    /// of the scene apply, and its follow action starts.
+    /// of the scene apply, and its follow action starts. With the transport
+    /// stopped, a scene with no clip and no follow action does nothing.
     LaunchScene(usize, u8),
-    /// Stop the session clip of a track, or of all tracks for `None`, at the next grid step.
+    /// Stop the session clip of a track, or of all tracks for `None`, at the
+    /// next grid step. The tracks do not go back to the arrangement.
     StopClips(Option<TrackId>),
-    /// Stop all session clips now and play the arrangement clips again.
+    /// Stop all session clips now and give all tracks back to the
+    /// arrangement. If the transport plays, the arrangement plays from the
+    /// song position, with the tempo of the song.
     BackToArrangement,
+    /// Tell that an arrangement recording runs, or that it ended. While it
+    /// runs, a launch takes only its own track from the arrangement, and the
+    /// transport does not stop when the grid has nothing to play.
+    SetArrangementRecord(bool),
     /// Change the launch grid.
     SetLaunchQuantization(Quantization),
     /// Change a parameter of the instrument of a track (track, parameter index, value).
@@ -185,6 +207,9 @@ pub enum Command {
     /// Cancel the slot recording of a track that waits for the grid or runs.
     /// It makes no clip.
     CancelRecord(TrackId),
+    /// Tell that the UI thread used the [`Status::RecordingFinished`] of a
+    /// track. Until then the transport waits for the clip of the recording.
+    RecordingTaken(TrackId),
     /// Play a slot clip (track, scene index) at once, as if it started at the tick.
     PlaySlotFrom(TrackId, usize, f64),
     /// Change a parameter of an effect device (device, parameter index, value).
@@ -244,7 +269,9 @@ pub enum Status {
     TrackLoad(TrackId, f32),
     /// The new scene state. The engine sends it after each change.
     Scene(SceneStatus),
-    /// A scene launch changed the tempo (BPM) or the time signature.
+    /// The tempo (BPM) and the time signature that play now changed: by a
+    /// scene launch, by the tempo map at a launch, or by the way back to the
+    /// arrangement. The values of the song are the same as before.
     Transport(f64, TimeSignature),
     /// The meter values of an effect device over the last meter interval.
     /// The processing time is a part of the audio time of the interval.
@@ -295,7 +322,7 @@ pub struct InstrumentStatus {
 }
 
 /// The status of the engine after one block.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BlockStatus {
     /// The highest absolute output sample value in the block, as a linear gain.
     pub peak: f32,
@@ -303,6 +330,11 @@ pub struct BlockStatus {
     pub playing: bool,
     /// The play position in ticks at the end of the block.
     pub position: f64,
+    /// What the tracks play, or played before the stop.
+    pub source: Source,
+    /// The song position in ticks at the end of the block: where the
+    /// arrangement plays next. While the grid plays, it stands still.
+    pub song_position: f64,
     /// The gain of the output limiter at the end of the block. 1.0 means no reduction.
     pub limiter_gain: f32,
     /// The play position in ticks at the start of the block.
@@ -502,6 +534,16 @@ pub struct Engine {
     metronome: Metronome,
     /// The count-in that runs, or `None`.
     count_in: Option<CountIn>,
+    /// Tells if the count-in is for a slot recording: then it ends when no
+    /// slot waits any more.
+    count_in_grid: bool,
+    /// The song position while the grid plays, or `None`. The stop and the way
+    /// back to the arrangement go there.
+    home: Option<f64>,
+    /// Tells if an arrangement recording runs or waits for its count-in.
+    recording: bool,
+    /// Tells if [`Status::Transport`] must go to the UI thread.
+    tempo_news: bool,
     preview: Preview,
     /// The gain of the cue output (channels 3 and 4), or `None` for off.
     cue: Option<f32>,
@@ -603,6 +645,10 @@ impl Engine {
             transport,
             metronome: Metronome::new(sample_rate, settings.metronome),
             count_in: None,
+            count_in_grid: false,
+            home: None,
+            recording: false,
+            tempo_news: false,
             preview: Preview::new(f64::from(sample_rate)),
             cue: None,
             graph: RenderGraph::empty(sample_rate as u32),
@@ -763,12 +809,18 @@ impl Engine {
         let mut peak = 0.0_f32;
         let mut done = 0;
         while done < block_frames {
-            // A scene event ends the graph block before its frame: the next
-            // block starts with the event, so the tracks get the new tempo,
-            // grid and launches at the right frame.
+            // A change of the source and a scene event end the graph block
+            // before their frame: the next block starts with the event, so all
+            // tracks get the source, the new tempo, the grid and the launches at the
+            // right frame.
+            self.end_silent_grid();
+            if let Some(tick) = self.takeover(&mut TakeoverWatch::default()) {
+                self.take_grid(tick);
+            }
             if self.scene_due() {
                 self.fire_scene();
             }
+            let mut watch = TakeoverWatch::default();
             let grid = self.grid();
             let limit = (block_frames - done).min(MAX_BLOCK);
             let mut count = 0;
@@ -777,7 +829,7 @@ impl Engine {
             // resample recording and no MIDI clock start.
             let scrubbing = self.scrub_frames > 0;
             while count < limit {
-                if count > 0 && self.scene_due() {
+                if count > 0 && (self.scene_due() || self.takeover(&mut watch).is_some()) {
                     break;
                 }
                 let frame = count;
@@ -811,6 +863,9 @@ impl Engine {
                     }
                     if done {
                         self.count_in = None;
+                        if std::mem::take(&mut self.count_in_grid) {
+                            self.home = Some(self.transport.position());
+                        }
                         self.transport.play();
                     }
                 }
@@ -942,6 +997,8 @@ impl Engine {
             peak,
             playing: block_playing,
             position: self.transport.position(),
+            source: self.graph.source(),
+            song_position: self.home.unwrap_or(self.transport.position()),
             limiter_gain: self.limiter.gain(),
             start_position,
             time: now,
@@ -953,6 +1010,12 @@ impl Engine {
             resample_dropped: self.resampler.dropped(),
         }));
 
+        if self.tempo_news {
+            let (tempo, signature) = (self.transport.tempo(), self.transport.signature());
+            let sent = self.status.push(Status::Transport(tempo, signature));
+            self.tempo_news = sent.is_err();
+            news = true;
+        }
         let status = &mut self.status;
         self.graph.report_session(|track, lane| {
             news = true;
@@ -1056,8 +1119,12 @@ impl Engine {
         }
         let ticks = ticks.max(0.0);
         if self.transport.is_playing() && self.scrub_frames == 0 {
-            self.transport.locate(ticks);
+            self.locate(ticks);
             return;
+        }
+        if self.graph.source() == Source::Grid {
+            // The ruler plays the arrangement.
+            self.back_to_arrangement();
         }
         let window = (SCRUB_SECONDS * self.sample_rate) as usize;
         // A pointer near the sound lets it play on without a jump: a jump
@@ -1099,15 +1166,22 @@ impl Engine {
                 Command::SetVolume(gain) => self.volume.set_target(gain.clamp(0.0, 1.0)),
                 Command::Play => {
                     self.scrub_frames = 0;
+                    let records = self.recording && self.transport.is_playing();
+                    if self.graph.is_off_arrangement() && !records {
+                        self.back_to_arrangement();
+                    }
                     self.transport.play();
                 }
                 Command::Stop => {
                     if self.count_in.take().is_some() {
-                        // The recordings that wait for the play do not start.
-                        self.graph.cancel_waiting_records();
+                        // The launches and recordings that wait for the play do not start.
+                        self.count_in_grid = false;
+                        self.graph.cancel_waiting(None);
                     }
                     if self.scrub_frames > 0 {
                         self.end_scrub();
+                    } else if self.transport.is_playing() {
+                        self.halt();
                     } else {
                         self.transport.stop();
                     }
@@ -1125,10 +1199,11 @@ impl Engine {
                         self.count_in = Some(CountIn::new(bars, beats_per_bar, beat_samples));
                     }
                 }
-                Command::Locate(ticks) => self.transport.locate(ticks),
+                Command::Locate(ticks) => self.locate(ticks),
                 Command::Scrub(ticks) => self.scrub(ticks),
                 Command::ScrubEnd => self.end_scrub(),
                 Command::SetTempo(tempo) => self.transport.set_tempo(tempo),
+                Command::NudgeTempo(tempo) => self.transport.nudge(tempo),
                 Command::SetTimeSignature(signature) => self.transport.set_signature(signature),
                 Command::SetLoopRange(range) => self.transport.set_loop_range(range),
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
@@ -1185,28 +1260,40 @@ impl Engine {
                     self.graph.set_send(track, target, level, pre_fader);
                 }
                 Command::PressSlot(track, slot) => {
-                    let now = self.start_transport();
-                    self.graph.press_slot(track, slot, now);
+                    let counting = self.count_in.is_some();
+                    if self.transport.is_playing() || self.graph.has_clip(track, slot) {
+                        let now = counting || self.start_transport();
+                        self.graph.press_slot(track, slot, now);
+                    } else if counting {
+                        self.graph.cancel_waiting(Some(track));
+                    }
+                }
+                Command::PrepareSlot(track, slot) => self.graph.prepare_slot(track, slot),
+                Command::StartGrid => {
+                    if self.count_in.is_none() && self.graph.session_waits() {
+                        self.start_transport();
+                    }
                 }
                 Command::ReleaseSlot(track, slot) => {
-                    let now = !self.transport.is_playing();
-                    self.graph.release_slot(track, slot, now);
+                    let stopped = !self.transport.is_playing();
+                    self.graph.release_slot(track, slot, stopped);
                 }
                 Command::SetSlotMode(track, slot, mode) => {
                     self.graph.set_slot_mode(track, slot, mode);
                 }
                 Command::LaunchScene(scene, velocity) => self.request_scene(scene, velocity),
                 Command::StopClips(track) => {
-                    let now = !self.transport.is_playing();
-                    self.graph.stop_clips(track, now);
+                    if self.transport.is_playing() {
+                        self.graph.stop_clips(track);
+                    } else {
+                        self.graph.cancel_waiting(track);
+                    }
                     if track.is_none() {
                         self.scenes.clear();
                     }
                 }
-                Command::BackToArrangement => {
-                    self.graph.back_to_arrangement();
-                    self.scenes.clear();
-                }
+                Command::BackToArrangement => self.back_to_arrangement(),
+                Command::SetArrangementRecord(on) => self.set_recording(on),
                 Command::SetLaunchQuantization(quantization) => {
                     self.launch_quantization = quantization;
                 }
@@ -1224,12 +1311,18 @@ impl Engine {
                 Command::SetClock(settings) => self.clock_out.set(settings),
                 Command::RecordSlot(track, slot) => {
                     // During a count-in the recording starts with the play.
-                    let now = self.count_in.is_some() || self.start_transport();
+                    let counting = self.count_in.is_some();
+                    self.count_in_grid |= counting && !self.recording;
+                    let now = counting || self.start_transport();
                     self.graph.record_slot(track, slot, now);
                 }
                 Command::CancelRecord(track) => self.graph.cancel_record(track),
+                Command::RecordingTaken(track) => self.graph.recording_taken(track),
                 Command::PlaySlotFrom(track, slot, tick) => {
-                    self.graph.play_slot_from(track, slot, tick);
+                    // The user can stop the transport before the clip is ready.
+                    if self.transport.is_playing() {
+                        self.graph.play_slot_from(track, slot, tick);
+                    }
                 }
                 Command::ResetLoudness(Some(device)) => {
                     self.graph.reset_device(device);
@@ -1249,6 +1342,128 @@ impl Engine {
                 }
                 Command::NoteRepeat(track, rate) => self.graph.set_note_repeat(track, rate),
             }
+        }
+        if self.count_in_grid && !self.graph.session_waits() {
+            // The user cancelled all that the count-in counts for.
+            self.count_in = None;
+            self.count_in_grid = false;
+        }
+    }
+
+    /// Go to a position. While the grid plays, only the song position moves:
+    /// the clips are not at a place of the timeline. An arrangement recording
+    /// of the grid writes at the play position, so nothing moves.
+    fn locate(&mut self, ticks: f64) {
+        let grid = self.graph.source() == Source::Grid && self.transport.is_playing();
+        if !grid {
+            self.transport.locate(ticks);
+        } else if let Some(home) = &mut self.home {
+            *home = ticks.max(0.0);
+        }
+    }
+
+    /// Give the tick where a waiting launch, slot recording or stop of all
+    /// clips gives the tracks to the grid, if it is due at the current frame.
+    ///
+    /// The lanes read ahead by the latency and each waits for its own launch
+    /// grid. This check uses their numbers (the frame of the read-ahead at
+    /// the start of the graph block), so it finds the frame where the first lane fires.
+    fn takeover(&self, watch: &mut TakeoverWatch) -> Option<f64> {
+        if self.graph.source() == Source::Grid
+            || self.recording
+            || self.scrub_frames > 0
+            || !self.transport.is_playing()
+        {
+            return None;
+        }
+        let read_ahead = *watch.read_ahead.get_or_insert_with(|| self.latency_ticks());
+        let position = self.transport.position() + read_ahead;
+        let generation = self.transport.generation();
+        if watch.generation != Some(generation) {
+            watch.generation = Some(generation);
+            let frame = TransportFrame {
+                playing: true,
+                position,
+                generation,
+                samples_per_tick: self.transport.samples_per_tick(),
+                loop_start: None,
+                read_ahead,
+                tempo_generation: self.transport.tempo_generation(),
+            };
+            let grid = (self.grid(), self.transport.bar_origin());
+            let signature = self.transport.signature();
+            watch.tick = self.graph.takeover_tick(&frame, grid, signature);
+        }
+        watch.tick.filter(|tick| position + GRID_EPSILON >= *tick)
+    }
+
+    /// The read-ahead of the clip players in ticks: the latency of the graph.
+    fn latency_ticks(&self) -> f64 {
+        f64::from(self.graph.latency()) / self.transport.samples_per_tick()
+    }
+
+    /// Give all tracks to the grid before the current frame. `tick` is the
+    /// launch tick: the song waits there.
+    fn take_grid(&mut self, tick: f64) {
+        self.home.get_or_insert(tick);
+        self.graph.set_source(Source::Grid);
+        self.tempo_news |= self.transport.has_changes();
+        self.transport.leave_song();
+    }
+
+    /// Stop the grid and give all tracks back to the arrangement, at the song position.
+    fn back_to_arrangement(&mut self) {
+        let grid = self.graph.source() == Source::Grid;
+        self.graph.set_source(Source::Arrangement);
+        let home = self.home.take();
+        if grid {
+            self.transport.follow_song(home);
+            self.tempo_news = true;
+        }
+        self.scenes.clear();
+    }
+
+    /// Stop the transport that plays: end the slot recordings and the session
+    /// clips. A play of the grid goes back to the song position.
+    fn halt(&mut self) {
+        let position = self.transport.position() + self.latency_ticks();
+        self.graph.halt_session(position);
+        self.transport.stop();
+        if let Some(home) = self.home.take() {
+            self.transport.locate(home);
+        }
+        self.scenes.clear();
+    }
+
+    /// Stop the transport when the grid has nothing to play: no clip plays or
+    /// fades out, and no launch, recording or follow action waits. The tails of
+    /// the instruments and the effects go on. The next launch starts at once.
+    fn end_silent_grid(&mut self) {
+        if self.graph.source() == Source::Grid
+            && self.transport.is_playing()
+            && !self.recording
+            && self.count_in.is_none()
+            && self.scenes.is_idle()
+            && !self.graph.grid_works()
+        {
+            self.halt();
+        }
+    }
+
+    /// Note that an arrangement recording starts or ends. A recording from
+    /// stop plays the arrangement. A recording of a grid that plays writes at
+    /// the play position: this is the song position from now on.
+    fn set_recording(&mut self, on: bool) {
+        self.recording = on;
+        if !on {
+            // The song waits at the end of the recording while the grid plays on.
+            if self.transport.is_playing() && self.graph.source() == Source::Grid {
+                self.home = Some(self.transport.position());
+            }
+        } else if self.transport.is_playing() {
+            self.home = None;
+        } else if self.graph.source() == Source::Grid {
+            self.back_to_arrangement();
         }
     }
 
@@ -1290,18 +1505,26 @@ impl Engine {
     /// Queue a scene launch at the next grid step, or at once if the transport
     /// was stopped. The tracks show the queued slots until the launch.
     fn request_scene(&mut self, scene: usize, velocity: u8) {
-        if scene >= self.graph.scenes().len() {
+        let playing = self.transport.is_playing();
+        if scene >= self.graph.scenes().len() || !(playing || self.graph.scene_starts(scene)) {
             return;
         }
-        let now = self.start_transport();
+        if self.count_in.is_some() {
+            // The scene starts with the play after the count-in.
+            self.graph.launch_scene(scene, None, 0, velocity);
+            self.scenes.request(scene, AT_START, 0, velocity);
+            return;
+        }
+        self.start_transport();
         let position = self.transport.position();
-        let tick = if now {
-            position
-        } else {
+        let tick = if playing {
             next_step(position, self.grid(), self.transport.bar_origin())
+        } else {
+            position
         };
         let generation = self.transport.generation();
-        self.graph.launch_scene(scene, tick, generation, velocity);
+        self.graph
+            .launch_scene(scene, Some(tick), generation, velocity);
         self.scenes.request(scene, tick, generation, velocity);
     }
 
@@ -1322,33 +1545,38 @@ impl Engine {
         let Some(event) = self.scenes.take_event(self.graph.scenes()) else {
             return;
         };
+        if self.graph.source() == Source::Arrangement && !self.recording {
+            self.take_grid(self.transport.position());
+        }
         match event {
             SceneEvent::Launch {
                 scene,
                 tick,
                 velocity,
+                queued,
             } => {
                 let Some(node) = self.graph.scenes().get(scene).copied() else {
                     return;
                 };
-                let before = (self.transport.tempo(), self.transport.signature());
-                if let Some(tempo) = node.tempo
-                    && tempo != self.transport.tempo()
+                let tick = if tick == AT_START {
+                    self.transport.position()
+                } else {
+                    tick
+                };
+                // During an arrangement recording the other tracks play the
+                // song, and the recording writes no tempo: it stays.
+                if self.graph.source() == Source::Grid
+                    && self.transport.set_line(node.tempo, node.signature, tick)
                 {
-                    self.transport.set_tempo(tempo);
-                }
-                if let Some(signature) = node.signature
-                    && signature != self.transport.signature()
-                {
-                    self.transport.set_signature(signature);
-                }
-                let after = (self.transport.tempo(), self.transport.signature());
-                if after != before {
-                    // A full queue drops the message: the UI thread is slow.
-                    let _ = self.status.push(Status::Transport(after.0, after.1));
+                    self.tempo_news = true;
                 }
                 let generation = self.transport.generation();
-                self.graph.launch_scene(scene, tick, generation, velocity);
+                if queued {
+                    self.graph.confirm_scene(scene, tick, generation, velocity);
+                } else {
+                    self.graph
+                        .launch_scene(scene, Some(tick), generation, velocity);
+                }
                 let follow_time = node.follow.map(|follow| {
                     if follow.linked {
                         self.graph
@@ -1371,6 +1599,9 @@ impl Engine {
     fn start_transport(&mut self) -> bool {
         let stopped = !self.transport.is_playing();
         if stopped {
+            if !self.recording {
+                self.home = Some(self.transport.position());
+            }
             self.transport.play();
         }
         stopped
@@ -1383,6 +1614,17 @@ impl Engine {
             std::mem::forget(graph);
         }
     }
+}
+
+/// The search for the frame where the grid takes the tracks, in one graph block.
+#[derive(Debug, Default)]
+struct TakeoverWatch {
+    /// The read-ahead of the lanes in this graph block, in ticks.
+    read_ahead: Option<f64>,
+    /// The transport generation of `tick`.
+    generation: Option<u64>,
+    /// The first tick where a lane takes the grid, or `None`.
+    tick: Option<f64>,
 }
 
 /// Write the stereo signal into one frame of the device.

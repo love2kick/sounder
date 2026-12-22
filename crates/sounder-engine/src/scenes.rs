@@ -59,6 +59,9 @@ pub(crate) enum SceneEvent {
         tick: f64,
         /// The launch velocity from 1 to 127.
         velocity: u8,
+        /// Tells if the tracks got the launch before: [`ScenePlayer::request`]
+        /// came for it, and not a follow action.
+        queued: bool,
     },
     /// Stop all session clips at a tick (a follow action).
     Stop {
@@ -66,6 +69,9 @@ pub(crate) enum SceneEvent {
         tick: f64,
     },
 }
+
+/// The launch tick of a scene that starts with the transport, after a count-in.
+pub(crate) const AT_START: f64 = f64::NEG_INFINITY;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PendingScene {
@@ -101,7 +107,8 @@ impl Default for ScenePlayer {
 }
 
 impl ScenePlayer {
-    /// Queue a scene launch at `tick` of the transport generation `generation`.
+    /// Queue a scene launch at `tick` of the transport generation `generation`,
+    /// or with the start of the transport ([`AT_START`]).
     /// The follow action of the playing scene does not act any more.
     pub(crate) fn request(&mut self, scene: usize, tick: f64, generation: u64, velocity: u8) {
         self.pending = Some(PendingScene {
@@ -165,7 +172,7 @@ impl ScenePlayer {
         (grid, origin): (Option<f64>, f64),
     ) -> bool {
         if let Some(pending) = &mut self.pending {
-            if pending.generation != generation {
+            if pending.generation != generation && pending.tick != AT_START {
                 pending.tick = next_step(position, grid, origin);
                 pending.generation = generation;
             }
@@ -184,6 +191,7 @@ impl ScenePlayer {
                 scene: pending.scene,
                 tick: pending.tick,
                 velocity: pending.velocity,
+                queued: true,
             });
         }
         let tick = self.follow_at.take()?;
@@ -198,6 +206,7 @@ impl ScenePlayer {
             scene,
             tick,
             velocity: FULL_VELOCITY,
+            queued: false,
         })
     }
 
@@ -275,7 +284,8 @@ mod tests {
             Some(SceneEvent::Launch {
                 scene: 1,
                 tick: 3_840.0,
-                velocity: 100
+                velocity: 100,
+                queued: true,
             })
         );
         assert!(!player.is_due(3_840.0, 5, (Some(3_840.0), 0.0)));
@@ -304,7 +314,8 @@ mod tests {
             Some(SceneEvent::Launch {
                 scene: 0,
                 tick: 1_920.0,
-                velocity: FULL_VELOCITY
+                velocity: FULL_VELOCITY,
+                queued: false,
             })
         );
     }

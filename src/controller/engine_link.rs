@@ -2,7 +2,8 @@
 //!
 //! The command queue has room for 1024 commands, and the engine empties it at
 //! the start of each block. It fills only if the engine stops for a long time.
-//! Then the commands of the transport (Play, Stop, Locate, the count-in) wait
+//! Then the commands of the transport (Play, Stop, Locate, the count-in, the
+//! way back to the arrangement) wait
 //! here in their order, and [`Controller::tick`] sends them again. They also
 //! wait while the output starts again. The other commands change values that
 //! the project has too: when the queue has room again, the engine gets all of
@@ -54,7 +55,15 @@ pub(super) struct EngineLink {
 fn must_arrive(command: &Command) -> bool {
     matches!(
         command,
-        Command::Play | Command::Stop | Command::Locate(_) | Command::CountIn(_)
+        Command::Play
+            | Command::Stop
+            | Command::Locate(_)
+            | Command::CountIn(_)
+            | Command::LaunchScene(..)
+            | Command::PrepareSlot(..)
+            | Command::StartGrid
+            | Command::BackToArrangement
+            | Command::SetArrangementRecord(_)
     )
 }
 
@@ -173,6 +182,10 @@ impl Controller {
             Command::SetCue(self.cue),
         ] {
             self.send(command);
+        }
+        if self.play_tempo() != settings.tempo {
+            // The line of the grid has its own tempo.
+            self.send(Command::NudgeTempo(self.play_tempo()));
         }
         self.send_clock_settings();
         self.keys.engine_restarted();

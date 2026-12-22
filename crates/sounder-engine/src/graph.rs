@@ -76,7 +76,7 @@ use crate::plugins::{NoPlugins, PluginProvider};
 use crate::rack::Rack;
 use crate::routing::{Routing, tap_slot};
 use crate::scenes::SceneNode;
-use crate::session::{FinishedRecording, LaneStatus, SessionLane};
+use crate::session::{FinishedRecording, LaneStatus, SessionLane, Source};
 use crate::workers::WorkerPool;
 
 /// The largest number of frames in one graph block.
@@ -535,6 +535,11 @@ pub struct RenderGraph {
     levels: Box<[Level]>,
     /// The crossfader position: -1 is side A, 1 is side B.
     crossfader: f32,
+    /// The crossfader position of the model, without automation.
+    model_crossfader: f32,
+    /// What all tracks play. It has effect on the clips, on the automation of
+    /// the timeline, and, in the engine, on the tempo map and the loop.
+    source: Source,
     /// The scene settings, in the order of the scenes.
     scenes: Box<[SceneNode]>,
     /// The new scene index of each scene of the graph before, or `None` if
@@ -916,6 +921,8 @@ pub fn compile_with(
         automation_countdown: 0,
         levels,
         crossfader: project.crossfader(),
+        model_crossfader: project.crossfader(),
+        source: Source::Arrangement,
         scenes: project.scenes().iter().map(SceneNode::new).collect(),
         scene_map: None,
         edited_slots: Vec::new(),
@@ -954,6 +961,22 @@ fn channel_mod_value(
 enum Lanes {
     Returns,
     Master,
+}
+
+/// Give the parameters of the lanes of a return track or the master back to
+/// the values of the model.
+fn restore_channel(strip: &mut ChannelStrip, devices: &mut DeviceChain, lanes: &[LaneNode]) {
+    for lane in lanes {
+        match lane.target {
+            LaneTarget::Volume => strip.automate_volume(None),
+            LaneTarget::Pan => strip.automate_pan(None),
+            LaneTarget::Mute => {
+                strip.automate_mute(None);
+            }
+            LaneTarget::Device(id, index) => devices.restore_param(id, index),
+            LaneTarget::Crossfader | LaneTarget::Send(_) | LaneTarget::Instrument(_) => {}
+        }
+    }
 }
 
 /// Set a parameter of a return track or the master from automation.
@@ -1230,7 +1253,113 @@ impl RenderGraph {
 
     /// Set the crossfader position: -1 is side A, 1 is side B.
     pub(crate) fn set_crossfader(&mut self, position: f32) {
-        self.crossfader = position.clamp(-1.0, 1.0);
+        self.model_crossfader = position.clamp(-1.0, 1.0);
+        self.crossfader = self.model_crossfader;
+    }
+
+    /// What the tracks play.
+    pub fn source(&self) -> Source {
+        self.source
+    }
+
+    /// Tell if at least one track does not play the arrangement.
+    pub(crate) fn is_off_arrangement(&self) -> bool {
+        self.tracks.iter().any(|t| !t.session.is_arrangement())
+    }
+
+    /// Give all tracks to `source` before the next frame. Does not allocate.
+    ///
+    /// The clips and the notes of the arrangement end or start at this frame.
+    /// The grid does not read the automation of the timeline: the parameters
+    /// go back to the values of the model.
+    pub(crate) fn set_source(&mut self, source: Source) {
+        self.source = source;
+        for track in &mut self.tracks {
+            match source {
+                Source::Arrangement => track.session.back_to_arrangement(),
+                Source::Grid => track.session.set_source(source),
+            }
+        }
+        if source == Source::Grid {
+            for ret in &mut self.returns {
+                restore_channel(&mut ret.strip, &mut ret.devices, &ret.automation);
+            }
+            restore_channel(
+                &mut self.master,
+                &mut self.master_devices,
+                &self.master_automation,
+            );
+            self.crossfader = self.model_crossfader;
+        }
+        // The tracks read their lanes at the next frame.
+        self.automation_countdown = 0;
+    }
+
+    /// Give the first tick where a waiting action gives all tracks to the
+    /// grid, or `None`. `transport` is the next frame of the lanes.
+    pub(crate) fn takeover_tick(
+        &self,
+        transport: &TransportFrame,
+        grid: (Option<f64>, f64),
+        signature: TimeSignature,
+    ) -> Option<f64> {
+        self.tracks
+            .iter()
+            .filter_map(|track| track.session.takeover_tick(transport, grid, signature))
+            .reduce(f64::min)
+    }
+
+    /// Tell if a launch, a stop or a recording of a slot waits.
+    pub(crate) fn session_waits(&self) -> bool {
+        self.tracks.iter().any(|track| track.session.waits())
+    }
+
+    /// Tell if the grid still needs the transport (see [`SessionLane::works`]).
+    pub(crate) fn grid_works(&self) -> bool {
+        self.tracks.iter().any(|track| track.session.works())
+    }
+
+    /// Tell if the slot has a clip.
+    pub(crate) fn has_clip(&self, track: TrackId, slot: usize) -> bool {
+        (self.tracks.iter()).any(|t| t.id == track && t.session.has_clip(slot))
+    }
+
+    /// Tell if a launch of the scene does something from a stop: it has a clip
+    /// or a follow action.
+    pub(crate) fn scene_starts(&self, scene: usize) -> bool {
+        self.tracks.iter().any(|t| t.session.has_clip(scene))
+            || (self.scenes.get(scene)).is_some_and(|node| node.follow.is_some())
+    }
+
+    /// The transport stops at `position` (ticks): end the slot recordings and
+    /// the session clips.
+    pub(crate) fn halt_session(&mut self, position: f64) {
+        for track in &mut self.tracks {
+            track.session.halt(position);
+        }
+    }
+
+    /// Forget the launches, stops and recordings that wait: on one track, or on all (`None`).
+    pub(crate) fn cancel_waiting(&mut self, track: Option<TrackId>) {
+        for node in &mut self.tracks {
+            if track.is_none_or(|id| id == node.id) {
+                node.session.cancel_waiting();
+            }
+        }
+    }
+
+    /// Queue the launch of a slot for the next start of the transport.
+    pub(crate) fn prepare_slot(&mut self, track: TrackId, slot: usize) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.prepare(slot);
+        }
+    }
+
+    /// The UI thread used the last slot recording of a track.
+    pub(crate) fn recording_taken(&mut self, track: TrackId) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.recording_taken();
+        }
     }
 
     /// The sample rate in Hz.
@@ -1261,7 +1390,10 @@ impl RenderGraph {
     /// this graph with its voices, and gets the new parameter values. The
     /// instrument of this graph goes to `old`, which the UI thread frees.
     pub(crate) fn take_state_from(&mut self, old: &mut RenderGraph) {
+        self.source = old.source;
         for track in &mut self.tracks {
+            // A new or restored track plays what the others play.
+            track.session.set_source(old.source);
             let Some(previous) = old.tracks.iter_mut().find(|t| t.id == track.id) else {
                 continue;
             };
@@ -1640,15 +1772,6 @@ impl RenderGraph {
         }
     }
 
-    /// Cancel the slot recordings that wait for their start.
-    pub(crate) fn cancel_waiting_records(&mut self) {
-        for track in &mut self.tracks {
-            if track.session.recording_slot().is_none() && track.session.takes_record() {
-                track.session.cancel_record();
-            }
-        }
-    }
-
     /// Play a slot clip at once, as if it started at `tick`.
     pub(crate) fn play_slot_from(&mut self, track: TrackId, slot: usize, tick: f64) {
         if let Some(lane) = self.session_mut(track) {
@@ -1811,10 +1934,23 @@ impl RenderGraph {
     }
 
     /// Launch all slots of a scene at `tick` of the transport generation
-    /// `generation`. Tracks with an empty slot stop.
-    pub(crate) fn launch_scene(&mut self, scene: usize, tick: f64, generation: u64, velocity: u8) {
+    /// `generation`, or when the transport starts (`None`). Tracks with an empty slot stop.
+    pub(crate) fn launch_scene(
+        &mut self,
+        scene: usize,
+        tick: Option<f64>,
+        generation: u64,
+        velocity: u8,
+    ) {
         for track in &mut self.tracks {
             track.session.launch_at(scene, tick, generation, velocity);
+        }
+    }
+
+    /// The queued launch of a scene fires at `tick`: see [`SessionLane::confirm_launch`].
+    pub(crate) fn confirm_scene(&mut self, scene: usize, tick: f64, generation: u64, velocity: u8) {
+        for track in &mut self.tracks {
+            (track.session).confirm_launch(scene, tick, generation, velocity);
         }
     }
 
@@ -1833,19 +1969,12 @@ impl RenderGraph {
             .fold(0.0, f64::max)
     }
 
-    /// Stop the session clip of a track, or of all tracks for `None`.
-    pub(crate) fn stop_clips(&mut self, track: Option<TrackId>, now: bool) {
+    /// Stop the session clip of a track, or of all tracks for `None`, at the next grid step.
+    pub(crate) fn stop_clips(&mut self, track: Option<TrackId>) {
         for node in &mut self.tracks {
             if track.is_none_or(|id| id == node.id) {
-                node.session.stop(now);
+                node.session.stop(track.is_none());
             }
-        }
-    }
-
-    /// Stop all session clips now and play the arrangement clips again.
-    pub(crate) fn back_to_arrangement(&mut self) {
-        for track in &mut self.tracks {
-            track.session.back_to_arrangement();
         }
     }
 
@@ -2015,12 +2144,14 @@ impl RenderGraph {
     fn read_channel_automation(&mut self, position: f64, all: bool, lanes: Lanes) {
         let strip_only =
             |target: LaneTarget| matches!(target, LaneTarget::Volume | LaneTarget::Pan);
+        // The grid does not read the lanes: `set_source` gave the values back.
+        let reads = self.source == Source::Arrangement;
         if lanes == Lanes::Returns {
             for ret in &mut self.returns {
                 for lane in ret
                     .automation
                     .iter_mut()
-                    .filter(|l| all || strip_only(l.target))
+                    .filter(|l| reads && (all || strip_only(l.target)))
                 {
                     let value = lane.value_at(position);
                     apply_channel_target(
@@ -2032,7 +2163,8 @@ impl RenderGraph {
                     );
                 }
                 for node in ret.mods.iter().filter(|m| all || strip_only(m.target)) {
-                    let value = channel_mod_value(node, &ret.automation, &ret.strip, &ret.devices);
+                    let lanes = if reads { &ret.automation[..] } else { &[] };
+                    let value = channel_mod_value(node, lanes, &ret.strip, &ret.devices);
                     apply_channel_target(
                         &mut ret.strip,
                         &mut ret.devices,
@@ -2047,7 +2179,7 @@ impl RenderGraph {
         for lane in self
             .master_automation
             .iter_mut()
-            .filter(|l| all || strip_only(l.target))
+            .filter(|l| reads && (all || strip_only(l.target)))
         {
             let value = lane.value_at(position);
             apply_channel_target(
@@ -2065,7 +2197,7 @@ impl RenderGraph {
         {
             let value = channel_mod_value(
                 node,
-                &self.master_automation,
+                if reads { &self.master_automation } else { &[] },
                 &self.master,
                 &self.master_devices,
             );
@@ -2520,15 +2652,20 @@ impl TrackNode {
             return true;
         };
         // One frame of ticks after the last frame: the next block starts there.
+        // A track of the grid reads no arrangement clip and no lane of the timeline.
+        let grid = !self.session.is_arrangement();
         let from = first.position + context.read_ahead;
         let to = last.position + context.read_ahead + 1.0 / last.samples_per_tick;
         first.generation == last.generation
             && last.position >= first.position
-            && self.players.is_empty()
+            && (self.players.is_empty()
+                || grid && self.players.iter().all(|(_, player)| player.is_silent()))
             && self.session.is_idle()
-            && self.automation.is_empty()
+            && (self.automation.is_empty() || grid && !self.automation.iter().any(|l| l.applied))
             && self.slot_automation.iter().all(Vec::is_empty)
-            && self.clip_automation.is_empty()
+            && (self.clip_automation.is_empty()
+                || grid
+                    && !(self.clip_automation.iter()).any(|c| c.lanes.iter().any(|l| l.applied)))
             && !(self.armed && self.device_input.is_some())
             && self.devices.at_rest()
             && self.instrument.as_ref().is_none_or(|node| {
@@ -2540,7 +2677,7 @@ impl TrackNode {
             && self
                 .midi_players
                 .iter()
-                .all(|(_, player)| player.is_quiet() && !player.reaches(from, to))
+                .all(|(_, player)| player.is_quiet() && (grid || !player.reaches(from, to)))
     }
 
     /// Tell if a part of the block ends before frame `frame`: the frame reads
@@ -2586,25 +2723,30 @@ impl TrackNode {
                 read_ahead: context.read_ahead,
                 ..transport
             };
-            let level = self.session.next_arrangement_level();
+            let clips = self.arrangement_frame(&ahead);
             let (mut left, mut right) = (0.0, 0.0);
             for (_, player) in &mut self.players {
-                let (l, r) = player.next_frame(&ahead);
+                let (l, r) = player.next_frame(&clips);
                 left += l;
                 right += r;
             }
-            let (left, right) = (left * level, right * level);
             self.source_peak = self.source_peak.max(left.abs()).max(right.abs());
             self.chain[frame] = (left, right);
             last = Some(ahead);
         }
         if let Some(ahead) = last {
-            self.session.process(
-                &ahead,
-                (input.grid, input.bar_origin),
-                input.signature,
-                &mut self.notes,
-            );
+            self.session
+                .advance(&ahead, (input.grid, input.bar_origin), input.signature);
+        }
+    }
+
+    /// Give the transport of the arrangement clips for the frame `ahead`:
+    /// while the track is not in the arrangement, they stop with their short
+    /// fade, and they start again at the position of the return.
+    fn arrangement_frame(&self, ahead: &TransportFrame) -> TransportFrame {
+        TransportFrame {
+            playing: ahead.playing && self.session.is_arrangement(),
+            ..*ahead
         }
     }
 
@@ -2662,10 +2804,12 @@ impl TrackNode {
             }
         }
 
-        let level = self.session.next_arrangement_level();
+        self.session
+            .advance(&ahead, (input.grid, input.bar_origin), input.signature);
+        let clips = self.arrangement_frame(&ahead);
         let (mut arr_left, mut arr_right) = (0.0, 0.0);
         for (_, player) in &mut self.players {
-            let (left, right) = player.next_frame(&ahead);
+            let (left, right) = player.next_frame(&clips);
             arr_left += left;
             arr_right += right;
         }
@@ -2674,12 +2818,7 @@ impl TrackNode {
             player.set_enabled(arrangement);
             player.next_frame(&ahead, &mut self.notes);
         }
-        let (session_left, session_right) = self.session.process(
-            &ahead,
-            (input.grid, input.bar_origin),
-            input.signature,
-            &mut self.notes,
-        );
+        let (session_left, session_right) = self.session.mix(&ahead, &mut self.notes);
         while let Some(&(at, event, offsets)) = self.track_midi.get(self.track_midi_cursor) {
             if at > frame {
                 break;
@@ -2743,10 +2882,7 @@ impl TrackNode {
                 }
             }
         }
-        let sources = (
-            arr_left * level + session_left,
-            arr_right * level + session_right,
-        );
+        let sources = (arr_left + session_left, arr_right + session_right);
         let instrument = match &mut self.instrument {
             Some(node) if !self.aux.is_empty() => {
                 let count = self.aux_delays.len();

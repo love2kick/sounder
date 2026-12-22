@@ -46,7 +46,7 @@ pub struct SaveArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayAction {
-    /// Start to play from the current position.
+    /// Play the arrangement from the song position. The clips of the Session grid stop.
     Play,
     /// Stop.
     Stop,
@@ -1479,7 +1479,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 const ANSWER_FIELDS: [(&str, &str); 51] = [
     (
         "project_info",
-        "`tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`",
+        "`source`, `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`",
     ),
     ("project_open", "the fields of `project_info`"),
     ("project_save", "`saved` (the path)"),
@@ -1687,7 +1687,7 @@ pub fn definitions() -> Vec<Tool> {
     vec![
         tool::<NoArgs>(
             "project_info",
-            "Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first.",
+            "Give the project as JSON: the `source` that plays (`arrangement` or `session`), tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first.",
         ),
         tool::<NoArgs>(
             "project_new",
@@ -1775,11 +1775,11 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<LaunchArgs>(
             "launch",
-            "Launch a scene, or the slot of one track in a scene, in the Session view.",
+            "Launch a scene, or the slot of one track in a scene, in the Session view. Only the clips of the grid play then, in a loop: the arrangement is silent on all tracks until `transport` with `action: play`, or the console command `arrangement`.",
         ),
         tool::<StopArgs>(
             "stop_clips",
-            "Stop the session clips of one track or of all tracks.",
+            "Stop the session clips of one track or of all tracks. The tracks are silent then: they do not go back to the arrangement.",
         ),
         tool::<BrowserArgs>(
             "browser_search",

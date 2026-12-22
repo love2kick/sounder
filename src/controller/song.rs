@@ -264,8 +264,11 @@ impl Controller {
         Ok(())
     }
 
-    /// Give the tempo (BPM) at the play position.
+    /// Give the tempo (BPM) that plays: of the grid, or of the song at its position.
     pub fn tempo_at_position(&self) -> f64 {
+        if self.is_grid_playing() {
+            return self.play_tempo();
+        }
         self.tempo_timeline_48k().tempo_at(self.settings.position)
     }
 
@@ -454,11 +457,14 @@ impl Controller {
     }
 
     /// Give the value that automation sets now for a target, or `None` if
-    /// no lane plays it: the lane is missing, empty or off, or a session clip
-    /// took the track from the arrangement.
+    /// no lane plays it: the lane is missing, empty or off, the grid plays,
+    /// or the track left the arrangement.
     pub fn automated_value(&self, owner: AutomationOwner, target: AutomationTarget) -> Option<f32> {
         let lane = sounder_model::automation::lane(self.project.lanes(owner)?, target)?;
         if lane.overridden {
+            return None;
+        }
+        if self.is_grid_playing() {
             return None;
         }
         if let Some(track) = owner.track()

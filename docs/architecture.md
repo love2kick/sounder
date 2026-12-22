@@ -164,8 +164,8 @@ The text names the development phase that added or measured a function
   `Controller::locate`, `locate_bar` and a second `stop` keep the last jump, and
   the window takes it each frame (`take_located`) and moves the marker. The
   actions `PlayStart` and `ArrangementRecord(true)` go to the marker first
-  (`SounderApp::go_to_start_marker`), not in the Session view and not with
-  `SpaceStart::PlayPosition`. `Controller::play` does not know the marker, so the
+  (`SounderApp::go_to_start_marker`), not with `SpaceStart::PlayPosition`. The
+  Session view sends `PlayGrid` in its place (`SounderApp::play_action`). `Controller::play` does not know the marker, so the
   console and MCP start at the play position. A phase correction of the clock
   follow is not a jump.
 - `src/project_views.rs` keeps the view of each project (`ProjectView`) in
@@ -196,8 +196,34 @@ The text names the development phase that added or measured a function
   when the new render comes (`ClipPlayer::take_launch_from`).
 - A stopped slot fades out in 4 ms and reads its content during the fade. A
   launch over a clip that plays gives a 4 ms crossfade.
-- The arrangement clip of a track has a level ramp (4 ms): 0 while a session
-  clip has the track, 1 after "back to arrangement".
+- **One source** (phase 139): the render graph has one `Source`, `Arrangement` or
+  `Grid`, for all tracks. `LaneStatus::arrangement` comes from it, and a new
+  graph gets it from the old graph. The engine finds the fire tick of a launch and
+  ends the graph block there, so all tracks change at the same sample. The
+  arrangement clip of a track has a level ramp (4 ms): 0 in the grid, 1 in the
+  arrangement. A cancelled launch cancels the change too.
+- In the grid, the graph reads no arrangement lanes (tracks, returns, master), and
+  the transport does not follow the tempo map: it keeps the tempo of the launch or
+  of the scene. The clip envelopes play.
+- The engine keeps the song position (`home`) from the launch.
+  `Command::BackToArrangement` and `Command::Play` give the transport this
+  position and the tempo of the song. `Command::Locate` moves only this
+  position while the grid plays. `BlockStatus` has the `source` and the
+  `song_position`.
+- `Command::PrepareSlot` and `Command::StartGrid` start a set of cells together
+  from stop (Space in the Session view).
+- When no lane plays, waits or records, the engine stops the transport by itself. The
+  tracks still render their tails. A count-in and an arrangement recording keep
+  the transport on.
+- During an arrangement recording that started from the arrangement
+  (`Command::SetArrangementRecord`), a launch takes only its own track
+  (the lane flag `taken`), so the clips of the other tracks stay.
+- `src/controller/play_source.rs` has the rule for the program: what plays, the
+  cells that played last, and what Space, the console and the control surfaces
+  start. `Controller::settings` keeps the values of the song, and
+  `play_position`, `play_tempo` and `play_signature` give the values that sound.
+- An offline render starts in the arrangement, so exports, freezes and bounces do
+  not depend on the source.
 - The engine sends `Status::Session(track, LaneStatus)` after each change
   and after each graph swap. The controller keeps the last state of each track.
 - A graph swap keeps the session clips that play. The lane finds each slot
@@ -233,7 +259,8 @@ The text names the development phase that added or measured a function
   at the same tick and starts the scene follow time. The engine ends the
   graph block before the frame of a scene event, so the tracks process the
   rest with the new tempo and grid. `Status::Scene` reports the playing and
-  the queued scene, `Status::Transport` a tempo or signature change.
+  the queued scene, `Status::Transport` a tempo or signature change. The tempo of
+  the scene is a value of the grid: the model and the song keep their tempo.
 
 ## MIDI in the engine
 
@@ -1596,6 +1623,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
+| `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |

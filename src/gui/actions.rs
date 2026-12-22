@@ -36,15 +36,21 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
 /// A change that the user asks for in the window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// Start to play.
+    /// Play the arrangement from the song position.
     Play,
     /// Stop, or go to the start if already stopped.
     Stop,
     /// Go to bar 1.
     ToStart,
-    /// Play from the start marker of the timeline, as Space does (see
-    /// [`crate::settings::SpaceStart`]).
+    /// Play as Space does from stop. The window decides by its view: in the
+    /// Arrangement view the arrangement from the start marker (see
+    /// [`crate::settings::SpaceStart`]), in the Session view the grid, in the other views
+    /// what played last.
     PlayStart,
+    /// The same as [`Action::PlayStart`], but the arrangement goes on from its stop position.
+    Continue,
+    /// Play the grid of the Session view (see [`Controller::play_grid`]).
+    PlayGrid,
     /// Set the tempo in BPM.
     Tempo(f64),
     /// Set the time signature.
@@ -847,7 +853,9 @@ fn new_slot_row(action: &Action) -> Option<usize> {
 fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> {
     match action {
         // The window goes to the start marker before it applies the action.
-        Action::Play | Action::PlayStart => controller.play(),
+        Action::Play => controller.play(),
+        Action::PlayStart | Action::Continue => controller.play_last_source(),
+        Action::PlayGrid => controller.play_grid(),
         Action::Stop => controller.stop(),
         Action::ToStart => controller.locate_bar(1),
         Action::Tempo(bpm) => controller.set_tempo(bpm),

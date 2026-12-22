@@ -320,9 +320,9 @@ mod tests {
             queued,
             arrangement: playing.is_none(),
             recording: None,
-            record_start: 0.0,
             since: 0.0,
             changed_at: 0.0,
+            ..LaneStatus::default()
         }
     }
 

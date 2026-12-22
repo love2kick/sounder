@@ -51,7 +51,7 @@ pub struct Palette {
     pub line_width: f32,
     /// The fill of a stopped slot without a clip color.
     pub cell_stopped: Color32,
-    /// The fill of a queued slot in the bright phase of the blink.
+    /// The fill of a queued slot: it grows up to the launch.
     pub cell_queued: Color32,
     /// The fill of a playing slot.
     pub cell_playing: Color32,

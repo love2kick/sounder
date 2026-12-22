@@ -8,7 +8,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
-| `project_info` | - | Give the project as JSON: tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. | `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`. |
+| `project_info` | - | Give the project as JSON: the `source` that plays (`arrangement` or `session`), tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. | `source`, `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`. |
 | `project_new` | - | Start a new empty project. The old project closes without a save. | a `summary` text only (`result` is empty). |
 | `project_open` | `path`* | Open a project file (`.sounder`). | the fields of `project_info`. |
 | `project_save` | `path` | Save the project. A new project without a path goes into the agent folder of Sounder. | `saved` (the path). |
@@ -22,8 +22,8 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `transport` | `action`, `bar`, `loop_bars`, `loop_enabled`, `loop_start_bar`, `metronome`, `signature`, `tempo` | Play or stop, and set the tempo, the time signature, the position, the loop and the metronome. | a `summary` text only (`result` is empty). |
 | `scene_set` | `name`, `scene`*, `signature`, `tempo` | Change a scene: its name, and the tempo and the time signature that its launch sets. | `scene`, `name`, `tempo`, `signature`. |
 | `scale_set` | `root`, `scale` | Set the project scale (root and scale) or remove it. The scale tools and generators use it. | a `summary` text only (`result` is empty). |
-| `launch` | `scene`*, `track` | Launch a scene, or the slot of one track in a scene, in the Session view. | a `summary` text only (`result` is empty). |
-| `stop_clips` | `track` | Stop the session clips of one track or of all tracks. | a `summary` text only (`result` is empty). |
+| `launch` | `scene`*, `track` | Launch a scene, or the slot of one track in a scene, in the Session view. The arrangement is silent then on all tracks, until `transport` with `action: play`. | a `summary` text only (`result` is empty). |
+| `stop_clips` | `track` | Stop the session clips of one track or of all tracks. The tracks are silent then. | a `summary` text only (`result` is empty). |
 
 ## Tracks
 

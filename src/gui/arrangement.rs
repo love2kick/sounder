@@ -15,6 +15,8 @@
 //!   the track header adds a lane. See [`super::envelope`] for the edits.
 //! - Ctrl+click adds a clip to the selection. A drag, Delete and Ctrl+D act
 //!   on all selected clips.
+//! - While the Session grid plays, the clips are dim, the play head is hollow and
+//!   a line over the lower end of the timeline has "Back to the Arrangement".
 //! - The ruler shows the locators and the time signature changes. Its
 //!   context menu adds them. The tempo lane (toolbar "Tempo") shows the tempo
 //!   map: a double-click adds a tempo point, a drag moves it.
@@ -1028,7 +1030,8 @@ pub fn show(
     // stop or a jump of the stopped transport: a person who stops and presses
     // Play sees the play head.
     let jumped = settings.position != state.last_position;
-    if state.follow && (settings.playing || jumped) {
+    let song_moves = settings.playing && !silent(controller);
+    if state.follow && (song_moves || jumped) {
         follow_play_head(state, settings.position);
     }
     state.last_position = settings.position;
@@ -1069,7 +1072,13 @@ pub fn show(
         ));
     }
     let rows_height: f32 = heights.iter().sum::<f32>() + channels_height;
-    let max_scroll = (rows_height - state.timeline.height()).max(0.0);
+    // The notice of a play of the grid covers the last points of the rows.
+    let notice = if silent(controller) {
+        GRID_NOTICE_HEIGHT
+    } else {
+        0.0
+    };
+    let max_scroll = (rows_height + notice - state.timeline.height()).max(0.0);
     state.track_scroll = state.track_scroll.clamp(0.0, max_scroll);
     let mut top = state.timeline.top() - state.track_scroll;
     state.rows = tracks
@@ -1276,6 +1285,7 @@ pub fn show(
         take_lanes(ui, controller, state, track, index, color, actions);
     }
     channel_lanes(ui, controller, state, actions);
+    dim_silent_rows(ui, controller, state);
     draw_range(ui, controller, state);
     draw_drag_preview(ui, state, controller);
 
@@ -1302,7 +1312,18 @@ pub fn show(
         } else {
             palette.playhead
         };
-        painter.vline(x, state.ruler_top..=area.bottom(), Stroke::new(1.5, color));
+        let range = state.ruler_top..=area.bottom();
+        if silent(controller) {
+            // A hollow play head: the song waits here.
+            for side in [-2.0, 2.0] {
+                painter.vline(x + side, range.clone(), Stroke::new(1.0, color));
+            }
+        } else {
+            painter.vline(x, range, Stroke::new(1.5, color));
+        }
+    }
+    if silent(controller) {
+        grid_notice(ui, state.timeline, actions);
     }
 
     if let Some(text) = empty_text(controller) {
@@ -1705,6 +1726,66 @@ fn handle_wheel(ui: &Ui, response: &egui::Response, state: &mut ArrangementUi) -
         state.track_scroll -= scroll.y;
     }
     None
+}
+
+/// Tell if the arrangement is silent and waits, because the grid of the
+/// Session view plays. A recording of the grid moves the play head.
+fn silent(controller: &Controller) -> bool {
+    controller.is_grid_playing() && !controller.is_arrangement_recording()
+}
+
+/// Dim the rows that do not play while the transport runs: all rows during a
+/// play of the grid, or the tracks that left the arrangement.
+fn dim_silent_rows(ui: &Ui, controller: &Controller, state: &ArrangementUi) {
+    if !controller.settings().playing {
+        return;
+    }
+    let veil = ui.visuals().extreme_bg_color.gamma_multiply(0.6);
+    let painter = ui.painter_at(state.timeline);
+    if controller.is_grid_playing() {
+        painter.rect_filled(state.timeline, 0.0, veil);
+        return;
+    }
+    for (track, row) in &state.rows {
+        if (controller.lane_status(*track)).is_some_and(|lane| !lane.arrangement) {
+            painter.rect_filled(*row, 0.0, veil);
+        }
+    }
+}
+
+/// The height of the notice of a play of the grid in points.
+const GRID_NOTICE_HEIGHT: f32 = 28.0;
+
+/// Show the notice of a play of the grid over the lower end of the timeline.
+/// It moves no track.
+fn grid_notice(ui: &mut Ui, timeline: Rect, actions: &mut Vec<Action>) {
+    let rect = timeline.with_min_y(timeline.bottom() - GRID_NOTICE_HEIGHT);
+    // The clips under the notice get no clicks.
+    ui.interact(
+        rect,
+        Id::unique("arrangement grid notice"),
+        Sense::click_and_drag(),
+    );
+    let visuals = ui.visuals();
+    let (fill, line) = (visuals.panel_fill, visuals.selection.stroke.color);
+    ui.painter().rect_filled(rect, 0.0, fill);
+    ui.painter()
+        .hline(rect.x_range(), rect.top(), Stroke::new(1.0, line));
+    let inner = rect.shrink2(Vec2::new(8.0, 2.0));
+    let builder = egui::UiBuilder::new()
+        .max_rect(inner)
+        .layout(egui::Layout::left_to_right(egui::Align::Center));
+    ui.scope_builder(builder, |ui| {
+        if ui
+            .button("Back to the Arrangement")
+            .hint("Stop the clips of the grid. The song plays on from its play head.")
+            .clicked()
+        {
+            actions.push(Action::BackToArrangement);
+        }
+        let text = "The Session grid plays. The arrangement is silent.";
+        ui.add(egui::Label::new(text).truncate());
+    });
 }
 
 /// Scroll the view one page when the play head leaves the visible range.
@@ -2968,14 +3049,7 @@ fn track_headers(
         if controller.agent_changed_track(track.id) {
             super::agents::paint_mark(ui.painter(), row.intersect(column));
         }
-        let off_arrangement = controller
-            .lane_status(track.id)
-            .is_some_and(|lane| !lane.arrangement);
-        let name_color = if off_arrangement {
-            Palette::of_ui(ui).warning
-        } else {
-            ui.visuals().strong_text_color()
-        };
+        let name_color = ui.visuals().strong_text_color();
         if track.is_midi() && row.top() + 18.0 > column.top() {
             let color = if controller.midi_activity(track.id) {
                 Color32::from_rgb(70, 190, 90)

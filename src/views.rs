@@ -4,7 +4,8 @@ use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
-    ChannelTarget, ClipSource, EngineSettings, TrackId, instrument_model_params, model_params,
+    ChannelTarget, ClipSource, EngineSettings, Source, TrackId, instrument_model_params,
+    model_params,
 };
 use sounder_model::{
     AutomationOwner, ChannelModel, FollowAction, MidiClip, PluginFormat, Project, SlotState,
@@ -16,22 +17,28 @@ use crate::controller::{ClipRef, Controller, Meters, midi_inputs, midi_outputs};
 /// The width of a column in the session view, in characters.
 const SESSION_COLUMN: usize = 16;
 
-/// Show the transport position, the tempo, the loop and the metronome.
-pub fn print_position(settings: &EngineSettings) {
-    let signature = settings.time_signature;
-    let position = MusicalPosition::from_ticks(settings.position, signature);
-    let state = if settings.playing {
-        "playing"
-    } else {
-        "stopped"
+/// Show the transport position, what plays, the tempo, the loop and the metronome.
+pub fn print_position(controller: &Controller) {
+    let settings = controller.settings();
+    let song = settings.time_signature;
+    let signature = controller.play_signature();
+    let position = MusicalPosition::from_ticks(controller.play_position(), signature);
+    let state = match (settings.playing, controller.source()) {
+        (false, _) => "stopped",
+        (true, Source::Arrangement) => "the arrangement plays",
+        (true, Source::Grid) => "the Session grid plays",
     };
     let range = settings.loop_range;
-    let loop_start = MusicalPosition::from_ticks(range.start(), signature);
-    let loop_end = MusicalPosition::from_ticks(range.end(), signature);
+    let loop_start = MusicalPosition::from_ticks(range.start(), song);
+    let loop_end = MusicalPosition::from_ticks(range.end(), song);
     let loop_state = if settings.loop_enabled { "on" } else { "off" };
     let metronome = if settings.metronome { "on" } else { "off" };
     say!("Position:  {position} ({state})");
-    say!("Tempo:     {} BPM, {signature}", settings.tempo);
+    if controller.is_grid_playing() {
+        let waits = MusicalPosition::from_ticks(settings.position, song);
+        say!("Song:      waits at {waits}");
+    }
+    say!("Tempo:     {} BPM, {signature}", controller.play_tempo());
     say!("Loop:      {loop_start} to {loop_end} ({loop_state})");
     say!("Metronome: {metronome}");
 }
@@ -46,7 +53,9 @@ pub fn print_session(controller: &Controller) {
     say!(
         "Launch grid: {}. Arrangement: {}.",
         settings.launch_quantization,
-        if controller.is_off_arrangement() {
+        if controller.source() == Source::Grid {
+            "silent, the grid plays (type `arrangement`)"
+        } else if controller.is_off_arrangement() {
             "off on some tracks (type `arrangement`)"
         } else {
             "on"

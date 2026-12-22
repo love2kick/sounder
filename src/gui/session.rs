@@ -34,6 +34,10 @@
 //!   clip and cancels the recording that the first click started.
 //! - The cell takes clips, files and browser items.
 //!
+//! A launch gives all tracks to the grid: the arrangement is silent until "Back
+//! to the Arrangement" or a play in the Arrangement view. A waiting cell fills up
+//! until its clip starts.
+//!
 //! A scene has the same two parts: the launch area launches the scene, the
 //! name selects it (click), renames it (double-click), moves it (drag) and
 //! opens the scene menu (right-click).
@@ -57,7 +61,7 @@ use eframe::egui::{
     ScrollArea, Sense, Slider, Stroke, Ui, vec2,
 };
 use sounder_core::time::TimeSignature;
-use sounder_engine::{ChannelTarget, LaunchMode, Quantization, TrackId};
+use sounder_engine::{ChannelTarget, LaneStatus, LaunchMode, Quantization, Queued, TrackId};
 use sounder_model::{
     ChainRef, FollowAction, FollowKind, Project, SceneModel, SlotState, TrackModel,
 };
@@ -102,9 +106,6 @@ pub(super) const MIN_ROWS: usize = 8;
 
 /// The width of the border of a selected slot in points.
 const SELECTED_WIDTH: f32 = 2.0;
-
-/// The time of one blink of a queued slot, in seconds.
-const BLINK_SECONDS: f64 = 0.25;
 
 /// The denominators of the time signature menu.
 const DENOMINATORS: [u8; 4] = [2, 4, 8, 16];
@@ -570,7 +571,7 @@ fn grid(
                     continue;
                 }
                 match project.scenes().get(scene) {
-                    Some(model) => scene_cell(ui, controller, scene, model, time, state, actions),
+                    Some(model) => scene_cell(ui, controller, scene, model, state, actions),
                     None => free_scene_cell(ui, scene, state, actions),
                 }
                 for &track in &shown {
@@ -598,8 +599,7 @@ fn grid(
                         state.slot_rects.push((rect, track.id, scene));
                         continue;
                     }
-                    let (press, rect) =
-                        slot_cell(ui, controller, track, scene, time, state, actions);
+                    let (press, rect) = slot_cell(ui, controller, track, scene, state, actions);
                     if let Some(action) = press
                         && primary_down
                     {
@@ -718,7 +718,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
             .labelled_by(label.id);
         if ui
             .button("■ Stop all clips")
-            .hint("Stop the session clips of all tracks at the next grid step")
+            .hint("Stop the clips of all tracks at the next grid step. All tracks are silent then.")
             .clicked()
         {
             actions.push(Action::StopClips(None));
@@ -728,7 +728,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
         if ui
             .add_enabled(off, back)
             .why("Back to the Arrangement: the arrangement plays already")
-            .hint("Stop all session clips and play the arrangement clips again")
+            .hint("Stop all clips of the grid and give all tracks back to the arrangement. If the transport plays, the song goes on from its position.")
             .clicked()
         {
             actions.push(Action::BackToArrangement);
@@ -993,7 +993,6 @@ fn scene_cell(
     controller: &Controller,
     scene: usize,
     model: &SceneModel,
-    time: f64,
     state: &mut SessionUi,
     actions: &mut Vec<Action>,
 ) {
@@ -1001,9 +1000,9 @@ fn scene_cell(
     let selected = controller.selected_scene() == scene;
     let palette = Palette::of_ui(ui);
     let (mark, fill) = if status.queued == Some(scene) {
-        ("◌", slot_fill(&palette, SlotState::Queued, time))
+        ("◌", slot_fill(&palette, SlotState::Queued))
     } else if status.playing == Some(scene) {
-        ("▶", slot_fill(&palette, SlotState::Playing, time))
+        ("▶", slot_fill(&palette, SlotState::Playing))
     } else {
         ("▷", None)
     };
@@ -1032,7 +1031,7 @@ fn scene_cell(
     let id = egui::Id::unique(("session scene", scene));
     let launch = ui
         .interact(launch_rect, id.with("launch"), Sense::click())
-        .hint("Launch all clips of the scene. A track with an empty slot stops.");
+        .hint("Launch the line: only its clips play, in a loop. A track with an empty cell is silent.");
     let name = ui
         .interact(body, id.with("name"), Sense::click_and_drag())
         .hint_with(|| scene_hover(controller, model));
@@ -1054,7 +1053,17 @@ fn scene_cell(
     } else {
         palette.strong
     };
-    paint_cell(ui, rect, plate, mark, mark_color);
+    paint_plate(ui.painter(), rect, plate);
+    if status.queued == Some(scene) {
+        // The tracks of a line start together: each that waits has the ticks.
+        let waits = |lane: &LaneStatus| lane.queued == Some(Queued::Launch(scene));
+        let tracks = controller.project().tracks().iter();
+        let lane = tracks
+            .filter_map(|track| controller.lane_status(track.id))
+            .find(waits);
+        paint_wait(ui, controller, rect, lane);
+    }
+    paint_mark(ui, rect, mark, mark_color);
     if let Some(color) = color {
         let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
         ui.painter().rect_filled(bar, CORNER, color);
@@ -1246,19 +1255,8 @@ fn track_header(
     selected: bool,
     actions: &mut Vec<Action>,
 ) -> Response {
-    let off = controller
-        .lane_status(track.id)
-        .is_some_and(|lane| !lane.arrangement);
-    let mut text = RichText::new(format!("{} {}", track.id, track.name)).strong();
-    if off {
-        text = text.color(Palette::of_ui(ui).warning);
-    }
+    let text = RichText::new(format!("{} {}", track.id, track.name)).strong();
     let color = menus::track_color(track, index);
-    let hover = if off {
-        "A session clip took this track. The arrangement clip does not play."
-    } else {
-        "The track plays its arrangement clip."
-    };
     let response = menus::clickable(ui, ("session header", track.id.0), |ui| {
         let frame = if selected {
             egui::Frame::new()
@@ -1295,7 +1293,7 @@ fn track_header(
                         }
                         let left = ui.cursor().left();
                         ui.add(Label::new(text).truncate().selectable(false))
-                            .hint(hover);
+                            .hint("Click: select the track. Double-click: rename it. Right-click: the track menu.");
                         left
                     })
                     .inner;
@@ -1467,8 +1465,13 @@ fn paint_plate(painter: &egui::Painter, rect: Rect, plate: Plate) {
 /// body, and `mark` in the middle of the launch area. Full slots, empty
 /// slots and scene buttons use it, so they line up.
 fn paint_cell(ui: &Ui, rect: Rect, plate: Plate, mark: &str, mark_color: Color32) {
+    paint_plate(ui.painter(), rect, plate);
+    paint_mark(ui, rect, mark, mark_color);
+}
+
+/// Paint the parts of [`paint_cell`] that are over the plate.
+fn paint_mark(ui: &Ui, rect: Rect, mark: &str, mark_color: Color32) {
     let painter = ui.painter();
-    paint_plate(painter, rect, plate);
     let (launch, _) = cell_parts(rect);
     painter.vline(
         launch.right(),
@@ -1482,6 +1485,29 @@ fn paint_cell(ui: &Ui, rect: Rect, plate: Plate, mark: &str, mark_color: Color32
         egui::TextStyle::Button.resolve(ui.style()),
         mark_color,
     );
+}
+
+/// Give the part of a wait from `from` to `to` (ticks) that is over at `now`.
+/// A wait with no length is full.
+fn wait_part(from: f64, to: f64, now: f64) -> f32 {
+    if to <= from {
+        return 1.0;
+    }
+    ((now - from) / (to - from)).clamp(0.0, 1.0) as f32
+}
+
+/// Paint the rest of the wait of a queued cell in the color of a stopped
+/// cell: the queued color grows from the left and is full at the launch tick.
+fn paint_wait(ui: &Ui, controller: &Controller, rect: Rect, lane: Option<LaneStatus>) {
+    let Some(lane) = lane.filter(|_| controller.settings().playing) else {
+        return;
+    };
+    let part = wait_part(lane.queued_at, lane.fires_at, controller.play_position());
+    let rest = rect.with_min_x(rect.left() + rect.width() * part);
+    if rest.is_positive() {
+        let color = Palette::of_ui(ui).cell_stopped;
+        ui.painter().rect_filled(rest, CORNER, color);
+    }
 }
 
 /// Give the color of the mark of an empty cell: weak, strong under the pointer.
@@ -1529,7 +1555,6 @@ fn slot_cell(
     controller: &Controller,
     track_model: &TrackModel,
     scene: usize,
-    time: f64,
     state: &mut SessionUi,
     actions: &mut Vec<Action>,
 ) -> (Option<Action>, Rect) {
@@ -1547,17 +1572,8 @@ fn slot_cell(
     let target = if selects { &mut unused } else { &mut *actions };
     let slot = controller.project().slot(track, scene);
     let (mut press, whole) = match slot {
-        Some(slot) => full_slot(ui, controller, rect, cell, slot, time, state, target),
-        None => empty_slot(
-            ui,
-            controller,
-            rect,
-            track_model,
-            scene,
-            time,
-            state,
-            target,
-        ),
+        Some(slot) => full_slot(ui, controller, rect, cell, slot, state, target),
+        None => empty_slot(ui, controller, rect, track_model, scene, state, target),
     };
     if selects {
         press = None;
@@ -1682,7 +1698,6 @@ fn full_slot(
     rect: Rect,
     cell: Cell,
     slot: &sounder_model::SlotModel,
-    time: f64,
     state: &mut SessionUi,
     actions: &mut Vec<Action>,
 ) -> (Option<Action>, Response) {
@@ -1711,13 +1726,17 @@ fn full_slot(
     let palette = Palette::of_ui(ui);
     let fill = match (slot_state, slot.color) {
         (SlotState::Stopped, Some(color)) => palette.clip_fill(color),
-        _ => slot_fill(&palette, slot_state, time).unwrap_or(palette.cell_stopped),
+        _ => slot_fill(&palette, slot_state).unwrap_or(palette.cell_stopped),
     };
     let mut plate = Plate::full(&palette, fill, launch.hovered() || name.hovered());
     if state.is_selected(cell) {
         plate.stroke = palette.stroke(SELECTED_WIDTH, palette.selected);
     }
-    paint_cell(ui, rect, plate, state_mark(slot_state), palette.cell_text);
+    paint_plate(ui.painter(), rect, plate);
+    if slot_state == SlotState::Queued {
+        paint_wait(ui, controller, rect, controller.lane_status(track));
+    }
+    paint_mark(ui, rect, state_mark(slot_state), palette.cell_text);
     paint_text(
         ui,
         text_area(body),
@@ -1824,7 +1843,6 @@ fn empty_slot(
     rect: Rect,
     track_model: &TrackModel,
     scene: usize,
-    time: f64,
     state: &mut SessionUi,
     actions: &mut Vec<Action>,
 ) -> (Option<Action>, Response) {
@@ -1835,7 +1853,7 @@ fn empty_slot(
     let id = egui::Id::unique(("session slot", track.0, scene));
     let stop = ui
         .interact(launch_rect, id.with("launch"), Sense::click_and_drag())
-        .hint("Stop the clip of this track at the next grid step");
+        .hint("Stop this track at the next grid step. It is silent then.");
     stop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "■"));
     let busy = record_text(controller, track, slot_state);
     // The record mark: the full body while the slot records or waits. The place
@@ -1885,16 +1903,20 @@ fn empty_slot(
     }
 
     let palette = Palette::of_ui(ui);
-    let mut plate = match slot_fill(&palette, slot_state, time) {
+    let mut plate = match slot_fill(&palette, slot_state) {
         Some(fill) => Plate::full(&palette, fill, hovered),
         None => Plate::empty(ui, hovered),
     };
     if state.is_selected(cell) {
         plate.stroke = palette.stroke(SELECTED_WIDTH, palette.strong);
     }
-    paint_cell(ui, rect, plate, "■", mark_color(ui, stop.hovered()));
+    paint_plate(ui.painter(), rect, plate);
+    if slot_state == SlotState::Queued {
+        paint_wait(ui, controller, rect, controller.lane_status(track));
+    }
+    paint_mark(ui, rect, "■", mark_color(ui, stop.hovered()));
     if let Some(text) = &busy {
-        let color = if slot_fill(&palette, slot_state, time).is_some() {
+        let color = if slot_fill(&palette, slot_state).is_some() {
             palette.cell_text
         } else {
             palette.strong
@@ -2005,7 +2027,7 @@ pub(super) fn slot_loop(controller: &Controller, clip: &sounder_model::SlotClip)
     let settings = controller.settings();
     let length = match clip {
         sounder_model::SlotClip::Midi(midi) => midi.length(),
-        sounder_model::SlotClip::Audio(audio) => audio.content_ticks(settings.tempo),
+        sounder_model::SlotClip::Audio(audio) => audio.content_ticks(controller.play_tempo()),
     };
     let beat = f64::from(settings.time_signature.ticks_per_beat());
     let start = settings.loop_range.start();
@@ -2585,14 +2607,12 @@ fn state_text(state: SlotState) -> &'static str {
 
 /// Give the cell color of a slot state, or `None` for the default color.
 ///
-/// A queued slot blinks: `time` (in seconds) selects the blink phase.
-fn slot_fill(palette: &Palette, state: SlotState, time: f64) -> Option<Color32> {
-    let blink_on = ((time / BLINK_SECONDS) as u64).is_multiple_of(2);
+/// A queued cell fills up with its color to the start (see [`paint_wait`]).
+fn slot_fill(palette: &Palette, state: SlotState) -> Option<Color32> {
     match state {
         SlotState::Empty => None,
         SlotState::Stopped => Some(palette.cell_stopped),
-        SlotState::Queued if blink_on => Some(palette.cell_queued),
-        SlotState::Queued => Some(palette.cell_stopped),
+        SlotState::Queued => Some(palette.cell_queued),
         SlotState::Playing => Some(palette.cell_playing),
         SlotState::Stopping => Some(palette.cell_stopping),
         SlotState::Recording => Some(palette.cell_recording),
@@ -2641,15 +2661,11 @@ mod tests {
     }
 
     #[test]
-    fn queued_slot_blinks() {
-        let palette = Palette::of(&egui::Visuals::dark());
-        let on = slot_fill(&palette, SlotState::Queued, 0.0);
-        let off = slot_fill(&palette, SlotState::Queued, BLINK_SECONDS * 1.5);
-        assert_ne!(on, off);
-        assert_eq!(
-            slot_fill(&palette, SlotState::Playing, 0.0),
-            slot_fill(&palette, SlotState::Playing, 0.3)
-        );
+    fn a_queued_cell_fills_up_to_its_start() {
+        assert_eq!(wait_part(960.0, 3_840.0, 960.0), 0.0);
+        assert_eq!(wait_part(960.0, 3_840.0, 2_400.0), 0.5);
+        assert_eq!(wait_part(960.0, 3_840.0, 5_000.0), 1.0);
+        assert_eq!(wait_part(0.0, 0.0, 0.0), 1.0, "a start with the play");
     }
 
     #[test]
@@ -2658,10 +2674,8 @@ mod tests {
         assert_eq!(marks.len(), STATES.len());
         for visuals in [egui::Visuals::dark(), egui::Visuals::light()] {
             let palette = Palette::of(&visuals);
-            let colors: std::collections::HashSet<_> = STATES
-                .into_iter()
-                .map(|s| slot_fill(&palette, s, 0.0))
-                .collect();
+            let colors: std::collections::HashSet<_> =
+                STATES.into_iter().map(|s| slot_fill(&palette, s)).collect();
             assert_eq!(colors.len(), STATES.len());
         }
     }

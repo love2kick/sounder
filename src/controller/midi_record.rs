@@ -162,7 +162,7 @@ impl Controller {
 
     /// Give the grid step of the recording quantization in ticks, or `None`.
     fn record_step(&self) -> Option<f64> {
-        self.record.quantization.ticks(self.settings.time_signature)
+        self.record.quantization.ticks(self.play_signature())
     }
 
     // --- Slot recording ---
@@ -219,7 +219,7 @@ impl Controller {
     pub fn slot_record_length(&self, track: TrackId) -> Option<f64> {
         let lane = self.session.get(&track)?;
         lane.recording?;
-        Some((self.settings.position - lane.record_start).max(0.0))
+        Some((self.play_position() - lane.record_start).max(0.0))
     }
 
     /// The beats of the count-in that are left (3, 2, 1 at the end), or 0
@@ -300,6 +300,12 @@ impl Controller {
 
     /// Make the clip of a slot recording that ended, put it into its slot and play it.
     pub(super) fn finish_recording(&mut self, track: TrackId, finished: FinishedRecording) {
+        self.use_recording(track, finished);
+        // Without a clip, the transport of a silent grid stops now.
+        self.send(Command::RecordingTaken(track));
+    }
+
+    fn use_recording(&mut self, track: TrackId, finished: FinishedRecording) {
         self.record.started_transport.retain(|t| *t != track);
         let events = self.record.slots.remove(&track).unwrap_or_default();
         let length = finished.end - finished.start;
@@ -374,8 +380,8 @@ impl Controller {
     pub(super) fn start_midi_take(&mut self) {
         self.record.takes.clear();
         self.record.pass_start.clear();
-        self.record.take_start = self.settings.position;
-        self.record.last_position = self.settings.position;
+        self.record.take_start = self.play_position();
+        self.record.last_position = self.play_position();
         self.record.wrapped = false;
         self.send(Command::SetRecordMidi(true));
     }
@@ -767,7 +773,7 @@ impl Controller {
                 scene + 1
             ));
         }
-        let bar = f64::from(self.settings.time_signature.ticks_per_bar());
+        let bar = f64::from(self.play_signature().ticks_per_bar());
         let events = self
             .record
             .captured
