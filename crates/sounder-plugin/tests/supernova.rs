@@ -127,7 +127,7 @@ fn motion_recording_is_saved_in_the_plugin_state() {
         synth.set_param(index::CUTOFF, 1_000.0 * (beat + 1) as f32);
         play(&mut synth, beat * 24_000, 24_000);
     }
-    let state = host.current_state(owner).expect("a state");
+    let state = host.live_state(owner).expect("a state");
     let lines = motion_lines(&state);
     // The flag of set 1 and its points.
     assert!(lines.iter().any(|line| line == "x 0 1"), "{lines:?}");
@@ -139,14 +139,14 @@ fn motion_recording_is_saved_in_the_plugin_state() {
     host.load_preset_state(other, &state)
         .expect("the state loads");
     play(&mut second, 0, 512);
-    let copy = host.current_state(other).expect("a state");
+    let copy = host.live_state(other).expect("a state");
     assert_eq!(motion_lines(&copy), lines);
 
     // A factory preset has no recording: the load clears it.
     let (_, init) = sounder_supernova::PRESETS[0];
     host.load_preset_state(other, sounder_supernova::preset_state(init).as_bytes())
         .expect("the preset loads");
-    let cleared = host.current_state(other).expect("a state");
+    let cleared = host.live_state(other).expect("a state");
     assert!(motion_lines(&cleared).is_empty());
 }
 
@@ -161,7 +161,7 @@ fn kit_routes_load_with_the_state_and_play_without_allocation() {
         lfos: vec![LfoDef::default()],
         ..ModPatch::default()
     };
-    let state = host.current_state(owner).expect("a state");
+    let state = host.live_state(owner).expect("a state");
     let state = replace_kit(&String::from_utf8_lossy(&state), &patch);
     host.load_preset_state(owner, state.as_bytes())
         .expect("the state loads");
@@ -172,7 +172,7 @@ fn kit_routes_load_with_the_state_and_play_without_allocation() {
         synth.note_off(48);
     });
     assert!(peak > 0.02 && peak < 1.0, "{peak}");
-    let saved = host.current_state(owner).expect("a state");
+    let saved = host.live_state(owner).expect("a state");
     assert_eq!(decode_kit(&String::from_utf8_lossy(&saved)), patch);
 }
 
@@ -213,6 +213,6 @@ fn wavetables_and_inserts_load_with_the_state_and_play_without_allocation() {
     });
     // A chord of four notes through a comb with feedback: loud, but bounded.
     assert!(peak > 0.02 && peak < 2.0, "{peak}");
-    let saved = host.current_state(owner).expect("a state");
+    let saved = host.live_state(owner).expect("a state");
     assert_eq!(decode_waves(&String::from_utf8_lossy(&saved)), preset.waves);
 }

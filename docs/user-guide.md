@@ -214,7 +214,10 @@ track**. The selection does not arm the track: nothing records.
 
 - An armed track ("●") plays too. The item then shows it, for example
   `→ 12 Lead + 1 armed`. To hear only the selected track, turn off "●" on the
-  other track. A project from an older version can open with an armed track.
+  other track.
+- Older versions armed a MIDI track when you selected it. When you open a project
+  of such a version, Sounder turns off "●" on its MIDI tracks. The audio tracks
+  keep their arm. Save the project to keep the change.
 - To keep the keys on one track, right-click "Keys" and turn on "Pin the keys to
   this track". The item then ends with "(pinned)".
 - During an arrangement recording a click does not move the keys. They move
@@ -3320,8 +3323,8 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Multiband dynamics | Three bands (low and high split). Each band has a threshold, a ratio and a gain. Attack, release and output for all bands. |
 | Limiter    | Gain, ceiling, release, lookahead, true peak. No sample goes above the ceiling. The lookahead is the latency of the device. With **True peak** on, the limiter also finds the peaks between the samples (4 times oversampling, as the loudness meter): the true peak stays under the ceiling, and the ceiling shows "dBTP". The mode adds 6 frames of latency. The "Mastering chain" and "Safe master" presets have it on. |
 | Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with the level of the input and a clip meter: the part of the peaks that the clip cuts. See "Clipper" below. |
-| Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. |
-| Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. |
+| Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. Below 100 % mix, the dry part has the same delay as the wet part. |
+| Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. The dry part has the same delay as the wet part. |
 | Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, mix.            |
 | Chorus-ensemble | Mode (chorus, ensemble, vibrato), rate, amount, delay, feedback, width, mix. |
 | Phaser-flanger | Mode (phaser, flanger), rate or sync, amount, center, feedback, stages (2 to 12), spread of the right side, mix. |
@@ -3855,6 +3858,16 @@ Plugins in their own process:
   `fx` shows ", own process" for these devices.
 - A change of the sample rate or a restart of the audio device starts all
   plugins again with their saved state.
+- You can save while the song plays. The project keeps the values that you set
+  (with a knob, a preset, MIDI learn or the plugin window). A value that only
+  automation, a clip envelope or a modulator moves does not go into the project.
+- Limits for plugins of other makers: if automation holds a moved value,
+  Sounder loads the plugin a second time for a moment to make the saved state.
+  A plugin with a long load time thus makes the save longer. If the second
+  load fails, the plugin state has the moved values, but the parameter values
+  of the project are correct and win when the project opens. If a plugin
+  reports an automation value late or rounded, Sounder takes it as an edit
+  in the plugin window.
 - Each plugin gets the tempo, the song position, the time signature and the
   play state of the transport. Tempo-synced LFOs and arpeggiators use them.
 

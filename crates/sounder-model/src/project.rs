@@ -391,14 +391,14 @@ fn find_place(list: &[DeviceModel], id: DeviceId, found: &mut Option<(ChainRef, 
     }
 }
 
-/// Add the plugin devices of a list and of the racks in it to `out`.
-fn plugin_devices<'a>(list: &'a mut [DeviceModel], out: &mut Vec<&'a mut DeviceModel>) {
+/// Add the IDs of the plugin devices of a list and of the racks in it to `out`.
+fn plugin_device_ids(list: &[DeviceModel], out: &mut Vec<DeviceId>) {
     for device in list {
         if device.plugin.is_some() {
-            out.push(device);
-        } else if let Some(rack) = &mut device.rack {
-            for chain in &mut rack.chains {
-                plugin_devices(&mut chain.devices, out);
+            out.push(device.id);
+        } else if let Some(rack) = &device.rack {
+            for chain in &rack.chains {
+                plugin_device_ids(&chain.devices, out);
             }
         }
     }
@@ -1577,32 +1577,24 @@ impl Project {
         self.push_device(target, kind, params, None)
     }
 
-    /// Give all plugin devices and all plugin instruments, for a change of their saved state.
-    pub fn plugin_models_mut(
-        &mut self,
-    ) -> (Vec<&mut DeviceModel>, Vec<(TrackId, &mut InstrumentModel)>) {
-        self.touch();
-        let mut devices = Vec::new();
-        let mut instruments = Vec::new();
-        for track in &mut self.tracks {
-            plugin_devices(&mut track.devices, &mut devices);
-            match track.instrument.as_mut() {
-                Some(instrument) if instrument.plugin.is_some() => {
-                    instruments.push((track.id, instrument));
-                }
-                Some(instrument) => {
-                    for list in instrument.device_lists_mut() {
-                        plugin_devices(list, &mut devices);
-                    }
-                }
-                None => {}
+    /// Give the IDs of all plugin devices, also in rack chains and pad chains.
+    pub fn plugin_device_ids(&self) -> Vec<DeviceId> {
+        let mut ids = Vec::new();
+        for track in &self.tracks {
+            plugin_device_ids(&track.devices, &mut ids);
+            for list in track
+                .instrument
+                .iter()
+                .flat_map(InstrumentModel::device_lists)
+            {
+                plugin_device_ids(list, &mut ids);
             }
         }
-        for ret in &mut self.returns {
-            plugin_devices(&mut ret.devices, &mut devices);
+        for ret in &self.returns {
+            plugin_device_ids(&ret.devices, &mut ids);
         }
-        plugin_devices(&mut self.master_devices, &mut devices);
-        (devices, instruments)
+        plugin_device_ids(&self.master_devices, &mut ids);
+        ids
     }
 
     /// Add a plugin device at the end of the chain of a channel. Give its ID,
@@ -2409,9 +2401,6 @@ mod tests {
             }),
             ("group_device", |p, _, _, _, eq| {
                 p.group_device(eq, DeviceKind::AudioRack, Vec::new());
-            }),
-            ("plugin_models_mut", |p, _, _, _, _| {
-                let _ = p.plugin_models_mut();
             }),
             ("set_send", |p, a, _, _, _| {
                 let ret = p.returns()[0].id;

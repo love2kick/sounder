@@ -126,7 +126,7 @@ fn zones_and_kit_routes_load_with_the_state_and_play_without_allocation() {
         });
         assert!(peak > 0.02 && peak < 1.0, "{}: {peak}", preset.name);
         // The state keeps the zones with their paths.
-        let saved = host.current_state(owner).expect("a state");
+        let saved = host.live_state(owner).expect("a state");
         let zones = decode_zones(&String::from_utf8_lossy(&saved));
         assert_eq!(
             zones.zones.len(),

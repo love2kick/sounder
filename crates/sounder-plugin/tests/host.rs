@@ -226,7 +226,8 @@ fn state_survives_a_new_instance() {
     for _ in 0..BLOCK_FRAMES * 2 {
         effect.process(0.0, 0.0);
     }
-    host.store_states(&mut [&mut model], &mut []);
+    let owner = Owner::Device(DeviceId(1));
+    model.plugin.as_mut().unwrap().state = host.base_state(owner, &[-12.0, 0.0]);
     let state = model.plugin.as_ref().unwrap().state.clone().unwrap();
     assert_eq!(state.len(), 16, "two f64 values");
     let gain = f64::from_le_bytes(state[..8].try_into().unwrap());
@@ -244,6 +245,19 @@ fn state_survives_a_new_instance() {
         "{}",
         out[BLOCK_FRAMES * 3]
     );
+}
+
+/// F-1: a file from a session without audio can have a state that is older
+/// than its values. The first block plays the values.
+#[test]
+fn the_first_block_plays_the_values_of_the_project_not_of_an_old_state() {
+    let mut host = host();
+    let mut model = device(&mut host, 1, GAIN_ID);
+    model.params[GAIN] = -12.0;
+    let _effect = host.effect(&model, RATE);
+    // No block ran: the plugin has the value already.
+    let state = host.live_state(Owner::Device(DeviceId(1))).unwrap();
+    assert_eq!(state[..8], (-12.0_f64).to_le_bytes());
 }
 
 #[test]

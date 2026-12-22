@@ -153,7 +153,7 @@ fn the_sequencer_and_filter_2_play_from_the_state_without_allocation() {
     });
     assert!(peak > 0.05 && peak < 1.0, "{peak}");
     // The state keeps the note lane.
-    let saved = host.current_state(owner).expect("a state");
+    let saved = host.live_state(owner).expect("a state");
     let kit = sounder_synths::kit::decode_kit(&String::from_utf8_lossy(&saved));
     assert_eq!(kit.lanes, preset.kit.lanes);
 }

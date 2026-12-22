@@ -13,7 +13,7 @@
 //! goes to the audio thread. The process path does not allocate.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use sounder_core::midi::ControlKind;
 use sounder_dsp::{Device, Instrument, TransportInfo};
@@ -39,6 +39,124 @@ pub struct ParamChange {
     pub index: usize,
     /// The new value.
     pub value: f32,
+}
+
+/// The parameter values that a running plugin has, as far as Sounder knows:
+/// the last value that Sounder sent or the plugin reported. The audio thread
+/// writes them and the UI thread reads them.
+///
+/// Automation, clip envelopes and modulators move these values, but not the
+/// values of the project. The host compares both before it saves a state.
+#[derive(Debug)]
+pub(crate) struct KnownValues(Vec<AtomicU32>);
+
+impl KnownValues {
+    /// Make a list for `count` parameters without a known value.
+    pub(crate) fn new(count: usize) -> Arc<Self> {
+        // NaN: Sounder sent no value.
+        let none = f32::NAN.to_bits();
+        Arc::new(Self((0..count).map(|_| AtomicU32::new(none)).collect()))
+    }
+
+    /// Give the values of `base` that are not the known value of the plugin:
+    /// index and base value.
+    pub(crate) fn moved(&self, base: &[f32]) -> Vec<(usize, f32)> {
+        self.0
+            .iter()
+            .zip(base)
+            .enumerate()
+            .filter_map(|(index, (known, base))| {
+                let known = f32::from_bits(known.load(Ordering::Relaxed));
+                (!known.is_nan() && known != *base).then_some((index, *base))
+            })
+            .collect()
+    }
+}
+
+/// The part of the value range in which a report of a plugin repeats a value
+/// that Sounder sent. The conversions of the values need it.
+const ECHO_TOLERANCE: f32 = 1e-5;
+
+/// The values of one parameter in the last block with a value from Sounder.
+#[derive(Debug, Clone, Copy)]
+struct SentSpan {
+    low: f32,
+    high: f32,
+    block: u64,
+    tolerance: f32,
+}
+
+/// Tells an edit in a plugin window from a report that only repeats a value
+/// of Sounder. Some plugins report each automation value back. Such a
+/// report must not change the project.
+#[derive(Debug)]
+pub(crate) struct EchoFilter {
+    known: Arc<KnownValues>,
+    spans: Vec<SentSpan>,
+    block: u64,
+}
+
+impl EchoFilter {
+    /// Make a filter for parameters with the value ranges `ranges`. Call this
+    /// in the UI thread: it allocates.
+    pub(crate) fn new(known: Arc<KnownValues>, ranges: impl Iterator<Item = f32>) -> Self {
+        let span = |range: f32| SentSpan {
+            low: f32::NAN,
+            high: f32::NAN,
+            block: 0,
+            tolerance: range.abs() * ECHO_TOLERANCE,
+        };
+        Self {
+            known,
+            spans: ranges.map(span).collect(),
+            block: 1,
+        }
+    }
+
+    fn know(&self, index: usize, value: f32) {
+        if let Some(slot) = self.known.0.get(index) {
+            slot.store(value.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Note that Sounder sends `value` in this block.
+    pub(crate) fn sent(&mut self, index: usize, value: f32) {
+        let Some(span) = self.spans.get_mut(index) else {
+            return;
+        };
+        if span.block != self.block {
+            // The plugin can report the value of the block before late.
+            let last = self
+                .known
+                .0
+                .get(index)
+                .map_or(value, |v| f32::from_bits(v.load(Ordering::Relaxed)));
+            (span.low, span.high, span.block) = (last, last, self.block);
+        }
+        // `min` and `max` ignore NaN: the first value replaces it.
+        span.low = span.low.min(value);
+        span.high = span.high.max(value);
+        self.know(index, value);
+    }
+
+    /// Tell if `value` that the plugin reports is an edit. An edit is then
+    /// the known value.
+    pub(crate) fn is_edit(&mut self, index: usize, value: f32) -> bool {
+        let Some(span) = self.spans.get_mut(index) else {
+            return false;
+        };
+        if value >= span.low - span.tolerance && value <= span.high + span.tolerance {
+            return false;
+        }
+        (span.low, span.high) = (value, value);
+        self.know(index, value);
+        true
+    }
+
+    /// Start the next block.
+    pub(crate) fn next_block(&mut self) {
+        self.block += 1;
+    }
 }
 
 /// Parameter values that go to a plugin over several blocks.
@@ -572,6 +690,31 @@ mod tests {
         fn channels(&self) -> (usize, usize) {
             (2, 2)
         }
+    }
+
+    #[test]
+    fn a_report_of_a_sent_value_is_not_an_edit() {
+        let known = KnownValues::new(2);
+        let mut filter = EchoFilter::new(Arc::clone(&known), [1.0, 100.0].into_iter());
+        assert!(filter.is_edit(0, 0.7), "Sounder sent no value");
+        filter.sent(1, 28.0);
+        assert!(!filter.is_edit(1, 28.0));
+        assert_eq!(known.moved(&[0.7, 28.0]), []);
+
+        // Automation moves the value: each report in the span is an echo.
+        filter.next_block();
+        filter.sent(1, 40.0);
+        filter.sent(1, 45.0);
+        for echo in [28.0, 41.0, 45.0, 45.000_01] {
+            assert!(!filter.is_edit(1, echo), "{echo}");
+        }
+        assert_eq!(known.moved(&[0.7, 28.0]), [(1, 28.0)]);
+
+        // An edit, and then an edit back to the value of the automation.
+        assert!(filter.is_edit(1, 60.0));
+        assert!(filter.is_edit(1, 45.0));
+        assert_eq!(known.moved(&[0.7, 45.0]), []);
+        assert!(!filter.is_edit(9, 1.0), "an unknown parameter");
     }
 
     #[test]

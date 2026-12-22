@@ -39,6 +39,7 @@ use clack_extensions::params::{
 };
 use clack_extensions::state::{PluginState, PluginStateImpl};
 use clack_plugin::entry::prelude::*;
+use clack_plugin::events::Pckn;
 use clack_plugin::events::event_types::ParamValueEvent;
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
@@ -63,11 +64,19 @@ pub const FAULT_ID: &str = "org.sounder.test.fault";
 
 /// The parameter ID of the fault effect: 0 passes the signal, 1 stops the
 /// process at once like a crash, 2 hangs in the audio thread, 3 asks the
-/// host once for a restart (like a plugin with a new latency).
+/// host once for a restart (like a plugin with a new latency), 4 reports
+/// each value of [`FAULT_PARAM_LEVEL`] back to the host (some plugins do),
+/// 5 sets the level once to [`FAULT_EDIT_LEVEL`] like a window of the plugin.
 ///
 /// The "crash" is an exit with [`FAULT_EXIT_CODE`], not `abort`: an abort
 /// would leave a core dump in the system for each test run.
 pub const FAULT_PARAM_FAULT: u32 = 1;
+
+/// The parameter ID of a level (0 to 100) of the fault effect without a sound.
+pub const FAULT_PARAM_LEVEL: u32 = 2;
+
+/// The level that the fault effect sets itself.
+pub const FAULT_EDIT_LEVEL: f64 = 77.0;
 
 /// The exit code of the process when the fault effect "crashes".
 pub const FAULT_EXIT_CODE: i32 = 70;
@@ -146,14 +155,24 @@ const SINE_PARAMS: [ParamSpec; 3] = [
     },
 ];
 
-const FAULT_PARAMS: [ParamSpec; 1] = [ParamSpec {
-    id: FAULT_PARAM_FAULT,
-    name: "Fault",
-    min: 0.0,
-    max: 3.0,
-    default: 0.0,
-    stepped: true,
-}];
+const FAULT_PARAMS: [ParamSpec; 2] = [
+    ParamSpec {
+        id: FAULT_PARAM_FAULT,
+        name: "Fault",
+        min: 0.0,
+        max: 5.0,
+        default: 0.0,
+        stepped: true,
+    },
+    ParamSpec {
+        id: FAULT_PARAM_LEVEL,
+        name: "Level",
+        min: 0.0,
+        max: 100.0,
+        default: 0.0,
+        stepped: false,
+    },
+];
 
 /// Parameter values that the main thread and the audio thread share.
 pub struct Params {
@@ -472,6 +491,19 @@ pub struct FaultProcessor<'a> {
     host: HostAudioProcessorHandle<'a>,
     /// Tells if the processor asked for its restart already.
     restart_asked: bool,
+    /// Tells if the processor made its edit of the level already.
+    edited: bool,
+}
+
+impl FaultProcessor<'_> {
+    /// Tell the host the level, like a plugin window.
+    fn report_level(&self, output: &mut OutputEvents) -> Result<(), PluginError> {
+        let level = self.params.get(FAULT_PARAM_LEVEL).unwrap_or(0.0);
+        let id = ClapId::new(FAULT_PARAM_LEVEL);
+        output
+            .try_push(ParamValueEvent::new(0, id, Pckn::match_all(), level))
+            .map_err(|_| PluginError::Message("cannot report the level"))
+    }
 }
 
 impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for FaultProcessor<'a> {
@@ -485,6 +517,7 @@ impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for FaultProcessor<'a>
             params: shared,
             host,
             restart_asked: false,
+            edited: false,
         })
     }
 
@@ -503,6 +536,12 @@ impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for FaultProcessor<'a>
             3 if !self.restart_asked => {
                 self.restart_asked = true;
                 self.host.request_restart();
+            }
+            4 => self.report_level(events.output)?,
+            5 if !self.edited => {
+                self.edited = true;
+                self.params.set(FAULT_PARAM_LEVEL, FAULT_EDIT_LEVEL);
+                self.report_level(events.output)?;
             }
             _ => {}
         }

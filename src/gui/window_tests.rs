@@ -1863,6 +1863,12 @@ fn a_long_device_chain_scrolls_to_the_clicked_device_and_folds() {
     use sounder_model::DeviceKind;
     let mut harness = window();
     let track = controller(&harness).project().tracks()[0].id;
+    // Another channel shows: a new device of the shown channel scrolls into the view.
+    harness
+        .state_mut()
+        .devices
+        .show_channel(ChannelTarget::Master);
+    frames(&mut harness, 2);
     {
         let c = harness
             .state_mut()
@@ -2372,7 +2378,13 @@ fn a_new_track_selects_itself_and_gets_the_keys() {
     use crate::controller::{InstrumentChoice, NewTrack};
     use sounder_model::InstrumentKind;
     let mut harness = window();
+    let tracks = controller(&harness).project().tracks();
+    let chords = tracks.iter().find(|t| t.is_midi()).unwrap().id;
+    controller_mut(&mut harness)
+        .set_armed(chords, true)
+        .expect("the track arms");
     let armed = controller(&harness).armed_track();
+    assert_eq!(armed, Some(chords));
     let drums = Some(InstrumentChoice::Builtin(InstrumentKind::Drums));
     let first = controller_mut(&mut harness)
         .add_track(NewTrack::Midi(drums), None)
@@ -2407,7 +2419,7 @@ fn a_new_track_selects_itself_and_gets_the_keys() {
             .expect("the header shows")
     };
     toggle_pin(&mut harness);
-    // The demo has an armed track: it plays too, and the status bar tells it.
+    // The armed track of the user plays too, and the status bar tells it.
     let keys = format!("Keys: C3 · vel 100 → {second} Synth 1 + 1 armed (pinned)");
     assert!(shows_text(&harness, &keys));
     let at = header(&harness, first);
@@ -7204,6 +7216,49 @@ fn a_drag_of_a_selected_slot_moves_the_block() {
         full_rows(&harness, tracks),
         [vec![0, 1, 2, 3], vec![0, 1, 2, 3]]
     );
+}
+
+/// F-4: the note counter of the clip editor never covers the toolbar. At 125 %
+/// in a window of 1400 points it is short.
+#[test]
+fn the_note_counter_does_not_cover_the_clip_toolbar() {
+    for (theme, zoom, full) in [
+        (Theme::Dark, 1.0, true),
+        (Theme::Light, 1.25, false),
+        (Theme::HighContrast, 1.25, false),
+        (Theme::Dark, 1.5, false),
+    ] {
+        let (mut harness, [a, _]) = midi_window();
+        settings::apply_theme(&harness.ctx, theme);
+        harness.ctx.set_zoom_factor(zoom);
+        frames(&mut harness, 3);
+        let id = controller(&harness).project().track(a).unwrap().clips[0].id;
+        harness.state_mut().editor.open(ClipRef::Timeline(id));
+        harness.state_mut().show_detail(DetailTab::Clip);
+        frames(&mut harness, 3);
+        let row = rects_of(&harness, "Transform")[0];
+        let more = *rects_of(&harness, "…")
+            .iter()
+            .find(|rect| (rect.center().y - row.center().y).abs() < 4.0)
+            .expect("the last button shows");
+        let screen = harness.ctx.content_rect();
+        let line = Rect::from_x_y_ranges(screen.x_range(), row.y_range());
+        let texts = texts_in(&harness, line);
+        assert_eq!(overlaps(&texts), [], "{zoom}");
+        let counter: Vec<_> = texts
+            .iter()
+            .filter(|(text, _)| text.ends_with(" selected") || text.contains(" / "))
+            .collect();
+        if full {
+            assert!(counter[0].0.ends_with(" selected"), "{counter:?}");
+        }
+        for (text, rect) in counter {
+            assert!(
+                rect.left() > more.right(),
+                "{zoom}: {text} {rect:?} {more:?}"
+            );
+        }
+    }
 }
 
 /// A10 with the interface size 125 %.

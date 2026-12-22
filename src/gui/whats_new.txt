@@ -10,6 +10,7 @@ Shift+drag on an automation lane, then right-click: "Shape" makes ramps, waves a
 The detail area hides with Ctrl+Alt+L. The mixer keeps the returns and the master in view, and "Narrow" makes small strips.
 The step view has pages with bar buttons, "Follow" and "Used rows".
 Space plays from the start marker ▶, Shift+Space continues. Ctrl+drag copies clips. Z zooms to the time selection.
+A save during the playback keeps your knob values, not the values of the automation. Old projects open without an armed MIDI track.
 A drag from an empty slot selects a rectangle of Session slots. Each project opens with its last view.
 An overloaded engine shows a warning with "Fix…": freeze tracks, or change the workers or the block size.
 A new track selects itself: its device panel shows at once, and the computer keyboard plays it. Right-click "Keys" to pin the keys.

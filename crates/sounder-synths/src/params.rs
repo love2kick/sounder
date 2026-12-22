@@ -234,6 +234,30 @@ pub fn encode_state(specs: &[ParamSpec], values: &[f64]) -> String {
     text
 }
 
+/// Give the state text `text` with the parameter values `values` (ID and
+/// value). The other lines do not change. Gives `None` if the text is not a
+/// synth state.
+///
+/// A host uses it to save the values that the user set, not the values that
+/// automation moved.
+pub fn with_values(text: &str, values: &[(u32, f64)]) -> Option<String> {
+    if text.lines().next().map(str::trim) != Some(STATE_HEADER) {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let id = line.split_whitespace().next().and_then(|w| w.parse().ok());
+        match values.iter().find(|(known, _)| Some(*known) == id) {
+            Some((id, value)) => {
+                // Writing to a `String` does not fail.
+                let _ = writeln!(out, "{id} {value}");
+            }
+            None => out.push_str(line),
+        }
+    }
+    Some(out)
+}
+
 /// Give the state lines of an extra state: one line `x <index> <value>` for each value that is not 0.
 pub fn encode_extra(values: &[f32]) -> String {
     let mut text = String::new();
@@ -349,6 +373,16 @@ mod tests {
         assert_eq!(Params::new(&SPECS).load(&text), Ok(()));
         decode_extra("x 9 1\nx 1 nan\n", &mut values);
         assert_eq!(values, [0.0; 4]);
+    }
+
+    #[test]
+    fn with_values_changes_only_the_named_parameters() {
+        let params = Params::new(&SPECS);
+        params.set(0, 45.0);
+        let text = format!("{}{}kit 1 2\n", params.save(), encode_extra(&[0.5]));
+        let base = with_values(&text, &[(1, 28.0), (99, 3.0)]).expect("a synth state");
+        assert_eq!(base, text.replace("1 45\n", "1 28\n"));
+        assert_eq!(with_values("other", &[(1, 28.0)]), None);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use sounder_plugin::isolation::lag_blocks;
 use sounder_plugin::{
     BLOCK_FRAMES, Catalog, HostProgram, Owner, PluginHost, PluginStatus, catalog,
 };
-use sounder_test_plugins::{FAULT_EXIT_CODE, FAULT_ID, GAIN_ID};
+use sounder_test_plugins::{FAULT_EDIT_LEVEL, FAULT_EXIT_CODE, FAULT_ID, GAIN_ID};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -168,14 +168,62 @@ fn state_and_presets_go_through_the_plugin_process() {
     let _effect = host.effect(&model, RATE);
     let owner = Owner::Device(DeviceId(3));
     let state = host
-        .current_state(owner)
+        .live_state(owner)
         .expect("the plugin process gives the state");
     let mut changed = state.clone();
     // The test gain plugin saves the gain as the first little-endian f64.
     changed[..8].copy_from_slice(&(-12.0f64).to_le_bytes());
     let values = host.load_preset_state(owner, &changed).unwrap();
     assert_eq!(values[GAIN], -12.0);
-    assert_eq!(host.current_state(owner), Some(changed));
+    assert_eq!(host.live_state(owner), Some(changed));
+}
+
+/// Run 6 blocks and wait for the plugin process.
+fn run_blocks(host: &PluginHost, owner: Owner, effect: &mut dyn Device) {
+    for b in 0..6 {
+        block(host, owner, effect, b * BLOCK_FRAMES);
+    }
+}
+
+#[test]
+fn a_state_keeps_the_project_values_and_a_report_of_automation_is_no_edit() {
+    const LEVEL: usize = 1;
+    for isolated in [false, true] {
+        let mut host = host();
+        let mut model = device(&mut host, 7, FAULT_ID, isolated);
+        model.params = vec![4.0, 28.0];
+        let owner = Owner::Device(DeviceId(7));
+        let mut effect = host.effect(&model, RATE);
+        run_blocks(&host, owner, effect.as_mut());
+        let before = host.base_state(owner, &model.params).unwrap();
+
+        // Automation moves the level, and the plugin reports each value.
+        for level in [30.0, 40.0, 45.0] {
+            effect.set_param(LEVEL, level);
+            run_blocks(&host, owner, effect.as_mut());
+        }
+        assert_ne!(host.live_state(owner).unwrap(), before);
+        assert_eq!(host.base_state(owner, &model.params).unwrap(), before);
+        assert_eq!(host.take_changes(), [], "isolated: {isolated}");
+        // The sound keeps the automation value.
+        assert_eq!(host.live_state(owner).unwrap()[8..], 45.0_f64.to_le_bytes());
+
+        // An edit of the plugin itself is a new value of the project.
+        effect.set_param(FAULT, 5.0);
+        run_blocks(&host, owner, effect.as_mut());
+        let start = Instant::now();
+        let mut changes = Vec::new();
+        while changes.is_empty() && start.elapsed() < WAIT {
+            changes = host.take_changes();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(changes.len(), 1, "isolated: {isolated}");
+        assert_eq!(changes[0].owner, owner);
+        assert_eq!(changes[0].change.index, LEVEL);
+        assert_eq!(f64::from(changes[0].change.value), FAULT_EDIT_LEVEL);
+        let edited = host.base_state(owner, &[4.0, changes[0].change.value]);
+        assert_eq!(edited.unwrap()[8..], FAULT_EDIT_LEVEL.to_le_bytes());
+    }
 }
 
 #[test]
@@ -206,7 +254,7 @@ fn crash_of_isolated_plugin_keeps_sounder_running_and_restart_works() {
     );
     assert!(host.dropouts(owner).unwrap() > 0);
 
-    let state = host.restart(owner);
+    let state = host.restart(owner, &model.params);
     assert!(state.is_some(), "the last state stays");
     model.plugin.as_mut().unwrap().state = state;
     model.params[FAULT] = 0.0;

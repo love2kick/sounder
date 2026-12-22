@@ -2,16 +2,15 @@
 //!
 //! The shaper runs at twice the sample rate (see [`crate::Oversampler2x`]), so
 //! the harmonics above half the sample rate do not come back as aliasing.
-//! The oversampler delays the signal by [`LATENCY`] frames. The dry path of
-//! the mix has the same delay.
+//! The oversampler delays the signal by half a frame less than [`LATENCY`]
+//! frames. The dry path of the mix has the same delay ([`DryDelay`]).
 
 use sounder_core::level::db_to_gain;
 
 use super::{Ramps, mix};
 use crate::approx;
-use crate::delay::DelayLine;
 use crate::device::Device;
-use crate::oversample::{self, Oversampler2x};
+use crate::oversample::{self, DryDelay, Oversampler2x};
 use crate::param::{ParamInfo, Unit};
 
 /// The parameter index of the drive.
@@ -23,7 +22,7 @@ pub const OUTPUT: usize = 2;
 /// The parameter index of the dry and wet mix.
 pub const MIX: usize = 3;
 
-/// The latency of the saturator in frames: the delay of the oversampler.
+/// The latency of the saturator in frames: the delay of the oversampler, up to a whole frame.
 pub const LATENCY: u32 = oversample::LATENCY as u32;
 
 /// The parameters of the saturator.
@@ -60,7 +59,7 @@ pub struct Saturator {
     /// the left oversampler runs (see [`Overdrive`](super::overdrive::Overdrive)).
     mono: bool,
     oversamplers: [Oversampler2x; 2],
-    dry: DelayLine,
+    dry: DryDelay,
 }
 
 impl Saturator {
@@ -72,7 +71,7 @@ impl Saturator {
             mono: true,
             ramps,
             oversamplers: [Oversampler2x::new(); 2],
-            dry: DelayLine::new(LATENCY as usize),
+            dry: DryDelay::new(),
         }
     }
 }
@@ -108,8 +107,9 @@ impl Device for Saturator {
             }
             wet
         };
-        let dry = self.dry.process(left, right);
-        mix(dry, (wet[0], wet[1]), self.ramps.get(MIX))
+        let amount = self.ramps.get(MIX);
+        let dry = self.dry.process(left, right, amount);
+        mix(dry, (wet[0], wet[1]), amount)
     }
 
     fn latency(&self) -> u32 {
@@ -119,7 +119,7 @@ impl Device for Saturator {
     fn reset(&mut self) {
         self.oversamplers = [Oversampler2x::new(); 2];
         self.mono = true;
-        self.dry = DelayLine::new(LATENCY as usize);
+        self.dry.reset();
     }
 }
 
@@ -164,13 +164,32 @@ mod tests {
         assert!(peak(&out) < 0.6, "{}", peak(&out));
     }
 
+    /// A quiet sine through the tape curve is nearly the input: at each mix
+    /// the level stays, so the two paths do not cancel.
+    #[test]
+    fn each_mix_keeps_the_level_of_the_high_frequencies() {
+        for hz in [1_000.0, 10_000.0, 14_000.0] {
+            let level = |mix: f32| {
+                let out = run(&[(DRIVE, 0.0), (MIX, mix)], hz, 0.01);
+                magnitude(&out[4_800..], hz, RATE)
+            };
+            let (dry, wet) = (level(0.0), level(1.0));
+            for mix in [0.25, 0.5, 0.75] {
+                let expected = dry + (wet - dry) * mix;
+                let ratio = level(mix) / expected;
+                assert!((ratio - 1.0).abs() < 0.002, "{hz} Hz, {mix}: {ratio}");
+            }
+        }
+    }
+
     #[test]
     fn dry_mix_gives_the_delayed_input() {
         let out = run(&[(MIX, 0.0)], 440.0, 0.5);
-        let latency = LATENCY as usize;
+        // The delay of the oversampler: half a frame less than the latency.
+        let delay = LATENCY as f32 - 0.5;
         for (n, y) in out.iter().enumerate().skip(1_000).take(100) {
-            let x = 0.5 * (std::f32::consts::TAU * 440.0 * (n - latency) as f32 / RATE).sin();
-            assert!((y - x).abs() < 1e-5);
+            let x = 0.5 * (std::f32::consts::TAU * 440.0 * (n as f32 - delay) / RATE).sin();
+            assert!((y - x).abs() < 1e-3, "frame {n}: {y} {x}");
         }
     }
 

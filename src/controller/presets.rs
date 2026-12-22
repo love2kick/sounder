@@ -248,8 +248,7 @@ impl Controller {
     pub(super) fn preset_state(&mut self, owner: Owner) -> Result<Vec<u8>, String> {
         if self.owner_plugin_id(owner).is_some() {
             return self
-                .plugins
-                .current_state(owner)
+                .base_plugin_state(owner)
                 .ok_or_else(|| "The plugin does not run or cannot save its state.".to_owned());
         }
         let mut state = self
@@ -448,8 +447,9 @@ impl Controller {
     /// Gives a message if the plugin is not a VST3 plugin in the Sounder
     /// process or the file cannot be written.
     pub fn export_vstpreset(&mut self, owner: Owner, path: &Path) -> Result<(), String> {
+        let base = self.plugin_params(owner).unwrap_or_default().to_vec();
         self.plugins
-            .export_vstpreset(owner, path)
+            .export_vstpreset(owner, &base, path)
             .map_err(|e| format!("Cannot save the VST3 preset: {e}."))
     }
 
@@ -464,7 +464,7 @@ impl Controller {
             .plugins
             .import_vstpreset(owner, path)
             .map_err(|e| format!("Cannot load the VST3 preset: {e}."))?;
-        let state = self.plugins.current_state(owner);
+        let state = self.plugins.live_state(owner);
         let name = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -493,8 +493,7 @@ impl Controller {
             return Err("SysEx voices are for the FM6 plugin.".into());
         }
         let state = self
-            .plugins
-            .current_state(owner)
+            .base_plugin_state(owner)
             .ok_or("The plugin does not run or cannot save its state.")?;
         let mut voice = sounder_fm6::state_voice(&String::from_utf8_lossy(&state))
             .map_err(|e| format!("Cannot read the plugin state: {e}."))?;

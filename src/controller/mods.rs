@@ -646,11 +646,12 @@ impl Controller {
     }
 
     /// Give the state of the plugin of `plugin` with the change `edit` (a
-    /// new kit or wavetable line), and load it into the plugin if the
-    /// plugin runs.
+    /// new kit or wavetable line) and the parameter values of the project,
+    /// and load the change into the plugin if the plugin runs.
     ///
     /// The state comes from the running plugin (it has the newest values),
-    /// else from the model.
+    /// else from the model. The running plugin keeps the values that
+    /// automation gives it now.
     ///
     /// # Errors
     ///
@@ -658,15 +659,22 @@ impl Controller {
     pub(super) fn plugin_state_with(
         &mut self,
         plugin: Owner,
-        edit: impl FnOnce(&str) -> String,
+        edit: impl Fn(&str) -> String,
     ) -> Result<Vec<u8>, String> {
+        let edit = |state: &[u8]| edit(&String::from_utf8_lossy(state)).into_bytes();
         let running = self.plugins.status(plugin).is_some();
-        let state = running
-            .then(|| self.plugins.current_state(plugin))
-            .flatten()
-            .or_else(|| self.plugin_ref(plugin).and_then(|p| p.state.clone()))
+        if running && let Some(live) = self.plugins.live_state(plugin) {
+            let base = self.base_plugin_state(plugin);
+            self.plugins
+                .load_preset_state(plugin, &edit(&live))
+                .map_err(|e| e.to_string())?;
+            return Ok(edit(&base.unwrap_or(live)));
+        }
+        let state = self
+            .plugin_ref(plugin)
+            .and_then(|p| p.state.clone())
             .unwrap_or_else(|| sounder_synths::params::STATE_HEADER.as_bytes().to_vec());
-        let state = edit(&String::from_utf8_lossy(&state)).into_bytes();
+        let state = edit(&state);
         if running {
             self.plugins
                 .load_preset_state(plugin, &state)
@@ -698,7 +706,7 @@ impl Controller {
             };
             let mods = place.mods.into_owned();
             let waves = self.waves(owner).map(Cow::into_owned).unwrap_or_default();
-            let Some(live) = self.plugins.current_state(plugin) else {
+            let Some(live) = self.plugins.live_state(plugin) else {
                 continue;
             };
             let live = String::from_utf8_lossy(&live);

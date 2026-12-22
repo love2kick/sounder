@@ -30,6 +30,8 @@ use clack_extensions::params::{
 };
 use clack_extensions::state::{HostState, HostStateImpl, PluginState};
 use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
+use clack_host::events::Pckn;
+use clack_host::events::event_types::ParamValueEvent;
 use clack_host::prelude::*;
 use sounder_dsp::{Device, Instrument};
 use sounder_engine::{MissingPlugin, PluginProvider};
@@ -37,11 +39,12 @@ use sounder_model::{
     ChainInstrument, DeviceId, DeviceModel, InstrumentModel, PluginFormat, PluginParam, PluginRef,
     TrackId,
 };
+use sounder_synths::params::{STATE_HEADER, with_values};
 
 use crate::catalog::{Catalog, PluginInfo};
 use crate::clap_runner::ClapRunner;
 use crate::isolation::{self, HostProgram, Remote, RemoteProcessor, Reply, Request, StartPlugin};
-use crate::processor::{BLOCK_FRAMES, ParamChange, PluginProcessor, Role};
+use crate::processor::{BLOCK_FRAMES, EchoFilter, KnownValues, ParamChange, PluginProcessor, Role};
 use crate::vst3::preset::VstPreset;
 use crate::vst3::{self, Vst3Instance};
 use crate::{PluginError, load_entry};
@@ -65,6 +68,10 @@ const DEFAULT_AUDIO_BLOCK: u32 = 512;
 
 /// The longest time for a state request to a plugin process.
 const STATE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The longest time for a state request with the values of the project: the
+/// plugin process can load the plugin a second time for it.
+const BASE_STATE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The largest number of steps of a parameter whose step names the host reads.
 const MAX_STEP_NAMES: f64 = 32.0;
@@ -251,13 +258,13 @@ enum Backend {
     Local {
         instance: PluginInstance<SounderHost>,
         changes: rtrb::Consumer<ParamChange>,
+        known: Arc<KnownValues>,
     },
     /// A VST3 plugin in the Sounder process.
     Vst3 {
         instance: Box<Vst3Instance>,
         changes: rtrb::Consumer<ParamChange>,
-        /// The parameters of the device, for the edits of the controller.
-        params: Vec<PluginParam>,
+        known: Arc<KnownValues>,
     },
     /// In a plugin process.
     Remote(Box<Remote>),
@@ -277,6 +284,8 @@ struct Record {
     /// The total latency of the processor (block and plugin latency).
     latency: u32,
     backend: Backend,
+    /// The parameters of the device.
+    params: Vec<PluginParam>,
     alive: Arc<AtomicBool>,
     /// Tells if the plugin has a floating window for this system.
     window: bool,
@@ -286,6 +295,15 @@ struct Record {
     /// Tells if the processor takes the audio input of the track (an
     /// instrument with an input port). The stand-in of a swap tells the same.
     takes_input: bool,
+    /// The last state that a second instance changed to the values of the project.
+    base: Option<BaseState>,
+}
+
+/// A state with the values of the project, and what it came from.
+struct BaseState {
+    live: Vec<u8>,
+    moved: Vec<(usize, f32)>,
+    state: Vec<u8>,
 }
 
 /// The plugin host. It lives on the UI thread.
@@ -319,20 +337,23 @@ impl Record {
         matches!(self.backend, Backend::Remote(_))
     }
 
-    /// Give the plugin state. A crashed plugin process gives its last state.
-    fn state(&mut self) -> Option<Vec<u8>> {
+    /// Give the plugin state with the values that play now. A crashed plugin
+    /// process gives its last state.
+    fn live_state(&mut self) -> Option<Vec<u8>> {
         match &mut self.backend {
             Backend::Local { instance, .. } => save_state(instance),
             Backend::Vst3 { instance, .. } => instance.save_state(),
-            Backend::Remote(remote) => {
-                if remote.crashed().is_none()
-                    && let Ok(Reply::State(Some(state))) =
-                        remote.request(&Request::SaveState, STATE_TIMEOUT)
-                {
-                    remote.last_state = Some(state);
-                }
-                remote.last_state.clone()
-            }
+            Backend::Remote(remote) => remote.state(None, STATE_TIMEOUT),
+        }
+    }
+
+    /// Give the parameters whose value in the plugin is not the value in
+    /// `base` (the values of the project): index and base value. A plugin
+    /// process does this work itself.
+    fn moved(&self, base: &[f32]) -> Vec<(usize, f32)> {
+        match &self.backend {
+            Backend::Local { known, .. } | Backend::Vst3 { known, .. } => known.moved(base),
+            Backend::Remote(_) => Vec::new(),
         }
     }
 }
@@ -421,9 +442,8 @@ impl PluginHost {
     /// processor through the render graph. Other formats need no call.
     pub fn sync_param(&self, owner: Owner, index: usize, value: f32) {
         if let Some(Record {
-            backend: Backend::Vst3 {
-                instance, params, ..
-            },
+            backend: Backend::Vst3 { instance, .. },
+            params,
             ..
         }) = self.records.get(&owner)
             && let Some(param) = params.get(index)
@@ -435,10 +455,9 @@ impl PluginHost {
     /// The values that the VST3 controller of `owner` has (plain values of
     /// the device), or `None` for a plugin in another format or process.
     pub fn controller_values(&self, owner: Owner) -> Option<Vec<f32>> {
-        match &self.records.get(&owner)?.backend {
-            Backend::Vst3 {
-                instance, params, ..
-            } => Some(instance.values(params)),
+        let record = self.records.get(&owner)?;
+        match &record.backend {
+            Backend::Vst3 { instance, .. } => Some(instance.values(&record.params)),
             Backend::Local { .. } | Backend::Remote(_) => None,
         }
     }
@@ -456,9 +475,10 @@ impl PluginHost {
     }
 
     /// Stop the instance of `owner` so that the next compile starts it again.
-    /// Give the last state of the plugin: put it into the project first.
-    pub fn restart(&mut self, owner: Owner) -> Option<Vec<u8>> {
-        let state = self.records.get_mut(&owner)?.state();
+    /// Give the last state of the plugin with the parameter values `base` of
+    /// the project (see [`Self::base_state`]): put it into the project first.
+    pub fn restart(&mut self, owner: Owner, base: &[f32]) -> Option<Vec<u8>> {
+        let state = self.base_state(owner, base);
         self.retire(owner);
         state
     }
@@ -609,37 +629,108 @@ impl PluginHost {
         Ok((plugin, values))
     }
 
-    /// Save the current state of each running plugin into its project model.
+    /// Give the state of the running plugin of `owner` with the values that
+    /// play now: also the values that automation or a modulator moved.
     ///
-    /// Call this before a save, an export and an engine restart.
-    pub fn store_states(
-        &mut self,
-        devices: &mut [&mut DeviceModel],
-        instruments: &mut [(TrackId, &mut InstrumentModel)],
-    ) {
-        for device in devices.iter_mut() {
-            if let (Some(record), Some(plugin)) = (
-                self.records.get_mut(&Owner::Device(device.id)),
-                device.plugin.as_mut(),
-            ) && let Some(state) = record.state()
-            {
-                plugin.state = Some(state);
-            }
+    /// Use it only to give the state back to the plugin. The project and the
+    /// presets get [`Self::base_state`].
+    pub fn live_state(&mut self, owner: Owner) -> Option<Vec<u8>> {
+        self.records.get_mut(&owner)?.live_state()
+    }
+
+    /// Give the state of the running plugin of `owner` with the parameter
+    /// values `base`: the values of the project, in the index order of the
+    /// device. A value that only automation, a clip envelope or a modulator
+    /// moved is not in it. All other data of the plugin is the current data.
+    ///
+    /// The state of a Sounder synth is text: its values are replaced. For
+    /// another plugin whose values moved, a second instance loads the state,
+    /// gets the values of `base` and saves again. If that fails, the state
+    /// keeps the values that play now, because the other data must not get lost.
+    pub fn base_state(&mut self, owner: Owner, base: &[f32]) -> Option<Vec<u8>> {
+        let record = self.records.get_mut(&owner)?;
+        let live = match &mut record.backend {
+            Backend::Remote(remote) => remote.state(Some(base), BASE_STATE_TIMEOUT),
+            Backend::Local { .. } | Backend::Vst3 { .. } => record.live_state(),
+        }?;
+        if live.starts_with(STATE_HEADER.as_bytes()) {
+            let values: Vec<(u32, f64)> = record
+                .params
+                .iter()
+                .zip(base)
+                .map(|(param, value)| (param.id, f64::from(*value)))
+                .collect();
+            let text = std::str::from_utf8(&live)
+                .ok()
+                .and_then(|text| with_values(text, &values));
+            return Some(text.map_or(live, String::into_bytes));
         }
-        for (track, instrument) in instruments.iter_mut() {
-            if let (Some(record), Some(plugin)) = (
-                self.records.get_mut(&Owner::Instrument(*track)),
-                instrument.plugin.as_mut(),
-            ) && let Some(state) = record.state()
-            {
-                plugin.state = Some(state);
+        let moved = record.moved(base);
+        if moved.is_empty() {
+            return Some(live);
+        }
+        if let Some(last) = &record.base
+            && last.live == live
+            && last.moved == moved
+        {
+            return Some(last.state.clone());
+        }
+        let (plugin_id, sample_rate) = (record.plugin_id.clone(), record.sample_rate);
+        let params = record.params.clone();
+        let role = match owner {
+            Owner::Device(_) => Role::Effect,
+            Owner::Instrument(_) | Owner::Chain(_) => Role::Instrument,
+        };
+        match self.state_with(&plugin_id, sample_rate, role, &params, &live, &moved) {
+            Ok(state) => {
+                if let Some(record) = self.records.get_mut(&owner) {
+                    record.base = Some(BaseState {
+                        live,
+                        moved,
+                        state: state.clone(),
+                    });
+                }
+                Some(state)
+            }
+            Err(error) => {
+                tracing::warn!(%error, plugin_id, "The state keeps the automation values");
+                Some(live)
             }
         }
     }
 
-    /// Give the current state of the running plugin of `owner`, for a preset.
-    pub fn current_state(&mut self, owner: Owner) -> Option<Vec<u8>> {
-        self.records.get_mut(&owner)?.state()
+    /// Give `state` of the plugin `plugin_id` with the parameters `values`
+    /// (index in `params` and value). A temporary instance does the change:
+    /// the running instance and its sound stay as they are.
+    fn state_with(
+        &mut self,
+        plugin_id: &str,
+        sample_rate: u32,
+        role: Role,
+        params: &[PluginParam],
+        state: &[u8],
+        values: &[(usize, f32)],
+    ) -> Result<Vec<u8>, PluginError> {
+        let info = self
+            .catalog
+            .find(plugin_id)
+            .cloned()
+            .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
+        let no_state = || PluginError::Load("the plugin gave no state".into());
+        if info.format == PluginFormat::Vst3 {
+            let mut instance = self.instantiate_vst3(&info)?;
+            instance.load_state(state)?;
+            instance.apply_values(role, sample_rate, params, values)?;
+            return instance.save_state().ok_or_else(no_state);
+        }
+        let mut instance = self.instantiate(&info)?;
+        let used = extensions(&instance).ok_or_else(no_state)?;
+        let (state_ext, params_ext) = used.state.zip(used.params).ok_or_else(no_state)?;
+        state_ext
+            .load(&instance.plugin_handle(), &mut Cursor::new(state))
+            .map_err(|e| PluginError::Load(e.to_string()))?;
+        flush_values(&mut instance, params_ext, params, values)?;
+        save_state(&mut instance).ok_or_else(no_state)
     }
 
     /// Load a state (a preset) into the running plugin of `owner`. Give the
@@ -659,11 +750,9 @@ impl PluginHost {
             .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
         let instance = match &mut record.backend {
             Backend::Local { instance, .. } => instance,
-            Backend::Vst3 {
-                instance, params, ..
-            } => {
+            Backend::Vst3 { instance, .. } => {
                 instance.load_state(state)?;
-                return Ok(instance.values(params));
+                return Ok(instance.values(&record.params));
             }
             Backend::Remote(remote) => {
                 return match remote.request(&Request::LoadState(state.to_vec()), STATE_TIMEOUT)? {
@@ -687,43 +776,61 @@ impl PluginHost {
             .collect())
     }
 
+    /// Give the parameter changes that the plugins made since the last call,
+    /// for example in their windows. Call it before a save: the values of the
+    /// project win over the state of the plugin.
+    pub fn take_changes(&mut self) -> Vec<OwnerChange> {
+        let mut changes = Vec::new();
+        for (owner, record) in &mut self.records {
+            let mut add = |change| {
+                changes.push(OwnerChange {
+                    owner: *owner,
+                    change,
+                });
+            };
+            match &mut record.backend {
+                Backend::Local { changes: queue, .. } => {
+                    while let Ok(change) = queue.pop() {
+                        add(change);
+                    }
+                }
+                Backend::Vst3 {
+                    instance,
+                    changes: queue,
+                    ..
+                } => {
+                    for (id, normalized) in instance.take_edits() {
+                        if let Some(index) = record.params.iter().position(|p| p.id == id) {
+                            let param = &record.params[index];
+                            add(ParamChange {
+                                index,
+                                value: param.min + normalized as f32 * (param.max - param.min),
+                            });
+                        }
+                    }
+                    while let Ok(change) = queue.pop() {
+                        add(change);
+                    }
+                }
+                Backend::Remote(remote) => remote.take_changes().into_iter().for_each(add),
+            }
+        }
+        changes
+    }
+
     /// Do the regular work of the UI thread: plugin callbacks, timers and window
     /// state. Give the parameter changes that the plugins made, and the owners
     /// of plugins that asked for a restart.
     pub fn poll(&mut self) -> (Vec<OwnerChange>, Vec<Owner>) {
-        let mut changes = Vec::new();
         let mut restarts = Vec::new();
         let now = Instant::now();
         for (owner, record) in &mut self.records {
-            let (instance, queue) = match &mut record.backend {
-                Backend::Local { instance, changes } => (instance, changes),
-                Backend::Vst3 {
-                    instance,
-                    changes: queue,
-                    params,
-                } => {
-                    let (edits, flags) = instance.poll();
-                    for (id, normalized) in edits {
-                        if let Some(index) = params.iter().position(|p| p.id == id) {
-                            let param = &params[index];
-                            changes.push(OwnerChange {
-                                owner: *owner,
-                                change: ParamChange {
-                                    index,
-                                    value: param.min + normalized as f32 * (param.max - param.min),
-                                },
-                            });
-                        }
-                    }
+            let instance = match &mut record.backend {
+                Backend::Local { instance, .. } => instance,
+                Backend::Vst3 { instance, .. } => {
                     // A new latency or new buses need a new render graph.
-                    if flags & vst3::RESTART_FLAGS != 0 {
+                    if instance.take_restart() & vst3::RESTART_FLAGS != 0 {
                         restarts.push(*owner);
-                    }
-                    while let Ok(change) = queue.pop() {
-                        changes.push(OwnerChange {
-                            owner: *owner,
-                            change,
-                        });
                     }
                     continue;
                 }
@@ -735,10 +842,6 @@ impl PluginHost {
                             .push(format!("Plugin {}: {reason}", record.plugin_id));
                         *self.crashes.entry(*owner).or_default() += 1;
                     }
-                    changes.extend(remote.take_changes().into_iter().map(|change| OwnerChange {
-                        owner: *owner,
-                        change,
-                    }));
                     if remote.take_restart() {
                         restarts.push(*owner);
                     }
@@ -763,14 +866,8 @@ impl PluginHost {
                 record.gui_open = false;
             }
             run_timers(instance, now);
-            while let Ok(change) = queue.pop() {
-                changes.push(OwnerChange {
-                    owner: *owner,
-                    change,
-                });
-            }
         }
-        (changes, restarts)
+        (self.take_changes(), restarts)
     }
 
     /// Stop using the instance of `owner`. A new graph gets a new instance.
@@ -970,11 +1067,13 @@ impl PluginHost {
                 sample_rate,
                 latency: start.processor.latency(),
                 backend: Backend::Remote(Box::new(start.remote)),
+                params: plugin.params.clone(),
                 alive,
                 window: start.window,
                 gui_open: false,
                 sidechain: false,
                 takes_input: start.processor.takes_audio_input(),
+                base: None,
             },
         );
         self.missing.remove(&owner);
@@ -1006,7 +1105,25 @@ impl PluginHost {
         if fresh != plugin.params && keeps_ids(&plugin.params, &fresh) {
             self.param_updates.push((owner, fresh));
         }
-        // The values of the project win over the state: automation and MIDI learn change them.
+        // The values of the project win over the state. The plugin gets them
+        // before its first block: thus a song starts with its own values, not
+        // with a glide from the values of an older state.
+        let stale: Vec<(usize, f32)> = plugin
+            .params
+            .iter()
+            .zip(params)
+            .enumerate()
+            .filter(|(_, (param, value))| {
+                // Exact: 0.2 as `f64` in a state is not the 0.2 of the project.
+                exact_value(&mut instance, param.id) != Some(f64::from(**value))
+            })
+            .map(|(index, (_, value))| (index, *value))
+            .collect();
+        if let Some(params_ext) = extensions(&instance).and_then(|e| e.params)
+            && !stale.is_empty()
+        {
+            flush_values(&mut instance, params_ext, &plugin.params, &stale)?;
+        }
         let param_ids: Vec<ClapId> = plugin
             .params
             .iter()
@@ -1027,6 +1144,11 @@ impl PluginHost {
             .activate(|_, _| (), config)
             .map_err(|e| PluginError::Load(e.to_string()))?;
         let (producer, consumer) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
+        let known = KnownValues::new(plugin.params.len());
+        let echo = EchoFilter::new(
+            Arc::clone(&known),
+            plugin.params.iter().map(|p| p.max - p.min),
+        );
         let alive = Arc::new(AtomicBool::new(true));
         let key = self.next_key;
         self.next_key += 1;
@@ -1038,6 +1160,7 @@ impl PluginHost {
                 param_ids,
                 channels,
                 producer,
+                echo,
             )),
             plugin_latency,
             Arc::clone(&alive),
@@ -1054,12 +1177,15 @@ impl PluginHost {
                 backend: Backend::Local {
                     instance,
                     changes: consumer,
+                    known,
                 },
+                params: plugin.params.clone(),
                 alive,
                 window,
                 gui_open: false,
                 sidechain: false,
                 takes_input: processor.takes_audio_input(),
+                base: None,
             },
         );
         self.missing.remove(&owner);
@@ -1087,8 +1213,14 @@ impl PluginHost {
             self.param_updates.push((owner, fresh));
         }
         let (producer, consumer) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
-        let (runner, plugin_latency) =
-            instance.activate(sample_rate, role, &plugin.params, producer)?;
+        let known = KnownValues::new(plugin.params.len());
+        let (runner, plugin_latency) = instance.activate(
+            sample_rate,
+            role,
+            &plugin.params,
+            producer,
+            Arc::clone(&known),
+        )?;
         let sidechain = runner.has_side_input();
         let alive = Arc::new(AtomicBool::new(true));
         let key = self.next_key;
@@ -1112,46 +1244,42 @@ impl PluginHost {
                 backend: Backend::Vst3 {
                     instance,
                     changes: consumer,
-                    params: plugin.params.clone(),
+                    known,
                 },
+                params: plugin.params.clone(),
                 alive,
                 window: false,
                 gui_open: false,
                 sidechain,
                 takes_input: processor.takes_audio_input(),
+                base: None,
             },
         );
         self.missing.remove(&owner);
         Ok(processor)
     }
 
-    /// Write the state of the VST3 plugin of `owner` to a `.vstpreset` file.
-    /// The plugin can run in this process or in its own process.
+    /// Write the state of the VST3 plugin of `owner` with the parameter values
+    /// `base` of the project to a `.vstpreset` file. The plugin can run in this process or in its own process.
     ///
     /// # Errors
     ///
     /// Gives an error if the plugin is not a running VST3 plugin or the file
     /// does not write.
-    pub fn export_vstpreset(&mut self, owner: Owner, path: &Path) -> Result<(), PluginError> {
+    pub fn export_vstpreset(
+        &mut self,
+        owner: Owner,
+        base: &[f32],
+        path: &Path,
+    ) -> Result<(), PluginError> {
         let class_id = self.vst3_class_id(owner)?;
-        let record = self
-            .records
-            .get_mut(&owner)
-            .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
         let no_state = || PluginError::Load("the plugin gave no state".into());
-        let (component, controller) = match &record.backend {
-            Backend::Vst3 { instance, .. } => instance.state_parts().ok_or_else(no_state)?,
-            _ => {
-                let state = record.state().ok_or_else(no_state)?;
-                let (component, controller) =
-                    vst3::instance::unpack_state(&state).ok_or_else(no_state)?;
-                (component.to_vec(), controller.to_vec())
-            }
-        };
+        let state = self.base_state(owner, base).ok_or_else(no_state)?;
+        let (component, controller) = vst3::instance::unpack_state(&state).ok_or_else(no_state)?;
         VstPreset {
             class_id,
-            component,
-            controller,
+            component: component.to_vec(),
+            controller: controller.to_vec(),
         }
         .write(path)
         .map_err(PluginError::Load)
@@ -1172,9 +1300,8 @@ impl PluginHost {
             return Err(PluginError::Load("the preset is for another plugin".into()));
         }
         if let Some(Record {
-            backend: Backend::Vst3 {
-                instance, params, ..
-            },
+            backend: Backend::Vst3 { instance, .. },
+            params,
             ..
         }) = self.records.get(&owner)
         {
@@ -1393,11 +1520,13 @@ pub(crate) fn unit_of(text: &str) -> String {
 }
 
 fn param_value(instance: &mut PluginInstance<SounderHost>, id: u32) -> Option<f32> {
+    exact_value(instance, id).map(|v| v as f32)
+}
+
+fn exact_value(instance: &mut PluginInstance<SounderHost>, id: u32) -> Option<f64> {
     let params = extensions(instance)?.params?;
     let id = ClapId::from_raw(id)?;
-    params
-        .get_value(&instance.plugin_handle(), id)
-        .map(|v| v as f32)
+    params.get_value(&instance.plugin_handle(), id)
 }
 
 fn save_state(instance: &mut PluginInstance<SounderHost>) -> Option<Vec<u8>> {
@@ -1414,6 +1543,37 @@ fn load_state(instance: &mut PluginInstance<SounderHost>, bytes: &[u8]) {
             tracing::warn!(%error, "A plugin did not load its saved state");
         }
     }
+}
+
+/// Give the parameters `values` (index in `params` and value) to an instance
+/// that is not active.
+fn flush_values(
+    instance: &mut PluginInstance<SounderHost>,
+    params_ext: PluginParams,
+    params: &[PluginParam],
+    values: &[(usize, f32)],
+) -> Result<(), PluginError> {
+    let mut events = EventBuffer::with_capacity(values.len());
+    for (index, value) in values {
+        if let Some(id) = params.get(*index).and_then(|p| ClapId::from_raw(p.id)) {
+            events.push(&ParamValueEvent::new(
+                0,
+                id,
+                Pckn::match_all(),
+                f64::from(*value),
+            ));
+        }
+    }
+    let mut reports = EventBuffer::new();
+    let mut handle = instance
+        .inactive_plugin_handle()
+        .ok_or_else(|| PluginError::Load("the plugin is active".into()))?;
+    params_ext.flush(
+        &mut handle,
+        &InputEvents::from_buffer(&events),
+        &mut OutputEvents::from_buffer(&mut reports),
+    );
+    Ok(())
 }
 
 /// Give the channel counts of the main audio ports: (input, output).

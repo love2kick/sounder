@@ -209,8 +209,9 @@ impl Drop for SharedBlock {
 pub(crate) enum Request {
     /// Load and start the plugin.
     Start(Box<StartPlugin>),
-    /// Give the plugin state.
-    SaveState,
+    /// Give the plugin state: with these parameter values of the project
+    /// ([`PluginHost::base_state`]), or with the values that play now (`None`).
+    SaveState(Option<Vec<f32>>),
     /// Load a state (a preset) and give the parameter values after it.
     LoadState(Vec<u8>),
     /// Open the plugin window with this title.
@@ -438,6 +439,16 @@ impl Remote {
         wait_reply(&self.replies, id, timeout)
     }
 
+    /// Give the state of the plugin (see [`Request::SaveState`]), or its last
+    /// known state if the process does not answer in `timeout`.
+    pub(crate) fn state(&mut self, base: Option<&[f32]>, timeout: Duration) -> Option<Vec<u8>> {
+        let request = Request::SaveState(base.map(<[f32]>::to_vec));
+        if let Ok(Reply::State(Some(state))) = self.request(&request, timeout) {
+            self.last_state = Some(state);
+        }
+        self.last_state.clone()
+    }
+
     /// Give the reason of the crash, or `None` while the plugin runs.
     pub(crate) fn crashed(&self) -> Option<&str> {
         self.crashed.as_deref()
@@ -478,11 +489,7 @@ impl Remote {
         }
         if self.last_state_time.elapsed() >= state_every {
             self.last_state_time = Instant::now();
-            if let Ok(Reply::State(Some(state))) =
-                self.request(&Request::SaveState, REQUEST_TIMEOUT)
-            {
-                self.last_state = Some(state);
-            }
+            self.state(None, REQUEST_TIMEOUT);
         }
         false
     }
@@ -945,10 +952,12 @@ impl ChildHost {
     fn handle(&mut self, request: Request) -> Reply {
         match request {
             Request::Start(start) => self.start(*start),
-            Request::SaveState => match &mut self.host {
-                Some(host) => Reply::State(host.current_state(self.owner)),
-                None => Reply::State(None),
-            },
+            Request::SaveState(base) => {
+                Reply::State(self.host.as_mut().and_then(|host| match base {
+                    Some(base) => host.base_state(self.owner, &base),
+                    None => host.live_state(self.owner),
+                }))
+            }
             Request::LoadState(state) => match &mut self.host {
                 Some(host) => match host.load_preset_state(self.owner, &state) {
                     Ok(values) => Reply::Values(values),

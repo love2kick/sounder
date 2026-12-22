@@ -280,13 +280,11 @@ fn state_round_trips_through_project_and_vstpreset() {
     effect.set_param(MODE, 1.0);
     run(effect.as_mut(), 4 * BLOCK_FRAMES);
     let owner = Owner::Device(DeviceId(1));
-    let state = first
-        .current_state(owner)
-        .expect("the plugin gives a state");
+    let state = first.live_state(owner).expect("the plugin gives a state");
 
     // A preset file has the same state.
     let file = std::env::temp_dir().join(format!("sounder-vst3-{}.vstpreset", std::process::id()));
-    first.export_vstpreset(owner, &file).unwrap();
+    first.export_vstpreset(owner, &[0.75, 1.0], &file).unwrap();
     let bytes = fs::read(&file).unwrap();
     assert_eq!(&bytes[..4], b"VST3");
     assert_eq!(&bytes[8..40], VST3_GAIN_CID.as_bytes());
@@ -309,6 +307,29 @@ fn state_round_trips_through_project_and_vstpreset() {
             .import_vstpreset(owner2, Path::new("/nonexistent.vstpreset"))
             .is_err()
     );
+}
+
+#[test]
+fn a_state_has_the_project_values_while_automation_moves_them() {
+    for isolated in [false, true] {
+        let mut host = host(if isolated { "base-own" } else { "base" });
+        let mut model = device(&mut host, 1, isolated);
+        model.params = vec![0.25, 1.0];
+        let owner = Owner::Device(DeviceId(1));
+        let mut effect = host.effect(&model, RATE);
+        run(effect.as_mut(), 6 * BLOCK_FRAMES);
+        assert!(host.wait_idle(owner, Duration::from_secs(5)));
+        let before = host.base_state(owner, &model.params).unwrap();
+        effect.set_param(GAIN, 0.75);
+        host.sync_param(owner, GAIN, 0.75);
+        run(effect.as_mut(), 6 * BLOCK_FRAMES);
+        assert!(host.wait_idle(owner, Duration::from_secs(5)));
+        assert_ne!(host.live_state(owner).unwrap(), before);
+        assert_eq!(host.base_state(owner, &model.params).unwrap(), before);
+        if !isolated {
+            assert_eq!(host.controller_values(owner).unwrap()[GAIN], 0.75);
+        }
+    }
 }
 
 #[test]
@@ -339,7 +360,7 @@ fn isolated_effect_matches_in_process_effect() {
         assert_eq!(remote_out[n + shift], local_out[n], "frame {n}");
     }
     // The state comes from the plugin process.
-    assert!(host.current_state(owner).is_some());
+    assert!(host.live_state(owner).is_some());
 }
 
 #[test]
@@ -356,7 +377,7 @@ fn vstpreset_works_for_a_plugin_in_its_own_process() {
         "sounder-vst3-isolated-{}.vstpreset",
         std::process::id()
     ));
-    host.export_vstpreset(owner, &file).unwrap();
+    host.export_vstpreset(owner, &model.params, &file).unwrap();
     assert_eq!(&fs::read(&file).unwrap()[8..40], VST3_GAIN_CID.as_bytes());
 
     effect.set_param(GAIN, 0.9);

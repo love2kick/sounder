@@ -66,6 +66,8 @@ mod racks;
 mod route;
 mod routing;
 mod sampler_warp;
+#[cfg(test)]
+mod save_drift_tests;
 mod scenes;
 mod sections;
 mod shapes;

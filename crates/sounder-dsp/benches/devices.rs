@@ -98,7 +98,7 @@ fn devices(c: &mut Criterion) {
 
     // The effects of phase 31, each with its default values. Beat repeat
     // runs with a playing transport, so it records and repeats.
-    let new_effects: [(&str, Box<dyn Device>); 19] = [
+    let new_effects: [(&str, Box<dyn Device>); 21] = [
         (
             "limiter",
             Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
@@ -112,6 +112,16 @@ fn devices(c: &mut Criterion) {
             "saturator",
             Box::new(Saturator::new(RATE, &defaults(&saturator::PARAMS))),
         ),
+        ("saturator 50 % mix", {
+            let mut params = defaults(&saturator::PARAMS);
+            params[saturator::MIX] = 0.5;
+            Box::new(Saturator::new(RATE, &params))
+        }),
+        ("overdrive 50 % mix", {
+            let mut params = defaults(&overdrive::PARAMS);
+            params[overdrive::MIX] = 0.5;
+            Box::new(Overdrive::new(RATE, &params))
+        }),
         (
             "clipper 2x",
             Box::new(Clipper::new(RATE, &defaults(&clipper::PARAMS))),

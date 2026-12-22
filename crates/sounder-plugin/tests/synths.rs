@@ -146,8 +146,7 @@ fn preset_state_loads_into_the_running_plugin() {
         .load_preset_state(owner, sounder_sketch::preset_state(bass).as_bytes())
         .expect("the preset loads");
     assert_eq!(values[sounder_sketch::index::CUTOFF], 300.0);
-    let state =
-        String::from_utf8(host.current_state(owner).unwrap_or_default()).unwrap_or_default();
+    let state = String::from_utf8(host.live_state(owner).unwrap_or_default()).unwrap_or_default();
     assert!(state.lines().any(|line| line == "2 300"), "{state}");
     assert!(
         host.load_preset_state(Owner::Instrument(TrackId(9)), b"")

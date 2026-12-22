@@ -13,10 +13,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use sounder_engine::ChannelTarget;
 use sounder_model::{AutomationOwner, AutomationTarget, DeviceId};
 use sounder_plugin::catalog::{self, Scanner};
-use sounder_plugin::{BuiltinPlugin, Catalog, Owner, PluginStatus, builtin};
+use sounder_plugin::{BuiltinPlugin, Catalog, Owner, OwnerChange, PluginStatus, builtin};
 use sounder_synths::SynthEntry;
 
 use super::{Controller, NoticeKind};
@@ -315,7 +314,8 @@ impl Controller {
         if self.plugin_ref(owner).is_none() {
             return Err("The device is not a plugin.".into());
         }
-        let state = self.plugins.restart(owner);
+        let base = self.plugin_params(owner).unwrap_or_default().to_vec();
+        let state = self.plugins.restart(owner, &base);
         if let (Some(state), Some(plugin)) = (state, self.plugin_ref_mut(owner)) {
             plugin.state = Some(state);
         }
@@ -369,43 +369,64 @@ impl Controller {
             .map_err(|e| format!("Cannot open the window of {title}: {e}."))
     }
 
-    /// Save the current state of each running plugin into the project.
+    /// Save the state of each running plugin into the project, with the
+    /// parameter values of the project: a value that only automation, a clip
+    /// envelope or a modulator moved does not go into the project.
     ///
     /// Call this before a save, an autosave, an export, an engine restart and an
     /// edit that removes or copies a plugin (for undo and for the copy).
     pub(crate) fn store_plugin_states(&mut self) {
-        let (mut devices, mut instruments) = self.project.plugin_models_mut();
-        self.plugins.store_states(&mut devices, &mut instruments);
-        for id in self.project.chain_plugin_ids() {
-            if let Some(state) = self.plugins.current_state(Owner::Chain(id))
-                && let Some(plugin) = self
-                    .project
-                    .chain_instrument_mut(id)
-                    .and_then(|i| i.plugin.as_mut())
+        // An edit in a plugin window can wait in the queue: it is a value of the project.
+        self.take_plugin_changes();
+        for owner in self.plugin_owners() {
+            let Some(state) = self.base_plugin_state(owner) else {
+                continue;
+            };
+            // The same state is not a change of the project.
+            if self
+                .plugin_ref(owner)
+                .is_some_and(|plugin| plugin.state.as_deref() != Some(&state[..]))
+                && let Some(plugin) = self.plugin_ref_mut(owner)
             {
                 plugin.state = Some(state);
             }
         }
     }
 
+    /// Give the state of the running plugin of `owner` with the parameter
+    /// values of the project (see [`sounder_plugin::PluginHost::base_state`]).
+    pub(super) fn base_plugin_state(&mut self, owner: Owner) -> Option<Vec<u8>> {
+        let base = self.plugin_params(owner)?.to_vec();
+        self.plugins.base_state(owner, &base)
+    }
+
+    /// Put the parameter changes that the plugins made, for example in their
+    /// windows, into the project.
+    fn take_plugin_changes(&mut self) {
+        for change in self.plugins.take_changes() {
+            self.keep_plugin_change(change);
+        }
+    }
+
+    /// Put one parameter change of a plugin into the project.
+    fn keep_plugin_change(&mut self, OwnerChange { owner, change }: OwnerChange) {
+        if let Some(value) = self
+            .plugin_params_mut(owner)
+            .and_then(|values| values.get_mut(change.index))
+        {
+            // The plugin has the value already: only the project changes.
+            *value = change.value;
+        }
+    }
+
     /// The owners of all plugins in the project.
     fn plugin_owners(&self) -> Vec<Owner> {
-        let mut owners = Vec::new();
-        let chains = self
+        let mut owners: Vec<Owner> = self
             .project
-            .tracks()
-            .iter()
-            .map(|t| t.devices.as_slice())
-            .chain(self.project.returns().iter().map(|r| r.devices.as_slice()))
-            .chain(self.project.devices(ChannelTarget::Master));
-        for chain in chains {
-            owners.extend(
-                chain
-                    .iter()
-                    .filter(|d| d.plugin.is_some())
-                    .map(|d| Owner::Device(d.id)),
-            );
-        }
+            .plugin_device_ids()
+            .into_iter()
+            .map(Owner::Device)
+            .collect();
         owners.extend(
             self.project
                 .tracks()
@@ -463,19 +484,7 @@ impl Controller {
 
         let (changes, mut restarts) = self.plugins.poll();
         for change in changes {
-            let values = match change.owner {
-                Owner::Device(id) => self.project.device_mut(id).map(|d| &mut d.params),
-                Owner::Chain(id) => self.project.chain_instrument_mut(id).map(|i| &mut i.params),
-                Owner::Instrument(track) => self
-                    .project
-                    .track_mut(track)
-                    .and_then(|t| t.instrument.as_mut())
-                    .map(|i| &mut i.params),
-            };
-            if let Some(value) = values.and_then(|v| v.get_mut(change.change.index)) {
-                // The plugin has the value already: only the project changes.
-                *value = change.change.value;
-            }
+            self.keep_plugin_change(change);
         }
         for (owner, params) in self.plugins.take_param_updates() {
             let place = match owner {

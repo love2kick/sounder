@@ -14,7 +14,7 @@ use sounder_core::midi::{BEND_CENTER, BEND_MAX, ControlKind, MPE_BEND_RANGE};
 use sounder_dsp::TransportInfo;
 
 use crate::host::SounderHost;
-use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, ParamChange, Runner};
+use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, EchoFilter, ParamChange, Runner};
 
 /// The audio processor and the buffers of a running CLAP plugin.
 pub(crate) struct ClapRunner {
@@ -24,6 +24,7 @@ pub(crate) struct ClapRunner {
     /// The number of input channels (0, 1 or 2) and output channels (1 or 2).
     channels: (usize, usize),
     changes: Producer<ParamChange>,
+    echo: EchoFilter,
     in_ports: AudioPorts,
     out_ports: AudioPorts,
     events: EventBuffer,
@@ -39,6 +40,7 @@ impl ClapRunner {
         param_ids: Vec<ClapId>,
         channels: (usize, usize),
         changes: Producer<ParamChange>,
+        echo: EchoFilter,
     ) -> Self {
         let (inputs, outputs) = channels;
         Self {
@@ -46,6 +48,7 @@ impl ClapRunner {
             param_ids,
             channels,
             changes,
+            echo,
             in_ports: AudioPorts::with_capacity(inputs.max(1), 1),
             out_ports: AudioPorts::with_capacity(outputs.max(1), 1),
             events: EventBuffer::with_capacity(EVENT_CAPACITY),
@@ -71,7 +74,9 @@ impl ClapRunner {
             let Some(id) = change.param_id() else {
                 continue;
             };
-            if let Some(index) = self.param_ids.iter().position(|p| *p == id) {
+            if let Some(index) = self.param_ids.iter().position(|p| *p == id)
+                && self.echo.is_edit(index, change.value() as f32)
+            {
                 // A full queue drops the change: the UI thread reads it late.
                 let _ = self.changes.push(ParamChange {
                     index,
@@ -80,6 +85,7 @@ impl ClapRunner {
             }
         }
         self.out_events.clear();
+        self.echo.next_block();
     }
 }
 
@@ -88,6 +94,7 @@ impl Runner for ClapRunner {
         if let Some(id) = self.param_ids.get(index).copied() {
             let event = ParamValueEvent::new(frame, id, Pckn::match_all(), f64::from(value));
             self.push_event(&event);
+            self.echo.sent(index, value);
         }
     }
 

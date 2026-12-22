@@ -4,15 +4,15 @@
 //! is asymmetric, so it makes even harmonics too. A DC blocker removes the
 //! offset that the asymmetry makes. The curve runs at twice the sample rate
 //! (see [`crate::Oversampler2x`]): the device has a latency of [`LATENCY`] frames.
+//! The dry path of the mix has the delay of the oversampler ([`DryDelay`]).
 
 use sounder_core::level::db_to_gain;
 
 use super::{OnePole, Ramps, mix};
 use crate::approx;
-use crate::delay::DelayLine;
 use crate::device::Device;
 use crate::filter::{Svf, SvfCoefficients};
-use crate::oversample::{self, Oversampler2x};
+use crate::oversample::{self, DryDelay, Oversampler2x};
 use crate::param::{ParamInfo, Unit};
 
 /// The parameter index of the low edge of the band-pass.
@@ -28,7 +28,7 @@ pub const OUTPUT: usize = 4;
 /// The parameter index of the dry and wet mix.
 pub const MIX: usize = 5;
 
-/// The latency of the overdrive in frames: the delay of the oversampler.
+/// The latency of the overdrive in frames: the delay of the oversampler, up to a whole frame.
 pub const LATENCY: u32 = oversample::LATENCY as u32;
 
 /// The bias that makes the curve asymmetric.
@@ -70,7 +70,7 @@ pub struct Overdrive {
     /// Tells that each input so far had the same left and right sample: the
     /// right channel state is then the left one, and only the left one runs.
     mono: bool,
-    dry: DelayLine,
+    dry: DryDelay,
 }
 
 impl Overdrive {
@@ -84,7 +84,7 @@ impl Overdrive {
             dc: OnePole::coefficient(DC_CUTOFF, rate),
             gains: (1.0, 1.0),
             mono: true,
-            dry: DelayLine::new(LATENCY as usize),
+            dry: DryDelay::new(),
         };
         device.update_filters();
         device
@@ -149,8 +149,9 @@ impl Device for Overdrive {
             let [first, second] = &mut self.channels;
             (run(first, left), run(second, right))
         };
-        let dry = self.dry.process(left, right);
-        mix(dry, wet, self.ramps.get(MIX))
+        let amount = self.ramps.get(MIX);
+        let dry = self.dry.process(left, right, amount);
+        mix(dry, wet, amount)
     }
 
     fn latency(&self) -> u32 {
@@ -160,7 +161,7 @@ impl Device for Overdrive {
     fn reset(&mut self) {
         self.channels = [Channel::default(); 2];
         self.mono = true;
-        self.dry = DelayLine::new(LATENCY as usize);
+        self.dry.reset();
     }
 }
 
@@ -221,6 +222,17 @@ mod tests {
         let low = rms(&run(&[(LOW, 1_000.0)], 40.0, 0.5)[9_600..]);
         let mid = rms(&run(&[(LOW, 1_000.0)], 2_000.0, 0.5)[9_600..]);
         assert!(low < mid * 0.2, "{low} {mid}");
+    }
+
+    /// The dry path has the delay of the oversampler: 14.5 frames.
+    #[test]
+    fn the_dry_path_has_the_delay_of_the_curve() {
+        let out = run(&[(MIX, 0.0)], 10_000.0, 0.5);
+        let delay = LATENCY as f64 - 0.5;
+        for (n, y) in out.iter().enumerate().skip(1_000).take(100) {
+            let x = 0.5 * (std::f64::consts::TAU * 10_000.0 * (n as f64 - delay) / 48_000.0).sin();
+            assert!((f64::from(*y) - x).abs() < 0.005, "frame {n}: {y} {x}");
+        }
     }
 
     #[test]

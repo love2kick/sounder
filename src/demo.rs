@@ -89,7 +89,8 @@ mod tests {
             assert!(project.tracks().iter().any(|t| t.slots[scene].is_some()));
         }
         let chords = project.tracks().iter().find(|t| t.is_midi()).unwrap();
-        assert!(chords.armed);
+        // The demo file is older than version 25: its MIDI arm is dropped (F-2).
+        assert!(!chords.armed);
         assert!(
             chords
                 .automation

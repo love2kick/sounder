@@ -136,7 +136,9 @@ libc.workspace = true
 getrandom.workspace = true
 
 [dev-dependencies]
+clack-host = { workspace = true, features = ["clack-plugin"] }
 hound.workspace = true
+sounder-test-plugins.workspace = true
 egui_kittest = { version = "0.38.0", features = ["eframe"] }
 rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 tokio = { workspace = true, features = ["rt", "macros", "process"] }

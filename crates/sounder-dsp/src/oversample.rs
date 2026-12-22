@@ -150,6 +150,82 @@ impl Oversampler2x {
     }
 }
 
+/// The taps of [`DryDelay`]. An even number: the center is between two samples.
+const DRY_TAPS: usize = 30;
+
+/// The dry path of a mix next to an [`Oversampler2x`], for a stereo signal.
+///
+/// The peak of one oversampler pass is at [`LATENCY`] frames less half a
+/// frame: 14.5 frames. A delay of whole frames next to it cancels a part of
+/// the high frequencies in the mix. This delay has exactly 14.5 frames: a
+/// windowed sinc that reads between the samples. It passes up to about 20 kHz
+/// at 48 kHz without a change of the level.
+#[derive(Debug, Clone)]
+pub struct DryDelay {
+    taps: [f32; DRY_TAPS],
+    history: [History<DRY_TAPS>; 2],
+}
+
+impl Default for DryDelay {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DryDelay {
+    /// Make a delay with an empty history.
+    pub fn new() -> Self {
+        let center = (DRY_TAPS - 1) as f32 * 0.5;
+        let mut taps = [0.0; DRY_TAPS];
+        for (i, tap) in taps.iter_mut().enumerate() {
+            // The center is between two taps: `x` is never 0.
+            let x = PI * (i as f32 - center);
+            let window = (x / DRY_TAPS as f32).cos().powi(2);
+            *tap = x.sin() / x * window;
+        }
+        let sum: f32 = taps.iter().sum();
+        taps.iter_mut().for_each(|tap| *tap /= sum);
+        Self {
+            taps,
+            history: [History::EMPTY; 2],
+        }
+    }
+
+    /// Put one frame in and give the dry frame for the mix `mix` (1 is only wet).
+    ///
+    /// At `mix` 1 the dry frame has no part in the sound. It then comes from
+    /// a delay of [`LATENCY`] whole frames, which costs nothing: the rounding
+    /// of the mix is the same as in the versions before this delay.
+    pub fn process(&mut self, left: f32, right: f32, mix: f32) -> (f32, f32) {
+        let [first, second] = &mut self.history;
+        first.push(left);
+        second.push(right);
+        if mix >= 1.0 {
+            return (first.last()[LATENCY], second.last()[LATENCY]);
+        }
+        (
+            dot(&self.taps, first.last()),
+            dot(&self.taps, second.last()),
+        )
+    }
+
+    /// Clear the history.
+    pub fn reset(&mut self) {
+        self.history = [History::EMPTY; 2];
+    }
+}
+
+/// Give the dot product of the taps of a [`DryDelay`] with a history.
+#[inline]
+fn dot(taps: &[f32; DRY_TAPS], samples: &[f32]) -> f32 {
+    // Four partial sums: the compiler can keep them in one vector register.
+    let mut sums = [0.0_f32; 4];
+    for (k, (tap, x)) in taps.iter().zip(samples).enumerate() {
+        sums[k % 4] += tap * x;
+    }
+    (sums[0] + sums[1]) + (sums[2] + sums[3])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +312,48 @@ mod tests {
             .max_by(|a, b| a.1.total_cmp(b.1))
             .map(|(i, _)| i);
         assert_eq!(peak, Some(LATENCY));
+    }
+
+    /// A mix of the oversampler path and the dry path keeps the level of a
+    /// sine: no frequency cancels. With a dry delay of whole frames, 15 kHz
+    /// loses 1.1 dB at the mix 50 %.
+    #[test]
+    fn dry_delay_is_in_phase_with_the_oversampler() {
+        for hz in [100.0, 1_000.0, 5_000.0, 9_000.0, 15_000.0] {
+            let mut over = Oversampler2x::new();
+            let mut dry = DryDelay::new();
+            let mut last = 0.0_f32;
+            let mut wet_peak = 0.0_f32;
+            let mut dry_peak = 0.0_f32;
+            for n in 0..9_600 {
+                let x = (2.0 * PI * hz * n as f32 / RATE).sin();
+                let wet = over.process(x, |x| x);
+                let (d, right) = dry.process(x, x, 0.5);
+                assert_eq!(d, right);
+                if n > 100 {
+                    last = last.max((wet - d).abs());
+                    wet_peak = wet_peak.max(wet.abs());
+                    dry_peak = dry_peak.max(d.abs());
+                }
+            }
+            // 15 kHz has few samples for each period: the peak is a little low.
+            assert!((dry_peak - 1.0).abs() < 0.02, "{hz} Hz: {dry_peak}");
+            // The rest is the level of the two paths: no phase error adds to it.
+            let level = (dry_peak - wet_peak).abs();
+            assert!(last < level + 0.02, "{hz} Hz: {last}, level {level}");
+        }
+    }
+
+    #[test]
+    fn dry_delay_at_full_mix_is_a_delay_of_whole_frames() {
+        let mut dry = DryDelay::new();
+        for n in 0..100 {
+            let out = dry.process(n as f32, -(n as f32), 1.0);
+            let expected = n.max(LATENCY) - LATENCY;
+            assert_eq!(out, (expected as f32, -(expected as f32)));
+        }
+        dry.reset();
+        assert_eq!(dry.process(1.0, 1.0, 1.0), (0.0, 0.0));
     }
 
     #[test]

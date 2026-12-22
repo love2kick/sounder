@@ -12,6 +12,7 @@ sounder-core.workspace = true
 sounder-dsp.workspace = true
 sounder-engine.workspace = true
 sounder-model.workspace = true
+sounder-synths.workspace = true
 
 clack-extensions = { workspace = true, features = [
     "audio-ports",
@@ -43,7 +44,6 @@ sounder-fm6.workspace = true
 sounder-modkit.workspace = true
 sounder-workstation.workspace = true
 sounder-sketch.workspace = true
-sounder-synths.workspace = true
 sounder-test-plugins.workspace = true
 
 [lints]

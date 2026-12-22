@@ -108,7 +108,7 @@ fn plugin_state_keeps_the_voice_and_its_name() {
     let owner = Owner::Instrument(TrackId(1));
     let mut synth = host.instrument(TrackId(1), &model, RATE);
     play(&mut synth, 512);
-    let state = host.current_state(owner).expect("a state");
+    let state = host.live_state(owner).expect("a state");
     let voice = state_voice(&String::from_utf8_lossy(&state)).expect("a synth state");
     assert_eq!(voice, patch.voice());
     assert_eq!(voice.name(), patch.name);
@@ -139,7 +139,7 @@ fn the_matrix_table_waves_and_kit_routes_play_without_allocation() {
             play(&mut synth, 48_000);
         });
         assert!(peak > 0.02 && peak < 2.0, "{}: {peak}", preset.name);
-        let saved = host.current_state(owner).expect("a state");
+        let saved = host.live_state(owner).expect("a state");
         assert_eq!(
             sounder_synths::kit::decode_kit(&String::from_utf8_lossy(&saved)),
             preset.kit

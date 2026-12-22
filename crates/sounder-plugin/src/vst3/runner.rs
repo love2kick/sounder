@@ -15,7 +15,7 @@ use vst3::Steinberg::kResultOk;
 use vst3::{ComPtr, ComWrapper};
 
 use super::com::{EventList, ParamChanges};
-use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, ParamChange, Runner};
+use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, EchoFilter, ParamChange, Runner};
 
 /// The number of MIDI controller numbers that a plugin can map: the 128
 /// controllers, channel pressure (128) and pitch bend (129).
@@ -76,6 +76,7 @@ pub(crate) struct Vst3Runner {
     /// The side-chain input of the next block: left and right.
     side: [Vec<f32>; 2],
     changes: Producer<ParamChange>,
+    echo: EchoFilter,
     processing: bool,
 }
 
@@ -101,6 +102,7 @@ impl Vst3Runner {
         side_bus: Option<usize>,
         sample_rate: u32,
         changes: Producer<ParamChange>,
+        echo: EchoFilter,
     ) -> Self {
         let buffers = |buses: &Vec<Bus>| -> Vec<AudioBusBuffers> {
             buses
@@ -142,6 +144,7 @@ impl Vst3Runner {
             side_bus,
             side: [vec![0.0; BLOCK_FRAMES], vec![0.0; BLOCK_FRAMES]],
             changes,
+            echo,
             processing: false,
         }
     }
@@ -228,16 +231,18 @@ impl Vst3Runner {
     fn read_output_changes(&mut self) {
         let params = &self.params;
         let changes = &mut self.changes;
+        let echo = &mut self.echo;
         self.out_changes.drain(|id, value| {
             if let Some(index) = params.iter().position(|p| p.id == id) {
                 let param = params[index];
-                // A full queue drops the change: the UI thread reads it late.
-                let _ = changes.push(ParamChange {
-                    index,
-                    value: param.min + value as f32 * param.range,
-                });
+                let value = param.min + value as f32 * param.range;
+                if echo.is_edit(index, value) {
+                    // A full queue drops the change: the UI thread reads it late.
+                    let _ = changes.push(ParamChange { index, value });
+                }
             }
         });
+        self.echo.next_block();
     }
 }
 
@@ -246,6 +251,7 @@ impl Runner for Vst3Runner {
         if let Some(param) = self.params.get(index) {
             let normalized = f64::from(((value - param.min) / param.range).clamp(0.0, 1.0));
             self.in_changes.add(param.id, frame as i32, normalized);
+            self.echo.sent(index, value);
         }
     }
 

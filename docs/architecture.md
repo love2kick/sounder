@@ -580,7 +580,10 @@ Synth version 2 tracks: about half of the audio work):
 - **The oversampler** of the drive effects uses the polyphase form of its
   half-band filter: 33 products for each sample instead of 93. The drive and
   the saturator use `approx::tanh_fine` (error under 2e-6), keep their gains
-  until a value moves, and run one channel for a mono input.
+  until a value moves, and run one channel for a mono input. The delay of the
+  oversampler is 14.5 frames, and the reported latency is 15. Below 100 % mix
+  the dry path goes through `DryDelay` (a sinc filter with a delay of 14.5
+  frames). At 100 % mix it is a delay of 15 frames that cancels.
 - **Ring buffers** go to the next index with a compare instead of `%`.
 
 The time shaper (`effects/time_shaper.rs`) has no clock. Its output is a
@@ -975,6 +978,19 @@ expressions use the pitch as the note ID.
    `MissingPlugin` stand-in: an effect passes the signal through, an
    instrument is silent.
 8. The export makes its own `PluginHost` with new instances of the plugins.
+   The project has two copies of a value: the parameter list and the plugin
+   state. The parameter list has the value that the user set (the base value).
+   The state of a running plugin has the value that plays, also when
+   automation moved it. `Controller::store_plugin_states` thus asks
+   for `PluginHost::base_state`, which puts the base values into the state:
+   - A Sounder synth: the lines of its text state (`params::with_values`).
+   - Another plugin with a moved value (`KnownValues`): a temporary instance
+     loads the state, gets the base values and saves. A plugin process does it itself.
+
+   `live_state` gives the raw state. Use it only to load it into the same
+   plugin again. A report of a plugin that repeats a value from Sounder is not
+   an edit (`EchoFilter`). At the start, a CLAP plugin gets the values that
+   differ from its state before the first block (`flush_values`).
 
 9. Each plugin block gets the transport at its first frame: tempo, song
    position in quarter notes, bar start, time signature and play state.
@@ -1381,6 +1397,9 @@ the test program `sounder-plugin-host`.
 - Version 25 (phase 136) adds `offsets` to the notes: the pitch, pan and decay
   change of a drum hit (`NoteOffsets`). A note of an older file has no
   offsets and sounds the same. A version 24 build cannot open a version 25 file.
+  Since phase 137, `migrate` turns off the arm of the MIDI tracks of a file of
+  version 24 or older: before phase 130 the selection of a MIDI track armed
+  it. Audio tracks keep their arm. Templates, autosaves and backups use the same path.
 - A track preset (`.soundertrack`, `sounder-model/src/track_preset.rs`) is a
   project file, with the same versions and `migrate`. Its first track is the
   preset. Its other tracks and its return tracks are empty and give only the

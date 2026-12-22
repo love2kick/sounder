@@ -19,7 +19,7 @@ use super::com::{ComponentHandler, HostApplication, MemoryStream, wstring};
 use super::module::Module;
 use super::runner::{Bus, MIDI_CONTROLLERS, NO_PARAM, Vst3Runner};
 use crate::PluginError;
-use crate::processor::{BLOCK_FRAMES, ParamChange, Role};
+use crate::processor::{BLOCK_FRAMES, EchoFilter, KnownValues, ParamChange, Role, Runner as _};
 
 /// The largest number of steps of a parameter whose step names the host reads.
 const MAX_STEP_NAMES: i32 = 32;
@@ -260,10 +260,15 @@ impl Vst3Instance {
         }
     }
 
-    /// Give the parameter edits of the controller since the last call (as
-    /// parameter ID and normalized value) and the restart flags.
-    pub(crate) fn poll(&self) -> (Vec<(ParamID, f64)>, i32) {
-        (self.handler.take_edits(), self.handler.take_restart())
+    /// Give the parameter edits of the controller since the last call:
+    /// parameter ID and normalized value.
+    pub(crate) fn take_edits(&self) -> Vec<(ParamID, f64)> {
+        self.handler.take_edits()
+    }
+
+    /// Give the restart flags since the last call.
+    pub(crate) fn take_restart(&self) -> i32 {
+        self.handler.take_restart()
     }
 
     fn component_state(&self) -> Option<Vec<u8>> {
@@ -345,13 +350,6 @@ impl Vst3Instance {
         Ok(())
     }
 
-    /// Give the component state and the controller state separately, for a `.vstpreset` file.
-    pub(crate) fn state_parts(&self) -> Option<(Vec<u8>, Vec<u8>)> {
-        let bytes = self.save_state()?;
-        let (component, controller) = unpack_state(&bytes)?;
-        Some((component.to_vec(), controller.to_vec()))
-    }
-
     /// Activate the plugin for `sample_rate` and give its runner and its latency.
     ///
     /// # Errors
@@ -363,6 +361,7 @@ impl Vst3Instance {
         role: Role,
         params: &[PluginParam],
         changes: rtrb::Producer<ParamChange>,
+        known: Arc<KnownValues>,
     ) -> Result<(Vst3Runner, u32), PluginError> {
         let inputs = self.buses(MediaTypes_::kAudio as i32, BusDirections_::kInput as i32);
         let outputs = self.buses(MediaTypes_::kAudio as i32, BusDirections_::kOutput as i32);
@@ -468,8 +467,43 @@ impl Vst3Instance {
             side_bus,
             sample_rate,
             changes,
+            EchoFilter::new(known, params.iter().map(|p| p.max - p.min)),
         );
         Ok((runner, latency))
+    }
+
+    /// Give the parameters `values` (index in `params` and value) to this
+    /// instance that does not run yet: to the controller, and to the
+    /// component with one silent block. The instance is not active after it.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the plugin does not activate or process.
+    pub(crate) fn apply_values(
+        &mut self,
+        role: Role,
+        sample_rate: u32,
+        params: &[PluginParam],
+        values: &[(usize, f32)],
+    ) -> Result<(), PluginError> {
+        let (changes, _reports) = rtrb::RingBuffer::new(params.len().max(1));
+        let known = KnownValues::new(params.len());
+        let (mut runner, _) = self.activate(sample_rate, role, params, changes, known)?;
+        for (index, value) in values {
+            runner.param(0, *index, *value);
+            if let Some(param) = params.get(*index) {
+                self.set_controller_value(param, *value);
+            }
+        }
+        let silence = || [vec![0.0; BLOCK_FRAMES], vec![0.0; BLOCK_FRAMES]];
+        let done = runner.run(&mut silence(), &mut silence(), None);
+        drop(runner);
+        self.deactivate();
+        if done {
+            Ok(())
+        } else {
+            Err(PluginError::Load("the plugin did not process".into()))
+        }
     }
 
     /// Give the channel count of a bus after the arrangement.

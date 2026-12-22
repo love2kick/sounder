@@ -1029,6 +1029,14 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
     if file.version < 6 {
         pad_outputs_to_chains(file);
     }
+    if file.version < 25 {
+        // Before phase 130 the selection of a MIDI track armed it: the arm of
+        // such a file is not a wish of the user. An audio track has its arm
+        // only from its button.
+        for track in file.tracks.iter_mut().filter(|t| t.midi) {
+            track.armed = false;
+        }
+    }
     file.version = FORMAT_VERSION;
     Ok(())
 }
@@ -2238,6 +2246,35 @@ mod tests {
         let read = ProjectFile::from_text(&text).unwrap();
         assert_eq!(read.version, FORMAT_VERSION);
         assert_eq!(notes(&read.into_project(None).project), [plain]);
+    }
+
+    /// F-2: the selection of a MIDI track armed it before phase 130.
+    #[test]
+    fn a_version_24_file_drops_the_arm_of_its_midi_tracks() {
+        let mut project = Project::new();
+        let midi = project.add_midi_track("Chords", None);
+        let audio = project.add_track("Vocal");
+        for id in [midi, audio] {
+            project.track_mut(id).unwrap().armed = true;
+        }
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let armed = |text: &str| -> Vec<bool> {
+            let project = ProjectFile::from_text(text)
+                .unwrap()
+                .into_project(None)
+                .project;
+            project.tracks().iter().map(|t| t.armed).collect()
+        };
+        assert_eq!(armed(&text), [true, true], "a new file keeps each arm");
+        let version = |n: u32| {
+            text.replace(
+                &format!("version: {FORMAT_VERSION}"),
+                &format!("version: {n}"),
+            )
+        };
+        assert_eq!(armed(&version(24)), [false, true]);
+        assert_eq!(armed(&version(3)), [false, true]);
     }
 
     #[test]

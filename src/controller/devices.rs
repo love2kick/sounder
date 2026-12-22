@@ -412,6 +412,19 @@ impl Controller {
     }
 
     /// The parameter values of a plugin device or a plugin instrument.
+    pub(super) fn plugin_params(&self, owner: Owner) -> Option<&[f32]> {
+        match owner {
+            Owner::Device(id) => self.project.device(id).map(|d| &d.params[..]),
+            Owner::Chain(id) => self.project.chain_instrument(id).map(|i| &i.params[..]),
+            Owner::Instrument(track) => self
+                .project
+                .track(track)
+                .and_then(|t| t.instrument.as_ref())
+                .map(|i| &i.params[..]),
+        }
+    }
+
+    /// The parameter values of a plugin device or a plugin instrument, for a change.
     pub(super) fn plugin_params_mut(&mut self, owner: Owner) -> Option<&mut Vec<f32>> {
         match owner {
             Owner::Device(id) => self.project.device_mut(id).map(|d| &mut d.params),

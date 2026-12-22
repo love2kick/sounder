@@ -99,18 +99,39 @@ pub(super) fn toolbar(
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.weak(format!(
-                "{} notes, {} selected",
-                midi.notes().len(),
-                state.selection.len(),
-            ));
+            note_counter(ui, midi.notes().len(), state.selection.len());
             let pitches: Vec<u8> = state.selection.iter().map(|n| n.pitch).collect();
-            if let Some(chord) = sounder_model::transform::chord_name(&pitches) {
+            if let Some(chord) = sounder_model::transform::chord_name(&pitches)
+                && fits(ui, &chord)
+            {
                 ui.label(RichText::new(chord).strong())
                     .hint("The chord of the selected notes");
             }
         });
     });
+}
+
+/// Show the count of the notes and of the selected notes. In a narrow
+/// toolbar the text is short, and without room it does not show: it never
+/// covers a control.
+fn note_counter(ui: &mut Ui, notes: usize, selected: usize) {
+    let texts = [
+        format!("{notes} notes, {selected} selected"),
+        format!("{notes} / {selected}"),
+    ];
+    if let Some(text) = texts.into_iter().find(|text| fits(ui, text)) {
+        ui.weak(text)
+            .hint("The notes of the clip, and the selected notes");
+    }
+}
+
+/// Tell if `text` in the body style has room in the rest of the row of `ui`.
+fn fits(ui: &Ui, text: &str) -> bool {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, ui.visuals().text_color());
+    galley.size().x <= ui.available_width()
 }
 
 /// The grid menu: the grid steps, "Auto" and the triplet switch.
