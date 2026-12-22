@@ -470,6 +470,11 @@ Phase 82 made the window cheap while nothing moves:
   The views share one tempo map for each change of the project. The notes of a
   MIDI clip in the Arrangement view are one cached mesh. The list of automation
   targets is made only in the open "A" menu.
+- **The voice dots stop with the sound** (phase 129). A synth panel draws at 30
+  frames a second while the synth sounds. When the synth reports no voice and a
+  level under -90 dB, the controller drops the notes that ended, and the window
+  goes back to its idle frame. Before, a note kept these frames for 12 s after
+  its end.
 
 Phase 83 made big projects (64 tracks, 64 × 16 slots, 200 clips) like the demo:
 

@@ -5224,6 +5224,61 @@ fn frame_budget() {
     assert!(over.is_empty(), "over the budget: {over:?}");
 }
 
+/// Phase 129 (S-10): a synth panel draws at the rate of the voice dots only
+/// while its synth sounds. A note and its release ask for frames, a silent
+/// synth waits for the idle frame of the window.
+#[test]
+fn a_synth_panel_draws_frames_only_while_its_synth_sounds() {
+    use sounder_engine::InstrumentStatus;
+    let delay = |harness: &Harness<'static, SounderApp>| {
+        harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+    let idle = Duration::from_secs(1);
+    let quiet = InstrumentStatus {
+        peak: 0.0,
+        voices: 0,
+        notes: false,
+        load: 0.0,
+        display: 0.0,
+        held: 0,
+        started: 0,
+    };
+    let note = InstrumentStatus {
+        voices: 1,
+        notes: true,
+        held: 1 << 60,
+        started: 1 << 60,
+        ..quiet
+    };
+    let release = InstrumentStatus { peak: 0.2, ..quiet };
+    let mut harness = window();
+    each_synth(&mut harness, |harness, track, synth| {
+        // Synth (classic) has no voice dots.
+        if synth == "Synth" {
+            return;
+        }
+        wait_for(harness, &format!("{synth}: an idle panel"), |h| {
+            delay(h) > idle
+        });
+        controller_mut(harness).report_instrument(track, note);
+        frames(harness, 2);
+        assert!(
+            delay(harness) < Duration::from_millis(40),
+            "{synth}: a note"
+        );
+        // The release sounds: the dots of the ended note still move.
+        controller_mut(harness).report_instrument(track, release);
+        frames(harness, 2);
+        assert!(
+            delay(harness) < Duration::from_millis(40),
+            "{synth}: a release"
+        );
+        controller_mut(harness).report_instrument(track, quiet);
+        frames(harness, 2);
+        assert!(delay(harness) > idle, "{synth}: silent after the note");
+    });
+}
+
 /// Give the controls inside `area` as (role and label, rectangle), in the
 /// order of the AccessKit tree. Texts are left out: their width follows
 /// their text, but no control may move with it.

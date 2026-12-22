@@ -30,8 +30,9 @@ pub const WAVE_SAMPLES: usize = 4096;
 /// The level under which the scope sees silence (about -90 dB).
 const SILENCE: f32 = 3.2e-5;
 
-/// The time after a note end that the voice playheads keep the note: longer
-/// than the longest release of the synths.
+/// The longest time after a note end that the voice playheads keep the note:
+/// longer than the longest release of the synths. A silent instrument drops
+/// its ended notes at once.
 const RELEASED_KEEP: Duration = Duration::from_secs(12);
 
 /// The most notes of one track that the voice playheads keep.
@@ -189,6 +190,12 @@ impl Feedback {
         if status.held | status.started != 0 || self.spans.contains_key(&track) {
             let spans = self.spans.entry(track).or_default();
             update_spans(spans, status.started, status.held, Instant::now());
+            if status.voices == 0 && status.started == 0 && status.peak < SILENCE {
+                // The release is over: the window needs no more frames for
+                // the voice playheads. A plugin counts only its held notes,
+                // so the level tells if a release still sounds.
+                spans.retain(|span| span.off.is_none());
+            }
             if spans.is_empty() {
                 self.spans.remove(&track);
             }
@@ -407,6 +414,34 @@ mod tests {
         );
         assert!(controller.midi_activity(track));
         assert_eq!(controller.instrument_status(track).unwrap().voices, 2);
+    }
+
+    #[test]
+    fn a_silent_instrument_keeps_no_ended_notes() {
+        let mut controller = offline_controller();
+        let track = TrackId(3);
+        let status = |held, started, voices, peak| InstrumentStatus {
+            peak,
+            voices,
+            notes: started != 0,
+            load: 0.0,
+            display: 0.0,
+            held,
+            started,
+        };
+        let note = 1 << 60;
+        controller.report_instrument(track, status(note, note, 1, 0.0));
+        // A held note stays, also while it is silent (a slow attack).
+        controller.report_instrument(track, status(note, 0, 0, 0.0));
+        assert_eq!(controller.voice_times(track).len(), 1);
+        // The release of a plugin counts no voice but sounds.
+        controller.report_instrument(track, status(0, 0, 0, 0.2));
+        assert!(controller.voice_times(track)[0].off.is_some());
+        // The release of a built-in synth has a voice.
+        controller.report_instrument(track, status(0, 0, 1, 0.0));
+        assert_eq!(controller.voice_times(track).len(), 1);
+        controller.report_instrument(track, status(0, 0, 0, 0.0));
+        assert!(controller.voice_times(track).is_empty());
     }
 
     #[test]
