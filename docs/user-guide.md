@@ -141,8 +141,8 @@ The window has six parts:
    - The Session view: a grid of clip slots. See "Session view" below.
    - The Arrangement view: the timeline. See "Arrangement view" below.
    - The mixer: one channel strip for each track. The return tracks and the
-     master stay at the right while the tracks scroll. "Narrow" in the tab bar
-     shows more strips (see [Mixer](#6-mixer)).
+     master stay at the right while the tracks scroll. "Routing" in the tab bar
+     shows the routing of all strips (see [Mixer](#6-mixer)).
 4. The detail area above the status bar, at the right of the browser, with two tabs:
    - "Devices": the devices of one channel (see
      [Effects and plugins](#9-effects-and-plugins)).
@@ -232,7 +232,8 @@ of a new drum machine.
 The selected track has a frame in its track color in the Session view. A
 click on a track header, a click on a mixer strip or the arm of a track
 selects the track. The device panel then shows the selected track, and the
-Session view scrolls to it.
+Session view scrolls to it. In the mixer you can also select a return track or
+the master (see [Mixer](#6-mixer)).
 
 Transport bar, from left to right:
 
@@ -490,7 +491,7 @@ current state. Edits in gray and italics are redo steps.
 
 Sounder connects MIDI controllers and computer keys to controls:
 
-- **MIDI learn**: right-click a knob, a fader, a pan control, a mute or solo
+- **MIDI learn**: right-click a knob, a fader, a pan control, a send, a mute or solo
   button, a scene or a clip slot, then click "MIDI learn". Move a controller
   or press a button on your MIDI device.
 - **Key map**: right-click the same controls, then click "Map computer key".
@@ -1526,27 +1527,61 @@ While the clip plays, a green line shows the play position on the waveform.
 
 ## 6. Mixer
 
-The Mixer view shows one channel strip for each track. The return tracks and
-the master are at the right of the line: they keep their place while the
-tracks scroll. See [The window](#3-the-window) for the controls of a strip.
+The Mixer view has three areas: "Tracks", "Shared effects (returns)" and
+"Master". The return tracks and the master keep their place while the tracks
+scroll. The strips are 70 to 112 points wide: they get narrower until all
+channels fit. In a window of 1900 points with the browser, 22 channels fit. In a
+window of 1400 points, about 15 channels fit.
 
-"Narrow" (in the tab bar while the Mixer shows) makes the strips 72 to 84
-points wide: the name, M, S, the fader, the meter and the volume value. In a
-window of 1920 points with the browser, 22 channels fit. In a window of 1400
-points, 15 channels fit. Click "⋯" in a strip to show all its controls in
-place: the pan, the routing, the devices and the sends. A second click makes it
-narrow again. Sounder keeps "Narrow" in the settings.
+All strips have the same parts in the same lines, from the top:
 
-The faders are in one line and take the free height.
+| Part | What it shows and does |
+|------|------------------------|
+| Color and name | The track color, the handle (⠿) and the name. A dot at the name is a heavy CPU load. |
+| Instrument | The MIDI activity, the badge and the instrument. A click shows the instrument in the device panel. An arrow (→) tells that the track has a changed routing: the pointer on it names the settings, a click shows the routing. |
+| Effects | A click on the name of an effect shows it in the device panel. A click on its dot turns the effect off or on. A right-click opens the menu of the effect. A low mixer has one line, for example "4 effects": click it for the list. |
+| Sends | One bar for each return track, in the color of the return track. Drag it to the side (Shift: fine steps). A double-click turns the send off. Right-click it for the exact level, "Pre-fader" and MIDI learn. A "•" marks a pre-fader send. |
+| Pan | Drag it to the side. Double-click: center. Right-click it for the exact value and MIDI learn. |
+| M, S, ● | Mute, solo and arm. A group track, a return track and the master have no ●. |
+| Fader and meter | The volume and the level. Double-click the fader: 0 dB. The meter goes from -48 dB to +6 dB. |
+| Values | The volume and the held peak in dB. The peak is red over 0 dB, and the meter then has a red mark at the top. A click on the peak clears it, a double-click clears the peaks of all channels. |
+
+- A return track names the tracks that send to it ("from Snare, Amen"). When you
+  select a return track or put the pointer on it, the sends that go to it get a
+  frame. Click "+" over the return tracks to add one, and "+ Effect" to give an
+  empty return track its effect.
+- The master shows the limiter ("Lim": how much it lowers the level now), the
+  loudness ("LUFS") and the true peak ("dBTP").
+- The tracks of a group stand under a band with the name of the group. Click the
+  band to select the group, and ▾ or ▸ to fold it.
+- An empty project has the buttons "+ MIDI track" and "+ Audio track". When there
+  is room, "+ Track" comes after the last strip.
+
+**Select a channel.** Click a free place, the name or the color of a strip. This
+works for tracks, groups, return tracks and the master. The strip gets a frame and
+the device panel shows the channel. A double-click also opens the device panel. A
+fader, a send, the pan, M, S and the dot of an effect do not select. "●" selects the
+track, because the keys then play it.
+
+| Key (Mixer) | Function |
+|-------------|----------|
+| Left, Right | Select the channel before or after. |
+| Up, Down    | Change the volume of the selected channel by 1 dB, with Shift by 0.1 dB. Many key presses in a row are one undo step. |
+| Delete      | Delete the selected track. A selected return track or the master stays. |
+
+The keys work while the status bar shows "Edit keys: Mixer". With a return track or
+the master selected, the computer keyboard still plays the track that it played
+before. Ctrl+D copies no channel: use "Duplicate track" in the menu of the strip. The
+project keeps the selected track, but not a selected return track or master.
+
+**Routing.** "Routing" (in the tab bar while the Mixer shows) shows five more lines in
+all strips: the output, the monitor (In, Auto, Off), the inputs (and the MIDI output),
+the track delay, and the crossfader side (A, B) with the CPU load. The master has the
+crossfader there. Sounder keeps "Routing" in the settings.
 
 A strip has no remove button. To delete a track, right-click its strip and
-click "Delete the track". Ctrl+Z brings it back.
-
-When the view is short (the detail area at "M" or "L"), each strip puts the
-routing, the devices and the sends into the fold "▸ Routing and sends", and
-the fader gets the rest of the height, at least 120 points. Click the fold to
-open it. With the detail area hidden, the strips show all parts. A strip that
-does not fit scrolls: the scroll bars show at the right and at the bottom.
+click "Delete the track". Ctrl+Z brings it back. A strip that is higher than the
+view scrolls: the scroll bar is at the right.
 
 - Each track and each return track has a channel: volume, pan, mute and solo.
   The master track has volume, pan and mute.
@@ -1583,7 +1618,7 @@ Right-click a track header or a mixer strip, then open **Routing**:
 | Item | What it does |
 |------|--------------|
 | Group track | Put the track into a new group track. The group track goes before it. |
-| Fold group, Unfold group | Hide or show the tracks of the group in the Session view and the mixer. The ▾ and ▸ buttons do the same. |
+| Fold group, Unfold group | Hide or show the tracks of the group in the Session view and the mixer. The ▾ and ▸ buttons (in the mixer: in the band of the group) do the same. |
 | Arm all MIDI tracks | Arm the MIDI tracks inside the group. |
 | Ungroup | Remove the group track. Its tracks send their output to the output of the group. |
 | Output | Send the output to the master, to a group track or to an audio track. |
@@ -1618,11 +1653,11 @@ gets quieter on each kick. A device in a chain of an audio effect rack can
 take a side-chain too. The devices in the chains of an instrument rack and in
 the pad chains of a drum machine cannot.
 
-**Track delay.** Each mixer strip has a delay field in milliseconds (−500 to
-500). A positive value plays the track later, a negative value earlier.
+**Track delay.** With "Routing" on, each mixer strip has a delay field in
+milliseconds (−500 to 500). A positive value plays the track later, a negative value earlier.
 
-**Crossfader.** The master strip has the crossfader (A to B). The A and B
-buttons of a track strip put the track on a side. At the center both sides
+**Crossfader.** With "Routing" on, the master strip has the crossfader (A to B).
+The A and B buttons of a track strip put the track on a side. At the center both sides
 play at full level. Double-click the crossfader to put it at the center.
 
 **Freeze to audio.** A MIDI track with a heavy instrument and effects uses
@@ -1677,8 +1712,9 @@ While a render runs, the status bar shows "Freezing tracks: 3 of 9 done, 4
 at a time", and the header of each track that waits shows "Rendering…". A
 frozen track shows "Frozen". At the end a notice tells the time.
 
-The mixer strip shows the CPU load of each track ("CPU 12.5 %", in the
-warning color above 10 %) and "Frozen · CPU low" for a frozen track. When
+"Routing" in the mixer shows the CPU load of each track. A track above 10 % has
+a dot in the warning color next to its name, and a frozen track shows "Frozen"
+in place of its instrument. When
 the engine load stays over 70 % for 5 s while the song plays, a notice names
 the three tracks with the highest load: freeze them.
 
@@ -1974,7 +2010,8 @@ instrument rack or a CLAP instrument), or no instrument. MIDI clips give notes a
 instrument. A track without an instrument sends its MIDI only to the MIDI
 output.
 
-Each MIDI track has these MIDI settings (mixer strip):
+Each MIDI track has these MIDI settings (instrument box of the device panel, and
+"Routing" in the mixer):
 
 - ● (arm): the track records its MIDI input. A click arms only this MIDI
   track. Ctrl+click arms more than one track. Only "●", the track menu, a
@@ -2018,7 +2055,7 @@ connections.
 |-------------------------|------------------------------------------------------------|
 | + Track → Add MIDI track | Add a MIDI track with an instrument or without one. The keys play the new track. It is not armed. A right-click on a track header inserts it after that track. |
 | ● (track header, mixer) | Arm the track. A click arms only this MIDI track, Ctrl+click arms more tracks. |
-| In / Auto / Off, In, Out (mixer) | The monitor setting and the MIDI routes of the track. |
+| In / Auto / Off, In, Out ("Routing" in the mixer) | The monitor setting and the MIDI routes of the track. |
 | ● (transport bar)       | Start or stop the arrangement recording (Ctrl+R). |
 | ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. With no armed MIDI track, the keys track records. The clips continue to play. A track with no session clip that plays records its controller values into the timeline MIDI clip at the play position. |
 | Record ⏷ (transport bar) | All options of a recording: count-in, quantization of the recorded notes, overdub, "Loop record keeps all passes", punch in and out, "Open the clip after a slot recording". |
@@ -2026,7 +2063,7 @@ connections.
 | Sample zone (sampler)   | Drop an audio file on it, or click it to load a sample. The root note (default C4) plays the sample at the original speed. |
 | MIDI… (transport bar)   | The MIDI window: input and output ports, MIDI clock, computer keyboard, MIDI learn connections. |
 | Right-click on a control (device panel) | "MIDI learn": then move a controller. "Remove MIDI connection" removes it. A connected control shows `CC <number>`. |
-| Right-click on a fader, a pan control, M or S | MIDI learn for the volume, pan, mute or solo. |
+| Right-click on a fader, a pan control, a send, M or S | MIDI learn for the volume, pan, send level, mute or solo. |
 
 ### Control surfaces
 
@@ -2163,8 +2200,8 @@ The instrument box of the synth has these rows:
    scope shows about 20 ms.
 2. The synth header and the MIDI routes (see "The synth header and the
    preset browser" below). The button with "In: … · Out: …" opens the MIDI
-   input, the monitor and the MIDI output of the track. The mixer strip has
-   the same controls.
+   input, the monitor and the MIDI output of the track. "Routing" in the mixer
+   has the same controls.
 3. The page tabs in module groups (Osc, Wave, Mix, Filter, Route | Env, LFO,
    Matrix | FX, Voice | Mod). At the right of the tabs, the signal path
    (Osc ─ Mix ─ Filter ─ Amp ─ FX) shows the module of the open page in the
@@ -3637,7 +3674,8 @@ Each track header shows the instrument of the track:
   MIDI track without an instrument "No instrument".
 - Arrangement view: the badge and the instrument after the track name, if
   they fit.
-- Mixer: the badge and the instrument in the instrument line of the strip.
+- Mixer: the badge and the instrument in the line under the name. A click on
+  them shows the instrument in the device panel.
 
 The badge is a short code in the accent color of the synth. You can read it
 also when the name is too long for the header:
@@ -3877,9 +3915,9 @@ place in the chain. The audio goes through it with no change. The box shows:
 presets set the target: "Streaming -14", "Broadcast -23", "Loud master -9".
 
 The master strip of the Mixer view shows the integrated loudness and the true
-peak of the master output (for example "-14.2 LUFS -1.3 dBTP") while the
-transport plays. Each play start begins a new measure, and a click on the text
-starts it again. The text is orange when the true peak is above -1 dBTP. The
+peak of the master output (the rows "LUFS" and "dBTP") while the transport
+plays. Each play start begins a new measure, and a click on the values starts it
+again. The true peak is orange above -1 dBTP. The
 master measure does not hear the metronome and the preview.
 
 The rack preset "Mastering chain" (Audio effect rack) has an EQ, a glue
@@ -3911,7 +3949,7 @@ The instrument box of a MIDI track has two rows under its title:
 
 - The arm button (●), the monitor buttons (In, Auto, Off), the MIDI input
   (port and channel) and the MIDI output (port and channel). These are the
-  same controls as in the mixer strip.
+  same controls as with "Routing" in the mixer.
 - A piano strip of two octaves from the octave of the computer keyboard (`Z`
   and `X` change it). Click a key to play the instrument of this track. The
   keys that play now are colored: the mouse key, and the computer keys while

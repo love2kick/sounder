@@ -6,7 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::device::DeviceId;
-use crate::project::{ChannelTarget, TrackId, TrackModel};
+use crate::project::{ChannelTarget, ReturnId, TrackId, TrackModel};
 
 /// A value that MIDI learn can connect to a MIDI controller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -15,6 +15,8 @@ pub enum LearnTarget {
     Volume(ChannelTarget),
     /// The pan of a mixer channel.
     Pan(ChannelTarget),
+    /// The level of a send from a track to a return track.
+    Send(TrackId, ReturnId),
     /// The mute of a mixer channel. Values from 64 mute.
     Mute(ChannelTarget),
     /// The solo of a mixer channel. Values from 64 solo.
@@ -48,7 +50,7 @@ impl LearnTarget {
             Self::Volume(target) | Self::Pan(target) | Self::Mute(target) | Self::Solo(target) => {
                 target == ChannelTarget::Track(track.id)
             }
-            Self::Instrument(id, _) => id == track.id,
+            Self::Instrument(id, _) | Self::Send(id, _) => id == track.id,
             Self::Device(device, _) => track.devices.iter().any(|d| d.id == device),
             Self::LaunchSlot(id, _) => id == track.id,
             Self::LaunchScene(_)
@@ -89,6 +91,7 @@ impl fmt::Display for LearnTarget {
         match self {
             Self::Volume(target) => write!(f, "volume of {target}"),
             Self::Pan(target) => write!(f, "pan of {target}"),
+            Self::Send(track, ret) => write!(f, "send of track {track} to {ret}"),
             Self::Mute(target) => write!(f, "mute of {target}"),
             Self::Solo(target) => write!(f, "solo of {target}"),
             Self::Instrument(track, index) => write!(f, "parameter {} of track {track}", index + 1),

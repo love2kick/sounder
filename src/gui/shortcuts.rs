@@ -552,6 +552,12 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Delete",
         "Delete the selected track (click a track header to select it)",
     ),
+    ("Mixer", "Left, Right", "Select the channel before or after"),
+    (
+        "Mixer",
+        "Up, Down",
+        "Volume of the selected channel: 1 dB, with Shift 0.1 dB",
+    ),
     (
         "Session",
         "N, R",

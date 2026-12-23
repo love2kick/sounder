@@ -143,7 +143,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 28;
+pub const FORMAT_VERSION: u32 = 29;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2221,6 +2221,39 @@ mod tests {
         };
         assert_eq!((length(0), length(1)), (2, 2));
         assert_eq!(old.slot(track, 0).unwrap().mode, LaunchMode::Trigger);
+    }
+
+    /// Phase 143: a MIDI connection and a key mapping of a send. A version 28
+    /// file has none and keeps its other connections.
+    #[test]
+    fn send_mappings_round_trip_and_version_28_files_keep_their_mappings() {
+        let mut project = Project::new();
+        let track = project.add_track("keys");
+        let ret = project.add_return("Reverb");
+        let mapping = |controller, target| MidiMapping {
+            channel: 0,
+            controller,
+            target,
+        };
+        let volume = mapping(7, crate::LearnTarget::Volume(ChannelTarget::Track(track)));
+        let send = crate::LearnTarget::Send(track, ret);
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = vec![volume, mapping(20, send)];
+        file.key_map = vec![KeyMapping {
+            key: "Q".into(),
+            target: send,
+        }];
+        let loaded = ProjectFile::from_text(&file.to_text().unwrap()).unwrap();
+        assert_eq!(loaded.midi_map, file.midi_map);
+        assert_eq!(loaded.key_map, file.key_map);
+
+        (file.midi_map, file.key_map) = (vec![volume], Vec::new());
+        let old =
+            (file.to_text().unwrap()).replace(&format!("version: {FORMAT_VERSION}"), "version: 28");
+        assert!(old.contains("version: 28"), "{old}");
+        let loaded = ProjectFile::from_text(&old).unwrap();
+        assert_eq!(loaded.version, FORMAT_VERSION);
+        assert_eq!(loaded.midi_map, [volume]);
     }
 
     #[test]

@@ -849,10 +849,16 @@ limit: a first test with `alsa:null` (a device that never waits) got
   the pad sends. The pad sends go to the send outputs of the track, after a
   delay of the track latency.
 - The mixer (`src/gui/mixer.rs`) has three areas: the tracks scroll, the return
-  tracks and the master are fixed. `StripLayout` gives all strips one head height
-  and the rest to the faders. `MixerUi` keeps the measured head of each strip, also
-  of the strips out of the view: these take only their place, and a scroll moves
-  nothing.
+  tracks and the master are fixed. `Layout` gives one width and one height for each
+  part from the size of the area and the project, so nothing is measured and a scroll
+  moves nothing. `mixer/strip.rs` draws the parts at these places,
+  `mixer/bars.rs` the sends and the pan, `mixer/routing_rows.rs` the rows of
+  "Routing" and the texts of the mark for a changed routing. A strip out of the view
+  draws nothing. The bands of the groups come from the places of the tracks.
+- `SounderApp::selected_channel` is the selected channel: `selected_track`, or
+  `selected_bus` for a return track or the master. With a bus, no track is selected:
+  Delete removes nothing. The project view saves only a track. The keys of the mixer
+  work only while `edit_key_owner` gives the mixer.
 - The step view (`src/gui/drums.rs`) shows one page of a clip (`Pages`). A step
   belongs to the bar of its start. The page is in the egui memory for each clip. Rows
   out of the view draw nothing, and a row reads only its own notes.
@@ -1503,6 +1509,9 @@ the test program `sounder-plugin-host`.
 - Version 28 (phase 141) adds `repeats` to the scenes: how many times a line plays in order
   and in the song. An older file gets 1. The scene names do not change. A version 27 build
   cannot open a version 28 file.
+- Version 29 (phase 143) adds the target `Send` (track, return track) to the MIDI connections and
+  the key mappings. An older file has none and does not change. A version 28 build cannot open a
+  version 29 file.
 - Phase 138 repairs the parameters of the drum machine in the engine: before, a knob, MIDI
   learn or an automation lane of a drum parameter had an effect only after the next graph
   build. An old project with such a lane now plays it.
@@ -1665,6 +1674,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/session/cells.rs` | The texts and the menus of the cells of the Session grid |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
+| `src/gui/mixer/`      | The parts of the Mixer view: `strip.rs` (a strip), `bars.rs` (the sends and the pan), `routing_rows.rs` ("Routing") |
 | `src/project_views.rs` | The view of each project in the state folder: zoom, scroll, tab, selected track |
 | `src/settings.rs`     | User settings file and platform folders       |
 | `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |

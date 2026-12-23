@@ -581,6 +581,11 @@ impl Controller {
         self.meters.hold.clear();
     }
 
+    /// Clear the peak hold of the meter of one channel.
+    pub fn clear_channel_hold(&mut self, target: ChannelTarget) {
+        self.meters.hold.remove(&target);
+    }
+
     /// Clear the measures of a loudness meter device, or of the master loudness (`None`).
     pub fn reset_loudness(&mut self, device: Option<sounder_engine::DeviceId>) {
         match device {

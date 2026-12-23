@@ -1289,8 +1289,9 @@ fn header(
     follow: &mut bool,
     actions: &mut Vec<Action>,
 ) {
-    ui.horizontal(|ui| {
-        ui.set_height(24.0);
+    // A narrow editor puts the last controls into a second row.
+    ui.horizontal_wrapped(|ui| {
+        ui.set_min_height(24.0);
         ui.label(RichText::new(clip_title(controller, clip, track)).strong());
         let current = controller.clip_name(clip).unwrap_or_default().to_owned();
         let mut name = state.name_edit.clone().unwrap_or_else(|| current.clone());

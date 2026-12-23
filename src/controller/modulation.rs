@@ -371,6 +371,9 @@ impl Controller {
         match control {
             LearnTarget::Volume(channel) => Some((channel, AutomationTarget::Volume)),
             LearnTarget::Pan(channel) => Some((channel, AutomationTarget::Pan)),
+            LearnTarget::Send(track, ret) => {
+                Some((ChannelTarget::Track(track), AutomationTarget::Send(ret)))
+            }
             LearnTarget::Instrument(track, index) => Some((
                 ChannelTarget::Track(track),
                 AutomationTarget::Instrument(index),

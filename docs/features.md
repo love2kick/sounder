@@ -41,7 +41,8 @@ works inside.
   random).
 - **Racks**: audio effect racks, MIDI effect racks, instrument racks and drum
   pad chains, with macros.
-- **Mixer**: volume, pan, mute, solo, sends, return tracks, group tracks,
+- **Mixer**: all channels in view, each with its effects, sends, meter and held
+  peak; volume, pan, mute, solo, sends, return tracks, group tracks,
   side-chains, track delay, crossfader, freeze, flatten and bounce, also of a
   time range in place.
 - **Automation**: automation lanes, shapes, scale and stretch of points,

@@ -14,7 +14,7 @@ pub const FADER_MIN_DB: f32 = -60.0;
 pub const FADER_MAX_DB: f32 = 12.0;
 
 /// The lowest level on a meter in dB.
-pub const METER_MIN_DB: f32 = -60.0;
+pub const METER_MIN_DB: f32 = -48.0;
 
 /// The highest level on a meter in dB.
 pub const METER_MAX_DB: f32 = 6.0;
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(meter_fraction(METER_MIN_DB), 0.0);
         assert_eq!(meter_fraction(METER_MAX_DB), 1.0);
         assert_eq!(meter_fraction(-200.0), 0.0);
-        assert!((meter_fraction(-27.0) - 0.5).abs() < 1e-6);
+        assert!((meter_fraction(-21.0) - 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -132,7 +132,7 @@ mod tests {
     fn hold_drops_after_hold_time() {
         let mut meter = MeterBallistics::default();
         meter.update(1.0, 0.016);
-        // 4 s: longer than the hold time and the full fall of 60 dB at 24 dB/s.
+        // 4 s: longer than the hold time and the full fall of 48 dB at 24 dB/s.
         for _ in 0..200 {
             meter.update(0.0, 0.02);
         }

@@ -1,6 +1,6 @@
 //! The MIDI controls of a MIDI track: arm, monitor, input route and output route.
 
-use eframe::egui::{Button, ComboBox, Label, RichText, Ui};
+use eframe::egui::{Button, ComboBox, Label, RichText, Ui, vec2};
 use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor, TrackId, TrackModel};
 
 use super::actions::Action;
@@ -131,24 +131,58 @@ pub fn show(
         {
             actions.push(arm_action(ui, track));
         }
-        for (monitor, text, hover) in [
-            (Monitor::In, "In", "Always play the MIDI input"),
-            (
-                Monitor::Auto,
-                "Auto",
-                "Play the MIDI input when the track is armed or has the keys (the selected track)",
-            ),
-            (Monitor::Off, "Off", "Never play the MIDI input"),
-        ] {
-            if ui
-                .add(Button::new(text).small().selected(track.monitor == monitor))
-                .hint(hover)
-                .clicked()
-            {
-                actions.push(Action::Monitor(track.id, monitor));
-            }
-        }
+        monitor_buttons(ui, track, None, actions);
     });
+    routes(ui, track, ports, width, actions);
+}
+
+/// Show the monitor buttons of a track: "In", "Auto" and "Off". With a `width`
+/// in points they fill it: a mixer strip has room for small texts only.
+pub fn monitor_buttons(
+    ui: &mut Ui,
+    track: &TrackModel,
+    width: Option<f32>,
+    actions: &mut Vec<Action>,
+) {
+    let room = width.map(|width| width - 2.0 * ui.spacing().item_spacing.x);
+    if room.is_some() {
+        ui.spacing_mut().button_padding.x = 0.0;
+    }
+    // "Auto" is the longest text: it gets the largest part of the width.
+    for (monitor, text, part, hover) in [
+        (Monitor::In, "In", 0.27, "Always play the input"),
+        (
+            Monitor::Auto,
+            "Auto",
+            0.41,
+            "Play the input when the track is armed or has the keys (the selected track)",
+        ),
+        (Monitor::Off, "Off", 0.32, "Never play the input"),
+    ] {
+        let button = match room {
+            Some(room) => {
+                Button::new(small(text)).min_size(vec2(room * part, ui.available_height()))
+            }
+            None => Button::new(text).small(),
+        };
+        if ui
+            .add(button.selected(track.monitor == monitor))
+            .hint(hover)
+            .clicked()
+        {
+            actions.push(Action::Monitor(track.id, monitor));
+        }
+    }
+}
+
+/// Show the MIDI input route and the MIDI output route of a track, one row for each.
+pub fn routes(
+    ui: &mut Ui,
+    track: &TrackModel,
+    ports: &PortNames,
+    width: f32,
+    actions: &mut Vec<Action>,
+) {
     input_route(ui, track, ports, width, actions);
     output_route(ui, track, ports, width, actions);
 }

@@ -484,11 +484,14 @@ struct SounderApp {
     startup: Option<screenshot::Startup>,
     /// The track that a click on its header selected: the target of the Delete key.
     selected_track: Option<TrackId>,
+    /// The return track or the master that a click in the mixer selected. Then no
+    /// track is selected: Delete removes nothing.
+    selected_bus: Option<ChannelTarget>,
     /// The tracks of the last frame. A track that comes new selects itself.
     known_tracks: Vec<TrackId>,
     /// The mouse work on the detail area and its state in the last frame.
     detail: detail::DetailUi,
-    /// The state of the mixer: narrow strips, open strips, measured heights.
+    /// The state of the mixer.
     mixer: MixerUi,
     /// The track or scene that the rename window changes, and the new name.
     rename: Option<(RenameTarget, String)>,
@@ -604,6 +607,7 @@ impl SounderApp {
             copy_key: false,
             startup: screenshot::Startup::from_env(),
             selected_track: None,
+            selected_bus: None,
             known_tracks: Vec::new(),
             detail: detail::DetailUi::default(),
             mixer: MixerUi::default(),
@@ -780,16 +784,18 @@ impl SounderApp {
                             actions.push(Action::ShowBrowser(!shown));
                         }
                         if active == ViewTab::Mixer {
-                            let narrow = self.settings.saved().mixer_narrow;
+                            let routing = self.settings.saved().mixer_routing;
                             if ui
-                                .selectable_label(narrow, "Narrow")
+                                .selectable_label(routing, "Routing")
                                 .hint(
-                                    "Narrow mixer strips: the name, M, S, the fader and the meter. \
-                                     \"⋯\" in a strip shows its other controls.",
+                                    "Show the routing in all mixer strips: the output, the \
+                                     monitor, the inputs, the track delay, the crossfader side \
+                                     and the CPU load. An arrow at the instrument marks a strip \
+                                     with a changed routing.",
                                 )
                                 .clicked()
                             {
-                                self.update_settings(move |s| s.mixer_narrow = !narrow);
+                                self.update_settings(move |s| s.mixer_routing = !routing);
                             }
                         }
                         let room = ui.available_size();
@@ -855,8 +861,12 @@ impl SounderApp {
         let saved_lane_height = self.settings.saved().lane_height;
         let mut lane_height = saved_lane_height;
         (self.editor).set_piano(self.keyboard.enabled, self.keyboard.octave());
+        // A row that is too long must not make the editor wider: it would go
+        // over the devices at its side.
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        content.shrink_clip_rect(rect);
         clip_editor::show(
-            ui,
+            &mut content,
             controller,
             &mut self.editor,
             &mut follow,
@@ -864,6 +874,7 @@ impl SounderApp {
             &mut lane_height,
             actions,
         );
+        ui.advance_cursor_after_rect(rect);
         self.arrangement.set_follow(follow);
         if lane_height != saved_lane_height {
             self.update_settings(move |s| s.lane_height = lane_height);
@@ -971,6 +982,7 @@ impl SounderApp {
             ClipRef::Timeline(id) => controller.project().clip(id).map(|(track, _)| track),
         };
         if let Some(track) = track {
+            self.selected_bus = None;
             self.devices.show_channel(ChannelTarget::Track(track));
         }
     }
@@ -1021,7 +1033,41 @@ impl SounderApp {
             self.session.scroll_to(track);
         }
         self.selected_track = Some(track);
+        self.selected_bus = None;
+        self.arrangement.select_track(Some(track));
         self.devices.show_channel(ChannelTarget::Track(track));
+    }
+
+    /// Select a channel of the mixer. A track gets the keys like in
+    /// [`Self::select_with_keys`]. With a return track or the master no track is
+    /// selected, and the keys stay on their track.
+    fn select_channel(&mut self, controller: &mut Controller, target: ChannelTarget) {
+        if let ChannelTarget::Track(track) = target {
+            self.select_with_keys(controller, track);
+            return;
+        }
+        self.selected_track = None;
+        self.selected_bus = Some(target);
+        self.arrangement.select_track(None);
+        self.devices.show_channel(target);
+    }
+
+    /// Give the selected channel: a track, a return track or the master.
+    fn selected_channel(&self) -> Option<ChannelTarget> {
+        self.selected_bus
+            .or_else(|| self.selected_track.map(ChannelTarget::Track))
+    }
+
+    /// Give the place that gets the edit keys (see [`key_owner`]).
+    fn edit_key_owner(&self, ctx: &egui::Context) -> &'static str {
+        let browser_keys = self.browser.takes_keys() && !self.settings.saved().browser_window;
+        key_owner(
+            ctx.egui_wants_keyboard_input(),
+            browser_keys,
+            self.editor.takes_keys(),
+            self.devices.has_selection(),
+            self.view,
+        )
     }
 
     /// Show the browser in its own window. Closing the window puts the
@@ -2327,14 +2373,7 @@ impl SounderApp {
                 ui.close();
             }
         });
-        let browser_keys = self.browser.takes_keys() && !self.settings.saved().browser_window;
-        let owner = key_owner(
-            ctx_wants_text(ui),
-            browser_keys,
-            self.editor.takes_keys(),
-            self.devices.has_selection(),
-            self.view,
-        );
+        let owner = self.edit_key_owner(ui.ctx());
         ui.separator();
         ui.label(format!("Edit keys: {owner}")).hint(
             "The place that gets Delete, Ctrl+C, Ctrl+V and Ctrl+D. A click in a view, \
@@ -2363,7 +2402,8 @@ impl SounderApp {
                  B ends Draw, Ctrl+Shift+E ends the step input.",
                 );
         }
-        if let Some(text) = selection_text(controller, self.editor.clip(), self.selected_track) {
+        if let Some(text) = selection_text(controller, self.editor.clip(), self.selected_channel())
+        {
             ui.separator();
             ui.add(Label::new(text).truncate());
         }
@@ -2551,7 +2591,14 @@ impl SounderApp {
             })
         });
         let full = controller.clipboard_text().is_some() || controller.has_slot_clipboard();
-        if let Some(text) = pressed.and_then(|key| idle_key_text(key, full)) {
+        let text = pressed.and_then(|key| match (key, self.selected_bus) {
+            (EditKey::Delete, Some(ChannelTarget::Return(_))) => {
+                Some("Delete: right-click the return track to delete it.")
+            }
+            (EditKey::Delete, Some(_)) => Some("Delete: the master stays."),
+            _ => idle_key_text(key, full),
+        });
+        if let Some(text) = text {
             self.key_note = Some((text, ctx.input(|input| input.time) + KEY_NOTE_SECONDS));
         }
     }
@@ -2889,6 +2936,9 @@ impl eframe::App for SounderApp {
         self.selected_track = self
             .selected_track
             .filter(|id| controller.project().track(*id).is_some());
+        self.selected_bus = self
+            .selected_bus
+            .filter(|target| controller.project().channel(*target).is_some());
         let mut actions = Vec::new();
         if let Some(track) = controller.take_surface_select() {
             actions.push(Action::SelectTrack(track));
@@ -3166,16 +3216,24 @@ impl eframe::App for SounderApp {
                 );
             }
             Some(View::Mixer) => {
-                self.mixer.narrow = self.settings.saved().mixer_narrow;
+                self.mixer.routing = self.settings.saved().mixer_routing;
+                let keys = self.edit_key_owner(ui.ctx()) == view_name(View::Mixer);
+                let selected = self.selected_channel();
                 mixer::show(
                     ui,
                     &controller,
                     &mut self.mixer,
                     &self.meters,
                     self.limiter_gain,
-                    self.selected_track,
+                    selected,
+                    keys,
                     &mut actions,
                 );
+                // The mark of a changed routing opens the rows.
+                let routing = self.mixer.routing;
+                if routing != self.settings.saved().mixer_routing {
+                    self.update_settings(move |s| s.mixer_routing = routing);
+                }
             }
             None => {
                 let tab = self.active_tab();
@@ -3597,6 +3655,16 @@ impl eframe::App for SounderApp {
                     self.select_with_keys(&mut controller, track);
                     continue;
                 }
+                Action::SelectChannel(target) => {
+                    self.select_channel(&mut controller, target);
+                    continue;
+                }
+                Action::OpenInstrument(track) => {
+                    self.select_with_keys(&mut controller, track);
+                    self.devices.select_instrument(track);
+                    self.show_detail(DetailTab::Devices);
+                    continue;
+                }
                 Action::ChooseSampleFolder => {
                     // The folders of the browser are settings: agents cannot change them.
                     if !ui_driver::busy(&ctx) {
@@ -3643,9 +3711,7 @@ impl eframe::App for SounderApp {
                     continue;
                 }
                 Action::SelectDevice(target, device) => {
-                    if let ChannelTarget::Track(track) = target {
-                        self.select_with_keys(&mut controller, track);
-                    }
+                    self.select_channel(&mut controller, target);
                     self.devices.select_device(target, device);
                     self.show_detail(DetailTab::Devices);
                     continue;
@@ -4107,11 +4173,6 @@ fn status_spinner(ui: &mut Ui) {
     ));
 }
 
-/// Tell if a text field has the keys.
-fn ctx_wants_text(ui: &Ui) -> bool {
-    ui.ctx().egui_wants_keyboard_input()
-}
-
 /// The name of the place that gets the edit keys (Delete, Ctrl+C, Ctrl+V):
 /// a text field, the browser list (Up, Down, Enter, Space), the clip editor,
 /// the device panel, or the view.
@@ -4236,7 +4297,7 @@ fn whats_new_title() -> &'static str {
 fn selection_text(
     controller: &Controller,
     clip: Option<ClipRef>,
-    track: Option<TrackId>,
+    channel: Option<ChannelTarget>,
 ) -> Option<String> {
     if let Some(clip) = clip
         && let Some(name) = controller.clip_name(clip)
@@ -4255,8 +4316,12 @@ fn selection_text(
             None => format!("Clip: {name}"),
         });
     }
-    let model = controller.project().track(track?)?;
-    Some(format!("Track: {}", model.name))
+    let project = controller.project();
+    Some(match channel? {
+        ChannelTarget::Track(id) => format!("Track: {}", project.track(id)?.name),
+        ChannelTarget::Return(id) => format!("Return: {}", project.return_track(id)?.name),
+        ChannelTarget::Master => "Master".to_owned(),
+    })
 }
 
 /// Give a number with at most two decimals and no trailing zeros, for example "4" or "1.5".
@@ -4426,10 +4491,10 @@ mod tests {
         controller.insert_midi_clip(track, 0, Some(1)).unwrap();
         let name = controller.project().track(track).unwrap().name.clone();
         assert_eq!(
-            selection_text(&controller, None, Some(track)),
+            selection_text(&controller, None, Some(ChannelTarget::Track(track))),
             Some(format!("Track: {name}"))
         );
-        let text = selection_text(&controller, Some(ClipRef::Slot(track, 0)), Some(track)).unwrap();
+        let text = selection_text(&controller, Some(ClipRef::Slot(track, 0)), None).unwrap();
         assert!(text.starts_with("Clip: "), "{text}");
         assert!(text.ends_with(" · 1 bar"), "{text}");
         controller.shutdown();

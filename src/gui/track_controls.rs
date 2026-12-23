@@ -99,31 +99,6 @@ pub fn solo(
     actions: &mut Vec<Action>,
 ) -> Response {
     let text = if channel.solo_safe { "S safe" } else { "S" };
-    solo_button(ui, controller, target, channel, (text, size), actions)
-}
-
-/// Show the solo button like [`solo`] with the text "S" also for a solo safe
-/// return track: a narrow strip has no room for "S safe". The hint names it.
-pub fn solo_short(
-    ui: &mut Ui,
-    controller: &Controller,
-    target: ChannelTarget,
-    channel: &ChannelModel,
-    size: Vec2,
-    actions: &mut Vec<Action>,
-) -> Response {
-    solo_button(ui, controller, target, channel, ("S", size), actions)
-}
-
-/// Show the solo button of a channel with a text and the smallest size.
-fn solo_button(
-    ui: &mut Ui,
-    controller: &Controller,
-    target: ChannelTarget,
-    channel: &ChannelModel,
-    (text, size): (&'static str, Vec2),
-    actions: &mut Vec<Action>,
-) -> Response {
     let hint = if channel.solo_safe {
         SOLO_SAFE_HINT
     } else {

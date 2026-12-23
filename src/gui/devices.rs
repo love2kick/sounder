@@ -123,6 +123,14 @@ impl DevicePanelUi {
         self.scroll = true;
     }
 
+    /// Show a track and select its instrument. The chain starts with it.
+    pub fn select_instrument(&mut self, track: TrackId) {
+        let target = ChannelTarget::Track(track);
+        self.channel = Some(target);
+        self.selected = Some(Selected::Instrument(track));
+        self.offsets.remove(&target);
+    }
+
     /// The channel that the panel shows, or `None` before the first frame.
     pub fn channel(&self) -> Option<ChannelTarget> {
         self.channel

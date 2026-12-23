@@ -26,10 +26,14 @@ pub use super::theme::{TRACK_COLORS, palette_color};
 /// The number of colors that tracks without a color use, in the order of the positions.
 const POSITION_COLORS: usize = 8;
 
+/// Give the palette color index of a track at `index` in the track list.
+pub fn color_index(track: &TrackModel, index: usize) -> u8 {
+    track.color.unwrap_or((index % POSITION_COLORS) as u8)
+}
+
 /// Give the color of a track at `index` in the track list.
 pub fn track_color(track: &TrackModel, index: usize) -> Color32 {
-    let color = track.color.map_or(index % POSITION_COLORS, usize::from);
-    TRACK_COLORS[color % TRACK_COLORS.len()]
+    palette_color(color_index(track, index))
 }
 
 /// Give the short instrument label of a track for the view headers: the
@@ -816,30 +820,90 @@ fn routing_items(
             push(ui, RoutingAction::Ungroup(id));
         }
     }
-    ui.menu_button("Output", |ui| {
-        if ui.radio(track.routing.output.is_none(), "Master").clicked() {
-            push(ui, RoutingAction::Output(id, None));
-        }
-        let project = controller.project();
-        for other in project.tracks() {
-            // A track inside this track cannot get its output: that is a cycle.
-            if other.id == id || other.is_midi() || controller.is_inside(other.id, id) {
-                continue;
+    ui.menu_button("Output", |ui| output_items(ui, controller, track, actions));
+    audio_input_items(ui, controller, track, actions);
+    if !track.is_midi() && !track.routing.group {
+        ui.menu_button("Monitor", |ui| {
+            for (monitor, text) in [
+                (sounder_model::Monitor::In, "In: always play the input"),
+                (
+                    sounder_model::Monitor::Auto,
+                    "Auto: play the input when armed",
+                ),
+                (sounder_model::Monitor::Off, "Off: never play the input"),
+            ] {
+                if ui.radio(track.monitor == monitor, text).clicked() {
+                    actions.push(Action::Monitor(id, monitor));
+                    ui.close();
+                }
             }
-            let label = format!(
-                "{} {}{}",
-                other.id,
-                other.name,
-                if other.routing.group { " (group)" } else { "" }
-            );
-            if ui
-                .radio(track.routing.output == Some(other.id), label)
-                .clicked()
-            {
-                push(ui, RoutingAction::Output(id, Some(other.id)));
+        })
+        .response
+        .hint("When the track plays the input channels through its devices");
+    }
+    ui.menu_button("Crossfader", |ui| {
+        for side in [
+            sounder_model::Crossfade::None,
+            sounder_model::Crossfade::A,
+            sounder_model::Crossfade::B,
+        ] {
+            let label = match side {
+                sounder_model::Crossfade::None => "Off",
+                sounder_model::Crossfade::A => "Side A",
+                sounder_model::Crossfade::B => "Side B",
+            };
+            if ui.radio(track.routing.crossfade == side, label).clicked() {
+                actions.push(Action::Routing(RoutingAction::Crossfade(id, side)));
+                ui.close();
             }
         }
     });
+}
+
+/// Show the choices for the output of a track: the master and the audio tracks.
+pub(super) fn output_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    let id = track.id;
+    let mut push = |ui: &mut Ui, output: Option<TrackId>| {
+        actions.push(Action::Routing(RoutingAction::Output(id, output)));
+        ui.close();
+    };
+    if ui.radio(track.routing.output.is_none(), "Master").clicked() {
+        push(ui, None);
+    }
+    let project = controller.project();
+    for other in project.tracks() {
+        // A track inside this track cannot get its output: that is a cycle.
+        if other.id == id || other.is_midi() || controller.is_inside(other.id, id) {
+            continue;
+        }
+        let label = format!(
+            "{} {}{}",
+            other.id,
+            other.name,
+            if other.routing.group { " (group)" } else { "" }
+        );
+        if ui
+            .radio(track.routing.output == Some(other.id), label)
+            .clicked()
+        {
+            push(ui, Some(other.id));
+        }
+    }
+}
+
+/// Show the menus "Audio input" and "Input channels" of a track that has them.
+pub(super) fn audio_input_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    let id = track.id;
     // A MIDI track with a plugin instrument can give an audio input to it
     // (a vocoder or a side-chain input of the plugin).
     let plugin_instrument = track
@@ -900,41 +964,7 @@ fn routing_items(
         })
         .response
         .hint("The channels of the audio input device that a recording of this track takes");
-        ui.menu_button("Monitor", |ui| {
-            for (monitor, text) in [
-                (sounder_model::Monitor::In, "In: always play the input"),
-                (
-                    sounder_model::Monitor::Auto,
-                    "Auto: play the input when armed",
-                ),
-                (sounder_model::Monitor::Off, "Off: never play the input"),
-            ] {
-                if ui.radio(track.monitor == monitor, text).clicked() {
-                    actions.push(Action::Monitor(id, monitor));
-                    ui.close();
-                }
-            }
-        })
-        .response
-        .hint("When the track plays the input channels through its devices");
     }
-    ui.menu_button("Crossfader", |ui| {
-        for side in [
-            sounder_model::Crossfade::None,
-            sounder_model::Crossfade::A,
-            sounder_model::Crossfade::B,
-        ] {
-            let label = match side {
-                sounder_model::Crossfade::None => "Off",
-                sounder_model::Crossfade::A => "Side A",
-                sounder_model::Crossfade::B => "Side B",
-            };
-            if ui.radio(track.routing.crossfade == side, label).clicked() {
-                actions.push(Action::Routing(RoutingAction::Crossfade(id, side)));
-                ui.close();
-            }
-        }
-    });
 }
 
 /// Show the source tracks for an audio input or a side-chain: "Off", then a

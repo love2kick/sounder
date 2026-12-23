@@ -780,6 +780,11 @@ impl ArrangementUi {
         self.fit_song = false;
     }
 
+    /// Follow the track selection of the window: a paste goes to this track.
+    pub fn select_track(&mut self, track: Option<TrackId>) {
+        self.selected_track = track;
+    }
+
     /// Forget the selection and the markers of the project before.
     pub fn new_project(&mut self) {
         self.clear_selection();

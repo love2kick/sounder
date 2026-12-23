@@ -86,6 +86,13 @@ pub enum Action {
     RemoveTrack(TrackId),
     /// Select a track: the target of the Delete key and of the device panel.
     SelectTrack(TrackId),
+    /// Select a channel in the mixer: a track as [`Action::SelectTrack`] does,
+    /// or a return track or the master. The device panel shows it.
+    SelectChannel(ChannelTarget),
+    /// Select a track and show its instrument in the device panel.
+    OpenInstrument(TrackId),
+    /// Clear the held peak of a channel, or of all channels (`None`).
+    ResetPeaks(Option<ChannelTarget>),
     /// Open the window that renames a track.
     OpenRename(TrackId),
     /// A step of the companion mode: ask the agent, stop a task, A/B, keep
@@ -922,6 +929,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenMakeSong
         | Action::OpenClipRename(_)
         | Action::SelectTrack(_)
+        | Action::SelectChannel(_)
+        | Action::OpenInstrument(_)
         | Action::SelectDevice(..)
         | Action::ShowBrowser(_)
         | Action::BrowserWindow(_)
@@ -1013,6 +1022,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::ArrangementRecord(on) => controller.set_arrangement_record(on)?,
         Action::Channel(target, param) => controller.set_channel(target, param)?,
+        Action::ResetPeaks(Some(target)) => controller.clear_channel_hold(target),
+        Action::ResetPeaks(None) => controller.clear_meter_hold(),
         Action::Send {
             track,
             target,

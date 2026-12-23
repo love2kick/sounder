@@ -45,6 +45,9 @@ impl Link {
         match (self.target, learn) {
             (AutomationTarget::Volume, LearnTarget::Volume(channel))
             | (AutomationTarget::Pan, LearnTarget::Pan(channel)) => channel == self.channel,
+            (AutomationTarget::Send(target), LearnTarget::Send(track, ret)) => {
+                self.channel == ChannelTarget::Track(track) && target == ret
+            }
             (AutomationTarget::Instrument(index), LearnTarget::Instrument(track, other)) => {
                 self.channel == ChannelTarget::Track(track) && index == other
             }
@@ -143,15 +146,6 @@ pub fn wanted_index(
 /// its halo, and scroll to it after a click.
 pub fn mark(ui: &Ui, rect: Rect, learn: LearnTarget) {
     if let Some(link) = link(ui.ctx()).filter(|link| link.is(learn)) {
-        show(ui, rect, link);
-    }
-}
-
-/// Show the link on the send slider in `rect` (see [`mark`]): a send has no
-/// MIDI learn target.
-pub fn mark_send(ui: &Ui, rect: Rect, track: TrackId, target: AutomationTarget) {
-    let wanted = (ChannelTarget::Track(track), target);
-    if let Some(link) = link(ui.ctx()).filter(|link| (link.channel, link.target) == wanted) {
         show(ui, rect, link);
     }
 }

@@ -27,6 +27,7 @@ use crate::settings::Theme;
 mod cells;
 mod grid_play;
 mod lines;
+mod mixer;
 mod pad_mutes;
 mod settings_tabs;
 mod shapers;
@@ -5441,6 +5442,12 @@ fn frame_budget() {
         mean_ui_ms(&mut harness),
         VIEW_BUDGET,
     ));
+    let mut harness = space::jcore_mixer(Vec2::new(1900.0, 1000.0));
+    rows.push((
+        "Mixer, 22 channels".to_owned(),
+        mean_ui_ms(&mut harness),
+        VIEW_BUDGET,
+    ));
     println!("| Window | Mean ui (ms) | Budget (ms) |\n|---|---|---|");
     for (name, mean, budget) in &rows {
         let mark = if mean > budget { " OVER" } else { "" };
@@ -5603,26 +5610,25 @@ fn controls_keep_their_rects_while_values_change() {
     };
     let mut harness = window();
     harness.state_mut().view = View::Mixer;
-    // The open detail area leaves a short mixer: the strips fold.
     harness.state_mut().set_detail_hidden(false);
     frames(&mut harness, 4);
     let view = harness.state().layout_rects.0;
-    let strip = rects_of(&harness, "Routing and sends")[0];
-    click_at(&mut harness, strip.center(), Modifiers::NONE);
-    frames(&mut harness, 3);
     let before = control_rects(&harness, view);
-    let column = Rect::from_x_y_ranges(strip.x_range().expand(8.0), view.y_range());
-    let sliders = plain_sliders(&harness, column);
-    let (send, pan) = (sliders[0], *sliders.last().expect("the pan slider"));
-    drag(
-        &mut harness,
-        pan.center(),
-        pan.left_center() - egui::vec2(40.0, 0.0),
-    );
+    let left = |list: Vec<Rect>| {
+        let first = list
+            .into_iter()
+            .min_by(|a, b| a.left().total_cmp(&b.left()));
+        first.expect("the first strip")
+    };
+    let ret = controller(&harness).project().returns()[0].name.clone();
+    let send = left(rects_of(&harness, &format!("Send to {ret}")));
+    let pan = left(rects_of(&harness, "Pan"));
+    let full = egui::vec2(view.width() * 0.2, 0.0);
+    drag(&mut harness, pan.center(), pan.center() - full);
     frames(&mut harness, 3);
     assert_same_rects(&harness, view, &before, "pan drag");
     // The first track has no send: up to the top first, then down to `-inf`.
-    drag(&mut harness, send.center(), send.right_center());
+    drag(&mut harness, send.center(), send.center() + full);
     frames(&mut harness, 3);
     assert_same_rects(&harness, view, &before, "send drag up");
     let level = |h: &Harness<'static, SounderApp>| {
@@ -5630,15 +5636,21 @@ fn controls_keep_their_rects_while_values_change() {
         first.sends.first().map(|send| send.level)
     };
     assert!(level(&harness).is_some_and(|level| level > 1.0));
-    drag(
-        &mut harness,
-        send.right_center(),
-        send.left_center() - egui::vec2(40.0, 0.0),
-    );
+    drag(&mut harness, send.center(), send.center() - full);
     frames(&mut harness, 3);
     assert_same_rects(&harness, view, &before, "send drag to -inf");
     assert_eq!(level(&harness), Some(0.0));
     assert_eq!(controller(&harness).project().tracks()[0].channel.pan, -1.0);
+    // The volume, the meters and the held peak of a loud channel.
+    let first = ChannelTarget::Track(controller(&harness).project().tracks()[0].id);
+    for db in [-59.9, 12.0] {
+        let volume = sounder_engine::ChannelParam::Volume(sounder_ui::level::fader_to_gain(db));
+        let live = controller_mut(&mut harness);
+        live.set_channel(first, volume).unwrap();
+        live.report_peak(first, [2.5, 0.1]);
+        frames(&mut harness, 3);
+        assert_same_rects(&harness, view, &before, "volume and peak");
+    }
     harness.state_mut().view = View::Session;
     let mut tracks = Vec::new();
     for (id, cutoff) in [
@@ -7243,11 +7255,19 @@ fn the_note_counter_does_not_cover_the_clip_toolbar() {
         harness.state_mut().show_detail(DetailTab::Clip);
         frames(&mut harness, 3);
         let row = rects_of(&harness, "Transform")[0];
+        let screen = harness.ctx.content_rect();
+        // The last button is in the row, or in a second row of a narrow editor.
         let more = *rects_of(&harness, "…")
             .iter()
-            .find(|rect| (rect.center().y - row.center().y).abs() < 4.0)
+            .find(|rect| (-4.0..40.0).contains(&(rect.center().y - row.center().y)))
             .expect("the last button shows");
-        let screen = harness.ctx.content_rect();
+        assert!(screen.contains_rect(more), "{zoom}: {more:?}");
+        let last = (controls(&harness).into_iter())
+            .filter(|(_, role, rect)| {
+                *role == egui::Role::Button && (rect.center().y - row.center().y).abs() < 4.0
+            })
+            .map(|(.., rect)| rect.right())
+            .fold(row.right(), f32::max);
         let line = Rect::from_x_y_ranges(screen.x_range(), row.y_range());
         let texts = texts_in(&harness, line);
         assert_eq!(overlaps(&texts), [], "{zoom}");
@@ -7259,10 +7279,7 @@ fn the_note_counter_does_not_cover_the_clip_toolbar() {
             assert!(counter[0].0.ends_with(" selected"), "{counter:?}");
         }
         for (text, rect) in counter {
-            assert!(
-                rect.left() > more.right(),
-                "{zoom}: {text} {rect:?} {more:?}"
-            );
+            assert!(rect.left() > last, "{zoom}: {text} {rect:?} {last}");
         }
     }
 }

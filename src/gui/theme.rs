@@ -36,6 +36,10 @@ pub const TRACK_COLORS: [Color32; 12] = [
     Color32::from_rgb(130, 130, 140),
 ];
 
+/// The colors of the return tracks as places in [`TRACK_COLORS`]. The first
+/// ones are not in the colors that tracks get from their position.
+const RETURN_COLORS: [u8; 6] = [8, 9, 5, 7, 4, 1];
+
 /// The named colors of the views in one theme.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -293,6 +297,18 @@ impl Palette {
         }
     }
 
+    /// Give the color of the return track at `index` in the list of the return
+    /// tracks: the mixer uses it for the return track and for its sends.
+    pub fn return_color(&self, index: usize) -> Color32 {
+        TRACK_COLORS[usize::from(RETURN_COLORS[index % RETURN_COLORS.len()])]
+    }
+
+    /// Give the fill of a send bar to the return track at `index`:
+    /// [`Palette::cell_text`] stays readable on it.
+    pub fn return_fill(&self, index: usize) -> Color32 {
+        self.clip_fill(RETURN_COLORS[index % RETURN_COLORS.len()])
+    }
+
     /// Give the text tokens with their background, for the contrast test.
     #[cfg(test)]
     fn text_pairs(&self) -> Vec<(String, Color32, Color32)> {
@@ -304,6 +320,7 @@ impl Palette {
             ("ok".to_owned(), self.ok, self.panel),
             ("text on a lane".to_owned(), self.text, self.lane),
             ("strong on a lane".to_owned(), self.strong, self.lane),
+            ("cell text on a lane".to_owned(), self.cell_text, self.lane),
             ("badge".to_owned(), self.badge_text, self.badge),
             ("pad".to_owned(), self.pad_text, self.pad),
             (

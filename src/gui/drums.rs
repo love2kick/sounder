@@ -1011,7 +1011,7 @@ fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) -> u8 
     let notes = pattern.midi.notes();
     let velocity_id = Id::unique("drum-step-velocity");
     let mut velocity = ui.data(|d| d.get_temp::<u8>(velocity_id)).unwrap_or(100);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let quarter = f64::from(TICKS_PER_QUARTER);
         let current = resolution_name(settings.step);
         ui.label("Step");

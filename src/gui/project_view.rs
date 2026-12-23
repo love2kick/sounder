@@ -54,6 +54,7 @@ impl SounderApp {
             self.view_path = path;
             self.arrangement.new_project();
             self.selected_track = None;
+            self.selected_bus = None;
             self.known_tracks.clear();
             self.restore_project_view(controller);
         } else if self.view_path != path {

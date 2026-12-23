@@ -20,6 +20,10 @@ The documentation uses these terms. Each term has one meaning.
 | Offline render | A render of the project by its own engine, without an audio device, faster than real time. |
 | Device     | A unit that changes or makes a signal: an instrument or an effect.      |
 | Track      | A line of clips with one device chain and one mixer channel.            |
+| Channel    | The mixer part of a track, a return track or the master: volume, pan, mute. |
+| Strip      | The column of a channel in the Mixer view.                              |
+| Return track | A channel with shared effects. The tracks send a part of their signal to it. |
+| Held peak  | The highest peak of a channel since the last clear, in dB.              |
 | Scene      | A row in the Session view. A scene starts one clip on each track.       |
 | Line       | A row of the Session view as a part of the song. A line is a scene. Its length in bars is the length of new clips and recordings. |
 | Repeats    | The number of times that a line plays in order and in the song. |

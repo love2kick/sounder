@@ -17,7 +17,7 @@ use crate::gui::info::Hint;
 /// The controller lanes that the lane menu always offers after "Bend" and "Mod".
 const MORE_LANES: [ControlKind; 2] = [ControlKind::Cc(64), ControlKind::ChannelPressure];
 
-/// The one-row toolbar above the notes.
+/// The toolbar above the notes: one row, or two rows in a narrow editor.
 pub(super) fn toolbar(
     ui: &mut Ui,
     state: &mut ClipEditorUi,
@@ -26,7 +26,7 @@ pub(super) fn toolbar(
     signature: TimeSignature,
     actions: &mut Vec<Action>,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         grid_menu(ui, state, "editor grid");
         ui.checkbox(&mut state.snap, "Snap")
             .hint("Positions and lengths snap to the grid. Ctrl+Alt+click adds a note without snap.");

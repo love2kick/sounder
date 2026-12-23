@@ -42,12 +42,15 @@ pub const LEVEL_CHARS: usize = 5;
 /// The characters of the value box of a pan slider: `L100`.
 const PAN_CHARS: usize = 4;
 
+/// The numbers of the meter scale in dB.
+const METER_TICKS: [i8; 5] = [0, -6, -12, -24, -48];
+
 /// The width of one meter bar in points.
 const BAR_WIDTH: f32 = 7.0;
 
 /// Show a vertical volume fader in dB. Give the response: `changed()` tells if `gain` changed.
 ///
-/// `gain` is a linear gain. A double click sets 0 dB.
+/// `gain` is a linear gain. A double click sets 0 dB. The caller gives the hint.
 pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
     let mut db = gain_to_fader(*gain);
     let mut response = ui
@@ -61,6 +64,9 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
             )
         })
         .inner;
+    // The slider of egui takes drags only: without this the double-click and the
+    // right-click do nothing.
+    response = response.union(response.interact(Sense::click()));
     if response.double_clicked() {
         db = 0.0;
         response.mark_changed();
@@ -68,7 +74,7 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
     if response.changed() {
         *gain = fader_to_gain(db);
     }
-    response.on_hover_text("Volume. Double-click: 0 dB.")
+    response
 }
 
 /// Give the width of [`stereo_meter`] in points.
@@ -201,7 +207,7 @@ pub fn level_bar(ui: &Ui, mesh: &mut egui::Mesh, rect: Rect, sides: &[MeterSide;
 /// Show a stereo meter: one bar for each side.
 ///
 /// The bar is the RMS level. The thin bright line is the peak level. The
-/// short line is the peak hold. The scale is -60 dB to +6 dB, with a mark at 0 dB.
+/// short line is the peak hold. The scale is -48 dB to +6 dB, with a mark at 0 dB.
 pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Response {
     let size = vec2(stereo_meter_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
@@ -273,6 +279,24 @@ pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Respons
             format!("{hold:.1} dB")
         }
     ))
+}
+
+/// Paint the marks of the meter scale (0, -6, -12, -24 and -48 dB) at the left
+/// of a meter in `rect`: a short line and its number in `font`.
+pub fn meter_scale(ui: &Ui, rect: Rect, font: &FontId) {
+    let color = ui.visuals().text_color();
+    let half = font.size / 2.0;
+    for db in METER_TICKS {
+        let y = level_y(rect, f32::from(db));
+        let stroke = egui::Stroke::new(1.0, color.gamma_multiply(0.6));
+        let line = rect.left() - 4.0..=rect.left() - 1.0;
+        ui.painter().hline(line, y, stroke);
+        // The lowest number stays in the height of the meter.
+        let center = y.clamp(rect.top() + half, rect.bottom() - half);
+        let place = pos2(rect.left() - 6.0, center);
+        let (align, text) = (Align2::RIGHT_CENTER, db.to_string());
+        ui.painter().text(place, align, text, font.clone(), color);
+    }
 }
 
 /// Show the gain reduction of a limiter as a bar from the top down (0 to -24 dB).
@@ -380,9 +404,9 @@ mod tests {
 
     #[test]
     fn meter_y_positions() {
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(10.0, 66.0));
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(10.0, 54.0));
         assert_eq!(level_y(rect, METER_MAX_DB), 0.0);
-        assert_eq!(level_y(rect, METER_MIN_DB), 66.0);
+        assert_eq!(level_y(rect, METER_MIN_DB), 54.0);
         assert_eq!(level_y(rect, 0.0), 6.0);
     }
 

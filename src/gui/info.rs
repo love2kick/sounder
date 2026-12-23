@@ -113,8 +113,8 @@ impl Area {
                  trim them. Right-click the ruler for locators and tempo changes."
             }
             Self::Mixer => {
-                "Mixer: volume, pan, sends, mute and solo of each track, the return tracks \
-                 and the master. Right-click a fader for MIDI learn and key mapping."
+                "Mixer: click a strip to select its channel, click an effect to open it. Left and \
+                 Right select, Up and Down change the volume. Right-click a control for MIDI learn."
             }
             Self::Clip => {
                 "Clip editor: a double-click adds or removes a note, a drag moves it, Alt+drag \

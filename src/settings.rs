@@ -374,8 +374,8 @@ pub struct Settings {
     pub device_panel_height: f32,
     /// The states of the detail area that the user changed (see [`Settings::detail_state`]).
     pub detail_states: Vec<(TabKind, DetailState)>,
-    /// Tells if the mixer shows narrow strips.
-    pub mixer_narrow: bool,
+    /// Tells if the strips of the mixer show their routing.
+    pub mixer_routing: bool,
     /// The open tab of the detail area.
     pub detail_tab: DetailTab,
     /// Tells if a window wider than [`SIDE_BY_SIDE_WIDTH`] shows the devices
@@ -545,7 +545,7 @@ impl Default for Settings {
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             detail_states: Vec::new(),
-            mixer_narrow: false,
+            mixer_routing: false,
             detail_tab: DetailTab::Devices,
             side_by_side: false,
             side_part: DEFAULT_SIDE_PART,
@@ -792,6 +792,7 @@ mod tests {
             cache_dir: Some("/tmp/cache".into()),
             show_browser: false,
             browser_window: true,
+            mixer_routing: true,
             show_info: false,
             show_frame_times: true,
             detail_tab: DetailTab::Clip,
@@ -830,6 +831,18 @@ mod tests {
         assert_eq!(settings.threads, MAX_THREADS);
         assert_eq!(settings.stream_threshold, DEFAULT_STREAM_THRESHOLD);
         assert_eq!(settings.output_device, None);
+    }
+
+    /// Phase 143: `mixer_narrow` of an old file has no use now. The file loads.
+    #[test]
+    fn an_old_file_with_narrow_mixer_strips_loads() {
+        let path = temp_file("old-mixer.ron");
+        fs::write(&path, "(theme: Light, mixer_narrow: true, threads: 2)").unwrap();
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!((settings.theme, settings.threads), (Theme::Light, 2));
+        assert!(!settings.mixer_routing, "the routing starts closed");
+        let text = ron::to_string(&settings).unwrap();
+        assert!(!text.contains("mixer_narrow"), "{text}");
     }
 
     #[test]

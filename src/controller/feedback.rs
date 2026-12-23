@@ -222,6 +222,13 @@ impl Controller {
         self.feedback.instrument(track, status);
     }
 
+    /// Keep `peak` (linear, left and right) as a report of the engine for the
+    /// held peak of `target`, for window tests without an audio device.
+    #[cfg(test)]
+    pub(crate) fn report_peak(&mut self, target: sounder_model::ChannelTarget, peak: [f32; 2]) {
+        self.meters.hold.insert(target, peak);
+    }
+
     /// Give the notes of the instrument of `track` that sound now or ended a
     /// short time ago, the oldest first, for the voice playheads of the synth
     /// displays. Empty while nothing plays.

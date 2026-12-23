@@ -183,8 +183,12 @@ fn actions_that_need_the_detail_area_open_it() {
     let texts = texts_in(&harness, harness.state().layout_rects.1);
     assert!(texts.iter().any(|(t, _)| t.starts_with(&name)), "{texts:?}");
 
-    let label = rects_of(&harness, "● EQ")[0].center();
-    click_at(&mut harness, label, Modifiers::NONE);
+    let strip = title(&harness).x_range().expand(20.0);
+    let effect = *rects_of(&harness, "EQ")
+        .iter()
+        .find(|rect| strip.contains(rect.left()))
+        .expect("the effect in the strip");
+    click_at(&mut harness, effect.center(), Modifiers::NONE);
     frames(&mut harness, 2);
     assert!(!hidden(&harness), "a click on a device");
 
@@ -208,7 +212,7 @@ fn actions_that_need_the_detail_area_open_it() {
     click_label(&mut harness, "Add MIDI track");
     frames(&mut harness, 2);
     // The strips have this text too: the menu is on top.
-    let item = *rects_of(&harness, "No instrument").last().unwrap();
+    let item = nearest_rect(&harness, "No instrument", Pos2::new(1100.0, 640.0));
     click_at(&mut harness, item.center(), Modifiers::NONE);
     frames(&mut harness, 4);
     assert_eq!(controller(&harness).project().tracks().len(), count + 1);
@@ -275,8 +279,56 @@ fn a_device_box_has_the_height_of_its_content() {
     );
 }
 
+/// Phase 143 (M-9): with the devices and the clip side by side, the rows and the
+/// steps of the clip editor stay left of the devices, and each control of the
+/// rows stays in reach.
+#[test]
+fn the_clip_editor_stays_out_of_the_devices_side_by_side() {
+    let (mut harness, clip, track) = step_window();
+    harness.state_mut().view = View::Arrangement;
+    harness
+        .state_mut()
+        .tabs
+        .set_active(ViewTab::Arrangement, false);
+    harness.state_mut().editor.open(clip);
+    harness.set_size(Vec2::new(1700.0, 1000.0));
+    for (part, zoom) in [(0.4, 1.0), (0.6, 1.0), (0.4, 1.04)] {
+        for piano_roll in [false, true] {
+            harness.ctx.set_zoom_factor(zoom);
+            harness.state_mut().update_settings(move |s| {
+                s.side_by_side = true;
+                s.side_part = part;
+            });
+            harness.state_mut().select_track(track);
+            harness.state_mut().show_detail(DetailTab::Clip);
+            frames(&mut harness, 4);
+            let mode = if piano_roll { "Piano roll" } else { "Steps" };
+            click_exact(&mut harness, mode);
+            frames(&mut harness, 2);
+            let editor = harness.state().editor_rect.expect("the editor shows");
+            let panel = harness.state().layout_rects.1;
+            assert!(editor.right() < panel.right() - 100.0, "side by side");
+            let texts = texts_in(&harness, panel);
+            assert_eq!(overlaps(&texts), [], "{part} {piano_roll}");
+            let mut names = vec!["Snap", "Quantize", "Transform", "Generate…", "…", "Loop"];
+            if !piano_roll {
+                names.push("Pattern ⏷");
+            }
+            for name in names {
+                let rect = *(rects_of(&harness, name).iter())
+                    .find(|r| panel.contains(r.center()))
+                    .unwrap_or_else(|| panic!("{name}"));
+                assert!(
+                    editor.contains_rect(rect),
+                    "{part} {piano_roll}: {name} {rect:?} in {editor:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Open the J-Core demo in the Mixer in a window of `size`.
-fn jcore_mixer(size: Vec2, narrow: bool) -> Harness<'static, SounderApp> {
+pub(super) fn jcore_mixer(size: Vec2) -> Harness<'static, SounderApp> {
     let dir = crate::demo::find_dir().expect("the source tree has the demo");
     let song = dir.join("jcore/neon_sakura_overdrive.sounder");
     let mut controller = offline_controller();
@@ -286,7 +338,6 @@ fn jcore_mixer(size: Vec2, narrow: bool) -> Harness<'static, SounderApp> {
     controller.stop_autosave();
     let mut saved = crate::settings::Settings::default();
     whats_new_title().clone_into(&mut saved.whats_new_seen);
-    saved.mixer_narrow = narrow;
     let mut harness = open_window(controller, saved, View::Mixer);
     harness.set_size(size);
     frames(&mut harness, 5);
@@ -306,35 +357,28 @@ fn faders(harness: &Harness<'static, SounderApp>) -> Vec<Rect> {
     faders
 }
 
-/// Phase 133 (A5): "Narrow" shows all 22 channels of the J-Core demo at
-/// 1920 × 1080 points, with the browser. The faders have one height and
-/// one top. The other themes and an interface of 125 % keep the strips whole.
+/// Phase 133 (A5) and 143: all 22 channels of the J-Core demo show at
+/// 1900 × 1000 points, with the browser. The faders have one height and one
+/// top. The other themes keep the strips whole, an interface of 125 % too: then
+/// the tracks scroll.
 #[test]
-fn narrow_strips_show_all_channels_of_a_large_song() {
-    let mut harness = jcore_mixer(Vec2::new(1920.0, 1080.0), false);
-    let wide = faders(&harness);
-    click_exact(&mut harness, "Narrow");
-    frames(&mut harness, 3);
+fn all_channels_of_a_large_song_show() {
+    let mut harness = jcore_mixer(Vec2::new(1900.0, 1000.0));
     let project = controller(&harness).project();
     let channels = project.tracks().len() + project.returns().len() + 1;
     assert_eq!(channels, 22);
-    let narrow = faders(&harness);
-    assert_eq!(narrow.len(), channels, "wide strips: {}", wide.len());
-    assert!(narrow.iter().all(|r| r.y_range() == narrow[0].y_range()));
-    assert!(
-        narrow[0].height() > 600.0,
-        "the faders take the free height"
-    );
-    assert!(harness.state().settings.saved().mixer_narrow);
+    let first = faders(&harness);
+    assert_eq!(first.len(), channels);
+    assert!(first.iter().all(|r| r.y_range() == first[0].y_range()));
     let view = harness.state().layout_rects.0;
-    for theme in [Theme::Light, Theme::HighContrast] {
+    for theme in [Theme::Light, Theme::HighContrast, Theme::Dark] {
         settings::apply_theme(&harness.ctx, theme);
         frames(&mut harness, 3);
         let same = |(a, b): (&Rect, &Rect)| (a.left() - b.left()).abs() < 1.0;
         let shown = faders(&harness);
-        assert!(shown.iter().zip(&narrow).all(same), "{theme:?}: {shown:?}");
+        assert!(shown.iter().zip(&first).all(same), "{theme:?}: {shown:?}");
         assert_eq!(shown.len(), channels);
-        assert_eq!(overlaps(&texts_in(&harness, view)), []);
+        assert_eq!(overlaps(&texts_in(&harness, view)), [], "{theme:?}");
     }
     harness.ctx.set_zoom_factor(1.25);
     frames(&mut harness, 5);
@@ -344,88 +388,35 @@ fn narrow_strips_show_all_channels_of_a_large_song() {
         "{}",
         zoomed.len()
     );
+    let view = harness.state().layout_rects.0;
+    assert_eq!(overlaps(&texts_in(&harness, view)), []);
 }
 
 /// Phase 133 (A5): the return tracks and the master stay while the tracks
-/// scroll, no strip changes its height, and each wide strip has its width.
+/// scroll, no strip changes its height, and each strip has one width.
 #[test]
 fn the_master_and_the_returns_stay_while_the_tracks_scroll() {
-    for narrow in [false, true] {
-        let mut harness = jcore_mixer(SIZE, narrow);
-        // First let the wheel measure each strip at the first time that it shows.
-        let before = faders(&harness);
-        let at = before[1].center();
-        let count = before.len();
-        wheel(&mut harness, at, egui::vec2(-300.0, 0.0));
-        let after = faders(&harness);
-        let fixed = |list: &[Rect]| list[list.len() - 3..].to_vec();
-        assert_eq!(fixed(&before), fixed(&after), "narrow {narrow}");
-        assert!(after.iter().all(|r| r.y_range() == before[0].y_range()));
-        wheel(&mut harness, at, egui::vec2(300.0, 0.0));
-        assert_eq!(faders(&harness), before, "narrow {narrow}, {count} faders");
-        let step = before[2].left() - before[1].left();
-        assert!(
-            before[1..count - 3]
-                .windows(2)
-                .all(|w| (w[1].left() - w[0].left() - step).abs() < 0.1)
-        );
-        if !narrow {
-            assert!(
-                (step - 172.0).abs() < 0.1,
-                "a row is wider than the strip: {step}"
-            );
-        }
-    }
-}
-
-/// Phase 133 (A5): "⋯" shows the pan, the routing and the sends of a narrow
-/// strip in place, and the send row is not wider than the strip.
-#[test]
-fn a_narrow_strip_opens_with_its_pan_routing_and_sends() {
-    let mut harness = jcore_mixer(Vec2::new(1920.0, 1080.0), true);
-    assert!(rects_of(&harness, "pre").is_empty());
-    let mut buttons = rects_of(&harness, "⋯");
-    buttons.sort_by(|a, b| a.left().total_cmp(&b.left()));
-    click_at(&mut harness, buttons[1].center(), Modifiers::NONE);
-    frames(&mut harness, 4);
-    let faders = faders(&harness);
-    let strip = faders[1].left() - 8.0..=faders[1].left() + 158.0;
-    let pre = rects_of(&harness, "pre");
-    assert_eq!(pre.len(), 2, "one row for each return track");
-    assert!(
-        pre.iter().all(|r| strip.contains(&r.right())),
-        "{pre:?} {strip:?}"
-    );
-    assert!(
-        faders[2].left() > *strip.end(),
-        "the next strip is after the open strip"
-    );
-    assert!(
-        !rects_of(&harness, "Auto").is_empty(),
-        "the monitor buttons"
-    );
-    let view = harness.state().layout_rects.0;
-    let column = Rect::from_x_y_ranges(*strip.start()..=*strip.end(), view.y_range());
-    let sliders = plain_sliders(&harness, column);
-    let kick = controller(&harness).project().tracks()[1].id;
-    let channel =
-        |h: &Harness<'static, SounderApp>| controller(h).project().track(kick).unwrap().channel.pan;
-    let pan = *sliders.last().unwrap();
-    drag(
-        &mut harness,
-        pan.center(),
-        pan.left_center() - egui::vec2(20.0, 0.0),
-    );
-    assert_eq!(channel(&harness), -1.0);
-    click_at(&mut harness, pre[0].center(), Modifiers::NONE);
-    frames(&mut harness, 2);
-    let track = controller(&harness).project().track(kick).unwrap();
-    assert!(track.sends.iter().any(|s| s.pre_fader));
-    let mut buttons = rects_of(&harness, "⋯");
-    buttons.sort_by(|a, b| a.left().total_cmp(&b.left()));
-    click_at(&mut harness, buttons[1].center(), Modifiers::NONE);
-    frames(&mut harness, 2);
-    assert!(rects_of(&harness, "pre").is_empty());
+    let mut harness = jcore_mixer(SIZE);
+    let before = faders(&harness);
+    let at = before[1].center();
+    let count = before.len();
+    wheel(&mut harness, at, egui::vec2(-300.0, 0.0));
+    let after = faders(&harness);
+    let fixed = |list: &[Rect]| list[list.len() - 3..].to_vec();
+    assert_ne!(before, after, "the tracks scroll");
+    assert_eq!(fixed(&before), fixed(&after));
+    assert!(after.iter().all(|r| r.y_range() == before[0].y_range()));
+    wheel(&mut harness, at, egui::vec2(300.0, 0.0));
+    assert_eq!(faders(&harness), before);
+    // A strip is 70 to 112 points wide. The steps are 2 points more in a group
+    // and 8 points more between two groups.
+    let steps: Vec<f32> = (before[..count - 3].windows(2))
+        .map(|w| w[1].left() - w[0].left())
+        .collect();
+    let inside = steps.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!((72.0..=114.0).contains(&inside), "{steps:?}");
+    let known = |step: &f32| (step - inside).abs() < 0.1 || (step - inside - 6.0).abs() < 0.1;
+    assert!(steps.iter().all(known), "{steps:?}");
 }
 
 /// The left edge and the width of the steps, and the center of the row `name`.

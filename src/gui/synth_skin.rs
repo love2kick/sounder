@@ -359,17 +359,6 @@ pub fn badge(track: &TrackModel) -> (&'static str, Option<&'static SynthSkin>) {
     (code, None)
 }
 
-/// Show the badge of the instrument of `track`: its code on the accent
-/// color of its synth. The hover text is the caller's.
-pub fn show_badge(ui: &mut Ui, track: &TrackModel) -> egui::Response {
-    let size = badge_size(ui, track);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-    if ui.is_rect_visible(rect) {
-        paint_badge(ui, rect.left_center(), track, BADGE_FONT);
-    }
-    response
-}
-
 /// Give the size of the badge of the instrument of `track`.
 pub fn badge_size(ui: &Ui, track: &TrackModel) -> egui::Vec2 {
     let (galley, _) = badge_text(ui, track, BADGE_FONT);

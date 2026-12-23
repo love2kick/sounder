@@ -574,6 +574,13 @@ impl Controller {
                 channel,
                 ChannelParam::Pan(f32::from(value) / 127.0 * 2.0 - 1.0),
             ),
+            LearnTarget::Send(track, ret) => {
+                let sends = self.project.track(track).map(|t| &t.sends);
+                let pre_fader = sends
+                    .and_then(|sends| sends.iter().find(|s| s.target == ret))
+                    .is_some_and(|send| send.pre_fader);
+                self.set_send(track, ret, learned_volume(value), pre_fader)
+            }
             LearnTarget::Mute(channel) => {
                 self.set_channel(channel, ChannelParam::Mute(value >= 64))
             }
@@ -802,6 +809,28 @@ mod tests {
             LearnTarget::Device(DeviceId(5), 0).device(),
             Some(DeviceId(5))
         );
+    }
+
+    #[test]
+    fn a_learned_send_keeps_its_pre_fader_switch() {
+        use crate::controller::NewTrack;
+        let mut controller = super::super::offline_controller();
+        let track = controller.add_track(NewTrack::Audio, None).unwrap();
+        let ret = controller.add_return("Reverb");
+        controller.set_send(track, ret, 0.0, true).unwrap();
+        let target = LearnTarget::Send(track, ret);
+        assert!(!target.is_button());
+        assert_eq!(
+            target.to_string(),
+            format!("send of track {track} to {ret}")
+        );
+        controller.start_learn(target);
+        controller.apply_controls(vec![(0, 20, 127)]);
+        let send = controller.project().track(track).unwrap().sends[0];
+        assert!(send.pre_fader);
+        assert_eq!(send.level, learned_volume(127));
+        controller.remove_track(track).unwrap();
+        assert!(controller.learned().is_empty());
     }
 
     #[test]
