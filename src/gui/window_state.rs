@@ -6,7 +6,9 @@
 //! points at the interface size 100 %, so a change of the interface size does
 //! not change the saved window.
 
-use eframe::egui::{self, Pos2, Vec2, ViewportBuilder, ViewportCommand};
+use std::sync::{Arc, LazyLock};
+
+use eframe::egui::{self, IconData, Pos2, Vec2, ViewportBuilder, ViewportCommand};
 
 use crate::settings::WindowState;
 
@@ -22,6 +24,17 @@ pub const MIN_SIZE: [f32; 2] = [640.0, 420.0];
 /// The inner size of the browser window at its first open, in points.
 pub const BROWSER_SIZE: [f32; 2] = [340.0, 720.0];
 
+/// The ID of the program for the desktop: the Wayland app ID and the class of
+/// the X11 windows. The desktop takes the name and the icon of a window from
+/// the file `assets/linux/sounder.desktop`, which has the same name.
+pub const APP_ID: &str = "sounder";
+
+/// The icon of the windows. `scripts/make-icon.py` makes the file.
+static ICON: LazyLock<Arc<IconData>> = LazyLock::new(|| {
+    let png = include_bytes!("../../assets/icon/sounder-256.png");
+    Arc::new(eframe::icon_data::from_png_bytes(png).unwrap_or_default())
+});
+
 /// The frame of a new window that asks for the saved maximized or full
 /// screen state again. Some window managers do not use the state of a window
 /// that is not on the screen yet.
@@ -36,14 +49,21 @@ const SETTLE_SECONDS: f64 = 1.0;
 /// wrong value and the default size is used.
 const MIN_SIDE: f32 = 100.0;
 
+/// Give the builder of a window of the program with the icon and the app ID.
+pub fn builder(title: &str) -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_title(title)
+        .with_app_id(APP_ID)
+        .with_icon(Arc::clone(&ICON))
+}
+
 /// Give the builder of the main window.
 ///
 /// `env_size` (`SOUNDER_WINDOW_SIZE`) wins: the window has that size and is
 /// not maximized. Without a saved state (the first start), the window opens
 /// maximized.
 pub fn main_builder(saved: Option<&WindowState>, env_size: Option<[f32; 2]>) -> ViewportBuilder {
-    let builder = ViewportBuilder::default()
-        .with_title("Sounder")
+    let builder = builder("Sounder")
         .with_min_inner_size(MIN_SIZE)
         .with_drag_and_drop(true);
     match (env_size, saved) {
@@ -268,6 +288,69 @@ mod tests {
             size,
             monitor: Some([2560.0, 1440.0]),
             ..WindowState::default()
+        }
+    }
+
+    #[test]
+    fn the_icon_is_a_dark_rounded_square_in_each_window() {
+        let main = main_builder(None, None);
+        let browser = builder("Sounder browser");
+        let icon = main.icon.expect("the main window has an icon");
+        assert!(Arc::ptr_eq(&icon, &browser.icon.unwrap()));
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+        let pixel = |x: usize, y: usize| &icon.rgba[(y * 256 + x) * 4..][..4];
+        assert_eq!(pixel(0, 0)[3], 0);
+        assert_eq!(pixel(255, 255)[3], 0);
+        assert_eq!(pixel(12, 128), [0x1B, 0x22, 0x30, 0xFF]);
+        // The green clip in the middle.
+        assert_eq!(pixel(128, 128), [0x5D, 0xBB, 0x63, 0xFF]);
+        assert_eq!(main.app_id.as_deref(), Some(APP_ID));
+        assert_eq!(browser.app_id.as_deref(), Some(APP_ID));
+    }
+
+    #[test]
+    fn the_desktop_file_has_the_app_id() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/linux");
+        let entry = std::fs::read_to_string(folder.join(format!("{APP_ID}.desktop"))).unwrap();
+        let value = |key: &str| {
+            let line = entry.lines().find_map(|line| line.strip_prefix(key));
+            line.unwrap_or_else(|| panic!("no {key}"))
+        };
+        assert_eq!(value("StartupWMClass="), APP_ID);
+        assert_eq!(value("Icon="), APP_ID);
+        assert_eq!(value("Exec="), "sounder %f");
+        let mime = std::fs::read_to_string(folder.join(format!("{APP_ID}.xml"))).unwrap();
+        let mime_type = value("MimeType=").trim_end_matches(';');
+        assert!(mime.contains(&format!("type=\"{mime_type}\"")));
+        let glob = format!("pattern=\"*.{}\"", sounder_model::PROJECT_EXTENSION);
+        assert!(mime.contains(&glob));
+    }
+
+    /// Each picture has the colors of the SVG file, and the icon files of
+    /// Windows and macOS hold the same PNG files.
+    #[test]
+    fn the_icon_files_show_the_same_picture() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icon");
+        let read = |name: &str| std::fs::read(folder.join(name)).unwrap();
+        let svg = String::from_utf8(read("sounder.svg")).unwrap();
+        let fills = svg.split("fill=\"#").skip(1);
+        let colors: Vec<_> = fills
+            .map(|text| u32::from_str_radix(&text[..6], 16).unwrap())
+            .collect();
+        assert_eq!(colors.len(), 6);
+        for size in [16, 24, 32, 48, 64, 128, 256, 512] {
+            let png = read(&format!("sounder-{size}.png"));
+            let icon = eframe::icon_data::from_png_bytes(&png).unwrap();
+            assert_eq!((icon.width, icon.height), (size, size));
+            for color in &colors {
+                let pixel = (color << 8 | 0xFF).to_be_bytes();
+                let mut pixels = icon.rgba.as_chunks::<4>().0.iter();
+                assert!(pixels.any(|p| *p == pixel), "{color:06X} at {size}");
+            }
+            let holds = |name: &str| read(name).windows(png.len()).any(|part| part == png);
+            assert_eq!(holds("sounder.ico"), [64, 256].contains(&size));
+            assert_eq!(holds("sounder.icns"), size >= 32 && size != 48);
         }
     }
 

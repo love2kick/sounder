@@ -1189,8 +1189,8 @@ expressions use the pitch as the note ID.
     (`PluginHost::take_param_updates`). The Sounder synths give their
     sections in `SynthDef::GROUPS`.
 11. Plugin presets are files (`<plugin ID>/<name>.sounderpreset`, RON) with
-    the plugin state. Factory presets are in `presets/` (next to the program
-    or in the source tree), user presets in `presets/` in the data folder.
+    the plugin state. Factory presets are in `presets/` (next to the program,
+    in the macOS bundle or in the source tree), user presets in `presets/` in the data folder.
 12. VST3 (`sounder_plugin::vst3`): the `PluginProcessor` has a `Runner`
     for each format (`clap_runner.rs`, `vst3/runner.rs`). The 64-frame block
     logic is the same. A VST3 instance (`vst3/instance.rs`) has a component,
@@ -1786,6 +1786,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/overview.rs`     | Waveform overviews (peak levels) of clips in memory and of clips that stream from disk, kept in `<cache file>.peaks` |
 | `src/project_io/loudness.rs` | Loudness target of an export: the gain, the passes, the result text, the temporary file of the render |
 | `src/project_io.rs`   | Data folder, autosave paths and their lock files, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
+| `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree |
 | `src/demo.rs`         | Finds the demo folder                         |
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
 | `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
@@ -1878,6 +1879,12 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `docs/user-guide.md`  | The user guide                                |
 | `scripts/package.sh`  | Release package (program, plugins, presets, demo, docs) |
+| `scripts/macos-app.sh` | Makes `Sounder.app` from the package folder  |
+| `scripts/install-desktop.sh` | Puts Sounder into the application menu of the user (Linux), or removes it |
+| `scripts/make-icon.py` | Makes all files of the program icon          |
+| `assets/icon/`        | The program icon: SVG, PNG, `.ico`, `.icns`   |
+| `assets/linux/`, `assets/macos/` | Menu entry and file type for Linux, `Info.plist` for macOS |
+| `build.rs`            | Icon and version data of the Windows program file |
 | `scripts/build-plugins.sh` | Build the synth plugins into `target/<profile>/plugins` |
 | `presets/`            | Factory presets of the synth plugins          |
 | `crates/sounder-synths/` | Shared code of the synth plugins           |

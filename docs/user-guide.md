@@ -41,6 +41,22 @@ project, the factory presets and the samples of the Workstation synth
 (`plugins/Workstation.samples`) there. The synths of Sounder are part of the
 program. The `.clap` files in `plugins` are for other hosts.
 
+To add Sounder to the application menu of your desktop, run this script one time:
+
+```sh
+scripts/install-desktop.sh
+```
+
+- The menu entry has the Sounder icon. A double-click on a `.sounder` file
+  opens the project.
+- The script changes only your user account (`~/.local/share`, or
+  `$XDG_DATA_HOME`). It needs no administrator rights.
+- The entry keeps the full path of the program. If you move the folder, run
+  the script again.
+- To remove the entry, run `scripts/install-desktop.sh --remove`.
+- On Wayland, the desktop takes the window icon from this entry. Without the
+  entry, the window can have a general icon.
+
 The program needs these system libraries. Most desktops have them:
 
 - ALSA (`libasound2`) for audio and MIDI.
@@ -57,6 +73,8 @@ The program needs these system libraries. Most desktops have them:
    part of the program. No extra build step is necessary. To use them in
    another host, build the `.clap` files: `scripts/build-plugins.sh release`.
    The script puts them into `target/release/plugins`.
+5. For the application menu on Linux, run `cargo build --release` and then
+   `scripts/install-desktop.sh` (see [Linux package](#linux-package)).
 
 To make a package like the release package, run `scripts/package.sh`. The
 package is in `target/package`.
@@ -65,6 +83,12 @@ package is in `target/package`.
 
 The release workflow of the project builds packages for macOS and Windows.
 Nobody tested these packages yet. If you use them, report the problems.
+
+On macOS, the package has `Sounder.app` with the program and its folders
+inside. For the console mode and the agents, use the program file
+`Sounder.app/Contents/MacOS/sounder`. The `.clap` files for other hosts are in
+`Sounder.app/Contents/Resources/plugins`. The bundle has no signature: macOS can
+ask you to allow the first start in the system settings.
 
 ## 2. First start with the demo
 
@@ -97,8 +121,9 @@ The tracks show "Loading..." until their files are ready.
 
 - The demo files are in `demo/audio`. `demo/SOURCES.md` gives the origin
   and the license of each file. All files are CC0 (public domain).
-- Sounder looks for the `demo` folder next to the program, two folders up
-  from the program (for `target/release`) and in the source tree.
+- Sounder looks for the `demo` folder next to the program, in the macOS
+  bundle, two folders up from the program (for `target/release`) and in the
+  source tree.
 - The demo is the project file `demo/demo.sounder`. Its paths to the audio
   files are relative to the `demo` folder.
 - The demo opens as a template: it has no file after the load. "Save" asks

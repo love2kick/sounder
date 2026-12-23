@@ -1204,7 +1204,7 @@ impl SounderApp {
             .get_or_insert_with(|| window_state::WindowWatch::new(enabled, saved, false));
         // The builder stays the same while the window is open: another
         // builder would resize the window.
-        let builder = egui::ViewportBuilder::default().with_title("Sounder browser");
+        let builder = window_state::builder("Sounder browser");
         let builder = match watch.opened() {
             Some(state) => window_state::restore(builder, &state, window_state::BROWSER_SIZE),
             None => builder.with_inner_size(window_state::BROWSER_SIZE),

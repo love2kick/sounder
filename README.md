@@ -1,5 +1,7 @@
 # Sounder
 
+<img src="assets/icon/sounder.svg" alt="The Sounder icon: the letter S from five clips" width="96">
+
 ## About the project
 
 Sounder is a hobby project. Its goal is a digital audio workstation (DAW) for

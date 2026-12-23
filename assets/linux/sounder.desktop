@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Sounder
+GenericName=Digital audio workstation
+Comment=Make music with clips, synths and a mixer
+Exec=sounder %f
+Icon=sounder
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=DAW;audio;music;MIDI;sequencer;synth;
+MimeType=application/x-sounder-project;
+StartupWMClass=sounder

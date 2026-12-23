@@ -8,7 +8,7 @@
 //! The demo opens as a template: after the load it has no file, so a save asks
 //! for a new path and the demo folder does not change.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The project file of the demo in the demo folder.
 pub const PROJECT_FILE: &str = "demo.sounder";
@@ -16,30 +16,16 @@ pub const PROJECT_FILE: &str = "demo.sounder";
 /// The name of the demo project for people.
 pub const NAME: &str = "Demo";
 
-/// Find the demo folder.
-///
-/// Sounder looks in `demo` next to the program, two folders up from the
-/// program (`target/release` in the source tree), and in the source tree of
-/// this build. Gives `None` if no folder has the demo project file.
+/// Find the demo folder (see [`crate::program_folder::find`]). Gives `None`
+/// if no folder has the demo project file.
 pub fn find_dir() -> Option<PathBuf> {
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    let mut candidates = Vec::new();
-    if let Some(dir) = &exe_dir {
-        candidates.push(dir.join("demo"));
-        if let Some(root) = dir.parent().and_then(Path::parent) {
-            candidates.push(root.join("demo"));
-        }
-    }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("demo"));
-    candidates
-        .into_iter()
-        .find(|dir| dir.join(PROJECT_FILE).is_file())
+    crate::program_folder::find("demo", |dir| dir.join(PROJECT_FILE).is_file())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use sounder_core::buffer::AudioBuffer;
     use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
     use sounder_model::{AutomationTarget, InstrumentKind, LoadedProject, TimelineContent};

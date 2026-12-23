@@ -6,7 +6,9 @@
 #
 # The result is target/package/sounder-<version>-<os>-<arch>.tar.gz (or OUTPUT_DIR).
 # Extract it and start ./sounder in the extracted folder: the program finds
-# the demo, plugins and presets folders next to itself.
+# the demo, plugins and presets folders next to itself. On macOS the package
+# has Sounder.app with these folders inside, on Linux also a script for the
+# application menu (scripts/install-desktop.sh).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,9 +41,20 @@ cp -R presets "$stage/presets"
 # Only the demo files in git: the local demo songs stay out of the package.
 git ls-files -z demo | tar --null -T - -cf - | tar -C "$stage" -xf -
 cp -R impulses "$stage/impulses"
+mkdir "$stage/assets"
+cp -R assets/icon "$stage/assets/icon"
 cp README.md LICENSE.md "$stage/"
 # Only the documents in git: the local documents stay out of the package.
 git ls-files -z 'docs/*.md' | tar --null -T - -cf - | tar -C "$stage" -xf -
+case "$os" in
+    linux)
+        # The menu entry for the desktop: the user starts the script.
+        cp -R assets/linux "$stage/assets/linux"
+        mkdir "$stage/scripts"
+        cp scripts/install-desktop.sh "$stage/scripts/"
+        ;;
+    macos) scripts/macos-app.sh "$stage" "$version" ;;
+esac
 
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 echo "$out/$name.tar.gz"

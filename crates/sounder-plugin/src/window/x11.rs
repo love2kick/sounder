@@ -184,7 +184,7 @@ impl WindowSystem {
             window,
             AtomEnum::WM_CLASS,
             AtomEnum::STRING,
-            b"sounder-plugin\0Sounder\0",
+            b"sounder-plugin\0sounder\0",
         )?;
         let mut hints = WmHints::new();
         hints.input = Some(true);

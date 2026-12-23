@@ -51,11 +51,14 @@ Modules of the program (`src/`):
 | `console.rs`, `console_app.rs`, `views.rs` | Console command parser, command loop, text views. |
 | `project_io.rs`, `importer.rs`, `overview.rs` | Data folders, autosave, templates, export jobs, background import, waveform overviews. |
 | `browser.rs`, `presets.rs`, `factory_presets.rs`, `kit.rs` | Browser catalog, preset files, factory presets, drum kits. |
+| `program_folder.rs` | Finds the folders that come with the program (demo, presets, impulses, plugins). |
 | `settings.rs`, `midi_io.rs`, `midi_file.rs`, `warp_render.rs`, `audio_edit.rs` | Settings file, MIDI ports, MIDI files, warp renders, audio edits. |
 
 Other folders: `presets/` (factory presets), `demo/` (demo songs and their
-MCP build scripts), `impulses/` (reverb impulses), `scripts/` (package and
-plugin builds), `tests/mcp.rs` (MCP end-to-end tests), `docs/`.
+MCP build scripts), `impulses/` (reverb impulses), `assets/` (program icon,
+menu entry for Linux, `Info.plist` for macOS), `scripts/` (package, plugin
+builds, icon), `tests/mcp.rs` (MCP end-to-end tests),
+`tests/packaging.rs` (package scripts), `docs/`.
 
 The full file table is in [docs/architecture.md](docs/architecture.md#project-structure).
 

@@ -36,22 +36,9 @@ pub fn user_root() -> Option<PathBuf> {
     crate::settings::data_dir().map(|dir| dir.join(FOLDER))
 }
 
-/// Give the folder of the factory presets: the first that exists of
-/// `presets` next to the program, two folders up from the program
-/// (`target/release`) and in the source tree of this build.
+/// Give the folder of the factory presets (see [`crate::program_folder::find`]).
 pub fn factory_root() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-    {
-        candidates.push(dir.join(FOLDER));
-        if let Some(root) = dir.parent().and_then(Path::parent) {
-            candidates.push(root.join(FOLDER));
-        }
-    }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(FOLDER));
-    candidates.into_iter().find(|dir| dir.is_dir())
+    crate::program_folder::find(FOLDER, Path::is_dir)
 }
 
 /// The start of the preset ID of a built-in device.

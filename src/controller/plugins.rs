@@ -281,14 +281,12 @@ fn run_scan(
 /// Register the Sounder synths as built-in plugins.
 ///
 /// Call it one time at the start of each Sounder process, also of a plugin
-/// child process. The plugin path of a synth is `plugins/<Name>.clap` next to
-/// the program: no file must be there, but the Workstation finds its samples
-/// next to this path in the package (`plugins/Workstation.samples`), else in
-/// the source tree.
+/// child process. The plugin path of a synth is `plugins/<Name>.clap` in the
+/// folder of [`crate::program_folder::find`]: no file must be there, but the
+/// Workstation finds its samples next to this path in the package
+/// (`plugins/Workstation.samples`), else in the source tree.
 pub fn register_builtin_synths() {
-    let folder = std::env::current_exe()
-        .ok()
-        .and_then(|program| Some(program.parent()?.join("plugins")))
+    let folder = crate::program_folder::find("plugins", std::path::Path::is_dir)
         .unwrap_or_else(|| PathBuf::from("plugins"));
     let path = |name: &str| folder.join(format!("{name}.clap"));
     builtin::register(vec![

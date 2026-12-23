@@ -22,6 +22,7 @@ mod midi_file;
 mod midi_io;
 mod overview;
 mod presets;
+mod program_folder;
 mod project_io;
 mod project_views;
 mod sample_info;

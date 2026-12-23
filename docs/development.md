@@ -66,8 +66,46 @@ codegen unit, no symbols), the synth plugin files for other hosts and the Workst
 presets (`presets/`), the `demo` folder, `README.md` and the documents of `docs/`.
 Extract it and start `./sounder` in the extracted folder.
 
+- **Linux:** the package also has `scripts/install-desktop.sh`, which puts the
+  menu entry, the icons and the file type `.sounder` (`assets/linux/`) into the
+  data folder of the user. For a test, set `HOME` and `XDG_DATA_HOME` to a
+  scratch folder.
+- **macOS:** `scripts/macos-app.sh` makes `Sounder.app` from the package folder,
+  with `assets/macos/Info.plist`. The folders of the program are in
+  `Contents/Resources`. The bundle has no signature. The script uses no macOS
+  tools, so you can check its result on Linux.
+- **Windows:** `build.rs` puts the icon and the version data into
+  `sounder.exe` (crate `winresource`). It needs the resource compiler of the
+  Windows SDK. Without it, the program builds without the icon and Cargo gives
+  a warning. On other target systems `build.rs` does nothing. A build for Windows on
+  another system uses `llvm-rc` (or the program in `RC_PATH`) and gives no
+  warning if it fails.
+
+`src/program_folder.rs` finds the folders `demo`, `presets`, `impulses` and
+`plugins` for each of these forms.
+
 The workflow `.github/workflows/release.yml` builds the packages for Linux,
 macOS and Windows on GitHub. Start it by hand or with a version tag (`v*`).
+
+## Program icon
+
+The script `scripts/make-icon.py` makes all files in `assets/icon/` from one
+list of shapes: `sounder.svg`, the PNG files (16 to 512 pixels), `sounder.ico`
+and `sounder.icns`. It needs only Python 3.
+
+```sh
+scripts/make-icon.py            # write the files
+scripts/make-icon.py --check    # fail if a file differs from the shapes
+```
+
+- Change the shapes in the script, not the files. The table `SMALL` puts the
+  edges on full pixels for 16, 24 and 32 pixels.
+- The same version of Python writes the same bytes. Another version of its `zlib` can
+  compress the PNG files in another way: then `--check` fails with the same picture.
+- The window has `sounder-256.png` in the program (`window_state::builder`).
+- The app ID `sounder` (`window_state::APP_ID`) is the Wayland app ID and the
+  class of the X11 windows. It must be the name of the `.desktop` file and
+  its `StartupWMClass`: a test checks it.
 
 ## Other systems
 
