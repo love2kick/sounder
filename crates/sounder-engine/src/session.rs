@@ -5,7 +5,7 @@
 //! fires at the first sample at or after that tick, the same rule as the
 //! metronome beats. Thus a launch is exact to the sample.
 //!
-//! Rules (as in Ableton Live):
+//! Rules:
 //!
 //! - One session clip plays on each track at a time. A launch stops the clip
 //!   that plays on the track.

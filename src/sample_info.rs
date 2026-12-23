@@ -265,7 +265,7 @@ pub fn warp_tempo(
     length_tempo(seconds, project_tempo)
 }
 
-/// Give the tempo of a clip of `seconds` by the length rule of Live: the
+/// Give the tempo of a clip of `seconds` by its length: the
 /// clip is 1, 2, 4 … 256 beats long, and the number of beats gives the tempo
 /// nearest to `project_tempo`. The tempo is rounded to 0.01 BPM.
 pub fn length_tempo(seconds: f64, project_tempo: f64) -> WarpTempo {

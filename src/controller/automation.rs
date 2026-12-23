@@ -2,7 +2,7 @@
 //! automation lanes, the override of lanes, and automation recording.
 //!
 //! Override: a manual change of a parameter with an active arrangement lane
-//! turns that lane off (as in Ableton Live). [`Controller::reenable_automation`]
+//! turns that lane off. [`Controller::reenable_automation`]
 //! turns all lanes on again.
 //!
 //! Automation recording: with the automation write on and the transport

@@ -1,8 +1,8 @@
 # Sounder user guide
 
-Sounder is an audio sequencer and digital audio workstation (DAW). The model
-for the workflow is Ableton Live: a Session view with clips, an Arrangement
-view with a timeline, tracks, devices and a mixer.
+Sounder is an audio sequencer and digital audio workstation (DAW). It has
+a Session view with clips, an Arrangement view with a timeline, tracks, devices
+and a mixer.
 
 This guide tells you how to install and use Sounder. The file
 [`architecture.md`](architecture.md) tells developers how Sounder works inside.
@@ -4809,7 +4809,7 @@ Clip envelopes (clip editor of a slot or of a timeline clip):
 - Click "Envelope" in the clip header to show the clip envelopes of a timeline
   clip: under the notes of a MIDI clip, under the warp view of an audio clip.
 
-Override (as in Ableton Live):
+Override:
 
 - A manual change of a parameter with an arrangement lane (with the mouse,
   in the console or from a MIDI controller) turns that lane off. The lane is
@@ -5730,10 +5730,6 @@ Other:
 
 ## 16. Troubleshooting
 
-The tests that need a person (mouse, listening, hardware, plugins, agents) are in
-[`manual-tests.md`](manual-tests.md). If a function does not work as this guide
-says, find its test there and write the result.
-
 | Problem | Cause and fix |
 |---------|---------------|
 | "No audio output" in the status bar. | Sounder cannot open the output device. It tries again every 2 seconds. Select another device in the Settings, or close the program that uses the device. |
@@ -6108,6 +6104,3 @@ a request in words to a project that plays.
 6. Ask the agent to save the project. Open the file in the Sounder window and
    play it.
 7. Remove the server if you do not want to keep it: `claude mcp remove sounder`.
-
-Write the result (the date, the agent version, pass or fail, notes) on the
-result line of test G-001 in [`manual-tests.md`](manual-tests.md).

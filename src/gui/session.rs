@@ -138,8 +138,8 @@ const CORNER: f32 = 3.0;
 /// The inner margin of the texts and the picture of a cell in points.
 const MARGIN: f32 = 4.0;
 
-/// The least number of rows of the grid of a project with tracks, as in other
-/// DAWs: the rows under the last scene are free rows.
+/// The least number of rows of the grid of a project with tracks:
+/// the rows under the last scene are free rows.
 pub(super) const MIN_ROWS: usize = 8;
 
 /// The space between two cells in points.

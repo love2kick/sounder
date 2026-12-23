@@ -38,7 +38,8 @@ cp -R presets "$stage/presets"
 git ls-files -z demo | tar --null -T - -cf - | tar -C "$stage" -xf -
 cp -R impulses "$stage/impulses"
 cp README.md LICENSE.md "$stage/"
-cp docs/*.md "$stage/docs/"
+# Only the documents in git: the local documents stay out of the package.
+git ls-files -z 'docs/*.md' | tar --null -T - -cf - | tar -C "$stage" -xf -
 
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 echo "$out/$name.tar.gz"

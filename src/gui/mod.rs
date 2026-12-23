@@ -3409,7 +3409,7 @@ impl eframe::App for SounderApp {
                 self.browser.set_keys(false);
             }
         }
-        // The browser takes the full height at the left, as in Live: the list
+        // The browser takes the full height at the left: the list
         // shows more rows, and the detail area starts at its right side.
         let mut browser_rect = None;
         let saved = self.settings.saved();

@@ -8,19 +8,18 @@ to work with sound.
 
 - **It does not replace a professional DAW.** For professional work, use a
   professional program.
-- **It is free for noncommercial use only.** Commercial use needs a separate
-  agreement with a royalty. See [License](#license).
+- **It is free for noncommercial use only.** See [License](#license).
 
 ## Overview
 
 Sounder is an audio sequencer and digital audio workstation (DAW) in Rust.
-The model for the workflow is Ableton Live: a Session view with clips, an
+Existing professional tools inspired it. It has a Session view with clips, an
 Arrangement view with a timeline, tracks, devices and a mixer. You control
 Sounder in a window, with text commands in a console, or with an AI agent
 through the Model Context Protocol (MCP).
 
 > **Status:** all phases of the development plan are complete on Linux. The
-> macOS and Windows builds are not tested.
+> macOS and Windows builds will be tested later.
 
 ## Key features
 
@@ -110,7 +109,6 @@ renders and reads an analysis of the sound.
 |------|----------|
 | [docs/user-guide.md](docs/user-guide.md) | The user guide: the window, the views, recording, effects and plugins, automation, projects and export, settings, keyboard shortcuts, the console commands, the agents and troubleshooting. |
 | [docs/features.md](docs/features.md) | The functions in short, and a quick tour. |
-| [docs/manual-tests.md](docs/manual-tests.md) | The tests that need a person (mouse, listening, audio and MIDI hardware, third-party plugins, AI agents, release packages). Each test has a result line and tells which steps the window tests do. |
 | [docs/architecture.md](docs/architecture.md) | How Sounder works inside: threads, data flow, crates, engine, devices, plugin host, project files, export, project structure. |
 | [docs/mcp.md](docs/mcp.md) | The MCP server for agents: modes, envelope, analysis tools, safety. |
 | [docs/development.md](docs/development.md) | Synth plugins, release package, checks, build profiles, window screenshots. |
@@ -152,7 +150,7 @@ commercial license.
 
 | Currency | Network | Address |
 |----------|---------|---------|
-| BTC | Bitcoin | `<BTC_ADDRESS>` |
-| USDT | TRON (TRC-20) | `<USDT_TRC20_ADDRESS>` |
-| USDT | Ethereum (ERC-20) | `<USDT_ERC20_ADDRESS>` |
-| TON | TON | `<TON_ADDRESS>` |
+| BTC | Bitcoin | `bc1q5h0slxlsvdjxk7rtq4fme0cgn58l2kxec2jceg` |
+| USDT | TRON (TRC-20) | `TYP7VY1r4msdWEMGnh9ofGxc5xZiSvVc3o` |
+| USDT | Ethereum (ERC-20) | `0xdbAC62baa771BfAD94e4e50Cd7097094d0Dde856` |
+| TON | TON | `UQC3Ly7fWSH_vWCVell3wKyaJWdy16NlBTIciiOzWj3X9OE7` |

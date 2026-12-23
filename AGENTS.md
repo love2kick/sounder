@@ -13,8 +13,8 @@ source of these rules: other files link here.
 
 ## Project
 
-Sounder is a DAW in Rust, modeled on Ableton Live: Session view, Arrangement
-view, tracks, devices, a mixer. It has an `egui`/`eframe` 0.38 window, a
+Sounder is a DAW in Rust with a Session view, an Arrangement view, tracks,
+devices and a mixer. It has an `egui`/`eframe` 0.38 window, a
 console mode, a real-time audio engine, its own synths, a CLAP and VST3
 plugin host and an MCP server for AI agents. Linux is the tested platform.
 
@@ -210,11 +210,6 @@ measurements. Details are in [docs/development.md](docs/development.md#checks).
     MCP server gives this file to agents as the resource `sounder://user-guide`.
   - A change inside: [docs/architecture.md](docs/architecture.md) or
     [docs/mcp.md](docs/mcp.md).
-  - A test that needs a person: [docs/manual-tests.md](docs/manual-tests.md).
-    Each test has an ID with a section letter and a number (`W-061`: W window,
-    K keyboard, L listening, A audio hardware, M MIDI hardware, P plugins,
-    G AI agents, R release packages), the steps, the expected result, "Done
-    by" and a result line.
 
 ## Safety rules for agents
 

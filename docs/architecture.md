@@ -1877,7 +1877,6 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `docs/user-guide.md`  | The user guide                                |
-| `docs/manual-tests.md` | The tests that need a person, with result lines |
 | `scripts/package.sh`  | Release package (program, plugins, presets, demo, docs) |
 | `scripts/build-plugins.sh` | Build the synth plugins into `target/<profile>/plugins` |
 | `presets/`            | Factory presets of the synth plugins          |
@@ -1896,7 +1895,7 @@ job `engine-release` runs the other engine tests in a release build
 | `Cargo.toml`          | Workspace, shared dependencies and lint rules |
 | `README.md`           | The overview of the project                   |
 | `AGENTS.md`, `CLAUDE.md` | The rules for coding agents and developers |
-| `docs/`               | The user guide, the manual tests, the features, the architecture, the MCP server, the development notes and the terms |
+| `docs/`               | The user guide, the features, the architecture, the MCP server, the development notes and the terms |
 | `.claude/skills/sounder/` | The skill for agents that make music with Sounder |
 | `src/gui/theme.rs`    | The color tokens of the views (`Palette`) for the dark, light and high contrast themes |
 | `src/gui/synth_skin.rs` | The skins of the synth panels |

@@ -7,8 +7,7 @@
 //! the home folder: the settings have no file, the autosave is off, and the
 //! demo project opens as a template. The browser reads the user presets.
 //!
-//! Run them with `cargo test window_tests`. See `docs/manual-tests.md` for
-//! the manual tests that these tests replace.
+//! Run them with `cargo test window_tests`.
 
 use std::collections::VecDeque;
 

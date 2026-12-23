@@ -5,8 +5,8 @@ description: Make music with the Sounder DAW as a user - start Sounder for an ag
 
 # Sounder for agents
 
-Sounder is a DAW (Ableton Live model: Session view, Arrangement view,
-tracks, devices, mixer). An agent uses it through the MCP server or the
+Sounder is a DAW with a Session view, an Arrangement view, tracks,
+devices and a mixer. An agent uses it through the MCP server or the
 console. An agent cannot hear: it renders the song and reads an analysis of
 the sound.
 

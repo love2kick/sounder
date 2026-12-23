@@ -135,7 +135,7 @@ pub(super) fn pad_rect(ctx: &egui::Context, track: TrackId, pad: usize) -> Optio
 const CLICK_VELOCITY: u8 = 100;
 
 /// Give the velocity of a press at the height `y` on a pad: 127 at the top, 1 at
-/// the bottom, like the pads of FL Studio. Shift gives 127.
+/// the bottom. Shift gives 127.
 fn pad_velocity(rect: Rect, y: f32, shift: bool) -> u8 {
     if shift || rect.height() <= 0.0 {
         return 127;

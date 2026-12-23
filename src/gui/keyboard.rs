@@ -1,4 +1,4 @@
-//! The computer keyboard as a MIDI keyboard (as in Ableton Live).
+//! The computer keyboard as a MIDI keyboard.
 //!
 //! - Row `A S D F G H J K L`: the white keys from C. Row `W E T Y U O P`: the black keys.
 //! - `Z` and `X`: one octave down and up.

@@ -259,7 +259,7 @@ pub fn unwrap_answer(answer: Answer) -> Answer {
 
 /// The help text for agents, also a resource of the server.
 pub const INSTRUCTIONS: &str = "\
-Sounder is a DAW (a music program like Ableton Live). Call `project_info` first.
+Sounder is a DAW (a program to make music). Call `project_info` first.
 Make MIDI tracks with `track_add`, clips with `clip_create` and notes with `notes_write`
 (times in beats, 1 beat is a quarter note). Change or make notes with `notes_transform` and
 `notes_generate` (they use the scale of `scale_set`). Find instruments, effects and presets with

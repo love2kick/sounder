@@ -547,7 +547,7 @@ impl Controller {
                 match (has_clip, pressed) {
                     (true, true) => self.press_slot(track, scene),
                     (true, false) => self.release_slot(track, scene),
-                    // A press on an empty slot stops the clip of the track, as in Live.
+                    // A press on an empty slot stops the clip of the track.
                     (false, true) => self.stop_clips(Some(track)),
                     (false, false) => {}
                 }
