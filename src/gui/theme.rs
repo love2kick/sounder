@@ -242,6 +242,14 @@ const HIGH_CONTRAST: Palette = Palette {
     ..DARK
 };
 
+/// The part of the color of a group behind the strips of the mixer, which have
+/// their own background.
+pub const GROUP_TINT: f32 = 0.22;
+
+/// The part of the color of a group in the background of its tracks: all texts of
+/// the panel stay readable on it.
+pub const GROUP_BACK: f32 = 0.06;
+
 impl Palette {
     /// Give the palette of the theme of `visuals`: the text and the panel
     /// come from `visuals`, the other tokens from the theme.
@@ -295,6 +303,41 @@ impl Palette {
                 Color32::from_rgb(dark(r), dark(g), dark(b))
             }
         }
+    }
+
+    /// Give the line of a frame around a group with the palette color `index`:
+    /// the color of the group with a contrast of at least 3:1 on the panel.
+    pub fn group_line(&self, index: u8) -> Color32 {
+        // A bit more than 3:1: the color has 8 bits.
+        const RATIO: f32 = 3.1;
+        let color = palette_color(index);
+        if contrast(color, self.panel) >= RATIO {
+            return color;
+        }
+        let panel = luminance(self.panel) + 0.05;
+        with_luminance(
+            color,
+            match self.theme {
+                Theme::Light => panel / RATIO - 0.05,
+                Theme::Dark | Theme::HighContrast => panel * RATIO - 0.05,
+            },
+        )
+    }
+
+    /// Give the background of a group with the palette color `index`: the
+    /// panel with the part `strength` (0 to 1) of the color.
+    pub fn group_fill(&self, index: u8, strength: f32) -> Color32 {
+        self.panel.lerp_to_gamma(palette_color(index), strength)
+    }
+
+    /// Give the background of the title of a group with the palette color
+    /// `index`: [`Palette::strong`] and [`Palette::warning`] stay readable on it.
+    pub fn group_title(&self, index: u8) -> Color32 {
+        let strength = match self.theme {
+            Theme::Light => 0.11,
+            Theme::Dark | Theme::HighContrast => GROUP_TINT,
+        };
+        self.group_fill(index, strength)
     }
 
     /// Give the color of the return track at `index` in the list of the return
@@ -357,6 +400,16 @@ impl Palette {
                 self.cell_text,
                 fill,
             ));
+            let title = self.group_title(index);
+            pairs.push((format!("title on group color {index}"), self.strong, title));
+            pairs.push((
+                format!("warning on group color {index}"),
+                self.warning,
+                title,
+            ));
+            let back = self.group_fill(index, GROUP_BACK);
+            pairs.push((format!("text in group color {index}"), self.text, back));
+            pairs.push((format!("strong in group color {index}"), self.strong, back));
         }
         pairs
     }
@@ -591,6 +644,17 @@ mod tests {
                 let out = contrast(fill, visuals.panel_fill);
                 let blue_out = contrast(blue.selection.bg_fill, blue.panel_fill);
                 assert!(out >= blue_out - 0.05, "{theme:?} {accent:?}: {out:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_frame_lines_of_groups_keep_3_to_1_in_each_theme() {
+        for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let palette = Palette::of(&visuals(theme, Accent::default()));
+            for index in 0..TRACK_COLORS.len() as u8 {
+                let ratio = contrast(palette.group_line(index), palette.panel);
+                assert!(ratio >= 3.0, "{theme:?}, color {index}: {ratio}");
             }
         }
     }

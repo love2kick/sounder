@@ -81,8 +81,9 @@ use cells::{
 pub use record::{RecordPress, record_press};
 
 use super::actions::Action;
+use super::groups::{self, Order, Run, Runs};
 use super::menus;
-use super::theme::Palette;
+use super::theme::{GROUP_BACK, Palette};
 use super::track_controls;
 use crate::controller::{ClipRef, Controller, GridPart, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -141,6 +142,9 @@ const MARGIN: f32 = 4.0;
 /// DAWs: the rows under the last scene are free rows.
 pub(super) const MIN_ROWS: usize = 8;
 
+/// The space between two cells in points.
+const SPACING: f32 = 4.0;
+
 /// The width of the border of a selected slot in points.
 const SELECTED_WIDTH: f32 = 2.0;
 
@@ -181,6 +185,9 @@ pub struct SessionUi {
     held: Option<Cell>,
     /// The slot cells of the last frame, for a file drop on a slot.
     slot_rects: Vec<(Rect, TrackId, usize)>,
+    /// The frames of the groups in the last frame.
+    #[cfg(test)]
+    group_rects: Vec<(TrackId, Rect)>,
     /// The selected slot: the target of the slot keys. It can be empty.
     selected_slot: Option<Cell>,
     /// The other corner of the rectangle selection, or `None` for one slot.
@@ -238,6 +245,13 @@ impl SessionUi {
     #[cfg(test)]
     pub fn header_height(&self) -> f32 {
         self.header_height
+    }
+
+    /// The frames of the groups in the last frame with their group tracks, for
+    /// the window tests.
+    #[cfg(test)]
+    pub fn group_rects(&self) -> &[(TrackId, Rect)] {
+        &self.group_rects
     }
 
     /// Scroll the grid so that the header of `track` is visible in the next frame.
@@ -439,6 +453,10 @@ pub fn show(
                 recent_buttons(ui, view, bottom, &state.recent_projects, actions);
             }
             super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
+            // A dragged track goes to the end on the area right of the last track.
+            let slots = state.slot_rects.iter().map(|(rect, ..)| rect.right());
+            let after = view.with_min_x(slots.fold(view.left(), f32::max) + SPACING);
+            groups::accept_drop_at_end(ui, &background, controller, after, actions);
             background.context_menu(|ui| menus::add_menu(ui, controller, actions));
             // The free area under the grid and right of it: the scope above
             // covers the grid only (D57).
@@ -542,6 +560,95 @@ fn row_count(project: &Project) -> usize {
     }
 }
 
+/// The frames around the columns of the groups.
+struct GroupFrames {
+    /// The groups of the visible tracks.
+    runs: Runs,
+    /// The largest number of frames around a track, with the hidden tracks: the
+    /// rows of the bands with the names.
+    levels: usize,
+    /// The place of each frame in the paint list: under the cells.
+    shapes: Vec<egui::layers::ShapeIdx>,
+    /// The headers of the visible tracks.
+    columns: Vec<Rect>,
+    /// The column under a dragged track and the place that takes it.
+    target: Option<(usize, groups::Target)>,
+}
+
+impl GroupFrames {
+    /// Find the frames of `project`. The grid comes after them in the paint list.
+    fn new(ui: &Ui, project: &Project) -> Self {
+        let runs = Runs::of_project(project);
+        let place = |_: &Run| ui.painter().add(egui::Shape::Noop);
+        Self {
+            shapes: runs.all.iter().map(place).collect(),
+            levels: groups::levels(project),
+            columns: Vec::with_capacity(runs.count()),
+            runs,
+            target: None,
+        }
+    }
+
+    /// Make the space for the frame lines before the column `column`.
+    fn space(&self, ui: &mut Ui, column: usize) {
+        let lines = self.runs.lines_before(column);
+        if lines > 0 {
+            // The grid has its spacing on both sides of the space.
+            let needed = 2.0 * groups::LINE_GAP + lines as f32 * groups::LINE_STEP;
+            let width = (needed - 2.0 * SPACING).max(1.0);
+            ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+        }
+    }
+
+    /// Give the frame of `run` with its band around the grid cells in `area`.
+    fn rect(&self, run: &Run, area: Rect) -> Rect {
+        let out = |lines: usize| groups::LINE_GAP + lines as f32 * groups::LINE_STEP;
+        let (first, last) = (run.places.start, run.places.end - 1);
+        let left = self.columns[first].left() - out(self.runs.start_line(run));
+        let right = self.columns[last].right() + out(self.runs.end_line(run));
+        Rect::from_min_max(
+            Pos2::new(left, area.top() + run.depth as f32 * groups::BAND),
+            Pos2::new(right, area.bottom() + out(self.levels - 1 - run.depth)),
+        )
+    }
+
+    /// Show the frames and the bands around the grid cells in `area`.
+    fn show(&self, ui: &mut Ui, controller: &Controller, area: Rect, actions: &mut Vec<Action>) {
+        if self.runs.all.is_empty() {
+            return;
+        }
+        let project = controller.project();
+        let palette = Palette::of_ui(ui);
+        for (run, shape) in self.runs.all.iter().zip(&self.shapes) {
+            let rect = self.rect(run, area);
+            let Some((track, color)) = groups::group_track(project, run.group) else {
+                continue;
+            };
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let fill = palette.group_fill(color, GROUP_BACK);
+            let back = egui::Shape::rect_filled(rect, 4.0, fill);
+            let frame = groups::frame(&palette, rect, color);
+            ui.painter()
+                .set(*shape, egui::Shape::Vec(vec![back, frame]));
+            let band = rect.with_max_y(rect.top() + groups::BAND - 1.0);
+            let salt = ("session", run.places.start);
+            groups::band(ui, controller, (track, color), band, salt, actions);
+        }
+        if let Some((column, target)) = self.target
+            && let Some(run) = self
+                .runs
+                .around(column)
+                .find(|r| Some(r.group) == target.group)
+        {
+            groups::light(ui.painter(), self.rect(run, area));
+        }
+        // The lines at the bottom are in the view at the end of the scroll.
+        ui.add_space(self.levels as f32 * groups::LINE_STEP + groups::LINE_GAP);
+    }
+}
+
 /// Show the grid: the track headers, the scene buttons, the slots and the stop
 /// buttons. Set `down_now` to the slot that the primary button holds.
 fn grid(
@@ -563,15 +670,26 @@ fn grid(
         .filter(|t| !project.is_hidden(t.id))
         .collect();
     let rows = row_count(project);
-    egui::Grid::new("session_grid")
-        .spacing(vec2(4.0, 4.0))
+    let mut frames = GroupFrames::new(ui, project);
+    let area = egui::Grid::new("session_grid")
+        .spacing(vec2(SPACING, SPACING))
+        // The space around a frame is a narrow column.
+        .min_col_width(0.0)
+        .min_row_height(0.0)
         .show(ui, |ui| {
+            if frames.levels > 0 {
+                let height = frames.levels as f32 * groups::BAND - SPACING;
+                ui.allocate_exact_size(vec2(1.0, height), Sense::hover());
+                ui.end_row();
+            }
             corner_cell(ui, controller, actions);
             let view = ui.clip_rect();
             for (index, track) in project.tracks().iter().enumerate() {
                 if !shown.iter().any(|t| t.id == track.id) {
                     continue;
                 }
+                let column = frames.columns.len();
+                frames.space(ui, column);
                 // A header out of view keeps its place: its width is the
                 // width of the column, so the grid keeps the column widths.
                 // Before the first header shows, a usual header height.
@@ -583,12 +701,15 @@ fn grid(
                 let place = egui::Rect::from_min_size(ui.cursor().min, vec2(CELL_WIDTH, height));
                 let is_selected = selected == Some(track.id);
                 let header = if ui.is_rect_visible(place) {
-                    let header = track_header(ui, controller, track, index, is_selected, actions);
+                    let (header, drop) =
+                        track_header(ui, controller, track, index, is_selected, actions);
+                    frames.target = drop.map(|drop| (column, drop)).or(frames.target);
                     state.header_height = header.rect.height();
                     header
                 } else {
                     ui.allocate_exact_size(place.size(), Sense::hover()).1
                 };
+                frames.columns.push(header.rect);
                 if state.scroll_to == Some(track.id) {
                     header.scroll_to_me(None);
                     state.scroll_to = None;
@@ -598,6 +719,8 @@ fn grid(
                     state.select_none();
                 }
             }
+            // The space for the frame of the last group.
+            frames.space(ui, shown.len());
             ui.end_row();
 
             for scene in 0..rows {
@@ -624,13 +747,14 @@ fn grid(
                         free_scene_cell(ui, scene, first, state, actions);
                     }
                 }
-                for &track in &shown {
+                for (column, &track) in shown.iter().enumerate() {
                     let cell = (track.id, scene);
                     // The slots right of the view: nothing of the row shows there.
                     if ui.cursor().min.x > view.right() && state.held != Some(cell) && !target_here
                     {
                         break;
                     }
+                    frames.space(ui, column);
                     if state.scroll_to_slot == Some(cell) {
                         let place = egui::Rect::from_min_size(
                             ui.cursor().min,
@@ -675,10 +799,11 @@ fn grid(
 
             if rows > 0 {
                 ui.label("Stop clip");
-                for &track in &shown {
+                for (column, &track) in shown.iter().enumerate() {
                     if ui.cursor().min.x > view.right() {
                         break;
                     }
+                    frames.space(ui, column);
                     if stop_cell(ui, track.id).clicked() {
                         actions.push(Action::StopClips(Some(track.id)));
                     }
@@ -687,9 +812,17 @@ fn grid(
             }
             block_drop_frames(ui, controller, state);
             if state.mixer_row && !shown.is_empty() {
-                mixer_row(ui, controller, &shown, view, actions);
+                mixer_row(ui, controller, &shown, &frames, view, actions);
             }
-        });
+        })
+        .response
+        .rect;
+    #[cfg(test)]
+    {
+        let runs = frames.runs.all.iter();
+        state.group_rects = runs.map(|r| (r.group, frames.rect(r, area))).collect();
+    }
+    frames.show(ui, controller, area, actions);
 }
 
 /// Show the mixer row under the grid: a volume and a pan slider for each column.
@@ -697,14 +830,16 @@ fn mixer_row(
     ui: &mut Ui,
     controller: &Controller,
     shown: &[&TrackModel],
+    frames: &GroupFrames,
     view: Rect,
     actions: &mut Vec<Action>,
 ) {
     ui.label("Mixer");
-    for track in shown {
+    for (column, track) in shown.iter().enumerate() {
         if ui.cursor().min.x > view.right() {
             break;
         }
+        frames.space(ui, column);
         ui.vertical(|ui| {
             ui.set_width(CELL_WIDTH);
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -1505,7 +1640,8 @@ fn scene_menu(
 
 /// Show the header of a track: the color, the name, the instrument, and the
 /// arm, mute and solo buttons, with the track menu.
-/// A selected header has the track color as its background. Give the response of the header.
+/// A selected header has the track color as its background. Give the response of
+/// the header, and the place under a dragged track.
 fn track_header(
     ui: &mut Ui,
     controller: &Controller,
@@ -1513,7 +1649,7 @@ fn track_header(
     index: usize,
     selected: bool,
     actions: &mut Vec<Action>,
-) -> Response {
+) -> (Response, Option<groups::Target>) {
     let text = RichText::new(format!("{} {}", track.id, track.name)).strong();
     let color = menus::track_color(track, index);
     let response = menus::clickable(ui, ("session header", track.id.0), |ui| {
@@ -1538,19 +1674,6 @@ fn track_header(
                         let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
                         ui.painter().rect_filled(bar, 0.0, color);
                         super::mixer::drag_handle(ui, controller, track, actions);
-                        if track.routing.group {
-                            let fold = if track.routing.folded { "▸" } else { "▾" };
-                            if ui
-                                .small_button(fold)
-                                .hint("Fold or unfold the tracks of the group")
-                                .clicked()
-                            {
-                                actions.push(Action::Routing(super::actions::RoutingAction::Fold(
-                                    track.id,
-                                    !track.routing.folded,
-                                )));
-                            }
-                        }
                         let left = ui.cursor().left();
                         ui.add(Label::new(text).truncate().selectable(false))
                             .hint("Click: select the track. Double-click: rename it. Right-click: the track menu.");
@@ -1582,8 +1705,8 @@ fn track_header(
         ChannelTarget::Track(track.id),
         actions,
     );
-    super::mixer::accept_track_drop(ui, &response, index, actions);
-    response
+    let drop = groups::accept_drop(ui, &response, controller, (index, Order::Right), actions);
+    (response, drop)
 }
 
 /// Show the instrument of a track with its badge, then the MIDI activity of

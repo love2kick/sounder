@@ -745,6 +745,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Arrangement",
+        "Drag ⠿ of a track",
+        "Move the track, into a group or out of it, also in the Session view and the Mixer. A group takes its tracks along",
+    ),
+    (
+        "Arrangement",
         "Drag the bottom edge of a track header",
         "Change the height of the track (24 to 200 points). Below 48 points the header shows only the name",
     ),

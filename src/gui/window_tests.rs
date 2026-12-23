@@ -26,6 +26,7 @@ use crate::settings::Theme;
 
 mod cells;
 mod grid_play;
+mod groups;
 mod line_light;
 mod lines;
 mod mixer;
@@ -487,10 +488,7 @@ fn browser_drag_of_an_effect_to_a_track_header_adds_it() {
     find_in_browser(&mut harness, "EQ");
     let from = rects_of(&harness, "EQ")[0].center();
     // The header of the first track: right of its drag handle.
-    let handle = rects_of(
-        &harness,
-        "Drag the track to a new position. Right-click for the track menu.",
-    )[0];
+    let handle = rects_of(&harness, super::mixer::DRAG_HINT)[0];
     let to = handle.right_center() + egui::vec2(40.0, 0.0);
     drag(&mut harness, from, to);
     assert_eq!(count(&harness), before + 1);
@@ -1300,10 +1298,7 @@ fn agent_window_tools_find_click_press_and_drag() {
     harness.state_mut().view = View::Session;
     frames(&mut harness, 2);
     find_in_browser(&mut harness, "EQ");
-    let handle = rects_of(
-        &harness,
-        "Drag the track to a new position. Right-click for the track menu.",
-    )[0];
+    let handle = rects_of(&harness, super::mixer::DRAG_HINT)[0];
     let to = handle.right_center() + egui::vec2(40.0, 0.0);
     let before = controller(&harness)
         .project()
@@ -2887,10 +2882,7 @@ fn whats_new_waits_for_the_second_start_and_is_short() {
 #[test]
 fn ask_the_agent_from_the_track_menu_puts_a_task_in_the_queue() {
     let mut harness = window();
-    let handle = rects_of(
-        &harness,
-        "Drag the track to a new position. Right-click for the track menu.",
-    )[0];
+    let handle = rects_of(&harness, super::mixer::DRAG_HINT)[0];
     play(
         &mut harness,
         ui_driver::click_events(

@@ -20,7 +20,7 @@ use sounder_model::{
     SlotClip, SlotModel, TrackModel,
 };
 
-use super::{Controller, NoticeKind};
+use super::{Controller, DropPlan, NoticeKind};
 use crate::importer::ImportKind;
 use crate::project_io::{self, EXPORT_RATE, ExportContent, ExportRange, ExportRequest};
 
@@ -175,6 +175,15 @@ struct QueuedRender {
     label: Option<&'static str>,
 }
 
+/// The place where the user drops a dragged track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackDrop {
+    /// The track goes before the track that is at this place of the track list now.
+    pub index: usize,
+    /// The group that holds the track then, or `None` for no group.
+    pub group: Option<TrackId>,
+}
+
 /// The routing state of the controller.
 #[derive(Default)]
 pub(super) struct MixState {
@@ -296,17 +305,7 @@ impl Controller {
 
     /// Tell if track `id` sends its output into `group`, directly or through other tracks.
     pub fn is_inside(&self, id: TrackId, group: TrackId) -> bool {
-        let mut current = self.project.track(id).and_then(|t| t.routing.output);
-        for _ in 0..self.project.tracks().len() {
-            match current {
-                Some(parent) if parent == group => return true,
-                Some(parent) => {
-                    current = self.project.track(parent).and_then(|t| t.routing.output);
-                }
-                None => return false,
-            }
-        }
-        false
+        self.project.is_inside(id, group)
     }
 
     /// Send the output of a track to the master (`None`) or to another track.
@@ -437,6 +436,96 @@ impl Controller {
         self.project.move_track(id, to);
         self.rebuild_graph();
         Ok(())
+    }
+
+    /// Tell what a drop of the dragged track `id` at `drop` does, without a change.
+    ///
+    /// # Errors
+    ///
+    /// Gives the reason if the track cannot go there: a group into itself, or a
+    /// track that takes a signal from the group.
+    pub fn plan_track_drop(&self, id: TrackId, drop: TrackDrop) -> Result<DropPlan, String> {
+        let project = &self.project;
+        let track = project
+            .track(id)
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
+        let name = self.track_name(id);
+        let group_name = |id: TrackId| project.track(id).map_or("", |t| t.name.as_str());
+        let from = project.group_of(id);
+        if from == drop.group {
+            return Ok(DropPlan {
+                doing: format!("Move {name}"),
+                done: format!("{name} moved"),
+            });
+        }
+        let way = match (from, drop.group) {
+            (_, Some(group)) => {
+                let into = group_name(group);
+                if group == id || project.is_inside(group, id) {
+                    return Err(format!("The group {} cannot go into itself.", track.name));
+                }
+                if project.takes_signal_of(id, group) {
+                    return Err(format!(
+                        "{name} cannot go into {into}: it takes a signal of the group."
+                    ));
+                }
+                format!("into the group {into}")
+            }
+            (Some(group), None) => format!("out of the group {}", group_name(group)),
+            (None, None) => String::new(),
+        };
+        // A track with a chosen output that is no group loses it: name it.
+        let chosen = track
+            .routing
+            .output
+            .filter(|output| Some(*output) != from)
+            .map(|output| format!(". Its output was {}", self.track_name(output)))
+            .unwrap_or_default();
+        Ok(DropPlan {
+            doing: format!("Move {name} {way}{chosen}"),
+            done: format!("{name} moved {way}{chosen}"),
+        })
+    }
+
+    /// Move a dragged track to `drop`: the place in the track list and the group.
+    /// A group track takes all its tracks along. The output changes only if the
+    /// group changes. This is one undo step. Give the text for the status bar, or
+    /// `None` if nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::plan_track_drop`]: nothing changes then.
+    pub fn drop_track(&mut self, id: TrackId, drop: TrackDrop) -> Result<Option<String>, String> {
+        let plan = self.plan_track_drop(id, drop)?;
+        let project = &self.project;
+        let from = project.group_of(id);
+        let whole = project.track(id).is_some_and(|t| t.routing.group);
+        let moved: Vec<TrackId> = project
+            .tracks()
+            .iter()
+            .map(|t| t.id)
+            .filter(|t| *t == id || whole && project.is_inside(*t, id))
+            .collect();
+        let regroup = from != drop.group;
+        let order =
+            |project: &Project| -> Vec<TrackId> { project.tracks().iter().map(|t| t.id).collect() };
+        let mut next = project.clone();
+        next.move_tracks(&moved, drop.index);
+        if !regroup && order(&next) == order(project) {
+            return Ok(None);
+        }
+        if regroup {
+            next.set_output(id, drop.group)?;
+        }
+        let label = match (regroup, drop.group) {
+            (false, _) => "Move track",
+            (true, Some(_)) => "Move track into group",
+            (true, None) => "Move track out of group",
+        };
+        self.checkpoint(label, None);
+        self.project = next;
+        self.rebuild_graph();
+        Ok(Some(plan.done))
     }
 
     /// Change the routing of the project with `edit` as one undo step.
@@ -1953,6 +2042,122 @@ pub(super) mod tests {
             controller.project().track(original).unwrap().channel.volume,
             0.5
         );
+    }
+
+    /// Give a controller with the tracks 0 to 5: track 0 is a group of 1 and 2,
+    /// track 3 is a group of 4. Track 5 is free.
+    fn two_groups() -> (Controller, Vec<TrackId>) {
+        use crate::controller::{NewTrack, offline_controller};
+
+        let mut c = offline_controller();
+        let mut add = |name: &str| {
+            let id = c.add_track(NewTrack::Audio, None).unwrap();
+            c.rename_track(id, name).unwrap();
+            id
+        };
+        let [kick, snare, bass, free] = ["Kick", "Snare", "Bass", "Free"].map(&mut add);
+        let drums = c.group_tracks(&[kick, snare]).unwrap();
+        c.rename_track(drums, "Drums").unwrap();
+        let low = c.group_tracks(&[bass]).unwrap();
+        c.rename_track(low, "Low").unwrap();
+        (c, vec![drums, kick, snare, low, bass, free])
+    }
+
+    /// The order of the tracks as places in `ids`.
+    fn order(c: &Controller, ids: &[TrackId]) -> Vec<usize> {
+        let place = |t: &TrackModel| ids.iter().position(|id| *id == t.id).unwrap();
+        c.project().tracks().iter().map(place).collect()
+    }
+
+    #[test]
+    fn a_drop_changes_the_place_and_the_group_in_one_undo_step() {
+        let (mut c, ids) = two_groups();
+        let [drums, kick, _, low, _, free] = ids[..] else {
+            unreachable!()
+        };
+        let into = TrackDrop {
+            index: 2,
+            group: Some(drums),
+        };
+        let plan = c.plan_track_drop(free, into).unwrap();
+        assert!(plan.doing.ends_with("into the group Drums"), "{plan:?}");
+        let text = c.drop_track(free, into).unwrap();
+        assert_eq!(text, Some(plan.done));
+        assert_eq!(order(&c, &ids), [0, 1, 5, 2, 3, 4]);
+        assert_eq!(c.project().group_of(free), Some(drums));
+        c.undo().unwrap();
+        assert_eq!(order(&c, &ids), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(c.project().group_of(free), None);
+        // The same place out of the group: only the output changes.
+        let out = TrackDrop {
+            index: 1,
+            group: None,
+        };
+        let text = c.drop_track(kick, out).unwrap().unwrap();
+        assert!(text.ends_with("moved out of the group Drums"), "{text}");
+        assert_eq!(order(&c, &ids), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(c.project().track(kick).unwrap().routing.output, None);
+        c.undo().unwrap();
+        // Nothing changes: no undo step.
+        let same = TrackDrop {
+            index: 1,
+            group: Some(drums),
+        };
+        assert_eq!(c.drop_track(kick, same).unwrap(), None);
+        // A group goes with all its tracks, also into another group.
+        let nested = TrackDrop {
+            index: 4,
+            group: Some(low),
+        };
+        c.drop_track(drums, nested).unwrap();
+        assert_eq!(order(&c, &ids), [3, 0, 1, 2, 4, 5]);
+        assert!(c.project().is_inside(kick, low));
+        assert_eq!(c.project().group_of(kick), Some(drums));
+    }
+
+    #[test]
+    fn a_drop_keeps_or_names_a_chosen_output_and_refuses_loops() {
+        let (mut c, ids) = two_groups();
+        let [drums, kick, snare, low, _, free] = ids[..] else {
+            unreachable!()
+        };
+        // The snare plays through the kick track, inside the group: a move in the group
+        // keeps this output.
+        c.set_track_output(snare, Some(kick)).unwrap();
+        let inside = TrackDrop {
+            index: 1,
+            group: Some(drums),
+        };
+        c.drop_track(snare, inside).unwrap();
+        let output = |c: &Controller| c.project().track(snare).unwrap().routing.output;
+        assert_eq!(output(&c), Some(kick));
+        // Another group takes the output, and the text names the old one.
+        let other = TrackDrop {
+            index: 5,
+            group: Some(low),
+        };
+        let text = c.drop_track(snare, other).unwrap().unwrap();
+        assert!(text.contains("Low. Its output was"), "{text}");
+        assert!(text.contains("Kick"), "{text}");
+        assert_eq!(output(&c), Some(low));
+        // A group into itself.
+        let own = TrackDrop {
+            index: 1,
+            group: Some(drums),
+        };
+        let error = c.drop_track(drums, own).unwrap_err();
+        assert!(error.contains("into itself"), "{error}");
+        // A track that takes the sound of the group.
+        let input = AudioInput {
+            track: drums,
+            tap: Default::default(),
+        };
+        c.set_audio_input(free, Some(input)).unwrap();
+        let before = order(&c, &ids);
+        let error = c.drop_track(free, own).unwrap_err();
+        assert!(error.contains("takes a signal"), "{error}");
+        assert_eq!(order(&c, &ids), before);
+        assert_eq!(c.project().group_of(free), None);
     }
 
     /// Give a controller with track A and track B. A compressor on B takes

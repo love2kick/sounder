@@ -33,6 +33,7 @@ mod envelope;
 mod file;
 mod fm_routing;
 mod frame_stats;
+mod groups;
 mod hardware;
 mod help;
 mod info;
@@ -3706,6 +3707,17 @@ impl eframe::App for SounderApp {
                             }
                             self.show_done(&controller, text);
                         }
+                        Err(text) => self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        }),
+                    }
+                    continue;
+                }
+                Action::DropTrack(track, place) => {
+                    match controller.drop_track(track, place) {
+                        Ok(Some(text)) => self.show_done(&controller, text),
+                        Ok(None) => {}
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,
                             text,

@@ -441,7 +441,7 @@ impl Controller {
 
     /// The name of a track for people: its ID and its name, for example
     /// "3 Bass", as in the track headers and the mixer.
-    fn track_name(&self, track: TrackId) -> String {
+    pub(super) fn track_name(&self, track: TrackId) -> String {
         match self.project.track(track) {
             Some(model) => format!("{track} {}", model.name),
             None => format!("track {track}"),

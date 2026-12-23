@@ -37,7 +37,7 @@ const PADDING: f32 = 3.0;
 
 /// Paint `text` in `rect` in one line, with "…" at the end if it is too long.
 /// Give the rectangle of the painted text.
-pub(super) fn cut_text(
+pub(in crate::gui) fn cut_text(
     ui: &Ui,
     rect: Rect,
     text: &str,

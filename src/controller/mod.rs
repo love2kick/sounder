@@ -100,8 +100,8 @@ pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_record::RecordLength;
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
 pub use mixing::{
-    RangeBounce, RenderMode, RenderRegion, Stem, live_project, live_tracks, rest_project,
-    stem_project,
+    RangeBounce, RenderMode, RenderRegion, Stem, TrackDrop, live_project, live_tracks,
+    rest_project, stem_project,
 };
 pub use modulation::{MAP_AMOUNT, is_bipolar};
 pub use patches::PatchOwner;

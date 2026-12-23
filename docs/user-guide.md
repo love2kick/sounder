@@ -1194,8 +1194,16 @@ Mouse:
   track and a small triangle in the ruler. Paste and Insert use it.
   This click, a time selection and a click on a clip also set the start marker
   (see [Start marker](#start-marker)).
-- Drag "⠿" in a track header to move the track. "▾" and "▸" fold a group
-  track: the tracks of a folded group do not show.
+- Drag "⠿" in a track header to move the track, also into a group or out of it
+  (see [Groups and routing](#groups-and-routing)).
+- A group has a frame in its color. The frame starts at the header of the group
+  track. A rail at the left of the headers goes along all its tracks to the end of
+  the frame, and thin lines go on over the timeline. A click on the rail selects the
+  group. While the header of the group is out of the view, its name is at the right
+  of the play position: click the name to go to the header.
+- "▾" and "▸" at the name fold a group track. A folded group shows only its
+  header and the number of its tracks, for example "5 tracks". Click the number to
+  unfold it.
 - Track height: drag the bottom edge of a track header up or down (24 to 200
   points). Alt and the mouse wheel change the height of all tracks. "↕ Fit"
   gives all tracks the height that fills the view. The automation lanes of a
@@ -1583,7 +1591,8 @@ All strips have the same parts in the same lines, from the top:
 - The master shows the limiter ("Lim": how much it lowers the level now), the
   loudness ("LUFS") and the true peak ("dBTP").
 - The tracks of a group stand under a band with the name of the group. Click the
-  band to select the group, and ▾ or ▸ to fold it.
+  band to select the group, and ▾ or ▸ to fold it. The band of a folded group shows
+  the number of its tracks.
 - An empty project has the buttons "+ MIDI track" and "+ Audio track". When there
   is room, "+ Track" comes after the last strip.
 
@@ -1649,7 +1658,7 @@ Right-click a track header or a mixer strip, then open **Routing**:
 | Item | What it does |
 |------|--------------|
 | Group track | Put the track into a new group track. The group track goes before it. |
-| Fold group, Unfold group | Hide or show the tracks of the group in the Session view and the mixer. The ▾ and ▸ buttons (in the mixer: in the band of the group) do the same. |
+| Fold group, Unfold group | Hide or show the tracks of the group in all views. The ▾ and ▸ buttons do the same: they are in the band of the group, and in the Arrangement at the name of the group track. |
 | Arm all MIDI tracks | Arm the MIDI tracks inside the group. |
 | Ungroup | Remove the group track. Its tracks send their output to the output of the group. |
 | Output | Send the output to the master, to a group track or to an audio track. |
@@ -1672,8 +1681,33 @@ Right-click a track header or a mixer strip, then open **Routing**:
 - Sounder refuses a change that makes a loop, for example a group that sends
   its output into one of its own tracks. A message tells which track is in
   the loop.
-- Drag a track by its handle (⠿) in the Session header or the mixer strip.
-  Drop it on another track header or strip: it goes before or after that track.
+- All views show which tracks are in a group. The Arrangement has a frame around
+  them. The Session has a frame with a band and the name of the group. The mixer has the
+  band. A group in a group has a frame in the frame. A track can stand away from its
+  group: it then has a frame of its own with the name of the group.
+
+**Move a track.** Drag a track by its handle (⠿) in the Session header, the
+Arrangement header or the mixer strip. Drop it on another header or strip: it goes before
+or after that track, and into the same group.
+
+| Drop | Result |
+|------|--------|
+| On a track of a group | The track goes into the group. |
+| On the second half of a group track (the right half, in the Arrangement the lower half) | The track goes into the group, as its first track. |
+| On the first half of a group track | The track goes before the group. It is not in the group. |
+| On a track without a group | The track goes out of its group. |
+| On the free area after the last track | The track goes to the end, out of its group. |
+
+- Before the release, the frame of the group that takes the track is bright, and a text at
+  the pointer tells the result.
+- A group track takes all its tracks along. It cannot go into itself.
+- One Ctrl+Z takes back the place and the group.
+- A move in the same group does not change the output of the track. A track that goes
+  into another group or out of a group gets a new output. If you selected another output
+  for it before, the message names the old output.
+- A track that takes a signal of the group (a side-chain or an audio input) cannot go into
+  this group. The text at the pointer tells the reason.
+- The console command `movetrack` changes only the place, not the group.
 
 **Side-chain.** A compressor, a gate, a glue compressor or a vocoder can
 take the signal of another track. The dynamics devices use it as their

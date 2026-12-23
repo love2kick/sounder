@@ -67,6 +67,7 @@ use super::actions::{Action, EditAction, RangeEdit, SectionEdit};
 use sounder_ui::widgets::level_bar;
 
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
+use super::groups::{self, Order};
 use super::menus;
 use super::mixer::MeterDisplay;
 use super::theme::{Palette, on_color};
@@ -139,7 +140,10 @@ const MIN_LINE_SPACING: f32 = 6.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClipPayload(pub ClipId);
 
+mod group_frames;
 mod section_bar;
+
+use group_frames::Frames;
 
 /// What a drag on a clip changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,6 +401,11 @@ pub struct ArrangementUi {
     scrub: Option<f64>,
     /// The clip row height of each track of the last frame, in the track order.
     clip_rows: Vec<f32>,
+    /// The width of the track headers with the rails of the groups.
+    header_width: f32,
+    /// The frames of the groups in the last frame, for the window tests.
+    #[cfg(test)]
+    frames: Frames,
     /// A drag of the bottom edge of a track header: the track and its new
     /// clip row height (not clamped yet).
     height_drag: Option<(TrackId, f32)>,
@@ -499,6 +508,9 @@ impl Default for ArrangementUi {
             section_drag: None,
             scrub: None,
             clip_rows: Vec::new(),
+            header_width: HEADER_WIDTH,
+            #[cfg(test)]
+            frames: Frames::default(),
             height_drag: None,
         }
     }
@@ -859,6 +871,13 @@ impl ArrangementUi {
         ))
     }
 
+    /// The frames of the groups in the last frame with their group tracks, for
+    /// the window tests.
+    #[cfg(test)]
+    pub(super) fn group_rects(&self) -> Vec<(TrackId, Rect)> {
+        self.frames.rects(self)
+    }
+
     /// The selected clips: the main selection and the clips that Ctrl+click added.
     pub(super) fn selection(&self) -> Vec<ClipId> {
         self.selected
@@ -1034,16 +1053,18 @@ pub fn show(
 
     let area = ui.available_rect_before_wrap();
     let response = ui.allocate_rect(area, Sense::click_and_drag());
+    let frames = Frames::new(controller.project());
+    state.header_width = frames.header_width();
     let tempo_height = if show_tempo { TEMPO_HEIGHT } else { 0.0 };
     let overview_height = if state.overview { OVERVIEW_HEIGHT } else { 0.0 };
     state.overview_rect = Rect::from_min_max(
-        Pos2::new(area.left() + HEADER_WIDTH, area.top()),
+        Pos2::new(area.left() + state.header_width, area.top()),
         Pos2::new(area.right(), area.top() + overview_height),
     );
     state.ruler_top = area.top() + overview_height + section_bar::HEIGHT;
     state.timeline = Rect::from_min_max(
         Pos2::new(
-            area.left() + HEADER_WIDTH,
+            area.left() + state.header_width,
             state.ruler_top + RULER_HEIGHT + tempo_height,
         ),
         area.max,
@@ -1068,11 +1089,12 @@ pub fn show(
     let heights: Vec<f32> = tracks
         .iter()
         .zip(&state.clip_rows)
-        .map(|(t, row)| {
+        .enumerate()
+        .map(|(index, (t, row))| {
             if project.is_hidden(t.id) {
                 0.0
             } else {
-                track_height(t, *row)
+                track_height(t, *row) + frames.extra(index)
             }
         })
         .collect();
@@ -1083,7 +1105,9 @@ pub fn show(
         .sum();
     let visible: Vec<&TrackModel> = tracks.iter().filter(|t| !project.is_hidden(t.id)).collect();
     if fit_tracks {
-        let height = fit_height(state.timeline.height() - channels_height, &visible);
+        let extra: f32 = (0..tracks.len()).map(|index| frames.extra(index)).sum();
+        let room = state.timeline.height() - channels_height - frames.top() - extra;
+        let height = fit_height(room, &visible);
         actions.push(Action::TrackHeights(
             visible.iter().map(|t| (t.id, Some(height))).collect(),
         ));
@@ -1097,7 +1121,7 @@ pub fn show(
                 .collect(),
         ));
     }
-    let rows_height: f32 = heights.iter().sum::<f32>() + channels_height;
+    let rows_height = frames.top() + heights.iter().sum::<f32>() + channels_height;
     // The notice of a play of the grid covers the last points of the rows.
     let notice = if silent(controller) {
         GRID_NOTICE_HEIGHT
@@ -1106,7 +1130,7 @@ pub fn show(
     };
     let max_scroll = (rows_height + notice - state.timeline.height()).max(0.0);
     state.track_scroll = state.track_scroll.clamp(0.0, max_scroll);
-    let mut top = state.timeline.top() - state.track_scroll;
+    let mut top = state.timeline.top() - state.track_scroll + frames.top();
     state.rows = tracks
         .iter()
         .zip(&heights)
@@ -1139,6 +1163,7 @@ pub fn show(
     painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
     let timeline = controller.tempo_timeline_48k();
     draw_grid(&painter, state, settings, &timeline);
+    frames.paint_timeline(ui, project, state);
 
     // Empty row areas: a click selects the track, a right-click offers a paste.
     for (index, track) in tracks.iter().enumerate() {
@@ -1327,7 +1352,7 @@ pub fn show(
     if show_tempo {
         tempo_lane(ui, controller, state, actions);
     }
-    track_headers(ui, controller, state, meters, actions);
+    track_headers(ui, controller, state, &frames, meters, actions);
 
     // The play head over all rows.
     let x = state.x_of(settings.position);
@@ -1364,6 +1389,16 @@ pub fn show(
 
     keyboard(ui, controller, state, keyboard_piano, actions);
     // Last: a drop on a row or a header took the item before.
+    #[cfg(test)]
+    {
+        state.frames = frames;
+    }
+    let bottom = state
+        .rows
+        .last()
+        .map_or(area.top(), |(_, row)| row.bottom());
+    let free = area.with_min_y(bottom);
+    groups::accept_drop_at_end(ui, &response, controller, free, actions);
     super::browser::accept_drop(ui, &response, controller, Place::NewTrack, actions);
 }
 
@@ -2088,7 +2123,7 @@ fn channel_header(
     );
     let row = Rect::from_min_size(
         Pos2::new(column.left(), rect.top()),
-        Vec2::new(HEADER_WIDTH, CHANNEL_ROW),
+        Vec2::new(state.header_width, CHANNEL_ROW),
     );
     if row.top() < column.top() || row.bottom() > column.bottom() {
         return;
@@ -2980,12 +3015,16 @@ fn track_headers(
     ui: &mut Ui,
     controller: &Controller,
     state: &mut ArrangementUi,
+    frames: &Frames,
     meters: &MeterDisplay,
     actions: &mut Vec<Action>,
 ) {
     let project = controller.project();
     let column = Rect::from_min_max(
-        Pos2::new(state.timeline.left() - HEADER_WIDTH, state.timeline.top()),
+        Pos2::new(
+            state.timeline.left() - state.header_width,
+            state.timeline.top(),
+        ),
         Pos2::new(state.timeline.left(), state.timeline.bottom()),
     );
     let corner = Rect::from_min_max(
@@ -2995,7 +3034,7 @@ fn track_headers(
     let painter = ui.painter();
     let bar = Rect::from_min_size(
         corner.left_top() - Vec2::new(0.0, section_bar::HEIGHT),
-        Vec2::new(HEADER_WIDTH, section_bar::HEIGHT),
+        Vec2::new(state.header_width, section_bar::HEIGHT),
     );
     painter.rect_filled(bar.union(corner), 0.0, ui.visuals().faint_bg_color);
     painter.text(
@@ -3015,6 +3054,8 @@ fn track_headers(
         FontId::monospace(13.0),
         ui.visuals().strong_text_color(),
     );
+    frames.show_chip(ui, project, state, corner);
+    let painter = ui.painter();
     if state.timeline.top() > state.ruler_top + RULER_HEIGHT + 1.0 {
         let lane = Rect::from_min_max(
             Pos2::new(column.left(), corner.bottom()),
@@ -3033,6 +3074,7 @@ fn track_headers(
         channel_header(ui, controller, state, row, column, actions);
     }
     let mut levels = egui::Mesh::default();
+    let mut target = None;
     for (index, track) in project.tracks().iter().enumerate() {
         if project.is_hidden(track.id) {
             continue;
@@ -3040,6 +3082,10 @@ fn track_headers(
         let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
         let height = state.clip_row(index);
         let owner = AutomationOwner::Track(track.id);
+        // The members of a group are indented by its rail. The buttons of all tracks
+        // stand in line: the column is wider by the rails.
+        let left = column.left() + frames.indent(index);
+        let controls = column.right() - HEADER_WIDTH;
         lane_headers(
             ui,
             controller,
@@ -3047,12 +3093,12 @@ fn track_headers(
             owner,
             &track.automation,
             (top + height, lane_height(height)),
-            column,
+            column.with_min_x(left),
             actions,
         );
-        let row = Rect::from_min_size(
-            Pos2::new(column.left(), top),
-            Vec2::new(HEADER_WIDTH, height),
+        let row = Rect::from_min_max(
+            Pos2::new(left, top),
+            Pos2::new(column.right(), top + height),
         );
         if !row.intersects(column) {
             continue;
@@ -3060,6 +3106,8 @@ fn track_headers(
         let selected = state.selected_track == Some(track.id);
         let fill = if selected {
             ui.visuals().selection.bg_fill.gamma_multiply(0.5)
+        } else if track.routing.group {
+            Palette::of_ui(ui).group_title(menus::color_index(track, index))
         } else {
             ui.visuals().panel_fill
         };
@@ -3085,7 +3133,8 @@ fn track_headers(
             ChannelTarget::Track(track.id),
             actions,
         );
-        super::mixer::accept_track_drop(ui, &header, index, actions);
+        target =
+            groups::accept_drop(ui, &header, controller, (index, Order::Down), actions).or(target);
         height_edge(ui, state, track.id, row, column, actions);
         ui.painter().rect_filled(
             Rect::from_min_size(row.min, Vec2::new(4.0, height)).intersect(column),
@@ -3113,23 +3162,6 @@ fn track_headers(
             ui.scope_builder(egui::UiBuilder::new().max_rect(handle), |ui| {
                 super::mixer::drag_handle(ui, controller, track, actions);
             });
-            if track.routing.group && height >= BUTTONS_HEIGHT {
-                let fold = Rect::from_min_size(
-                    Pos2::new(row.right() - 26.0, row.top() + BUTTONS_TOP),
-                    Vec2::new(22.0, 20.0),
-                );
-                let text = if track.routing.folded { "▸" } else { "▾" };
-                if ui
-                    .put(fold, Button::new(text))
-                    .hint("Fold or unfold the tracks of the group")
-                    .clicked()
-                {
-                    actions.push(Action::Routing(super::actions::RoutingAction::Fold(
-                        track.id,
-                        !track.routing.folded,
-                    )));
-                }
-            }
         }
         if height >= BUTTONS_HEIGHT {
             // One point stays free at the top and the bottom, between two tracks.
@@ -3140,22 +3172,36 @@ fn track_headers(
             let sides = meters.get(&ChannelTarget::Track(track.id));
             level_bar(ui, &mut levels, bar, &sides.copied().unwrap_or_default());
         }
-        let name: String = track.name.chars().take(18).collect();
         if row.top() + 18.0 > column.top() {
-            let name = ui.painter().text(
-                row.left_top() + Vec2::new(10.0, 6.0),
-                Align2::LEFT_TOP,
-                format!("{} {name}", track.id),
-                FontId::proportional(13.0),
-                name_color,
+            let mut left = row.left() + 10.0;
+            if track.routing.group {
+                let arrow = Rect::from_min_size(
+                    Pos2::new(row.left() + 6.0, row.top() + 4.0),
+                    Vec2::new(groups::FOLD_WIDTH, 18.0),
+                );
+                let id = Id::unique(("arrangement fold", track.id));
+                groups::fold_arrow(ui, arrow, id, track, name_color, actions);
+                left = arrow.right() + 2.0;
+            }
+            let place = Rect::from_min_max(
+                Pos2::new(left, row.top() + 6.0),
+                Pos2::new(row.right() - 42.0, row.top() + 22.0),
             );
+            let look = (FontId::proportional(13.0), name_color);
+            let text = format!("{} {}", track.id, track.name);
+            let name = super::mixer::cut_text(ui, place, &text, look, Align2::LEFT_TOP);
             // The instrument after the name, if it fits before the drag
             // handle. "Rendering…" and "Frozen" take its place.
             let busy = controller.is_track_rendering(track.id) || controller.is_frozen(track.id);
             let galley = ui.painter().layout_no_wrap(
                 menus::instrument_label(track).to_owned(),
                 super::label_font(ui.style()),
-                ui.visuals().text_color(),
+                // The header of a group has a tint.
+                if track.routing.group {
+                    name_color
+                } else {
+                    ui.visuals().text_color()
+                },
             );
             let left = name.right() + 6.0;
             if !busy && left + galley.size().x <= row.right() - 44.0 {
@@ -3188,9 +3234,8 @@ fn track_headers(
         {
             continue;
         }
-        let button = |x: f32| {
-            Rect::from_min_size(Pos2::new(row.left() + x, buttons_y), Vec2::new(28.0, 20.0))
-        };
+        let button =
+            |x: f32| Rect::from_min_size(Pos2::new(controls + x, buttons_y), Vec2::new(28.0, 20.0));
         let kit = Rect::from_min_max(button(6.0).min, button(70.0).max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(kit), |ui| {
             ui.horizontal(|ui| {
@@ -3224,17 +3269,18 @@ fn track_headers(
         });
         // The badge of the instrument after the buttons, in a small font:
         // the header is narrow.
-        let place = Pos2::new(row.left() + 131.0, buttons_y + 10.0);
+        let place = Pos2::new(controls + 131.0, buttons_y + 10.0);
         super::synth_skin::paint_badge(ui, place, track, 8.0);
         let load = Rect::from_min_max(
-            Pos2::new(row.left() + 10.0, buttons_y + 20.0),
-            Pos2::new(row.left() + 74.0, row.bottom()),
+            Pos2::new(controls + 10.0, buttons_y + 20.0),
+            Pos2::new(controls + 74.0, row.bottom()),
         );
         if height >= LOAD_CELL_HEIGHT && load.bottom() <= column.bottom() {
             super::engine_load::track_cell(ui, controller, track.id, load, actions);
         }
     }
     ui.painter().with_clip_rect(column).add(levels);
+    frames.show_headers(ui, controller, state, (column, target), actions);
 }
 
 /// Make the bottom edge of a track header (`row`, the header of the clip

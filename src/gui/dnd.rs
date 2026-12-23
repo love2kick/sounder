@@ -82,18 +82,23 @@ fn show_frame(ui: &Ui, rect: Rect, over: bool, plan: Result<DropPlan, String>) {
     ui.painter()
         .rect_stroke(rect.shrink(1.0), 2.0, stroke, StrokeKind::Inside);
     if free {
-        let hint = match plan {
-            Ok(plan) => Hint {
-                text: plan.doing,
-                ok: true,
-            },
-            Err(reason) => Hint {
-                text: reason,
-                ok: false,
-            },
-        };
-        ctx.data_mut(|d| d.insert_temp(hint_id(), hint));
+        set_label(ctx, plan);
     }
+}
+
+/// Keep the label text of the target under the pointer for [`show_label`].
+pub fn set_label(ctx: &Context, plan: Result<DropPlan, String>) {
+    let hint = match plan {
+        Ok(plan) => Hint {
+            text: plan.doing,
+            ok: true,
+        },
+        Err(reason) => Hint {
+            text: reason,
+            ok: false,
+        },
+    };
+    ctx.data_mut(|d| d.insert_temp(hint_id(), hint));
 }
 
 /// Make `response` a target for browser items: a drop puts the item at `place`.

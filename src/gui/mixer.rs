@@ -19,23 +19,26 @@ mod bars;
 mod routing_rows;
 mod strip;
 
+pub(super) use bars::cut_text;
+
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use eframe::egui::{
-    Align, Align2, Button, Color32, CornerRadius, DragAndDrop, Id, Key, PopupCloseBehavior, Pos2,
-    Rect, Response, RichText, Role, ScrollArea, Sense, Slider, Ui, UiBuilder, Vec2, WidgetInfo,
-    pos2, style::ScrollAnimation, vec2,
+    Align, Align2, Button, DragAndDrop, Id, Key, PopupCloseBehavior, Pos2, Rect, Response,
+    RichText, Role, ScrollArea, Sense, Slider, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
+    style::ScrollAnimation, vec2,
 };
 use sounder_engine::{ChannelParam, ChannelTarget, ReturnId, TrackId};
 use sounder_model::{Project, ReturnModel, TrackModel};
 use sounder_ui::level::{fader_to_gain, gain_to_fader};
 use sounder_ui::widgets::MeterSide;
 
-use super::actions::{Action, RoutingAction};
+use super::actions::Action;
+use super::groups::{self, BAND, Order, Run, Runs};
 use super::routing::PortNames;
-use super::theme::Palette;
+use super::theme::{GROUP_TINT, Palette};
 use super::{label_font, menus};
 use crate::controller::{Controller, CpuLoad, NewTrack, Place};
 use crate::gui::info::Hint;
@@ -62,17 +65,11 @@ const DRAG_SPEED: f32 = 700.0;
 /// The space between two strips in points.
 const GAP: f32 = 2.0;
 
-/// The space before and after a group and between the three areas in points.
+/// The space before and after a group, also in another group, and between the three areas in points.
 const GROUP_GAP: f32 = 8.0;
 
 /// The height of the row with the titles of the three areas in points.
 const HEADER: f32 = 22.0;
-
-/// The height of the band of a group in points.
-const BAND: f32 = 18.0;
-
-/// The width of the fold button in the band of a group in points.
-const FOLD_WIDTH: f32 = 16.0;
 
 /// The smallest width of the area of the return tracks: its title fits.
 const RETURNS_WIDTH: f32 = 2.0 * MIN_STRIP_WIDTH + GAP;
@@ -279,25 +276,6 @@ struct TrackPlace<'a> {
     left: f32,
 }
 
-/// Give the groups that hold `track`, from the outer one, and the track itself
-/// if it is a group track.
-fn group_path(project: &Project, track: &TrackModel) -> Vec<TrackId> {
-    let mut path = Vec::new();
-    let mut current = Some(track);
-    while let Some(track) = current {
-        if track.routing.group {
-            path.push(track.id);
-        }
-        // The routing has no cycles, but a broken file can: stop after all tracks.
-        if path.len() > project.tracks().len() {
-            break;
-        }
-        current = track.routing.output.and_then(|id| project.track(id));
-    }
-    path.reverse();
-    path
-}
-
 /// Give the visible tracks with their groups. The left edges are the sums of the
 /// gaps: [`place_tracks`] adds the widths.
 fn track_row(project: &Project) -> Vec<TrackPlace<'_>> {
@@ -306,9 +284,9 @@ fn track_row(project: &Project) -> Vec<TrackPlace<'_>> {
         if project.is_hidden(track.id) {
             continue;
         }
-        let groups = group_path(project, track);
+        let groups = groups::path(project, track);
         let left = row.last().map_or(0.0, |last| {
-            let same = last.groups.first() == groups.first();
+            let same = last.groups == groups;
             last.left + if same { GAP } else { GROUP_GAP }
         });
         row.push(TrackPlace {
@@ -755,13 +733,29 @@ fn tracks_area(
     // The background takes the right-clicks and the drops on the empty area.
     let id = Id::unique("mixer background");
     let background = ui.interact(view, id, Sense::click());
-    group_bands(ui, mixer, context, row, place.min, actions);
-    for track in row {
+    let paths: Vec<_> = row.iter().map(|t| (t.track.id, t.groups.clone())).collect();
+    let runs = Runs::new(&paths);
+    group_bands(ui, mixer, context, (row, &runs), place.min, actions);
+    let mut target = None;
+    for (index, track) in row.iter().enumerate() {
         let rect = strip_rect(context, place.top(), place.left() + track.left);
         let channel = strip::Channel::of_track(track.index, track.track);
         if let Some(response) = strip_place(ui, mixer, context, &channel, (rect, view), actions) {
-            accept_track_drop(ui, &response, track.index, actions);
+            let drop = groups::accept_drop(
+                ui,
+                &response,
+                controller,
+                (track.index, Order::Right),
+                actions,
+            );
+            target = drop.map(|drop| (index, drop)).or(target);
         }
+    }
+    // The frame of the group that takes a dragged track.
+    if let Some((index, drop)) = target
+        && let Some(run) = runs.around(index).find(|r| Some(r.group) == drop.group)
+    {
+        groups::light(ui.painter(), run_rect(context, row, run, place.min));
     }
     let left = place.left() + end;
     if row.is_empty() {
@@ -777,6 +771,8 @@ fn tracks_area(
             .hint("Add a MIDI track, an audio track or a return track");
     }
     super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
+    let free = view.with_min_x(left);
+    groups::accept_drop_at_end(ui, &background, controller, free, actions);
     background.context_menu(|ui| menus::add_menu(ui, controller, actions));
 }
 
@@ -869,88 +865,43 @@ fn area_titles(ui: &mut Ui, areas: [Rect; 3], actions: &mut Vec<Action>) {
 }
 
 /// Paint a band over the tracks of each group with its name, and its color
-/// behind them. The arrow folds the group, a click on the name selects it.
-/// `origin` is the top left corner of the row.
+/// behind them. A click on the name selects the group. `origin` is the top left
+/// corner of the row.
 fn group_bands(
     ui: &mut Ui,
     mixer: &mut MixerUi,
     context: &Context<'_>,
-    row: &[TrackPlace<'_>],
+    (row, runs): (&[TrackPlace<'_>], &Runs),
     origin: Pos2,
     actions: &mut Vec<Action>,
 ) {
-    let layout = &context.layout;
-    let palette = &context.palette;
-    let font = label_font(ui.style());
-    for depth in 0..layout.bands {
-        let mut start = 0;
-        while start < row.len() {
-            let group = row[start].groups.get(depth).copied();
-            let same = |t: &&TrackPlace<'_>| t.groups.get(depth).copied() == group;
-            let count = row[start..].iter().take_while(same).count();
-            let run = &row[start..start + count];
-            start += count;
-            let Some(project_index) = group.and_then(|id| context.project.track_index(id)) else {
-                continue;
-            };
-            let track = &context.project.tracks()[project_index];
-            let left = origin.x + run[0].left;
-            let right = origin.x + run[count - 1].left + layout.width;
-            let top = origin.y + depth as f32 * BAND;
-            let bottom = origin.y + layout.height();
-            let color = menus::color_index(track, project_index);
-            let back = Rect::from_min_max(pos2(left, top), pos2(right, bottom));
-            ui.painter()
-                .rect_filled(back, 4.0, group_tint(palette, color));
-            let band = back.with_max_y(top + BAND - 1.0);
-            let round = CornerRadius {
-                nw: 4,
-                ne: 4,
-                ..CornerRadius::ZERO
-            };
-            ui.painter()
-                .rect_filled(band, round, palette.clip_fill(color));
-            // The name stays in the view while the tracks of the group scroll.
-            let shown = band.intersect(ui.clip_rect());
-            let (fold, name) = shown.split_left_right_at_x(shown.left() + FOLD_WIDTH);
-            let id = Id::unique(("group band", track.id, run[0].index));
-            let response = ui.interact(name, id, Sense::click()).hint_with(|| {
-                format!(
-                    "Group {}: its tracks play through it. Click to select it, \
-                         right-click for its menu",
-                    track.name
-                )
-            });
-            if response.clicked() {
-                // The band stays in the view, but the strip of the group can be out of it.
-                mixer.reveal = Some(ChannelTarget::Track(track.id));
-                actions.push(Action::SelectTrack(track.id));
-            }
-            response.context_menu(|ui| menus::track_menu(ui, context.controller, track, actions));
-            let text = (font.clone(), palette.cell_text);
-            bars::cut_text(ui, name, &track.name, text.clone(), Align2::LEFT_CENTER);
-            let folded = track.routing.folded;
-            let response = ui
-                .interact(fold, id.with("fold"), Sense::click())
-                .hint("Fold or unfold the tracks of the group");
-            let arrow = if folded { "▸" } else { "▾" };
-            response.widget_info(|| {
-                eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, true, arrow)
-            });
-            ui.painter()
-                .text(fold.center(), Align2::CENTER_CENTER, arrow, text.0, text.1);
-            if response.clicked() {
-                actions.push(Action::Routing(RoutingAction::Fold(track.id, !folded)));
-            }
+    for run in &runs.all {
+        let Some((track, color)) = groups::group_track(context.project, run.group) else {
+            continue;
+        };
+        let back = run_rect(context, row, run, origin);
+        let tint = context.palette.group_fill(color, GROUP_TINT);
+        ui.painter().rect_filled(back, 4.0, tint);
+        let band = back.with_max_y(back.top() + BAND - 1.0);
+        let salt = ("mixer", row[run.places.start].index);
+        if groups::band(ui, context.controller, (track, color), band, salt, actions) {
+            // The band stays in the view, but the strip of the group can be out of it.
+            mixer.reveal = Some(ChannelTarget::Track(track.id));
         }
     }
 }
 
-/// Give the color behind the strips of a group with the palette color `index`.
-fn group_tint(palette: &Palette, index: u8) -> Color32 {
-    palette
-        .panel
-        .lerp_to_gamma(super::theme::palette_color(index), 0.22)
+/// Give the area of the band and the strips of `run`.
+fn run_rect(context: &Context<'_>, row: &[TrackPlace<'_>], run: &Run, origin: Pos2) -> Rect {
+    let layout = &context.layout;
+    let left = |place: usize| origin.x + row[place].left;
+    Rect::from_min_max(
+        pos2(left(run.places.start), origin.y + run.depth as f32 * BAND),
+        pos2(
+            left(run.places.end - 1) + layout.width,
+            origin.y + layout.height(),
+        ),
+    )
 }
 
 /// Show the buttons of a project without tracks.
@@ -1042,6 +993,10 @@ pub fn solo_safe_item(ui: &mut Ui, id: ReturnId, safe: bool, actions: &mut Vec<A
     }
 }
 
+/// The hint of the drag handle of a track.
+pub const DRAG_HINT: &str = "Drag the track to a new position, into a group or out of it. A group \
+                             takes its tracks along. Right-click for the track menu.";
+
 /// The drag payload of a track: the user drags a track to a new position.
 #[derive(Debug, Clone, Copy)]
 pub struct TrackDrag(pub TrackId);
@@ -1064,42 +1019,11 @@ pub fn drag_handle(
         },
     );
     // The drag source of egui takes drags only.
-    let response = handle
-        .response
-        .interact(Sense::click())
-        .hint("Drag the track to a new position. Right-click for the track menu.");
+    let response = handle.response.interact(Sense::click()).hint(DRAG_HINT);
     if response.clicked() {
         actions.push(Action::SelectTrack(track.id));
     }
     response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
-}
-
-/// Accept a dropped track on the strip or header of the track at `index`:
-/// the track goes before it (left or top half) or after it.
-pub fn accept_track_drop(ui: &Ui, response: &Response, index: usize, actions: &mut Vec<Action>) {
-    let Some(payload) = response.dnd_hover_payload::<TrackDrag>() else {
-        return;
-    };
-    let pointer = ui.ctx().pointer_hover_pos().unwrap_or_default();
-    let rect = response.rect;
-    let after = if rect.width() > rect.height() {
-        pointer.y > rect.center().y
-    } else {
-        pointer.x > rect.center().x
-    };
-    let x = if after { rect.right() } else { rect.left() };
-    if rect.width() > rect.height() {
-        let y = if after { rect.bottom() } else { rect.top() };
-        ui.painter()
-            .hline(rect.x_range(), y, ui.visuals().selection.stroke);
-    } else {
-        ui.painter()
-            .vline(x, rect.y_range(), ui.visuals().selection.stroke);
-    }
-    if super::dnd::take::<TrackDrag>(response).is_some() {
-        let index = if after { index + 1 } else { index };
-        actions.push(Action::Routing(RoutingAction::MoveTrack(payload.0, index)));
-    }
 }
 
 #[cfg(test)]
@@ -1160,6 +1084,12 @@ mod tests {
         assert_eq!(row[2].groups, [ids[0]]);
         assert!(row[3].groups.is_empty());
         assert_eq!(channel_order(&project).len(), 5);
+        // A group in a group has the space too.
+        project.track_mut(ids[2]).unwrap().routing.group = true;
+        let mut row = track_row(&project);
+        place_tracks(&mut row, 100.0);
+        let lefts: Vec<f32> = row.iter().map(|t| t.left).collect();
+        assert_eq!(lefts, [0.0, 102.0, 210.0, 318.0]);
         project.track_mut(ids[0]).unwrap().routing.folded = true;
         assert_eq!(track_row(&project).len(), 2);
     }

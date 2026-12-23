@@ -891,6 +891,20 @@ limit: a first test with `alsa:null` (a device that never waits) got
   the main output, the output of each pad that plays to its pad chain, and
   the pad sends. The pad sends go to the send outputs of the track, after a
   delay of the track latency.
+- `src/gui/groups.rs` has the groups for the three views. `Runs` finds the visible tracks
+  of each group that stand together, at each depth. The views calculate only the places and
+  use the same band, line color (`Palette::group_line`, 3:1 on the panel), background and light
+  for a drop. The Arrangement keeps the lines, the names and the notes of the frames
+  between the rows (`arrangement/group_frames.rs`): `Frames::extra` is a part of the row
+  height, so there is no gap for the pointer between two rows. The header column is wider
+  by the rails, so the controls keep their room and their line. The Session makes narrow
+  columns for the lines of the frames. The frames do not move with the music.
+- A drop of a dragged track is `Controller::drop_track`: the place and the group in one undo
+  step. The group is the one that holds the header under the pointer. `Project::group_of`
+  tells the group, so the output changes only when the group changes.
+  `plan_track_drop` gives the text or the reason before the release.
+  `Project::takes_signal_of` finds loops without a copy of the project. `Controller::move_track`
+  (console) changes only the place.
 - The mixer (`src/gui/mixer.rs`) has three areas: the tracks scroll, the return
   tracks and the master are fixed. `Layout` gives one width and one height for each
   part from the size of the area and the project, so nothing is measured and a scroll
@@ -1807,6 +1821,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs`, `src/gui/settings/` | Settings window: the tabs, the plugin folders, the appearance |
 | `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
+| `src/gui/groups.rs`, `src/gui/arrangement/group_frames.rs` | The groups in the three views: bands, frames, the drag of a track into a group |
 | `src/gui/line_light.rs` | The lines of the window that move with the music |
 | `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |

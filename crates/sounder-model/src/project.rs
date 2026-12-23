@@ -859,6 +859,52 @@ impl Project {
         depth
     }
 
+    /// Tell if track `id` sends its output into `group`, directly or through other tracks.
+    pub fn is_inside(&self, id: TrackId, group: TrackId) -> bool {
+        let mut current = self.track(id).and_then(|t| t.routing.output);
+        // The routing has no cycles, but a broken file can: stop after all tracks.
+        for _ in 0..self.tracks.len() {
+            match current {
+                Some(parent) if parent == group => return true,
+                Some(parent) => current = self.track(parent).and_then(|t| t.routing.output),
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// The innermost group that holds track `id`, directly or through other
+    /// tracks. A group track is not in its own group.
+    pub fn group_of(&self, id: TrackId) -> Option<TrackId> {
+        let mut current = self.track(id)?.routing.output;
+        for _ in 0..self.tracks.len() {
+            let parent = self.track(current?)?;
+            if parent.routing.group {
+                return Some(parent.id);
+            }
+            current = parent.routing.output;
+        }
+        None
+    }
+
+    /// Tell if track `id` takes a signal from `output`, directly or through
+    /// other tracks (outputs, audio inputs, side-chains): then `id` cannot send
+    /// its output to `output`.
+    pub fn takes_signal_of(&self, id: TrackId, output: TrackId) -> bool {
+        let mut waiting: Vec<usize> = self.track_index(id).into_iter().collect();
+        let mut seen = vec![false; self.tracks.len()];
+        while let Some(index) = waiting.pop() {
+            if std::mem::replace(&mut seen[index], true) {
+                continue;
+            }
+            if self.tracks[index].id == output {
+                return true;
+            }
+            waiting.extend(self.sources(index));
+        }
+        false
+    }
+
     /// The tracks that track `index` needs before it can play: the tracks
     /// whose output it gets, the source of its audio input and the sources of
     /// the side-chains of its devices. Indices into the track list.
@@ -1201,6 +1247,19 @@ impl Project {
         let index = index.min(self.tracks.len());
         self.tracks.insert(index, track);
         true
+    }
+
+    /// Move `ids` before the track that is at `index` now, in their order in
+    /// the track list. An index after the end moves them to the end.
+    pub fn move_tracks(&mut self, ids: &[TrackId], index: usize) {
+        self.touch();
+        let index = index.min(self.tracks.len());
+        let stay = |t: &TrackModel| !ids.contains(&t.id);
+        let at = self.tracks[..index].iter().filter(|t| stay(t)).count();
+        let (mut tracks, moved): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.tracks).into_iter().partition(stay);
+        tracks.splice(at..at, moved);
+        self.tracks = tracks;
     }
 
     /// Put a copy of a track directly after it. Give the ID of the copy.
@@ -2605,6 +2664,54 @@ mod tests {
             project.set_instrument(midi, Some(synth())),
             Some(None)
         ));
+    }
+
+    #[test]
+    fn groups_tell_what_they_hold_and_what_feeds_a_track() {
+        let mut project = Project::new();
+        let ids: Vec<TrackId> = (0..5).map(|n| project.add_track(n.to_string())).collect();
+        let [outer, inner, bus, member, free] = ids[..] else {
+            unreachable!()
+        };
+        for group in [outer, inner] {
+            project.track_mut(group).unwrap().routing.group = true;
+        }
+        for (id, output) in [(inner, outer), (bus, inner), (member, bus)] {
+            project.set_output(id, Some(output)).unwrap();
+        }
+        // The bus is no group: the group around it holds its tracks.
+        assert_eq!(project.group_of(member), Some(inner));
+        assert_eq!(project.group_of(inner), Some(outer));
+        assert_eq!(project.group_of(outer), None);
+        assert!(project.is_inside(member, outer) && !project.is_inside(free, outer));
+        assert!(project.takes_signal_of(outer, member));
+        assert!(!project.takes_signal_of(member, outer) && !project.takes_signal_of(free, outer));
+        let input = crate::routing::AudioInput {
+            track: outer,
+            tap: Default::default(),
+        };
+        project.set_audio_input(free, Some(input)).unwrap();
+        assert!(project.takes_signal_of(free, outer));
+        assert!(project.set_output(free, Some(outer)).is_err());
+    }
+
+    #[test]
+    fn move_tracks_keeps_the_order_of_the_block() {
+        let mut project = Project::new();
+        let ids: Vec<TrackId> = (0..5).map(|n| project.add_track(n.to_string())).collect();
+        let order = |project: &Project| -> Vec<usize> {
+            let place = |t: &TrackModel| ids.iter().position(|id| *id == t.id).unwrap();
+            project.tracks().iter().map(place).collect()
+        };
+        project.move_tracks(&[ids[3], ids[1]], 0);
+        assert_eq!(order(&project), [1, 3, 0, 2, 4]);
+        project.move_tracks(&[ids[1], ids[3]], 4);
+        assert_eq!(order(&project), [0, 2, 1, 3, 4]);
+        project.move_tracks(&[ids[0]], 99);
+        assert_eq!(order(&project), [2, 1, 3, 4, 0]);
+        // A place inside the block changes nothing.
+        project.move_tracks(&[ids[1], ids[3]], 2);
+        assert_eq!(order(&project), [2, 1, 3, 4, 0]);
     }
 
     #[test]

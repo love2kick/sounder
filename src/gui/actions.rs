@@ -24,7 +24,7 @@ use crate::browser::BrowserItem;
 use crate::controller::mods::ModOwner;
 use crate::controller::{
     ArrangePlace, ChainChange, ClipRef, Controller, DeviceChoice, GridPart, InstrumentChoice,
-    LearnTarget, NewTrack, Place, ScaleFrom, ShapeEdit,
+    LearnTarget, NewTrack, Place, ScaleFrom, ShapeEdit, TrackDrop,
 };
 
 /// The file name extensions for the file dialog.
@@ -82,6 +82,8 @@ pub enum Action {
     FreezeAllMidi,
     /// Change the routing of the mix: groups, outputs, inputs, side-chains.
     Routing(RoutingAction),
+    /// Move a dragged track to a place in the track list and into a group or out of it.
+    DropTrack(TrackId, TrackDrop),
     /// Remove a track.
     RemoveTrack(TrackId),
     /// Select a track: the target of the Delete key and of the device panel.
@@ -985,6 +987,9 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.freeze_all_midi()?;
         }
         Action::Routing(change) => change.apply(controller)?,
+        Action::DropTrack(track, place) => {
+            controller.drop_track(track, place)?;
+        }
         Action::RemoveTrack(id) => controller.remove_track(id)?,
         Action::RenameTrack(id, name) => controller.rename_track(id, &name)?,
         Action::TrackColor(id, color) => controller.set_track_color(id, color)?,
@@ -1639,8 +1644,6 @@ pub enum RoutingAction {
     Crossfade(TrackId, sounder_model::Crossfade),
     /// Move the crossfader.
     Crossfader(f32),
-    /// Move a track to a position in the track list.
-    MoveTrack(TrackId, usize),
     /// Render a track into audio.
     Render(TrackId, crate::controller::RenderMode),
     /// Render a time range of tracks into audio.
@@ -1667,7 +1670,6 @@ impl RoutingAction {
                 controller.set_crossfader(position);
                 Ok(())
             }
-            Self::MoveTrack(track, index) => controller.move_track(track, index),
             Self::Render(track, mode) => controller.render_track(track, mode),
             Self::BounceRange(tracks, bounce) => {
                 controller.bounce_range(&tracks, bounce).map(|_| ())
