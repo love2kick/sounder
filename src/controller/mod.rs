@@ -47,6 +47,7 @@ mod engine_link;
 mod feedback;
 mod hardware;
 mod keys;
+mod lines;
 mod load;
 #[cfg(test)]
 mod message_style;
@@ -91,6 +92,7 @@ pub use drop_plan::DropPlan;
 pub use feedback::VoiceTime;
 pub use load::{CpuLoad, LoadLevel, percent, whole};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
+pub use midi_record::RecordLength;
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
 pub use mixing::{
     RangeBounce, RenderMode, RenderRegion, Stem, live_project, live_tracks, rest_project,
@@ -1267,7 +1269,14 @@ impl Controller {
             }
         }
         if self.project.slot(track, scene).is_none() {
-            return SlotState::Empty;
+            // The recording ended and its clip plays, but the project does not have it yet.
+            let ends = (self.record.prepared.get(&track)).is_some_and(|(slot, _)| *slot == scene)
+                && lane.is_some_and(|lane| lane.playing == Some(scene));
+            return if ends {
+                SlotState::Recording
+            } else {
+                SlotState::Empty
+            };
         }
         let Some(lane) = lane else {
             return SlotState::Stopped;
@@ -1394,6 +1403,23 @@ impl Controller {
         self.slot_mut(track, scene)?.clip.set_looped(looped);
         self.rebuild_graph();
         Ok(())
+    }
+
+    /// Launch the clip of a slot, not as a button: a clip in the toggle mode that
+    /// plays or waits already goes on. Give `false` then. On a slot that
+    /// records, end the recording. On an empty slot, stop the track.
+    pub fn launch_slot(&mut self, track: TrackId, scene: usize) -> bool {
+        let toggles =
+            (self.project.slot(track, scene)).is_some_and(|s| s.mode == LaunchMode::Toggle);
+        let on = matches!(
+            self.slot_state(track, scene),
+            SlotState::Playing | SlotState::Queued
+        );
+        if toggles && on {
+            return false;
+        }
+        self.press_slot(track, scene);
+        true
     }
 
     /// Press a clip slot. The launch mode of the slot gives the effect.
@@ -1696,6 +1722,7 @@ impl Controller {
             self.capture_session(track, &lane);
             self.follow_clip_overdub(track, &lane);
         }
+        self.prepare_recordings();
         if stops {
             // A transport stop ends the arrangement recording.
             self.end_arrangement_recording();
@@ -1919,6 +1946,7 @@ impl Controller {
                     ..clip
                 });
                 if let Some((bpm, mode)) = warp {
+                    let bpm = lines::whole_bar_tempo(&slot_clip, bpm, self.line_bar_ticks(scene));
                     (slot_clip.warp, slot_clip.warp_mode) = (Some(bpm), mode);
                 }
                 let slot =

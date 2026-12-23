@@ -32,6 +32,12 @@
 //! the instrument of the track. Recording into an empty slot of a MIDI track
 //! starts and ends at grid steps too. The engine sends the recorded notes to
 //! the UI thread, which makes the clip (see [`FinishedRecording`]).
+//!
+//! A recording with a length ([`RecordSpan`]) ends by itself. Shortly before the
+//! end, the UI thread puts the clip of the notes until then into the slot of a new
+//! graph: the lane launches it at the end tick, so the loop has no gap. The
+//! final clip then replaces it while it plays. The lane reads ahead by the
+//! latency, so a recording gets the notes until the heard position is at its end.
 
 use sounder_core::time::TimeSignature;
 use sounder_model::{
@@ -92,6 +98,9 @@ pub struct LaneStatus {
     /// The transport position of the recording start in ticks. It is valid
     /// while `recording` has a slot.
     pub record_start: f64,
+    /// The length in ticks of the recording that runs or waits, or `None`
+    /// without a length.
+    pub record_length: Option<f64>,
     /// The launch position of the slot that plays, in ticks.
     pub since: f64,
     /// The transport position of the last start or stop of a slot clip, in ticks.
@@ -105,8 +114,21 @@ pub struct FinishedRecording {
     pub slot: usize,
     /// The transport position of the recording start in ticks.
     pub start: f64,
-    /// The transport position of the recording end in ticks.
+    /// The transport position of the recording end in ticks. Notes that are
+    /// held end here.
     pub end: f64,
+    /// The length of the clip in ticks. It is longer than the recording if the
+    /// user stopped a recording with a length.
+    pub length: f64,
+}
+
+/// The length of a recording that ends by itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RecordSpan {
+    /// The length in ticks.
+    pub length: f64,
+    /// The ticks of one bar: a press ends the recording at the next bar.
+    pub bar: f64,
 }
 
 /// A recording in progress.
@@ -114,6 +136,8 @@ pub struct FinishedRecording {
 struct Recording {
     slot: usize,
     start: f64,
+    /// The length, or `None` for a recording until a press.
+    span: Option<RecordSpan>,
 }
 
 /// When a pending action fires.
@@ -140,6 +164,11 @@ struct Pending {
     /// The ticks where the action started to wait and where it fires, or
     /// `None` before the first frame.
     wait: Option<(f64, f64)>,
+    /// The length of a recording, or `None`.
+    span: Option<RecordSpan>,
+    /// The length and the start of the line that plays: the action waits for
+    /// its next pass and not for the launch grid.
+    pass: Option<(f64, f64)>,
 }
 
 impl Pending {
@@ -151,6 +180,8 @@ impl Pending {
             velocity: FULL_VELOCITY,
             all: false,
             wait: None,
+            span: None,
+            pass: None,
         }
     }
 
@@ -171,6 +202,9 @@ impl Pending {
         match self.at {
             FireAt::Now => transport.position,
             FireAt::Tick(tick, generation) if generation == transport.generation => tick,
+            FireAt::NextStep | FireAt::Tick(..) if let Some((length, start)) = self.pass => {
+                next_step(transport.position, Some(length), start)
+            }
             FireAt::NextStep | FireAt::Tick(..) => {
                 next_step(transport.position, self.grid(grid, signature), origin)
             }
@@ -354,6 +388,11 @@ pub(crate) struct SessionLane {
     recording: Option<Recording>,
     /// The last recording that ended, until the engine reports it.
     finished: Option<FinishedRecording>,
+    /// The transport generation of the end of `finished`.
+    finished_in: Option<u64>,
+    /// The last tick where a recording ended by itself and its clip started
+    /// in the same frame. [`SessionLane::play_from`] has nothing to do there.
+    looped_at: Option<f64>,
     /// Tells if a recording ended and the UI thread did not answer yet: it
     /// makes the clip and lets it play.
     awaits_clip: bool,
@@ -369,6 +408,9 @@ pub(crate) struct SessionLane {
     changed_at: f64,
     /// The transport position of the last frame, in ticks.
     position: f64,
+    /// The read-ahead of the last frame in ticks: the position that a person
+    /// hears is behind `position` by this time.
+    read_ahead: f64,
     /// The transport generation of the last frame.
     generation: Option<u64>,
     /// The number of samples in one tick at the last frame.
@@ -429,6 +471,8 @@ impl SessionLane {
             repeat: None,
             recording: None,
             finished: None,
+            finished_in: None,
+            looped_at: None,
             awaits_clip: false,
             source: Source::Arrangement,
             taken: false,
@@ -436,6 +480,7 @@ impl SessionLane {
             since: 0.0,
             changed_at: 0.0,
             position: 0.0,
+            read_ahead: 0.0,
             generation: None,
             samples_per_tick: 1.0,
             follow_at: None,
@@ -457,22 +502,69 @@ impl SessionLane {
             arrangement: self.is_arrangement(),
             recording: self.recording.map(|r| r.slot),
             record_start: self.recording.map_or(0.0, |r| r.start),
+            record_length: match self.recording {
+                Some(recording) => recording.span,
+                None => self.pending.and_then(|p| p.span),
+            }
+            .map(|span| span.length),
             since: self.since,
             changed_at: self.changed_at,
         }
     }
 
-    /// Give the recording that ended since the last call, or `None`.
+    /// Give the recording that ended since the last call, or `None`. A
+    /// recording waits until the heard position is at its end: the notes until
+    /// then belong to it.
     pub(crate) fn take_finished(&mut self) -> Option<FinishedRecording> {
+        let heard = self.position - self.read_ahead;
+        let waits = |f: &FinishedRecording| {
+            self.transport_playing
+                && self.finished_in == self.generation
+                && heard + GRID_EPSILON < f.end
+        };
+        if self.finished.as_ref().is_some_and(waits) {
+            return None;
+        }
         self.finished.take()
     }
 
-    /// Tell if the lane records into a slot or waits for the start of a recording.
+    /// Tell if a recording waits for its start.
+    pub(crate) fn waits_record(&self) -> bool {
+        (self.pending).is_some_and(|p| matches!(p.action, Queued::Record(_)))
+    }
+
+    /// Tell if the lane records into a slot, also the notes of the read-ahead
+    /// at the end, or waits for the start of a recording.
     pub(crate) fn takes_record(&self) -> bool {
-        self.recording.is_some()
-            || self
-                .pending
-                .is_some_and(|p| matches!(p.action, Queued::Record(_)))
+        self.recording.is_some() || self.finished.is_some() || self.waits_record()
+    }
+
+    /// Tell if a live event at `tick` belongs to a recording that runs or that
+    /// ended ahead of the heard position.
+    pub(crate) fn records_at(&self, tick: f64) -> bool {
+        self.recording.is_some() || self.finished.is_some_and(|f| tick < f.end)
+    }
+
+    /// Give the start tick of the clip or the recording of this lane in the line
+    /// `slot`. Give `None` if it has none, or if it ended.
+    pub(crate) fn line_start(&self, slot: usize) -> Option<f64> {
+        match self.recording {
+            Some(recording) if recording.slot == slot => Some(recording.start),
+            _ => (self.playing == Some(slot)).then_some(self.since),
+        }
+    }
+
+    /// Tell if the lane has a clip of another line than `slot`, or if an action
+    /// waits: then the line does not play alone.
+    pub(crate) fn leaves_line(&self, slot: usize) -> bool {
+        let other = |index: Option<usize>| index.is_some_and(|i| i != slot);
+        self.pending.is_some() || other(self.playing) || other(self.recording_slot())
+    }
+
+    /// Tell if the clip in the slot repeats.
+    pub(crate) fn loops(&self, slot: usize) -> bool {
+        let node = self.slots.get(slot).and_then(Option::as_ref);
+        node.is_some_and(|n| n.player.length(self.samples_per_tick).1)
     }
 
     /// Keep a finished recording for the next report.
@@ -593,6 +685,10 @@ impl SessionLane {
         self.since = old.since;
         self.changed_at = old.changed_at;
         self.position = old.position;
+        self.read_ahead = old.read_ahead;
+        self.generation = old.generation;
+        self.finished_in = old.finished_in;
+        self.looped_at = old.looped_at;
         self.samples_per_tick = old.samples_per_tick;
         self.random = old.random;
         self.dirty = true;
@@ -715,11 +811,29 @@ impl SessionLane {
     /// Handle a press on a slot. `now` fires the action at the next frame.
     ///
     /// A press on the slot that records ends the recording. A press on a slot
-    /// that waits to record cancels the recording.
+    /// that waits to record cancels the recording. A recording with a length ends
+    /// at its next bar. In toggle mode, a press also cancels the start or the
+    /// stop that waits.
     pub(crate) fn press(&mut self, slot: usize, now: bool) {
-        if self.recording_slot() == Some(slot) {
-            self.request(Queued::EndRecord, now);
-            return;
+        let position = self.position;
+        match &mut self.recording {
+            Some(Recording {
+                slot: records,
+                start,
+                span: Some(span),
+            }) if *records == slot => {
+                let bars = ((position - *start - GRID_EPSILON) / span.bar)
+                    .ceil()
+                    .max(1.0);
+                span.length = span.length.min(bars * span.bar);
+                self.dirty = true;
+                return;
+            }
+            Some(recording) if recording.slot == slot => {
+                self.request(Queued::EndRecord, now);
+                return;
+            }
+            _ => {}
         }
         if self.pending.map(|p| p.action) == Some(Queued::Record(slot)) {
             self.pending = None;
@@ -739,10 +853,12 @@ impl SessionLane {
         match mode {
             LaunchMode::Trigger | LaunchMode::Gate => launch(self),
             LaunchMode::Toggle => {
-                if self.pending.map(|p| p.action) == Some(Queued::Launch(slot)) {
+                let queued = self.pending.map(|p| p.action) == Some(Queued::Launch(slot));
+                let plays = self.playing == Some(slot);
+                if queued || plays && self.pending.is_some() {
                     self.pending = None;
                     self.dirty = true;
-                } else if self.playing == Some(slot) {
+                } else if plays {
                     self.request(Queued::Stop, now);
                 } else {
                     launch(self);
@@ -793,6 +909,16 @@ impl SessionLane {
         velocity: u8,
     ) {
         self.repeat = None;
+        if let Some(pending) = &mut self.pending
+            && pending.action == Queued::Record(slot)
+        {
+            // The recording of this cell starts with its line.
+            pending.at = tick.map_or(FireAt::Now, |tick| FireAt::Tick(tick, generation));
+            pending.pass = None;
+            pending.all = true;
+            self.dirty = true;
+            return;
+        }
         let action = if self.has_clip(slot) {
             Queued::Launch(slot)
         } else {
@@ -852,6 +978,19 @@ impl SessionLane {
         self.request(Queued::Record(slot), now);
     }
 
+    /// Record into a slot for the length of `span`. With `pass` (the length and
+    /// the start of the line that plays), the recording starts at the next pass
+    /// of the line. Without it, [`SessionLane::launch_at`] of the line gives the start.
+    pub(crate) fn record_span(&mut self, slot: usize, span: RecordSpan, pass: Option<(f64, f64)>) {
+        self.repeat = None;
+        self.pending = Some(Pending {
+            span: Some(span),
+            pass,
+            ..Pending::new(Queued::Record(slot), FireAt::NextStep)
+        });
+        self.dirty = true;
+    }
+
     /// Cancel a recording that waits for the grid or runs. The recording
     /// gives no [`FinishedRecording`].
     pub(crate) fn cancel_record(&mut self) {
@@ -869,9 +1008,10 @@ impl SessionLane {
 
     /// Play a slot clip at once, as if it started at `tick`. The UI thread uses
     /// this after a recording: the new clip continues at the recording end.
-    /// Nothing starts if the track went back to the arrangement in the meantime.
+    /// Nothing starts if the track went back to the arrangement in the meantime,
+    /// or if the lane launched the clip itself at the recording end.
     pub(crate) fn play_from(&mut self, slot: usize, tick: f64) {
-        if self.is_arrangement() {
+        if self.is_arrangement() || self.looped_at == Some(tick) {
             return;
         }
         self.pending = None;
@@ -907,6 +1047,7 @@ impl SessionLane {
         self.playing.is_none()
             && self.pending.is_none()
             && self.recording.is_none()
+            && self.finished.is_none()
             && self.follow_at.is_none()
             && self
                 .slots
@@ -932,6 +1073,7 @@ impl SessionLane {
         }
         self.generation = Some(transport.generation);
         self.position = transport.position;
+        self.read_ahead = transport.read_ahead;
         self.samples_per_tick = transport.samples_per_tick;
         if self.transport_playing && !transport.playing {
             self.end_recording(transport.position);
@@ -939,6 +1081,7 @@ impl SessionLane {
         }
         self.transport_playing = transport.playing;
         if transport.playing {
+            self.update_recording(transport);
             self.update_follow(transport, grid);
             self.update_pending(transport, (grid, origin), signature);
         }
@@ -1084,6 +1227,35 @@ impl SessionLane {
         }
     }
 
+    /// End a recording with a length at its end tick and launch the clip that
+    /// the UI thread prepared, if it is there.
+    fn update_recording(&mut self, transport: &TransportFrame) {
+        let Some(Recording {
+            slot,
+            start,
+            span: Some(span),
+        }) = self.recording
+        else {
+            return;
+        };
+        let tick = start + span.length;
+        if transport.position + GRID_EPSILON < tick {
+            return;
+        }
+        self.end_recording(tick);
+        if self.has_clip(slot) {
+            self.looped_at = Some(tick);
+            self.fire_launch(Launch {
+                slot,
+                tick,
+                generation: transport.generation,
+                grid: None,
+                legato: false,
+                velocity: FULL_VELOCITY,
+            });
+        }
+    }
+
     /// Calculate the fire tick of the pending action and fire it when it is due.
     fn update_pending(
         &mut self,
@@ -1104,18 +1276,22 @@ impl SessionLane {
             self.dirty = true;
         }
         if position + GRID_EPSILON >= tick {
-            let (action, velocity) = (pending.action, pending.velocity);
-            self.fire(action, tick, transport.generation, grid, velocity);
+            let pending = *pending;
+            self.fire(pending, tick, transport.generation, grid);
         }
     }
 
     fn fire(
         &mut self,
-        action: Queued,
+        Pending {
+            action,
+            velocity,
+            span,
+            ..
+        }: Pending,
         tick: f64,
         generation: u64,
         grid: Option<f64>,
-        velocity: u8,
     ) {
         self.pending = None;
         self.dirty = true;
@@ -1133,7 +1309,11 @@ impl SessionLane {
                     self.changed_at = tick;
                     self.release_slot(playing);
                 }
-                self.recording = Some(Recording { slot, start: tick });
+                self.recording = Some(Recording {
+                    slot,
+                    start: tick,
+                    span,
+                });
                 self.awaits_clip = false;
             }
             Queued::Launch(slot) => {
@@ -1164,11 +1344,17 @@ impl SessionLane {
     /// End the recording at `tick`, if a recording runs.
     fn end_recording(&mut self, tick: f64) {
         if let Some(recording) = self.recording.take() {
+            let end = match recording.span {
+                Some(span) => tick.min(recording.start + span.length),
+                None => tick,
+            };
             self.finished = Some(FinishedRecording {
                 slot: recording.slot,
                 start: recording.start,
-                end: tick,
+                end,
+                length: recording.span.map_or(end - recording.start, |s| s.length),
             });
+            self.finished_in = self.generation;
             self.awaits_clip = true;
             self.dirty = true;
         }
@@ -1927,7 +2113,8 @@ mod tests {
             Some(FinishedRecording {
                 slot: 0,
                 start: BAR_TICKS,
-                end: BAR_TICKS * 2.0
+                end: BAR_TICKS * 2.0,
+                length: BAR_TICKS
             })
         );
         assert_eq!(lane.take_finished(), None);

@@ -622,6 +622,50 @@ pub struct RecordedEvent {
     /// Tells if the transport stopped: the step input of the clip editor
     /// uses such events.
     pub step: bool,
+    /// Tells if the track records into a slot or waits for it. An event of
+    /// the count-in has a tick before the start of the play.
+    pub slot: bool,
+}
+
+/// Move the notes that a person played a little too early to the recording
+/// start: at most `lead` ticks before `start`. A note keeps its length, or
+/// its end if that is after the start. The last controller values before the
+/// start count from the start. Events before the lead go away.
+pub fn early_notes_at_start(events: &[RecordedEvent], start: f64, lead: f64) -> Vec<RecordedEvent> {
+    let mut early: Vec<(f64, RecordedEvent)> = Vec::new();
+    let mut result = Vec::new();
+    for event in events.iter().filter(|e| e.tick >= start - lead) {
+        if event.tick >= start {
+            result.push(*event);
+            continue;
+        }
+        let same = |other: &RecordedEvent| match (other.event, event.event) {
+            (MidiEvent::Control { kind: a, .. }, MidiEvent::Control { kind: b, .. }) => a == b,
+            (
+                MidiEvent::NoteOn { pitch: a, .. } | MidiEvent::NoteOff { pitch: a, .. },
+                MidiEvent::NoteOn { pitch: b, .. } | MidiEvent::NoteOff { pitch: b, .. },
+            ) => a == b,
+            _ => false,
+        };
+        let starts = matches!(event.event, MidiEvent::NoteOn { velocity, .. } if velocity > 0);
+        if starts || matches!(event.event, MidiEvent::Control { .. }) {
+            // The same key again: the last note counts.
+            early.retain(|(_, old)| !same(old));
+            early.push((
+                event.tick,
+                RecordedEvent {
+                    tick: start,
+                    ..*event
+                },
+            ));
+        } else if let Some((on, _)) = early.iter().find(|(_, old)| same(old)) {
+            let tick = start + (event.tick - on).max(1.0);
+            early.push((event.tick, RecordedEvent { tick, ..*event }));
+        }
+    }
+    result.extend(early.into_iter().map(|(_, event)| event));
+    result.sort_by(|a, b| a.tick.total_cmp(&b.tick));
+    result
 }
 
 /// Make the notes of a recording from its note events.
@@ -949,6 +993,55 @@ mod tests {
     }
 
     #[test]
+    fn a_note_a_little_before_the_start_is_the_first_note() {
+        let event = |tick: f64, pitch: u8, velocity: u8| RecordedEvent {
+            tick,
+            event: if velocity > 0 {
+                MidiEvent::NoteOn { pitch, velocity }
+            } else {
+                MidiEvent::note_off(pitch)
+            },
+            overdub: None,
+            captured: false,
+            step: false,
+            slot: true,
+        };
+        let events = [
+            // Too early.
+            event(700.0, 50, 100),
+            event(760.0, 50, 0),
+            // A short tap before the start keeps its length.
+            event(900.0, 60, 90),
+            event(960.0, 60, 0),
+            // The same key two times: the last one counts.
+            event(910.0, 62, 80),
+            event(930.0, 62, 0),
+            event(980.0, 62, 81),
+            // Held over the start and over the end.
+            event(1_200.0, 62, 0),
+            event(1_900.0, 64, 70),
+        ];
+        let notes = notes_from_recording(
+            &early_notes_at_start(&events, 1_000.0, 240.0),
+            1_000.0,
+            2_000.0,
+        );
+        let mut notes: Vec<_> = notes
+            .iter()
+            .map(|n| (n.pitch, n.velocity, n.start, n.length))
+            .collect();
+        notes.sort_by_key(|n| n.0);
+        assert_eq!(
+            notes,
+            [
+                (60, 90, 0.0, 60.0),
+                (62, 81, 0.0, 200.0),
+                (64, 70, 900.0, 100.0)
+            ]
+        );
+    }
+
+    #[test]
     fn clip_sorts_and_trims_notes() {
         let clip = MidiClip::new(
             vec![
@@ -1021,6 +1114,7 @@ mod tests {
             overdub: None,
             captured: false,
             step: false,
+            slot: false,
         };
         let events = [
             event(90.0, 50, 100),
@@ -1074,6 +1168,7 @@ mod tests {
                 overdub: None,
                 captured: false,
                 step: false,
+                slot: false,
             },
             // The loop wrapped: the end comes at a lower position.
             RecordedEvent {
@@ -1082,6 +1177,7 @@ mod tests {
                 overdub: None,
                 captured: false,
                 step: false,
+                slot: false,
             },
         ];
         let notes = notes_from_recording(&events, 0.0, 3_840.0);
@@ -1100,6 +1196,7 @@ mod tests {
             overdub: None,
             captured: false,
             step: false,
+            slot: false,
         };
         let events = [control(50.0, 1), control(150.0, 9_000), control(600.0, 3)];
         let controls = controls_from_recording(&events, 100.0, 500.0);

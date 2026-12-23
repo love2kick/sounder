@@ -76,7 +76,7 @@ use crate::plugins::{NoPlugins, PluginProvider};
 use crate::rack::Rack;
 use crate::routing::{Routing, tap_slot};
 use crate::scenes::SceneNode;
-use crate::session::{FinishedRecording, LaneStatus, SessionLane, Source};
+use crate::session::{FinishedRecording, LaneStatus, RecordSpan, SessionLane, Source};
 use crate::workers::WorkerPool;
 
 /// The largest number of frames in one graph block.
@@ -191,9 +191,26 @@ pub(crate) struct BlockInput<'a> {
     pub clock_ports: u32,
     /// The index of the first frame of this graph block in the engine block.
     pub frame_offset: usize,
+    /// The ticks from the first frame to the end of the count-in and the ticks
+    /// of one frame, or `None` without a count-in.
+    pub count_in: Option<(f64, f64)>,
 }
 
 impl BlockInput<'_> {
+    /// Give the transport of frame `frame` for the live events. During the
+    /// count-in, the position counts up to the start of the play.
+    fn live_transport(&self, frame: usize) -> TransportFrame {
+        let transport = self.transports[frame];
+        let left = self
+            .count_in
+            .filter(|_| !transport.playing)
+            .map_or(0.0, |(ticks, step)| (ticks - step * frame as f64).max(0.0));
+        TransportFrame {
+            position: transport.position - left,
+            ..transport
+        }
+    }
+
     /// Give the input device signal of `input` at frame `frame` of the block.
     /// A channel that the device does not have falls back to channel 0, like
     /// the recorder. A mono input plays on both sides. Without an input
@@ -1765,6 +1782,53 @@ impl RenderGraph {
         }
     }
 
+    /// Record into a slot of a track for a length (see [`SessionLane::record_span`]).
+    pub(crate) fn record_span(
+        &mut self,
+        track: TrackId,
+        slot: usize,
+        span: RecordSpan,
+        pass: Option<(f64, f64)>,
+    ) {
+        if let Some(lane) = self.session_mut(track) {
+            lane.record_span(slot, span, pass);
+        }
+    }
+
+    /// Tell if a slot recording waits for its start.
+    pub(crate) fn waits_record(&self) -> bool {
+        self.tracks.iter().any(|t| t.session.waits_record())
+    }
+
+    /// Give the start tick of the line `scene` if it plays, and only it, on the
+    /// tracks other than `track`. All its clips must be in phase: their starts
+    /// are whole passes of `length` ticks apart. A clip that plays one time can be over.
+    pub(crate) fn line_start(&self, scene: usize, track: TrackId, length: f64) -> Option<f64> {
+        let mut first = None;
+        for lane in self
+            .tracks
+            .iter()
+            .filter(|t| t.id != track)
+            .map(|t| &t.session)
+        {
+            if lane.leaves_line(scene) {
+                return None;
+            }
+            match lane.line_start(scene) {
+                Some(start) => {
+                    let first = *first.get_or_insert(start);
+                    let passes = (start - first) / length;
+                    if (passes - passes.round()).abs() * length > 1.0 {
+                        return None;
+                    }
+                }
+                None if lane.has_clip(scene) && lane.loops(scene) => return None,
+                None => {}
+            }
+        }
+        first
+    }
+
     /// Cancel the slot recording of a track that waits or runs. No clip comes of it.
     pub(crate) fn cancel_record(&mut self, track: TrackId) {
         if let Some(lane) = self.session_mut(track) {
@@ -2756,13 +2820,14 @@ impl TrackNode {
         let input = context.input;
         let transport = input.transports[frame];
         let index = input.frame_offset + frame;
+        let live = input.live_transport(frame);
         while let Some(message) = input.midi_in.get(*next_input).filter(|m| m.frame <= index) {
-            self.midi_input(message, &transport, context);
+            self.midi_input(message, &live, context);
             *next_input += 1;
         }
         for n in 0..self.pad_len {
             let event = self.pad_events[n];
-            self.pad_event(event, &transport, context);
+            self.pad_event(event, &live, context);
         }
         self.pad_len = 0;
         if !self.repeat.is_idle() {
@@ -3158,7 +3223,9 @@ impl TrackNode {
             .session
             .playing_phase(transport.position, transport.samples_per_tick);
         let own_clip = phase.filter(|&(slot, _)| keys && context.keys.overdub_slot == Some(slot));
-        let overdub = if self.session.recording_slot().is_some() {
+        let records_slot = self.session.records_at(transport.position);
+        let slot = records_slot || self.session.waits_record();
+        let overdub = if records_slot || (slot && !transport.playing) {
             None
         } else if own_clip.is_some() {
             own_clip
@@ -3181,6 +3248,7 @@ impl TrackNode {
             overdub,
             captured,
             step,
+            slot,
         });
     }
 
@@ -3514,6 +3582,7 @@ mod tests {
                 clock: &[],
                 clock_ports: 0,
                 frame_offset: 0,
+                count_in: None,
             };
             let mut mix = vec![(0.0, 0.0); count];
             graph.process_block(&input, &mut mix, &mut midi_out, pool);
@@ -3568,6 +3637,7 @@ mod tests {
                 clock: &[],
                 clock_ports: 0,
                 frame_offset: 0,
+                count_in: None,
             };
             let mut mix = vec![(0.0, 0.0); count];
             graph.process_block(&input, &mut mix, &mut midi_out, None);

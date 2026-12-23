@@ -333,6 +333,7 @@ mod tests {
             overdub,
             captured: overdub.is_none(),
             step: false,
+            slot: false,
         }
     }
 

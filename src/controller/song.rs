@@ -1007,6 +1007,7 @@ mod tests {
             overdub: None,
             captured: true,
             step: false,
+            slot: false,
         };
         controller.add_recorded(
             track,

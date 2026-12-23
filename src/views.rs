@@ -112,8 +112,13 @@ pub fn print_scenes(controller: &Controller) {
         let follow = scene
             .follow
             .map_or("-".to_owned(), |f| follow_text(&f, signature));
+        let bars = format!(
+            "{}{}",
+            controller.line_bars(index),
+            if scene.bars.is_some() { "" } else { " auto" }
+        );
         say!(
-            "{:<4}{:<18}tempo {tempo:<10}sig {sig:<6}follow {follow}",
+            "{:<4}{:<18}bars {bars:<9}tempo {tempo:<10}sig {sig:<6}follow {follow}",
             index + 1,
             scene.name
         );

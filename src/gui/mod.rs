@@ -386,6 +386,7 @@ type DialogResult = (Option<Vec<PathBuf>>, DialogTarget);
 enum RenameTarget {
     Track(TrackId),
     Scene(usize),
+    Clip(ClipRef),
     /// The name of a new user preset of a plugin.
     Preset(sounder_plugin::Owner),
     /// The name of a new track preset.
@@ -849,7 +850,7 @@ impl SounderApp {
         let mut follow = self.arrangement.follow();
         let saved_lane_height = self.settings.saved().lane_height;
         let mut lane_height = saved_lane_height;
-        self.editor.set_piano(self.keyboard.enabled);
+        (self.editor).set_piano(self.keyboard.enabled, self.keyboard.octave());
         clip_editor::show(
             ui,
             controller,
@@ -882,7 +883,7 @@ impl SounderApp {
                 self.add_notice(Notice {
                     kind: NoticeKind::Info,
                     text: format!(
-                        "{name} has no clip. Click \"+ clip\" in an empty slot or \
+                        "{name} has no clip. Click \"+ 4 bars\" in an empty slot or \
                          double-click a timeline row of the track to make one."
                     ),
                 });
@@ -1706,6 +1707,7 @@ impl SounderApp {
             ui.heading(match target {
                 RenameTarget::Track(track) => format!("Rename track {track}"),
                 RenameTarget::Scene(scene) => format!("Rename scene {}", *scene + 1),
+                RenameTarget::Clip(_) => "Rename clip".to_owned(),
                 RenameTarget::Preset(_) => "Save preset".to_owned(),
                 RenameTarget::TrackPreset(track) => format!("Save track {track} as a preset"),
             });
@@ -1733,6 +1735,7 @@ impl SounderApp {
             actions.push(match *target {
                 RenameTarget::Track(track) => Action::RenameTrack(track, name.clone()),
                 RenameTarget::Scene(scene) => Action::RenameScene(scene, name.clone()),
+                RenameTarget::Clip(clip) => Action::RenameClip(clip, name.clone()),
                 RenameTarget::TrackPreset(track) => Action::SaveTrackPreset(track, name.clone()),
                 RenameTarget::Preset(owner) => Action::SavePreset(
                     owner,
@@ -3614,6 +3617,22 @@ impl eframe::App for SounderApp {
                     }
                     continue;
                 }
+                Action::OpenClipRename(clip) => {
+                    if let ClipRef::Slot(track, scene) = clip
+                        && let Some(slot) = controller.project().slot(track, scene)
+                    {
+                        self.rename = Some((RenameTarget::Clip(clip), slot.name.clone()));
+                    }
+                    continue;
+                }
+                // A recording needs keys: the computer keyboard plays the notes. If the
+                // keys have no track yet, they stay on this one after the end.
+                Action::RecordSlot(track, _) | Action::RecordSlotOpen(track, _) => {
+                    self.keyboard.enabled = true;
+                    if controller.keys_track().is_none() {
+                        self.select_with_keys(&mut controller, track);
+                    }
+                }
                 Action::ShowBrowser(show) => {
                     self.update_settings(move |s| s.show_browser = show);
                     continue;
@@ -4307,7 +4326,7 @@ mod tests {
         assert_eq!(selection_text(&controller, None, None), None);
         let track = controller.add_track(NewTrack::Midi(None), None).unwrap();
         controller.add_scene("");
-        controller.insert_midi_clip(track, 0).unwrap();
+        controller.insert_midi_clip(track, 0, Some(1)).unwrap();
         let name = controller.project().track(track).unwrap().name.clone();
         assert_eq!(
             selection_text(&controller, None, Some(track)),
@@ -4441,7 +4460,7 @@ mod tests {
         controller.rename_track(track, "Lead").unwrap();
         controller.add_scene("");
         controller.add_scene("");
-        controller.insert_midi_clip(track, 1).unwrap();
+        controller.insert_midi_clip(track, 1, Some(1)).unwrap();
         controller
             .rename_clip(ClipRef::Slot(track, 1), "Capture 3")
             .unwrap();

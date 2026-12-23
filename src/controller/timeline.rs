@@ -809,7 +809,8 @@ impl Controller {
         let quarters = f64::from(signature.ticks_per_bar())
             / f64::from(sounder_core::time::TICKS_PER_QUARTER)
             * bars;
-        let bpm = ((quarters * 60.0 / seconds.max(1e-3)) * 100.0).round() / 100.0;
+        // The exact tempo: a loop must not drift. The answer is for people.
+        let bpm = quarters * 60.0 / seconds.max(1e-3);
         if !WARP_TEMPO_RANGE.contains(&bpm) {
             return Err(format!(
                 "{bars} bars give {bpm:.1} BPM. The original tempo must be 20 to 999 BPM."
@@ -819,7 +820,7 @@ impl Controller {
             ClipRef::Timeline(id) => self.set_warp(id, Some(bpm))?,
             ClipRef::Slot(track, scene) => self.set_slot_warp(track, scene, Some(bpm))?,
         }
-        Ok(bpm)
+        Ok((bpm * 100.0).round() / 100.0)
     }
 
     /// Turn warp on or off for the loops of later imports. See
@@ -1952,8 +1953,8 @@ mod tests {
         let synth = Some(InstrumentChoice::Builtin(InstrumentKind::Synth2));
         let a = c.add_track(NewTrack::Midi(synth.clone()), None).unwrap();
         let b = c.add_track(NewTrack::Midi(synth), None).unwrap();
-        c.insert_midi_clip(a, scene).unwrap();
-        c.insert_midi_clip(b, scene).unwrap();
+        c.insert_midi_clip(a, scene, Some(1)).unwrap();
+        c.insert_midi_clip(b, scene, Some(1)).unwrap();
         let at = 4.0 * f64::from(sounder_core::time::TICKS_PER_QUARTER);
         let ids = c
             .copy_slots_to_arrangement(&[(a, scene), (b, scene)], at)

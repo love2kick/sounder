@@ -21,6 +21,7 @@ The documentation uses these terms. Each term has one meaning.
 | Device     | A unit that changes or makes a signal: an instrument or an effect.      |
 | Track      | A line of clips with one device chain and one mixer channel.            |
 | Scene      | A row in the Session view. A scene starts one clip on each track.       |
+| Line       | A row of the Session view as a part of the song. A line is a scene. Its length in bars is the length of new clips and recordings. |
 | Session grid (grid) | All clip slots of the Session view. The grid or the arrangement plays, not the two together. |
 | Clip slot  | A cell of the Session view. It can hold a clip that the user launches.  |
 | Launch grid | The note value or bar count that launches and stops wait for (launch quantization). |

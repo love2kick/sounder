@@ -16,7 +16,7 @@ use sounder_model::{
     GrooveAmounts, LearnTarget, Monitor, RackOwner, WarpMode,
 };
 
-use crate::controller::{ChainChange, ClipRef, Generator, NoteTool};
+use crate::controller::{ChainChange, ClipRef, Generator, NoteTool, RecordLength};
 use crate::project_io::{
     ExportContent, ExportRange, ExportRequest, LoudnessTarget, MAX_MP3_MARGIN_DB, Mp3Options,
 };
@@ -157,11 +157,14 @@ POS is from the clip start: 1 is the clip start, 1.2 is its second beat):
   exportmidi <CLIP> <PATH>  Write the clip as a standard MIDI file (.mid).
   exportsong <PATH>   Write the MIDI clips of the arrangement as one MIDI file (.mid):
                       one track for each MIDI track, with the tempo map.
-  newclip <TRACK>:<SCENE>  Put an empty MIDI clip of one bar into a slot.
+  newclip <TRACK>:<SCENE> [BARS]  Put an empty MIDI clip into a slot. Without BARS
+                      it has the length of its scene.
   captureslot <TRACK>:<SCENE>  Make a clip in an empty slot of the notes that you
                       played on the track while the transport ran.
-  recslot <TRACK>:<SCENE>  Record MIDI into an empty slot from the next grid step (after
-                      the count-in from stop). `recslot` on the same slot ends it.
+  recslot <TRACK>:<SCENE> [BARS|open]  Launch the scene and record MIDI into an empty slot (after
+                      a count-in from stop). It ends by itself after BARS, or after the length of
+                      the scene. `recslot` on the same slot ends it at the next bar.
+                      `open`: record until then, without a length and without the scene.
   cancelrec <TRACK>   Cancel the slot recording of a track: no clip comes of it.
   overdubclip <TRACK>:<SCENE>  Record the notes that you play into this MIDI clip only. The clip
                       plays. The same command ends the overdub.
@@ -200,6 +203,8 @@ Session (SCENE is a scene number from 1):
   renamescene <SCENE> <NAME>  Give a scene a new name.
   capture             Make a new scene below the selected scene from the clips that play.
   scenes              Show the scene settings and the clip launch settings.
+  scenelength <SCENE> <BARS>|auto   The length of a scene: new clips and recordings get it
+                      (1 to 128 bars). `auto` is the length of its longest clip.
   scenetempo <SCENE> <BPM>|off   The tempo that a launch of the scene sets.
   samplewarp <TRACK> on|off|<BPM>  The sample of a sampler follows the project tempo
                       with its own tempo (on: from the name, the beat or the length).
@@ -217,7 +222,7 @@ Session (SCENE is a scene number from 1):
   slotvelocity <TRACK> <SCENE> <PERCENT>  How much the launch velocity sets the clip volume.
   copyslot <TRACK> <SCENE>   Copy a slot clip.
   pasteslot <TRACK> <SCENE>  Put the copied clip into a slot.
-  dupslot <TRACK> <SCENE>    Put a copy of a slot clip into the slot below.
+  dupslot <TRACK> <SCENE>    Put a copy of a slot clip into the next free slot under it.
   moveslot <TRACK> <SCENE> <TRACK> <SCENE> [copy]  Move (or copy) a clip to another slot.
   learnscene <SCENE>|selected|up|down  Connect the next MIDI button to a scene launch or
                       to the scene selection.
@@ -310,7 +315,7 @@ with `monitor in`):
   cc <N> <VALUE>      Send controller N (for example 1: mod wheel, 64: sustain) with a value.
   overdub on|off      Record the MIDI input of the armed tracks into the session clips that play.
                       With no armed MIDI track, the keys track records.
-  record <TRACK> <SCENE>   Record MIDI into an empty slot. `launch` on the slot ends it.
+  record <TRACK> <SCENE> [BARS|open]  The same as `recslot`. `launch` on the slot ends it too.
   recquant <Q>        Set the record quantization: none, 1/16, 1/8, 1/4, 1, 2 or 4.
   params <TRACK>      Show the instrument parameters of a MIDI track.
   param <TRACK> <N> <VALUE>  Set instrument parameter N, for example `param 3 4 800`.
@@ -761,6 +766,8 @@ pub enum ConsoleCommand {
     CaptureScene,
     /// Show the scene settings and the clip launch settings.
     Scenes,
+    /// Set the length of a scene in bars, or `None` for its longest clip.
+    SceneBars(usize, Option<u32>),
     /// Set the tempo of a scene, or none.
     SceneTempo(usize, Option<f64>),
     /// Set the original tempo of the first sample of a sampler (it follows
@@ -872,11 +879,11 @@ pub enum ConsoleCommand {
     /// Save the drum machine of a track as a kit file.
     SaveKit(TrackId, PathBuf),
     /// Put an empty MIDI clip into a slot (track, scene index).
-    NewClip(TrackId, usize),
+    NewClip(TrackId, usize, Option<u32>),
     /// Make a clip in a slot of the notes that its track played (track, scene index).
     CaptureMidiToSlot(TrackId, usize),
     /// Record into an empty slot (track, scene index), or end the recording of the slot.
-    RecordSlot(TrackId, usize),
+    RecordSlot(TrackId, usize, RecordLength),
     /// Cancel the slot recording of a track.
     CancelRecord(TrackId),
     /// Start the overdub of the MIDI clip in a slot (track, scene index), or end it.
@@ -894,7 +901,7 @@ pub enum ConsoleCommand {
     /// End a note on the keys track and the armed tracks.
     NoteOff(u8),
     /// Record MIDI into an empty slot (track, scene index).
-    Record(TrackId, usize),
+    Record(TrackId, usize, RecordLength),
     /// Set the record quantization.
     RecordQuantization(Quantization),
     /// Show the instrument parameters of a track.
@@ -1767,9 +1774,11 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ClipRef::Slot(track, scene) => ConsoleCommand::CaptureMidiToSlot(track, scene),
             ClipRef::Timeline(_) => return Err("Type a slot as TRACK:SCENE, like 2:1.".into()),
         },
-        ("recslot", [slot]) => match parse_clip_ref(slot)? {
-            ClipRef::Slot(track, scene) => ConsoleCommand::RecordSlot(track, scene),
-            ClipRef::Timeline(_) => return Err("Type `recslot <TRACK>:<SCENE>`.".into()),
+        ("recslot", [slot, length @ ..]) if length.len() <= 1 => match parse_clip_ref(slot)? {
+            ClipRef::Slot(track, scene) => {
+                ConsoleCommand::RecordSlot(track, scene, parse_record_length(length)?)
+            }
+            ClipRef::Timeline(_) => return Err("Type `recslot <TRACK>:<SCENE> [BARS|open]`.".into()),
         },
         ("overdubclip", [slot]) => match parse_clip_ref(slot)? {
             ClipRef::Slot(track, scene) => ConsoleCommand::OverdubClip(track, scene),
@@ -1777,9 +1786,12 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         },
         ("keystrack", [track]) => ConsoleCommand::KeysTrack(parse_track(track)?),
         ("cancelrec", [track]) => ConsoleCommand::CancelRecord(parse_track(track)?),
-        ("newclip", [slot]) => match parse_clip_ref(slot)? {
-            ClipRef::Slot(track, scene) => ConsoleCommand::NewClip(track, scene),
-            ClipRef::Timeline(_) => return Err("Type `newclip <TRACK>:<SCENE>`.".into()),
+        ("newclip", [slot, bars @ ..]) if bars.len() <= 1 => match parse_clip_ref(slot)? {
+            ClipRef::Slot(track, scene) => {
+                let bars = bars.first().map(|bars| parse_number(bars)).transpose()?;
+                ConsoleCommand::NewClip(track, scene, bars)
+            }
+            ClipRef::Timeline(_) => return Err("Type `newclip <TRACK>:<SCENE> [BARS]`.".into()),
         },
         ("step", [clip, pad, step, rest @ ..]) if rest.len() <= 1 => ConsoleCommand::Step(
             parse_clip_ref(clip)?,
@@ -1845,6 +1857,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("cue", ["off"]) => ConsoleCommand::Cue(None),
         ("cue", ["on"]) => ConsoleCommand::Cue(Some(0.0)),
         ("cue", [db]) => ConsoleCommand::Cue(Some(parse_number(db.trim_end_matches("dB"))?)),
+        ("scenelength", [scene, "auto"]) => ConsoleCommand::SceneBars(parse_scene(scene)?, None),
+        ("scenelength", [scene, bars]) => {
+            ConsoleCommand::SceneBars(parse_scene(scene)?, Some(parse_number(bars)?))
+        }
         ("scenetempo", [scene, "off"]) => ConsoleCommand::SceneTempo(parse_scene(scene)?, None),
         ("scenetempo", [scene, bpm]) => {
             ConsoleCommand::SceneTempo(parse_scene(scene)?, Some(parse_tempo(bpm)?))
@@ -1984,9 +2000,11 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             ConsoleCommand::Note(parse_midi_value(pitch)?, parse_velocity(velocity)?)
         }
         ("noteoff", [pitch]) => ConsoleCommand::NoteOff(parse_midi_value(pitch)?),
-        ("record", [track, scene]) => {
-            ConsoleCommand::Record(parse_track(track)?, parse_scene(scene)?)
-        }
+        ("record", [track, scene, length @ ..]) if length.len() <= 1 => ConsoleCommand::Record(
+            parse_track(track)?,
+            parse_scene(scene)?,
+            parse_record_length(length)?,
+        ),
         ("recquant", [value]) => ConsoleCommand::RecordQuantization(parse_quantization(value)?),
         ("params", [track]) => ConsoleCommand::Params(parse_track(track)?),
         ("param", [track, index, value]) => ConsoleCommand::Param(
@@ -2066,7 +2084,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
             | "selscene" | "insertscene" | "dupscene" | "movescene" | "removescene"
-            | "renamescene" | "capture" | "scenes" | "scenetempo" | "scenesig" | "scenefollow"
+            | "renamescene" | "capture" | "scenes" | "scenelength" | "scenetempo" | "scenesig" | "scenefollow"
             | "samplewarp" | "cue"
             | "slotfollow" | "slotgrid" | "slotlegato" | "slotvelocity" | "copyslot"
             | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
@@ -3695,6 +3713,16 @@ fn parse_loop_bars(value: &str) -> Result<u64, String> {
     Ok(bars)
 }
 
+/// Read the optional length of a slot recording: bars, `open`, or nothing for the
+/// length of the scene.
+fn parse_record_length(rest: &[&str]) -> Result<RecordLength, String> {
+    Ok(match rest.first() {
+        None => RecordLength::Line,
+        Some(&"open") => RecordLength::Open,
+        Some(bars) => RecordLength::Bars(parse_number(bars)?),
+    })
+}
+
 fn parse_tempo(value: &str) -> Result<f64, String> {
     let bpm: f64 = parse_number(value)?;
     if !(MIN_TEMPO..=MAX_TEMPO).contains(&bpm) {
@@ -4439,7 +4467,11 @@ mod tests {
         assert_eq!(parse("noteoff 60"), Ok(Some(ConsoleCommand::NoteOff(60))));
         assert_eq!(
             parse("record 2 1"),
-            Ok(Some(ConsoleCommand::Record(TrackId(2), 0)))
+            Ok(Some(ConsoleCommand::Record(
+                TrackId(2),
+                0,
+                RecordLength::Line
+            )))
         );
         assert_eq!(
             parse("recquant 1/16"),
@@ -4801,8 +4833,24 @@ mod tests {
         );
         assert_eq!(
             parse("recslot 2:3"),
-            Ok(Some(ConsoleCommand::RecordSlot(TrackId(2), 2)))
+            Ok(Some(ConsoleCommand::RecordSlot(
+                TrackId(2),
+                2,
+                RecordLength::Line
+            )))
         );
+        for (text, length) in [("8", RecordLength::Bars(8)), ("open", RecordLength::Open)] {
+            let command = ConsoleCommand::RecordSlot(TrackId(2), 2, length);
+            assert_eq!(parse(&format!("recslot 2:3 {text}")), Ok(Some(command)));
+        }
+        assert!(parse("recslot 2:3 long").is_err());
+        for (text, bars) in [("newclip 2:3", None), ("newclip 2:3 8", Some(8))] {
+            let command = ConsoleCommand::NewClip(TrackId(2), 2, bars);
+            assert_eq!(parse(text), Ok(Some(command)));
+        }
+        for (text, bars) in [("scenelength 1 auto", None), ("scenelength 1 8", Some(8))] {
+            assert_eq!(parse(text), Ok(Some(ConsoleCommand::SceneBars(0, bars))));
+        }
         assert_eq!(
             parse("cancelrec 2"),
             Ok(Some(ConsoleCommand::CancelRecord(TrackId(2))))

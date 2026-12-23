@@ -312,19 +312,29 @@ impl Controller {
         Ok(())
     }
 
-    /// Put an empty looped MIDI clip of one bar into a slot of a MIDI track. One undo step.
+    /// Put an empty looped MIDI clip into a slot of a MIDI track. It is `bars` bars long,
+    /// or as long as its line (`None`). One undo step.
     ///
-    /// A clip on a drum machine track gets step view settings of 16 steps (1/16 notes).
+    /// A clip on a drum machine track gets step view settings of 1/16 notes.
     ///
     /// # Errors
     ///
-    /// Gives a message if the track is not a MIDI track or the slot does not exist.
-    pub fn insert_midi_clip(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+    /// Gives a message if the track is not a MIDI track, the slot does not exist
+    /// or the length is not a correct length of a line.
+    pub fn insert_midi_clip(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        bars: Option<u32>,
+    ) -> Result<(), String> {
         self.require_midi_track(track)?;
-        let bar = f64::from(self.settings().time_signature.ticks_per_bar());
-        let mut clip = MidiClip::new(Vec::new(), bar, true);
+        let bars = bars.unwrap_or_else(|| self.line_bars(scene));
+        super::lines::check_line_bars(bars)?;
+        let bar = self.line_bar_ticks(scene);
+        let length = f64::from(bars) * bar;
+        let mut clip = MidiClip::new(Vec::new(), length, true);
         if self.pad_notes(track).is_some() {
-            clip = clip.with_steps(Vec::new(), bar, StepSettings::new(bar / 16.0));
+            clip = clip.with_steps(Vec::new(), length, StepSettings::new(bar / 16.0));
         }
         self.checkpoint("Insert MIDI clip", None);
         let slot = SlotModel::new("MIDI clip", None, SlotClip::Midi(Arc::new(clip)));
@@ -417,7 +427,7 @@ mod tests {
         assert_eq!(notes[0], 36);
         assert_eq!(notes[15], 51);
         controller.add_scene("one");
-        controller.insert_midi_clip(track, 0).unwrap();
+        controller.insert_midi_clip(track, 0, Some(1)).unwrap();
         let clip = ClipRef::Slot(track, 0);
         let (_, midi) = controller.midi_clip(clip).unwrap();
         assert_eq!(midi.steps().map(|s| s.count(midi.length())), Some(16));

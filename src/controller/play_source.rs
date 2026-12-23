@@ -283,6 +283,19 @@ impl Controller {
         self.follow_cells(track, &lane);
         self.session.insert(track, lane);
     }
+
+    /// Act as the engine: a track recorded `events` into a slot and ended the recording.
+    pub(crate) fn report_recording_for_tests(
+        &mut self,
+        track: TrackId,
+        events: Vec<sounder_engine::RecordedEvent>,
+        finished: sounder_engine::FinishedRecording,
+    ) {
+        for event in events {
+            self.add_recorded(track, event);
+        }
+        self.finish_recording(track, finished);
+    }
 }
 
 #[cfg(test)]

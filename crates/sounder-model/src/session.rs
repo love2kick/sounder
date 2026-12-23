@@ -388,13 +388,14 @@ pub struct SlotModel {
 }
 
 impl SlotModel {
-    /// Make a slot with a clip, the default launch mode and no clip envelopes.
+    /// Make a slot with a new clip and no clip envelopes. A new clip has the
+    /// launch mode [`LaunchMode::Toggle`]: a second press stops it.
     pub fn new(name: impl Into<String>, file: Option<PathBuf>, clip: SlotClip) -> Self {
         Self {
             name: name.into(),
             file,
             clip,
-            mode: LaunchMode::default(),
+            mode: LaunchMode::Toggle,
             envelopes: Vec::new(),
             launch: ClipLaunch::default(),
             color: None,
@@ -419,7 +420,21 @@ pub struct SceneModel {
     /// The follow action, or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowAction>,
+    /// The length in bars that the user set, or `None`: the length of the
+    /// longest clip. See [`SceneModel::fixed_bars`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bars: Option<u32>,
 }
+
+/// The longest length of a line that the user can set, in bars.
+pub const MAX_LINE_BARS: u32 = 128;
+
+/// The length in bars of a line without a clip.
+pub const EMPTY_LINE_BARS: u32 = 4;
+
+/// The part of a bar that a clip can be longer than whole bars and still
+/// counts as whole bars: the end of a recorded sample is rarely exact.
+const BAR_TOLERANCE: f64 = 0.02;
 
 impl SceneModel {
     /// Make a scene with a name and no settings.
@@ -430,7 +445,30 @@ impl SceneModel {
             tempo: None,
             signature: None,
             follow: None,
+            bars: None,
         }
+    }
+
+    /// The length in bars that the user set, or `None`. A value out of the
+    /// limits (an edited file) goes to the limit.
+    pub fn fixed_bars(&self) -> Option<u32> {
+        self.bars.map(|bars| bars.clamp(1, MAX_LINE_BARS))
+    }
+
+    /// The length of the line in bars. `clips` are the lengths of its clips in bars.
+    ///
+    /// The value of the user counts, also if a clip is longer: the clip plays
+    /// its full length. Without a value it is the longest clip in whole bars,
+    /// or [`EMPTY_LINE_BARS`] without a clip.
+    pub fn length_bars(&self, clips: impl Iterator<Item = f64>) -> u32 {
+        self.fixed_bars().unwrap_or_else(|| {
+            let longest = clips.fold(0.0, f64::max);
+            if longest > 0.0 {
+                ((longest - BAR_TOLERANCE).ceil() as u32).clamp(1, MAX_LINE_BARS)
+            } else {
+                EMPTY_LINE_BARS
+            }
+        })
     }
 
     /// The time signature that a launch sets, or `None`. An incorrect value gives `None`.
@@ -442,6 +480,23 @@ impl SceneModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_as_long_as_its_longest_clip_or_the_value_of_the_user() {
+        let mut line = SceneModel::new("Verse");
+        let bars = |line: &SceneModel, clips: &[f64]| line.length_bars(clips.iter().copied());
+        assert_eq!(bars(&line, &[]), EMPTY_LINE_BARS);
+        assert_eq!(bars(&line, &[1.0, 4.0, 2.0]), 4);
+        assert_eq!(bars(&line, &[0.3]), 1, "a short sample");
+        assert_eq!(bars(&line, &[2.01]), 2, "the end of a sample is not exact");
+        assert_eq!(bars(&line, &[2.5]), 3);
+        assert_eq!(bars(&line, &[900.0]), MAX_LINE_BARS);
+        line.bars = Some(8);
+        assert_eq!(bars(&line, &[4.0]), 8);
+        assert_eq!(bars(&line, &[16.0]), 8, "a longer clip changes nothing");
+        line.bars = Some(0);
+        assert_eq!(bars(&line, &[]), 1);
+    }
 
     #[test]
     fn snap_follows_time_signature_changes() {

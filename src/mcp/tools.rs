@@ -188,7 +188,8 @@ pub struct ClipCreateArgs {
     pub scene: Option<usize>,
     /// Put the clip on the timeline at the start of this bar (1 is the first bar).
     pub bar: Option<u64>,
-    /// The length in bars (default 1).
+    /// The length in bars. The default is the length of the scene for a slot
+    /// (4 for an empty scene), and 1 on the timeline.
     pub bars: Option<f64>,
     /// The name of the clip.
     pub name: Option<String>,
@@ -1283,6 +1284,9 @@ pub struct SceneSetArgs {
     pub tempo: Option<f64>,
     /// The time signature that a launch of the scene sets, like `3/4`, or `off`.
     pub signature: Option<String>,
+    /// The length of the scene in bars (1 to 128): new clips and recordings get it. 0: the
+    /// length of its longest clip (the default). It cuts no clip.
+    pub bars: Option<u32>,
 }
 
 /// The input of `sampler_warp`.
@@ -1518,7 +1522,10 @@ const ANSWER_FIELDS: [(&str, &str); 51] = [
     ),
     ("notes_transform", "`tool`, `changed` (list of notes)"),
     ("notes_generate", "`generator`, `new_notes` (list of notes)"),
-    ("scene_set", "`scene`, `name`, `tempo`, `signature`"),
+    (
+        "scene_set",
+        "`scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`",
+    ),
     ("sampler_warp", "`track`, `sample`, `warp` (`bpm`, `mode`)"),
     ("clip_warp", "`warp_bpm`, `quantized_hits`"),
     (
@@ -1841,7 +1848,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<SceneSetArgs>(
             "scene_set",
-            "Change a scene: its name, and the tempo and the time signature that its launch sets.",
+            "Change a scene: its name, its length in bars, and the tempo and the time signature that its launch sets.",
         ),
         tool::<SamplerWarpArgs>(
             "sampler_warp",

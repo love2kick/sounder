@@ -99,7 +99,8 @@ Each call that changes the project is one undo step "Agent: <tool>".
    `track_preset_load` adds a full track (`browser_search` with `category:
    "tracks"`, for example "Hardcore kick" or "Breakbeat bus"), and `track_preset_save` saves one.
 3. **Clips and notes**: `clip_create` (`track`, `bar`, `bars`) on the
-   timeline, or `scene` for a session slot. `notes_write` (at most 1000
+   timeline, or `scene` for a session slot (without `bars` it gets the length
+   of the scene, see `scene_set`). `notes_write` (at most 1000
    notes for each call: send more with `mode: "add"`). `notes_generate`
    and `notes_transform` make and change notes in the project scale.
    `pattern_view` shows the notes of a track as a text grid.

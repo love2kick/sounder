@@ -21,7 +21,7 @@ use sounder_engine::{
 use sounder_model::{
     AutomationLane, AutomationOwner, AutomationPoint, AutomationTarget, ClipLaunch, ClipModel,
     Envelope, FollowAction, FollowKind, InstrumentModel, MidiArrangementClip, MidiClip, Note,
-    Project, SlotClip, SlotModel, TimelineContent,
+    Project, RecordedEvent, SlotClip, SlotModel, TimelineContent,
 };
 
 /// Each block of these tests runs without an allocation (in debug builds).
@@ -166,6 +166,7 @@ struct Rig {
     block: Option<BlockStatus>,
     lanes: std::collections::HashMap<TrackId, LaneStatus>,
     finished: Vec<(TrackId, FinishedRecording)>,
+    recorded: Vec<RecordedEvent>,
     scene: SceneStatus,
     tempo: Option<(f64, TimeSignature)>,
     out: Vec<f32>,
@@ -192,6 +193,7 @@ impl Rig {
             block: None,
             lanes: std::collections::HashMap::new(),
             finished: Vec::new(),
+            recorded: Vec::new(),
             scene: SceneStatus::default(),
             tempo: None,
             out: Vec::new(),
@@ -220,6 +222,7 @@ impl Rig {
                         self.lanes.insert(track, lane);
                     }
                     Status::RecordingFinished(track, f) => self.finished.push((track, f)),
+                    Status::Recorded(_, event) => self.recorded.push(event),
                     Status::Scene(scene) => self.scene = scene,
                     Status::Transport(tempo, signature) => self.tempo = Some((tempo, signature)),
                     _ => {}
@@ -802,4 +805,216 @@ fn a_play_and_a_scrub_after_the_grid_play_the_arrangement() {
     rig.act(Command::Stop, 1);
     let out = rig.act(Command::Scrub(TICKS), 10);
     assert!(level(&out[960..], 1_500.0) > 0.2);
+}
+
+/// Give the start of the line after a count-in: the play starts one frame after
+/// the last click, for all clips.
+fn line_start(rig: &Rig, song: Song) -> f64 {
+    let since = rig.lanes[&song.a].since;
+    assert!((0.0..0.1).contains(&since), "{since}");
+    since
+}
+
+/// Record the cell of the synth track in line 1 for `bars` bars of `bar` ticks.
+fn record_line_of(song: Song, bars: f64, line_bars: f64, bar: f64) -> Command {
+    Command::RecordLine {
+        track: song.m,
+        scene: 1,
+        length: bars * bar,
+        line: line_bars * bar,
+        bar,
+        count_in: 1,
+    }
+}
+
+fn record_line(song: Song, bars: u32) -> Command {
+    record_line_of(song, f64::from(bars), 1.0, TICKS)
+}
+
+/// Swap to the graph of the project with a clip of `bars` bars and one note
+/// at its start in the cell of the synth track.
+fn prepare(rig: &mut Rig, project: &mut Project, song: Song, bars: f64) {
+    let clip = MidiClip::new(vec![Note::new(0.0, 960.0, 60, 100)], bars * TICKS, true);
+    project.set_slot(song.m, 1, Some(slot(SlotClip::Midi(Arc::new(clip)))));
+    rig.send(Command::SwapGraph(compile(project, RATE)));
+}
+
+/// C-3: a recording from stop counts in, starts with its line and ends by itself
+/// at the exact tick. The clip plays from there with its first note, also with
+/// latency and with worker threads.
+#[test]
+fn a_recording_with_a_length_ends_by_itself_and_loops_without_a_gap() {
+    for (lookahead, workers) in [(0, false), (480, false), (480, true)] {
+        let (mut project, song) = song(true, lookahead);
+        let mut rig = Rig::of(&project);
+        if workers {
+            let pool = WorkerPool::new(2).unwrap();
+            rig.engine.set_worker_pool(Some(Arc::new(pool)));
+        }
+        // The count-in: no sound of the grid, and an early note has a tick before the start.
+        rig.act(record_line(song, 2), BLOCKS - 10);
+        assert!(!rig.playing());
+        rig.act(Command::PadNote(song.m, 60, 100), 1);
+        let early = rig.recorded[0];
+        assert!(
+            early.slot && early.tick < 0.0 && early.tick > -110.0,
+            "{early:?}"
+        );
+        let out = rig.run(BLOCKS);
+        assert!(rig.playing());
+        assert!(level(&out[BAR / 2..], 250.0) > 0.1, "the line plays");
+        let lane = rig.lanes[&song.m];
+        assert_eq!(lane.recording, Some(1));
+        let start = line_start(&rig, song);
+        let end = start + 2.0 * TICKS;
+        assert_eq!(
+            (lane.record_start, lane.record_length),
+            (start, Some(2.0 * TICKS))
+        );
+        assert!(rig.recorded.iter().all(|e| e.slot));
+
+        prepare(&mut rig, &mut project, song, 2.0);
+        // Notes until the heard end belong to the take, not only until the lane end.
+        rig.act(Command::PadNote(song.m, 60, 0), BLOCKS + 10 - 3);
+        assert!(
+            rig.finished.is_empty(),
+            "the heard position is before the end"
+        );
+        rig.recorded.clear();
+        rig.act(Command::PadNote(song.m, 62, 100), 1);
+        rig.act(Command::PadNote(song.m, 62, 0), 1);
+        assert_eq!(rig.recorded.len(), 2);
+        assert!(rig.recorded.iter().all(|e| e.slot && e.tick < 2.0 * TICKS));
+        rig.run(10);
+        let done = FinishedRecording {
+            slot: 1,
+            start,
+            end,
+            length: 2.0 * TICKS,
+        };
+        assert_eq!(rig.finished, [(song.m, done)]);
+        let lane = rig.lanes[&song.m];
+        assert_eq!((lane.playing, lane.since), (Some(1), end));
+
+        // The final clip: the command changes nothing, the loop goes on.
+        rig.act(Command::PlaySlotFrom(song.m, 1, end), 4);
+        assert_eq!(rig.lanes[&song.m].since, end);
+        assert!(rig.lanes[&song.a].playing == Some(1));
+    }
+}
+
+/// C-3: the first note of the loop sounds at the sample where the recording ends.
+#[test]
+fn the_loop_of_a_recording_starts_at_the_exact_sample() {
+    let first = |out: &[f32]| out.iter().position(|s| s.abs() > 1e-6).unwrap();
+    let mut attack = None;
+    // The lane reads ahead by the latency, so the sound has its place with latency too.
+    for lookahead in [0, 480] {
+        let (mut project, song) = song(false, lookahead);
+        project.set_slot(song.a, 1, None);
+        let mut rig = Rig::of(&project);
+        rig.act(record_line(song, 1), BLOCKS + 4);
+        prepare(&mut rig, &mut project, song, 1.0);
+        let out = rig.run(BLOCKS * 2);
+        let attack = *attack.get_or_insert_with(|| {
+            // The clip from stop, without latency.
+            first(&Rig::of(&project).act(Command::PressSlot(song.m, 1), BLOCKS))
+        });
+        let start = (rig.lanes[&song.m].since * 25.0).round() as usize;
+        assert_eq!(first(&out) + 4 * BLOCK, start + attack, "{lookahead}");
+    }
+}
+
+/// C-3: the line sets its tempo and its signature. The count-in has them too.
+#[test]
+fn a_recording_uses_the_tempo_and_the_signature_of_its_line() {
+    let (mut project, song) = song(true, 480);
+    let line = project.scene_mut(1).unwrap();
+    line.tempo = Some(240.0);
+    line.signature = Some((3, 4));
+    let mut rig = Rig::of(&project);
+    // A bar of 3/4 at 240 BPM has 36000 frames.
+    let bar = 36_000;
+    let command = record_line_of(song, 2.0, 2.0, 2_880.0);
+    rig.act(command, bar / BLOCK - 1);
+    assert!(!rig.playing());
+    rig.run(4);
+    assert!(rig.playing());
+    assert_eq!(rig.lanes[&song.m].record_length, Some(2.0 * 2_880.0));
+    rig.run(bar * 2 / BLOCK + 4);
+    let (_, finished) = rig.finished[0];
+    let start = line_start(&rig, song);
+    assert_eq!(
+        (finished.start, finished.end),
+        (start, start + 2.0 * 2_880.0)
+    );
+}
+
+/// C-3: a line that plays goes on, and the recording starts at its next pass.
+#[test]
+fn a_recording_in_a_line_that_plays_waits_for_its_next_pass() {
+    let (project, song) = song(true, 0);
+    let mut rig = Rig::of(&project);
+    // The line starts at bar 0 and its length for this test is 2 bars.
+    rig.act(Command::LaunchScene(1, 127), BLOCKS / 2);
+    let since = rig.lanes[&song.a].since;
+    let command = |line_bars| record_line_of(song, 1.0, line_bars, TICKS);
+    rig.act(command(2.0), BLOCKS);
+    let lane = rig.lanes[&song.m];
+    assert_eq!(lane.queued, Some(Queued::Record(1)));
+    assert_eq!(lane.fires_at, 2.0 * TICKS);
+    rig.run(BLOCKS);
+    assert_eq!(rig.lanes[&song.m].record_start, 2.0 * TICKS);
+    assert_eq!(
+        rig.lanes[&song.a].since, since,
+        "the line did not start again"
+    );
+    rig.act(Command::CancelRecord(song.m), 1);
+    assert_eq!(rig.lanes[&song.a].playing, Some(1), "the line plays on");
+
+    // Another line plays: both change at the next bar.
+    rig.act(Command::PressSlot(song.a, 0), BLOCKS);
+    rig.act(command(2.0), BLOCKS);
+    let lane = rig.lanes[&song.m];
+    assert_eq!(lane.recording, Some(1));
+    assert_eq!(rig.lanes[&song.a].playing, Some(1));
+    assert_eq!(rig.lanes[&song.a].since, lane.record_start);
+}
+
+/// C-3: a press during the recording ends it at the next bar, and a stop of the
+/// transport keeps the planned length. A cancel before the start cancels the line too.
+#[test]
+fn a_recording_with_a_length_ends_early_and_cancels() {
+    let (project, song) = song(true, 480);
+    let mut rig = Rig::of(&project);
+    rig.act(record_line(song, 4), BLOCKS * 2 + BLOCKS / 2);
+    rig.act(Command::PressSlot(song.m, 1), 1);
+    let lane = rig.lanes[&song.m];
+    assert_eq!(
+        (lane.recording, lane.record_length),
+        (Some(1), Some(2.0 * TICKS))
+    );
+    rig.run(BLOCKS);
+    let (_, finished) = rig.finished[0];
+    assert_eq!(
+        (finished.end - line_start(&rig, song), finished.length),
+        (2.0 * TICKS, 2.0 * TICKS)
+    );
+    // No clip came: the engine waits for the UI thread and nothing plays.
+    assert_eq!(rig.lanes[&song.m].playing, None);
+
+    let mut rig = Rig::of(&project);
+    rig.act(record_line(song, 4), BLOCKS * 2 + BLOCKS / 2);
+    rig.act(Command::Stop, 2);
+    let (_, finished) = rig.finished[0];
+    assert!(finished.end < 2.0 * TICKS && finished.end > TICKS);
+    assert_eq!(finished.length, 4.0 * TICKS);
+
+    for cancel in [Command::PressSlot(song.m, 1), Command::CancelRecord(song.m)] {
+        let mut rig = Rig::of(&project);
+        rig.act(record_line(song, 1), 20);
+        rig.act(cancel, BLOCKS * 2);
+        assert!(!rig.playing(), "the count-in ended without a play");
+        assert_eq!(rig.lanes[&song.a].queued, None);
+    }
 }

@@ -6,7 +6,7 @@ use std::time::Instant;
 use rtrb::{Consumer, Producer, RingBuffer};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::input::InputLink;
-use sounder_core::time::{DEFAULT_TEMPO, TempoMap, TimeSignature};
+use sounder_core::time::{DEFAULT_TEMPO, TICKS_PER_QUARTER, TempoMap, TimeSignature};
 use sounder_core::wake::Wake;
 use sounder_dsp::loudness::{Loudness, LoudnessMeter};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
@@ -27,7 +27,9 @@ use crate::mixer::{ChannelParam, MeterLevels};
 use crate::preview::Preview;
 use crate::resample::{ResampleSet, Resampler};
 use crate::scenes::{AT_START, SceneEvent, ScenePlayer, SceneStatus};
-use crate::session::{FinishedRecording, GRID_EPSILON, LaneStatus, Source, next_step};
+use crate::session::{
+    FULL_VELOCITY, FinishedRecording, GRID_EPSILON, LaneStatus, RecordSpan, Source, next_step,
+};
 use crate::transport::{LoopRange, Transport};
 use crate::workers::WorkerPool;
 
@@ -204,6 +206,28 @@ pub enum Command {
     /// During a count-in ([`Command::CountIn`] before it) the recording starts
     /// with the play after the count-in.
     RecordSlot(TrackId, usize),
+    /// Launch a line and record one of its empty cells for a number of bars. The
+    /// recording ends by itself. Shortly before its end, a [`Command::SwapGraph`]
+    /// can bring the clip of the notes until then: it plays from the end on.
+    ///
+    /// With the transport stopped, a count-in at the tempo of the line comes
+    /// first. If the line plays already, its clips go on and the recording starts
+    /// at the next pass of the line. If something else plays, the line and the
+    /// recording start at the next step of the launch grid, at least one bar.
+    RecordLine {
+        /// The track of the cell.
+        track: TrackId,
+        /// The line (scene index).
+        scene: usize,
+        /// The length of the recording in ticks.
+        length: f64,
+        /// The length of the line in ticks: its clips start again together after it.
+        line: f64,
+        /// One bar of the line in ticks: a press ends the recording at the next bar.
+        bar: f64,
+        /// The bars of the count-in.
+        count_in: u32,
+    },
     /// Cancel the slot recording of a track that waits for the grid or runs.
     /// It makes no clip.
     CancelRecord(TrackId),
@@ -537,6 +561,9 @@ pub struct Engine {
     /// Tells if the count-in is for a slot recording: then it ends when no
     /// slot waits any more.
     count_in_grid: bool,
+    /// Tells if a [`Command::RecordLine`] asked for the launch that waits. A
+    /// cancel of its recording cancels the launch too.
+    record_launch: bool,
     /// The song position while the grid plays, or `None`. The stop and the way
     /// back to the arrangement go there.
     home: Option<f64>,
@@ -646,6 +673,7 @@ impl Engine {
             metronome: Metronome::new(sample_rate, settings.metronome),
             count_in: None,
             count_in_grid: false,
+            record_launch: false,
             home: None,
             recording: false,
             tempo_news: false,
@@ -823,6 +851,7 @@ impl Engine {
             let mut watch = TakeoverWatch::default();
             let grid = self.grid();
             let limit = (block_frames - done).min(MAX_BLOCK);
+            let count_in = self.count_in.as_ref().map(CountIn::ticks_left);
             let mut count = 0;
             let mut clock_count = 0;
             // A scrub plays the tracks but it is not a play: no loudness, no
@@ -897,6 +926,7 @@ impl Engine {
                 clock: &self.block_clock[..clock_count],
                 clock_ports: self.clock_out.ports(),
                 frame_offset: done,
+                count_in,
             };
             self.graph.process_block(
                 &input,
@@ -1193,10 +1223,8 @@ impl Engine {
                         self.transport.play();
                     } else if !self.transport.is_playing() {
                         let signature = self.transport.signature();
-                        let beat_samples = self.transport.samples_per_tick()
-                            * f64::from(signature.ticks_per_beat());
-                        let beats_per_bar = signature.ticks_per_bar() / signature.ticks_per_beat();
-                        self.count_in = Some(CountIn::new(bars, beats_per_bar, beat_samples));
+                        let samples_per_tick = self.transport.samples_per_tick();
+                        self.count_in = Some(CountIn::new(bars, signature, samples_per_tick));
                     }
                 }
                 Command::Locate(ticks) => self.locate(ticks),
@@ -1261,12 +1289,14 @@ impl Engine {
                 }
                 Command::PressSlot(track, slot) => {
                     let counting = self.count_in.is_some();
+                    let waited = self.graph.waits_record();
                     if self.transport.is_playing() || self.graph.has_clip(track, slot) {
                         let now = counting || self.start_transport();
                         self.graph.press_slot(track, slot, now);
                     } else if counting {
                         self.graph.cancel_waiting(Some(track));
                     }
+                    self.drop_line_request(waited);
                 }
                 Command::PrepareSlot(track, slot) => self.graph.prepare_slot(track, slot),
                 Command::StartGrid => {
@@ -1281,7 +1311,10 @@ impl Engine {
                 Command::SetSlotMode(track, slot, mode) => {
                     self.graph.set_slot_mode(track, slot, mode);
                 }
-                Command::LaunchScene(scene, velocity) => self.request_scene(scene, velocity),
+                Command::LaunchScene(scene, velocity) => {
+                    self.record_launch = false;
+                    self.request_scene(scene, velocity);
+                }
                 Command::StopClips(track) => {
                     if self.transport.is_playing() {
                         self.graph.stop_clips(track);
@@ -1316,7 +1349,19 @@ impl Engine {
                     let now = counting || self.start_transport();
                     self.graph.record_slot(track, slot, now);
                 }
-                Command::CancelRecord(track) => self.graph.cancel_record(track),
+                Command::RecordLine {
+                    track,
+                    scene,
+                    length,
+                    line,
+                    bar,
+                    count_in,
+                } => self.record_line(track, scene, RecordSpan { length, bar }, line, count_in),
+                Command::CancelRecord(track) => {
+                    let waited = self.graph.waits_record();
+                    self.graph.cancel_record(track);
+                    self.drop_line_request(waited);
+                }
                 Command::RecordingTaken(track) => self.graph.recording_taken(track),
                 Command::PlaySlotFrom(track, slot, tick) => {
                     // The user can stop the transport before the clip is ready.
@@ -1526,6 +1571,65 @@ impl Engine {
         self.graph
             .launch_scene(scene, Some(tick), generation, velocity);
         self.scenes.request(scene, tick, generation, velocity);
+    }
+
+    /// Launch the line `scene` and record its cell of `track` (see
+    /// [`Command::RecordLine`]).
+    fn record_line(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        span: RecordSpan,
+        line: f64,
+        count_in: u32,
+    ) {
+        let Some(node) = self.graph.scenes().get(scene).copied() else {
+            return;
+        };
+        let playing = self.transport.is_playing() && self.scrub_frames == 0;
+        if playing && let Some(start) = self.graph.line_start(scene, track, line) {
+            (self.graph).record_span(track, scene, span, Some((line, start)));
+            return;
+        }
+        self.graph.record_span(track, scene, span, None);
+        self.record_launch = true;
+        if playing {
+            let bar = Quantization::Bar.ticks(self.transport.signature());
+            let step = self.grid().into_iter().chain(bar).reduce(f64::max);
+            let tick = next_step(self.transport.position(), step, self.transport.bar_origin());
+            let generation = self.transport.generation();
+            self.graph
+                .launch_scene(scene, Some(tick), generation, FULL_VELOCITY);
+            self.scenes.request(scene, tick, generation, FULL_VELOCITY);
+            return;
+        }
+        self.end_scrub();
+        self.graph.launch_scene(scene, None, 0, FULL_VELOCITY);
+        self.scenes.request(scene, AT_START, 0, FULL_VELOCITY);
+        if self.count_in.is_none() && count_in > 0 {
+            // The count-in has the tempo of the line, which plays after it.
+            let signature = node.signature.unwrap_or(self.transport.signature());
+            let tempo = node.tempo.unwrap_or(self.transport.tempo());
+            let samples_per_tick = 60.0 / tempo * self.sample_rate / f64::from(TICKS_PER_QUARTER);
+            self.count_in = Some(CountIn::new(count_in, signature, samples_per_tick));
+        }
+        if self.count_in.is_some() {
+            self.count_in_grid |= !self.recording;
+        } else {
+            self.start_transport();
+        }
+    }
+
+    /// Cancel the launch of a line that only [`Command::RecordLine`] asked for,
+    /// after the user cancelled its recording. `waited` tells if a recording
+    /// waited before the command.
+    fn drop_line_request(&mut self, waited: bool) {
+        if waited && self.record_launch && !self.graph.waits_record() {
+            self.record_launch = false;
+            if self.scenes.cancel_launch() {
+                self.graph.cancel_waiting(None);
+            }
+        }
     }
 
     /// Tell if a scene event is due at the current transport position.

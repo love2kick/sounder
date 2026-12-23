@@ -24,6 +24,7 @@ use crate::controller::offline_controller;
 use crate::mcp::{Answer, Call};
 use crate::settings::Theme;
 
+mod cells;
 mod grid_play;
 mod pad_mutes;
 mod settings_tabs;
@@ -2472,25 +2473,20 @@ fn hover(harness: &mut Harness<'static, SounderApp>, at: Pos2) {
     frames(harness, 2);
 }
 
-/// The places of the painted "● rec" marks.
+/// The places of the painted record marks (●) of the empty slots.
 fn record_marks(harness: &Harness<'static, SounderApp>) -> Vec<Rect> {
-    let (view, _) = harness.state().layout_rects;
-    texts_in(harness, view)
-        .into_iter()
-        .filter(|(text, _)| text == "● rec")
-        .map(|(_, rect)| rect)
-        .collect()
+    rects_of(harness, "● Record")
 }
 
-/// Phase 130, R-2 and R-3: the selection of a MIDI track arms nothing and
-/// shows no record mark. The mark shows under the pointer on each MIDI slot,
-/// and a click on it records there without the arm. An armed track keeps its marks.
+/// Phase 130, R-2 and R-3: the selection of a MIDI track arms nothing. The mark
+/// shows in the selected line and under the pointer, and a click on it records
+/// there without the arm. An armed track shows its marks in all lines.
 #[test]
-fn a_selection_shows_no_record_marks_and_the_slot_under_the_pointer_records() {
+fn a_selection_arms_nothing_and_the_slot_under_the_pointer_records() {
     let (mut harness, [first, second]) = midi_window();
     harness.state_mut().view = View::Session;
     hover(&mut harness, Pos2::new(2.0, 2.0));
-    controller_mut(&mut harness).add_scene("one");
+    controller_mut(&mut harness).add_scenes_until(2);
     frames(&mut harness, 2);
     let name = |h: &Harness<'static, SounderApp>, id: TrackId| {
         let (view, _) = h.state().layout_rects;
@@ -2505,25 +2501,26 @@ fn a_selection_shows_no_record_marks_and_the_slot_under_the_pointer_records() {
         frames(&mut harness, 2);
         assert_eq!(controller(&harness).keys_track(), Some(track));
         assert_eq!(controller(&harness).armed_track(), None);
-        assert!(record_marks(&harness).is_empty());
+        assert_eq!(record_marks(&harness).len(), 2, "the selected line");
         // The other track shows the mark too: it needs no selection.
-        let slot = harness.state().session.slot_rect((other, 0)).unwrap();
-        let add = grid_order(&harness, "+ clip");
+        let slot = harness.state().session.slot_rect((other, 1)).unwrap();
+        let add = grid_order(&harness, "+ 4 bars");
         hover(&mut harness, slot.center());
         let marks = record_marks(&harness);
-        assert_eq!(marks.len(), 1);
-        assert!(slot.contains_rect(marks[0]));
-        assert_eq!(grid_order(&harness, "+ clip"), add, "no control moves");
+        assert_eq!(marks.iter().filter(|m| slot.contains_rect(**m)).count(), 1);
+        assert_eq!(marks.len(), 3);
+        assert_eq!(grid_order(&harness, "+ 4 bars"), add, "no control moves");
+        hover(&mut harness, Pos2::new(2.0, 2.0));
     }
 
     // The keys are on the second track, the first track records.
-    let mark = record_marks(&harness)[0].center();
+    let mark = grid_order(&harness, "● Record")[0].center();
     controller_mut(&mut harness).sent.clear();
     click_at(&mut harness, mark, Modifiers::NONE);
     frames(&mut harness, 2);
     let sent = controller(&harness).sent.join("\n");
     assert!(
-        sent.contains(&format!("RecordSlot({first:?}, 0)")),
+        sent.contains(&format!("RecordLine {{ track: {first:?}, scene: 0")),
         "{sent}"
     );
     assert!(!sent.contains("SetArmed"));
@@ -2534,13 +2531,9 @@ fn a_selection_shows_no_record_marks_and_the_slot_under_the_pointer_records() {
     controller_mut(&mut harness).set_armed(first, true).unwrap();
     hover(&mut harness, Pos2::new(2.0, 2.0));
     let column = harness.state().session.slot_rect((first, 0)).unwrap();
-    let marks = record_marks(&harness);
-    assert!(marks.len() > 1, "the rows in view");
-    assert!(
-        marks
-            .iter()
-            .all(|m| column.x_range().contains(m.center().x))
-    );
+    let marks = record_marks(&harness).into_iter();
+    let marks = marks.filter(|m| column.x_range().contains(m.center().x));
+    assert!(marks.count() > 2, "the rows in view");
 }
 
 /// Phase 130, R-4: "●" under the pointer on a MIDI clip in a slot starts the
@@ -2552,7 +2545,7 @@ fn the_overdub_mark_of_a_clip_records_into_this_clip_only() {
     harness.state_mut().view = View::Session;
     let c = controller_mut(&mut harness);
     c.add_scene("one");
-    c.insert_midi_clip(first, 0).unwrap();
+    c.insert_midi_clip(first, 0, Some(1)).unwrap();
     hover(&mut harness, Pos2::new(2.0, 2.0));
     let mark = "● Overdub clip";
     for theme in [
@@ -2599,7 +2592,9 @@ fn the_overdub_mark_of_a_clip_records_into_this_clip_only() {
         );
         frames(&mut harness, 2);
         // The transport bar has a "● Overdub" too: the menu item is under it.
-        let rects = rects_of(&harness, item).into_iter();
+        let named = |label: String| label.starts_with(item) && !label.ends_with("clip");
+        let nodes = harness.query_all_by(|node| node.label().is_some_and(named));
+        let rects = nodes.map(|node| node.rect());
         let rect = rects.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
         click_at(&mut harness, rect.center(), Modifiers::NONE);
         frames(&mut harness, 2);
@@ -3191,16 +3186,16 @@ fn grid_order(harness: &Harness<'static, SounderApp>, label: &str) -> Vec<Rect> 
 }
 
 /// Phase 101: a project with tracks and no scenes shows a grid of free rows
-/// with "+ clip" under each MIDI track. A click on "+ clip" in row 3 makes
+/// with "+ 4 bars" under each MIDI track. A click on "+ 4 bars" in row 3 makes
 /// three scenes and a clip, and opens the clip. Two undo steps take back
 /// the clip and the scenes.
 #[test]
-fn a_project_without_scenes_shows_free_rows_and_plus_clip_makes_a_scene() {
+fn a_project_without_scenes_shows_free_rows_and_a_click_makes_a_scene() {
     let (mut harness, [first, second]) = midi_window();
     harness.state_mut().view = View::Session;
     frames(&mut harness, 3);
     let rows = super::session::MIN_ROWS;
-    assert_eq!(grid_order(&harness, "+ clip").len(), 2 * rows);
+    assert_eq!(grid_order(&harness, "+ 4 bars").len(), 2 * rows);
     assert_eq!(grid_order(&harness, "■").len(), 2 * rows);
     assert!(controller(&harness).project().scenes().is_empty());
     for scene in 0..rows {
@@ -3209,8 +3204,8 @@ fn a_project_without_scenes_shows_free_rows_and_plus_clip_makes_a_scene() {
         assert_eq!((a.top(), a.size()), (b.top(), b.size()), "row {scene}");
     }
 
-    // The first "+ clip" of row 3 is the slot of the first track.
-    let add = grid_order(&harness, "+ clip")[4];
+    // The first "+ 4 bars" of row 3 is the slot of the first track.
+    let add = grid_order(&harness, "+ 4 bars")[4];
     click_at(&mut harness, add.center(), Modifiers::NONE);
     frames(&mut harness, 2);
     let project = controller(&harness).project();
@@ -3218,7 +3213,7 @@ fn a_project_without_scenes_shows_free_rows_and_plus_clip_makes_a_scene() {
     assert!(project.slot(first, 2).is_some());
     assert!(project.slot(first, 0).is_none() && project.slot(second, 2).is_none());
     assert_eq!(harness.state().editor.clip(), Some(ClipRef::Slot(first, 2)));
-    assert_eq!(grid_order(&harness, "+ clip").len(), 2 * rows - 1);
+    assert_eq!(grid_order(&harness, "+ 4 bars").len(), 2 * rows - 1);
 
     press_key(&mut harness, Key::Z, Modifiers::COMMAND);
     press_key(&mut harness, Key::Z, Modifiers::COMMAND);
@@ -5116,7 +5111,7 @@ fn a_block_of_slots_clears_as_one_undo_step_and_pastes() {
         controller.add_scenes_until(2);
         for track in tracks {
             for row in 0..2 {
-                controller.insert_midi_clip(track, row).unwrap();
+                controller.insert_midi_clip(track, row, Some(1)).unwrap();
             }
         }
     }
@@ -5217,7 +5212,7 @@ fn ctrl_shift_l_loops_the_time_selection_and_the_slot_clip() {
     {
         let controller = controller_mut(&mut harness);
         controller.add_scenes_until(1);
-        controller.insert_midi_clip(tracks[1], 0).unwrap();
+        controller.insert_midi_clip(tracks[1], 0, Some(1)).unwrap();
         controller
             .set_midi_clip_length(crate::controller::ClipRef::Slot(tracks[1], 0), 2.0 * bar)
             .unwrap();
@@ -7086,7 +7081,7 @@ fn slot_window() -> (Harness<'static, SounderApp>, [TrackId; 2]) {
     c.add_scenes_until(3);
     for track in tracks {
         for row in 0..2 {
-            c.insert_midi_clip(track, row).unwrap();
+            c.insert_midi_clip(track, row, Some(1)).unwrap();
         }
     }
     harness.state_mut().view = View::Session;
@@ -7110,13 +7105,13 @@ fn full_rows(harness: &Harness<'static, SounderApp>, tracks: [TrackId; 2]) -> [V
     })
 }
 
-/// A10: a drag from "+ clip" and a Shift+drag from a clip select a rectangle.
+/// A10: a drag from "+ 4 bars" and a Shift+drag from a clip select a rectangle.
 /// They make no clip, move no clip and launch nothing.
 #[test]
 fn a_drag_selects_a_rectangle_of_slots() {
     let (mut harness, tracks) = slot_window();
     let steps = controller(&harness).history_labels().0.len();
-    // The right part of an empty MIDI slot is "+ clip".
+    // The right part of an empty MIDI slot is "+ 4 bars".
     let from = slot(&harness, tracks[1], 3).right_center() - Vec2::new(8.0, 0.0);
     let to = slot(&harness, tracks[0], 1).center();
     drag(&mut harness, from, to);
@@ -7160,7 +7155,7 @@ fn a_drag_selects_a_rectangle_of_slots() {
 }
 
 /// A10: Shift+click selects from the selected slot to the clicked one. A click
-/// on "+ clip" still makes a clip.
+/// on "+ 4 bars" still makes a clip.
 #[test]
 fn shift_click_extends_the_slot_selection() {
     let (mut harness, tracks) = slot_window();

@@ -897,6 +897,7 @@ fn console_takes_transport(command: &ConsoleCommand) -> bool {
             | ConsoleCommand::StopClip(_)
             | ConsoleCommand::BackToArrangement
             | ConsoleCommand::RecordSlot(..)
+            | ConsoleCommand::Record(..)
             | ConsoleCommand::OverdubClip(..)
     )
 }
@@ -1380,7 +1381,11 @@ fn clip_json(clip: ClipRef) -> Value {
 
 fn clip_create(c: &mut Controller, args: ClipCreateArgs) -> Result<Value, String> {
     let track = TrackId(args.track);
-    let bars = args.bars.unwrap_or(1.0);
+    // A clip in a slot gets the length of its scene.
+    let bars = args.bars.unwrap_or_else(|| {
+        (args.scene.and_then(|scene| scene.checked_sub(1)))
+            .map_or(1.0, |scene| f64::from(c.line_bars(scene)))
+    });
     if !(bars > 0.0 && bars <= MAX_BARS as f64) {
         return Err(format!(
             "`bars` must be more than 0 and {MAX_BARS} or less."
@@ -1400,9 +1405,9 @@ fn clip_create(c: &mut Controller, args: ClipCreateArgs) -> Result<Value, String
                     c.project().scenes().len()
                 ));
             }
-            c.insert_midi_clip(track, scene)?;
+            c.insert_midi_clip(track, scene, Some(1))?;
             let clip = ClipRef::Slot(track, scene);
-            c.set_midi_clip_length(clip, length)?;
+            c.set_midi_clip_length(clip, bars * c.line_bar_ticks(scene))?;
             clip
         }
         (None, Some(bar)) if bar >= 1 => {
@@ -1703,8 +1708,15 @@ fn scene_set(c: &mut Controller, args: SceneSetArgs) -> Result<Value, String> {
                 args.scene
             )
         })?;
-    if args.name.is_none() && args.tempo.is_none() && args.signature.is_none() {
-        return Err("Give `name`, `tempo` or `signature`.".into());
+    if args.name.is_none()
+        && args.tempo.is_none()
+        && args.signature.is_none()
+        && args.bars.is_none()
+    {
+        return Err("Give `name`, `tempo`, `signature` or `bars`.".into());
+    }
+    if let Some(bars) = args.bars {
+        c.set_scene_bars(scene, (bars != 0).then_some(bars))?;
     }
     if let Some(name) = args.name {
         c.rename_scene(scene, &name)?;
@@ -1734,6 +1746,8 @@ fn scene_json(c: &Controller, scene: usize) -> Value {
         "signature": model
             .time_signature()
             .map(|s| format!("{}/{}", s.numerator(), s.denominator())),
+        "bars": c.line_bars(scene),
+        "bars_auto": model.bars.is_none(),
     })
 }
 
@@ -2084,7 +2098,9 @@ fn launch(c: &mut Controller, args: LaunchArgs) -> Result<Value, String> {
                 .track(TrackId(track))
                 .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
             let filled = c.project().slot(TrackId(track), args.scene - 1).is_some();
-            c.press_slot(TrackId(track), args.scene - 1);
+            if !c.launch_slot(TrackId(track), args.scene - 1) {
+                return Ok(json!("The clip plays already. It goes on."));
+            }
             c.release_slot(TrackId(track), args.scene - 1);
             if !filled {
                 return Ok(json!("The slot is empty: the track stops."));
@@ -3151,6 +3167,18 @@ pub(super) mod tests {
         };
         assert_eq!(scene["tempo"], 128.0);
         assert_eq!(scene["signature"], "3/4");
+        assert_eq!(scene["bars"], 4);
+        assert_eq!(scene["bars_auto"], true);
+        for (bars, length, auto) in [(8, 8, false), (0, 4, true)] {
+            let args = json!({ "scene": 1, "bars": bars });
+            let Answer::Json(scene) = call(&mut agent, &mut c, "scene_set", args) else {
+                panic!("scene_set gives JSON");
+            };
+            assert_eq!(
+                (&scene["bars"], &scene["bars_auto"]),
+                (&json!(length), &json!(auto))
+            );
+        }
         let Answer::Json(info) = call(&mut agent, &mut c, "project_info", json!({})) else {
             panic!("project_info gives JSON");
         };

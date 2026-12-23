@@ -545,7 +545,7 @@
           ]
         },
         "bars": {
-          "description": "The length in bars (default 1).",
+          "description": "The length in bars. The default is the length of the scene for a slot\n(4 for an empty scene), and 1 on the timeline.",
           "format": "double",
           "type": [
             "number",
@@ -2580,12 +2580,21 @@
   },
   {
     "name": "scene_set",
-    "description": "Change a scene: its name, and the tempo and the time signature that its launch sets. Answer `result`: `scene`, `name`, `tempo`, `signature`.",
+    "description": "Change a scene: its name, its length in bars, and the tempo and the time signature that its launch sets. Answer `result`: `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "description": "The input of `scene_set`. Only the given fields change.",
       "properties": {
+        "bars": {
+          "description": "The length of the scene in bars (1 to 128): new clips and recordings get it. 0: the\nlength of its longest clip (the default). It cuts no clip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "description": "A new name.",
           "type": [

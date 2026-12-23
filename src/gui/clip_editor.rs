@@ -397,6 +397,8 @@ pub struct ClipEditorUi {
     focused: bool,
     /// Tells if the computer keyboard piano is on: then the editor leaves the letter keys.
     piano: bool,
+    /// The middle of the octave of the computer keyboard piano.
+    keys_pitch: u8,
     /// The values of the transform tools.
     tools: midi_tools::ToolSettings,
     /// The "Generate…" window.
@@ -491,6 +493,7 @@ impl Default for ClipEditorUi {
             name_edit: None,
             focused: false,
             piano: false,
+            keys_pitch: DEFAULT_PITCH,
             tools: midi_tools::ToolSettings::default(),
             generate: midi_tools::GenerateUi::default(),
             step_input: false,
@@ -522,9 +525,11 @@ impl ClipEditorUi {
         self.focused = focused;
     }
 
-    /// Tell the editor if the computer keyboard piano is on.
-    pub fn set_piano(&mut self, on: bool) {
+    /// Tell the editor if the computer keyboard piano is on, and its octave: a
+    /// new clip shows the notes of the keys.
+    pub fn set_piano(&mut self, on: bool, octave: i32) {
         self.piano = on;
+        self.keys_pitch = ((octave + 1) * 12 + 6).clamp(0, 127) as u8;
     }
 
     /// Tell if the editor shows a clip and has the keys. Then the global
@@ -803,7 +808,7 @@ impl Grid {
 
 /// The text of the editor without a clip.
 const EMPTY_TEXT: &str = "No clip. Click a clip name in a slot or on the timeline to edit it here. \
-     To make a MIDI clip, double-click an empty slot or an empty place of a MIDI track row. \
+     To make a MIDI clip, click \"+ 4 bars\" in an empty slot, or double-click an empty place of a MIDI track row. \
      Ctrl+Shift+T adds a MIDI track. Ctrl+Shift+P finds any command.";
 
 /// Show the clip editor. Add the actions of the user to `actions`.
@@ -982,7 +987,7 @@ pub fn show(
             );
             handle_wheel(ui, &response, state, grid_rect, rows.pitches.len());
             if *follow && let Some(play) = state.play {
-                follow_play(state, play, grid_rect.width());
+                follow_play(state, play, midi.length(), grid_rect.width());
             }
             let grid = Grid {
                 rect: grid_rect,
@@ -1211,9 +1216,11 @@ fn clip_title(controller: &Controller, clip: ClipRef, track: TrackId) -> String 
 }
 
 /// Scroll the time by one page when the play position leaves the visible notes.
-fn follow_play(state: &mut ClipEditorUi, play: f64, width: f32) {
+/// A clip of `length` ticks that is in view to its end needs no new page.
+fn follow_play(state: &mut ClipEditorUi, play: f64, length: f64, width: f32) {
     let visible = f64::from(width) * f64::from(TICKS_PER_QUARTER) / f64::from(state.zoom);
-    if play < state.scroll || play > state.scroll + visible * 0.95 {
+    let end_shows = state.scroll + visible >= length - 1.0;
+    if play < state.scroll || (play > state.scroll + visible * 0.95 && !end_shows) {
         state.scroll = (play - visible * 0.05).max(0.0);
     }
 }
@@ -1922,13 +1929,13 @@ fn ghost_notes(
     ghosts
 }
 
-/// Center the view on the notes of a new clip.
+/// Center the view on the notes of a new clip, or on the notes of the computer keyboard.
 fn center_view(state: &mut ClipEditorUi, midi: &MidiClip, rows: &Rows, rect: Rect) {
     let sum: u32 = midi.notes().iter().map(|n| u32::from(n.pitch)).sum();
     let count = midi.notes().len() as u32;
     let center = sum
         .checked_div(count)
-        .map_or(DEFAULT_PITCH, |pitch| pitch as u8);
+        .map_or(state.keys_pitch, |pitch| pitch as u8);
     state.pitch_scroll = (rows.nearest(center) as f32 * state.row - rect.height() / 2.0).max(0.0);
     state.scroll = 0.0;
     // Show the full clip if it fits at a usable zoom.
@@ -3639,6 +3646,23 @@ mod tests {
         place_ghosts(&this, &other, 1_920.0, &mut ghosts);
         // Repeats at 3840 + 160 = 4000: content tick 160 of this clip.
         assert_eq!(ghosts, [note(160.0, 100.0, 60)]);
+    }
+
+    /// Phase 140: "Follow" does not turn the page of a clip that is in view.
+    #[test]
+    fn follow_keeps_a_clip_that_is_in_view() {
+        let mut state = ClipEditorUi {
+            zoom: 100.0,
+            ..ClipEditorUi::default()
+        };
+        let length = 15_360.0; // 16 quarter notes: 1600 points.
+        follow_play(&mut state, length - 10.0, length, 1600.0);
+        assert_eq!(state.scroll, 0.0);
+        // In a narrow view the page turns, and the loop start turns it back.
+        follow_play(&mut state, 7_600.0, length, 800.0);
+        assert!(state.scroll > 0.0);
+        follow_play(&mut state, 10.0, length, 800.0);
+        assert_eq!(state.scroll, 0.0);
     }
 
     #[test]

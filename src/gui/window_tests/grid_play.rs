@@ -14,7 +14,7 @@ fn grid_window() -> (Harness<'static, SounderApp>, [TrackId; 2]) {
     let live = controller_mut(&mut harness);
     live.add_scene("");
     live.add_scene("");
-    live.insert_midi_clip(tracks[0], 0).unwrap();
+    live.insert_midi_clip(tracks[0], 0, Some(1)).unwrap();
     live.sent.clear();
     frames(&mut harness, 2);
     (harness, tracks)

@@ -104,7 +104,19 @@ impl Controller {
 
     /// Compile the project into a render graph with the port indices of the open MIDI ports.
     pub(crate) fn compile_graph(&mut self, rate: u32) -> Box<RenderGraph> {
+        // The clips of recordings that end soon are only in the graph.
+        let prepared: Vec<(TrackId, usize)> = (self.record.prepared.iter())
+            .map(|(&track, &(scene, _))| (track, scene))
+            .filter(|&(track, scene)| self.project.slot(track, scene).is_none())
+            .collect();
+        for &(track, scene) in &prepared {
+            let slot = self.record.prepared[&track].1.clone();
+            let _ = self.project.set_slot(track, scene, Some(slot));
+        }
         let mut graph = compile_with(&self.project, rate, &mut self.plugins);
+        for (track, scene) in prepared {
+            let _ = self.project.set_slot(track, scene, None);
+        }
         graph.set_tempo_timeline(&self.tempo_timeline(f64::from(rate)));
         let mut inputs = self.midi.input_names();
         inputs.resize(usize::from(KEYBOARD_PORT), String::new());

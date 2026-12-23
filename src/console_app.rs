@@ -15,7 +15,8 @@ use crate::console::{
     self, ConsoleCommand, EditCommand, PortChoice, SceneChoice, SliceSpec, SongCommand,
 };
 use crate::controller::{
-    self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place, percent,
+    self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place, RecordLength,
+    percent,
 };
 use crate::views;
 
@@ -207,7 +208,9 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             Ok(())
         }
         ConsoleCommand::LaunchSlot(track, scene) => {
-            controller.press_slot(track, scene);
+            if !controller.launch_slot(track, scene) {
+                say!("The clip plays already. `stopclip {track}` stops it.");
+            }
             Ok(())
         }
         ConsoleCommand::ReleaseSlot(track, scene) => {
@@ -242,6 +245,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             views::print_scenes(controller);
             Ok(())
         }
+        ConsoleCommand::SceneBars(scene, bars) => controller.set_scene_bars(scene, bars),
         ConsoleCommand::SceneTempo(scene, tempo) => controller.set_scene_tempo(scene, tempo),
         ConsoleCommand::SampleWarp(track, tempo) => {
             let mode = controller
@@ -417,14 +421,14 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             controller.capture_midi_to_slot(track, scene)
         }
         // A second `recslot` on the slot that records or waits ends it, like a second click.
-        ConsoleCommand::RecordSlot(track, scene) => {
+        ConsoleCommand::RecordSlot(track, scene, length) => {
             if controller.project().slot(track, scene).is_none()
                 && controller.slot_state(track, scene) != SlotState::Empty
             {
                 controller.press_slot(track, scene);
                 Ok(())
             } else {
-                controller.record_slot(track, scene)
+                controller.record_cell(track, scene, length)
             }
         }
         ConsoleCommand::OverdubClip(track, scene) => controller.toggle_clip_overdub(track, scene),
@@ -482,7 +486,9 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             .map(|path| say!("Saved {}.", path.display())),
         ConsoleCommand::LoadKit(track, path) => controller.load_kit(track, &path),
         ConsoleCommand::SaveKit(track, path) => controller.save_kit(track, &path),
-        ConsoleCommand::NewClip(track, scene) => controller.insert_midi_clip(track, scene),
+        ConsoleCommand::NewClip(track, scene, bars) => {
+            controller.insert_midi_clip(track, scene, bars)
+        }
         ConsoleCommand::Step(clip, pad, index, velocity) => {
             controller.set_step(clip, pad, index, velocity)
         }
@@ -819,12 +825,19 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             controller.release_note(pitch);
             Ok(())
         }
-        ConsoleCommand::Record(track, scene) => controller.record_slot(track, scene).map(|()| {
-            say!(
-                "Recording starts at the next grid step. `launch {track} {}` ends it.",
-                scene + 1
-            )
-        }),
+        ConsoleCommand::Record(track, scene, length) => {
+            controller.record_cell(track, scene, length).map(|()| {
+                let end = if length == RecordLength::Open {
+                    ""
+                } else {
+                    "It ends by itself. "
+                };
+                say!(
+                    "The recording waits for its start. {end}`launch {track} {}` ends it.",
+                    scene + 1
+                )
+            })
+        }
         ConsoleCommand::RecordQuantization(quantization) => {
             controller.set_record_quantization(quantization);
             Ok(())

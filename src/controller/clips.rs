@@ -368,7 +368,7 @@ mod tests {
             .add_track(NewTrack::Midi(Some(synth)), None)
             .unwrap();
         controller.add_scene("one");
-        controller.insert_midi_clip(track, 0).unwrap();
+        controller.insert_midi_clip(track, 0, Some(1)).unwrap();
         let clip = ClipRef::Slot(track, 0);
         controller
             .set_notes(clip, vec![note(0.0, 60), note(1_920.0, 62)], "Add")

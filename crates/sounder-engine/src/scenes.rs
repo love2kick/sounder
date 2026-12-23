@@ -131,6 +131,13 @@ impl ScenePlayer {
         self.follow_at = None;
     }
 
+    /// Forget the launch that waits. Give `false` if none waits.
+    pub(crate) fn cancel_launch(&mut self) -> bool {
+        let waited = self.pending.take().is_some();
+        self.dirty |= waited;
+        waited
+    }
+
     /// Tell if no launch waits and no follow action runs.
     pub(crate) fn is_idle(&self) -> bool {
         self.pending.is_none() && self.follow_at.is_none()

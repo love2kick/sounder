@@ -174,7 +174,7 @@ The text names the development phase that added or measured a function
   project opens, at "Save as" and at the end, and puts it back. It is not in the
   project file. A damaged file gives no views. Tests use `ProjectViews::at` or
   the test home.
-- A rectangle of slots (`SessionUi::band`) starts at a press on "+ clip" or with
+- A rectangle of slots (`SessionUi::band`) starts at a press on "+ 4 bars" or with
   Shift on any slot. With Shift, the slot parts get a list of actions that the
   grid throws away. `Controller::move_slots` moves or copies the block.
 
@@ -232,7 +232,16 @@ The text names the development phase that added or measured a function
   clip (`Pending.quantization`), legato (the new clip keeps the launch tick
   `since` of the clip that plays), a velocity amount (the gain of an audio
   clip, the note velocities of a MIDI clip) and a follow action.
-- A slot recording from stop with a count-in: the controller sends
+- A slot recording with a length (`Command::RecordLine`,
+  `Controller::record_line`): the engine starts the count-in or finds the next pass of
+  the line, launches the other clips of the scene and starts the recording on the same
+  sample. The recording has a `RecordSpan`: it ends exactly at its last sample. 0.8 s before the
+  end, `Controller::prepare_recordings` puts a clip of the notes so far into the render
+  graph only, not into the project. The lane goes over to this clip at the end without a gap.
+  Then the final clip replaces it with one undo step. A take without notes gives no clip.
+  With the output latency, the notes of the last moments come after the end: the
+  engine waits for them (`take_finished`).
+- A slot recording without a length from stop with a count-in: the controller sends
   `Command::CountIn` before `Command::RecordSlot`. During the count-in the
   lane gets the record as a pending action that fires at the first frame of
   the play. `BlockStatus::count_in` gives the beats that are left for the
@@ -1470,6 +1479,10 @@ the test program `sounder-plugin-host`.
 - Version 26 (phase 138) adds a mute and a solo for each drum pad: 32 values
   after the volume in `params` of a drum machine. `migrate` adds them with the value 0 to an
   older file: all pads play. A version 25 build cannot open a version 26 file.
+- Version 27 (phase 140) adds `bars` to the scenes: the length of a line that the user set.
+  An older file gets none: a line has the length of its longest clip. The launch mode of
+  each clip is in the file, so old clips keep it. A version 26 build cannot open a
+  version 27 file.
 - Phase 138 repairs the parameters of the drum machine in the engine: before, a knob, MIDI
   learn or an automation lane of a drum parameter had an effect only after the next graph
   build. An old project with such a lane now plays it.
@@ -1624,9 +1637,11 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
 | `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |
+| `src/controller/lines.rs` | The length of a line and of a slot clip, whole bars for warped loops |
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
+| `src/gui/session/cells.rs` | The texts and the menus of the cells of the Session grid |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
 | `src/project_views.rs` | The view of each project in the state folder: zoom, scroll, tab, selected track |

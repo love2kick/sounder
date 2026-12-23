@@ -102,6 +102,8 @@
 //! 26. Drum pad mutes: a drum machine has a mute and a solo for each pad,
 //!     after its other parameters (`params`). The pads of an older file have
 //!     none: all pads play.
+//! 27. Length of a scene in bars (`bars`). A scene of an older file has none:
+//!     it is as long as its longest clip.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -139,7 +141,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 26;
+pub const FORMAT_VERSION: u32 = 27;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2175,6 +2177,48 @@ mod tests {
         let read = ProjectFile::from_text(&text).unwrap();
         assert_eq!(read.version, FORMAT_VERSION);
         assert_eq!(read.into_project(None).project.tracks()[0].height, None);
+    }
+
+    #[test]
+    fn scene_lengths_round_trip_and_version_26_files_have_the_longest_clip() {
+        let mut project = Project::new();
+        project.add_scene("set");
+        project.add_scene("auto");
+        project.scene_mut(0).unwrap().bars = Some(8);
+        let track = project.add_midi_track("bass", None);
+        let clip =
+            |bars: f64| SlotClip::Midi(Arc::new(MidiClip::new(vec![], bars * 3_840.0, true)));
+        for (scene, bars) in [(0, 2.0), (1, 2.0)] {
+            let slot = SlotModel {
+                mode: LaunchMode::Trigger,
+                ..SlotModel::new("loop", None, clip(bars))
+            };
+            project.set_slot(track, scene, Some(slot)).unwrap();
+        }
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
+        let bars = |p: &Project| -> Vec<_> { p.scenes().iter().map(|s| s.bars).collect() };
+        assert_eq!(bars(&loaded.project), [Some(8), None]);
+
+        // A version 26 file has no lengths, and its clips keep their launch mode.
+        project.scene_mut(0).unwrap().bars = None;
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 26");
+        assert!(!text.contains("bars"), "{text}");
+        let read = ProjectFile::from_text(&text).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let old = read.into_project(None).project;
+        assert_eq!(bars(&old), [None, None]);
+        let length = |scene: usize| {
+            let clip = old.slot(track, scene).unwrap().clip.midi().unwrap();
+            old.scenes()[scene].length_bars(std::iter::once(clip.length() / 3_840.0))
+        };
+        assert_eq!((length(0), length(1)), (2, 2));
+        assert_eq!(old.slot(track, 0).unwrap().mode, LaunchMode::Trigger);
     }
 
     #[test]

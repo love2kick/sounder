@@ -554,8 +554,13 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Session",
-        "Click + clip, + file…, ● rec, ■",
-        "In an empty slot: make a MIDI clip, load a file, record, stop the track. A free row under the last scene becomes a scene",
+        "N, R",
+        "In the selected empty slot: new clip, record. R on a MIDI clip: overdub",
+    ),
+    (
+        "Session",
+        "Click + 4 bars, + file…, ●, ■",
+        "In an empty slot: make a MIDI clip with the length of the line, load a file, record, stop the track. A free row under the last scene becomes a scene",
     ),
     (
         "Session",
@@ -569,7 +574,7 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Session",
-        "Drag from + clip or + file…, Shift+drag",
+        "Drag from + 4 bars or + file…, Shift+drag",
         "Select a rectangle of slots with the mouse (Shift: also from a full slot)",
     ),
     (
@@ -590,12 +595,12 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     (
         "Session",
         "Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D",
-        "Copy, cut, paste or duplicate the selected slots (the duplicate goes under them)",
+        "Copy, cut, paste or duplicate the selected slots (the duplicate goes to the next free lines)",
     ),
     (
         "Session",
         "Delete",
-        "Clear the selected slots (one undo step)",
+        "Clear the selected slots (one undo step), or cancel a recording",
     ),
     (
         "Session",

@@ -209,14 +209,16 @@ pub enum Action {
     SceneColor(usize, Option<u8>),
     /// Set the tempo of a scene in BPM, or none.
     SceneTempo(usize, Option<f64>),
+    /// Set the length of a line in bars, or `None` for its longest clip.
+    SceneBars(usize, Option<u32>),
+    /// Set the length of the clip in a slot in bars.
+    SlotBars(TrackId, usize, u32),
     /// Set the time signature of a scene, or none.
     SceneSignature(usize, Option<TimeSignature>),
     /// Set the follow action of a scene, or none.
     SceneFollow(usize, Option<FollowAction>),
     /// Set the launch settings of a slot clip (track, scene index).
     SlotLaunch(TrackId, usize, ClipLaunch),
-    /// Copy a slot clip (track, scene index).
-    CopySlot(TrackId, usize),
     /// Put the copied clip into a slot (track, scene index).
     PasteSlot(TrackId, usize),
     /// Put a copy of a slot clip into the slot below (track, scene index).
@@ -366,8 +368,11 @@ pub enum Action {
     /// Record the notes of the keys into the MIDI clip of a slot (track,
     /// scene index), or end this overdub.
     OverdubClip(TrackId, usize),
-    /// Record into an empty clip slot (track, scene index).
+    /// Launch the line of an empty clip slot (track, scene index) and record
+    /// into the slot for the length of the line.
     RecordSlot(TrackId, usize),
+    /// Record into an empty clip slot (track, scene index) until a press ends it.
+    RecordSlotOpen(TrackId, usize),
     /// Cancel the slot recording of a track that waits or runs. No clip comes of it.
     CancelSlotRecord(TrackId),
     /// Set if an arrangement loop recording keeps the notes of all passes.
@@ -531,6 +536,8 @@ pub enum Action {
     EditNotes(TrackId),
     /// Give a clip a new name.
     RenameClip(ClipRef, String),
+    /// Open the rename window for a clip.
+    OpenClipRename(ClipRef),
     /// Give a clip a color index, or the color of its track (`None`).
     ClipColor(ClipRef, Option<u8>),
     /// Set the gain of the audio clip of a slot (track, scene) in dB.
@@ -838,6 +845,7 @@ fn new_slot_row(action: &Action) -> Option<usize> {
         Action::InsertMidiClip(_, scene)
         | Action::CaptureMidiToSlot(_, scene)
         | Action::RecordSlot(_, scene)
+        | Action::RecordSlotOpen(_, scene)
         | Action::PasteSlot(_, scene)
         | Action::MoveSlot(_, (_, scene), _)
         | Action::LoadSlot(_, _, scene)
@@ -898,6 +906,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenZoneDialog(..)
         | Action::OpenWaveEditor(..)
         | Action::OpenSceneRename(_)
+        | Action::OpenClipRename(_)
         | Action::SelectTrack(_)
         | Action::SelectDevice(..)
         | Action::ShowBrowser(_)
@@ -1028,6 +1037,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::LaunchSelectedScene => controller.launch_selected_scene()?,
         Action::RenameScene(scene, name) => controller.rename_scene(scene, &name)?,
         Action::SceneColor(scene, color) => controller.set_scene_color(scene, color)?,
+        Action::SceneBars(scene, bars) => controller.set_scene_bars(scene, bars)?,
+        Action::SlotBars(track, scene, bars) => controller.set_slot_bars(track, scene, bars)?,
         Action::SceneTempo(scene, tempo) => controller.set_scene_tempo(scene, tempo)?,
         Action::SceneSignature(scene, signature) => {
             controller.set_scene_signature(scene, signature)?;
@@ -1036,7 +1047,6 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::SlotLaunch(track, scene, launch) => {
             controller.set_slot_launch(track, scene, launch)?;
         }
-        Action::CopySlot(track, scene) => controller.copy_slot(track, scene)?,
         Action::PasteSlot(track, scene) => controller.paste_slot(track, scene)?,
         Action::DuplicateSlot(track, scene) => {
             controller.duplicate_slot(track, scene)?;
@@ -1153,7 +1163,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::CopyPad(from, to) => controller.copy_pad(from, to)?,
         Action::LoadKit(path, track) => controller.load_kit(track, &path)?,
         Action::SaveKit(path, track) => controller.save_kit(track, &path)?,
-        Action::InsertMidiClip(track, scene) => controller.insert_midi_clip(track, scene)?,
+        Action::InsertMidiClip(track, scene) => controller.insert_midi_clip(track, scene, None)?,
         Action::CaptureMidiToSlot(track, scene) => controller.capture_midi_to_slot(track, scene)?,
         Action::SetSteps(clip, notes, length, steps, label) => {
             controller.set_steps(clip, notes, length, steps, label)?;
@@ -1165,7 +1175,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::MidiOutputRoute(track, route) => controller.set_midi_output(track, route)?,
         Action::Overdub(on) => controller.set_overdub(on),
         Action::OverdubClip(track, scene) => controller.toggle_clip_overdub(track, scene)?,
-        Action::RecordSlot(track, scene) => controller.record_slot(track, scene)?,
+        Action::RecordSlot(track, scene) => controller.record_line(track, scene, None)?,
+        Action::RecordSlotOpen(track, scene) => controller.record_slot(track, scene)?,
         Action::CancelSlotRecord(track) => controller.cancel_slot_record(track),
         Action::LoopRecordAllPasses(all) => controller.set_loop_record_all_passes(all),
         Action::RecordQuantization(quantization) => {

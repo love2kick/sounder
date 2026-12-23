@@ -1,0 +1,547 @@
+//! The texts and the menus of the cells of the Session grid.
+
+use super::*;
+
+/// The lengths in bars that the menus of a line and of a clip show.
+const LENGTHS: [u32; 6] = [1, 2, 4, 8, 16, 32];
+
+/// The least width of the slot menu in points: the names of the "Duplicate" item differ.
+const MENU_WIDTH: f32 = 200.0;
+
+/// Give a number of bars for people: "4 bars", "1 bar", "2 beats", "1.5 bars".
+/// `beats` is the number of beats in a bar.
+pub(super) fn bars_text(bars: f64, beats: u32) -> String {
+    let near = |value: f64| (value - value.round()).abs() < 0.02 && value.round() >= 1.0;
+    let count = |value: f64, unit: &str| {
+        let plural = if value == 1.0 { "" } else { "s" };
+        format!("{value} {unit}{plural}")
+    };
+    let in_beats = bars * f64::from(beats);
+    if near(bars) {
+        count(bars.round(), "bar")
+    } else if bars < 1.0 && near(in_beats) {
+        count(in_beats.round(), "beat")
+    } else if bars < 0.1 {
+        "short".to_owned()
+    } else {
+        count((bars * 10.0).round() / 10.0, "bar")
+    }
+}
+
+/// Give the length text of a cell: "4 bars", with the repeats of a shorter loop in its
+/// line ("2 bars ×2"), or "2 bars, once" for a clip that does not loop.
+pub(super) fn length_text(bars: f64, beats: u32, looped: bool, line: u32) -> String {
+    let text = bars_text(bars, beats);
+    if !looped {
+        return format!("{text}, once");
+    }
+    let repeats = f64::from(line) / bars.max(1e-6);
+    if repeats < 1.02 {
+        text
+    } else if (repeats - repeats.round()).abs() < 0.02 * repeats {
+        format!("{text} ×{:.0}", repeats.round())
+    } else {
+        format!("{text} ×{repeats:.1}")
+    }
+}
+
+/// The beats in a bar of a line.
+pub(super) fn line_beats(controller: &Controller, scene: usize) -> u32 {
+    let own = (controller.project().scenes().get(scene)).and_then(SceneModel::time_signature);
+    u32::from(
+        own.unwrap_or(controller.settings().time_signature)
+            .numerator(),
+    )
+}
+
+/// Give the length text of the clip in a slot (see [`length_text`]).
+pub(super) fn slot_length_text(
+    controller: &Controller,
+    (track, scene): Cell,
+    slot: &sounder_model::SlotModel,
+) -> String {
+    length_text(
+        controller.slot_bars(track, scene).unwrap_or(0.0),
+        line_beats(controller, scene),
+        slot.clip.looped(),
+        controller.line_bars(scene),
+    )
+}
+
+/// The texts of a cell that records or waits for its recording.
+pub(super) struct RecordText {
+    /// The state: "3…", "◌ in 5 beats", "● bar 2 / 4", "● 3 bars".
+    pub state: String,
+    /// What a click does.
+    pub click: &'static str,
+    /// The part of the recording that is over, or `None` without a length.
+    pub part: Option<f32>,
+}
+
+/// Give the texts of a slot that records or waits for it, or `None` for
+/// a slot without a recording.
+pub(super) fn record_text(
+    controller: &Controller,
+    track: TrackId,
+    slot_state: SlotState,
+) -> Option<RecordText> {
+    let lane = controller.lane_status(track);
+    match slot_state {
+        SlotState::Recording => {
+            let (bar, length) = controller.slot_record_bars(track).unwrap_or((1, None));
+            let ticks = controller.slot_record_length(track).unwrap_or(0.0);
+            let whole = lane.and_then(|lane| lane.record_length);
+            Some(RecordText {
+                state: match length {
+                    Some(length) => format!("● bar {bar} / {length}"),
+                    None if bar == 1 => "● 1 bar".to_owned(),
+                    None => format!("● {bar} bars"),
+                },
+                click: "click: end early",
+                part: whole.map(|whole| (ticks / whole).clamp(0.0, 1.0) as f32),
+            })
+        }
+        SlotState::Queued => {
+            let beats = controller.count_in_beats();
+            let left = lane.map_or(0.0, |lane| lane.fires_at - controller.play_position());
+            let state = if beats > 0 {
+                format!("{beats}…")
+            } else if controller.settings().playing && left > 0.0 {
+                let left = (left / f64::from(sounder_core::time::TICKS_PER_QUARTER)).ceil();
+                format!("◌ in {left} beats")
+            } else {
+                "◌ waits".to_owned()
+            };
+            Some(RecordText {
+                state,
+                click: "click: cancel",
+                part: None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Give the hover text of the launch button of a full slot: what a click does.
+pub(super) fn launch_hover(mode: LaunchMode, state: SlotState) -> String {
+    let click = match (mode, state) {
+        (LaunchMode::Toggle, SlotState::Playing) => "Stop the clip at the next grid step.",
+        (LaunchMode::Toggle, SlotState::Queued) => "Cancel the launch.",
+        (LaunchMode::Toggle, SlotState::Stopping) => "Cancel the stop: the clip plays on.",
+        (LaunchMode::Trigger, SlotState::Playing) => "Launch the clip again from its start.",
+        (LaunchMode::Gate, _) => "Launch the clip. It plays while you hold the button.",
+        (LaunchMode::Repeat, _) => {
+            "Launch the clip. It starts again at each grid step while you hold the button."
+        }
+        _ => "Launch the clip. The transport starts too.",
+    };
+    format!("{click} The clip is {}.", state_text(state))
+}
+
+/// Show the lengths of a line: the longest clip, or a number of bars.
+pub(super) fn line_length_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    scene: usize,
+    model: &SceneModel,
+    actions: &mut Vec<Action>,
+) {
+    let fixed = model.fixed_bars();
+    let auto = if fixed.is_none() {
+        let now = f64::from(controller.line_bars(scene));
+        format!("Longest clip (now {})", bars_text(now, 4))
+    } else {
+        "Longest clip".to_owned()
+    };
+    let mut item = |ui: &mut Ui, text: String, bars: Option<u32>| {
+        if ui.radio(fixed == bars, text).clicked() {
+            actions.push(Action::SceneBars(scene, bars));
+            ui.close();
+        }
+    };
+    item(ui, auto, None);
+    // A length from the console or an agent that is not in the list.
+    let other = fixed.filter(|bars| !LENGTHS.contains(bars));
+    for bars in LENGTHS.into_iter().chain(other) {
+        item(ui, bars_text(f64::from(bars), 4), Some(bars));
+    }
+    ui.separator();
+    ui.weak("New clips and recordings get this length.");
+    ui.weak("It cuts no clip.");
+}
+
+/// Show the lengths of the clip in a slot.
+fn clip_length_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    (track, scene): Cell,
+    midi: bool,
+    actions: &mut Vec<Action>,
+) {
+    let now = controller.slot_bars(track, scene).unwrap_or(0.0);
+    let line = controller.line_bars(scene);
+    for bars in LENGTHS {
+        let mut text = bars_text(f64::from(bars), 4);
+        if bars == line {
+            text.push_str(" (as the line)");
+        }
+        let current = (now - f64::from(bars)).abs() < 0.02;
+        if ui.radio(current, text).clicked() {
+            actions.push(Action::SlotBars(track, scene, bars));
+            ui.close();
+        }
+    }
+    ui.separator();
+    ui.weak(if midi {
+        "The notes after the end stay in the clip."
+    } else {
+        "Warp changes the speed to this length."
+    });
+}
+
+/// Show a menu item with its keys. Tell if the user clicked it.
+fn item(ui: &mut Ui, text: impl Into<egui::WidgetText>, keys: &str) -> bool {
+    let clicked = ui.add(Button::new(text).shortcut_text(keys)).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+/// Show the menu of a slot: the usual actions first, all others under "More".
+pub(super) fn slot_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    track_model: &TrackModel,
+    scene: usize,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    ui.set_min_width(MENU_WIDTH);
+    let cell = (track_model.id, scene);
+    match controller.project().slot(cell.0, scene) {
+        Some(slot) => full_menu(ui, controller, track_model, cell, slot, state, actions),
+        None => {
+            let slot_state = controller.slot_state(cell.0, scene);
+            match record_text(controller, cell.0, slot_state) {
+                Some(_) => record_menu(ui, cell, slot_state, actions),
+                None => empty_menu(ui, controller, track_model, cell, state, actions),
+            }
+        }
+    }
+}
+
+/// The menu of a slot with a clip.
+fn full_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    track_model: &TrackModel,
+    cell: Cell,
+    slot: &sounder_model::SlotModel,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    let (track, scene) = cell;
+    let clip = ClipRef::Slot(track, scene);
+    let midi = slot.clip.midi().is_some();
+    ui.label(RichText::new(&slot.name).strong());
+    if item(ui, "Edit", "") {
+        actions.push(Action::OpenEditor(clip));
+    }
+    if midi {
+        let (text, hint) = if controller.clip_overdub() == Some(cell) {
+            ("End the overdub", END_OVERDUB_HINT)
+        } else {
+            ("● Overdub", OVERDUB_HINT)
+        };
+        let button = Button::new(text).shortcut_text("R");
+        if ui.add(button).hint(hint).clicked() {
+            actions.push(Action::OverdubClip(track, scene));
+            ui.close();
+        }
+    }
+    ui.menu_button("Length", |ui| {
+        clip_length_items(ui, controller, cell, midi, actions);
+    });
+    let mut looped = slot.clip.looped();
+    if ui.checkbox(&mut looped, "Loop").changed() {
+        actions.push(Action::SlotLoop(track, scene, looped));
+    }
+    if item(ui, "Rename…", "") {
+        actions.push(Action::OpenClipRename(clip));
+    }
+    ui.menu_button("Color", |ui| {
+        menus::color_items(
+            ui,
+            slot.color,
+            "Track color",
+            |color| Action::ClipColor(clip, color),
+            actions,
+        );
+    });
+    ui.separator();
+    // The edits act on all selected slots when this slot is one of them.
+    let block = state.block_with(cell);
+    let several = block.is_some();
+    let (tracks, rows) = block.unwrap_or_else(|| (vec![track], scene..scene + 1));
+    if item(ui, "Copy", "Ctrl+C") {
+        actions.push(Action::CopySlots(tracks.clone(), rows.clone()));
+    }
+    paste_item(ui, controller, cell, actions);
+    // The copy replaces no clip and makes no line between others: the text tells
+    // the line that it gets.
+    let to = controller.duplicate_row(&tracks, rows.clone());
+    let new = if to >= controller.project().scenes().len() {
+        "new "
+    } else {
+        ""
+    };
+    if item(ui, format!("Duplicate to {new}line {}", to + 1), "Ctrl+D") {
+        duplicate(controller, state, &tracks, &rows, actions);
+    }
+    let text = if several { "Delete clips" } else { "Delete" };
+    if item(ui, text, "Del") {
+        actions.push(Action::ClearSlots(tracks.clone(), rows.clone()));
+    }
+    ui.separator();
+    ui.menu_button("More", |ui| {
+        ui.set_min_width(MENU_WIDTH);
+        ui.menu_button("Launch mode", |ui| {
+            for mode in LaunchMode::ALL {
+                if ui.radio(slot.mode == mode, mode.label()).clicked() {
+                    actions.push(Action::SlotMode(track, scene, mode));
+                    ui.close();
+                }
+            }
+        });
+        if ui
+            .button("Launch settings…")
+            .hint("Launch grid, legato, velocity and follow action of the clip")
+            .clicked()
+        {
+            state.launch_window = Some(cell);
+            ui.close();
+        }
+        learn_items(
+            ui,
+            controller,
+            LearnTarget::LaunchSlot(track, scene),
+            "MIDI learn: launch this slot",
+            actions,
+        );
+        ui.separator();
+        if let Some(audio) = slot.clip.audio() {
+            let on = audio.warp.is_none();
+            if item(ui, if on { "Warp on" } else { "Warp off" }, "W") {
+                actions.push(crate::gui::audio_panel::warp_action(clip, on));
+            }
+            if item(ui, "Open in the Clip tab", "Ctrl+Shift+W") {
+                actions.push(Action::OpenEditor(clip));
+            }
+        }
+        menus::open_tab_item(
+            ui,
+            "Open as a tab",
+            crate::settings::ViewTab::SlotClip(track, scene),
+            actions,
+        );
+        menus::ask_agent_item(ui, crate::mcp::companion::AskTarget::Clip(clip), actions);
+        if midi {
+            menus::freeze_clip_item(ui, controller, track, actions);
+        }
+        ui.separator();
+        if ui
+            .button("Copy to the arrangement at the play head")
+            .hint("Put one pass of the clip on the timeline of the track, at the play position")
+            .clicked()
+        {
+            actions.push(Action::CopyToArrangement(vec![cell]));
+            ui.close();
+        }
+        if midi
+            && ui
+                .button("Put on timeline (bar 1, 4 times)")
+                .hint("Copy the clip to the arrangement of the track")
+                .clicked()
+        {
+            actions.push(Action::PutOnTimeline(track, scene));
+            ui.close();
+        }
+        from_arrangement_item(ui, controller, track_model, scene, actions);
+        if item(ui, "Load another file…", "") {
+            actions.push(Action::OpenSlotDialog(track, scene));
+        }
+        if item(ui, "Cut", "Ctrl+X") {
+            actions.push(Action::CutSlots(tracks, rows));
+        }
+    });
+}
+
+/// The menu of an empty slot that records or waits for it.
+fn record_menu(
+    ui: &mut Ui,
+    (track, scene): Cell,
+    slot_state: SlotState,
+    actions: &mut Vec<Action>,
+) {
+    if slot_state == SlotState::Recording && item(ui, "End at the next bar", "R") {
+        actions.push(Action::PressSlot(track, scene));
+    }
+    if item(ui, "Cancel the recording", "Del") {
+        actions.push(Action::CancelSlotRecord(track));
+    }
+}
+
+/// The menu of an empty slot.
+fn empty_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    track_model: &TrackModel,
+    cell: Cell,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    let (track, scene) = cell;
+    let midi = track_model.is_midi();
+    if midi {
+        let length = bars_text(f64::from(controller.line_bars(scene)), 4);
+        if item(ui, format!("New clip, {length}"), "N") {
+            new_clip(cell, state, actions);
+        }
+        if item(ui, format!("● Record {length}"), "R") {
+            state.select(cell);
+            actions.push(Action::RecordSlot(track, scene));
+        }
+    }
+    let keys = if midi { "" } else { "N" };
+    if item(ui, "Load sample or MIDI file…", keys) {
+        actions.push(Action::OpenSlotDialog(track, scene));
+    }
+    paste_item(ui, controller, cell, actions);
+    ui.separator();
+    ui.menu_button("More", |ui| {
+        ui.set_min_width(MENU_WIDTH);
+        if midi {
+            if ui
+                .button("Record without a length")
+                .hint("Record until you click the cell again. The other clips of the line do not start.")
+                .clicked()
+            {
+                state.select(cell);
+                actions.push(Action::RecordSlotOpen(track, scene));
+                ui.close();
+            }
+            if ui
+                .button("Capture MIDI here")
+                .hint("Make a clip of the notes that you played on this track while the transport ran")
+                .clicked()
+            {
+                actions.push(Action::CaptureMidiToSlot(track, scene));
+                actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+                ui.close();
+            }
+        }
+        from_arrangement_item(ui, controller, track_model, scene, actions);
+    });
+}
+
+fn paste_item(
+    ui: &mut Ui,
+    controller: &Controller,
+    (track, scene): Cell,
+    actions: &mut Vec<Action>,
+) {
+    if ui
+        .add_enabled(
+            controller.has_slot_clipboard(),
+            Button::new("Paste").shortcut_text("Ctrl+V"),
+        )
+        .why("Paste: no clip is copied. Copy a clip first (Ctrl+C)")
+        .clicked()
+    {
+        actions.push(Action::PasteSlot(track, scene));
+        ui.close();
+    }
+}
+
+fn from_arrangement_item(
+    ui: &mut Ui,
+    controller: &Controller,
+    track_model: &TrackModel,
+    scene: usize,
+    actions: &mut Vec<Action>,
+) {
+    let at = controller.settings().position;
+    let tempo = controller.settings().tempo;
+    let under_head = track_model
+        .clips
+        .iter()
+        .any(|c| c.start() <= at && at < c.end(tempo));
+    if ui
+        .add_enabled(under_head, Button::new("Copy from the Arrangement"))
+        .why("Copy from the Arrangement: the track has no clip at the play head. Move the play head onto a clip first")
+        .hint("Put a copy of the timeline clip under the play head into this slot")
+        .clicked()
+    {
+        actions.push(Action::CopyArrangementToSlot(track_model.id, scene));
+        ui.close();
+    }
+}
+
+/// Make an empty MIDI clip with the length of its line and open it. Its track gets
+/// the keys, so that the person hears its sound at once.
+pub(super) fn new_clip(cell: Cell, state: &mut SessionUi, actions: &mut Vec<Action>) {
+    state.select(cell);
+    actions.push(Action::SelectTrack(cell.0));
+    actions.push(Action::InsertMidiClip(cell.0, cell.1));
+    actions.push(Action::SelectScene(cell.1));
+    actions.push(Action::OpenEditor(ClipRef::Slot(cell.0, cell.1)));
+}
+
+/// Duplicate a block of slots and select the copy: the next duplicate goes on from there.
+pub(super) fn duplicate(
+    controller: &Controller,
+    state: &mut SessionUi,
+    tracks: &[TrackId],
+    rows: &Range<usize>,
+    actions: &mut Vec<Action>,
+) {
+    let project = controller.project();
+    let full = |row: usize| tracks.iter().any(|&t| project.slot(t, row).is_some());
+    actions.push(Action::DuplicateSlots(tracks.to_vec(), rows.clone()));
+    if rows.clone().any(full) {
+        let to = controller.duplicate_row(tracks, rows.clone());
+        state.select_block(tracks, to..to + rows.len());
+        state.scroll_to_slot = tracks.first().map(|&track| (track, to));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_shows_its_length_and_its_repeats() {
+        let text = |bars, looped, line| length_text(bars, 4, looped, line);
+        assert_eq!(text(4.0, true, 4), "4 bars");
+        assert_eq!(text(1.0, true, 1), "1 bar");
+        assert_eq!(text(2.0, true, 4), "2 bars ×2");
+        assert_eq!(text(2.003, true, 4), "2 bars ×2");
+        assert_eq!(text(3.0, true, 4), "3 bars ×1.3");
+        assert_eq!(text(8.0, true, 4), "8 bars", "longer than its line");
+        assert_eq!(text(0.5, true, 1), "2 beats ×2");
+        assert_eq!(text(0.25, false, 4), "1 beat, once");
+        assert_eq!(text(1.52, false, 4), "1.5 bars, once");
+        assert_eq!(text(0.01, false, 4), "short, once");
+    }
+
+    #[test]
+    fn the_launch_hint_tells_what_a_click_does() {
+        let hint = launch_hover;
+        assert!(hint(LaunchMode::Toggle, SlotState::Playing).starts_with("Stop the clip"));
+        assert!(hint(LaunchMode::Toggle, SlotState::Queued).starts_with("Cancel the launch"));
+        assert!(hint(LaunchMode::Toggle, SlotState::Stopping).starts_with("Cancel the stop"));
+        assert!(hint(LaunchMode::Trigger, SlotState::Playing).contains("again"));
+        assert!(hint(LaunchMode::Toggle, SlotState::Stopped).starts_with("Launch the clip"));
+    }
+}

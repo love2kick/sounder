@@ -747,36 +747,68 @@ button, the scene buttons and the track button.
 
 ### Clip slots
 
+Work in three steps: click "+ 4 bars" in an empty slot and draw the notes. Click
+"●" in another slot and play: the other clips of the line play while you
+record. Click ▶ of a clip to start or stop it. A row of the grid is a **line**: the
+clips that play together, for example the intro or a verse. A line is a scene.
+
+**Length of a line.** The small text under the scene name ("4 bars") is the length
+of the line. New clips and recordings get this length.
+
+- Click the text to change it: "Longest clip", or 1, 2, 4, 8, 16 or 32 bars. The
+  scene menu has the same list under "Length". One Ctrl+Z takes a change back.
+- "Longest clip" is the default. The line has the length of its longest clip, in whole
+  bars. An empty line has 4 bars.
+- A length that you set stays, and its text is brighter. It cuts no clip: a clip
+  that is longer than its line keeps all its bars and plays to its own end.
+
 All slots have the same size and look. Each slot has a launch area on the
 left and a body on the right. A full slot has the clip color, the clip
-name, the note or step picture of a MIDI clip and the state mark. An empty
+name, its length, the note or step picture of a MIDI clip and the state mark. An empty
 slot is a dim plate with a thin border.
 
 | Part of a full slot   | Mouse                                                       |
 |-----------------------|-------------------------------------------------------------|
-| Launch area (left, ▷ ◌ ▶ ■ ●) | Press: launch the clip (see the launch modes). Release: stop a gate or repeat clip. |
+| Launch area (left, ▷ ◌ ▶ ■ ●) | Click: launch the clip. Click a clip that plays: it stops at the next grid step. Click a clip that waits: the launch is canceled. (See the launch modes for clips with another mode.) |
 | Clip name (right)     | Click: select the slot (white frame). Double-click: open the clip editor. Drag to another slot: move the clip. Ctrl+drag: copy the clip. Right-click: the slot menu. |
+| Length ("4 bars")     | The length of the clip. "2 bars ×2": the clip is shorter than its line and plays two times in it. "2 bars, once": the clip does not loop. |
+| Thin line (lower edge) | The part of the clip that is over, while it plays. |
 
-An empty slot shows its actions when the pointer is on it. The first slot of
-the selected track without clips always shows "+ clip". An armed MIDI track
-always shows "● rec" in its empty slots.
+An empty slot always shows in quiet text what a click makes. The pointer, a selected
+slot and an armed track also show "●".
 
 | Part of an empty slot | Mouse                                                       |
 |-----------------------|-------------------------------------------------------------|
 | ■ (left)              | Stop the clip of the track at the next grid step.            |
-| + clip (MIDI track)   | Make an empty MIDI clip of one bar and open it in the clip editor. |
+| + 4 bars (MIDI track) | Make an empty MIDI clip with the length of the line and open it: the piano roll, or the step view for a drum machine. All bars of the clip are in view in the piano roll. |
 | + file… (audio track) | Load an audio file or a MIDI file into the slot.             |
-| ● rec (MIDI track)    | Click: record the notes that you play into the slot (see [MIDI, instruments and recording](#8-midi-instruments-and-recording)). A second click ends the recording. A double-click makes an empty clip. |
+| ● (MIDI track)        | Record the notes that you play (see [MIDI, instruments and recording](#8-midi-instruments-and-recording)). |
 | All of the slot       | Drop target for clips, files and browser items. Right-click: the slot menu. |
 
 A clip that you drag onto a full slot replaces its clip. An audio clip can
 go only to an audio track, a MIDI clip only to a MIDI track.
 
-The slot menu: launch mode, loop, "Launch settings…", "Copy to the
-arrangement at the play head", "Put on timeline" (MIDI clips), "Copy",
-"Duplicate", "Paste", "Edit clip…", "Load file…", "Copy from the
-Arrangement" and "Clear slot". An empty slot of a MIDI track also has
-"Record here", "Insert MIDI clip" and "Capture MIDI here".
+An audio loop with warp gets a length of whole bars when it loads, if its length is
+less than 4 % from whole bars. Then it stays together with the other clips.
+
+The menu of a full slot:
+
+| Item | Function |
+|------|----------|
+| Edit | Open the clip editor. |
+| ● Overdub (MIDI) | Record more notes into this clip while it plays. |
+| Length | 1 to 32 bars. A MIDI clip keeps the notes after a new end. An audio clip changes its speed with warp. |
+| Loop | Off: the clip plays one time. |
+| Rename…, Color | The name and the color of the clip. |
+| Copy, Paste | The clipboard of the slots. |
+| Duplicate to line N | Put a copy into the next line that has a free slot there. The text names the line. "Duplicate to new line N" adds a line at the end. It replaces no clip and moves no line. |
+| Delete | Empty the slot. |
+| More | Launch mode, "Launch settings…", MIDI learn, warp, "Open as a tab", "Copy to the arrangement at the play head", "Put on timeline" (MIDI), "Copy from the Arrangement", "Load another file…" and "Cut". |
+
+The menu of an empty slot: "New clip", "● Record", "Load sample or MIDI file…", "Paste", and
+under "More": "Record without a length", "Capture MIDI here" and "Copy from the
+Arrangement". While a slot records, its menu has "End at the next bar" and "Cancel the
+recording".
 
 "Copy from the Arrangement" puts a copy of the timeline clip under the play
 head of the track into the slot. The item is off when the track has no clip
@@ -792,8 +824,7 @@ Click + in a cell." When the full grid is empty and the arrangement has clips,
 Space plays the arrangement and a message tells it.
 
 The slot columns are 120 points wide. When the grid is wider than the view,
-a scroll bar shows at the bottom, and a selected track scrolls into the view. "Duplicate" puts the copy into the slot below. If that slot
-is full or does not exist, a new scene below gets the copy.
+a scroll bar shows at the bottom, and a selected track scrolls into the view.
 
 Colors and marks of a slot:
 
@@ -805,7 +836,7 @@ Colors and marks of a slot:
 | Orange, ■               | Playing. The clip stops at the next grid step. |
 | Red, ●                  | Recording.                                     |
 
-After the clip name: [G], [T] or [R] is the launch mode, ↻ is a follow action.
+After the clip name: [G] or [R] is the launch mode Gate or Repeat, ↻ is a follow action.
 
 Launch modes:
 
@@ -816,15 +847,19 @@ Launch modes:
 | Toggle  | Launch, or stop if the clip plays. | Nothing.                |
 | Repeat  | Launch, and launch again at each grid step while you hold the slot. | Stop. |
 
+New clips have the mode "Toggle": from the window, a recording, a file, the console
+or an AI agent. The clips of older projects, templates and demo songs keep the mode that they
+have ("Trigger" in most of them). A copy of a clip keeps its mode.
+
 ### Select slots with the mouse
 
-- Drag from "+ clip" or "+ file…" of an empty slot over the grid to select a
+- Drag from "+ 4 bars" or "+ file…" of an empty slot over the grid to select a
   rectangle of slots.
 - Shift+drag from any slot, also from a clip. The clip does not move.
 - Shift+click a slot to select the rectangle from the selected slot to it. With
   Shift, a click launches, records and stops nothing.
 - Copy, cut, paste, duplicate and delete the selected slots with the keys (see
-  [Keys](#keys)) or with the slot menu: "Copy", "Duplicate" and "Clear slots" act
+  [Keys](#keys)) or with the slot menu: "Copy", "Duplicate to line N" and "Delete clips" act
   on all selected slots.
 - Drag a clip of the selection to move all selected slots. Ctrl+drag copies them. The
   frames show the new places. If a clip does not fit there (a MIDI clip on an
@@ -833,7 +868,7 @@ Launch modes:
 
 ### Clip launch settings
 
-Open them with "Launch settings…" in the slot menu.
+Open them with "More" → "Launch settings…" in the slot menu.
 
 | Setting        | Function                                                      |
 |----------------|---------------------------------------------------------------|
@@ -857,7 +892,7 @@ all clips stop. When the transport is stopped, nothing starts. Each new set of s
 
 The scene menu: "Launch", "Select", "Insert scene above", "Insert scene
 below", "Duplicate scene" (with its clips), "Move up", "Move down",
-"Rename…", "Color", "Tempo, time signature and follow action…", "MIDI learn:
+"Rename…", "Length", "Color", "Tempo, time signature and follow action…", "MIDI learn:
 launch this scene" and "Remove scene". All scene edits are undo steps.
 
 The name of the selected scene is highlighted. The launch button tells the
@@ -914,11 +949,13 @@ transport cancel the scene follow action.
 | Up, Down               | Move the selected slot to the row above or below. The selected scene follows. In the scene column: select the scene above or below. |
 | Shift+Left, Right, Up, Down | Select a rectangle of slots. The slot before the first Shift move is a corner. See also [Select slots with the mouse](#select-slots-with-the-mouse). |
 | Enter                  | Launch the selected slot (an empty slot stops its track). In the scene column: launch the selected scene. |
+| N                      | New clip in the selected empty slot (audio track: load a file). |
+| R                      | Record into the selected empty slot. On a MIDI clip: start or end the overdub. On a recording: end it at the next bar. |
 | Ctrl+C                 | Copy the selected slots. The empty slots of the rectangle stay in the copy. |
 | Ctrl+X                 | Copy the selected slots, then empty them.            |
 | Ctrl+V                 | Paste the copy with its top left slot at the selected slot. The columns go to the next tracks. Free rows become scenes. The empty slots of the copy do not change the slots under them. |
-| Ctrl+D                 | Put a copy of the selected slots under them. If a slot there is full, new scenes under the rectangle get the copy. |
-| Delete                 | Clear the selected slots. Without a selected slot (a click on a track header or a scene), Delete removes the selected track. |
+| Ctrl+D                 | Put a copy of the selected slots into the next lines with free slots, and select the copy. If there are none, new lines at the end get it. |
+| Delete                 | Clear the selected slots, or cancel the recording of a slot. Without a selected slot (a click on a track header or a scene), Delete removes the selected track. |
 | Ctrl+Shift+L           | Loop this: the transport loop keeps its start and gets the length of the clip of the selected slot (whole beats). The loop turns on. |
 
 Each edit of the selected slots is one undo step. The grid scrolls to the
@@ -1620,8 +1657,8 @@ envelopes of a slot clip.
 - Click the name of a clip (a slot or a timeline clip) to select it. The
   "Clip" tab shows the selected clip.
 - Double-click a clip to select it and to open the "Clip" tab.
-- To make a MIDI clip, click "+ clip" in an empty slot of a MIDI track, or
-  right-click the slot and select "Insert MIDI clip", or right-click an empty place of a MIDI track row in the
+- To make a MIDI clip, click "+ 4 bars" in an empty slot of a MIDI track, or
+  right-click the slot and select "New clip", or right-click an empty place of a MIDI track row in the
   Arrangement view and select "Insert MIDI clip here". The editor opens the
   new clip.
 - After a slot recording, the editor opens the new clip. The setting "Open
@@ -1963,36 +2000,44 @@ the focus, all held notes end.
 
 Make an empty MIDI clip:
 
-- Session view: click "+ clip" in an empty slot of a MIDI track (the text
-  shows when the pointer is on the slot). The slot gets a clip of one bar,
-  and the clip editor opens it. A double-click on "● rec"
-  does the same: the first click starts a recording, the double-click
-  cancels it. A free row under the last scene becomes a scene.
+- Session view: click "+ 4 bars" in an empty slot of a MIDI track, or select the slot and
+  press N. The clip gets the length of its line, the clip editor opens it, and the keys
+  play its track.
+  A free row under the last scene becomes a scene.
 - Arrangement view: double-click an empty place of a MIDI track. The clip
   starts at the grid position and is one bar long (two bars when the snap is
   1 bar or more). In Draw mode ("✏ Draw"), drag on an empty place to draw a
   clip of the drag length. The right-click menu has "Insert MIDI clip here".
-- The first slot of the selected MIDI track without clips always shows
-  "+ clip".
 
 Recording into a clip slot:
 
-1. Move the pointer to an empty slot of a MIDI track. "● rec" shows. The track
-   needs no arm and no selection.
-2. Click "● rec". The recording starts at the
-   next grid step ("◌ Record at grid"). With the transport stopped, the
-   count-in of the "Record ⏷" menu plays first: the slot and the position
-   display show the beats that are left ("3…", "2…", "1…"). Then the
-   transport and the recording start. Without a count-in they start at once.
-3. Play notes. The slot shows the bar that records ("● 3 bars").
-4. Click the slot body again. The recording ends at the next grid step.
-5. The new clip goes into the slot and continues to play in a loop. The clip
-   length is the recording length. The clip editor opens the clip ("Open the
-   clip after a slot recording" in the "Record ⏷" menu, on by default).
+1. Move the pointer to an empty slot of a MIDI track and click "●". Or select the
+   slot and press R. The track needs no arm. Without a MIDI device, play with the computer
+   keyboard: the click turns it on.
+2. From stop, a count-in of one bar plays ("3…", "2…", "1…"), or the longer
+   count-in of the "Record ⏷" menu. Then the other clips of the line and the recording
+   start together.
+3. Play notes. The slot shows the bar and the length: "● bar 2 / 4".
+4. The recording ends by itself at the length of the line. The new clip
+   plays on in a loop without a gap.
+
+- **The line plays already:** the recording starts at the next pass of the line, so
+  bar 1 of your take is bar 1 of the line. The slot shows the beats that are left.
+  When another line plays, the line of the slot starts at the next grid step.
+- **End earlier:** click the slot again. The recording ends at the next bar.
+- **Cancel:** press Delete. Before the start, a click cancels it too.
+- A note that you play a little before the start (up to 1/8 note) is the first note of the
+  clip. A note that you hold over the end stops at the end.
+- A take without notes makes no clip, and a message tells it.
+- "More" → "Record without a length" in the slot menu records from the next grid step until you
+  click the slot again, and does not start the other clips.
+- The clip editor opens the new clip ("Open the clip after a slot recording" in the
+  "Record ⏷" menu, on by default).
 
 From the click to the end of the recording, the keys play the track of the slot,
 also when they are pinned to another track. The notes go only into this slot.
-Then the keys go back to their track. The arm of the tracks does not change.
+Then the keys go back to their track. If they had no track, they stay on this one. The arm
+of the tracks does not change.
 
 Overdub into one clip:
 
@@ -3258,8 +3303,8 @@ the drum machine (default −6 dB).
 ### Step view
 
 A MIDI clip on a drum track opens in the step view in the "Clip" tab. A
-click on "+ clip" in an empty slot of the drum track (or "Insert MIDI clip"
-in the slot menu) makes an empty clip of one bar and opens it. "Steps" and "Piano
+click on "+ 4 bars" in an empty slot of the drum track (or "New clip"
+in the slot menu) makes an empty clip with the length of the line and opens it. "Steps" and "Piano
 roll" above the editor change the view. Both views edit the same notes.
 
 The pads are on the left of the steps (pad 1 at the bottom left). Each pad
@@ -5075,6 +5120,7 @@ Session. `<SCENE>` is a scene number from 1:
 | `renamescene <SCENE> <NAME>`     | Give a scene a new name.                                    |
 | `capture`                        | Make a new scene below the selected scene from the clips that play. |
 | `scenes`                         | Show the scene settings and the clip launch settings.       |
+| `scenelength <SCENE> <BARS>\|auto` | The length of a scene (1 to 128 bars): new clips and recordings get it. `auto`: its longest clip. |
 | `scenetempo <SCENE> <BPM>\|off`  | The tempo that a launch of the scene sets.                  |
 | `samplewarp <TRACK> on\|off\|<BPM>` | The first sample of a sampler follows the project tempo (on: its tempo from the name, the beat or the length). |
 | `cue on\|off\|<DB>`              | The browser preview plays on the outputs 3 and 4 with a volume in dB. |
@@ -5085,7 +5131,7 @@ Session. `<SCENE>` is a scene number from 1:
 | `slotlegato <TRACK> <SCENE> on\|off` | Legato for a slot clip.                                 |
 | `slotvelocity <TRACK> <SCENE> <PERCENT>` | How much the launch velocity sets the clip volume.   |
 | `copyslot <TRACK> <SCENE>`, `pasteslot <TRACK> <SCENE>` | Copy a slot clip, put it into a slot.    |
-| `dupslot <TRACK> <SCENE>`        | Put a copy of a slot clip into the slot below.              |
+| `dupslot <TRACK> <SCENE>`        | Put a copy of a slot clip into the next free slot under it. |
 | `moveslot <TRACK> <SCENE> <TRACK> <SCENE> [copy]` | Move (or copy) a clip to another slot.          |
 | `learnscene <SCENE>\|selected\|up\|down` | Connect the next MIDI button to a scene launch or the scene selection. |
 | `loadslot <TRACK> <SCENE> <PATH>` | Load an audio file into a clip slot (looped). The path can have spaces. |
@@ -5190,14 +5236,14 @@ MIDI:
 | `cc <N> <VALUE>`                 | Send controller N with a value (1: mod wheel, 64: sustain). |
 | `overdub on\|off`                | Record the MIDI input of the armed tracks into the session clips that play. With no armed MIDI track, the keys track records. |
 | `overdubclip <TRACK>:<SCENE>`    | Record the notes that you play into this MIDI clip only. The clip plays. The same command ends the overdub. |
-| `record <TRACK> <SCENE>`         | Record into an empty slot from the next grid step. `launch <TRACK> <SCENE>` ends the recording. |
+| `record <TRACK> <SCENE> [BARS\|open]` | The same as `recslot`. `launch <TRACK> <SCENE>` ends the recording too. |
 | `recquant <Q>`                   | Set the record quantization: `none`, `1/16`, `1/8`, `1/4`, `1`, `2` or `4`. |
 | `params <TRACK>`                 | Show the instrument parameters with their numbers and ranges. |
 | `param <TRACK> <N> <VALUE>`      | Set instrument parameter N, for example `param 10 4 800` (cutoff 800 Hz). |
 | `sample <TRACK>[:<PAD>] <PATH>`  | Load a sample into the sampler of a track, or into a drum pad (1 to 16), for example `sample 11:3 snare.wav`. |
-| `newclip <TRACK>:<SCENE>`        | Put an empty MIDI clip of one bar into a slot.            |
+| `newclip <TRACK>:<SCENE> [BARS]` | Put an empty MIDI clip into a slot. Without BARS it has the length of its scene. |
 | `captureslot <TRACK>:<SCENE>`    | Make a clip in an empty slot of the notes that you played on the track while the transport ran. |
-| `recslot <TRACK>:<SCENE>`        | Record MIDI into an empty slot from the next grid step, after the count-in from stop. `recslot` on the same slot ends the recording. |
+| `recslot <TRACK>:<SCENE> [BARS\|open]` | Launch the scene and record MIDI into an empty slot, after a count-in from stop. It ends by itself after BARS, or after the length of the scene. `recslot` on the same slot ends it at the next bar. `open`: record without a length and without the scene. |
 | `cancelrec <TRACK>`              | Cancel the slot recording of a track: no clip comes of it. |
 | `kit <TRACK> <PATH>`             | Load a drum kit file into the drum machine of a track.    |
 | `savekit <TRACK> <PATH>`         | Save the drum machine of a track as a kit file.           |
@@ -5450,12 +5496,12 @@ during the call. The description of each tool names the main fields of
 | `track_add`, `track_remove`, `track_set` | Add and remove tracks. Name, mute, solo, arm, volume, pan. With `pad`: the mute and the solo of a drum pad. |
 | `track_preset_save`, `track_preset_load` | Save a track without its clips as a preset, and add the track of a preset (the key comes from `browser_search` with the category `tracks`). `messages` names the sends and connections that the project does not have. |
 | `bounce_range` | Render a range (`5-8`, `loop`) of `tracks` to audio tracks below them. `in_place` removes the clips of the range, else the new track is muted. `tail` keeps the sound after the range. It runs in the background: read `rendering` in `project_info`. |
-| `clip_create`, `notes_read`, `notes_write` | Make MIDI clips, and read and write their notes (times in beats). A note of a drum machine can have `pitch_offset`, `pan_offset` and `decay_offset`. |
+| `clip_create`, `notes_read`, `notes_write` | Make MIDI clips (in a slot, the default length is the length of the scene), and read and write their notes (times in beats). A note of a drum machine can have `pitch_offset`, `pan_offset` and `decay_offset`. |
 | `notes_transform` | Change all notes of a clip or the notes with the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp and spread, length, mute, chance, velocity range, drum offset (pitch, pan or decay). |
 | `notes_generate` | Fill a clip or a range with a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. |
 | `scale_set` | Set or remove the project scale. |
 | `clip_groove` | Play a MIDI clip with a groove of the groove pool (live groove), or remove it. |
-| `scene_set` | Change a scene: `name`, `tempo` (0 for none) and `signature` (`3/4`, or `off`). `project_info` gives the tempo and the time signature of each scene. |
+| `scene_set` | Change a scene: `name`, `bars` (its length, 0 for its longest clip), `tempo` (0 for none) and `signature` (`3/4`, or `off`). `project_info` gives the tempo and the time signature of each scene. |
 | `sampler_warp` | Make a sample of a sampler follow the project tempo: `on` (the tempo from the file name, the beat or the length), `bpm` (the original tempo), `mode` (the warp mode), `on: false` for its own speed. `sample` selects a zone sample (1 is the first). |
 | `clip_warp` | Turn warp of an audio clip or a session slot on or off, set the original tempo (`bpm`) or the length in bars (`bars`) and the warp mode. `quantize` ("1/4" to "1/32") with `strength` (0 to 100 %) puts the hits of a timeline clip on the grid. `project_info` gives `warp_bpm`, `warp_mode` and `warp` (one line for people) of each audio clip. |
 | `track_input` | Set the input monitor of a track, record the master output on an audio track (resampling), or let a MIDI track play the notes of another MIDI track (`midi_from_track`). |

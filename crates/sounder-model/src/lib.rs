@@ -36,8 +36,8 @@ pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{
     ClipGroove, DEFAULT_RELEASE, DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel,
     MidiArrangementClip, MidiClip, Note, Random, RecordedEvent, SampleRender, SampleWarp,
-    SampleZone, SamplerSample, controls_from_recording, humanize_notes, legato_notes,
-    notes_from_recording, quantize_notes,
+    SampleZone, SamplerSample, controls_from_recording, early_notes_at_start, humanize_notes,
+    legato_notes, notes_from_recording, quantize_notes,
 };
 pub use plugin::{PRESET_EXTENSION, PluginFormat, PluginParam, PluginPreset, PluginRef};
 pub use project::{
@@ -57,8 +57,8 @@ pub use routing::{
 };
 pub use sections::{Section, SongTime};
 pub use session::{
-    ClipLaunch, FollowAction, FollowKind, LaunchMode, Quantization, SceneModel, SlotClip,
-    SlotModel, SlotState,
+    ClipLaunch, EMPTY_LINE_BARS, FollowAction, FollowKind, LaunchMode, MAX_LINE_BARS, Quantization,
+    SceneModel, SlotClip, SlotModel, SlotState,
 };
 pub use song::{
     CollapsedBox, Groove, GrooveAmounts, Locator, ProjectScale, RAMP_STEP_TICKS, SignatureChange,

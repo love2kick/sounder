@@ -4,7 +4,9 @@
 //! track (see [`super::keys`]) and of the tracks that record into a slot
 //! ([`sounder_engine::Status::Recorded`]). The controller keeps them:
 //!
-//! - A slot recording makes a new looped clip when it ends.
+//! - A slot recording makes a new looped clip when it ends. A recording with a
+//!   length ends by itself: shortly before, a provisional clip goes into the
+//!   graph (not into the project), so that the loop starts with no gap.
 //! - The arrangement recording makes a timeline clip on each armed MIDI
 //!   track when it ends. If the transport loop wrapped during the recording,
 //!   the clip covers the loop range and has the notes of all passes (loop record).
@@ -16,22 +18,43 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sounder_core::midi::{ControlKind, ControlPoint, MidiEvent};
+use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::{Command, FinishedRecording, Quantization, RecordedEvent, TrackId};
 use sounder_model::{
     ClipId, MIN_CLIP_TICKS, MidiArrangementClip, MidiClip, Note, SlotClip, SlotModel,
-    TimelineContent, controls_from_recording, notes_from_recording,
+    TimelineContent, controls_from_recording, early_notes_at_start, notes_from_recording,
 };
 
+use super::lines::check_line_bars;
 use super::{Controller, NoticeKind};
 
 /// The time between two updates of the clips of an overdub.
 const OVERDUB_INTERVAL: Duration = Duration::from_millis(200);
+
+/// The time in seconds before the end of a slot recording when its provisional
+/// clip goes into the graph. The engine reads ahead by the latency of the
+/// devices: the time is longer than that.
+const PREPARE_TIME: f64 = 0.8;
+
+/// A note this many ticks before the start of a slot recording is its first note.
+const EARLY_NOTE_TICKS: f64 = 240.0;
 
 /// The new notes and controller values of an overdub for one slot clip.
 type OverdubContent = (Vec<Note>, Vec<ControlPoint>);
 
 /// A note of the overdub that did not end yet: slot, clip position and velocity.
 type OpenNote = (usize, f64, u8);
+
+/// The length of a new slot recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordLength {
+    /// The length of the line.
+    Line,
+    /// A number of bars.
+    Bars(u32),
+    /// No length: a press ends the recording, and the line does not start.
+    Open,
+}
 
 /// The MIDI recording state of the controller.
 #[derive(Debug)]
@@ -40,6 +63,9 @@ pub(super) struct RecordState {
     quantization: Quantization,
     /// The events of the slot recordings in progress, for each track.
     slots: HashMap<TrackId, Vec<RecordedEvent>>,
+    /// The provisional clips of the slot recordings that end soon: the scene
+    /// index and the clip. The graph has them, the project does not.
+    pub(super) prepared: HashMap<TrackId, (usize, SlotModel)>,
     /// The events of the arrangement recording, for each track.
     takes: HashMap<TrackId, Vec<RecordedEvent>>,
     /// The transport position at the start of the arrangement recording.
@@ -89,6 +115,7 @@ impl Default for RecordState {
         Self {
             quantization: Quantization::Sixteenth,
             slots: HashMap::new(),
+            prepared: HashMap::new(),
             takes: HashMap::new(),
             take_start: 0.0,
             wrapped: false,
@@ -113,11 +140,18 @@ impl RecordState {
     /// Forget all recordings in progress: a new project is open.
     pub(super) fn clear(&mut self) {
         self.slots.clear();
+        self.prepared.clear();
         self.takes.clear();
         self.open.clear();
         self.pending.clear();
         self.pending_timeline.clear();
     }
+}
+
+/// The slot of a recorded clip.
+fn recorded_slot(scene: usize, clip: MidiClip) -> SlotModel {
+    let clip = SlotClip::Midi(Arc::new(clip));
+    SlotModel::new(format!("Rec {}", scene + 1), None, clip)
 }
 
 impl Controller {
@@ -167,8 +201,27 @@ impl Controller {
 
     // --- Slot recording ---
 
-    /// Record MIDI into an empty clip slot from the next grid step. The track gets the
-    /// keys until the recording ends. The arm of the tracks does not change.
+    /// Record MIDI into an empty clip slot for `length`.
+    ///
+    /// # Errors
+    ///
+    /// See [`Controller::record_line`].
+    pub fn record_cell(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        length: RecordLength,
+    ) -> Result<(), String> {
+        match length {
+            RecordLength::Line => self.record_line(track, scene, None),
+            RecordLength::Bars(bars) => self.record_line(track, scene, Some(bars)),
+            RecordLength::Open => self.record_slot(track, scene),
+        }
+    }
+
+    /// Record MIDI into an empty clip slot, without a length, from the next grid
+    /// step. The track gets the keys until the recording ends. The arm of the tracks
+    /// does not change. See [`Controller::record_line`] for a recording that ends by itself.
     ///
     /// With the transport stopped, the count-in of the settings comes first
     /// and the recording starts with the play. A press on the slot ends the
@@ -178,6 +231,56 @@ impl Controller {
     ///
     /// Gives a message if the track is not a MIDI track or the slot is not empty.
     pub fn record_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+        self.start_slot_record(track, scene)?;
+        if !self.settings.playing {
+            self.record.started_transport.push(track);
+            if self.timeline.count_in > 0 {
+                self.send(Command::CountIn(self.timeline.count_in));
+            }
+        }
+        self.send(Command::RecordSlot(track, scene));
+        Ok(())
+    }
+
+    /// Record MIDI into an empty clip slot for `bars` bars, or for the length of
+    /// its line (`None`), while the other clips of the line play.
+    ///
+    /// With the transport stopped, a count-in of at least one bar comes first,
+    /// then the line and the recording start together. In a line that plays, the
+    /// recording starts at the next pass of the line. The recording ends by itself and the
+    /// new clip plays on in a loop. A press on the slot ends it at the next bar.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track is not a MIDI track, the slot is not empty
+    /// or the length is out of range.
+    pub fn record_line(
+        &mut self,
+        track: TrackId,
+        scene: usize,
+        bars: Option<u32>,
+    ) -> Result<(), String> {
+        let line_bars = self.line_bars(scene);
+        let bars = bars.unwrap_or(line_bars);
+        check_line_bars(bars)?;
+        self.start_slot_record(track, scene)?;
+        self.select_scene(scene);
+        self.note_play_owner();
+        self.expect_play();
+        let bar = self.line_bar_ticks(scene);
+        self.send(Command::RecordLine {
+            track,
+            scene,
+            length: f64::from(bars) * bar,
+            line: f64::from(line_bars) * bar,
+            bar,
+            count_in: self.timeline.count_in.max(1),
+        });
+        Ok(())
+    }
+
+    /// Check that a slot can record and forget the last recording of the track.
+    fn start_slot_record(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
         self.check_slot(track, scene)?;
         if !self.project.track(track).is_some_and(|t| t.is_midi()) {
             return Err(format!("Track {track} is not a MIDI track."));
@@ -189,15 +292,7 @@ impl Controller {
             ));
         }
         self.end_clip_overdub();
-        self.record.slots.remove(&track);
-        self.record.started_transport.retain(|t| *t != track);
-        if !self.settings.playing {
-            self.record.started_transport.push(track);
-            if self.timeline.count_in > 0 {
-                self.send(Command::CountIn(self.timeline.count_in));
-            }
-        }
-        self.send(Command::RecordSlot(track, scene));
+        self.forget_slot_record(track);
         Ok(())
     }
 
@@ -206,12 +301,61 @@ impl Controller {
     /// the transport, the transport stops again.
     pub fn cancel_slot_record(&mut self, track: TrackId) {
         self.send(Command::CancelRecord(track));
-        self.record.slots.remove(&track);
-        let len = self.record.started_transport.len();
-        self.record.started_transport.retain(|t| *t != track);
-        if self.record.started_transport.len() != len {
+        if self.forget_slot_record(track) {
             self.stop();
         }
+    }
+
+    /// Forget the events and the provisional clip of the slot recording of a
+    /// track. Tell if the recording started the transport.
+    fn forget_slot_record(&mut self, track: TrackId) -> bool {
+        self.record.slots.remove(&track);
+        if self.record.prepared.remove(&track).is_some() {
+            self.rebuild_graph();
+        }
+        let len = self.record.started_transport.len();
+        self.record.started_transport.retain(|t| *t != track);
+        self.record.started_transport.len() != len
+    }
+
+    /// Put the clip of a slot recording that ends soon into the graph: the
+    /// engine plays it from the end of the recording with no gap. The notes of the
+    /// last moment come with the final clip.
+    pub(super) fn prepare_recordings(&mut self) {
+        let position = self.play_position();
+        let lead = PREPARE_TIME * self.play_tempo() / 60.0 * f64::from(TICKS_PER_QUARTER);
+        let mut ready = Vec::new();
+        for (&track, lane) in &self.session {
+            let (Some(scene), Some(length)) = (lane.recording, lane.record_length) else {
+                continue;
+            };
+            let end = lane.record_start + length;
+            if position + lead < end || self.record.prepared.contains_key(&track) {
+                continue;
+            }
+            if let Some(clip) = self.recorded_slot_clip(track, lane.record_start, end, length) {
+                ready.push((track, (scene, recorded_slot(scene, clip))));
+            }
+        }
+        if !ready.is_empty() {
+            self.record.prepared.extend(ready);
+            self.rebuild_graph();
+        }
+    }
+
+    /// Make the clip of a slot recording from `start` to `end` ticks, `length`
+    /// ticks long. Give `None` without a note.
+    fn recorded_slot_clip(
+        &self,
+        track: TrackId,
+        start: f64,
+        end: f64,
+        length: f64,
+    ) -> Option<MidiClip> {
+        let events = self.record.slots.get(&track)?;
+        let events = early_notes_at_start(events, start, EARLY_NOTE_TICKS);
+        self.recorded_clip(&events, (start, end), length, true)
+            .filter(|clip| !clip.notes().is_empty())
     }
 
     /// The length in ticks of the slot recording of a track that runs, or
@@ -230,6 +374,10 @@ impl Controller {
 
     /// Keep an event of a recording until the recording ends.
     pub(super) fn add_recorded(&mut self, track: TrackId, event: RecordedEvent) {
+        if event.slot {
+            // A recording that waits also takes the events: the first note can come early.
+            (self.record.slots.entry(track).or_default()).push(event);
+        }
         if event.step {
             let record = &mut self.record;
             record.step_count += 1;
@@ -269,16 +417,9 @@ impl Controller {
             }
             return;
         }
-        let slot_recording = self
-            .session
-            .get(&track)
-            .is_some_and(|lane| lane.recording.is_some());
-        let events = if self.timeline.recording && !slot_recording && self.track_records(track) {
-            &mut self.record.takes
-        } else {
-            &mut self.record.slots
-        };
-        events.entry(track).or_default().push(event);
+        if !event.slot && self.timeline.recording && self.track_records(track) {
+            (self.record.takes.entry(track).or_default()).push(event);
+        }
     }
 
     /// Give the events that the keys track and the armed tracks played while the transport
@@ -306,25 +447,26 @@ impl Controller {
     }
 
     fn use_recording(&mut self, track: TrackId, finished: FinishedRecording) {
-        self.record.started_transport.retain(|t| *t != track);
-        let events = self.record.slots.remove(&track).unwrap_or_default();
-        let length = finished.end - finished.start;
-        let Some(clip) = self.recorded_clip(&events, finished.start, finished.end, true) else {
+        let clip = self
+            .recorded_slot_clip(track, finished.start, finished.end, finished.length)
+            .filter(|clip| clip.length() >= 1.0);
+        let prepared = self.record.prepared.remove(&track).is_some();
+        self.forget_slot_record(track);
+        let Some(clip) = clip else {
             self.notice(
                 NoticeKind::Info,
-                format!("Track {track}: no notes recorded."),
+                format!(
+                    "Track {track}, line {}: no notes came, so there is no new clip.",
+                    finished.slot + 1
+                ),
             );
+            if prepared {
+                self.rebuild_graph();
+            }
             return;
         };
-        if length < 1.0 {
-            return;
-        }
         let count = clip.notes().len();
-        let slot = SlotModel::new(
-            format!("Rec {}", finished.slot + 1),
-            None,
-            SlotClip::Midi(Arc::new(clip)),
-        );
+        let slot = recorded_slot(finished.slot, clip);
         if self.project.slot(track, finished.slot).is_none() {
             self.checkpoint("Record MIDI", None);
         }
@@ -345,20 +487,21 @@ impl Controller {
             format!("Track {track}: recorded {count} notes."),
         );
         self.record.recorded.push((track, finished.slot));
-        self.rebuild_graph();
+        self.rebuild_graph_with_edits(&[(track, finished.slot)]);
         if self.settings.playing {
-            // The clip continues at the recording end: its loop starts there.
+            // The clip continues at the recording end: its loop starts there. The
+            // engine started it already if the provisional clip was there.
             self.send(Command::PlaySlotFrom(track, finished.slot, finished.end));
         }
     }
 
-    /// Make a clip from recorded events from `start` to `end` ticks, with the
-    /// recording quantization. Give `None` if the range has no notes and no controller values.
+    /// Make a clip of `length` ticks from recorded events from `start` to `end`
+    /// ticks, with the recording quantization. Give `None` if the range has no notes and no controller values.
     fn recorded_clip(
         &self,
         events: &[RecordedEvent],
-        start: f64,
-        end: f64,
+        (start, end): (f64, f64),
+        length: f64,
         looped: bool,
     ) -> Option<MidiClip> {
         let notes = notes_from_recording(events, start, end);
@@ -366,7 +509,7 @@ impl Controller {
         if notes.is_empty() && controls.is_empty() {
             return None;
         }
-        let mut clip = MidiClip::new(notes, end - start, looped).with_controls(controls);
+        let mut clip = MidiClip::new(notes, length, looped).with_controls(controls);
         if let Some(step) = self.record_step() {
             clip = clip.quantized(step);
         }
@@ -443,7 +586,7 @@ impl Controller {
                 self.record.pass_start.get(&track).copied().unwrap_or(0)
             };
             let events = &takes[&track][first..];
-            let Some(clip) = self.recorded_clip(events, start, end, false) else {
+            let Some(clip) = self.recorded_clip(events, (start, end), end - start, false) else {
                 continue;
             };
             let count = clip.notes().len();
@@ -525,6 +668,10 @@ impl Controller {
         record.pending = std::mem::take(&mut record.pending)
             .into_iter()
             .filter_map(|((track, slot), content)| Some(((track, new(slot)?), content)))
+            .collect();
+        record.prepared = std::mem::take(&mut record.prepared)
+            .into_iter()
+            .filter_map(|(track, (slot, clip))| Some((track, (new(slot)?, clip))))
             .collect();
         record.open = std::mem::take(&mut record.open)
             .into_iter()
@@ -728,7 +875,7 @@ impl Controller {
             };
             let start = (first / bar).floor() * bar;
             let end = ((last.tick + 1.0) / bar).ceil().max(start / bar + 1.0) * bar;
-            if let Some(clip) = self.recorded_clip(&events, start, end, true) {
+            if let Some(clip) = self.recorded_clip(&events, (start, end), end - start, true) {
                 made.push((track, start, end, clip));
             }
         }
@@ -792,7 +939,7 @@ impl Controller {
         let start = (first / bar).floor() * bar;
         let end = ((last.tick + 1.0) / bar).ceil().max(start / bar + 1.0) * bar;
         let clip = self
-            .recorded_clip(&events, start, end, true)
+            .recorded_clip(&events, (start, end), end - start, true)
             .ok_or_else(|| format!("Track {track} has no notes to capture."))?;
         self.record.captured.remove(&track);
         self.checkpoint("Capture MIDI", None);
@@ -868,6 +1015,7 @@ mod tests {
             overdub,
             captured: false,
             step: false,
+            slot: false,
         }
     }
 

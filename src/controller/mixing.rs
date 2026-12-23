@@ -2284,7 +2284,7 @@ mod tests {
             )
             .unwrap();
         }
-        c.insert_midi_clip(a, 0).unwrap();
+        c.insert_midi_clip(a, 0, Some(1)).unwrap();
         c.set_notes(
             ClipRef::Slot(a, 0),
             vec![Note::new(0.0, 960.0, 64, 100)],

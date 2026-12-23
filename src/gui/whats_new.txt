@@ -1,4 +1,7 @@
 Sounder 0.5.0 (2026-12-23)
+Session: click "+ 4 bars" in an empty cell for a clip with the length of its line. The small text under a scene name changes the length.
+"●" in an empty cell records while the line plays, ends by itself and loops. The computer keyboard works. New clips stop with a second click.
+The count-in now ends at each tempo. Before, it waited without an end at some tempos, for example 165 or 180 BPM.
 The Session view plays only its grid: a click on a clip or a scene makes the arrangement silent. "Back to the Arrangement" (Ctrl+B) gives the song back.
 A ▶ in the tab "Session" or "Arrangement" shows what plays. Space in the Session view plays the clips that played last.
 Right-click a drum pad or a row name of the step view: "Mute" and "Solo". Silent pads are dim, a click still plays them. Exports follow the mutes.

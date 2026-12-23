@@ -867,7 +867,7 @@ pub(crate) mod tests {
         let mut c = controller_with_tracks(2);
         let t1 = track(&c, 1);
         c.add_scene("");
-        c.insert_midi_clip(t1, 0).unwrap();
+        c.insert_midi_clip(t1, 0, Some(1)).unwrap();
         let port = c.add_fake_surface(Protocol::LaunchpadX);
         // The programmer mode goes out first.
         let mut out = port.take();

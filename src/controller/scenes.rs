@@ -417,8 +417,8 @@ impl Controller {
         Ok(())
     }
 
-    /// Put a copy of a slot clip into the slot below it. If that slot is full
-    /// or does not exist, a new scene below gets the copy. Give the scene index of the copy.
+    /// Put a copy of a slot clip into the next free slot under it (see
+    /// [`Controller::duplicate_slots`]). Give the scene index of the copy.
     ///
     /// # Errors
     ///
@@ -428,9 +428,26 @@ impl Controller {
         self.duplicate_slots(&[track], scene..scene + 1)
     }
 
+    /// Give the first row where a copy of the slots of `tracks` in the rows `rows` goes:
+    /// the next rows under them where no clip is in the way. Rows under the
+    /// last scene are always free.
+    pub fn duplicate_row(&self, tracks: &[TrackId], rows: Range<usize>) -> usize {
+        let block = self.slot_block(tracks, rows.clone());
+        let free = |first: usize| {
+            tracks.iter().zip(&block).all(|(&track, column)| {
+                (column.iter().enumerate()).all(|(offset, slot)| {
+                    slot.is_none() || self.project.slot(track, first + offset).is_none()
+                })
+            })
+        };
+        let last = self.project.scenes().len().max(rows.end);
+        (rows.end..last).find(|&row| free(row)).unwrap_or(last)
+    }
+
     /// Put a copy of the slots of `tracks` in the rows `rows` under them, as
-    /// one undo step. If a slot there is full or does not exist, new scenes
-    /// under the rows get the copy. Give the first row of the copy.
+    /// one undo step. The copy goes to the next rows with free slots (see
+    /// [`Controller::duplicate_row`]): it replaces no clip and moves no scene. New
+    /// scenes come only at the end. Give the first row of the copy.
     ///
     /// # Errors
     ///
@@ -441,43 +458,34 @@ impl Controller {
         rows: Range<usize>,
     ) -> Result<usize, String> {
         let block = self.slot_block(tracks, rows.clone());
-        if block.iter().flatten().all(Option::is_none) {
+        let last = block
+            .iter()
+            .filter_map(|c| c.iter().rposition(Option::is_some));
+        let Some(last) = last.max() else {
             return Err("The selected slots are empty. Select a clip first.".to_owned());
-        }
-        let below = rows.end;
-        let height = rows.len();
-        let free = below + height <= self.project.scenes().len()
-            && tracks.iter().all(|&track| {
-                (below..below + height).all(|row| self.project.slot(track, row).is_none())
-            });
-        let map = scene_map(self.project.scenes().len(), |order| {
-            if !free {
-                order.splice(below..below, std::iter::repeat_n(None, height));
-            }
-        });
+        };
+        let first = self.duplicate_row(tracks, rows.clone());
         self.checkpoint(
-            if height * tracks.len() == 1 {
+            if rows.len() * tracks.len() == 1 {
                 "Duplicate clip"
             } else {
                 "Duplicate clips"
             },
             None,
         );
-        if !free {
-            for row in below..below + height {
-                let name = format!("Scene {}", self.project.scenes().len() + 1);
-                self.project.insert_scene(row, SceneModel::new(name));
-            }
+        while self.project.scenes().len() <= first + last {
+            let name = format!("Scene {}", self.project.scenes().len() + 1);
+            self.project.add_scene(name);
         }
         for (&track, column) in tracks.iter().zip(block) {
             for (offset, slot) in column.into_iter().enumerate() {
                 if slot.is_some() {
-                    let _ = self.project.set_slot(track, below + offset, slot);
+                    let _ = self.project.set_slot(track, first + offset, slot);
                 }
             }
         }
-        self.rebuild_after_scene_change(map);
-        Ok(below)
+        self.rebuild_graph();
+        Ok(first)
     }
 
     /// Give the slots of `tracks` in the rows `rows`: one column for each track.
@@ -672,7 +680,7 @@ impl Controller {
     }
 
     /// Change a scene as one undo step and compile the graph again.
-    fn change_scene(
+    pub(super) fn change_scene(
         &mut self,
         scene: usize,
         label: &str,
@@ -956,7 +964,7 @@ mod tests {
         assert!(!controller.add_scenes_until(2));
         assert_eq!(names(&controller), ["Scene 1", "Scene 2", "Scene 3"]);
         assert_eq!(controller.history.len(), steps + 1);
-        controller.insert_midi_clip(track, 2).unwrap();
+        controller.insert_midi_clip(track, 2, Some(1)).unwrap();
         controller.undo().unwrap();
         controller.undo().unwrap();
         assert!(controller.project().scenes().is_empty());
