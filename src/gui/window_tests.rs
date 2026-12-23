@@ -30,6 +30,7 @@ mod line_light;
 mod lines;
 mod mixer;
 mod notes_editor;
+mod pad_lights;
 mod pad_mutes;
 #[cfg(target_os = "linux")]
 mod plugin_windows;

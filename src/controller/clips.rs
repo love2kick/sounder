@@ -199,6 +199,22 @@ impl Controller {
         Ok(id)
     }
 
+    /// The MIDI clip that a track plays now: a clip of the Session view or of
+    /// the arrangement, or `None`.
+    pub fn playing_midi_clip(&self, track: TrackId) -> Option<ClipRef> {
+        let model = self.project.track(track)?;
+        let position = self.play_position();
+        let slot = self.lane_status(track).and_then(|lane| lane.playing);
+        let slot = slot.map(|scene| ClipRef::Slot(track, scene));
+        let timeline = model.clips.iter().find(|clip| {
+            matches!(&clip.content, TimelineContent::Midi(midi)
+                if (midi.start..midi.start + midi.length).contains(&position))
+        });
+        let timeline = timeline.map(|clip| ClipRef::Timeline(clip.id));
+        let mut plays = slot.into_iter().chain(timeline);
+        plays.find(|&clip| self.clip_play_position(clip).is_some())
+    }
+
     /// The play position in the content of a clip in ticks, or `None` if the
     /// clip does not play now.
     ///

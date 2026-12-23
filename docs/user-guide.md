@@ -1862,7 +1862,7 @@ Mouse in the notes:
 | Mouse wheel                  | Scroll the pitches. Shift: scroll the time. Ctrl: zoom the time. Ctrl+Shift: change the row height (6 to 24 points). |
 
 On a track with a drum machine, the keys show the number and the name of each
-pad, for example "1 Kick". A drum clip without a saved view opens with the 16
+pad, for example "1 Kick". A key lights when its pad plays. A drum clip without a saved view opens with the 16
 pads in view. In a low detail area it opens with the first pads: scroll for
 the others.
 
@@ -3375,6 +3375,17 @@ The pad view (device panel of a drum track):
 - The factory presets "Industrial kit", "Hardcore kit", "Electro kit" and
   "Acoustic-ish kit" load the kits in `demo/kits`: the pad values and the
   samples of all pads. The samples load in the background.
+- One drum machine plays all MIDI clips of its track, in the Session view and in the
+  arrangement. A change of a pad, a mute or a solo acts on all of them, whatever clip is open in the
+  editor. Two drum tracks have two drum machines: a mute on one track does not change the other.
+- A pad lights in yellow for a short time when it plays: from any clip of the track, from the
+  arrangement, the keys, a MIDI device, note repeat or a click. The light shows the real hits, at the
+  time when you hear them: a muted pad, a note that the chance drops and a pad without a
+  sample do not light. The step view, its row names and the keys of the piano roll have the
+  same light. A frozen track plays its audio, so its pads do not light. The mute of the track does
+  not change the lights.
+- A small mark at the bottom right of a pad tells which clips use it. A dot: the clip that is open
+  in the clip editor. A ring: only other clips of the track. No mark: no clip has a note for the pad.
 - To play the pads with the computer keyboard, select the drum track and press
   `Z` one time: the `A` key plays C2 (pad 1).
 
@@ -3450,7 +3461,13 @@ name. A header row above the steps names the columns: "Row" (the pad names),
   The note ends at the release, so note repeat stops too. The selected row
   has a blue name, and the lane under the steps shows it.
 - Drop a sample from the browser or the file manager on a pad to load it.
-- A pad lights for a short time when a note of the clip plays it.
+- The row above the steps names the track and its drum machine, for example
+  "3 Kit B · Drum machine". The pads belong to this track.
+- The pads and the row names light for each clip of the track that plays, and the pads have the
+  marks of the clips that use them (see "Drum machine").
+- While another clip of the track plays, the same row tells it, for example "Playing: Verse
+  beat · scene 2". Click this text to open that clip. The green border of the step that plays shows only for
+  the open clip.
 - The pad parameters, the kit buttons and the pad chains stay in the
   "Devices" tab.
 

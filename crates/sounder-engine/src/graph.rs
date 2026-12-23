@@ -1960,6 +1960,21 @@ impl RenderGraph {
         }
     }
 
+    /// Give the drum pads that started a hit since the last call to `report`,
+    /// for each track with a hit: bit `n` is pad `n` (from 0).
+    pub(crate) fn take_pad_hits(&mut self, mut report: impl FnMut(TrackId, u16)) {
+        for track in &mut self.tracks {
+            if let Some(node) = &mut track.instrument
+                && node.kind == InstrumentKind::Drums
+            {
+                let hits = node.instrument.take_pad_hits();
+                if hits != 0 {
+                    report(track.id, hits);
+                }
+            }
+        }
+    }
+
     /// Send the output of device `id` to the spectrum queue `scope`.
     ///
     /// # Errors

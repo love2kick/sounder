@@ -280,6 +280,26 @@ fn map_banner(
     }
 }
 
+/// Show the drum track of a clip and its instrument in the clip editor, for
+/// example "3 Kit B · Drum machine": two drum machines look the same else.
+pub fn drum_owner(ui: &mut Ui, controller: &Controller, track: TrackId) {
+    let project = controller.project();
+    let target = ChannelTarget::Track(track);
+    color_bar(ui, channel_color(project, target), 14.0);
+    let instrument = instrument_text(controller, track).unwrap_or_default();
+    let name = channel_name(project, target);
+    // A long name leaves room for the clip that plays.
+    let width = ui.available_width() * 0.6;
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        let text = RichText::new(format!("{name} · {instrument}")).strong();
+        ui.add(eframe::egui::Label::new(text).truncate()).hint(
+            "The track of this clip and its drum machine. All clips of the track play this drum \
+             machine: a mute or a change of a pad acts on all of them.",
+        );
+    });
+}
+
 /// Show the title of a clip in the title row of the detail area: the color
 /// of its track, the track, the clip and the devices of the track, for
 /// example "3 Bass · Chords · Synth · 2 effects".
@@ -762,6 +782,19 @@ fn channel_color(project: &Project, target: ChannelTarget) -> eframe::egui::Colo
     }
 }
 
+/// Give the instrument of a MIDI track with its preset, for example "Drum
+/// machine (Tight)", or `None` for the other tracks.
+fn instrument_text(controller: &Controller, track: TrackId) -> Option<String> {
+    let model = (controller.project().track(track)).filter(|t| t.is_midi())?;
+    Some(model.instrument.as_ref().map_or_else(
+        || "no instrument".to_owned(),
+        |i| match controller.preset_name(Owner::Instrument(track)) {
+            Some(preset) => format!("{} ({preset})", i.name()),
+            None => i.name().to_owned(),
+        },
+    ))
+}
+
 /// Give the short description of a channel: the instrument (with the preset) and the effect count.
 fn channel_summary(controller: &Controller, target: ChannelTarget) -> String {
     let project = controller.project();
@@ -772,15 +805,7 @@ fn channel_summary(controller: &Controller, target: ChannelTarget) -> String {
         n => format!("{n} effects"),
     };
     let instrument = match target {
-        ChannelTarget::Track(id) => project.track(id).filter(|t| t.is_midi()).map(|t| {
-            t.instrument.as_ref().map_or_else(
-                || "no instrument".to_owned(),
-                |i| match controller.preset_name(Owner::Instrument(id)) {
-                    Some(preset) => format!("{} ({preset})", i.name()),
-                    None => i.name().to_owned(),
-                },
-            )
-        }),
+        ChannelTarget::Track(id) => instrument_text(controller, id),
         _ => None,
     };
     match instrument {

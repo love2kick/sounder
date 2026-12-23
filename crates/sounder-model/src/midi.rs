@@ -606,6 +606,18 @@ pub struct MidiArrangementClip {
     pub offset: f64,
 }
 
+impl MidiArrangementClip {
+    /// Tell if the clip plays the content position `tick`: a trim or a split
+    /// can leave a part of the content out.
+    pub fn reaches(&self, tick: f64) -> bool {
+        let end = self.offset + self.length;
+        let repeated = end - self.clip.length();
+        let start = self.clip.loop_start();
+        (self.offset..end).contains(&tick)
+            || (self.clip.looped && repeated > 0.0 && (start..start + repeated).contains(&tick))
+    }
+}
+
 /// A MIDI event that the engine recorded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RecordedEvent {
@@ -990,6 +1002,24 @@ mod tests {
             chance: FULL_CHANCE,
             ..Default::default()
         }
+    }
+
+    /// D-3: a trimmed clip plays only a part of its content, and a loop
+    /// repeats from the loop start.
+    #[test]
+    fn an_arrangement_clip_reaches_the_content_that_it_plays() {
+        let clip = |looped, offset, length| MidiArrangementClip {
+            clip: Arc::new(MidiClip::new(Vec::new(), 1_000.0, looped)),
+            start: 5_000.0,
+            length,
+            offset,
+        };
+        let reaches = |clip: MidiArrangementClip| [0.0, 300.0, 999.0].map(|t| clip.reaches(t));
+        assert_eq!(reaches(clip(false, 0.0, 1_000.0)), [true, true, true]);
+        assert_eq!(reaches(clip(false, 0.0, 300.0)), [true, false, false]);
+        assert_eq!(reaches(clip(false, 300.0, 700.0)), [false, true, true]);
+        assert_eq!(reaches(clip(true, 500.0, 600.0)), [true, false, true]);
+        assert_eq!(reaches(clip(true, 500.0, 5_000.0)), [true, true, true]);
     }
 
     #[test]

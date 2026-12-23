@@ -755,6 +755,14 @@ limit: a first test with `alsa:null` (a device that never waits) got
   compressor, multiband, limiter) give their gain reduction through
   `Device::gain_reduction`, the built-in instruments give their voices through
   `Instrument::active_voices` (a plugin gives 0).
+- The pad lights of the drum machine: `DrumMachine::trigger` sets a bit for each
+  hit that sounds, so the mutes, the solos and the chances apply. After each graph block
+  the engine takes the bits (`Instrument::take_pad_hits`) and sends
+  `Status::PadHits` only for a track with a hit, with the time of the block and the latency of
+  the graph. `Controller::pad_lights` adds the output latency and lights a pad
+  for 80 ms. While the transport stops, a hit wakes the window, and the view asks for the frame that ends the light.
+- The marks of the pads (`Controller::pad_use`) come from the notes of all clips of
+  the track. The view keeps them until the project revision or the open clip changes.
 - The spectrum display: `Command::SetScope(device)` gives one fixed queue
   (`rtrb`, 8192 samples) to one effect device. The device pushes the mono sum
   of its output. The engine takes the queue back before an old graph goes to

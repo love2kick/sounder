@@ -141,6 +141,12 @@ pub trait Instrument: Device {
     fn active_voices(&self) -> usize {
         0
     }
+
+    /// Give the drum pads that started a hit since the last call: bit `n` is
+    /// pad `n` (from 0). Only the drum machine tells it: the default is 0.
+    fn take_pad_hits(&mut self) -> u16 {
+        0
+    }
 }
 
 /// The controller state of a built-in instrument: pitch bend, mod wheel and sustain pedal.

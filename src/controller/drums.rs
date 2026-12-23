@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use sounder_dsp::drums::{self, NOTE, PADS, PadMutes, VOLUME, mute_param, pad_param, solo_param};
 use sounder_model::{
-    InstrumentKind, MidiClip, Note, SamplerSample, SlotClip, SlotModel, StepSettings, TrackId,
+    InstrumentKind, MidiClip, Note, SamplerSample, SlotClip, SlotModel, StepSettings,
+    TimelineContent, TrackId,
 };
 
 use sounder_engine::Command;
@@ -15,7 +16,60 @@ use super::{ClipRef, Controller, NoticeKind};
 use crate::importer::ImportKind;
 use crate::kit::{self, Kit};
 
+/// Which clips of a track have notes for a drum pad.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PadUse {
+    /// No clip.
+    #[default]
+    None,
+    /// Only clips that are not open in the editor.
+    Other,
+    /// The clip that is open in the editor.
+    Open,
+}
+
 impl Controller {
+    /// Tell for each pad of the drum machine of a track which clips of the
+    /// Session view and of the arrangement have notes for it. `open` is the
+    /// clip of the editor: it can be a clip of another track.
+    ///
+    /// It reads all notes of the track: keep the result until the project
+    /// changes.
+    pub fn pad_use(&self, track: TrackId, open: Option<ClipRef>) -> [PadUse; PADS] {
+        let mut pads = [PadUse::None; PADS];
+        let (Some(notes), Some(model)) = (self.pad_notes(track), self.project.track(track)) else {
+            return pads;
+        };
+        let mut mark = |clip: ClipRef, pitch: u8| {
+            let kind = if open == Some(clip) {
+                PadUse::Open
+            } else {
+                PadUse::Other
+            };
+            // The lowest pad plays a note that two pads have.
+            if let Some(pad) = notes.iter().position(|&note| note == pitch)
+                && pads[pad] != PadUse::Open
+            {
+                pads[pad] = kind;
+            }
+        };
+        for (scene, slot) in model.slots.iter().enumerate() {
+            if let Some(midi) = slot.as_ref().and_then(|slot| slot.clip.midi()) {
+                for note in midi.notes() {
+                    mark(ClipRef::Slot(track, scene), note.pitch);
+                }
+            }
+        }
+        for clip in &model.clips {
+            if let TimelineContent::Midi(midi) = &clip.content {
+                for note in midi.clip.notes().iter().filter(|n| midi.reaches(n.start)) {
+                    mark(ClipRef::Timeline(clip.id), note.pitch);
+                }
+            }
+        }
+        pads
+    }
+
     /// Give the MIDI note of each pad of the drum machine of a track, or `None`
     /// if the track has no drum machine.
     pub fn pad_notes(&self, track: TrackId) -> Option<[u8; PADS]> {
@@ -415,6 +469,76 @@ impl Controller {
 mod tests {
     use super::*;
     use crate::controller::{InstrumentChoice, NewTrack};
+
+    /// D-3: the use of the pads comes from all clips of the track, only from
+    /// the part of a clip that plays, and only for a drum machine.
+    #[test]
+    fn pad_use_reads_the_clips_of_the_track() {
+        let mut controller = crate::controller::offline_controller();
+        let kind = |kind| NewTrack::Midi(Some(InstrumentChoice::Builtin(kind)));
+        let track = controller
+            .add_track(kind(InstrumentKind::Drums), None)
+            .unwrap();
+        let synth = controller
+            .add_track(kind(InstrumentKind::Synth), None)
+            .unwrap();
+        controller.add_scene("one");
+        controller.insert_midi_clip(track, 0, Some(1)).unwrap();
+        let slot = ClipRef::Slot(track, 0);
+        let hit = |start: f64, pad: u8| Note::new(start, 120.0, drums::FIRST_NOTE + pad, 100);
+        let notes = vec![hit(0.0, 0), hit(960.0, 1), hit(0.0, 40)];
+        controller.set_notes(slot, notes, "Notes").unwrap();
+        let song = controller
+            .insert_timeline_midi_clip(track, 0.0, 3_840.0)
+            .unwrap();
+        let clip = ClipRef::Timeline(song);
+        let notes = vec![hit(0.0, 0), hit(2_880.0, 2)];
+        controller.set_notes(clip, notes, "Notes").unwrap();
+
+        let used = |controller: &Controller, open| controller.pad_use(track, open)[..4].to_vec();
+        use PadUse::{None as No, Open, Other};
+        assert_eq!(used(&controller, Some(slot)), [Open, Open, Other, No]);
+        assert_eq!(used(&controller, Some(clip)), [Open, Other, Open, No]);
+        assert_eq!(used(&controller, None), [Other, Other, Other, No]);
+        let gone = ClipRef::Slot(synth, 0);
+        assert_eq!(used(&controller, Some(gone)), [Other, Other, Other, No]);
+        controller.trim_clip_end(song, 1_920.0).unwrap();
+        assert_eq!(used(&controller, None), [Other, Other, No, No]);
+        assert_eq!(controller.pad_use(synth, None), [No; PADS]);
+        assert_eq!(controller.pad_lights(synth).lit, [false; PADS]);
+    }
+
+    /// D-2: the clip that a track plays, for the line of the clip editor.
+    #[test]
+    fn the_playing_clip_is_of_the_grid_or_of_the_arrangement() {
+        use sounder_engine::{LaneStatus, Source};
+        let mut controller = crate::controller::offline_controller();
+        let drums = NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Drums)));
+        let track = controller.add_track(drums, None).unwrap();
+        controller.add_scene("one");
+        controller.insert_midi_clip(track, 0, Some(1)).unwrap();
+        let song = controller
+            .insert_timeline_midi_clip(track, 3_840.0, 3_840.0)
+            .unwrap();
+        assert_eq!(controller.playing_midi_clip(track), None, "nothing plays");
+        let lane = |playing: Option<usize>, arrangement| LaneStatus {
+            playing,
+            arrangement,
+            ..LaneStatus::default()
+        };
+        controller.report_lane_for_tests(track, lane(None, true));
+        for (position, clip) in [(0.0, None), (4_000.0, Some(ClipRef::Timeline(song)))] {
+            controller.settings.position = position;
+            controller.report_source_for_tests(Source::Arrangement, true, position);
+            assert_eq!(controller.playing_midi_clip(track), clip);
+        }
+        controller.report_lane_for_tests(track, lane(Some(0), false));
+        controller.report_source_for_tests(Source::Grid, true, 4_000.0);
+        let slot = Some(ClipRef::Slot(track, 0));
+        assert_eq!(controller.playing_midi_clip(track), slot);
+        controller.report_lane_for_tests(track, lane(None, false));
+        assert_eq!(controller.playing_midi_clip(track), None);
+    }
 
     #[test]
     fn drum_track_has_pad_notes_and_steps_edit_clip() {

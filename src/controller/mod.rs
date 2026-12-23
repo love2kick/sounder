@@ -91,6 +91,7 @@ pub use clipboard::{bars_text, clips_word};
 pub use clips::MAX_CLIP_BARS;
 pub use devices::DeviceChoice;
 pub use drop_plan::DropPlan;
+pub use drums::PadUse;
 pub use feedback::VoiceTime;
 pub use load::{CpuLoad, LoadLevel, percent, whole};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
@@ -1688,6 +1689,11 @@ impl Controller {
                 Status::Instrument(track, status) => {
                     self.feedback.instrument(track, status);
                     displays.push((track, status.display));
+                }
+                Status::PadHits(track, hits) => {
+                    let latency = audio.output.latency_nanos();
+                    let now = self.midi.clock().now();
+                    self.feedback.pad_hits(track, hits, latency, now);
                 }
                 Status::Scene(scene) => reports.push(Report::Scene(scene)),
                 Status::Transport(tempo, signature) => {

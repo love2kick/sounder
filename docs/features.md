@@ -29,7 +29,7 @@ works inside.
   each step, clip envelopes, warp markers and
   audio edits.
 - **Instruments**: Synth v2, the classic synth, the sampler with zones, the
-  drum machine with a step sequencer and kits, the external instrument, and
+  drum machine with a step sequencer, kits and pads that light for each clip, the external instrument, and
   five Sounder synths (Sketch, Mono, Supernova, FM6, Workstation) with the
   Mod kit. Sounder Patch is a modular patch system for instruments and
   effects.

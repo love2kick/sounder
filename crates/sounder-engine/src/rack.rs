@@ -788,6 +788,13 @@ impl Instrument for Rack {
         }
     }
 
+    fn take_pad_hits(&mut self) -> u16 {
+        match &mut self.source {
+            Source::Drums(machine) => machine.take_pad_hits(),
+            Source::Effects | Source::Instruments => 0,
+        }
+    }
+
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }

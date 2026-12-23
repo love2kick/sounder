@@ -10,16 +10,23 @@
 //! One instrument at a time sends its output samples too: the synth panel
 //! shows them as a scope and a spectrum.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use sounder_engine::{Command, DeviceId, DeviceKind, DeviceStatus, InstrumentStatus, TrackId};
+use sounder_dsp::drums::PADS;
+use sounder_engine::{
+    Command, DeviceId, DeviceKind, DeviceStatus, InstrumentStatus, PadHits, TrackId,
+};
 use sounder_ui::spectrum::Spectrum;
 
 use super::Controller;
 
 /// The time that the MIDI activity mark stays on after a note start.
 const ACTIVITY_HOLD: Duration = Duration::from_millis(150);
+
+/// The nanoseconds that a drum pad lights after its hit: some frames of the
+/// window, and shorter than a 1/16 note at 180 BPM.
+const PAD_LIGHT: u64 = 80_000_000;
 
 /// The time between two spectrum analyses.
 const SPECTRUM_INTERVAL: Duration = Duration::from_millis(30);
@@ -49,6 +56,39 @@ pub struct VoiceTime {
     pub on: f32,
     /// The time since the note end in seconds, or `None` while the note is held.
     pub off: Option<f32>,
+}
+
+/// The lights of the pads of a drum machine (see [`Controller::pad_lights`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PadLights {
+    /// The pads that light now.
+    pub lit: [bool; PADS],
+    /// The time until the next light goes on or off, or `None` without one.
+    pub change: Option<Duration>,
+}
+
+impl PadLights {
+    /// Give the lights at `now` (nanoseconds on the engine clock): a pad
+    /// lights when its hit is audible, `latency` nanoseconds after the time of
+    /// the hit, for [`PAD_LIGHT`].
+    fn at(hits: &VecDeque<PadHits>, latency: u64, now: u64) -> Self {
+        let mut lights = Self::default();
+        for hit in hits {
+            let on = hit.time + latency;
+            let off = on + PAD_LIGHT;
+            if now >= off {
+                continue;
+            }
+            if now >= on {
+                for (pad, lit) in lights.lit.iter_mut().enumerate() {
+                    *lit |= hit.pads & (1 << pad) != 0;
+                }
+            }
+            let next = Duration::from_nanos(if now < on { on - now } else { off - now });
+            lights.change = Some(lights.change.map_or(next, |change| change.min(next)));
+        }
+        lights
+    }
 }
 
 /// The start and the end of a note for the voice playheads.
@@ -115,6 +155,8 @@ pub(crate) struct Feedback {
     notes: HashMap<TrackId, Instant>,
     /// The notes of each MIDI track for the voice playheads.
     spans: HashMap<TrackId, Vec<NoteSpan>>,
+    /// The last hits of the drum machine of each track, for the pad lights.
+    pads: HashMap<TrackId, VecDeque<PadHits>>,
     /// The device of the spectrum display.
     scope: Option<DeviceId>,
     spectrum: Spectrum,
@@ -143,6 +185,7 @@ impl Default for Feedback {
             instruments: HashMap::new(),
             notes: HashMap::new(),
             spans: HashMap::new(),
+            pads: HashMap::new(),
             scope: None,
             spectrum: Spectrum::default(),
             pitch: None,
@@ -180,6 +223,14 @@ impl Feedback {
         if let Some(status) = self.devices.get_mut(&id) {
             status.loudness = status.loudness.map(|_| sounder_engine::Loudness::default());
         }
+    }
+
+    /// Keep the hits of a drum machine, and forget the hits whose lights are
+    /// over at `now` with the output latency `latency` (nanoseconds).
+    pub(crate) fn pad_hits(&mut self, track: TrackId, hits: PadHits, latency: u64, now: u64) {
+        let pads = self.pads.entry(track).or_default();
+        pads.retain(|old| old.time + latency + PAD_LIGHT > now);
+        pads.push_back(hits);
     }
 
     /// Keep the meter values of an instrument.
@@ -245,6 +296,31 @@ impl Controller {
                 off: span.off.map(|off| now.duration_since(off).as_secs_f32()),
             })
             .collect()
+    }
+
+    /// Give the lights of the pads of the drum machine of a track: the pads
+    /// that sound now, whatever plays them (a clip, the arrangement, the keys
+    /// or a click). A track without a drum machine has no light.
+    pub fn pad_lights(&self, track: TrackId) -> PadLights {
+        let Some(hits) = self.feedback.pads.get(&track) else {
+            return PadLights::default();
+        };
+        let latency = self.output_latency();
+        PadLights::at(hits, latency, self.midi.clock().now())
+    }
+
+    /// The latency of the audio output in nanoseconds, 0 without an output.
+    fn output_latency(&self) -> u64 {
+        (self.audio.as_ref()).map_or(0, |audio| audio.output.latency_nanos())
+    }
+
+    /// Keep a hit of `pads` (bit `n` is pad `n`) now as a report of the
+    /// engine, for window tests without an audio device.
+    #[cfg(test)]
+    pub(crate) fn report_pads(&mut self, track: TrackId, pads: u16) {
+        let now = self.midi.clock().now();
+        let hits = PadHits { pads, time: now };
+        self.feedback.pad_hits(track, hits, 0, now);
     }
 
     /// Tell if a note started on a MIDI track a short time ago.
@@ -373,9 +449,9 @@ impl Controller {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use sounder_engine::{DeviceId, InstrumentStatus, TrackId};
+    use sounder_engine::{DeviceId, InstrumentStatus, PadHits, TrackId};
 
-    use super::{RELEASED_KEEP, update_spans};
+    use super::{PadLights, RELEASED_KEEP, update_spans};
 
     use crate::controller::offline_controller;
 
@@ -394,6 +470,34 @@ mod tests {
         feedback.instrument_samples.extend([0.0, 0.3, -0.2]);
         feedback.push_wave(start);
         assert!(feedback.wave_live);
+    }
+
+    /// D-2: a pad lights when its hit is audible, not when the engine makes
+    /// it, and each hit has its own time.
+    #[test]
+    fn pads_light_while_the_hit_is_audible() {
+        const MS: u64 = 1_000_000;
+        let mut feedback = super::Feedback::default();
+        let track = TrackId(3);
+        let hit = |pads, ms: u64| PadHits {
+            pads,
+            time: ms * MS,
+        };
+        feedback.pad_hits(track, hit(0b01, 100), 50 * MS, 100 * MS);
+        feedback.pad_hits(track, hit(0b11, 200), 50 * MS, 200 * MS);
+        let at = |feedback: &super::Feedback, ms: u64| {
+            let lights = PadLights::at(&feedback.pads[&track], 50 * MS, ms * MS);
+            let change = lights.change.map(|c| c.as_millis() as u64);
+            (lights.lit[0], lights.lit[1], change)
+        };
+        assert_eq!(at(&feedback, 149), (false, false, Some(1)));
+        assert_eq!(at(&feedback, 150), (true, false, Some(80)));
+        assert_eq!(at(&feedback, 229), (true, false, Some(1)));
+        assert_eq!(at(&feedback, 230), (false, false, Some(20)));
+        assert_eq!(at(&feedback, 250), (true, true, Some(80)));
+        assert_eq!(at(&feedback, 330), (false, false, None), "no more frames");
+        feedback.pad_hits(track, hit(0b1, 400), 50 * MS, 400 * MS);
+        assert_eq!(feedback.pads[&track].len(), 1, "the old hits are gone");
     }
 
     #[test]

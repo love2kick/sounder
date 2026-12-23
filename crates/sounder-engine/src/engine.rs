@@ -323,12 +323,28 @@ pub enum Status {
     Device(DeviceId, DeviceStatus),
     /// The meter values of the instrument of a MIDI track over the last meter interval.
     Instrument(TrackId, InstrumentStatus),
+    /// Pads of the drum machine of a track started a hit. The engine sends it
+    /// at once, only with a hit.
+    PadHits(TrackId, PadHits),
     /// A resample recording wrote its first frame: the play position of
     /// that frame in ticks.
     ResampleStarted(f64),
     /// The loudness of the master output over the last meter interval. The
     /// meter runs while the transport plays and starts again at each play start.
     MasterLoudness(Loudness),
+}
+
+/// The hits of the drum machine of a track in one graph block (at most
+/// [`MAX_BLOCK`] frames): the notes that sound, after the MIDI effects, the
+/// chances, the mutes and the solos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PadHits {
+    /// The pads: bit `n` is pad `n` (from 0).
+    pub pads: u16,
+    /// The time of the hits on the engine clock in nanoseconds, with the
+    /// latency of the graph, exact to one graph block. As for
+    /// [`BlockStatus::time`], the hits are audible one output latency later.
+    pub time: u64,
 }
 
 /// The meter values of an effect device for the UI thread.
@@ -857,6 +873,8 @@ impl Engine {
         let samples_per_tick = self.transport.samples_per_tick();
         let mut peak = 0.0_f32;
         let mut done = 0;
+        // Tells if the window must show something new (see [`Engine::set_wake`]).
+        let mut news = false;
         while done < block_frames {
             // A change of the source and a scene event end the graph block
             // before their frame: the next block starts with the event, so all
@@ -958,6 +976,13 @@ impl Engine {
                 &mut self.midi_output,
                 self.pool.as_deref().filter(|_| self.pool_on),
             );
+            let ahead = done + self.graph.latency() as usize;
+            let time = now + (ahead as f64 * NANOS_PER_SECOND / self.sample_rate) as u64;
+            let status = &mut self.status;
+            self.graph.take_pad_hits(|track, pads| {
+                news = true;
+                let _ = status.push(Status::PadHits(track, PadHits { pads, time }));
+            });
             let playing = self.block_transports[0].playing && !scrubbing;
             if playing {
                 if !self.was_playing {
@@ -1045,7 +1070,6 @@ impl Engine {
         // status that the window must show wakes it.
         let changed = block_playing != self.status_playing;
         self.status_playing = block_playing;
-        let mut news = false;
         // A full queue means the UI thread is slow. Drop the message. The next block sends a new one.
         let _ = self.status.push(Status::Block(BlockStatus {
             peak,

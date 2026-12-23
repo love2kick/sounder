@@ -25,7 +25,7 @@ use super::layouts;
 use super::params::{self, ParamTarget};
 use super::theme::{Palette, on_color};
 use super::track_controls::{MUTE_COLOR, SOLO_COLOR};
-use crate::controller::{ClipRef, Controller, LearnTarget, Place};
+use crate::controller::{ClipRef, Controller, LearnTarget, PadUse, Place};
 use crate::gui::info::Hint;
 
 /// The size of a pad button in the device panel.
@@ -40,11 +40,12 @@ const SMALL_CHAR_WIDTH: f32 = 5.5;
 /// The height of the header row of the step grid, in points.
 const HEADER_HEIGHT: f32 = 14.0;
 
-/// How long a pad lights after its note starts, in seconds.
-const LIGHT_SECONDS: f64 = 0.08;
-
 /// The size of the marks "M" and "S" of a pad, on a large and on a small pad.
 const MARK_SIZE: [f32; 2] = [12.0, 8.0];
+
+/// The radius of the use mark of a pad and the distance of its center from the
+/// bottom right corner, on a large and on a small pad.
+const USE_MARK: [(f32, f32); 2] = [(3.0, 7.0), (2.3, 3.8)];
 
 /// The part of its opacity that a step of a silent row keeps.
 const SILENT_STEP: f32 = 0.35;
@@ -58,7 +59,7 @@ const SELECTED_COLOR: Color32 = Color32::from_rgb(230, 150, 50);
 const STEP_COLOR: Color32 = Color32::from_rgb(230, 150, 50);
 
 /// The color of a pad that plays.
-const LIT_COLOR: Color32 = Color32::from_rgb(250, 225, 120);
+pub(super) const LIT_COLOR: Color32 = Color32::from_rgb(250, 225, 120);
 
 /// The smallest and the largest width of the row names of the step view: the
 /// column fits the longest pad name.
@@ -177,6 +178,71 @@ pub fn pad_at(ctx: &egui::Context, position: Pos2) -> Option<(TrackId, usize)> {
         .map(|(_, track, pad)| (track, pad))
 }
 
+/// Give the pads of a drum track that light now, and ask for a frame when a
+/// light changes. While the transport plays, the window draws anyway.
+pub fn lights(ui: &Ui, controller: &Controller, track: TrackId) -> [bool; PADS] {
+    let lights = controller.pad_lights(track);
+    if let Some(change) = lights.change.filter(|_| !controller.settings().playing) {
+        ui.ctx().request_repaint_after(change);
+    }
+    lights.lit
+}
+
+fn open_clip_id() -> Id {
+    Id::unique("sounder-drum-open-clip")
+}
+
+/// Keep the clip of the editor for the marks of the pads.
+pub fn set_open_clip(ctx: &egui::Context, clip: Option<ClipRef>) {
+    ctx.data_mut(|d| d.insert_temp(open_clip_id(), clip));
+}
+
+/// The kept result of [`Controller::pad_use`] with its project revision and open clip.
+type PadUses = ((u64, Option<ClipRef>), [PadUse; PADS]);
+
+/// Tell which clips use each pad of a drum track. The notes are read again
+/// only after a change of the project or of the open clip.
+fn pad_uses(ui: &Ui, controller: &Controller, track: TrackId) -> [PadUse; PADS] {
+    let open = ui
+        .data(|d| d.get_temp::<Option<ClipRef>>(open_clip_id()))
+        .flatten();
+    let key = (controller.project().revision(), open);
+    let id = Id::unique(("drum-pad-uses", track.0));
+    if let Some((kept, uses)) = ui.data(|d| d.get_temp::<PadUses>(id))
+        && kept == key
+    {
+        return uses;
+    }
+    let uses = controller.pad_use(track, open);
+    ui.data_mut(|d| d.insert_temp::<PadUses>(id, (key, uses)));
+    uses
+}
+
+/// Paint the mark of the clips that use a pad at its bottom right corner: a
+/// dot for the open clip, a ring for only other clips.
+fn use_mark(painter: &egui::Painter, rect: Rect, small: bool, used: PadUse, ink: Color32) {
+    let (radius, inset) = USE_MARK[usize::from(small)];
+    let center = rect.right_bottom() - Vec2::splat(inset);
+    match used {
+        PadUse::None => {}
+        PadUse::Open => {
+            painter.circle_filled(center, radius, ink);
+        }
+        PadUse::Other => {
+            painter.circle_stroke(center, radius, Stroke::new(1.0, ink));
+        }
+    }
+}
+
+/// Tell which clips use a pad, for its hover text.
+fn use_text(used: PadUse) -> &'static str {
+    match used {
+        PadUse::None => "",
+        PadUse::Open => " Dot: the open clip uses this pad.",
+        PadUse::Other => " Ring: only other clips of this track use this pad.",
+    }
+}
+
 /// Give the name of a pad: the sample file name, or the voice name.
 pub fn pad_name(instrument: &InstrumentModel, pad: usize) -> String {
     let voice = Voice::from_value(
@@ -225,7 +291,7 @@ pub fn show(
     });
     sounder_ui::widgets::parts_row(ui, |ui, lines| {
         ui.vertical(|ui| {
-            let look = (PAD_SIZE, &[false; PADS]);
+            let look = (PAD_SIZE, &lights(ui, controller, track));
             pads(
                 ui,
                 controller,
@@ -244,8 +310,8 @@ pub fn show(
 
 /// Show the 4 x 4 pads. Pad 1 is at the bottom left.
 ///
-/// `look` is the size of a pad and the pads that play now. A small pad
-/// shows only its number: the hover text gives the name.
+/// `look` is the size of a pad and the pads that light now. A small pad
+/// shows its number and the start of its name: the hover text gives the name.
 fn pads(
     ui: &mut Ui,
     controller: &Controller,
@@ -265,6 +331,7 @@ fn pads(
     let palette = Palette::of_ui(ui);
     let mutes = PadMutes::of(&instrument.params);
     let silent = mutes.silent();
+    let uses = pad_uses(ui, controller, track);
     let mut rects = Vec::with_capacity(PADS);
     for row in (0..PADS / PAD_COLUMNS).rev() {
         ui.horizontal(|ui| {
@@ -316,12 +383,14 @@ fn pads(
                 // On a small pad the two marks have just the room after the number "16".
                 let corner = rect.right_top() + Vec2::new(-1.0, 2.0);
                 mute_marks(ui.painter(), corner, mark, &mutes, pad);
+                use_mark(ui.painter(), rect, small, uses[pad], ink);
+                let used = use_text(uses[pad]);
                 let state = match silent_reason(&mutes, pad) {
                     Some(reason) => format!(" {reason} A click still plays it."),
                     None => String::new(),
                 };
                 let hover = format!(
-                    "Pad {} · {note}: {name}.{state} Click to play and select: the height of the click \
+                    "Pad {} · {note}: {name}.{state}{used} Click to play and select: the height of the click \
                      gives the velocity, Shift gives 127. Drop a sample, an effect or a device here. \
                      Right-click for the menu.",
                     pad + 1
@@ -971,6 +1040,8 @@ struct CellView<'a> {
     mutes: PadMutes,
     /// The pads whose notes are silent.
     silent: [bool; PADS],
+    /// The pads that light now.
+    lit: [bool; PADS],
     /// The drag over the cells, or `None`.
     paint: Option<StepPaint>,
 }
@@ -1026,12 +1097,7 @@ pub fn step_view(
     };
     let selected_id = Id::unique(("drum-pad", track.0));
     let mut selected = ui.data(|d| d.get_temp::<usize>(selected_id)).unwrap_or(0);
-    let mutes = PadMutes::of(&instrument.params);
-    let silent = mutes.silent();
-    let mut lit = lit_pads(controller, midi, &pitches, view.play);
-    for (lit, silent) in lit.iter_mut().zip(silent) {
-        *lit &= !silent;
-    }
+    let lit = lights(ui, controller, track);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             pads(
@@ -1052,7 +1118,7 @@ pub fn step_view(
                 ui,
                 view,
                 &pattern,
-                instrument,
+                (instrument, lit),
                 velocity,
                 &mut selected,
                 actions,
@@ -1060,25 +1126,6 @@ pub fn step_view(
         });
     });
     ui.data_mut(|d| d.insert_temp(selected_id, selected));
-}
-
-/// Tell for each pad if one of its notes started less than [`LIGHT_SECONDS`]
-/// before the play position.
-fn lit_pads(
-    controller: &Controller,
-    midi: &MidiClip,
-    pitches: &[u8; PADS],
-    play: Option<f64>,
-) -> [bool; PADS] {
-    let Some(play) = play else {
-        return [false; PADS];
-    };
-    let window = LIGHT_SECONDS * controller.settings().tempo / 60.0 * f64::from(TICKS_PER_QUARTER);
-    std::array::from_fn(|pad| {
-        midi.notes()
-            .iter()
-            .any(|n| n.pitch == pitches[pad] && play >= n.start && play < n.start + window)
-    })
 }
 
 /// Show the note repeat button. Its step is the step length of the view.
@@ -1424,12 +1471,12 @@ fn pattern_menu(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
 }
 
 /// Show the page row, the step grid with the row names, the step count handle
-/// and the lane of the selected row.
+/// and the lane of the selected row. `lit` tells the pads that light now.
 fn grid(
     ui: &mut Ui,
     view: &StepView,
     pattern: &Pattern<'_>,
-    instrument: &InstrumentModel,
+    (instrument, lit): (&InstrumentModel, [bool; PADS]),
     velocity: u8,
     selected: &mut usize,
     actions: &mut Vec<Action>,
@@ -1458,6 +1505,7 @@ fn grid(
             .map(|play| (play / pattern.settings.step).floor().max(0.0) as usize),
         mutes,
         silent: mutes.silent(),
+        lit,
         paint: None,
     };
     for (shown, pitch) in state.rows.iter_mut().zip(&pattern.pitches) {
@@ -1559,7 +1607,10 @@ fn step_row(
         ui.spacing_mut().item_spacing.x = COLUMN_GAP;
         let palette = Palette::of_ui(ui);
         let silent = cells.silent[pad];
-        let button = if silent {
+        let button = if cells.lit[pad] {
+            let text = RichText::new(name).color(on_color(LIT_COLOR));
+            Button::new(text).fill(LIT_COLOR)
+        } else if silent {
             let text = RichText::new(name).color(palette.pad_silent_text);
             Button::new(text).fill(palette.pad_silent)
         } else {
@@ -1571,7 +1622,7 @@ fn step_row(
             silent_reason(&cells.mutes, pad)
                 .map_or_else(String::new, |reason| format!("{reason} "))
         ));
-        if silent && pad == *selected {
+        if (silent || cells.lit[pad]) && pad == *selected {
             let frame = Stroke::new(2.0, ui.visuals().selection.bg_fill);
             ui.painter()
                 .rect_stroke(label.rect, 2.0, frame, StrokeKind::Inside);

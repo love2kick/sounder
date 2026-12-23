@@ -1,4 +1,6 @@
 Sounder 0.5.0 (2026-12-23)
+Drum machine: the pads light for each clip of the track that plays, also when another clip is open. A muted pad stays dark. Marks on the pads: a dot for the open clip, a ring for only other clips.
+Steps of a drum clip: the row above names the track and its drum machine. "Playing: …" tells which other clip of the track plays: click it to open that clip.
 Plugins: CLAP and VST3 plugins now show their own windows. The window opens when you add the plugin. Later, click "Open window" in its box or the icon in the mixer.
 Plugins: a drag in the window of a plugin is one undo step, moves the knob in Sounder and can write automation. Settings → Plugins has the switch for new windows.
 Piano roll: click and drag on a free place draws a note, and the drag sets its length. A long press makes a note too. Esc cancels.

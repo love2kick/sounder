@@ -1001,6 +1001,9 @@ pub fn show(
         ui.horizontal(|ui| {
             ui.selectable_value(&mut state.drum_piano_roll, false, "Steps");
             ui.selectable_value(&mut state.drum_piano_roll, true, "Piano roll");
+            super::line_light::separator(ui);
+            super::devices::drum_owner(ui, controller, track);
+            playing_clip(ui, controller, clip, track, actions);
         });
         if !state.drum_piano_roll {
             let view = super::drums::StepView {
@@ -1151,7 +1154,8 @@ pub fn show(
                 &mut pressed,
                 actions,
             );
-            let column = keys(ui, &grid, &pads, state, &mut pressed);
+            let lit = super::drums::lights(ui, controller, track);
+            let column = keys(ui, &grid, (&pads, lit), state, &mut pressed);
             if let Some(pitch) = column.select {
                 select_pitch(state, midi, pitch, ui.input(|i| i.modifiers.shift));
             }
@@ -1317,14 +1321,20 @@ pub fn clip_label(controller: &Controller, clip: ClipRef) -> Option<String> {
 /// Give the title of a clip: the track name and the scene, or the track name
 /// and the bar of the clip start, for example "Chords · scene 2".
 fn clip_title(controller: &Controller, clip: ClipRef, track: TrackId) -> String {
-    let project = controller.project();
-    let name = project.track(track).map_or("", |t| t.name.as_str());
+    let track = controller.project().track(track);
+    let name = track.map_or("", |t| t.name.as_str());
+    format!("{name} · {}", clip_place(controller, clip))
+}
+
+/// Give the place of a clip: "scene 2", or "bar 5" for the bar of its start.
+fn clip_place(controller: &Controller, clip: ClipRef) -> String {
     match clip {
-        ClipRef::Slot(_, scene) => format!("{name} · scene {}", scene + 1),
+        ClipRef::Slot(_, scene) => format!("scene {}", scene + 1),
         ClipRef::Timeline(id) => {
-            let start = project.clip(id).map_or(0.0, |(_, c)| c.start());
+            let clip = controller.project().clip(id);
+            let start = clip.map_or(0.0, |(_, c)| c.start());
             let bar = MusicalPosition::from_ticks(start, controller.settings().time_signature).bar;
-            format!("{name} · bar {bar}")
+            format!("bar {bar}")
         }
     }
 }
@@ -2795,13 +2805,47 @@ fn pad_names(controller: &Controller, track: TrackId) -> Vec<(u8, String)> {
         .collect()
 }
 
+/// Tell which other clip of the track plays while the pads light for it. A
+/// click opens this clip. It is the last part of its row: nothing moves.
+fn playing_clip(
+    ui: &mut Ui,
+    controller: &Controller,
+    clip: ClipRef,
+    track: TrackId,
+    actions: &mut Vec<Action>,
+) {
+    let playing = (controller.playing_midi_clip(track)).filter(|&playing| playing != clip);
+    let Some(playing) = playing else {
+        return;
+    };
+    // Many clips have the same name: the place tells them apart.
+    let place = clip_place(controller, playing);
+    let text = match controller.clip_name(playing).filter(|n| !n.is_empty()) {
+        Some(name) => format!("Playing: {name} · {place}"),
+        None => format!("Playing: {place}"),
+    };
+    super::line_light::separator(ui);
+    let button = egui::Button::new(text).frame(false);
+    if ui
+        .add(button.truncate())
+        .hint(
+            "Another clip of this track plays: the pads light for it. The steps and the notes \
+             here are of the open clip. Click to open the clip that plays.",
+        )
+        .clicked()
+    {
+        actions.push(Action::SelectClip(playing));
+    }
+}
+
 /// Draw the keys on the left. A press on a key plays the note, a drag scrolls
 /// the rows. With rows of [`LABEL_ROW`] points or more, each white key shows
-/// its name, else only C. The keys of the `pads` of a drum track show the pad names.
+/// its name, else only C. The keys of the `pads` of a drum track show the pad
+/// names, and the `lit` pads light.
 fn keys(
     ui: &mut Ui,
     grid: &Grid,
-    pads: &[(u8, String)],
+    (pads, lit): (&[(u8, String)], [bool; sounder_dsp::drums::PADS]),
     state: &mut ClipEditorUi,
     pressed: &mut Option<u8>,
 ) -> KeyColumn {
@@ -2823,14 +2867,19 @@ fn keys(
             Pos2::new(column.left(), y),
             Vec2::new(width - 1.0, grid.row - 1.0),
         );
-        if let Some((_, name)) = pads.iter().find(|(pad, _)| *pad == pitch) {
-            painter.rect_filled(key, 1.0, palette.pad);
+        if let Some(pad) = pads.iter().position(|(note, _)| *note == pitch) {
+            let (fill, ink) = if lit[pad] {
+                (super::drums::LIT_COLOR, on_color(super::drums::LIT_COLOR))
+            } else {
+                (palette.pad, palette.pad_text)
+            };
+            painter.rect_filled(key, 1.0, fill);
             painter.with_clip_rect(key.intersect(column)).text(
                 key.left_center() + Vec2::new(3.0, 0.0),
                 Align2::LEFT_CENTER,
-                name,
+                &pads[pad].1,
                 FontId::proportional((grid.row * 0.85).clamp(8.0, 12.0)),
-                palette.pad_text,
+                ink,
             );
             continue;
         }

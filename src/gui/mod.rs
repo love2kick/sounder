@@ -3056,6 +3056,7 @@ impl eframe::App for SounderApp {
             held: self.keyboard.held_notes(),
         };
         ctx.data_mut(|d| d.insert_temp(instrument::keys_state_id(), keys_state));
+        drums::set_open_clip(&ctx, self.editor.clip());
 
         let transport_rect = line_light::show_panel(egui::Panel::top("transport"), ui, |ui| {
             let mut menu_keys = Vec::new();

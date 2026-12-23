@@ -512,7 +512,12 @@ pub struct DrumMachine {
     volume: SmoothedValue,
     end_fade: f64,
     noise: Noise,
+    /// The pads that started a hit since the last [`Instrument::take_pad_hits`].
+    hits: u16,
 }
+
+// Each pad has a bit in the hits.
+const _: () = assert!(PADS <= u16::BITS as usize);
 
 impl DrumMachine {
     /// Make a drum machine for a sample rate in Hz with parameter values in index order.
@@ -554,6 +559,7 @@ impl DrumMachine {
             volume: SmoothedValue::new(db_to_gain(params[VOLUME]), ramp),
             end_fade: f64::from(END_FADE_SECONDS * sample_rate).max(1.0),
             noise: Noise(0x1234_5678),
+            hits: 0,
             params,
         };
         machine.update_note_map();
@@ -616,6 +622,7 @@ impl DrumMachine {
             }
         }
         self.clock += 1;
+        self.hits |= 1 << pad;
         let index = self
             .voices
             .iter()
@@ -852,6 +859,10 @@ impl Instrument for DrumMachine {
         self.voices.iter().filter(|v| !v.amp.is_idle()).count()
     }
 
+    fn take_pad_hits(&mut self) -> u16 {
+        std::mem::take(&mut self.hits)
+    }
+
     fn note_on(&mut self, pitch: u8, velocity: u8) {
         self.note_on_offsets(pitch, velocity, NoteOffsets::default());
     }
@@ -972,6 +983,32 @@ mod tests {
         assert_eq!(machine.pad_for_note(36), Some(0));
         assert_eq!(machine.pad_for_note(51), Some(15));
         assert_eq!(machine.pad_for_note(52), None);
+    }
+
+    /// D-2: a hit is a note that starts a voice. A silent pad, a pad without a
+    /// sample and a note of no pad give no hit.
+    #[test]
+    fn the_hits_are_the_pads_that_sound() {
+        let mut machine = machine();
+        machine.set_param(mute_param(1), 1.0);
+        machine.set_param(pad_param(2, VOICE), Voice::Sample.value());
+        for pad in 0..4 {
+            machine.note_on(note(pad), 100);
+        }
+        machine.note_on(100, 100);
+        assert_eq!(machine.take_pad_hits(), 0b1001);
+        assert_eq!(machine.take_pad_hits(), 0, "each hit comes one time");
+        machine.set_param(solo_param(3), 1.0);
+        machine.note_on(note(0), 100);
+        assert_eq!(machine.take_pad_hits(), 0, "another pad has a solo");
+        machine.test_note_on(note(1), 100, NoteOffsets::default());
+        assert_eq!(machine.take_pad_hits(), 0b10, "a click plays a muted pad");
+        // The closed hat stops the open hat: only the closed hat is a new hit.
+        machine.set_param(solo_param(3), 0.0);
+        machine.note_on(note(10), 100);
+        machine.take_pad_hits();
+        machine.note_on(note(6), 100);
+        assert_eq!(machine.take_pad_hits(), 1 << 6);
     }
 
     #[test]
