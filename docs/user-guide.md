@@ -128,6 +128,9 @@ monitor of the start. The browser window does the same.
   contrast of 4.5:1 or more on their background. Grey (weak) text is only for
   hints. The light theme has light slots, pads, steps and meters with black
   text.
+- The thin lines between the parts of the window pulse with the music while it
+  plays. View → "Moving lines" turns them off or on. The command palette has the
+  same command ("Moving lines: on or off"). See [Moving lines](#moving-lines).
 
 The window has six parts:
 
@@ -742,7 +745,7 @@ button, the scene buttons and the track button.
 | ▶ In order (over the scenes) | Play the lines in order (see [Lines make the song](#lines-make-the-song)). |
 | Make song (over the scenes) | Copy all lines into the arrangement (see [Lines make the song](#lines-make-the-song)). |
 | + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
-| Mixer row            | Show a row under the grid with a small volume slider and a pan slider for each track column. Right-click a slider for MIDI learn. Double-click the pan slider: center. |
+| Mixer row            | Show a row under the grid with a small volume slider and a pan slider for each track column. Right-click a slider for MIDI learn. Double-click: 0 dB for the volume, the center for the pan. |
 | Track header         | Click: select the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
 | Level meter (track header) | The narrow bar at the right edge: the peak level of the track, on the scale of the mixer meters. It shows from a height of 48 points. |
 | ● M S (track header) | Arm, mute and solo the track. Ctrl+click "S": solo this track only. Ctrl+click "●": arm one more MIDI track. Right-click "M" or "S": MIDI learn. The Arrangement view and the Mixer have the same buttons, colors and hints. |
@@ -1543,7 +1546,7 @@ All strips have the same parts in the same lines, from the top:
 | Sends | One bar for each return track, in the color of the return track. Drag it to the side (Shift: fine steps). A double-click turns the send off. Right-click it for the exact level, "Pre-fader" and MIDI learn. A "•" marks a pre-fader send. |
 | Pan | Drag it to the side. Double-click: center. Right-click it for the exact value and MIDI learn. |
 | M, S, ● | Mute, solo and arm. A group track, a return track and the master have no ●. |
-| Fader and meter | The volume and the level. Double-click the fader: 0 dB. The meter goes from -48 dB to +6 dB. |
+| Fader and meter | The volume and the level. The two short marks at the fader are its 0 dB. Double-click the fader: 0 dB. The numbers at the right belong to the meter, from -48 dB to +6 dB. |
 | Values | The volume and the held peak in dB. The peak is red over 0 dB, and the meter then has a red mark at the top. A click on the peak clears it, a double-click clears the peaks of all channels. |
 
 - A return track names the tracks that send to it ("from Snare, Amen"). When you
@@ -1561,7 +1564,8 @@ All strips have the same parts in the same lines, from the top:
 works for tracks, groups, return tracks and the master. The strip gets a frame and
 the device panel shows the channel. A double-click also opens the device panel. A
 fader, a send, the pan, M, S and the dot of an effect do not select. "●" selects the
-track, because the keys then play it.
+track, because the keys then play it. After a project opens, the strip of the channel in
+the device panel has the frame.
 
 | Key (Mixer) | Function |
 |-------------|----------|
@@ -4904,11 +4908,43 @@ Tab "Appearance":
 |--------------------------|----------------------------------------------------------------|
 | Theme                    | A click on a picture selects Dark, Light or High contrast (black background, white text, 1.5-point lines, no grey text under 4.5:1). |
 | Accent color             | The color of the selections, the lines of the displays and the links: Blue (default), Teal, Green, Amber, Pink or Violet. Each color has a contrast of 4.5:1 in the three themes. |
+| Moving lines             | The lines between the parts of the window move with the music: "Off", "Pulse" (default), "Breathing" or "Strobe", with a preview. See [Moving lines](#moving-lines). |
 | Synth panels             | "Own look of each synth" (default): each synth has its colors and its knobs. The menu of a synth gives it the colors and the knobs of another synth. The controls keep their places. "The look of the window": all synth panels have the background and the accent color of the window. |
 | Interface size           | The size of all controls and texts, 80 to 200 % in steps of 10 %. The keys are Ctrl+Alt+=, Ctrl+Alt+- and Ctrl+Alt+0 (100 %). |
 | Text                     | "Larger text": all texts are 1.5 points larger. |
 | Play frame rate          | The frames per second of the window while the transport plays: 60, 30 (default) or 20. A lower rate uses less CPU, and the play head and the meters move less smoothly. While the transport stops and nothing moves, the window draws one frame every 2 seconds. A note, a meter over the silence, a recording, a MIDI controller or an agent call shows at once. |
 | Frame times              | "Show the frame rate in the info view" (default: off): the frames per second of the window and the time of one frame. |
+
+#### Moving lines
+
+While the music plays, the thin lines between the parts of the window change
+their color with the beat. The borders of the panels, the lines in the bars, the
+view tabs and the edges of the mixer strips move. Texts, knobs, meters, clips,
+the grid of the timeline, frames of selections, menus, windows and the devices
+stand still.
+
+| Setting   | Function |
+|-----------|----------|
+| Off       | The lines keep the color of the theme. |
+| Pulse     | The lines are bright on the beat, then the light falls. The first beat of a bar is the strongest. This is the default, with a low strength. |
+| Breathing | A slow wave. It is the brightest at the start of a bar. |
+| Strobe    | Short flashes on the beat. The first time, Sounder shows a warning. |
+| Strength  | How far the color goes at the brightest moment, 10 to 100 % (default: 40 %). |
+| Speed     | "Pulse" and "Strobe": "1/2 bar", "Beat" (default) or "1/2 beat". A bar with an odd number of beats has no half: "1/2 bar" then gives one light in each bar. "Breathing": "1 bar" or "2 bars" for one wave. |
+| Color     | "Accent color", or "New color in each bar". |
+| Loudness  | "Follow the loudness" (default: off): the level of the master sets the strength. A quiet part has a weak light. |
+
+- The small picture under the modes shows the light at 120 BPM without music.
+- The light follows what you hear: the grid of the Session or the arrangement,
+  tempo changes, time signatures and the count-in, with the latency of the audio
+  output. In 6/8, 9/8 and 12/8 a beat has three eighths.
+- At the stop, the lines go back to the color of the theme in 0.3 seconds.
+- During many quick jumps in the ruler, the lines stand still.
+
+**Warning: flashing light can cause seizures in some people.** "Pulse" and
+"Strobe" make 3 flashes in one second at most. At a fast tempo they leave out
+beats. Use "Off" or "Breathing" if you or a person near you is sensitive to
+flashing light.
 
 Tab "Folders":
 

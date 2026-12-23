@@ -408,7 +408,7 @@ pub fn show(
         .filter(|_| state.selected_slot.is_some());
     state.block = state.make_block(&shown);
     toolbar(ui, controller, state, actions);
-    ui.separator();
+    super::line_light::separator(ui);
 
     state.slot_rects.clear();
     let mut down_now = None;
@@ -778,7 +778,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
         {
             actions.push(Action::BackToArrangement);
         }
-        ui.separator();
+        super::line_light::separator(ui);
         let recording = controller.is_arrangement_recording();
         if ui
             .add(Button::new("● Record to the arrangement").selected(recording))
@@ -790,7 +790,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
         {
             actions.push(Action::ArrangementRecord(!recording));
         }
-        ui.separator();
+        super::line_light::separator(ui);
         if ui
             .button("+ Scene")
             .hint("Add a scene at the bottom (Ctrl+Shift+I)")
@@ -810,11 +810,11 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
         ui.menu_button("Scene keys", |ui| scene_keys_menu(ui, controller, actions))
             .response
             .hint("The keys and the MIDI buttons for the scene launch and the scene selection");
-        ui.separator();
+        super::line_light::separator(ui);
         ui.menu_button("+ Track", |ui| menus::add_menu(ui, controller, actions))
             .response
             .hint("Add an audio track, a MIDI track or a return track. Right-click the empty area for the same menu.");
-        ui.separator();
+        super::line_light::separator(ui);
         ui.checkbox(&mut state.mixer_row, "Mixer row")
             .hint("Show a volume and a pan slider under each track column");
     });

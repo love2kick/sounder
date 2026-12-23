@@ -136,6 +136,14 @@ impl DevicePanelUi {
         self.channel
     }
 
+    /// The channel that the panel shows in this project: without a choice of
+    /// the user, the keys track, the first track or the master.
+    pub fn shown_channel(&self, controller: &Controller) -> ChannelTarget {
+        self.channel
+            .filter(|target| controller.project().has_channel(*target))
+            .unwrap_or_else(|| default_channel(controller))
+    }
+
     /// The selected device and its channel, or `None` if no device is selected.
     pub fn selected_device(&self) -> Option<(ChannelTarget, DeviceId)> {
         match (self.channel, self.selected) {
@@ -159,10 +167,7 @@ impl DevicePanelUi {
 /// Give the channel that the panel shows. A channel that does not exist
 /// selects the keys track (or the first track, or the master).
 fn resolve_channel(controller: &Controller, panel: &mut DevicePanelUi) -> ChannelTarget {
-    let target = match panel.channel {
-        Some(target) if controller.project().has_channel(target) => target,
-        _ => default_channel(controller),
-    };
+    let target = panel.shown_channel(controller);
     panel.channel = Some(target);
     target
 }
@@ -192,6 +197,7 @@ pub fn title(
     if selected != target {
         panel.channel = Some(selected);
         panel.selected = None;
+        actions.push(Action::SelectChannel(selected));
     }
     let summary = ui.label(channel_summary(controller, target)).rect;
     let add = ui.menu_button("+ Add effect", |ui| {

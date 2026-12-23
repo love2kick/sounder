@@ -59,7 +59,8 @@ works inside.
   recovery, backups, templates, track presets, collect.
 - **Export**: WAV, FLAC and MP3, with dither, bar ranges, stems, session
   clips and a loudness target with a true peak limit. An offline render with the worker pool.
-- **Window**: three themes (Dark, Light, High contrast), interface size, a
+- **Window**: three themes (Dark, Light, High contrast), lines that move with
+  the music (pulse, breathing or strobe), interface size, a
   browser with search and preview, an info view, an undo history, a command
   palette.
 - **Console**: all functions as text commands (`sounder --console`).

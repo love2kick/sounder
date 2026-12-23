@@ -167,7 +167,8 @@ pub fn mix_sliders(
     let mut volume = controller
         .automated_value(owner, AutomationTarget::Volume)
         .unwrap_or(channel.volume);
-    let response = level_slider(ui, &mut volume, slider).hint("Volume in dB");
+    let response = level_slider(ui, &mut volume, slider)
+        .hint("Volume in dB. Double-click: 0 dB. Right-click for MIDI learn");
     if response.changed() {
         actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
     }
@@ -176,7 +177,8 @@ pub fn mix_sliders(
     let mut pan = controller
         .automated_value(owner, AutomationTarget::Pan)
         .unwrap_or(channel.pan);
-    let response = pan_slider(ui, &mut pan, slider).hint("Pan");
+    let response = pan_slider(ui, &mut pan, slider)
+        .hint("Pan. Double-click: center. Right-click for MIDI learn");
     if response.changed() {
         actions.push(Action::Channel(target, ChannelParam::Pan(pan)));
     }

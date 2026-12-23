@@ -102,6 +102,7 @@ pub use mixing::{
 };
 pub use modulation::{MAP_AMOUNT, is_bipolar};
 pub use patches::PatchOwner;
+pub use play_source::Heard;
 pub use plugins::{
     FolderLine, Rescan, ScanState, other_format, register_builtin_synths, scan_cache_file,
     scan_catalog,

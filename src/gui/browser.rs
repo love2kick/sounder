@@ -454,7 +454,7 @@ pub fn show(
             ui.weak(format!("{count} {noun} · Enter or Down: go to the list"));
         }
     }
-    ui.separator();
+    super::line_light::separator(ui);
     if state.keys && !ui.ctx().egui_wants_keyboard_input() {
         list_keys(ui, state, &place, preset_target.as_ref(), actions);
     }
@@ -464,10 +464,10 @@ pub fn show(
     } else {
         FOLDED_FOOTER_HEIGHT
     };
-    egui::Panel::bottom("browser where")
+    let panel = egui::Panel::bottom("browser where")
         .resizable(false)
-        .exact_size(footer)
-        .show(ui, |ui| where_line(ui, controller, state, &place));
+        .exact_size(footer);
+    super::line_light::show_panel(panel, ui, |ui| where_line(ui, controller, state, &place));
     // Compare by reference: the clones of the key only for a new list.
     let lists = match state.lists.take() {
         Some(lists)

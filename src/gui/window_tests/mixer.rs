@@ -2,11 +2,12 @@
 //! effects, the sends, the peaks and the keys of a strip, the groups, the
 //! routing rows and the mixer of a new project.
 
-use sounder_engine::ReturnId;
+use sounder_engine::{ChannelParam, ReturnId};
 use sounder_model::{AutomationTarget, DeviceKind};
 
 use super::*;
 use crate::controller::{DeviceChoice, InstrumentChoice, NewTrack};
+use crate::gui::theme::Palette;
 
 type Window = Harness<'static, SounderApp>;
 
@@ -372,7 +373,13 @@ fn the_arrow_keys_select_and_change_the_volume() {
     let order: Vec<ChannelTarget> = (tracks.into_iter().chain(buses))
         .chain([ChannelTarget::Master])
         .collect();
-    for target in &order {
+    // The keys start at the channel with the frame: the one of the device panel.
+    assert_eq!(harness.state().selected_channel(), None);
+    for _ in 0..3 {
+        press(&mut harness, Key::ArrowLeft, Modifiers::NONE);
+    }
+    assert_eq!(harness.state().selected_channel(), Some(order[0]));
+    for target in &order[1..] {
         press(&mut harness, Key::ArrowRight, Modifiers::NONE);
         assert_eq!(harness.state().selected_channel(), Some(*target));
     }
@@ -417,7 +424,7 @@ fn the_arrow_keys_select_and_change_the_volume() {
 fn the_arrow_keys_scroll_to_the_channel() {
     let mut harness = space::jcore_mixer(Vec2::new(1200.0, 860.0));
     let view = harness.state().layout_rects.0;
-    for _ in 0..19 {
+    for _ in 0..18 {
         press_key(&mut harness, Key::ArrowRight, Modifiers::NONE);
         frames(&mut harness, 2);
     }
@@ -683,4 +690,166 @@ fn the_grip_moves_a_track() {
     frames(&mut harness, 3);
     let index = |id| controller(&harness).project().track_index(id).unwrap();
     assert!(index(lead) < index(snare));
+}
+
+/// G-0: the fader has its own 0 dB marks at the place of the handle at 0 dB,
+/// and the numbers of the scale stand at the other side of the meter.
+#[test]
+fn the_fader_and_the_meter_have_their_own_zero() {
+    let (mut harness, [kick, ..], _) = small_mixer();
+    let target = ChannelTarget::Track(kick);
+    let column = name_rect(&harness, target).x_range().expand(16.0);
+    let fader = |h: &Window| {
+        controls(h)
+            .into_iter()
+            .find(|(_, role, rect)| {
+                *role == egui::Role::Slider
+                    && rect.height() > 100.0
+                    && column.contains(rect.center().x)
+            })
+            .expect("the fader")
+            .2
+    };
+    let rect = fader(&harness);
+    // The short lines at the sides of the rail.
+    let marks: Vec<f32> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::LineSegment { points: [a, b], .. } => Some((*a, *b)),
+            _ => None,
+        })
+        .filter(|(a, b)| {
+            a.y == b.y && (3.0..5.0).contains(&(b.x - a.x)) && rect.contains(a.lerp(*b, 0.5))
+        })
+        .map(|(a, _)| a.y)
+        .collect();
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    // A click at the marks gives about 0 dB.
+    click_at(
+        &mut harness,
+        Pos2::new(rect.center().x, marks[0]),
+        Modifiers::NONE,
+    );
+    frames(&mut harness, 2);
+    let volume = volume_db(&harness, target);
+    assert!(volume.abs() < 0.3, "{volume}");
+    for number in ["0", "-6", "-12", "-24", "-48"] {
+        let view = harness.state().layout_rects.0;
+        let found = texts_in(&harness, view).into_iter().any(|(text, place)| {
+            text == number
+                && column.contains(place.center().x)
+                && place.left() > rect.right() + 20.0
+                && rect.y_range().contains(place.center().y)
+        });
+        assert!(found, "{number} is at the right of the meter");
+    }
+}
+
+/// G-0: after a project opens, the strip of the channel in the device panel has
+/// the frame, and a channel from the menu of the panel moves it.
+#[test]
+fn the_strip_of_the_shown_channel_has_the_frame() {
+    let mut harness = space::jcore_mixer(Vec2::new(1400.0, 860.0));
+    let framed = |h: &Window| -> Vec<Rect> {
+        let white = Palette::of(&h.ctx.global_style().visuals).selected;
+        let shapes = h.output().shapes.iter();
+        shapes
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.stroke.color == white
+                        && rect.stroke.width == 2.0
+                        && rect.rect.height() > 120.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let shown = |h: &Window| h.state().devices.shown_channel(controller(h));
+    assert_eq!(harness.state().selected_channel(), None);
+    let name = name_rect(&harness, shown(&harness));
+    let frames_now = framed(&harness);
+    assert_eq!(frames_now.len(), 1);
+    assert!(frames_now[0].contains(name.center()));
+
+    harness.state_mut().set_detail_hidden(false);
+    frames(&mut harness, 3);
+    let combo = controls(&harness)
+        .into_iter()
+        .filter(|(_, role, _)| *role == egui::Role::ComboBox)
+        .map(|(_, _, rect)| rect)
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("the channel menu");
+    click_at(&mut harness, combo.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    let second = controller(&harness).project().tracks()[1].id;
+    let label = format!(
+        "{second} {}",
+        controller(&harness).project().track(second).unwrap().name
+    );
+    let item = nearest_rect(&harness, &label, combo.center());
+    click_at(&mut harness, item.center(), Modifiers::NONE);
+    frames(&mut harness, 3);
+    let second = ChannelTarget::Track(second);
+    assert_eq!(harness.state().selected_channel(), Some(second));
+    let name = name_rect(&harness, second);
+    assert!(framed(&harness)[0].contains(name.center()));
+}
+
+/// G-0: a double-click and a right-click on the sliders of the Session mixer
+/// row. The value box keeps its own click: it opens the text field.
+#[test]
+fn the_sliders_of_the_session_mixer_row_take_clicks() {
+    let mut harness = short_panel_window();
+    click_exact(&mut harness, "Mixer row");
+    frames(&mut harness, 3);
+    let track = controller(&harness).project().tracks()[0].id;
+    let target = ChannelTarget::Track(track);
+    let column = harness.state().session.slot_rect((track, 0)).unwrap();
+    for param in [ChannelParam::Volume(0.25), ChannelParam::Pan(-0.5)] {
+        controller_mut(&mut harness)
+            .set_channel(target, param)
+            .unwrap();
+    }
+    frames(&mut harness, 2);
+    let area = harness.state().layout_rects.0;
+    let mut sliders: Vec<Rect> = controls(&harness)
+        .into_iter()
+        .filter(|(_, role, rect)| {
+            *role == egui::Role::Slider
+                && area.contains(rect.center())
+                && column.x_range().contains(rect.center().x)
+        })
+        .map(|(_, _, rect)| rect)
+        .collect();
+    sliders.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let [volume, pan] = sliders[..] else {
+        panic!("{sliders:?}")
+    };
+    let channel = |h: &Window| *controller(h).project().channel(target).unwrap();
+    space::double_click(&mut harness, volume.left_center() + egui::vec2(12.0, 0.0));
+    frames(&mut harness, 2);
+    assert_eq!(channel(&harness).volume, 1.0, "0 dB, not silence");
+    space::double_click(&mut harness, pan.left_center() + egui::vec2(12.0, 0.0));
+    frames(&mut harness, 2);
+    assert_eq!(channel(&harness).pan, 0.0);
+    for slider in [volume, pan] {
+        let at = slider.center();
+        let right = ui_driver::click_events(at, PointerButton::Secondary, Modifiers::NONE, 1);
+        play(&mut harness, right);
+        frames(&mut harness, 2);
+        assert!(shows_text(&harness, "MIDI learn"));
+        press_key(&mut harness, Key::Escape, Modifiers::NONE);
+        frames(&mut harness, 2);
+    }
+    let value = Pos2::new(column.right() - 14.0, volume.center().y);
+    click_at(&mut harness, value, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(
+        harness.ctx.text_edit_focused(),
+        "the value box takes a text"
+    );
 }

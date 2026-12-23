@@ -26,6 +26,7 @@ use crate::settings::Theme;
 
 mod cells;
 mod grid_play;
+mod line_light;
 mod lines;
 mod mixer;
 mod pad_mutes;
@@ -5448,6 +5449,22 @@ fn frame_budget() {
         mean_ui_ms(&mut harness),
         VIEW_BUDGET,
     ));
+    let modes = [
+        LightMode::Off,
+        LightMode::Pulse,
+        LightMode::Breathing,
+        LightMode::Strobe,
+    ];
+    let source = sounder_engine::Source::Arrangement;
+    controller_mut(&mut harness).report_source_for_tests(source, true, 0.0);
+    for mode in modes {
+        (harness.state_mut()).update_settings(|saved| saved.line_light.set_mode(mode));
+        rows.push((
+            format!("Mixer that plays, lines {mode:?}"),
+            mean_ui_ms(&mut harness),
+            VIEW_BUDGET,
+        ));
+    }
     println!("| Window | Mean ui (ms) | Budget (ms) |\n|---|---|---|");
     for (name, mean, budget) in &rows {
         let mark = if mean > budget { " OVER" } else { "" };

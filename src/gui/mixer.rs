@@ -540,7 +540,7 @@ fn area_titles(ui: &mut Ui, areas: [Rect; 3], actions: &mut Vec<Action>) {
     {
         actions.push(Action::AddReturn);
     }
-    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    let stroke = super::line_light::stroke(ui);
     for area in &areas[1..] {
         let x = area.left() - GROUP_GAP / 2.0;
         ui.painter().vline(x, area.y_range(), stroke);

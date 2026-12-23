@@ -367,6 +367,12 @@ fn global_commands() -> Vec<Command> {
         ));
     }
     list.push(Command::new(
+        "Global",
+        "Moving lines: on or off",
+        "",
+        Run::Shortcut(Shortcut::LineLight),
+    ));
+    list.push(Command::new(
         "Agent",
         "Ask the agent…",
         "",

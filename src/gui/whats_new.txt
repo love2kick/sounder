@@ -1,4 +1,5 @@
 Sounder 0.5.0 (2026-12-23)
+The thin lines of the window pulse softly with the music. "View" → "Moving lines" turns them off. Settings → Appearance has the modes: Pulse, Breathing and Strobe.
 Mixer: all channels fit, and a click selects a track, a group, a return or the master. Each strip has its effects: click a name to open one.
 Mixer: a send is a bar with the name of its return. Drag it. The held peak is next to the volume, red over 0 dB. "Routing" shows the rare controls.
 Session: the lines make the song. "+ line…" gives a line its name (Intro, Verse, Chorus …), and "▶ In order" plays the lines with their repeats.

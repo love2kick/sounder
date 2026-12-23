@@ -156,7 +156,7 @@ pub fn panel(
     area: Option<Area>,
     meter: Option<&str>,
 ) -> egui::Rect {
-    egui::Panel::bottom("info-view").show(ui, |ui| {
+    super::line_light::show_panel(egui::Panel::bottom("info-view"), ui, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(meter) = meter {

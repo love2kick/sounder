@@ -837,7 +837,7 @@ pub fn show(
     };
     state.play = controller.clip_play_position(clip);
     header(ui, controller, state, clip, track, follow, actions);
-    ui.separator();
+    super::line_light::separator(ui);
     let midi = controller.midi_clip(clip);
     state.meter = match (clip, &midi) {
         (ClipRef::Timeline(id), Some((_, midi))) => controller
@@ -905,7 +905,7 @@ pub fn show(
         midi_tools::generate_window(ui, controller, state, clip, midi, actions);
         let step = state.new_length(signature);
         midi_tools::step_input(controller, state, clip, track, midi, step, actions);
-        ui.separator();
+        super::line_light::separator(ui);
     }
 
     if let Some((_, midi)) = &midi
@@ -1322,7 +1322,7 @@ fn header(
         .hint("The clip color");
         let signature = controller.settings().time_signature;
         if let Some((_, midi)) = controller.midi_clip(clip) {
-            ui.separator();
+            super::line_light::separator(ui);
             length_field(ui, state, clip, &midi, signature, actions);
             let mut looped = midi.looped;
             if ui
@@ -1360,7 +1360,7 @@ fn header(
                 }
             }
         }
-        ui.separator();
+        super::line_light::separator(ui);
         ui.toggle_value(follow, "Follow")
             .hint("Scroll the notes with the play position");
     });
@@ -1514,7 +1514,7 @@ fn launch_fields(
     launch: ClipLaunch,
     actions: &mut Vec<Action>,
 ) {
-    ui.separator();
+    super::line_light::separator(ui);
     ComboBox::from_id_salt("clip launch mode")
         .selected_text(mode.label())
         .show_ui(ui, |ui| {

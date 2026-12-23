@@ -25,6 +25,7 @@ use super::{Context, MixerUi, drag_handle, menus, routing_rows};
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
+use crate::gui::line_light;
 use crate::gui::track_controls::{self, learn_menu};
 use crate::gui::{agents, knob_link, label_font, small_font, small_mono, synth_skin};
 
@@ -70,7 +71,10 @@ const DOT: f32 = 14.0;
 const MARK: f32 = 11.0;
 
 /// The width of the numbers of the meter scale in points.
-const SCALE: f32 = 23.0;
+const SCALE: f32 = 21.0;
+
+/// The space between the fader and the meter in points.
+const FADER_GAP: f32 = 4.0;
 
 /// What a strip shows.
 #[derive(Debug, Clone, Copy)]
@@ -194,8 +198,7 @@ pub(super) fn show(
     let palette = &context.palette;
     let layout = &context.layout;
     let selected = context.selected == Some(channel.target);
-    let visuals = &ui.visuals().widgets.noninteractive;
-    let edge = visuals.bg_stroke;
+    let edge = line_light::stroke(ui);
     ui.painter().rect_filled(rect, 3.0, palette.panel);
     if selected || response.hovered() {
         let alpha = if selected { 12 } else { 6 };
@@ -692,7 +695,7 @@ fn fader(
     let automated = controller.automated_value(owner, AutomationTarget::Volume);
     let mut volume = automated.unwrap_or(channel.model.volume);
     let handle = 18.0;
-    let width = handle + SCALE + stereo_meter_width();
+    let width = handle + FADER_GAP + stereo_meter_width() + SCALE;
     let left = rect.center().x - width / 2.0;
     let place = Rect::from_min_size(pos2(left, rect.top()), vec2(handle, rect.height()));
     let response = part(ui, (target, "fader"), place, |ui| {
@@ -702,8 +705,9 @@ fn fader(
     let response = response.hint(if automated.is_some() {
         "The volume. Automation moves it now"
     } else {
-        "The volume. Double-click: 0 dB. Up and Down change it by 1 dB, with Shift by 0.1 dB. \
-         Right-click for MIDI learn"
+        "The volume. The two marks at its sides are 0 dB. Double-click: 0 dB. Up and Down change \
+         it by 1 dB, with Shift by 0.1 dB. Right-click for MIDI learn. The numbers belong to \
+         the meter"
     });
     if automated.is_some() {
         let stroke = Stroke::new(1.0, context.palette.record);
@@ -716,7 +720,9 @@ fn fader(
     knob_link::mark(ui, response.rect, LearnTarget::Volume(target));
     learn_menu(&response, controller, LearnTarget::Volume(target), actions);
 
-    let left = place.right() + SCALE;
+    // The fader and the meter have different scales: the numbers stand at the
+    // other side of the meter, so they do not look like the scale of the fader.
+    let left = place.right() + FADER_GAP;
     let size = vec2(stereo_meter_width(), rect.height() - 6.0);
     let meter = Rect::from_min_size(pos2(left, rect.top() + 3.0), size);
     let sides = context.meters.get(&target).copied().unwrap_or_default();

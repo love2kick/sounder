@@ -20,8 +20,8 @@ use sounder_io::midi::MidiPort;
 use crate::controller::{Controller, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
 use crate::settings::{
-    MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, StartWith, SurfaceKind, SurfaceSetting, Theme,
-    clamp_zoom, suggested_threads,
+    LineLight, MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, StartWith, SurfaceKind, SurfaceSetting,
+    Theme, clamp_zoom, suggested_threads,
 };
 use sounder_model::PluginFormat;
 
@@ -141,6 +141,8 @@ pub struct SettingsUi {
     folder_dialog: Option<(FolderFor, Receiver<Option<PathBuf>>)>,
     /// The text for a new folder that agents can use.
     agent_folder_text: String,
+    /// Tells if the warning of the strobe shows.
+    strobe_question: bool,
 }
 
 impl SettingsUi {
@@ -165,6 +167,7 @@ impl SettingsUi {
             folder_picker: Arc::new(|title| rfd::FileDialog::new().set_title(title).pick_folder()),
             folder_dialog: None,
             agent_folder_text: String::new(),
+            strobe_question: false,
         }
     }
 
@@ -191,6 +194,7 @@ impl SettingsUi {
     /// Open or close the window. Opening reads the device lists again.
     pub fn toggle(&mut self, controller: &Controller) {
         self.open = !self.open;
+        self.strobe_question = false;
         if !self.open {
             return;
         }
@@ -351,6 +355,11 @@ impl SettingsUi {
             Tab::Appearance => {
                 draft.theme = new.theme;
                 draft.accent = new.accent;
+                // The user read the warning of the strobe: it does not show again.
+                draft.line_light = LineLight {
+                    strobe_allowed: draft.line_light.strobe_allowed,
+                    ..new.line_light
+                };
                 draft.synth_looks = new.synth_looks;
                 draft.zoom = new.zoom;
                 draft.larger_text = new.larger_text;

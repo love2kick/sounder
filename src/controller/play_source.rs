@@ -7,12 +7,60 @@
 //! have its own tempo: [`Controller::play_position`],
 //! [`Controller::play_tempo`] and [`Controller::play_signature`] give them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
-use sounder_core::time::TimeSignature;
+use sounder_core::time::{TICKS_PER_QUARTER, TempoState, TimeSignature};
 use sounder_engine::{BlockStatus, Command, LaneStatus, Queued, Source, TrackId};
 
 use super::{Controller, NoticeKind};
+
+/// The longest time in nanoseconds that [`Controller::heard`] counts on after
+/// the last block: with a stopped audio thread the position stands still.
+const MAX_AHEAD: u64 = 250_000_000;
+
+/// The place in the music that the user hears now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Heard {
+    /// The position in ticks. It is negative during a count-in.
+    pub ticks: f64,
+    /// The ticks in each second.
+    pub speed: f64,
+    /// The time signature and the start of its bars.
+    pub state: TempoState,
+    /// The loop of the arrangement in ticks, if it is on.
+    pub loop_range: Option<(f64, f64)>,
+}
+
+/// Give the position in ticks that is audible at `now` (nanoseconds on the
+/// engine clock) and the ticks in each second. The first frame of a block is
+/// audible `latency` nanoseconds after the block time.
+///
+/// During a count-in the position goes up to 0 in beats of `beat` ticks.
+/// Gives `None` if no block is audible yet, or a block without play or count-in.
+fn audible(
+    timings: &VecDeque<BlockStatus>,
+    latency: u64,
+    rate: u32,
+    beat: f64,
+    now: u64,
+) -> Option<(f64, f64)> {
+    let index = timings.iter().rposition(|b| b.time + latency <= now)?;
+    let block = &timings[index];
+    let speed = f64::from(rate) / block.samples_per_tick;
+    let since = |time: u64| (now - latency).saturating_sub(time) as f64 / 1e9;
+    if block.playing {
+        let ahead = since(block.time).min(MAX_AHEAD as f64 / 1e9);
+        return Some((block.start_position + ahead * speed, speed));
+    }
+    if block.count_in == 0 {
+        return None;
+    }
+    // The beat started with the first block of the same count.
+    let same = |b: &&BlockStatus| !b.playing && b.count_in == block.count_in;
+    let first = timings.range(..=index).rev().take_while(same).last()?;
+    let in_beat = (since(first.time) * speed).min(beat * 0.999);
+    Some((in_beat - f64::from(block.count_in) * beat, speed))
+}
 
 /// The state of the play source, from the reports of the engine.
 #[derive(Debug, Default)]
@@ -76,6 +124,44 @@ impl Controller {
     pub fn play_signature(&self) -> TimeSignature {
         self.grid_values()
             .map_or(self.settings.time_signature, |v| v.1)
+    }
+
+    /// Give the place in the music that the user hears now, with the latency of
+    /// the audio output, or `None` while nothing plays. A count-in counts too.
+    pub fn heard(&self) -> Option<Heard> {
+        let counts = self.record.count_in_beats > 0;
+        if !self.settings.playing && !counts {
+            return None;
+        }
+        let beat = f64::from(self.play_signature().ticks_per_beat());
+        let (ticks, speed) = match (&self.audio, self.sample_rate()) {
+            (Some(audio), Some(rate)) => audible(
+                &self.timeline.timings,
+                audio.output.latency_nanos(),
+                rate,
+                beat,
+                self.midi.clock().now(),
+            )?,
+            _ if counts => return None,
+            _ => {
+                let speed = self.play_tempo() * f64::from(TICKS_PER_QUARTER) / 60.0;
+                (self.play_position(), speed)
+            }
+        };
+        let grid = self.is_grid_playing();
+        let state = if grid || ticks < 0.0 {
+            TempoState::start(self.play_tempo(), self.play_signature())
+        } else {
+            self.tempo_timeline_48k().state_at(ticks)
+        };
+        let range = self.settings.loop_range;
+        let loops = self.settings.loop_enabled && !grid;
+        Some(Heard {
+            ticks,
+            speed,
+            state,
+            loop_range: loops.then(|| (range.start(), range.end())),
+        })
     }
 
     fn grid_values(&self) -> Option<(f64, TimeSignature)> {
@@ -529,6 +615,75 @@ mod tests {
         assert!(sent(&mut c).contains(&"SetArrangementRecord(false)".into()));
         let clip = &c.project().track(a).unwrap().clips[0];
         assert_eq!((clip.start(), clip.end(120.0)), (2.0 * BAR, 3.0 * BAR));
+    }
+
+    /// G-4: the light of the window follows the ear: the latency of the output,
+    /// a block that is not audible yet, a count-in and a stopped audio thread.
+    #[test]
+    fn the_heard_position_has_the_latency_and_the_count_in() {
+        const MS: u64 = 1_000_000;
+        // 120 BPM at 48 kHz: 25 samples in a tick, 1920 ticks in a second.
+        let block = |ms: u64, playing, start_position, count_in| BlockStatus {
+            time: ms * MS,
+            playing,
+            start_position,
+            count_in,
+            samples_per_tick: 25.0,
+            ..BlockStatus::default()
+        };
+        let at = |timings: &[BlockStatus], ms: u64| {
+            let timings: VecDeque<BlockStatus> = timings.iter().copied().collect();
+            audible(&timings, 20 * MS, 48_000, 960.0, ms * MS).map(|(ticks, speed)| {
+                assert!((speed - 1_920.0).abs() < 1e-9);
+                (ticks * 1e6).round() / 1e6
+            })
+        };
+        // An old play, a stop and a new play at 960.
+        let play = [
+            block(0, true, 5_000.0, 0),
+            block(10, false, 5_019.2, 0),
+            block(100, true, 960.0, 0),
+            block(110, true, 979.2, 0),
+        ];
+        assert_eq!(at(&play, 10), None, "no block is audible");
+        assert_eq!(at(&play, 25), Some(5_009.6));
+        assert_eq!(at(&play, 115), None, "the new play is not audible yet");
+        assert_eq!(at(&play, 120), Some(960.0));
+        assert_eq!(at(&play, 135), Some(988.8));
+        assert_eq!(at(&play, 5_000), Some(979.2 + 480.0), "250 ms at most");
+        // The last two beats of a count-in, then the play.
+        let count = [
+            block(0, false, 0.0, 2),
+            block(250, false, 0.0, 2),
+            block(500, false, 0.0, 1),
+            block(1_000, true, 0.0, 0),
+        ];
+        assert_eq!(at(&count, 20), Some(-1_920.0));
+        assert_eq!(at(&count, 270), Some(-1_440.0));
+        assert_eq!(at(&count, 520), Some(-960.0));
+        assert_eq!(at(&count, 1_020), Some(0.0));
+    }
+
+    /// G-4: the bars count from the last change of the time signature in the
+    /// song. The grid has its own time signature from tick 0.
+    #[test]
+    fn the_heard_state_follows_the_song_and_the_grid() {
+        let (mut c, _) = setup();
+        assert_eq!(c.heard(), None, "nothing plays");
+        c.set_loop_bars(1, 2).unwrap();
+        c.report_source_for_tests(Source::Arrangement, true, 0.0);
+        c.settings.position = 960.0;
+        let heard = c.heard().unwrap();
+        assert_eq!((heard.ticks, heard.speed), (960.0, 1_920.0));
+        assert_eq!(heard.state.signature, TimeSignature::default());
+        assert_eq!(heard.loop_range, Some((0.0, 2.0 * BAR)));
+        let three = TimeSignature::new(3, 4).unwrap();
+        c.follow_play_values(90.0, three);
+        c.report_source_for_tests(Source::Grid, true, 2.0 * BAR);
+        let heard = c.heard().unwrap();
+        assert_eq!((heard.ticks, heard.speed), (2.0 * BAR, 1_440.0));
+        assert_eq!(heard.state, TempoState::start(90.0, three));
+        assert_eq!(heard.loop_range, None);
     }
 
     #[test]

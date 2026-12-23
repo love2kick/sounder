@@ -17,6 +17,7 @@ use eframe::egui::{
 };
 
 use super::info::Hint;
+use super::line_light;
 use crate::controller::ClipRef;
 pub use crate::settings::ViewTab;
 
@@ -557,7 +558,7 @@ fn paint_tab(ui: &Ui, rect: Rect, tab: ViewTab, label: &str, selected: bool, hov
         sw: 0,
         se: 0,
     };
-    let stroke = visuals.widgets.noninteractive.bg_stroke;
+    let stroke = line_light::stroke(ui);
     let bar = bar_fill(visuals);
     let fill = if selected {
         visuals.panel_fill
@@ -682,7 +683,7 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, tab: ViewTab, color: Color32)
 
 /// Paint the line under the tab bar, from the left to the right end of `rect`.
 pub fn paint_bar_line(ui: &Ui, rect: Rect) {
-    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    let stroke = line_light::stroke(ui);
     ui.painter()
         .hline(rect.x_range(), rect.bottom() - stroke.width / 2.0, stroke);
 }

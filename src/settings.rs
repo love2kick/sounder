@@ -80,6 +80,121 @@ impl Accent {
     }
 }
 
+/// How the lines between the parts of the window move with the music.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LightMode {
+    /// The lines keep the color of the theme.
+    Off,
+    /// Bright on the beat, then a smooth fall.
+    #[default]
+    Pulse,
+    /// A slow wave over bars.
+    Breathing,
+    /// Short flashes on the beat.
+    Strobe,
+}
+
+/// The step from one pulse or flash of the lines to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LightSpeed {
+    /// Two in each bar, or one in a bar with an odd number of beats.
+    HalfBar,
+    /// One on each beat.
+    #[default]
+    Beat,
+    /// Two on each beat.
+    HalfBeat,
+}
+
+/// The color of the moving lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LightColor {
+    /// The accent color of the window.
+    #[default]
+    Accent,
+    /// Another accent color in each bar.
+    EachBar,
+}
+
+/// The smallest and the largest strength of the moving lines.
+pub const LIGHT_STRENGTH: [f32; 2] = [0.1, 1.0];
+
+/// The lines of the window that move with the music (Settings → Appearance).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LineLight {
+    /// The mode.
+    pub mode: LightMode,
+    /// The mode before "Off": the command "Moving lines" turns it on again.
+    pub last_mode: LightMode,
+    /// The strength, in the range [`LIGHT_STRENGTH`].
+    pub strength: f32,
+    /// The speed of the modes "Pulse" and "Strobe".
+    pub speed: LightSpeed,
+    /// Tells if a wave of the mode "Breathing" is two bars long, not one.
+    pub two_bars: bool,
+    /// The color.
+    pub color: LightColor,
+    /// Tells if the level of the master sets the strength.
+    pub follow_loudness: bool,
+    /// Tells if the user read the warning of the strobe and started it.
+    pub strobe_allowed: bool,
+}
+
+impl Default for LineLight {
+    fn default() -> Self {
+        Self {
+            mode: LightMode::Pulse,
+            last_mode: LightMode::Pulse,
+            strength: 0.4,
+            speed: LightSpeed::Beat,
+            two_bars: false,
+            color: LightColor::Accent,
+            follow_loudness: false,
+            strobe_allowed: false,
+        }
+    }
+}
+
+impl LineLight {
+    /// Use `mode` and keep the mode before "Off" for [`Self::toggle`].
+    pub fn set_mode(&mut self, mode: LightMode) {
+        if mode != LightMode::Off {
+            self.last_mode = mode;
+        } else if self.mode != LightMode::Off {
+            self.last_mode = self.mode;
+        }
+        self.mode = mode;
+    }
+
+    /// Turn the light off, or on with the last mode.
+    pub fn toggle(&mut self) {
+        self.set_mode(match (self.mode, self.last_mode) {
+            (LightMode::Off, LightMode::Off) => LightMode::Pulse,
+            (LightMode::Off, last) => last,
+            _ => LightMode::Off,
+        });
+    }
+
+    /// Give settings that a hand edit of the file cannot make dangerous: a
+    /// strength in the range, and no strobe before its warning.
+    fn checked(mut self) -> Self {
+        let [low, high] = LIGHT_STRENGTH;
+        if !self.strength.is_finite() {
+            self.strength = Self::default().strength;
+        }
+        self.strength = self.strength.clamp(low, high);
+        if !self.strobe_allowed {
+            for mode in [&mut self.mode, &mut self.last_mode] {
+                if *mode == LightMode::Strobe {
+                    *mode = LightMode::Pulse;
+                }
+            }
+        }
+        self
+    }
+}
+
 /// The colors and the knobs of the synth panels.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -346,6 +461,8 @@ pub struct Settings {
     pub theme: Theme,
     /// The accent color.
     pub accent: Accent,
+    /// The lines of the window that move with the music.
+    pub line_light: LineLight,
     /// The look of the synth panels.
     pub synth_looks: SynthLooks,
     /// The plugin folders (Settings → Plugins).
@@ -534,6 +651,7 @@ impl Default for Settings {
             midi_output: None,
             theme: Theme::Dark,
             accent: Accent::Blue,
+            line_light: LineLight::default(),
             synth_looks: SynthLooks::default(),
             plugin_folders: PluginFolders::default(),
             threads: suggested_threads(),
@@ -600,6 +718,7 @@ impl Settings {
             settings.stream_threshold = DEFAULT_STREAM_THRESHOLD;
         }
         settings.zoom = clamp_zoom(settings.zoom);
+        settings.line_light = settings.line_light.checked();
         Ok(settings)
     }
 
@@ -783,6 +902,16 @@ mod tests {
             clock_outputs: vec!["Synth".into()],
             clock_follow: Some("Drum machine".into()),
             theme: Theme::Light,
+            line_light: LineLight {
+                mode: LightMode::Strobe,
+                last_mode: LightMode::Strobe,
+                strength: 0.8,
+                speed: LightSpeed::HalfBeat,
+                two_bars: true,
+                color: LightColor::EachBar,
+                follow_loudness: true,
+                strobe_allowed: true,
+            },
             space_start: SpaceStart::PlayPosition,
             threads: 3,
             stream_threshold: 30.0,
@@ -843,6 +972,37 @@ mod tests {
         assert!(!settings.mixer_routing, "the routing starts closed");
         let text = ron::to_string(&settings).unwrap();
         assert!(!text.contains("mixer_narrow"), "{text}");
+    }
+
+    /// G-3: an old file gets the default light. A file from a text editor
+    /// starts no strobe without the warning and has no strength out of the range.
+    #[test]
+    fn an_old_file_gets_the_quiet_light_and_a_strobe_needs_its_warning() {
+        let path = temp_file("old-light.ron");
+        fs::write(&path, "(theme: Light, threads: 2)").unwrap();
+        let light = Settings::load(&path).unwrap().line_light;
+        assert_eq!(light, LineLight::default());
+        assert_eq!(light.mode, LightMode::Pulse);
+        assert!(light.strength <= 0.5, "low");
+        fs::write(&path, "(line_light: (mode: Strobe, strength: 9.0))").unwrap();
+        let light = Settings::load(&path).unwrap().line_light;
+        assert_eq!((light.mode, light.strength), (LightMode::Pulse, 1.0));
+        fs::write(&path, "(line_light: (mode: Off, last_mode: Strobe))").unwrap();
+        let mut light = Settings::load(&path).unwrap().line_light;
+        light.toggle();
+        assert_eq!(light.mode, LightMode::Pulse);
+    }
+
+    #[test]
+    fn the_light_comes_back_with_its_last_mode() {
+        let mut light = LineLight::default();
+        light.set_mode(LightMode::Breathing);
+        light.set_mode(LightMode::Off);
+        light.set_mode(LightMode::Off);
+        light.toggle();
+        assert_eq!(light.mode, LightMode::Breathing);
+        light.toggle();
+        assert_eq!(light.mode, LightMode::Off);
     }
 
     #[test]

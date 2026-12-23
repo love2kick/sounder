@@ -788,6 +788,21 @@ limit: a first test with `alsa:null` (a device that never waits) got
 - `Settings::accent` changes the selection and the link colors of the egui visuals
   (`theme::visuals`). Each accent gets the luminance of the blue color that it
   replaces, so it keeps its contrast. Blue changes nothing.
+- `Settings::line_light` moves the lines between the parts of the window with the
+  music (`src/gui/line_light.rs`). In each frame, `SounderApp::move_lines` asks
+  `Controller::heard` for the audible position: the last block that the output
+  plays now (block time + output latency), its tempo and its time signature.
+  `LightShow::update` calculates the brightness from this position, not from the
+  frames. `line_light::set_color` keeps the color of the frame.
+  - Only `line_light::show_panel`, `line_light::separator` and `line_light::stroke`
+    use this color. The egui style does not change, because egui paints the frames
+    of controls, groups, menus and windows with the same style value. Use these
+    three functions for a new line between two parts of the window.
+  - `LightShow` makes at most three flashes in one second for all modes, tempos,
+    loops and jumps. The test `no_mode_flashes_more_than_three_times_in_a_second`
+    checks it. Keep this limit when you add a mode.
+  - The light asks for frames only during the fade after a stop (0.3 s) and during a
+    count-in. The audio thread does no work for it.
 - `Settings::synth_looks` changes the skins of the synth panels.
   `synth_skin::shown` gives the skin that a panel paints: the layout (pages, knob
   size, header) of the synth with the colors and the knob style of the look. The
@@ -1695,6 +1710,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs`, `src/gui/settings/` | Settings window: the tabs, the plugin folders, the appearance |
+| `src/gui/line_light.rs` | The lines of the window that move with the music |
 | `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |

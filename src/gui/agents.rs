@@ -16,6 +16,7 @@ use eframe::egui::{self, Color32, Ui};
 use super::View;
 use super::actions::Action;
 use super::info::Hint;
+use super::line_light;
 use crate::controller::{Controller, Notice, NoticeKind};
 use crate::mcp::agent::{Agent, LogLine};
 use crate::mcp::companion::{self, AskTarget, Level, Side, TEMPLATES, Task, TaskState};
@@ -284,7 +285,7 @@ impl AgentsUi {
         if self.running.is_none() {
             return;
         }
-        ui.separator();
+        line_light::separator(ui);
         let calls = self.agent.calls();
         let since = self.agent.last_call().map(|at| at.elapsed());
         let text = if self.agent.paused() {
@@ -338,27 +339,29 @@ impl AgentsUi {
         if !self.show_panel || in_tab {
             return;
         }
-        egui::Panel::right("agent")
+        let panel = egui::Panel::right("agent")
             .resizable(true)
-            .default_size(300.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.heading("Agent");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("✕").hint("Close (Ctrl+Shift+G)").clicked() {
-                            self.show_panel = false;
-                        }
-                        if ui
-                            .small_button("Open as a tab")
-                            .hint("Show the agent panel as a tab next to Session, Arrangement and Mixer")
-                            .clicked()
-                        {
-                            actions.push(Action::OpenTab(crate::settings::ViewTab::Agent));
-                        }
-                    });
+            .default_size(300.0);
+        line_light::show_panel(panel, ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Agent");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("✕").hint("Close (Ctrl+Shift+G)").clicked() {
+                        self.show_panel = false;
+                    }
+                    if ui
+                        .small_button("Open as a tab")
+                        .hint(
+                            "Show the agent panel as a tab next to Session, Arrangement and Mixer",
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::OpenTab(crate::settings::ViewTab::Agent));
+                    }
                 });
-                self.body(ui, controller, actions);
             });
+            self.body(ui, controller, actions);
+        });
     }
 
     /// Show the content of the agent panel: the connection, the pause switch,
@@ -374,7 +377,7 @@ impl AgentsUi {
         {
             self.agent.set_paused(paused);
         }
-        ui.separator();
+        line_light::separator(ui);
         // The panel can be short above the detail area: one scroll
         // area holds the form, the tasks and the log.
         egui::ScrollArea::vertical()
@@ -382,9 +385,9 @@ impl AgentsUi {
             .show(ui, |ui| {
                 self.connection_help(ui);
                 self.task_list(ui, controller, actions);
-                ui.separator();
+                line_light::separator(ui);
                 self.ask_form(ui, actions);
-                ui.separator();
+                line_light::separator(ui);
                 ui.weak("The last 20 tool calls, the newest first. \"Undo to here\" puts back the project before the call.");
                 let mut empty = true;
                 for line in self.agent.log().collect::<Vec<_>>().into_iter().rev() {
@@ -593,7 +596,7 @@ impl AgentsUi {
             .companion()
             .task(proposal.task)
             .is_some_and(|t| t.state == TaskState::Done);
-        egui::Panel::top("agent proposal").show(ui, |ui| {
+        line_light::show_panel(egui::Panel::top("agent proposal"), ui, |ui| {
             ui.horizontal(|ui| {
                 ui.colored_label(MARK_COLOR, "●");
                 ui.strong(format!("Agent proposal (task {})", proposal.task));
@@ -605,7 +608,7 @@ impl AgentsUi {
                 if !done {
                     ui.weak("The agent still works.");
                 }
-                ui.separator();
+                line_light::separator(ui);
                 for (side, label, hint) in [
                     (
                         Side::Original,

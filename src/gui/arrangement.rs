@@ -1025,7 +1025,7 @@ pub fn show(
     let show_tempo = state.tempo_lane.unwrap_or(song.has_tempo_changes());
     let show_channels = state.channel_lanes.unwrap_or(channel_automation);
     let fit_tracks = toolbar(ui, controller, state, (show_tempo, show_channels), actions);
-    ui.separator();
+    super::line_light::separator(ui);
     // A clip drag that left the view (a drop into the Session view after a
     // tab change) ends without a release here.
     if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
@@ -1403,7 +1403,7 @@ fn toolbar(
         {
             actions.push(Action::ArrangementRecord(!recording));
         }
-        ui.separator();
+        super::line_light::separator(ui);
         let snap_label = ui.label("Snap");
         egui::ComboBox::from_id_salt("arrangement snap")
             .selected_text(if state.snap == Quantization::None {
@@ -1446,7 +1446,7 @@ fn toolbar(
                  edge of a track header for one track. Alt+wheel changes all heights.",
             )
             .clicked();
-        ui.separator();
+        super::line_light::separator(ui);
         let (mut tempo, mut channels) = shown;
         if ui
             .toggle_value(&mut tempo, "Tempo")
@@ -1469,7 +1469,7 @@ fn toolbar(
              of its track. Ctrl+Delete deletes the time selection on all tracks.",
         );
         groove_menu(ui, controller, state, actions);
-        ui.separator();
+        super::line_light::separator(ui);
         let undo = controller.undo_label();
         if ui
             .add_enabled(undo.is_some(), Button::new("↶"))
@@ -1492,7 +1492,7 @@ fn toolbar(
         {
             actions.push(Action::Redo);
         }
-        ui.separator();
+        super::line_light::separator(ui);
         selected_clip_controls(ui, controller, state, settings, actions);
     });
     fit_tracks
@@ -1582,7 +1582,7 @@ fn selected_clip_controls(
             let length = (clip.length(tempo) / ticks_per_bar).ceil().max(1.0) * ticks_per_bar;
             actions.push(Action::ClipLoop(clip.id, looped.then_some(length)));
         }
-        ui.separator();
+        super::line_light::separator(ui);
         if ui
             .button("Fit selection")
             .hint("Zoom to the selected clips (Ctrl+Shift+0)")

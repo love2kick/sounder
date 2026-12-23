@@ -112,6 +112,8 @@ pub enum Shortcut {
     AgentPanel,
     /// Turn the full screen of the window on or off.
     FullScreen,
+    /// Turn the lines that move with the music on or off.
+    LineLight,
     /// Make the interface larger by one step.
     InterfaceLarger,
     /// Make the interface smaller by one step.

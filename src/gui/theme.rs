@@ -309,6 +309,18 @@ impl Palette {
         self.clip_fill(RETURN_COLORS[index % RETURN_COLORS.len()])
     }
 
+    /// Give the brightest color of the lines that move with the music, in the
+    /// hue of `accent`. All accents have the same luminance, so a change of
+    /// the color is not a flash.
+    pub fn line_light(&self, accent: Accent) -> Color32 {
+        let luminance = match self.theme {
+            Theme::Dark => 0.25,
+            Theme::Light => 0.12,
+            Theme::HighContrast => 0.65,
+        };
+        with_luminance(accent_color(accent), luminance)
+    }
+
     /// Give the text tokens with their background, for the contrast test.
     #[cfg(test)]
     fn text_pairs(&self) -> Vec<(String, Color32, Color32)> {

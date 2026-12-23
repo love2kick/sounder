@@ -12,6 +12,7 @@ use sounder_model::ProjectScale;
 use sounder_ui::cell;
 
 use super::actions::{Action, EditAction, loop_bars};
+use super::line_light;
 use super::theme::Palette;
 use crate::gui::info::Hint;
 
@@ -169,7 +170,7 @@ pub fn show(
             actions.push(Action::Stop);
         }
 
-        ui.separator();
+        line_light::separator(ui);
         let signature = play.signature;
         // During a count-in the position shows the beats that are left: "3…".
         // Padded to `999.32.959` in the monospace font: the bar keeps its place.
@@ -183,7 +184,7 @@ pub fn show(
             .hint("Position: bar.beat.tick. During a count-in: the beats that are left.");
         time_cell(ui, play);
 
-        ui.separator();
+        line_light::separator(ui);
         let mut tempo = play.tempo;
         let drag = DragValue::new(&mut tempo)
             .range(MIN_TEMPO..=MAX_TEMPO)
@@ -219,7 +220,7 @@ pub fn show(
 
         loop_controls(ui, settings, actions);
 
-        ui.separator();
+        line_light::separator(ui);
         record_buttons(ui, automation, actions);
         if ui
             .add_enabled(automation.can_capture, Button::new("Capture MIDI"))
@@ -332,7 +333,7 @@ fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>
                 }
             });
     });
-    ui.separator();
+    line_light::separator(ui);
     let mut overdub = automation.overdub;
     if ui
         .checkbox(&mut overdub, "Overdub into the session clips that play")
@@ -360,7 +361,7 @@ fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>
     if changed_in || changed_out {
         actions.push(Action::Edit(EditAction::Punch(punch_in, punch_out)));
     }
-    ui.separator();
+    line_light::separator(ui);
     let mut open = automation.open_recorded_clip;
     if ui
         .checkbox(&mut open, "Open the clip after a slot recording")

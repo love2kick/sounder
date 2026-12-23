@@ -48,9 +48,21 @@ const METER_TICKS: [i8; 5] = [0, -6, -12, -24, -48];
 /// The width of one meter bar in points.
 const BAR_WIDTH: f32 = 7.0;
 
+/// The length of the 0 dB marks at the two sides of a fader in points.
+const FADER_MARK: f32 = 4.0;
+
+/// Add the clicks to the response of a slider: a slider of egui takes only
+/// drags, so its double-click and its right-click do nothing. `rail` is the
+/// area without the value box: the value box keeps its own clicks.
+fn with_clicks(ui: &Ui, response: &Response, rail: Rect) -> Response {
+    let clicks = ui.interact(rail, response.id.with("clicks"), Sense::click());
+    response.union(clicks)
+}
+
 /// Show a vertical volume fader in dB. Give the response: `changed()` tells if `gain` changed.
 ///
 /// `gain` is a linear gain. A double click sets 0 dB. The caller gives the hint.
+/// Two short marks at the sides of the rail show the place of the handle at 0 dB.
 pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
     let mut db = gain_to_fader(*gain);
     let mut response = ui
@@ -64,9 +76,13 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
             )
         })
         .inner;
-    // The slider of egui takes drags only: without this the double-click and the
-    // right-click do nothing.
-    response = response.union(response.interact(Sense::click()));
+    let rect = response.rect;
+    let zero = fader_y(ui, rect, 0.0);
+    let stroke = egui::Stroke::new(1.0, ui.visuals().text_color());
+    for x in [rect.left(), rect.right() - FADER_MARK] {
+        ui.painter().hline(x..=x + FADER_MARK, zero, stroke);
+    }
+    response = with_clicks(ui, &response, rect);
     if response.double_clicked() {
         db = 0.0;
         response.mark_changed();
@@ -75,6 +91,17 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
         *gain = fader_to_gain(db);
     }
     response
+}
+
+/// Give the y position of the handle of a vertical fader in `rect` at `db`: the
+/// handle stays inside the slider, as egui places it.
+fn fader_y(ui: &Ui, rect: Rect, db: f32) -> f32 {
+    let aspect = match ui.visuals().handle_shape {
+        egui::style::HandleShape::Circle => 1.0,
+        egui::style::HandleShape::Rect { aspect_ratio } => aspect_ratio,
+    };
+    let range = rect.y_range().shrink(rect.width() / 2.5 * aspect);
+    egui::remap(db, FADER_MIN_DB..=FADER_MAX_DB, range.max..=range.min)
 }
 
 /// Give the width of [`stereo_meter`] in points.
@@ -111,9 +138,9 @@ pub fn parts_row<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui, &mut PartLines) 
     row.inner
 }
 
-/// Show a horizontal level slider in dB, for example for a send. Give the response.
+/// Show a horizontal volume slider in dB. Give the response.
 ///
-/// `gain` is a linear gain. The lowest position is silence. A double click sets silence.
+/// `gain` is a linear gain. The lowest position is silence. A double click sets 0 dB.
 pub fn level_slider(ui: &mut Ui, gain: &mut f32, width: f32) -> Response {
     let mut db = gain_to_fader(*gain);
     let mut response = ui
@@ -131,14 +158,20 @@ pub fn level_slider(ui: &mut Ui, gain: &mut f32, width: f32) -> Response {
             cell::slider_box(ui, slider, LEVEL_CHARS)
         })
         .inner;
+    response = with_clicks(ui, &response, rail(response.rect, width));
     if response.double_clicked() {
-        db = FADER_MIN_DB;
+        db = 0.0;
         response.mark_changed();
     }
     if response.changed() {
         *gain = fader_to_gain(db);
     }
-    response.on_hover_text("Level in dB. Double-click: off.")
+    response
+}
+
+/// Give the part of a horizontal slider in `rect` without its value box.
+fn rail(rect: Rect, width: f32) -> Rect {
+    rect.with_max_x(rect.left() + width)
 }
 
 /// Show a horizontal pan slider (-1 to 1). Give the response. A double click sets the center.
@@ -152,11 +185,12 @@ pub fn pan_slider(ui: &mut Ui, pan: &mut f32, width: f32) -> Response {
             cell::slider_box(ui, slider, PAN_CHARS)
         })
         .inner;
+    response = with_clicks(ui, &response, rail(response.rect, width));
     if response.double_clicked() {
         *pan = 0.0;
         response.mark_changed();
     }
-    response.on_hover_text("Pan. Double-click: center.")
+    response
 }
 
 /// Read a pan value that a user typed: `C`, `L50`, `R25` or a number from -1 to 1.
@@ -281,7 +315,7 @@ pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Respons
     ))
 }
 
-/// Paint the marks of the meter scale (0, -6, -12, -24 and -48 dB) at the left
+/// Paint the marks of the meter scale (0, -6, -12, -24 and -48 dB) at the right
 /// of a meter in `rect`: a short line and its number in `font`.
 pub fn meter_scale(ui: &Ui, rect: Rect, font: &FontId) {
     let color = ui.visuals().text_color();
@@ -289,12 +323,12 @@ pub fn meter_scale(ui: &Ui, rect: Rect, font: &FontId) {
     for db in METER_TICKS {
         let y = level_y(rect, f32::from(db));
         let stroke = egui::Stroke::new(1.0, color.gamma_multiply(0.6));
-        let line = rect.left() - 4.0..=rect.left() - 1.0;
+        let line = rect.right() + 1.0..=rect.right() + 4.0;
         ui.painter().hline(line, y, stroke);
         // The lowest number stays in the height of the meter.
         let center = y.clamp(rect.top() + half, rect.bottom() - half);
-        let place = pos2(rect.left() - 6.0, center);
-        let (align, text) = (Align2::RIGHT_CENTER, db.to_string());
+        let place = pos2(rect.right() + 6.0, center);
+        let (align, text) = (Align2::LEFT_CENTER, db.to_string());
         ui.painter().text(place, align, text, font.clone(), color);
     }
 }

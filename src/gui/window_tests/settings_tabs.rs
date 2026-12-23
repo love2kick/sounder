@@ -72,7 +72,7 @@ fn plugins_window(file: &Path) -> Harness<'static, SounderApp> {
 }
 
 /// Click the tab `tab` of the Settings window. Open the window if it is closed.
-fn open_tab(harness: &mut Harness<'static, SounderApp>, tab: Tab) {
+pub(super) fn open_tab(harness: &mut Harness<'static, SounderApp>, tab: Tab) {
     if !harness.state().settings.open {
         click_label(harness, "Settings");
         frames(harness, 3);
@@ -88,7 +88,7 @@ fn open_tab(harness: &mut Harness<'static, SounderApp>, tab: Tab) {
 }
 
 /// Give the rectangle of the Settings window.
-fn settings_rect(harness: &Harness<'static, SounderApp>) -> Rect {
+pub(super) fn settings_rect(harness: &Harness<'static, SounderApp>) -> Rect {
     let id = window_id("Settings");
     harness
         .ctx

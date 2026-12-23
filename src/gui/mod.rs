@@ -42,6 +42,7 @@ mod knob_link;
 #[cfg(test)]
 mod layout_lint;
 mod layouts;
+mod line_light;
 mod menus;
 mod messages;
 mod midi;
@@ -98,6 +99,7 @@ use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::{ChannelTarget, DeviceId, Source, TrackId};
 use sounder_model::PROJECT_EXTENSION;
+use sounder_ui::level::METER_MIN_DB;
 
 use crate::controller::{
     ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind, bars_text,
@@ -105,7 +107,7 @@ use crate::controller::{
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::project_views::ProjectViews;
-use crate::settings::{DetailTab, SpaceStart, ViewTab, ZOOM_STEP};
+use crate::settings::{DetailTab, LightMode, SpaceStart, ViewTab, ZOOM_STEP};
 use actions::{AUDIO_EXTENSIONS, Action, EditAction, RangeEdit};
 use arrangement::ArrangementUi;
 use clip_editor::ClipEditorUi;
@@ -444,6 +446,10 @@ struct SounderApp {
     /// The limiter gain that the display shows.
     limiter_gain: f32,
     last_frame: Instant,
+    /// The start of the window: the zero of the time of `light`.
+    start: Instant,
+    /// The lines that move with the music.
+    light: line_light::LightShow,
     /// All messages for the user, grouped, the newest last.
     log: messages::Log,
     show_log: bool,
@@ -583,6 +589,8 @@ impl SounderApp {
             engine_load: engine_load::EngineLoadUi::default(),
             limiter_gain: 1.0,
             last_frame: Instant::now(),
+            start: Instant::now(),
+            light: line_light::LightShow::default(),
             log: messages::Log::default(),
             show_log: window_from_env("messages"),
             console_answer: None,
@@ -1718,6 +1726,50 @@ impl SounderApp {
         self.limiter_gain = newest.min(released.min(1.0));
     }
 
+    /// Give the lines between the parts of the window their color for this
+    /// frame (see [`line_light`]). Tell if a count-in moves them: it needs
+    /// frames, and the transport does not play yet.
+    fn move_lines(&mut self, ctx: &egui::Context, controller: &Controller) -> bool {
+        let saved = self.settings.saved();
+        let light = saved.line_light;
+        let hidden = ctx.input(|i| i.viewport().visible() == Some(false));
+        let on = light.mode != LightMode::Off && !hidden;
+        let heard = on.then(|| controller.heard()).flatten();
+        let master = self.meters.get(&ChannelTarget::Master);
+        let level = master.map_or(METER_MIN_DB, |sides| {
+            sides[0].rms.level_db.max(sides[1].rms.level_db)
+        });
+        let now = self.start.elapsed().as_secs_f64();
+        let glow = self.light.update(now, heard.as_ref(), level, &light);
+        line_light::set_color(ctx, glow.map(|glow| line_light::color(glow, saved)));
+        on && controller.count_in_beats() > 0
+    }
+
+    /// Turn the moving lines on or off.
+    fn toggle_line_light(&mut self, ctx: &egui::Context) {
+        // An agent must not change the settings of the user.
+        if ui_driver::busy(ctx) {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text:
+                    "Agents cannot change the settings. Turn the moving lines on or off yourself."
+                        .into(),
+            });
+            return;
+        }
+        self.update_settings(|s| s.line_light.toggle());
+        let on = self.settings.saved().line_light.mode != LightMode::Off;
+        let text = if on {
+            "The lines of the window move with the music."
+        } else {
+            "The lines of the window stand still."
+        };
+        self.add_notice(Notice {
+            kind: NoticeKind::Info,
+            text: text.into(),
+        });
+    }
+
     /// Tell if a meter or the limiter display moves.
     fn meters_move(&self) -> bool {
         self.limiter_gain < 1.0
@@ -2199,6 +2251,7 @@ impl SounderApp {
                 }
             }
             Shortcut::FullScreen => window_state::toggle_fullscreen(ctx),
+            Shortcut::LineLight => self.toggle_line_light(ctx),
             Shortcut::InterfaceLarger => self.set_zoom(ctx, |zoom| zoom + ZOOM_STEP),
             Shortcut::InterfaceSmaller => self.set_zoom(ctx, |zoom| zoom - ZOOM_STEP),
             Shortcut::InterfaceReset => self.set_zoom(ctx, |_| 1.0),
@@ -2218,7 +2271,7 @@ impl SounderApp {
         // texts on the left are cut when the window is narrow.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             self.status_buttons(ui, controller);
-            ui.separator();
+            line_light::separator(ui);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 // A text that does not fit ends at the buttons, not under them.
                 ui.shrink_clip_rect(ui.max_rect());
@@ -2255,7 +2308,7 @@ impl SounderApp {
                 );
             }
         }
-        ui.separator();
+        line_light::separator(ui);
         let load = controller.cpu_load();
         let threads = controller.threads();
         let text = load.status_text(threads);
@@ -2279,16 +2332,16 @@ impl SounderApp {
                 percent(load.workers)
             )
         });
-        ui.separator();
+        line_light::separator(ui);
         engine_load::underruns(ui, controller, &mut self.engine_load);
         let pending = controller.pending_imports();
         if pending > 0 {
-            ui.separator();
+            line_light::separator(ui);
             status_spinner(ui);
             ui.label(format!("Loading {pending} file(s)…"));
         }
         if let Some(progress) = controller.render_progress() {
-            ui.separator();
+            line_light::separator(ui);
             status_spinner(ui);
             ui.label(format!(
                 "{} tracks: {} of {} done, {} at a time",
@@ -2302,7 +2355,7 @@ impl SounderApp {
         }
         let renders = controller.warp_renders_pending();
         if renders > 0 {
-            ui.separator();
+            line_light::separator(ui);
             status_spinner(ui);
             let playing = controller.warp_renders_playing();
             let text = if playing > 0 && playing < renders {
@@ -2317,13 +2370,13 @@ impl SounderApp {
             );
         }
         if let Some(progress) = controller.export_progress() {
-            ui.separator();
+            line_light::separator(ui);
             status_spinner(ui);
             let text = format!("Export {:.0} %", progress * 100.0);
             sounder_ui::cell::fixed_label(ui, &text, "Export 100 %", ui.visuals().text_color());
         }
         if controller.plugin_scan_running() {
-            ui.separator();
+            line_light::separator(ui);
             status_spinner(ui);
             ui.label(plugin_scan_text(controller.plugin_scan_progress()))
                 .hint(
@@ -2332,7 +2385,7 @@ impl SounderApp {
                      last scan loads when the scan ends.",
                 );
         }
-        ui.separator();
+        line_light::separator(ui);
         let live = controller.live_tracks();
         let target = live
             .first()
@@ -2374,13 +2427,13 @@ impl SounderApp {
             }
         });
         let owner = self.edit_key_owner(ui.ctx());
-        ui.separator();
+        line_light::separator(ui);
         ui.label(format!("Edit keys: {owner}")).hint(
             "The place that gets Delete, Ctrl+C, Ctrl+V and Ctrl+D. A click in a view, \
              the clip editor or the device panel gives the keys to it. Esc leaves a text field.",
         );
         if let Some(clipboard) = controller.clipboard_text() {
-            ui.separator();
+            line_light::separator(ui);
             ui.label(format!("Clipboard: {clipboard}")).hint(
                 "The copied clips and the copied device. Ctrl+V pastes the clips at the \
                  insert marker of the Arrangement view, or the device into the selected \
@@ -2395,7 +2448,7 @@ impl SounderApp {
             self.editor.tool()
         };
         if let Some(tool) = tool {
-            ui.separator();
+            line_light::separator(ui);
             ui.colored_label(theme::Palette::of_ui(ui).warning, tool)
                 .hint(
                     "The current tool. Esc ends a MIDI learn or a key map wait. \
@@ -2404,13 +2457,13 @@ impl SounderApp {
         }
         if let Some(text) = selection_text(controller, self.editor.clip(), self.selected_channel())
         {
-            ui.separator();
+            line_light::separator(ui);
             ui.add(Label::new(text).truncate());
         }
         let now = ui.input(|input| input.time);
         if let Some((text, until)) = self.key_note {
             if until > now {
-                ui.separator();
+                line_light::separator(ui);
                 ui.label(RichText::new(text).color(theme::Palette::of_ui(ui).warning));
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
@@ -2419,7 +2472,7 @@ impl SounderApp {
             self.key_note = None;
         }
         if let Some(last) = self.log.last() {
-            ui.separator();
+            line_light::separator(ui);
             ui.add(Label::new(notice_text(&last.notice, &theme::Palette::of_ui(ui))).truncate());
         }
     }
@@ -2926,6 +2979,7 @@ impl eframe::App for SounderApp {
             self.show_detail(DetailTab::Clip);
         }
         self.update_meters(&mut controller, seconds);
+        let counts_in = self.move_lines(&ctx, &controller);
         self.escape_closes_window(&ctx);
         if let Some(state) = self.window_watch.update(&ctx) {
             self.update_settings(move |s| s.window = Some(state));
@@ -3009,53 +3063,53 @@ impl eframe::App for SounderApp {
         };
         ctx.data_mut(|d| d.insert_temp(instrument::keys_state_id(), keys_state));
 
-        let transport_rect = egui::Panel::top("transport")
-            .show(ui, |ui| {
-                let mut menu_keys = Vec::new();
-                let mut view_choice = None;
-                let zoom = self.settings.saved().zoom;
-                let detail_shown = !self.detail_state().hidden;
-                let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                if let Some(request) = file::menu(ui, &mut self.file, |ui| {
-                    menu_keys = edit_menu(ui, &mut actions);
-                    view_choice = view_menu(ui, zoom, fullscreen, detail_shown);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        engine_load::show(ui, &controller, &mut self.engine_load, &mut actions);
-                    });
-                }) {
-                    file_request = Some(request);
-                }
-                self.menu_keys.extend(menu_keys);
-                if let Some(shortcut) = view_choice {
-                    self.shortcut(&ctx, shortcut, &controller, &mut actions, &mut file_request);
-                }
-                let automation = transport::RecordButtons {
-                    arrangement: controller.is_arrangement_recording(),
-                    write: controller.automation_write(),
-                    latch: controller.automation_latch(),
-                    overrides: controller.has_automation_overrides(),
-                    overdub: controller.overdub(),
-                    count_in: controller.count_in(),
-                    count_in_beats: controller.count_in_beats(),
-                    punch: controller.punch(),
-                    can_capture: controller.can_capture(),
-                    quantization: controller.record_quantization(),
-                    all_passes: controller.loop_record_all_passes(),
-                    open_recorded_clip: self.settings.saved().open_recorded_clip,
-                };
-                transport::show(
-                    ui,
-                    controller.settings(),
-                    controller.project().song().scale,
-                    automation,
-                    play_state(&controller),
-                    &mut actions,
-                );
-                ui.add_space(4.0);
-            })
-            .response
-            .rect;
-        let status = egui::Panel::bottom("status").show(ui, |ui| {
+        let transport_rect = line_light::show_panel(egui::Panel::top("transport"), ui, |ui| {
+            let mut menu_keys = Vec::new();
+            let mut view_choice = None;
+            let zoom = self.settings.saved().zoom;
+            let detail_shown = !self.detail_state().hidden;
+            let light = self.settings.saved().line_light.mode != LightMode::Off;
+            let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            if let Some(request) = file::menu(ui, &mut self.file, |ui| {
+                menu_keys = edit_menu(ui, &mut actions);
+                view_choice = view_menu(ui, zoom, (fullscreen, detail_shown, light));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    engine_load::show(ui, &controller, &mut self.engine_load, &mut actions);
+                });
+            }) {
+                file_request = Some(request);
+            }
+            self.menu_keys.extend(menu_keys);
+            if let Some(shortcut) = view_choice {
+                self.shortcut(&ctx, shortcut, &controller, &mut actions, &mut file_request);
+            }
+            let automation = transport::RecordButtons {
+                arrangement: controller.is_arrangement_recording(),
+                write: controller.automation_write(),
+                latch: controller.automation_latch(),
+                overrides: controller.has_automation_overrides(),
+                overdub: controller.overdub(),
+                count_in: controller.count_in(),
+                count_in_beats: controller.count_in_beats(),
+                punch: controller.punch(),
+                can_capture: controller.can_capture(),
+                quantization: controller.record_quantization(),
+                all_passes: controller.loop_record_all_passes(),
+                open_recorded_clip: self.settings.saved().open_recorded_clip,
+            };
+            transport::show(
+                ui,
+                controller.settings(),
+                controller.project().song().scale,
+                automation,
+                play_state(&controller),
+                &mut actions,
+            );
+            ui.add_space(4.0);
+        })
+        .response
+        .rect;
+        let status = line_light::show_panel(egui::Panel::bottom("status"), ui, |ui| {
             self.status_bar(ui, &mut controller);
         });
         self.bottom_top = status.response.rect.top();
@@ -3165,22 +3219,22 @@ impl eframe::App for SounderApp {
         if saved.show_browser && saved.browser_window {
             self.browser_window(&ctx, &controller, &mut actions);
         } else if saved.show_browser {
-            let browser = egui::Panel::left("browser")
+            let panel = egui::Panel::left("browser")
                 .resizable(true)
                 .default_size(BROWSER_WIDTH)
-                .size_range(MIN_BROWSER_WIDTH..=ctx.content_rect().width() * MAX_PANEL_PART)
-                .show(ui, |ui| {
-                    browser::show(
-                        ui,
-                        &controller,
-                        &mut self.browser,
-                        self.settings.saved(),
-                        self.selected_track,
-                        self.devices.channel(),
-                        false,
-                        &mut actions,
-                    );
-                });
+                .size_range(MIN_BROWSER_WIDTH..=ctx.content_rect().width() * MAX_PANEL_PART);
+            let browser = line_light::show_panel(panel, ui, |ui| {
+                browser::show(
+                    ui,
+                    &controller,
+                    &mut self.browser,
+                    self.settings.saved(),
+                    self.selected_track,
+                    self.devices.channel(),
+                    false,
+                    &mut actions,
+                );
+            });
             browser_rect = Some(browser.response.rect);
         }
         let panel_rect = self.detail_panel(ui, &controller, press, &mut actions);
@@ -3218,7 +3272,10 @@ impl eframe::App for SounderApp {
             Some(View::Mixer) => {
                 self.mixer.routing = self.settings.saved().mixer_routing;
                 let keys = self.edit_key_owner(ui.ctx()) == view_name(View::Mixer);
-                let selected = self.selected_channel();
+                // After a project opens, nothing is selected, but the device
+                // panel shows a channel: its strip has the frame.
+                let shown = || self.devices.shown_channel(&controller);
+                let selected = Some(self.selected_channel().unwrap_or_else(shown));
                 mixer::show(
                     ui,
                     &controller,
@@ -3897,6 +3954,8 @@ impl eframe::App for SounderApp {
             || controller.warp_renders_pending() > 0;
         // Falling meters draw at the play frame rate: they are motion, not input.
         let falling = self.meters_move();
+        // The light of the lines fades after a stop, and a count-in moves it.
+        let glowing = self.light.is_fading() || counts_in;
         let busy = controller.has_queued_actions() || self.dialog.is_some();
         // The paint of eframe comes after this code: the paint of the last
         // frame is the best guess for the paint of this frame.
@@ -3906,7 +3965,7 @@ impl eframe::App for SounderApp {
         });
         let mut delay = next_frame_delay(
             frame_time(
-                controller.settings().playing || spinning || falling,
+                controller.settings().playing || spinning || falling || glowing,
                 busy,
                 self.settings.saved().play_frame_rate,
             ),
@@ -3986,7 +4045,11 @@ fn edit_menu(ui: &mut Ui, actions: &mut Vec<Action>) -> Vec<egui::Event> {
 
 /// Show the View menu: the full screen and the interface size. Give the
 /// shortcut of the chosen item.
-fn view_menu(ui: &mut Ui, zoom: f32, fullscreen: bool, detail_shown: bool) -> Option<Shortcut> {
+fn view_menu(
+    ui: &mut Ui,
+    zoom: f32,
+    (fullscreen, detail_shown, light): (bool, bool, bool),
+) -> Option<Shortcut> {
     let mut chosen = None;
     ui.menu_button("View", |ui| {
         let full = egui::Button::new("Full screen")
@@ -4000,6 +4063,14 @@ fn view_menu(ui: &mut Ui, zoom: f32, fullscreen: bool, detail_shown: bool) -> Op
             .selected(detail_shown);
         if ui.add(detail).clicked() {
             chosen = Some(Shortcut::DetailArea);
+        }
+        let lines = egui::Button::new("Moving lines").selected(light);
+        if ui
+            .add(lines)
+            .hint("The lines of the window move with the music. Settings → Appearance has the modes")
+            .clicked()
+        {
+            chosen = Some(Shortcut::LineLight);
         }
         ui.separator();
         ui.weak(format!("Interface size {:.0} %", zoom * 100.0));

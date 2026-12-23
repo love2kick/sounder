@@ -73,6 +73,7 @@ The documentation uses these terms. Each term has one meaning.
 | Template   | A project file in the templates folder. A new project starts as a copy of it. |
 | Dither     | Low noise before the rounding to fewer bits. It removes the distortion of quiet signals. |
 | Info view  | The line above the status bar that tells what the control under the pointer does. |
+| Moving lines | The thin lines between the parts of the window that change their color with the music. |
 | Record quantization | The grid for the note starts of a recording.                   |
 | Piano roll | The editor of the notes of a MIDI clip: pitch from top to bottom, time from left to right. |
 | Quantize   | The move of notes toward a grid. The strength is the part of the way.   |

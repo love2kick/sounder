@@ -42,7 +42,7 @@ pub(super) fn toolbar(
         })
         .response
         .hint("The lane under the notes");
-        ui.separator();
+        super::super::line_light::separator(ui);
         let can_quantize = state.step(signature).is_some() && !midi.notes().is_empty();
         if ui
             .add_enabled(can_quantize, Button::new("Quantize"))
@@ -54,7 +54,7 @@ pub(super) fn toolbar(
         }
         ui.menu_button("⏷", |ui| {
             quantize_controls(ui, state);
-            ui.separator();
+            super::super::line_light::separator(ui);
             if ui.button("Quantize settings… (Ctrl+Shift+U)").clicked() {
                 state.quantize_window = true;
                 ui.close();
@@ -90,9 +90,9 @@ pub(super) fn toolbar(
                 .hint("Show the notes of the other clips of the track in grey. A click on a grey note opens its clip.");
             ui.checkbox(&mut state.other_tracks, "Clips of other tracks")
                 .hint("Show the notes of the other MIDI tracks in purple: the same scene, or the same time on the timeline. A click on such a note opens its clip.");
-            ui.separator();
+            super::super::line_light::separator(ui);
             super::midi_tools::clip_items(ui, state, clip, midi, signature, actions);
-            ui.separator();
+            super::super::line_light::separator(ui);
             if ui.button("Export MIDI…").clicked() {
                 actions.push(Action::OpenMidiExportDialog(clip));
                 ui.close();

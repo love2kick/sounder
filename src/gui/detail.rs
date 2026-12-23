@@ -10,7 +10,9 @@ use eframe::egui::{self, Align, Layout, Pos2, Rect, RichText, Sense, Ui};
 use sounder_model::AutomationTarget;
 
 use super::info::Hint;
-use super::{Action, MAX_PANEL_PART, SounderApp, ViewTab, clip_editor, devices, first_clip, tabs};
+use super::{
+    Action, MAX_PANEL_PART, SounderApp, ViewTab, clip_editor, devices, first_clip, line_light, tabs,
+};
 use crate::controller::Controller;
 use crate::project_views::ProjectView;
 use crate::settings::{
@@ -201,7 +203,7 @@ impl SounderApp {
         if std::mem::take(&mut self.detail.force_height) || changed {
             panel = panel.exact_size(state.height.clamp(MIN_PANEL_HEIGHT, max));
         }
-        let panel = panel.show(ui, |ui| {
+        let panel = line_light::show_panel(panel, ui, |ui| {
             // The content gets a child area of the panel size. A view that
             // fills all the room (the piano roll) could otherwise make the
             // panel a little higher in each frame.
@@ -259,36 +261,36 @@ impl SounderApp {
         };
         let panel = egui::Panel::bottom("hidden detail area")
             .resizable(false)
-            .exact_size(BAR_HEIGHT)
-            .show(ui, |ui| {
-                let rect = ui.available_rect_before_wrap();
-                let id = egui::Id::unique("hidden detail bar");
-                let response = ui
-                    .interact(rect, id, Sense::click())
-                    .hint("Click to show the detail area (Ctrl+Alt+L)");
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Show the detail area")
-                });
-                if response.hovered() {
-                    let fill = ui.visuals().widgets.hovered.weak_bg_fill;
-                    ui.painter().rect_filled(rect, 2.0, fill);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let text = |text: RichText| egui::Label::new(text).selectable(false);
-                    ui.add(text(RichText::new("⏶ Click or Ctrl+Alt+L to show").small()));
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        if let Some((color, _)) = &title {
-                            devices::color_bar(ui, *color, BAR_HEIGHT - 10.0);
-                        }
-                        ui.add(text(RichText::new(name)));
-                        if let Some((_, title)) = &title {
-                            let title = RichText::new(title.as_str()).strong();
-                            ui.add(text(title).truncate());
-                        }
-                    });
-                });
-                response.clicked()
+            .exact_size(BAR_HEIGHT);
+        let panel = line_light::show_panel(panel, ui, |ui| {
+            let rect = ui.available_rect_before_wrap();
+            let id = egui::Id::unique("hidden detail bar");
+            let response = ui
+                .interact(rect, id, Sense::click())
+                .hint("Click to show the detail area (Ctrl+Alt+L)");
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Show the detail area")
             });
+            if response.hovered() {
+                let fill = ui.visuals().widgets.hovered.weak_bg_fill;
+                ui.painter().rect_filled(rect, 2.0, fill);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let text = |text: RichText| egui::Label::new(text).selectable(false);
+                ui.add(text(RichText::new("⏶ Click or Ctrl+Alt+L to show").small()));
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if let Some((color, _)) = &title {
+                        devices::color_bar(ui, *color, BAR_HEIGHT - 10.0);
+                    }
+                    ui.add(text(RichText::new(name)));
+                    if let Some((_, title)) = &title {
+                        let title = RichText::new(title.as_str()).strong();
+                        ui.add(text(title).truncate());
+                    }
+                });
+            });
+            response.clicked()
+        });
         if panel.inner {
             self.detail.opened = Some(ui.input(|i| i.time));
             self.set_detail_hidden(false);
@@ -329,17 +331,17 @@ impl SounderApp {
             let panel = egui::Panel::right("detail devices")
                 .resizable(true)
                 .default_size(available * part)
-                .size_range(available * MIN_SIDE_PART..=available * MAX_SIDE_PART)
-                .show(ui, |ui| {
-                    self.devices.set_favorites(&self.settings.saved().favorites);
-                    devices::show(
-                        ui,
-                        controller,
-                        &mut self.devices,
-                        self.keyboard.enabled,
-                        actions,
-                    );
-                });
+                .size_range(available * MIN_SIDE_PART..=available * MAX_SIDE_PART);
+            let panel = line_light::show_panel(panel, ui, |ui| {
+                self.devices.set_favorites(&self.settings.saved().favorites);
+                devices::show(
+                    ui,
+                    controller,
+                    &mut self.devices,
+                    self.keyboard.enabled,
+                    actions,
+                );
+            });
             self.keep_side_part(ui, panel.response.rect.width() / available, part);
             return Some(self.show_editor(ui, controller, actions));
         }
@@ -383,7 +385,7 @@ impl SounderApp {
                         DetailTab::Devices => "The clip editor is in its tab",
                         DetailTab::Clip => "The devices are in their tab",
                     });
-                    ui.separator();
+                    line_light::separator(ui);
                 } else if !side_by_side {
                     for (value, text, hint) in [
                         (
@@ -417,7 +419,7 @@ impl SounderApp {
                     {
                         actions.push(Action::OpenTab(open));
                     }
-                    ui.separator();
+                    line_light::separator(ui);
                 }
                 if ui
                     .button("Hide")
