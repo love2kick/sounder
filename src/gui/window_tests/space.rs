@@ -57,7 +57,7 @@ pub(super) fn double_click(harness: &mut Harness<'static, SounderApp>, at: Pos2)
 }
 
 /// Turn the wheel at `at` by `delta` points and let the scroll end.
-fn wheel(harness: &mut Harness<'static, SounderApp>, at: Pos2, delta: Vec2) {
+pub(super) fn wheel(harness: &mut Harness<'static, SounderApp>, at: Pos2, delta: Vec2) {
     let events = vec![
         Event::PointerMoved(at),
         Event::MouseWheel {
@@ -425,7 +425,17 @@ pub(super) fn step_grid(
     first: usize,
     name: &str,
 ) -> (f32, f32, f32) {
-    let texts = texts_in(harness, harness.state().layout_rects.0);
+    step_grid_in(harness, harness.state().layout_rects.0, first, name)
+}
+
+/// Do the work of [`step_grid`] for a step view in `area`.
+pub(super) fn step_grid_in(
+    harness: &Harness<'static, SounderApp>,
+    area: Rect,
+    first: usize,
+    name: &str,
+) -> (f32, f32, f32) {
+    let texts = texts_in(harness, area);
     let header = texts.iter().find(|(t, _)| t == "Row").unwrap().1;
     let number = |step: usize| {
         let same = |(t, r): &&(String, Rect)| {
@@ -447,7 +457,7 @@ pub(super) fn step_grid(
 }
 
 /// The steps with a note of `pad`.
-fn pad_steps(
+pub(super) fn pad_steps(
     harness: &Harness<'static, SounderApp>,
     clip: ClipRef,
     track: TrackId,

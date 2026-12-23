@@ -117,8 +117,8 @@ impl Area {
                  Right select, Up and Down change the volume. Right-click a control for MIDI learn."
             }
             Self::Clip => {
-                "Clip editor: a double-click adds or removes a note, a drag moves it, Alt+drag \
-                 changes its velocity. Click in the editor to give it the keys (arrows, Ctrl+U)."
+                "Clip editor: drag on a free place to draw a note or steps, Ctrl+drag selects. A drag \
+                 on a note moves it, a double-click removes it, Alt+drag changes its velocity."
             }
         }
     }

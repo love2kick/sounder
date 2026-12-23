@@ -1816,7 +1816,7 @@ Toolbar (one row):
 |------------------|----------------------------------------------------------------|
 | Grid             | The grid for positions and lengths: Off, Auto, 1 bar, 1/2, 1/4, 1/8, 1/16 and 1/32. "Triplets" in the menu gives three steps in the time of two (1/8T, 1/16T). "Auto" follows the zoom: the smallest step of at least 12 points, for example "Auto (1/16)". The launch grid of the Session view is separate. |
 | Snap             | Positions and lengths snap to the grid.                        |
-| ✏ Draw           | Draw mode (B): a click adds a note, a drag paints notes on the grid, Shift and a drag draw one long note, a click on a note removes it. |
+| ✏ Draw           | Draw mode (B): a click adds a note, a drag along a row makes a note on each grid step, Shift and a drag draw one long note, a click on a note removes it. Without the Draw mode, a drag draws one note. |
 | Scale            | A menu: "Project scale" (on or off), the root, the scale, "Snap new notes to the scale" and the fold (all rows, only the rows with notes, only the rows of the scale). The scale is the project scale: the transport bar shows it too. The rows of the scale notes are lighter, the root rows lighter still. A note outside the scale gets an orange edge. |
 | Lane             | The lane below the notes: the velocity, the chance or one controller. |
 | Quantize, ⏷      | A click quantizes the selected notes (or all notes, if none is selected). The arrow opens the strength, the swing, "Note ends" and "Quantize settings…". |
@@ -1838,11 +1838,15 @@ Mouse in the notes:
 
 | Action                       | Result                                                     |
 |------------------------------|------------------------------------------------------------|
+| Drag an empty place          | Draw a note. It starts at the grid step under the pointer, and the drag to the right sets its length in grid steps. It ends in front of the next note of the row. The note sounds while you hold the button. Esc cancels it. |
+| Hold the button on an empty place | Draw a note with the last length after 0.4 seconds. Then drag to change its length. |
+| Click an empty place         | Set the insert position and clear the selection. A short click makes no note. |
 | Double-click an empty place  | Add a note with the last velocity and the last length that you set (else one grid step and velocity 100). A new grid gives new notes one grid step again. |
-| Ctrl+Alt+click               | Add a note without snap.                                   |
+| Ctrl+Alt+click, Ctrl+Alt+drag | Add or draw a note without snap.                          |
 | Double-click a note          | Remove the note.                                           |
 | Click a note                 | Select it. Shift and a click add it to the selection or remove it. |
-| Drag an empty place          | Select the notes in a box.                                 |
+| Ctrl+drag an empty place     | Select the notes in a box, also in the Draw mode.          |
+| Shift+drag an empty place    | Add the notes in a box to the selection (in the Draw mode: draw one long note). |
 | Drag a note                  | Move the selected notes in time and in pitch. With Shift: only the time or only the pitch (the larger move). With Ctrl: move copies, the notes stay. |
 | Drag the right end of a note | Change the length of the selected notes.                   |
 | Drag the left end of a note  | Change the start of the selected notes. The end stays.     |
@@ -1852,8 +1856,15 @@ Mouse in the notes:
 | Right-click an empty place   | Paste here, Select all, Quantize all notes, Quantize settings, Generate…. |
 | Click a grey or purple note  | Open the clip of that note ("Other clips" or "Clips of other tracks" must be on). |
 | Click a key on the left      | Hear the note. Select the notes of that pitch (Shift adds them). |
+| Drag the keys up or down     | Scroll the pitches. The pressed key sounds.                |
 | Ctrl+Alt and a drag on the keys | Change the row height.                                  |
+| Drag the scroll bar at the right | Scroll the pitches. A press on its free part goes there. |
 | Mouse wheel                  | Scroll the pitches. Shift: scroll the time. Ctrl: zoom the time. Ctrl+Shift: change the row height (6 to 24 points). |
+
+On a track with a drum machine, the keys show the number and the name of each
+pad, for example "1 Kick". A drum clip without a saved view opens with the 16
+pads in view. In a low detail area it opens with the first pads: scroll for
+the others.
 
 With a row height of 14 points or more, the keys show the name of each white
 key, and the notes show their pitch. A note with a chance under 100 % has a
@@ -1885,7 +1896,7 @@ Keys (after a click in the editor, when no text field has the focus):
 |------------------|---------------------------------------------------------------|
 | Delete, Backspace | Remove the selected notes.                                   |
 | Ctrl+A           | Select all notes.                                             |
-| Esc              | Clear the selection.                                          |
+| Esc              | Cancel a drag on the notes, else clear the selection.         |
 | Tab, Shift+Tab   | Select the next or the previous note (in time, then in pitch). While the editor has the keys, Tab does not change the view. Use Ctrl+1 to Ctrl+9, Ctrl+Tab, Alt+4 and Alt+5. |
 | Ctrl+C, Ctrl+V   | Copy the selected notes. Paste them at the insert position (the yellow line: the last click). |
 | Ctrl+D           | Put a copy of the selected notes after them.                  |
@@ -3459,6 +3470,10 @@ The steps:
   starts at the bottom rows. Scroll for the other rows.
 - Click a step to set it or to clear it. A new step gets the velocity of the
   "Velocity" field in the toolbar.
+- Drag over the steps to set them. A drag that starts on a set step clears steps.
+  The drag stays in the row where it starts, so a hand that moves up or down does
+  not change another pad. A step that is already set keeps its values. One drag is
+  one undo step. Esc cancels it.
 - Shift+click a step: accent (velocity 127) on or off. An accent has a white
   border.
 - Alt+drag a step up or down: change its velocity. The step shows the value

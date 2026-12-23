@@ -29,10 +29,11 @@ pub(super) fn toolbar(
     ui.horizontal_wrapped(|ui| {
         grid_menu(ui, state, "editor grid");
         ui.checkbox(&mut state.snap, "Snap")
-            .hint("Positions and lengths snap to the grid. Ctrl+Alt+click adds a note without snap.");
+            .hint("Positions and lengths snap to the grid. Ctrl+Alt and a click or a drag add a note without snap.");
         ui.toggle_value(&mut state.draw, "✏ Draw").hint(
-            "A click adds a note, a drag paints notes, Shift+drag draws one long note, \
-             a click on a note removes it (B)",
+            "On: a click adds a note, a drag paints a note on each grid step, Shift+drag draws one \
+             long note, a click on a note removes it (B). Off: a drag draws one note. \
+             Ctrl+drag selects notes in a box.",
         );
         ui.menu_button(scale_text(state), |ui| scale_items(ui, state, actions))
             .response

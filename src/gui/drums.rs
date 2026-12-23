@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use eframe::egui::{
-    self, Button, Color32, ComboBox, CornerRadius, CursorIcon, DragValue, Id, Pos2, Rect, RichText,
-    Sense, Slider, Stroke, StrokeKind, Ui, Vec2,
+    self, Button, Color32, ComboBox, CornerRadius, CursorIcon, DragValue, Id, Key, Modifiers,
+    PointerButton, Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind, Ui, Vec2,
 };
 use sounder_core::midi::OffsetKind;
 use sounder_core::time::TICKS_PER_QUARTER;
@@ -95,6 +95,10 @@ const BAR_WIDTH: f32 = 30.0;
 
 /// The smallest width of a bar button with its number in points.
 const BAR_NUMBER_WIDTH: f32 = 18.0;
+
+/// The horizontal move in points after which a drag reaches other steps: a
+/// click near the edge of a cell must not set the next step.
+const PAINT_DRAG: f32 = 6.0;
 
 /// The largest number of steps that the toolbar and the handle set.
 const MAX_STEPS: usize = 64;
@@ -845,6 +849,111 @@ struct PatternCopy {
     settings: StepSettings,
 }
 
+/// A drag over the step cells: it sets the steps from the first cell to the
+/// last cell that the pointer reached, or it clears them. The first cell tells
+/// which: a drag that starts on a step clears.
+///
+/// The drag stays in its row. A row is only [`ROW_HEIGHT`] points high, and a
+/// hand that moves to the right also moves a little up or down: a hit of the
+/// next pad would be an accident.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StepPaint {
+    clip: ClipRef,
+    pad: usize,
+    /// Tells if the drag sets steps (`true`) or clears them.
+    set: bool,
+    /// The horizontal place of the press in points.
+    origin: f32,
+    /// The first and the last step of the drag.
+    first: usize,
+    last: usize,
+    /// The pass that drew the drag last: a drag of a closed view does not come back.
+    pass: u64,
+}
+
+impl StepPaint {
+    /// The place of the drag in the egui memory.
+    fn id() -> Id {
+        Id::unique("drum-step-paint")
+    }
+
+    /// Reach the step `index`. The steps between the pointer places get the
+    /// drag too, so a fast pointer leaves no hole.
+    fn reach(&mut self, index: usize) {
+        self.first = self.first.min(index);
+        self.last = self.last.max(index);
+    }
+
+    /// Give step `index` of `pad` as the drag leaves it. A step that is set
+    /// keeps its values, a new step gets `velocity`.
+    fn step(&self, (pad, index): (usize, usize), step: Option<Step>, velocity: u8) -> Option<Step> {
+        if pad != self.pad || !(self.first..=self.last).contains(&index) {
+            return step;
+        }
+        self.set.then(|| {
+            step.unwrap_or(Step {
+                velocity,
+                ..Step::default()
+            })
+        })
+    }
+
+    /// Give the notes of the pattern after the drag.
+    fn notes(&self, pattern: &Pattern<'_>, velocity: u8) -> Vec<Note> {
+        let (settings, pitch) = (&pattern.settings, pattern.pitches[self.pad]);
+        let mut notes = pattern.midi.notes().to_vec();
+        for index in self.first..=self.last {
+            let old = settings.read(&notes, pitch, index);
+            let new = self.step((self.pad, index), old, velocity);
+            if new != old {
+                notes = settings.write(&notes, pitch, index, new, pattern.length);
+            }
+        }
+        notes
+    }
+}
+
+/// Move the drag over the step cells to the pointer and give it. The release
+/// changes the clip: one undo step and one new render graph. Escape ends the
+/// drag without a change. `left` is the left edge of the first step of the page.
+fn step_paint(
+    ui: &Ui,
+    cells: &CellView<'_>,
+    left: f32,
+    actions: &mut Vec<Action>,
+) -> Option<StepPaint> {
+    let pattern = cells.pattern;
+    let pass = ui.ctx().cumulative_pass_nr();
+    let mut paint = ui
+        .data(|d| d.get_temp::<StepPaint>(StepPaint::id()))
+        .filter(|p| p.clip == pattern.clip && pass <= p.pass + 2)?;
+    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        ui.data_mut(|d| d.remove::<StepPaint>(StepPaint::id()));
+        return None;
+    }
+    let (down, pointer) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
+    if let Some(pointer) = pointer.filter(|p| (p.x - paint.origin).abs() >= PAINT_DRAG) {
+        let x = ui.clip_rect().x_range().clamp(pointer.x);
+        let column = ((x - left) / cells.width).floor().max(0.0) as usize;
+        let row = (pattern.settings).row_length(pattern.pitches[paint.pad], pattern.count);
+        let end = cells.page.end.min(row);
+        paint.reach((cells.page.start + column).min(end.saturating_sub(1)));
+    }
+    paint.pass = pass;
+    if down {
+        ui.data_mut(|d| d.insert_temp(StepPaint::id(), paint));
+    } else {
+        ui.data_mut(|d| d.remove::<StepPaint>(StepPaint::id()));
+        let label = if paint.set {
+            "Set steps"
+        } else {
+            "Clear steps"
+        };
+        actions.push(pattern.set(paint.notes(pattern, cells.velocity), label));
+    }
+    Some(paint)
+}
+
 /// The data of all step cells of one view.
 struct CellView<'a> {
     pattern: &'a Pattern<'a>,
@@ -862,6 +971,8 @@ struct CellView<'a> {
     mutes: PadMutes,
     /// The pads whose notes are silent.
     silent: [bool; PADS],
+    /// The drag over the cells, or `None`.
+    paint: Option<StepPaint>,
 }
 
 impl CellView<'_> {
@@ -880,7 +991,7 @@ impl CellView<'_> {
 ///
 /// The pads are on the left: a click plays a pad and selects its row. Each
 /// row of the grid is a pad, each column a step. A click sets or clears a
-/// step, Shift+click changes the accent, Alt+drag changes the velocity, a
+/// step, a drag sets or clears the steps of a row ([`StepPaint`]), Shift+click changes the accent, Alt+drag changes the velocity, a
 /// right-click opens the step settings. The lane under the grid shows the
 /// velocities, the pitches, the pans or the decays of the selected row. A long clip shows one page of its bars
 /// ([`Pages`]).
@@ -1336,7 +1447,7 @@ fn grid(
     let room = ui.available_width() - fixed - ui.spacing().scroll.allocated_width();
     let (pages, only_used) = page_row(ui, view, pattern, room, &mut state);
     let columns = pages.columns();
-    let cells = CellView {
+    let mut cells = CellView {
         pattern,
         page: pages.steps(state.bar),
         names: names_width,
@@ -1347,6 +1458,7 @@ fn grid(
             .map(|play| (play / pattern.settings.step).floor().max(0.0) as usize),
         mutes,
         silent: mutes.silent(),
+        paint: None,
     };
     for (shown, pitch) in state.rows.iter_mut().zip(&pattern.pitches) {
         *shown |= pattern.midi.notes().iter().any(|n| n.pitch == *pitch);
@@ -1361,6 +1473,7 @@ fn grid(
             let header = header_row(ui, names_width);
             let left = header.left() + cells.left();
             step_numbers(ui, header, left, &cells);
+            cells.paint = step_paint(ui, &cells, left, actions);
             egui::ScrollArea::vertical()
                 .id_salt(("drum-rows", pattern.track.0))
                 .max_height(rows_height)
@@ -1514,6 +1627,9 @@ fn step_row(
             .collect();
         for index in cells.page.clone() {
             let step = settings.read(&notes, pitch, index);
+            // A copy in a shorter row changes at the release.
+            let step = (cells.paint.filter(|_| index < row))
+                .map_or(step, |p| p.step((pad, index), step, cells.velocity));
             let set = step_cell(ui, cells, (pad, index, row), step, actions);
             if let Some(velocity) = set.filter(|_| view.play_steps) {
                 // A step click is short: the release follows at once, so a
@@ -1970,7 +2086,8 @@ fn step_cell(
         pattern.set(notes, label)
     };
     let mut set = None;
-    if response.clicked() {
+    // egui also calls a short drag that leaves its cell a click.
+    if response.clicked() && view.paint.is_none() {
         let shift = ui.input(|i| i.modifiers.shift);
         if step.is_none() {
             set = Some(view.velocity);
@@ -1994,6 +2111,24 @@ fn step_cell(
             ),
         });
     }
+    if response.drag_started_by(PointerButton::Primary)
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin().filter(|_| !i.modifiers.any()))
+    {
+        let paint = StepPaint {
+            clip: pattern.clip,
+            pad,
+            set: step.is_none(),
+            origin: origin.x,
+            first: index,
+            last: index,
+            pass: ui.ctx().cumulative_pass_nr(),
+        };
+        ui.data_mut(|d| d.insert_temp(StepPaint::id(), paint));
+        ui.ctx().request_repaint();
+        if paint.set {
+            set = Some(view.velocity);
+        }
+    }
     let Some(step) = step else {
         return set;
     };
@@ -2004,7 +2139,9 @@ fn step_cell(
     }
     if response.drag_stopped() && start.is_some() {
         ui.data_mut(|d| d.remove::<(u8, f32)>(drag_id));
-        if let Some(velocity) = dragged_velocity.filter(|v| *v != step.velocity) {
+        // egui ends a drag at Escape too: then the velocity stays.
+        let escape = ui.input(|i| i.key_pressed(Key::Escape));
+        if let Some(velocity) = dragged_velocity.filter(|v| *v != step.velocity && !escape) {
             actions.push(write(Some(Step { velocity, ..step }), "Step velocity"));
         }
     }
@@ -2019,8 +2156,9 @@ fn step_cell(
                 })
                 .collect();
             format!(
-                "Velocity {}, chance {} %, ratchet {}{offsets}. Shift+click: accent. Alt+drag: \
-                 velocity. Right-click: settings.",
+                "Velocity {}, chance {} %, ratchet {}{offsets}. Drag: clear \
+                 steps, or set steps from an empty step. Shift+click: accent. Alt+drag: velocity. \
+                 Right-click: settings.",
                 step.velocity, step.chance, step.ratchet
             )
         })
@@ -2172,6 +2310,33 @@ mod velocity_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_drag_fills_its_range_and_keeps_the_values_of_set_steps() {
+        let mut paint = StepPaint {
+            clip: ClipRef::Slot(TrackId(1), 0),
+            pad: 2,
+            set: true,
+            origin: 0.0,
+            first: 4,
+            last: 4,
+            pass: 0,
+        };
+        paint.reach(9);
+        paint.reach(6);
+        assert_eq!((paint.first, paint.last), (4, 9));
+        let old = Step {
+            velocity: 33,
+            ..Step::default()
+        };
+        assert_eq!(paint.step((2, 5), Some(old), 100), Some(old));
+        assert_eq!(paint.step((2, 9), None, 100).unwrap().velocity, 100);
+        assert_eq!(paint.step((2, 10), None, 100), None);
+        assert_eq!(paint.step((3, 5), None, 100), None);
+        paint.set = false;
+        assert_eq!(paint.step((2, 5), Some(old), 100), None);
+        assert_eq!(paint.step((3, 5), Some(old), 100), Some(old));
+    }
 
     #[test]
     fn resolution_names_match_step_lengths() {

@@ -828,10 +828,34 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Clip editor",
-        "Ctrl+drag, Shift+drag",
+        "Ctrl+drag, Shift+drag on a note",
         "Copy the notes, move on one axis only",
     ),
-    ("Clip editor", "Ctrl+Alt+click", "Add a note without snap"),
+    (
+        "Clip editor",
+        "Drag on a free place",
+        "Draw a note, the drag sets its length (Draw mode: a note on each grid step). Esc cancels it",
+    ),
+    (
+        "Clip editor",
+        "Ctrl+drag, Shift+drag on a free place",
+        "Select the notes in a box, add a box to the selection",
+    ),
+    (
+        "Clip editor",
+        "Drag on the steps of a drum clip",
+        "Set the steps of a row. From a set step: clear them",
+    ),
+    (
+        "Clip editor",
+        "Ctrl+Alt+click, Ctrl+Alt+drag",
+        "Add or draw a note without snap",
+    ),
+    (
+        "Clip editor",
+        "Wheel, drag on the keys",
+        "Scroll the pitches. Shift+wheel scrolls the time",
+    ),
     (
         "Clip editor",
         "Ctrl+wheel, Ctrl+Shift+wheel",

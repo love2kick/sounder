@@ -1,4 +1,8 @@
 Sounder 0.5.0 (2026-12-23)
+Piano roll: click and drag on a free place draws a note, and the drag sets its length. A long press makes a note too. Esc cancels.
+Piano roll: the selection with a box is now Ctrl+drag (before: a plain drag). Shift+drag adds a box to the selection.
+Piano roll: the mouse wheel scrolls and zooms again, and a scroll bar is at the right. On a drum track the keys show the pad names.
+Steps of a drum clip: click and drag sets the steps of a row. A drag from a set step clears them.
 The thin lines of the window pulse softly with the music. "View" → "Moving lines" turns them off. Settings → Appearance has the modes: Pulse, Breathing and Strobe.
 Mixer: all channels fit, and a click selects a track, a group, a return or the master. Each strip has its effects: click a name to open one.
 Mixer: a send is a bar with the name of its return. Drag it. The held peak is next to the volume, red over 0 dB. "Routing" shows the rare controls.

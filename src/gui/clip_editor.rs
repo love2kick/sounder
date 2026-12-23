@@ -16,11 +16,15 @@
 //! - Grid: 1/32 to 1 bar, each also as triplets, or "Auto" (the step follows
 //!   the zoom). Ctrl+wheel zooms the time, Ctrl+Shift+wheel (or Ctrl+Alt and
 //!   a drag on the keys) changes the row height.
-//! - A double-click on an empty place adds a note with the last velocity and
-//!   length. Ctrl+Alt+click adds a note without snap. A double-click on a
-//!   note removes it.
+//! - A drag on an empty place, or a long press, draws a note (see [`pen`]): the
+//!   drag sets its length. A double-click adds a note with the last velocity
+//!   and length. Ctrl+Alt draws or adds a note without snap. A double-click on
+//!   a note removes it.
 //! - A click selects a note. Shift and a click add a note to the selection
-//!   or remove it. A drag on an empty place selects the notes in a box.
+//!   or remove it. Ctrl and a drag on an empty place select the notes in a
+//!   box, Shift and a drag add them to the selection.
+//! - The wheel, the bar at the right and a drag on the keys scroll the pitches
+//!   (see [`pitch_view`]). On a drum track the keys show the pad names.
 //! - A drag on a note moves the selected notes in time and in pitch (Shift
 //!   keeps one axis, Ctrl copies). A drag at the right end of a note changes
 //!   the length, at the left end the start. Alt and a drag change the velocity.
@@ -48,6 +52,8 @@
 
 mod edits;
 mod midi_tools;
+mod pen;
+mod pitch_view;
 mod tools;
 
 use std::collections::VecDeque;
@@ -78,6 +84,9 @@ use midi_tools::StepKeys;
 
 /// The width of the keyboard column in points.
 const KEY_WIDTH: f32 = 46.0;
+
+/// The width of the keyboard column of a drum track: the names of the pads fit.
+const PAD_KEY_WIDTH: f32 = 96.0;
 
 /// The default height of one pitch row in points, and the limits of the vertical zoom.
 const DEFAULT_ROW: f32 = 12.0;
@@ -292,6 +301,16 @@ struct NoteDrag {
     copy: bool,
 }
 
+/// A press on the key column. The key under the pointer sounds until the
+/// release, also while the drag scrolls the rows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct KeyPress {
+    pitch: u8,
+    /// The height of the pointer and the vertical scroll at the press.
+    from: f32,
+    scroll: f32,
+}
+
 /// A drag in the note value lane (velocity or chance).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ValueDrag {
@@ -337,6 +356,17 @@ pub struct ClipEditorUi {
     drag: Option<NoteDrag>,
     /// The start of a box selection.
     area_select: Option<Pos2>,
+    /// The note that a press on a free place draws.
+    pen: Option<pen::Pen>,
+    /// Tells if Escape ended the work of this press: the rest of it does nothing.
+    press_done: bool,
+    /// A press on the keys.
+    key_press: Option<KeyPress>,
+    /// The place of the pointer in the handle of the scroll bar during a drag.
+    bar_grab: Option<f32>,
+    /// The width of the key column at the left of the notes in points, and of
+    /// the scroll bar at the right.
+    margins: [f32; 2],
     /// A drag in the velocity or the chance lane.
     value_drag: Option<ValueDrag>,
     /// The lane height during a drag of its top edge.
@@ -358,6 +388,8 @@ pub struct ClipEditorUi {
     root: u8,
     scale: Scale,
     fold: Fold,
+    /// The fold of the last frame: a new fold shows the notes again.
+    shown_fold: Fold,
     /// The quantization swing from 0 to 1.
     swing: f32,
     /// Tells if a click adds a note and a drag paints notes.
@@ -424,6 +456,9 @@ pub struct ClipEditorUi {
     quantize_request: bool,
     /// A short result of the last edit for a toast, for example "Quantize: 12 notes moved".
     message: Option<String>,
+    /// The rectangle of the notes in the last frame, for the window tests.
+    #[cfg(test)]
+    pub(super) notes_rect: Option<Rect>,
 }
 
 /// A command of the clip editor that the command palette can run.
@@ -460,6 +495,11 @@ impl Default for ClipEditorUi {
             selection: Vec::new(),
             drag: None,
             area_select: None,
+            pen: None,
+            press_done: false,
+            key_press: None,
+            bar_grab: None,
+            margins: [KEY_WIDTH, 0.0],
             value_drag: None,
             lane_drag: None,
             quantize_window: false,
@@ -473,6 +513,7 @@ impl Default for ClipEditorUi {
             root: 0,
             scale: Scale::Major,
             fold: Fold::All,
+            shown_fold: Fold::All,
             swing: 0.0,
             draw: false,
             painted: Vec::new(),
@@ -506,6 +547,8 @@ impl Default for ClipEditorUi {
             scale_snap: false,
             quantize_request: false,
             message: None,
+            #[cfg(test)]
+            notes_rect: None,
         }
     }
 }
@@ -571,6 +614,36 @@ impl ClipEditorUi {
     /// Give the result of the last edit once, for a toast.
     pub fn take_message(&mut self) -> Option<String> {
         self.message.take()
+    }
+
+    /// The vertical scroll and the row height of the piano roll in points, for the window tests.
+    #[cfg(test)]
+    pub(super) fn pitch_view(&self) -> (f32, f32) {
+        (self.pitch_scroll, self.row)
+    }
+
+    /// The place of `tick` in the middle of the row of `pitch`, for the window
+    /// tests. All rows must show.
+    #[cfg(test)]
+    pub(super) fn note_point(&self, tick: f64, pitch: u8) -> Pos2 {
+        let rect = self.notes_rect.expect("the piano roll shows");
+        let row = f32::from(127 - pitch) + 0.5;
+        Pos2::new(
+            rect.left() + ((tick - self.scroll) * self.points_per_tick()) as f32,
+            rect.top() + row * self.row - self.pitch_scroll,
+        )
+    }
+
+    /// The selected notes, for the window tests.
+    #[cfg(test)]
+    pub(super) fn selected(&self) -> &[Note] {
+        &self.selection
+    }
+
+    /// The time zoom and the first tick of the view, for the window tests.
+    #[cfg(test)]
+    pub(super) fn time_view(&self) -> (f32, f64) {
+        (self.zoom, self.scroll)
     }
 
     /// The zoom in points for one tick.
@@ -641,6 +714,16 @@ impl ClipEditorUi {
             Some(next) if line > next || next - tick < (tick - line).abs() => next,
             _ => line,
         }
+    }
+
+    /// The first tick of the grid cell at `tick`, or `tick` without a snap.
+    fn cell_start(&self, tick: f64, signature: TimeSignature) -> f64 {
+        let (origin, signature) = self.meter.at(tick).unwrap_or((0.0, signature));
+        let start = match self.snap_step(signature) {
+            Some(step) => origin + ((tick - origin) / step + 1e-6).floor() * step,
+            None => tick.round(),
+        };
+        start.max(0.0)
     }
 
     /// The length of a new note: the last length that the user set, else one
@@ -811,6 +894,10 @@ const EMPTY_TEXT: &str = "No clip. Click a clip name in a slot or on the timelin
      To make a MIDI clip, click \"+ 4 bars\" in an empty slot, or double-click an empty place of a MIDI track row. \
      Ctrl+Shift+T adds a MIDI track. Ctrl+Shift+P finds any command.";
 
+/// The hint in the notes of a clip without notes.
+const EMPTY_CLIP_TEXT: &str =
+    "Press and drag to draw a note. Double-click adds one. Ctrl+drag selects.";
+
 /// Show the clip editor. Add the actions of the user to `actions`.
 ///
 /// `follow` is the "Follow" setting of the Arrangement view. With
@@ -930,6 +1017,13 @@ pub fn show(
     }
 
     let mut area = ui.available_rect_before_wrap();
+    let pads = pad_names(controller, track);
+    state.margins = match (&midi, pads.is_empty()) {
+        (Some(_), true) => [KEY_WIDTH, pitch_view::BAR_WIDTH],
+        (Some(_), false) => [PAD_KEY_WIDTH, pitch_view::BAR_WIDTH],
+        (None, _) => [KEY_WIDTH, 0.0],
+    };
+    let [keys_width, bar_width] = state.margins;
     if midi.is_none() {
         // The audio clip of a slot: the labelled panel at the left, the clip
         // envelopes at the right.
@@ -951,8 +1045,8 @@ pub fn show(
     match &midi {
         Some((_, midi)) => {
             let ruler_rect = Rect::from_min_max(
-                Pos2::new(area.left() + KEY_WIDTH, area.top()),
-                Pos2::new(area.right(), area.top() + RULER),
+                Pos2::new(area.left() + keys_width, area.top()),
+                Pos2::new(area.right() - bar_width, area.top() + RULER),
             );
             // The lane takes at most half of the room under the ruler.
             let room = notes_bottom - ruler_rect.bottom();
@@ -962,23 +1056,32 @@ pub fn show(
                 .clamp(MIN_LANE_HEIGHT, MAX_LANE_HEIGHT)
                 .min(room / 2.0);
             let grid_rect = Rect::from_min_max(
-                Pos2::new(area.left() + KEY_WIDTH, ruler_rect.bottom()),
-                Pos2::new(area.right(), notes_bottom - height - LANE_GAP),
+                Pos2::new(ruler_rect.left(), ruler_rect.bottom()),
+                Pos2::new(ruler_rect.right(), notes_bottom - height - LANE_GAP),
             );
             let lane_rect = Rect::from_min_max(
                 Pos2::new(grid_rect.left(), grid_rect.bottom() + LANE_GAP),
-                Pos2::new(area.right(), notes_bottom),
+                Pos2::new(grid_rect.right(), notes_bottom),
             );
+            #[cfg(test)]
+            {
+                state.notes_rect = Some(grid_rect);
+            }
             let rows = state.rows(midi);
             if state.shown != Some(clip) {
                 if let Some(old) = state.shown {
                     state.remember_view(old);
                 }
                 if !state.restore_view(clip) {
-                    center_view(state, midi, &rows, grid_rect);
+                    pitch_view::center(state, midi, &pads, &rows, grid_rect.height());
+                    fit_time(state, midi, grid_rect.width());
                 }
+                state.shown_fold = state.fold;
                 state.shown = Some(clip);
                 state.length_drag = None;
+            }
+            if std::mem::replace(&mut state.shown_fold, state.fold) != state.fold {
+                pitch_view::center(state, midi, &pads, &rows, grid_rect.height());
             }
             state.selection.retain(|n| midi.notes().contains(n));
             let response = ui.allocate_rect(
@@ -986,7 +1089,18 @@ pub fn show(
                 Sense::hover(),
             );
             handle_wheel(ui, &response, state, grid_rect, rows.pitches.len());
-            if *follow && let Some(play) = state.play {
+            pitch_view::clamp(state, rows.pitches.len(), grid_rect.height());
+            let bar_rect = Rect::from_min_max(
+                grid_rect.right_top(),
+                Pos2::new(area.right(), grid_rect.bottom()),
+            );
+            pitch_view::bar(ui, bar_rect, state, rows.pitches.len());
+            // A page does not turn under a press: a note that the user draws
+            // would get longer.
+            if *follow
+                && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
+                && let Some(play) = state.play
+            {
                 follow_play(state, play, midi.length(), grid_rect.width());
             }
             let grid = Grid {
@@ -1037,7 +1151,7 @@ pub fn show(
                 &mut pressed,
                 actions,
             );
-            let column = keys(ui, &grid, &mut pressed);
+            let column = keys(ui, &grid, &pads, state, &mut pressed);
             if let Some(pitch) = column.select {
                 select_pitch(state, midi, pitch, ui.input(|i| i.modifiers.shift));
             }
@@ -1764,9 +1878,10 @@ fn paint_notes(
     let (shift, free) = ui.input(|i| (i.modifiers.shift, i.modifiers.command && i.modifiers.alt));
     let note_at = |state: &ClipEditorUi, pointer: Pos2, pitch: u8| {
         let tick = grid.axis.tick_of(pointer.x);
-        let start = match state.snap_step(signature).filter(|_| !free) {
-            Some(step) => (tick / step).floor() * step,
-            None => tick.round(),
+        let start = if free {
+            tick.round()
+        } else {
+            state.cell_start(tick, signature)
         };
         Note {
             start: start.clamp(0.0, midi.length() - 1.0),
@@ -1800,10 +1915,9 @@ fn paint_notes(
                 .min(midi.length() - first.start);
             state.painted = vec![Note { length, ..first }];
         } else {
-            let note = note_at(state, pointer, first.pitch);
-            if !state.painted.iter().any(|n| n.start == note.start) {
-                state.painted.push(note);
-            }
+            let snap = state.snap_step(signature).filter(|_| !free);
+            let step = snap.unwrap_or_else(|| state.move_step(signature));
+            paint_to(&mut state.painted, midi, step, grid.axis.tick_of(pointer.x));
         }
     }
     for note in &state.painted {
@@ -1821,6 +1935,37 @@ fn paint_notes(
         notes.extend(painted.iter().copied());
         state.selection = painted;
         actions.push(Action::SetNotes(clip, notes, "Draw notes".into()));
+    }
+}
+
+/// Paint notes at each step of `step` ticks from the painted notes to `tick`:
+/// a fast pointer leaves no hole. The steps count from the first painted note.
+/// More than one note have at most the length of a step. A step where a note
+/// of the clip `midi` sounds gets no note.
+fn paint_to(painted: &mut Vec<Note>, midi: &MidiClip, step: f64, tick: f64) {
+    let Some(first) = painted.first().copied() else {
+        return;
+    };
+    let index_of = |tick: f64| ((tick - first.start) / step + 1e-6).floor() as i64;
+    let to = index_of(tick.clamp(0.0, midi.length() - 1.0));
+    if to == 0 && painted.len() == 1 {
+        return;
+    }
+    let first = Note {
+        length: first.length.min(step),
+        ..first
+    };
+    painted[0] = first;
+    let low = painted.iter().map(|n| index_of(n.start)).min();
+    let high = painted.iter().map(|n| index_of(n.start)).max();
+    for index in low.unwrap_or(0).min(to)..=high.unwrap_or(0).max(to) {
+        let start = first.start + index as f64 * step;
+        let taken = midi.notes().iter().chain(painted.iter()).any(|n| {
+            n.pitch == first.pitch && n.start < start + 1.0 && n.start + n.length > start + 1.0
+        });
+        if start >= 0.0 && !taken {
+            painted.push(Note { start, ..first });
+        }
     }
 }
 
@@ -1930,18 +2075,11 @@ fn ghost_notes(
     ghosts
 }
 
-/// Center the view on the notes of a new clip, or on the notes of the computer keyboard.
-fn center_view(state: &mut ClipEditorUi, midi: &MidiClip, rows: &Rows, rect: Rect) {
-    let sum: u32 = midi.notes().iter().map(|n| u32::from(n.pitch)).sum();
-    let count = midi.notes().len() as u32;
-    let center = sum
-        .checked_div(count)
-        .map_or(state.keys_pitch, |pitch| pitch as u8);
-    state.pitch_scroll = (rows.nearest(center) as f32 * state.row - rect.height() / 2.0).max(0.0);
+/// Show the full clip from its start if it fits in `width` points at a usable zoom.
+fn fit_time(state: &mut ClipEditorUi, midi: &MidiClip, width: f32) {
     state.scroll = 0.0;
-    // Show the full clip if it fits at a usable zoom.
     let quarters = (midi.length() / f64::from(TICKS_PER_QUARTER)).max(1.0) as f32;
-    state.zoom = (rect.width() / quarters).clamp(MIN_ZOOM, DEFAULT_ZOOM * 2.0);
+    state.zoom = (width / quarters).clamp(MIN_ZOOM, DEFAULT_ZOOM * 2.0);
 }
 
 /// The mouse wheel: scroll the pitches, Shift scrolls the time, Ctrl zooms
@@ -1953,7 +2091,9 @@ fn handle_wheel(
     rect: Rect,
     rows: usize,
 ) {
-    if !response.hovered() {
+    // The notes, the keys and the lane are widgets over `response`. egui gives
+    // the hover only to them, so `hovered` is false here.
+    if !response.contains_pointer() {
         return;
     }
     // egui gives Ctrl and the wheel as a zoom factor, not as a scroll.
@@ -2035,10 +2175,30 @@ fn note_area(
             .find(|(note, ..)| grid.note_rect(note).is_some_and(|r| r.contains(pointer)))
             .map(|(_, source, _)| *source)
     };
+    let working = state.pen.is_some()
+        || state.area_select.is_some()
+        || state.drag.is_some()
+        || !state.painted.is_empty();
+    if working && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        state.pen = None;
+        state.area_select = None;
+        state.drag = None;
+        state.painted.clear();
+        state.press_done = true;
+    }
+    // Ctrl and a drag select a box, Shift and a drag add a box to the
+    // selection. In the draw mode, Shift and a drag draw a long note.
+    if background.drag_started_by(egui::PointerButton::Primary) && !state.press_done {
+        let (origin, keys) = ui.input(|i| (i.pointer.press_origin(), i.modifiers));
+        let boxed = (keys.command && !keys.alt) || (keys.shift && !state.draw);
+        state.area_select = origin.filter(|_| boxed);
+    }
     if !state.draw && background.hover_pos().and_then(ghost_at).is_some() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    if state.draw {
+    if state.press_done || state.area_select.is_some() {
+        // The rest of a cancelled press, or a box selection.
+    } else if state.draw {
         paint_notes(
             ui,
             &background,
@@ -2050,6 +2210,33 @@ fn note_area(
             clip,
             actions,
         );
+    } else if pen::draw(
+        ui,
+        &background,
+        grid,
+        midi,
+        signature,
+        state,
+        clip,
+        pressed,
+        actions,
+    ) {
+        // The press draws a note: its release is not a click.
+    } else if background.double_clicked()
+        && !free
+        && let Some(pointer) = background.interact_pointer_pos()
+    {
+        let note = Note {
+            start: state
+                .snapped(grid.axis.tick_of(pointer.x), signature)
+                .clamp(0.0, midi.length() - 1.0),
+            length: state.new_length(signature),
+            pitch: grid.pitch_at(pointer.y),
+            velocity: state.new_velocity,
+            chance: FULL_CHANCE,
+            ..Default::default()
+        };
+        add_note(state, clip, midi, note, actions);
     } else if background.clicked()
         && let Some(pointer) = background.interact_pointer_pos()
     {
@@ -2087,25 +2274,6 @@ fn note_area(
             .clamp(0.0, midi.length() - 1.0);
     }
     background.context_menu(|ui| tools::empty_menu(ui, state, clip, midi, signature, actions));
-    if !state.draw
-        && background.double_clicked()
-        && let Some(pointer) = background.interact_pointer_pos()
-    {
-        let note = Note {
-            start: state
-                .snapped(grid.axis.tick_of(pointer.x), signature)
-                .clamp(0.0, midi.length() - 1.0),
-            length: state.new_length(signature),
-            pitch: grid.pitch_at(pointer.y),
-            velocity: state.new_velocity,
-            chance: FULL_CHANCE,
-            ..Default::default()
-        };
-        add_note(state, clip, midi, note, actions);
-    }
-    if !state.draw && background.drag_started() {
-        state.area_select = ui.input(|i| i.pointer.press_origin());
-    }
     if let (Some(start), Some(pointer)) = (state.area_select, background.interact_pointer_pos()) {
         let area = Rect::from_two_pos(start, pointer);
         let palette = Palette::of_ui(ui);
@@ -2297,6 +2465,23 @@ fn note_area(
                 );
             }
         }
+    }
+
+    if let Some(pen) = &state.pen
+        && let Some(note_rect) = grid.note_rect(&pen.note)
+    {
+        draw_note(ui, &painter, note_rect, &pen.note, true, state);
+    } else if midi.notes().is_empty() && !state.draw {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            EMPTY_CLIP_TEXT,
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().weak_text_color(),
+        );
+    }
+    if !ui.input(|i| i.pointer.any_down()) {
+        state.press_done = false;
     }
 
     // The insert position. During the step input it is a band of one step.
@@ -2597,14 +2782,36 @@ struct KeyColumn {
     anchor: f32,
 }
 
-/// Draw the keys on the left. A press on a key plays the note. With rows of
-/// [`LABEL_ROW`] points or more, each white key shows its name, else only C.
-fn keys(ui: &mut Ui, grid: &Grid, pressed: &mut Option<u8>) -> KeyColumn {
+/// Give the pitch and the name of each pad of a drum track, for example
+/// "1 Kick". Empty for the other tracks.
+fn pad_names(controller: &Controller, track: TrackId) -> Vec<(u8, String)> {
+    let instrument = (controller.project().track(track)).and_then(|t| t.instrument.as_ref());
+    let (Some(instrument), Some(pitches)) = (instrument, controller.pad_notes(track)) else {
+        return Vec::new();
+    };
+    let name = |pad| format!("{} {}", pad + 1, super::drums::pad_name(instrument, pad));
+    (pitches.into_iter().enumerate())
+        .map(|(pad, pitch)| (pitch, name(pad)))
+        .collect()
+}
+
+/// Draw the keys on the left. A press on a key plays the note, a drag scrolls
+/// the rows. With rows of [`LABEL_ROW`] points or more, each white key shows
+/// its name, else only C. The keys of the `pads` of a drum track show the pad names.
+fn keys(
+    ui: &mut Ui,
+    grid: &Grid,
+    pads: &[(u8, String)],
+    state: &mut ClipEditorUi,
+    pressed: &mut Option<u8>,
+) -> KeyColumn {
+    let width = state.margins[0];
     let column = Rect::from_min_max(
-        Pos2::new(grid.rect.left() - KEY_WIDTH, grid.rect.top()),
+        Pos2::new(grid.rect.left() - width, grid.rect.top()),
         Pos2::new(grid.rect.left(), grid.rect.bottom()),
     );
     let painter = ui.painter_at(column);
+    let palette = Palette::of_ui(ui);
     let all_names = grid.row >= LABEL_ROW;
     let font = FontId::proportional((grid.row * 0.7).clamp(8.0, 11.0));
     for (row, &pitch) in grid.rows.pitches.iter().enumerate() {
@@ -2614,8 +2821,19 @@ fn keys(ui: &mut Ui, grid: &Grid, pressed: &mut Option<u8>) -> KeyColumn {
         }
         let key = Rect::from_min_size(
             Pos2::new(column.left(), y),
-            Vec2::new(KEY_WIDTH - 1.0, grid.row - 1.0),
+            Vec2::new(width - 1.0, grid.row - 1.0),
         );
+        if let Some((_, name)) = pads.iter().find(|(pad, _)| *pad == pitch) {
+            painter.rect_filled(key, 1.0, palette.pad);
+            painter.with_clip_rect(key.intersect(column)).text(
+                key.left_center() + Vec2::new(3.0, 0.0),
+                Align2::LEFT_CENTER,
+                name,
+                FontId::proportional((grid.row * 0.85).clamp(8.0, 12.0)),
+                palette.pad_text,
+            );
+            continue;
+        }
         let black = is_black(pitch);
         let fill = if black { KEY_BLACK } else { KEY_WHITE };
         painter.rect_filled(key, 1.0, fill);
@@ -2639,11 +2857,23 @@ fn keys(ui: &mut Ui, grid: &Grid, pressed: &mut Option<u8>) -> KeyColumn {
         && response.is_pointer_button_down_on()
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        *pressed = Some(grid.pitch_at(pointer.y));
+        let press = *state.key_press.get_or_insert_with(|| KeyPress {
+            pitch: grid.pitch_at(pointer.y),
+            from: pointer.y,
+            scroll: state.pitch_scroll,
+        });
+        *pressed = Some(press.pitch);
+        if response.dragged() {
+            // The next frame keeps the scroll in the rows and shows it.
+            state.pitch_scroll = press.scroll - (pointer.y - press.from);
+            ui.ctx().request_repaint();
+        }
+    } else {
+        state.key_press = None;
     }
     let response = response.hint(
-        "Press a key to hear it. A click selects the notes of the pitch (Shift adds them). \
-         Ctrl+Alt and a drag up or down change the row height.",
+        "Press a key to hear it, drag to scroll. A click selects the notes of the pitch (Shift \
+         adds them). Ctrl+Alt and a drag up or down change the row height.",
     );
     let zoom = if zooming && response.dragged() {
         response.drag_delta().y
@@ -2960,7 +3190,7 @@ fn value_lane(
 /// The new height goes to `lane_height` at the end of the drag.
 fn lane_edge(ui: &mut Ui, grid: Rect, lane: Rect, state: &mut ClipEditorUi, lane_height: &mut f32) {
     let edge = Rect::from_min_max(
-        Pos2::new(grid.left() - KEY_WIDTH, grid.bottom()),
+        Pos2::new(grid.left() - state.margins[0], grid.bottom()),
         Pos2::new(lane.right(), lane.top()),
     );
     let response = ui
@@ -3348,8 +3578,8 @@ fn clip_envelopes(
     });
 
     let lane_rect = Rect::from_min_max(
-        Pos2::new(rect.left() + KEY_WIDTH, header.bottom() + 4.0),
-        rect.max - Vec2::new(0.0, 2.0),
+        Pos2::new(rect.left() + state.margins[0], header.bottom() + 4.0),
+        rect.max - Vec2::new(state.margins[1], 2.0),
     );
     let Some(info) = controller.target_info(track, state.envelope_target) else {
         return;
@@ -3488,6 +3718,40 @@ mod tests {
             Some(ClipRef::Slot(track, 1))
         );
         assert_eq!(track_clip(&project, other, open), open);
+    }
+
+    #[test]
+    fn a_painted_row_has_a_note_on_each_step() {
+        let taken = note(960.0, 480.0, 60);
+        let midi = MidiClip::new(vec![taken, note(0.0, 3840.0, 61)], 3840.0, true);
+        let mut painted = vec![note(240.0, 480.0, 60)];
+        paint_to(&mut painted, &midi, 240.0, 300.0);
+        assert_eq!(
+            painted,
+            [note(240.0, 480.0, 60)],
+            "the pointer is in its step"
+        );
+        // One jump of the pointer to the right, one to the left over the clip start.
+        paint_to(&mut painted, &midi, 240.0, 1500.0);
+        paint_to(&mut painted, &midi, 240.0, -50.0);
+        let mut starts: Vec<f64> = painted.iter().map(|n| n.start).collect();
+        starts.sort_by(f64::total_cmp);
+        assert_eq!(starts, [0.0, 240.0, 480.0, 720.0, 1440.0]);
+        assert!(painted.iter().all(|n| n.length == 240.0));
+        paint_to(&mut painted, &midi, 240.0, 99_999.0);
+        assert!(painted.iter().all(|n| n.start < 3840.0));
+        assert_eq!(painted.len(), 14);
+    }
+
+    #[test]
+    fn a_grid_cell_starts_at_or_before_the_tick() {
+        let state = ClipEditorUi {
+            grid: EditGrid::Sixteenth,
+            ..Default::default()
+        };
+        let signature = TimeSignature::default();
+        assert_eq!(state.cell_start(479.0, signature), 240.0);
+        assert_eq!(state.cell_start(480.0, signature), 480.0);
     }
 
     #[test]

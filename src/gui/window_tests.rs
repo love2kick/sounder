@@ -29,6 +29,7 @@ mod grid_play;
 mod line_light;
 mod lines;
 mod mixer;
+mod notes_editor;
 mod pad_mutes;
 mod settings_tabs;
 mod shapers;

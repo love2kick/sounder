@@ -146,6 +146,15 @@ The text names the development phase that added or measured a function
 - `Controller::clip_play_position` gives the play position in the content of
   a clip from the session state of the track or the timeline position. The
   clip editor draws it.
+- The wheel of the piano roll (`handle_wheel`) asks for `contains_pointer`, not
+  for `hovered`: egui gives the hover only to the interactive widget under the
+  pointer (the notes, the keys, the lane) and to what is above it, not to the area
+  behind it. `src/gui/clip_editor/pitch_view.rs` has the first view of a clip and
+  the scroll bar.
+- A drag that makes notes (`src/gui/clip_editor/pen.rs`) or steps (`StepPaint` in
+  `src/gui/drums.rs`) changes only the state of the window. The release changes
+  the clip: one undo step and one new render graph. A drag of steps keeps its row
+  and the range that the pointer reached, so a fast pointer leaves no hole.
 - `src/gui/devices.rs` has the device panel: the device selection and its
   keys (Delete, Ctrl+D, Ctrl+C, Ctrl+V), the collapse of the boxes and the
   drag of devices (egui drag and drop with the payload `DeviceDrag`). The
@@ -1706,6 +1715,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
 | `src/controller/midi_tools.rs` | Note tools and generators of a clip, the clip loop, crop, duplicate loop, insert and delete time, the project scale |
+| `src/gui/clip_editor/pen.rs` | Notes that a drag or a long press draws in the piano roll |
+| `src/gui/clip_editor/pitch_view.rs` | First view, scroll limits and scroll bar of the piano roll |
 | `src/gui/clip_editor/midi_tools.rs` | Transform menu items, "Generate…" window, clip operations and step input of the piano roll |
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
