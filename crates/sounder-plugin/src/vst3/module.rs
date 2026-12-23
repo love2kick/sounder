@@ -49,7 +49,8 @@ impl Module {
         // loads unknown files in a child process (see `catalog`).
         unsafe {
             let library = crate::open_library(&binary)?;
-            enter(&library)?;
+            let (library, handle) = library_handle(library);
+            enter(&library, handle)?;
             let get_factory = library
                 .get::<unsafe extern "system" fn() -> *mut IPluginFactory>(b"GetPluginFactory\0")
                 .map_err(|_| PluginError::Load("the file has no GetPluginFactory".into()))?;
@@ -220,12 +221,27 @@ pub(crate) fn binary_path(path: &Path) -> Result<PathBuf, PluginError> {
     }
 }
 
+/// Give the handle of an open library for its entry function.
+#[cfg(target_os = "linux")]
+fn library_handle(library: libloading::Library) -> (libloading::Library, *mut c_void) {
+    use libloading::os::unix::Library;
+    let handle = Library::from(library).into_raw();
+    // SAFETY: the handle comes from `into_raw` and has one owner again.
+    (unsafe { Library::from_raw(handle) }.into(), handle)
+}
+
+/// Give the handle of an open library: the entry functions of this system take none.
+#[cfg(not(target_os = "linux"))]
+fn library_handle(library: libloading::Library) -> (libloading::Library, *mut c_void) {
+    (library, std::ptr::null_mut())
+}
+
 /// Call the entry function of the module for this system, if it has one.
 ///
 /// # Safety
 ///
 /// `library` must be a VST3 module.
-unsafe fn enter(library: &libloading::Library) -> Result<(), PluginError> {
+unsafe fn enter(library: &libloading::Library, handle: *mut c_void) -> Result<(), PluginError> {
     if cfg!(target_os = "macos") {
         // `bundleEntry` needs a CFBundle reference: not done yet.
         return Err(PluginError::Load(
@@ -238,11 +254,11 @@ unsafe fn enter(library: &libloading::Library) -> Result<(), PluginError> {
         b"ModuleEntry\0"
     };
     // SAFETY: the caller gives a VST3 module. The entry functions have this
-    // signature in the VST3 SDK. The Linux handle argument is optional for
-    // plugins that do not read their own resources: Sounder gives null.
+    // signature in the VST3 SDK. On Linux, the argument is the library handle:
+    // many plugins find the pictures of their window with it.
     unsafe {
         if let Ok(entry) = library.get::<unsafe extern "system" fn(*mut c_void) -> bool>(name)
-            && !entry(std::ptr::null_mut())
+            && !entry(handle)
         {
             return Err(PluginError::Load("the module entry failed".into()));
         }

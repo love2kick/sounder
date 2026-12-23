@@ -4090,9 +4090,13 @@ over the main window. The title names the track and the plugin, for example
 - To open the window later, click "Open window" in the box of the plugin, or
   the window icon at the right of the effect in a mixer strip. The right-click menu of
   the plugin has "Open plugin window" and "Close plugin window".
+- CLAP and VST3 plugins show their windows in the same way. A plugin without a
+  window has no button.
 - A control in the window and the knob in Sounder have the same value. One
   drag in the window is one undo step. With "Automation" on, a drag also writes
-  automation. A preset that you select in the window is one undo step in most plugins.
+  automation. A preset that you select in the window is one undo step in most
+  plugins. The undo sets the parameters back. Data of the plugin that is not a
+  parameter, for example the pattern of a sequencer, can stay.
 - Drag a corner of the window to change its size, if the plugin permits it.
 - The window closes with the plugin, with the project and with an undo of the
   insert. The plugin plays on when you close only the window. The window opens
@@ -4103,8 +4107,8 @@ over the main window. The title names the track and the plugin, for example
 - Space starts and stops the transport if the plugin does not take the key. Many
   plugins take all keys: click the main window first.
 - Plugin windows need Linux with X11. In a Wayland session they use XWayland.
-  VST3 plugins have no plugin windows yet. On Windows and macOS, only the CLAP
-  plugins that open a window of their own show it.
+  On Windows and macOS, only the CLAP plugins that open a window of their own
+  show it.
 
 ### VST3 plugins
 
@@ -4127,10 +4131,13 @@ process".
 - When you change a parameter in Sounder, the plugin controller also gets the
   value. The arrangement automation of the track, the return tracks and the
   master also goes to the controller while the transport plays. The clip
-  envelopes of session clips go only to the audio part of the plugin.
+  envelopes of session clips go only to the audio part of the plugin. While
+  the window of the plugin is open, the controller gets all values that play,
+  also from clip envelopes and modulators.
 - The sections of the device panel come from the units of the plugin
   (`IUnitInfo`), for example "Filter/Envelope".
-- VST3 plugins have no plugin window yet. Use the device panel.
+- A VST3 plugin shows its own window on Linux (see [The window of a
+  plugin](#the-window-of-a-plugin)).
 - MIDI controllers (CC, pitch bend, channel pressure) go to the parameters
   that the plugin maps to them. Key pressure goes as a VST3 event. The MPE
   note bend goes as a tuning note expression and the MPE slide as a
@@ -5599,6 +5606,7 @@ says, find its test there and write the result.
 | A loop is out of time after a tempo change. | Clips without warp play at their original speed. Turn on "Warp" for the clip and set its original tempo. |
 | "Cannot open the window of …". | Plugin windows need an X server. In a Wayland session, install XWayland. Without it, use the knobs in the device panel. |
 | The window of a plugin stays empty or black. | The plugin draws with OpenGL: update the graphics driver. If the plugin crashes, turn on "Run in own process" in its right-click menu. |
+| Sounder ends at once when it loads a plugin in the console or as an MCP server. | Some plugins need an X display also without a window. Glitch 2 stops its process without one. Start Sounder in a desktop session, or give it a display with `Xvfb`. |
 | A CLAP plugin is "missing". | The plugin file is not in a CLAP folder, or it did not load. Settings → Plugins shows the folders and the files that failed. Add the folder there with "Add folder…". |
 | A VST3 plugin is "missing". | The bundle is not in a VST3 folder, or it has no binary for this system. Settings → Plugins shows the folders and the files that failed. Add the folder there with "Add folder…". |
 | A file of a project is missing. | The "Missing files" window opens. Click "Relink…" and select the file. |

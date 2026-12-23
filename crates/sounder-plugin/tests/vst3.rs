@@ -150,7 +150,7 @@ fn scan_finds_effect_and_instrument_in_bundle() {
         "the child process gives the same result"
     );
     let plugins = in_process.plugins();
-    assert_eq!(plugins.len(), 2, "{plugins:?}");
+    assert_eq!(plugins.len(), 3, "{plugins:?}");
     let gain = in_process.find(VST3_GAIN_CID).unwrap();
     let sine = in_process.find(VST3_SINE_CID).unwrap();
     assert_eq!(gain.format, PluginFormat::Vst3);

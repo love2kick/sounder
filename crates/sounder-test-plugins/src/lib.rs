@@ -19,7 +19,7 @@
 //! `libsounder_test_plugins.so` to a folder in `CLAP_PATH` as
 //! `sounder-test.clap`.
 //!
-//! The same library has two VST3 test plugins (see [`vst3_plugins`]).
+//! The same library has the VST3 test plugins (see [`vst3_plugins`]).
 
 use std::ffi::CStr;
 use std::fmt::Write as _;
@@ -48,13 +48,17 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
 
+#[cfg(target_os = "linux")]
+pub mod slider_window;
 pub mod vst3_plugins;
+#[cfg(target_os = "linux")]
+mod vst3_view;
 #[cfg(target_os = "linux")]
 pub mod window_plugin;
 
 pub use vst3_plugins::{
     VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_GAIN_PARAM_GAIN, VST3_GAIN_PARAM_MODE, VST3_SINE_CID,
-    VST3_SINE_PARAM_VOLUME,
+    VST3_SINE_PARAM_VOLUME, VST3_WINDOW_CID,
 };
 
 /// The ID of the gain effect.

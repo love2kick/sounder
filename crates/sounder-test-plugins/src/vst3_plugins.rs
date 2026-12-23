@@ -11,12 +11,16 @@
 //!   [`VST3_SINE_PARAM_VOLUME`] is the volume factor. It maps MIDI CC 7 to
 //!   the volume (`IMidiMapping`), and plays the notes of its event input. A
 //!   tuning note expression (`kTuningTypeID`) changes the pitch of one note.
+//!   On Linux it has a window for the volume.
+//! - [`VST3_WINDOW_CID`]: "Sounder Test VST3 Window", the gain effect again.
+//!   On Linux it has a window for the gain.
 //!
 //! Both save their parameter values in the component state. Sounder finds
 //! them when the library is in a bundle `<name>.vst3/Contents/<arch>-linux/<name>.so`.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use vst3::Steinberg::Vst::{
@@ -36,12 +40,14 @@ use vst3::Steinberg::{
     TUID, int16, int32, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, kResultTrue,
     tresult, uint32,
 };
-use vst3::{Class, ComRef, ComWrapper, uid};
+use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
 /// The class ID of the VST3 gain effect, as Sounder shows it.
 pub const VST3_GAIN_CID: &str = "5D2A1E3F6C9B4A7D8E0F1A2B3C4D5E6F";
 /// The class ID of the VST3 sine instrument, as Sounder shows it.
 pub const VST3_SINE_CID: &str = "7A1B2C3D4E5F40618293A4B5C6D7E8F9";
+/// The class ID of the VST3 gain effect with a window, as Sounder shows it.
+pub const VST3_WINDOW_CID: &str = "3B6E8D1C52F04A97B1C3D5E7F9081A2B";
 /// The parameter ID of the gain of the VST3 gain effect.
 pub const VST3_GAIN_PARAM_GAIN: u32 = 1;
 /// The parameter ID of the mode of the VST3 gain effect (0 normal, 1 mute, 2 invert).
@@ -53,6 +59,8 @@ pub const VST3_SINE_PARAM_VOLUME: u32 = 1;
 
 const GAIN_CID: TUID = uid(0x5D2A1E3F, 0x6C9B4A7D, 0x8E0F1A2B, 0x3C4D5E6F);
 const GAIN_CONTROLLER_CID: TUID = uid(0x0E1D2C3B, 0x4A594867, 0x76859403, 0xA2B1C0D9);
+const WINDOW_CID: TUID = uid(0x3B6E8D1C, 0x52F04A97, 0xB1C3D5E7, 0xF9081A2B);
+const WINDOW_CONTROLLER_CID: TUID = uid(0x9C7A5B3D, 0x1E2F4061, 0xA8B7C6D5, 0xE4F30211);
 const SINE_CID: TUID = uid(0x7A1B2C3D, 0x4E5F4061, 0x8293A4B5, 0xC6D7E8F9);
 
 /// The steps of the mode parameter.
@@ -183,10 +191,66 @@ unsafe fn stereo<'a>(
     }
 }
 
+// --- Shared parameter ---
+
+/// A parameter that a controller shares with its view.
+pub(crate) struct Knob {
+    pub(crate) id: ParamID,
+    value: AtomicU64,
+    handler: RefCell<Option<ComPtr<IComponentHandler>>>,
+}
+
+impl Knob {
+    /// Make the parameter `id` with a normalized value.
+    fn new(id: ParamID, value: f64) -> Rc<Self> {
+        Rc::new(Self {
+            id,
+            value: AtomicU64::new(value.to_bits()),
+            handler: RefCell::new(None),
+        })
+    }
+
+    pub(crate) fn get(&self) -> f64 {
+        f64::from_bits(self.value.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn set(&self, value: f64) {
+        self.value.store(value.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Keep the handler of the host for the edits of the view.
+    ///
+    /// # Safety
+    ///
+    /// `handler` must be null or a valid handler.
+    unsafe fn set_handler(&self, handler: *mut IComponentHandler) {
+        // SAFETY: the caller gives a valid handler or null.
+        let handler = unsafe { ComRef::from_raw(handler) }.map(|h| h.to_com_ptr());
+        *self.handler.borrow_mut() = handler;
+    }
+
+    /// Give a new view for the parameter: a slider window on Linux.
+    fn view(self: &Rc<Self>) -> *mut IPlugView {
+        #[cfg(target_os = "linux")]
+        return crate::vst3_view::new_view(self);
+        #[cfg(not(target_os = "linux"))]
+        std::ptr::null_mut()
+    }
+
+    /// Call the handler of the host.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn tell(&self, call: impl FnOnce(&ComPtr<IComponentHandler>)) {
+        if let Some(handler) = &*self.handler.borrow() {
+            call(handler);
+        }
+    }
+}
+
 // --- Gain effect ---
 
 /// The audio side of the VST3 gain effect.
 struct GainComponent {
+    controller: TUID,
     gain: AtomicU64,
     mode: AtomicU64,
     delay: Cell<[[f32; VST3_GAIN_LATENCY]; 2]>,
@@ -198,8 +262,9 @@ impl Class for GainComponent {
 }
 
 impl GainComponent {
-    fn new() -> Self {
+    fn new(controller: TUID) -> Self {
         Self {
+            controller,
             gain: AtomicU64::new(0.5f64.to_bits()),
             mode: AtomicU64::new(0f64.to_bits()),
             delay: Cell::new([[0.0; VST3_GAIN_LATENCY]; 2]),
@@ -228,7 +293,7 @@ impl IPluginBaseTrait for GainComponent {
 impl IComponentTrait for GainComponent {
     unsafe fn getControllerClassId(&self, class_id: *mut TUID) -> tresult {
         // SAFETY: the host gives a place for 16 bytes.
-        unsafe { *class_id = GAIN_CONTROLLER_CID };
+        unsafe { *class_id = self.controller };
         kResultOk
     }
 
@@ -410,8 +475,10 @@ impl IAudioProcessorTrait for GainComponent {
 
 /// The controller of the VST3 gain effect.
 struct GainController {
-    gain: Cell<f64>,
+    gain: Rc<Knob>,
     mode: Cell<f64>,
+    /// Tells if the plugin has a window.
+    window: bool,
 }
 
 impl Class for GainController {
@@ -626,12 +693,18 @@ impl IEditControllerTrait for GainController {
         kResultOk
     }
 
-    unsafe fn setComponentHandler(&self, _handler: *mut IComponentHandler) -> tresult {
+    unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
+        // SAFETY: the host gives a valid handler or null.
+        unsafe { self.gain.set_handler(handler) };
         kResultOk
     }
 
     unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
-        std::ptr::null_mut()
+        if self.window {
+            self.gain.view()
+        } else {
+            std::ptr::null_mut()
+        }
     }
 }
 
@@ -651,7 +724,7 @@ struct Voice {
 
 /// The VST3 sine instrument: component and controller in one object.
 struct Sine {
-    volume: Cell<f64>,
+    volume: Rc<Knob>,
     sample_rate: Cell<f64>,
     voices: Cell<[Voice; SINE_VOICES]>,
 }
@@ -663,7 +736,7 @@ impl Class for Sine {
 impl Sine {
     fn new() -> Self {
         Self {
-            volume: Cell::new(0.5),
+            volume: Knob::new(VST3_SINE_PARAM_VOLUME, 0.5),
             sample_rate: Cell::new(48_000.0),
             voices: Cell::new([Voice::default(); SINE_VOICES]),
         }
@@ -947,12 +1020,14 @@ impl IEditControllerTrait for Sine {
         kResultOk
     }
 
-    unsafe fn setComponentHandler(&self, _handler: *mut IComponentHandler) -> tresult {
+    unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
+        // SAFETY: the host gives a valid handler or null.
+        unsafe { self.volume.set_handler(handler) };
         kResultOk
     }
 
     unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
-        std::ptr::null_mut()
+        self.volume.view()
     }
 }
 
@@ -983,7 +1058,7 @@ impl Class for Factory {
 }
 
 /// The classes: ID, category, name, sub-categories.
-const CLASSES: [(TUID, &str, &str, &str); 3] = [
+const CLASSES: [(TUID, &str, &str, &str); 5] = [
     (
         GAIN_CID,
         "Audio Module Class",
@@ -1001,6 +1076,18 @@ const CLASSES: [(TUID, &str, &str, &str); 3] = [
         "Audio Module Class",
         "Sounder Test VST3 Sine",
         "Instrument|Synth",
+    ),
+    (
+        WINDOW_CID,
+        "Audio Module Class",
+        "Sounder Test VST3 Window",
+        "Fx",
+    ),
+    (
+        WINDOW_CONTROLLER_CID,
+        "Component Controller Class",
+        "Sounder Test VST3 Window",
+        "",
     ),
 ];
 
@@ -1042,16 +1129,23 @@ impl IPluginFactoryTrait for Factory {
         obj: *mut *mut c_void,
     ) -> tresult {
         // SAFETY: the host gives a 16-byte class ID.
-        let object = match unsafe { *cid.cast::<TUID>() } {
-            GAIN_CID => ComWrapper::new(GainComponent::new()).to_com_ptr::<FUnknown>(),
-            GAIN_CONTROLLER_CID => ComWrapper::new(GainController {
-                gain: Cell::new(0.5),
-                mode: Cell::new(0.0),
-            })
-            .to_com_ptr::<FUnknown>(),
-            SINE_CID => ComWrapper::new(Sine::new()).to_com_ptr::<FUnknown>(),
-            _ => None,
-        };
+        let object =
+            match unsafe { *cid.cast::<TUID>() } {
+                GAIN_CID => ComWrapper::new(GainComponent::new(GAIN_CONTROLLER_CID))
+                    .to_com_ptr::<FUnknown>(),
+                WINDOW_CID => ComWrapper::new(GainComponent::new(WINDOW_CONTROLLER_CID))
+                    .to_com_ptr::<FUnknown>(),
+                class @ (GAIN_CONTROLLER_CID | WINDOW_CONTROLLER_CID) => {
+                    ComWrapper::new(GainController {
+                        gain: Knob::new(VST3_GAIN_PARAM_GAIN, 0.5),
+                        mode: Cell::new(0.0),
+                        window: class == WINDOW_CONTROLLER_CID,
+                    })
+                    .to_com_ptr::<FUnknown>()
+                }
+                SINE_CID => ComWrapper::new(Sine::new()).to_com_ptr::<FUnknown>(),
+                _ => None,
+            };
         let Some(object) = object else {
             return kInvalidArgument;
         };
@@ -1090,11 +1184,11 @@ extern "system" fn GetPluginFactory() -> *mut IPluginFactory {
         .map_or(std::ptr::null_mut(), |p| p.into_raw())
 }
 
-/// The Linux module entry of VST3. The test plugins need no setup.
+/// The Linux module entry of VST3. Like real plugins, it needs the handle of the library.
 #[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
-extern "system" fn ModuleEntry(_handle: *mut c_void) -> bool {
-    true
+extern "system" fn ModuleEntry(handle: *mut c_void) -> bool {
+    !handle.is_null()
 }
 
 /// The Linux module exit of VST3.

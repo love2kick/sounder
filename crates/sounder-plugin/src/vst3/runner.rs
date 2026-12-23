@@ -1,6 +1,6 @@
 //! The audio thread side of a VST3 plugin: the process data and the process call.
 
-use rtrb::Producer;
+use rtrb::{Consumer, Producer};
 use sounder_core::midi::{BEND_CENTER, BEND_MAX, ControlKind, MPE_BEND_RANGE};
 use sounder_dsp::TransportInfo;
 use sounder_model::PluginParam;
@@ -15,6 +15,7 @@ use vst3::Steinberg::kResultOk;
 use vst3::{ComPtr, ComWrapper};
 
 use super::com::{EventList, ParamChanges};
+use super::link::{ControllerEdit, EditStep};
 use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, EchoFilter, ParamChange, ParamEdit, Runner};
 
 /// The number of MIDI controller numbers that a plugin can map: the 128
@@ -76,6 +77,8 @@ pub(crate) struct Vst3Runner {
     /// The side-chain input of the next block: left and right.
     side: [Vec<f32>; 2],
     changes: Producer<ParamChange>,
+    /// The edits of the controller, for example in the plugin window.
+    edits: Consumer<ControllerEdit>,
     echo: EchoFilter,
     processing: bool,
 }
@@ -102,6 +105,7 @@ impl Vst3Runner {
         side_bus: Option<usize>,
         sample_rate: u32,
         changes: Producer<ParamChange>,
+        edits: Consumer<ControllerEdit>,
         echo: EchoFilter,
     ) -> Self {
         let buffers = |buses: &Vec<Bus>| -> Vec<AudioBusBuffers> {
@@ -144,6 +148,7 @@ impl Vst3Runner {
             side_bus,
             side: [vec![0.0; BLOCK_FRAMES], vec![0.0; BLOCK_FRAMES]],
             changes,
+            edits,
             echo,
             processing: false,
         }
@@ -227,6 +232,37 @@ impl Vst3Runner {
         }
     }
 
+    /// Take the edits of the controller into this block.
+    fn read_controller_edits(&mut self) {
+        while let Ok(edit) = self.edits.pop() {
+            // The plugin can also edit a parameter that Sounder does not show.
+            let index = self.params.iter().position(|p| p.id == edit.id);
+            match edit.step {
+                EditStep::Begin | EditStep::End => {
+                    if let Some(index) = index {
+                        self.echo.hold(index, edit.step == EditStep::Begin);
+                    }
+                    continue;
+                }
+                // The last frame: an edit is newer than the values of Sounder.
+                EditStep::Value(value) => {
+                    self.in_changes.add(edit.id, BLOCK_FRAMES as i32 - 1, value);
+                }
+                EditStep::Known(_) => {}
+            }
+            if let (Some(index), EditStep::Value(value) | EditStep::Known(value)) =
+                (index, edit.step)
+            {
+                let param = self.params[index];
+                self.echo
+                    .sent(index, param.min + value as f32 * param.range);
+                if self.echo.is_held(index) {
+                    self.echo.hold(index, true);
+                }
+            }
+        }
+    }
+
     /// Send the parameter changes of the plugin to the UI thread.
     fn read_output_changes(&mut self) {
         let params = &self.params;
@@ -251,6 +287,9 @@ impl Vst3Runner {
 
 impl Runner for Vst3Runner {
     fn param(&mut self, frame: u32, index: usize, value: f32) {
+        if self.echo.is_held(index) {
+            return;
+        }
         if let Some(param) = self.params.get(index) {
             let normalized = f64::from(((value - param.min) / param.range).clamp(0.0, 1.0));
             self.in_changes.add(param.id, frame as i32, normalized);
@@ -353,6 +392,7 @@ impl Runner for Vst3Runner {
             unsafe { self.processor.setProcessing(1) };
             self.processing = true;
         }
+        self.read_controller_edits();
         self.set_context(transport);
         self.set_buffers(input, output);
         let ok = {

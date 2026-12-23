@@ -1,16 +1,16 @@
-//! Window tests of phase 146: the controls that open the window of a plugin.
+//! Window tests of phases 146 and 147: the controls that open the window of a plugin.
 //!
 //! The tests give no desktop to the plugin host, so no window opens. The
 //! request then shows an error text: the tests look for it.
 
 use sounder_engine::ChannelTarget;
 use sounder_model::DeviceId;
-use sounder_plugin::{Owner, Scanner};
-use sounder_test_plugins::GAIN_ID;
+use sounder_plugin::{Desktop, Owner, Scanner};
 use sounder_test_plugins::window_plugin::WINDOW_ID;
+use sounder_test_plugins::{GAIN_ID, VST3_GAIN_CID, VST3_WINDOW_CID};
 
 use super::settings::Tab;
-use super::settings_tabs::{add_clap, open_tab, test_dir, wait_scan};
+use super::settings_tabs::{add_clap, add_vst3, open_tab, test_dir, wait_scan};
 use super::*;
 use crate::controller::{DeviceChoice, NewTrack};
 
@@ -22,6 +22,7 @@ const REQUEST: &str = "Cannot open the window of Bus · Sounder Test Window";
 fn window_with_plugins(name: &str, view: View) -> (Window, TrackId, std::path::PathBuf) {
     let dir = test_dir(name);
     add_clap(&dir);
+    add_vst3(&dir);
     let mut live = offline_controller();
     live.stop_autosave();
     let track = live.add_track(NewTrack::Audio, None).unwrap();
@@ -74,6 +75,30 @@ fn the_box_of_a_plugin_with_a_window_has_the_button() {
     click_exact(&mut harness, "Open window");
     frames(&mut harness, 2);
     assert!(takes_request(&mut harness));
+    drop(harness);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// V3-4: a VST3 plugin has the button if it makes a view.
+#[test]
+fn the_box_of_a_vst3_plugin_with_a_view_has_the_button() {
+    let (mut harness, track, dir) = window_with_plugins("vst3-box", View::Session);
+    // No X server has this address: the plugin tells that it has a view, but
+    // no window opens.
+    controller_mut(&mut harness).set_plugin_desktop(Some(Desktop {
+        display: Some("/no/such/socket:0".into()),
+        main_window: None,
+    }));
+    add(&mut harness, track, VST3_GAIN_CID);
+    assert!(rects_of(&harness, "Open window").is_empty());
+    let device = add(&mut harness, track, VST3_WINDOW_CID);
+    assert!(controller(&harness).plugin_can_open_window(Owner::Device(device)));
+    assert_eq!(rects_of(&harness, "Open window").len(), 1);
+    click_exact(&mut harness, "Open window");
+    frames(&mut harness, 2);
+    let toast = harness.state_mut().toast.take().expect("a message");
+    let request = "Cannot open the window of Bus · Sounder Test VST3 Window";
+    assert!(toast.text.starts_with(request), "{}", toast.text);
     drop(harness);
     let _ = std::fs::remove_dir_all(dir);
 }

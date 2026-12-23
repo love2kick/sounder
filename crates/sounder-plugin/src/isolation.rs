@@ -28,7 +28,7 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -43,10 +43,9 @@ use sounder_model::{DeviceId, PluginParam, PluginRef, TrackId};
 
 use crate::PluginError;
 use crate::catalog::{Catalog, PluginInfo};
-use crate::clap_gui::WindowRequest;
 use crate::host::{Owner, PluginHost};
 use crate::processor::{BLOCK_FRAMES, ParamChange, PendingValues, PluginProcessor, Role};
-use crate::window::Desktop;
+use crate::window::{Desktop, WindowRequest};
 
 /// The command line flag of the plugin process: `sounder --plugin-host <FILE>`.
 pub const PLUGIN_HOST_FLAG: &str = "--plugin-host";
@@ -231,6 +230,9 @@ pub(crate) enum Request {
     SaveState(Option<Vec<f32>>),
     /// Load a state (a preset) and give the parameter values after it.
     LoadState(Vec<u8>),
+    /// Find out if a VST3 plugin has a window. The answer is a [`Reply::Window`]
+    /// with [`WindowMessage::Exists`].
+    FindWindow(Desktop),
     /// Open the window of the plugin, or bring it to the front. The answer is
     /// a [`Reply::Window`].
     OpenWindow(OpenWindow),
@@ -244,14 +246,15 @@ pub(crate) enum Request {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct OpenWindow {
     title: String,
-    display: Option<String>,
-    main_window: Option<u32>,
+    desktop: Desktop,
     place: Option<(i32, i32)>,
 }
 
 /// News of the window of a plugin process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum WindowMessage {
+    /// The plugin has a window (`true`) or none.
+    Exists(bool),
     /// The window is open.
     Opened,
     /// The window closed at this place on the screen.
@@ -302,7 +305,8 @@ pub(crate) enum Reply {
 pub(crate) struct StartedPlugin {
     /// The latency of the processor in Sounder: the plugin and one block.
     pub(crate) latency: u32,
-    /// Tells if the plugin has a window.
+    /// Tells if a CLAP plugin has a window. A VST3 plugin tells it later
+    /// ([`Request::FindWindow`]).
     pub(crate) window: bool,
     /// Tells if an instrument takes the audio input of its track (an input port).
     pub(crate) input: bool,
@@ -395,7 +399,7 @@ impl Remote {
             FILES.fetch_add(1, Ordering::Relaxed)
         ));
         let shared = Arc::new(SharedBlock::create(&path).map_err(error)?);
-        let mut child = Command::new(&program.program)
+        let mut child = crate::plugin_command(&program.program)
             .args(&program.args)
             .arg(PLUGIN_HOST_FLAG)
             .arg(&path)
@@ -552,13 +556,18 @@ impl Remote {
         }
     }
 
+    /// Ask the process if its VST3 plugin has a window. Does not wait.
+    pub(crate) fn find_window(&mut self, desktop: &Desktop) {
+        // A process that is gone shows in the next check.
+        let _ = self.send(&Request::FindWindow(desktop.clone()));
+    }
+
     /// Ask the process to open the window of the plugin. Does not wait: the
     /// result comes with [`Self::take_window_messages`].
     pub(crate) fn open_window(&mut self, request: &WindowRequest<'_>) -> Result<(), PluginError> {
         self.send(&Request::OpenWindow(OpenWindow {
             title: request.title.to_owned(),
-            display: request.desktop.display.clone(),
-            main_window: request.desktop.main_window,
+            desktop: request.desktop.clone(),
             place: request.place,
         }))?;
         self.window_open = true;
@@ -587,7 +596,7 @@ impl Remote {
             match message {
                 WindowMessage::Opened => self.window_open = true,
                 WindowMessage::Closed(_) | WindowMessage::Failed(_) => self.window_open = false,
-                WindowMessage::Space => {}
+                WindowMessage::Space | WindowMessage::Exists(_) => {}
             }
         }
         messages
@@ -1081,6 +1090,13 @@ pub fn run_child(path: &Path) -> Result<(), String> {
         };
         match requests.recv_timeout(wait) {
             Ok((_, Request::Quit)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok((_, Request::FindWindow(desktop))) => {
+                if let Some(host) = &mut child.host {
+                    host.set_desktop(Some(desktop));
+                    let exists = host.has_window(child.owner);
+                    send(0, &Reply::Window(WindowMessage::Exists(exists)));
+                }
+            }
             Ok((_, Request::OpenWindow(window))) => {
                 if let Err(error) = child.open_window(&window) {
                     send(0, &Reply::Window(WindowMessage::Failed(error.to_string())));
@@ -1163,7 +1179,10 @@ impl ChildHost {
                 },
                 None => Reply::Failed("the plugin does not run".into()),
             },
-            Request::OpenWindow(_) | Request::CloseWindow | Request::Quit => Reply::Done,
+            Request::FindWindow(_)
+            | Request::OpenWindow(_)
+            | Request::CloseWindow
+            | Request::Quit => Reply::Done,
         }
     }
 
@@ -1173,10 +1192,7 @@ impl ChildHost {
             .host
             .as_mut()
             .ok_or_else(|| PluginError::Window("the plugin does not run".into()))?;
-        host.set_desktop(Some(Desktop {
-            display: window.display.clone(),
-            main_window: window.main_window,
-        }));
+        host.set_desktop(Some(window.desktop.clone()));
         host.set_window_place(self.owner, window.place);
         host.open_window(self.owner, &window.title)
     }

@@ -42,20 +42,18 @@ use sounder_model::{
 use sounder_synths::params::{STATE_HEADER, with_values};
 
 use crate::catalog::{Catalog, PluginInfo};
-use crate::clap_gui::{self, ClapWindowState, WindowNews, WindowRequest};
+use crate::clap_gui::{self, ClapWindowState};
 use crate::clap_runner::ClapRunner;
 use crate::isolation::{
     self, HostProgram, Remote, RemoteProcessor, Reply, Request, StartPlugin, WindowMessage,
 };
-use crate::processor::{
-    BLOCK_FRAMES, EchoFilter, KnownValues, ParamChange, ParamEdit, PluginProcessor, Role,
-};
+use crate::processor::{BLOCK_FRAMES, EchoFilter, KnownValues, ParamChange, PluginProcessor, Role};
 #[cfg(target_os = "linux")]
 use crate::run_loop::FdEvents;
 use crate::run_loop::RunLoop;
 use crate::vst3::preset::VstPreset;
 use crate::vst3::{self, Vst3Instance};
-use crate::window::{Desktop, MAX_SIDE};
+use crate::window::{Desktop, MAX_SIDE, WindowNews, WindowRequest};
 use crate::{PluginError, load_entry};
 
 /// The number of parameter changes from one plugin that wait for the UI thread.
@@ -321,6 +319,8 @@ enum Backend {
         instance: Box<Vst3Instance>,
         changes: rtrb::Consumer<ParamChange>,
         known: Arc<KnownValues>,
+        /// The time of the activation.
+        started: Instant,
     },
     /// In a plugin process.
     Remote(Box<Remote>),
@@ -336,6 +336,7 @@ enum Started {
 struct Record {
     key: u64,
     plugin_id: String,
+    format: PluginFormat,
     sample_rate: u32,
     /// The total latency of the processor (block and plugin latency).
     latency: u32,
@@ -398,6 +399,9 @@ pub struct PluginHost {
     titles: HashMap<Owner, String>,
     /// The user pressed Space in a plugin window.
     space: bool,
+    /// Tells for each known VST3 plugin ID if the plugin has a window. The
+    /// question makes a view of the plugin, so the host asks one time.
+    vst3_windows: HashMap<String, bool>,
 }
 
 /// The result of [`PluginHost::pump_windows`].
@@ -431,7 +435,7 @@ impl Record {
     fn window_open(&self) -> bool {
         match &self.backend {
             Backend::Local { window, .. } => window.is_some(),
-            Backend::Vst3 { .. } => false,
+            Backend::Vst3 { instance, .. } => instance.window_open(),
             Backend::Remote(remote) => remote.window_open(),
         }
     }
@@ -443,7 +447,7 @@ impl Record {
             Backend::Local {
                 instance, window, ..
             } => window.take()?.close(instance),
-            Backend::Vst3 { .. } => None,
+            Backend::Vst3 { instance, .. } => instance.close_window(),
             Backend::Remote(remote) => {
                 remote.close_window();
                 None
@@ -494,6 +498,7 @@ impl PluginHost {
             reopen: HashMap::new(),
             titles: HashMap::new(),
             space: false,
+            vst3_windows: HashMap::new(),
             param_updates: Vec::new(),
             host_program: HostProgram::current(),
             hang_timeout: HANG_TIMEOUT,
@@ -550,12 +555,12 @@ impl PluginHost {
     /// Give a VST3 controller the new value of parameter `index` of `owner`
     /// (a plain value of the device). Sounder sends the value to the
     /// processor through the render graph. Other formats need no call.
-    pub fn sync_param(&self, owner: Owner, index: usize, value: f32) {
+    pub fn sync_param(&mut self, owner: Owner, index: usize, value: f32) {
         if let Some(Record {
             backend: Backend::Vst3 { instance, .. },
             params,
             ..
-        }) = self.records.get(&owner)
+        }) = self.records.get_mut(&owner)
             && let Some(param) = params.get(index)
         {
             instance.set_controller_value(param, value);
@@ -917,16 +922,7 @@ impl PluginHost {
                     changes: queue,
                     ..
                 } => {
-                    for (id, normalized) in instance.take_edits() {
-                        if let Some(index) = record.params.iter().position(|p| p.id == id) {
-                            let param = &record.params[index];
-                            let value = param.min + normalized as f32 * (param.max - param.min);
-                            add(ParamChange {
-                                index,
-                                edit: ParamEdit::Value(value),
-                            });
-                        }
-                    }
+                    instance.take_changes().into_iter().for_each(&mut add);
                     while let Ok(change) = queue.pop() {
                         add(change);
                     }
@@ -963,10 +959,19 @@ impl PluginHost {
                         restarts.push(*owner);
                     }
                 }
-                Backend::Vst3 { instance, .. } => {
-                    // A new latency or new buses need a new render graph.
-                    if instance.take_restart() & vst3::RESTART_FLAGS != 0 {
+                Backend::Vst3 {
+                    instance, started, ..
+                } => {
+                    let news = instance.service();
+                    self.space |= news.space;
+                    let (age, latency) = (started.elapsed(), record.latency);
+                    if instance.take_restart(|now| is_new_latency(age, now, latency)) {
                         restarts.push(*owner);
+                    }
+                    if news.closed
+                        && let Some(place) = instance.close_window()
+                    {
+                        self.places.insert(*owner, place);
                     }
                 }
                 Backend::Remote(remote) => {
@@ -983,6 +988,10 @@ impl PluginHost {
                     for message in remote.take_window_messages() {
                         match message {
                             WindowMessage::Opened => {}
+                            WindowMessage::Exists(exists) => {
+                                record.has_window = exists;
+                                self.vst3_windows.insert(record.plugin_id.clone(), exists);
+                            }
                             WindowMessage::Closed(place) => {
                                 if let Some(place) = place {
                                     self.places.insert(*owner, place);
@@ -1022,6 +1031,36 @@ impl PluginHost {
     /// the start value) no plugin opens a window.
     pub fn set_desktop(&mut self, desktop: Option<Desktop>) {
         self.desktop = desktop;
+        self.find_vst3_windows();
+    }
+
+    /// Find out which running VST3 plugins have a window. Without a desktop no
+    /// window opens: the plugins then make no view, because many need a
+    /// window system for it.
+    fn find_vst3_windows(&mut self) {
+        let Some(desktop) = &self.desktop else {
+            return;
+        };
+        for record in self.records.values_mut() {
+            if record.has_window || record.format != PluginFormat::Vst3 {
+                continue;
+            }
+            let known = self.vst3_windows.get(&record.plugin_id).copied();
+            record.has_window = match (known, &mut record.backend) {
+                (Some(known), _) => known,
+                (None, Backend::Vst3 { instance, .. }) => {
+                    let found = instance.has_window();
+                    self.vst3_windows.insert(record.plugin_id.clone(), found);
+                    found
+                }
+                (None, Backend::Remote(remote)) => {
+                    // The answer comes with the messages of the process.
+                    remote.find_window(desktop);
+                    false
+                }
+                (None, Backend::Local { .. }) => false,
+            };
+        }
     }
 
     /// Tell if the user pressed Space in a plugin window since the last call.
@@ -1069,7 +1108,18 @@ impl PluginHost {
                         result.news |= !changes.is_empty();
                     }
                 }
-                Backend::Vst3 { .. } => {}
+                Backend::Vst3 {
+                    instance, changes, ..
+                } => {
+                    let news = instance.service();
+                    result.space |= news.space;
+                    if news.closed
+                        && let Some(place) = instance.close_window()
+                    {
+                        self.places.insert(*owner, place);
+                    }
+                    result.news |= news.closed || instance.has_changes() || !changes.is_empty();
+                }
                 Backend::Remote(remote) => result.news |= remote.has_news(),
             }
         }
@@ -1218,7 +1268,7 @@ impl PluginHost {
                     *window = Some(Box::new(clap_gui::open(instance, &request)?));
                 }
             },
-            Backend::Vst3 { .. } => return Err(PluginError::NoWindow),
+            Backend::Vst3 { instance, .. } => instance.open_window(&request)?,
             Backend::Remote(remote) => remote.open_window(&request)?,
         }
         self.titles.insert(owner, title.to_owned());
@@ -1297,6 +1347,7 @@ impl PluginHost {
             .ok_or_else(|| PluginError::NotFound(plugin.id.clone()))?;
         let key = self.next_key;
         self.next_key += 1;
+        let format = info.format;
         let mut start = Remote::start(
             &program,
             key,
@@ -1319,6 +1370,7 @@ impl PluginHost {
             Record {
                 key,
                 plugin_id: plugin.id.clone(),
+                format,
                 sample_rate,
                 latency: start.processor.latency(),
                 backend: Backend::Remote(Box::new(start.remote)),
@@ -1331,6 +1383,7 @@ impl PluginHost {
             },
         );
         self.missing.remove(&owner);
+        self.find_vst3_windows();
         Ok(Started::Remote(start.processor))
     }
 
@@ -1424,6 +1477,7 @@ impl PluginHost {
             Record {
                 key,
                 plugin_id: plugin.id.clone(),
+                format: info.format,
                 sample_rate,
                 latency: processor.latency(),
                 backend: Backend::Local {
@@ -1492,12 +1546,14 @@ impl PluginHost {
             Record {
                 key,
                 plugin_id: plugin.id.clone(),
+                format: info.format,
                 sample_rate,
                 latency: processor.latency(),
                 backend: Backend::Vst3 {
                     instance,
                     changes: consumer,
                     known,
+                    started: Instant::now(),
                 },
                 params: plugin.params.clone(),
                 alive,
@@ -1508,6 +1564,7 @@ impl PluginHost {
             },
         );
         self.missing.remove(&owner);
+        self.find_vst3_windows();
         Ok(processor)
     }
 
@@ -1875,10 +1932,7 @@ fn service_clap(
         )
     });
     if size != 0 {
-        window.resize(GuiSize {
-            width: (size >> 32) as u32,
-            height: size as u32,
-        });
+        window.resize(((size >> 32) as u32, size as u32));
     }
     if show {
         window.activate(instance);
@@ -1902,7 +1956,13 @@ fn takes_restart(instance: &mut PluginInstance<SounderHost>, age: Duration, late
             s.restart_main.swap(false, Ordering::AcqRel),
         )
     });
-    any || main && (age > START_TIME || clap_latency(instance) + BLOCK_FRAMES as u32 != latency)
+    any || main && is_new_latency(age, clap_latency(instance), latency)
+}
+
+/// Tell if a report of the plugin latency `now` needs a new graph, for a plugin
+/// that runs since `age` in a processor with the latency `latency`.
+fn is_new_latency(age: Duration, now: u32, latency: u32) -> bool {
+    age > START_TIME || now + BLOCK_FRAMES as u32 != latency
 }
 
 /// Give the latency of an active CLAP plugin in frames.

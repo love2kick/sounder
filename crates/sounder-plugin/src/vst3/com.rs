@@ -12,8 +12,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
+use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::{
     Event, IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandlerTrait,
     IEventList, IEventListTrait, IHostApplication, IHostApplicationTrait, IMessage, IMessageTrait,
@@ -25,6 +26,9 @@ use vst3::Steinberg::{
     kResultOk, tresult, uint32,
 };
 use vst3::{Class, ComWrapper, Interface};
+
+use super::link::{ControllerEdit, EditStep};
+use super::run_loop::{HostRunLoop, forward_run_loop};
 
 /// The largest number of points of one parameter in one block.
 const QUEUE_POINTS: usize = 16;
@@ -54,12 +58,16 @@ pub(crate) fn cstring(buffer: &[c_char]) -> String {
     String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
-/// The host context of a plugin.
-pub(crate) struct HostApplication;
+/// The host context of a plugin. Some plugins ask it for the run loop.
+pub(crate) struct HostApplication {
+    pub(crate) run_loop: HostRunLoop,
+}
 
 impl Class for HostApplication {
-    type Interfaces = (IHostApplication,);
+    type Interfaces = (IHostApplication, IRunLoop);
 }
+
+forward_run_loop!(HostApplication);
 
 impl IHostApplicationTrait for HostApplication {
     unsafe fn getName(&self, name: *mut String128) -> tresult {
@@ -311,22 +319,41 @@ impl IAttributeListTrait for AttributeList {
 /// example in its window. The plugin can call it from any thread.
 #[derive(Default)]
 pub(crate) struct ComponentHandler {
-    edits: Mutex<Vec<(ParamID, ParamValue)>>,
+    edits: Mutex<Vec<ControllerEdit>>,
     restart: AtomicI32,
+    /// Tells that Sounder gives a value to the controller now.
+    muted: AtomicBool,
 }
 
 impl ComponentHandler {
-    /// Give the edits since the last call: parameter ID and normalized value.
-    pub(crate) fn take_edits(&self) -> Vec<(ParamID, ParamValue)> {
+    /// Note one step of an edit.
+    pub(crate) fn note(&self, id: ParamID, step: EditStep) {
+        // A plugin that repeats the value of Sounder makes no edit.
+        if !self.muted.load(Ordering::Acquire)
+            && let Ok(mut edits) = self.edits.lock()
+        {
+            edits.push(ControllerEdit { id, step });
+        }
+    }
+
+    /// Ignore the edits while `call` gives a value of Sounder to the controller.
+    pub(crate) fn muted(&self, call: impl FnOnce()) {
+        self.muted.store(true, Ordering::Release);
+        call();
+        self.muted.store(false, Ordering::Release);
+    }
+
+    /// Give the edits since the last call.
+    pub(crate) fn take_edits(&self) -> Vec<ControllerEdit> {
         self.edits
             .lock()
             .map(|mut edits| std::mem::take(&mut *edits))
             .unwrap_or_default()
     }
 
-    /// Give the restart flags since the last call.
-    pub(crate) fn take_restart(&self) -> i32 {
-        self.restart.swap(0, Ordering::AcqRel)
+    /// Give the restart flags in `mask` since the last call. The other flags stay.
+    pub(crate) fn take_restart(&self, mask: i32) -> i32 {
+        self.restart.fetch_and(!mask, Ordering::AcqRel) & mask
     }
 }
 
@@ -335,18 +362,21 @@ impl Class for ComponentHandler {
 }
 
 impl IComponentHandlerTrait for ComponentHandler {
-    unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+    unsafe fn beginEdit(&self, id: ParamID) -> tresult {
+        self.note(id, EditStep::Begin);
         kResultOk
     }
 
     unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
-        if let Ok(mut edits) = self.edits.lock() {
-            edits.push((id, value));
+        if !value.is_finite() {
+            return kInvalidArgument;
         }
+        self.note(id, EditStep::Value(value.clamp(0.0, 1.0)));
         kResultOk
     }
 
-    unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+    unsafe fn endEdit(&self, id: ParamID) -> tresult {
+        self.note(id, EditStep::End);
         kResultOk
     }
 

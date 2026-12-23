@@ -47,7 +47,7 @@ works inside.
   time range in place.
 - **Automation**: automation lanes, shapes, scale and stretch of points,
   automation recording, clip envelopes.
-- **Plugins**: CLAP and VST3 plugins with presets. CLAP plugins show their own
+- **Plugins**: CLAP and VST3 plugins with presets. Both show their own
   windows (Linux, X11). A plugin can run in a process of its own, so its crash does not stop Sounder.
 - **Audio**: import of WAV, FLAC, MP3, AAC, AIFF and ALAC files, warp
   (time-stretch) with modes, streaming of long files from disk, audio

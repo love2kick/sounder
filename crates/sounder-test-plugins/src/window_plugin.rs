@@ -1,14 +1,8 @@
 //! A CLAP test effect with its own X11 window.
 //!
-//! The window has one slider for the level. It does what the windows of real
-//! plugins do: it lives inside the window of the host, reads its X11 connection
-//! when the host calls the file descriptor, and draws in a timer. Its size can
-//! change, from the host and from the plugin.
-//!
-//! - Drag with button 1: set the level. The plugin reports the press, the
-//!   values and the release.
-//! - Button 2: stop the process at once, like a crash.
-//! - Button 3: ask the host for the size [`BIG_SIZE`].
+//! The window has one slider for the level (see [`slider_window`](crate::slider_window)).
+//! The plugin reports the press, the values and the release of a drag. The size
+//! of the window can change, from the host and from the plugin.
 //!
 //! Like the plugins of the JUCE library, the plugin sets its latency in the
 //! activation, and asks for a restart because of it a moment later.
@@ -16,10 +10,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::CStr;
-use std::os::fd::AsRawFd;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::slider_window::{BIG_SIZE, SMALL_SIZE, START_SIZE, SliderEvent, SliderWindow};
+use crate::{MainThread, ParamSpec, Params};
 use clack_extensions::audio_ports::{AudioPortInfoWriter, PluginAudioPorts, PluginAudioPortsImpl};
 use clack_extensions::gui::{
     GuiApiType, GuiConfiguration, GuiSize, HostGui, PluginGui, PluginGuiImpl, Window,
@@ -37,15 +32,6 @@ use clack_plugin::events::event_types::{
     ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
 };
 use clack_plugin::prelude::*;
-use x11rb::connection::Connection;
-use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{
-    ButtonIndex, ConfigureWindowAux, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask,
-    Rectangle, WindowClass,
-};
-use x11rb::rust_connection::RustConnection;
-
-use crate::{MainThread, ParamSpec, Params};
 
 /// The ID of the effect with a window.
 pub const WINDOW_ID: &str = "org.sounder.test.window";
@@ -55,28 +41,6 @@ pub const WINDOW_PARAM_LEVEL: u32 = 1;
 
 /// The latency of the plugin in frames.
 pub const WINDOW_LATENCY: u32 = 64;
-
-/// The size of a new window in pixels.
-pub const START_SIZE: (u32, u32) = (200, 100);
-
-/// The size that the plugin asks for after a click with button 3.
-pub const BIG_SIZE: (u32, u32) = (320, 160);
-
-/// The smallest size of the window.
-pub const SMALL_SIZE: (u32, u32) = (120, 60);
-
-/// The color of the slider (RGB).
-pub const SLIDER_COLOR: u32 = 0x00_ff_80_00;
-
-/// The exit code after a click with button 2.
-pub const WINDOW_EXIT_CODE: i32 = 42;
-
-/// The environment variable with the X display of the tests. The plugin uses
-/// it before `DISPLAY`: a test never draws on the display of the user.
-pub const TEST_DISPLAY: &str = "SOUNDER_TEST_DISPLAY";
-
-/// The number of windows of this plugin that are open in this process.
-pub static OPEN_WINDOWS: AtomicU32 = AtomicU32::new(0);
 
 const PARAMS: [ParamSpec; 1] = [ParamSpec {
     id: WINDOW_PARAM_LEVEL,
@@ -164,12 +128,8 @@ impl Plugin for WindowPlugin {
 
 /// The open window.
 struct View {
-    connection: RustConnection,
-    window: u32,
-    gc: u32,
+    window: SliderWindow,
     timer: TimerId,
-    /// The size and the level of the last picture.
-    drawn: Option<((u32, u32), f64)>,
 }
 
 /// The main thread part of the effect with a window.
@@ -190,54 +150,13 @@ impl<'a> PluginMainThread<'a, WindowShared> for WindowMain<'a> {
 impl WindowMain<'_> {
     /// Open the window inside `parent`.
     fn open_view(&self, parent: u32) -> Option<View> {
-        let display = std::env::var(TEST_DISPLAY).ok();
-        let (connection, screen) = x11rb::connect(display.as_deref()).ok()?;
-        let root = &connection.setup().roots[screen];
-        let window = connection.generate_id().ok()?;
-        let gc = connection.generate_id().ok()?;
-        let events = EventMask::BUTTON_PRESS
-            | EventMask::BUTTON_RELEASE
-            | EventMask::BUTTON_MOTION
-            | EventMask::EXPOSURE;
-        let (width, height) = self.size.get();
-        let look = CreateWindowAux::new()
-            .background_pixel(0)
-            .event_mask(events);
-        connection
-            .create_window(
-                root.root_depth,
-                window,
-                parent,
-                0,
-                0,
-                width as u16,
-                height as u16,
-                0,
-                WindowClass::INPUT_OUTPUT,
-                root.root_visual,
-                &look,
-            )
-            .ok()?
-            .check()
-            .ok()?;
-        connection
-            .create_gc(gc, window, &CreateGCAux::new().foreground(SLIDER_COLOR))
-            .ok()?;
-        connection.map_window(window).ok()?;
-        connection.flush().ok()?;
-        let fd = connection.stream().as_raw_fd();
+        let window = SliderWindow::open(parent, self.size.get())?;
         let fds: HostPosixFd = self.host.get_extension()?;
-        fds.register_fd(&self.host, fd, FdFlags::READ).ok()?;
+        fds.register_fd(&self.host, window.fd(), FdFlags::READ)
+            .ok()?;
         let timers: HostTimer = self.host.get_extension()?;
         let timer = timers.register_timer(&self.host, 16).ok()?;
-        OPEN_WINDOWS.fetch_add(1, Ordering::SeqCst);
-        Some(View {
-            connection,
-            window,
-            gc,
-            timer,
-            drawn: None,
-        })
+        Some(View { window, timer })
     }
 
     /// Set the level from the place of the pointer and tell it to the host.
@@ -260,77 +179,43 @@ impl WindowMain<'_> {
         }
     }
 
-    fn handle(&self, event: &Event) {
+    fn handle(&self, event: SliderEvent) {
         match event {
-            Event::ButtonPress(event) => match ButtonIndex::from(event.detail) {
-                ButtonIndex::M1 => {
-                    self.edit(Edit::Press);
-                    self.drag_to(event.event_x);
-                }
-                ButtonIndex::M2 => std::process::exit(WINDOW_EXIT_CODE),
-                ButtonIndex::M3 => {
-                    let (width, height) = BIG_SIZE;
-                    if let Some(gui) = self.host.get_extension::<HostGui>()
-                        && gui.request_resize(&self.host, width, height).is_ok()
-                    {
-                        // The host takes the size, and does not set it again.
-                        let _ = self.set_size(GuiSize { width, height });
-                    }
-                }
-                _ => {}
-            },
-            // The window shows (again): its picture is gone.
-            Event::Expose(_) => {
-                if let Some(view) = &mut *self.view.borrow_mut() {
-                    view.drawn = None;
+            SliderEvent::Press(x) => {
+                self.edit(Edit::Press);
+                self.drag_to(x);
+            }
+            SliderEvent::Move(x) => self.drag_to(x),
+            SliderEvent::Release => self.edit(Edit::Release),
+            SliderEvent::Big => {
+                let (width, height) = BIG_SIZE;
+                if let Some(gui) = self.host.get_extension::<HostGui>()
+                    && gui.request_resize(&self.host, width, height).is_ok()
+                {
+                    // The host takes the size, and does not set it again.
+                    let _ = self.set_size(GuiSize { width, height });
                 }
             }
-            Event::MotionNotify(event) => self.drag_to(event.event_x),
-            Event::ButtonRelease(event) if ButtonIndex::from(event.detail) == ButtonIndex::M1 => {
-                self.edit(Edit::Release);
-            }
-            _ => {}
         }
     }
 
     /// Read the events of the window.
     fn read(&self) {
         loop {
-            let event = match &*self.view.borrow() {
-                Some(view) => view.connection.poll_for_event(),
-                None => return,
-            };
+            let event = (self.view.borrow_mut().as_mut()).and_then(|v| v.window.next_event());
             match event {
-                Ok(Some(event)) => self.handle(&event),
-                _ => return,
+                Some(event) => self.handle(event),
+                None => return,
             }
         }
     }
 
     /// Draw the slider if its value or the size is new.
-    fn draw(&self) -> Option<()> {
-        let mut view = self.view.borrow_mut();
-        let view = view.as_mut()?;
-        let level = self.shared.params.get(WINDOW_PARAM_LEVEL)?;
-        let now = (self.size.get(), level);
-        if view.drawn == Some(now) {
-            return None;
+    fn draw(&self) {
+        let level = self.shared.params.get(WINDOW_PARAM_LEVEL);
+        if let (Some(view), Some(level)) = (&mut *self.view.borrow_mut(), level) {
+            view.window.draw(self.size.get(), level / 100.0);
         }
-        let ((width, height), level) = now;
-        let slider = Rectangle {
-            x: 0,
-            y: 0,
-            width: (f64::from(width) * level / 100.0) as u16,
-            height: height as u16,
-        };
-        let connection = &view.connection;
-        connection.clear_area(false, view.window, 0, 0, 0, 0).ok()?;
-        connection
-            .poly_fill_rectangle(view.window, view.gc, &[slider])
-            .ok()?;
-        connection.flush().ok()?;
-        view.drawn = Some(now);
-        Some(())
     }
 }
 
@@ -354,16 +239,13 @@ impl PluginGuiImpl for WindowMain<'_> {
         let Some(view) = self.view.take() else {
             return;
         };
-        let fd = view.connection.stream().as_raw_fd();
+        let fd = view.window.fd();
         if let Some(fds) = self.host.get_extension::<HostPosixFd>() {
             let _ = fds.unregister_fd(&self.host, fd);
         }
         if let Some(timers) = self.host.get_extension::<HostTimer>() {
             let _ = timers.unregister_timer(&self.host, view.timer);
         }
-        let _ = view.connection.destroy_window(view.window);
-        let _ = view.connection.flush();
-        OPEN_WINDOWS.fetch_sub(1, Ordering::SeqCst);
     }
 
     fn set_scale(&self, _scale: f64) -> Result<(), PluginError> {
@@ -389,11 +271,7 @@ impl PluginGuiImpl for WindowMain<'_> {
     fn set_size(&self, size: GuiSize) -> Result<(), PluginError> {
         self.size.set((size.width, size.height));
         if let Some(view) = &*self.view.borrow() {
-            let size = ConfigureWindowAux::new()
-                .width(size.width)
-                .height(size.height);
-            let _ = view.connection.configure_window(view.window, &size);
-            let _ = view.connection.flush();
+            view.window.resize(self.size.get());
         }
         Ok(())
     }

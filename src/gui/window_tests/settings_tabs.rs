@@ -43,7 +43,7 @@ pub(super) fn add_clap(folder: &Path) {
 }
 
 /// Put the bundle of the VST3 test plugins into `folder`.
-fn add_vst3(folder: &Path) {
+pub(super) fn add_vst3(folder: &Path) {
     let binary = folder.join(format!(
         "SounderTest.vst3/Contents/{}-linux",
         std::env::consts::ARCH

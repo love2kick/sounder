@@ -8,7 +8,6 @@
 //! All functions run on the main thread of the plugin and do not wait.
 
 use std::ffi::CString;
-use std::time::{Duration, Instant};
 
 use clack_extensions::gui::{
     AspectRatioStrategy, GuiApiType, GuiConfiguration, GuiSize, PluginGui, Window as ClapWindow,
@@ -18,47 +17,17 @@ use clack_host::prelude::*;
 use crate::PluginError;
 use crate::host::{SounderHost, extensions};
 use crate::window::{
-    Desktop, ParentWindow, ResizeRule, WindowEvent, WindowSpec, WindowSystem, checked_size,
+    DEFAULT_SIZE, ParentWindow, ResizeRule, SizeKeeper, WindowEvent, WindowNews, WindowRequest,
+    WindowSpec, WindowSystem, checked_size,
 };
-
-/// The size of a window whose plugin tells none.
-const DEFAULT_SIZE: GuiSize = GuiSize {
-    width: 640,
-    height: 480,
-};
-
-/// The time without a new size after which the window takes the size that the
-/// plugin chose. A drag of the window edge is over then.
-const SETTLE_TIME: Duration = Duration::from_millis(200);
-
-/// What the host needs to open a window.
-#[derive(Debug, Clone)]
-pub(crate) struct WindowRequest<'a> {
-    pub(crate) title: &'a str,
-    pub(crate) desktop: &'a Desktop,
-    /// The place of the last window of this plugin.
-    pub(crate) place: Option<(i32, i32)>,
-}
-
-/// What happened in a plugin window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct WindowNews {
-    /// The user closed the window.
-    pub(crate) closed: bool,
-    /// The user pressed Space for the transport of Sounder.
-    pub(crate) space: bool,
-}
 
 /// The open window of a CLAP plugin.
 pub(crate) struct ClapWindowState {
     gui: PluginGui,
     /// The window of Sounder around the plugin, or `None` for a floating window.
     parent: Option<ParentWindow>,
-    /// The size that the plugin has.
-    size: GuiSize,
+    size: SizeKeeper,
     resizable: bool,
-    /// The size that the window must take, and when.
-    settle: Option<(Instant, GuiSize)>,
 }
 
 /// Give the window configuration that the plugin supports on this system: an
@@ -127,9 +96,8 @@ fn open_floating(
     Ok(ClapWindowState {
         gui: *gui,
         parent: None,
-        size: DEFAULT_SIZE,
+        size: SizeKeeper::new(DEFAULT_SIZE),
         resizable: false,
-        settle: None,
     })
 }
 
@@ -142,10 +110,10 @@ fn open_embedded(
     // A plugin that reads the scale of the desktop itself refuses the call.
     let _ = gui.set_scale(handle, system.scale());
     let resizable = gui.can_resize(handle);
-    let size = gui.get_size(handle).unwrap_or(DEFAULT_SIZE);
+    let size = plugin_size(gui, handle).unwrap_or(DEFAULT_SIZE);
     let mut parent = system.open(&WindowSpec {
         title: request.title,
-        size: (size.width, size.height),
+        size,
         resize: resize_rule(gui, handle, resizable),
         main_window: request.desktop.main_window,
         place: request.place,
@@ -155,9 +123,9 @@ fn open_embedded(
     unsafe { gui.set_parent(handle, ClapWindow::from_x11_handle(parent.id().into())) }
         .map_err(|e| PluginError::Window(e.to_string()))?;
     // Some plugins know their size only inside the parent.
-    let shown = gui.get_size(handle).unwrap_or(size);
+    let shown = plugin_size(gui, handle).unwrap_or(size);
     if shown != size {
-        parent.set_size((shown.width, shown.height));
+        parent.set_size(shown);
     }
     parent.show();
     if let Err(error) = gui.show(handle) {
@@ -167,10 +135,13 @@ fn open_embedded(
     Ok(ClapWindowState {
         gui: *gui,
         parent: Some(parent),
-        size: shown,
+        size: SizeKeeper::new(shown),
         resizable,
-        settle: None,
     })
+}
+
+fn plugin_size(gui: &PluginGui, handle: &PluginMainThreadHandle<'_>) -> Option<(u32, u32)> {
+    (gui.get_size(handle)).map(|size| (size.width, size.height))
 }
 
 /// Give the way in which the user can change the size of the window.
@@ -201,12 +172,11 @@ impl ClapWindowState {
     }
 
     /// Give the window the size that the plugin asked for.
-    pub(crate) fn resize(&mut self, size: GuiSize) {
+    pub(crate) fn resize(&mut self, size: (u32, u32)) {
         if let Some(parent) = &mut self.parent {
-            let (width, height) = checked_size((size.width, size.height));
-            parent.set_size((width, height));
-            self.size = GuiSize { width, height };
-            self.settle = None;
+            let size = checked_size(size);
+            parent.set_size(size);
+            self.size.set(size);
         }
     }
 
@@ -221,22 +191,21 @@ impl ClapWindowState {
                 WindowEvent::Close => news.closed = true,
                 WindowEvent::Space => news.space = true,
                 WindowEvent::Resized(width, height) => {
-                    let size = GuiSize { width, height };
-                    if !self.resizable || size == self.size {
+                    let (wish, old) = ((width, height), self.size.size());
+                    if !self.resizable || wish == old {
                         continue;
                     }
                     let handle = instance.plugin_handle();
+                    let size = GuiSize { width, height };
                     let fit = self.gui.adjust_size(&handle, size).unwrap_or(size);
-                    if fit != self.size && self.gui.set_size(&handle, fit).is_ok() {
-                        self.size = fit;
-                    }
-                    self.settle =
-                        (self.size != size).then(|| (Instant::now() + SETTLE_TIME, self.size));
+                    let new = (fit.width, fit.height);
+                    let taken = new != old && self.gui.set_size(&handle, fit).is_ok();
+                    self.size.wished(wish, if taken { new } else { old });
                 }
             }
         }
-        if let Some((_, size)) = self.settle.take_if(|(at, _)| *at <= Instant::now()) {
-            parent.set_size((size.width, size.height));
+        if let Some(size) = self.size.settled() {
+            parent.set_size(size);
         }
         news
     }

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sounder_model::PluginParam;
 use vst3::Steinberg::Vst::{
@@ -10,22 +11,31 @@ use vst3::Steinberg::Vst::{
     IComponentTrait, IConnectionPoint, IConnectionPointTrait, IEditController,
     IEditControllerTrait, IMidiMapping, IMidiMappingTrait, IUnitInfo, IUnitInfoTrait, MediaTypes_,
     ParamID, ParameterInfo, ParameterInfo_::ParameterFlags_, ProcessModes_, ProcessSetup,
-    SpeakerArr, SpeakerArrangement, String128, SymbolicSampleSizes_, UnitID, UnitInfo, kRootUnitId,
+    RestartFlags_, SpeakerArr, SpeakerArrangement, String128, SymbolicSampleSizes_, UnitID,
+    UnitInfo, kRootUnitId,
 };
 use vst3::Steinberg::{FUnknown, IBStream, IPluginBaseTrait, IPluginFactoryTrait, TUID, kResultOk};
 use vst3::{ComPtr, ComWrapper, Interface};
 
 use super::com::{ComponentHandler, HostApplication, MemoryStream, wstring};
+use super::link::{ControllerLink, EDIT_QUEUE, EditStep, device_value, normalized, same};
 use super::module::Module;
+use super::run_loop::HostRunLoop;
 use super::runner::{Bus, MIDI_CONTROLLERS, NO_PARAM, Vst3Runner};
+use super::view::{self, Vst3Window};
+use super::{LATENCY_FLAG, RESTART_FLAGS};
 use crate::PluginError;
 use crate::processor::{BLOCK_FRAMES, EchoFilter, KnownValues, ParamChange, Role, Runner as _};
+use crate::window::{WindowNews, WindowRequest};
 
 /// The largest number of steps of a parameter whose step names the host reads.
 const MAX_STEP_NAMES: i32 = 32;
 
 /// The start of a Sounder VST3 state: the component state length follows.
 const STATE_MAGIC: &[u8; 4] = b"SVS3";
+
+/// The time between two looks at the values of the processor for an open window.
+const FOLLOW_PERIOD: Duration = Duration::from_millis(30);
 
 /// A VST3 plugin instance. It lives on the UI thread.
 pub(crate) struct Vst3Instance {
@@ -39,6 +49,14 @@ pub(crate) struct Vst3Instance {
     handler: ComWrapper<ComponentHandler>,
     host: ComWrapper<HostApplication>,
     active: bool,
+    /// The way of the values to the running processor.
+    link: Option<ControllerLink>,
+    /// The edits of the controller that the project does not have yet.
+    changes: Vec<ParamChange>,
+    /// The open window. It closes before the plugin ends (see `Drop`).
+    window: Option<Vst3Window>,
+    /// The time of the last look at the values of the processor.
+    followed: Instant,
     /// Keeps the library loaded while the instance lives.
     _module: Arc<Module>,
 }
@@ -50,7 +68,9 @@ impl Vst3Instance {
     ///
     /// Gives an error if the plugin cannot make or start the component.
     pub(crate) fn new(module: Arc<Module>, cid: &TUID) -> Result<Self, PluginError> {
-        let host = ComWrapper::new(HostApplication);
+        let host = ComWrapper::new(HostApplication {
+            run_loop: HostRunLoop::new(),
+        });
         let handler = ComWrapper::new(ComponentHandler::default());
         let context = host
             .as_com_ref::<FUnknown>()
@@ -88,6 +108,10 @@ impl Vst3Instance {
                 handler,
                 host,
                 active: false,
+                link: None,
+                changes: Vec::new(),
+                window: None,
+                followed: Instant::now(),
                 _module: module,
             };
             instance.connect();
@@ -235,7 +259,7 @@ impl Vst3Instance {
             .iter()
             .map(|p| match &self.controller {
                 // SAFETY: valid controller.
-                Some(c) => p.min + unsafe { c.getParamNormalized(p.id) } as f32 * (p.max - p.min),
+                Some(c) => device_value(p, unsafe { c.getParamNormalized(p.id) }),
                 None => p.default,
             })
             .collect()
@@ -243,32 +267,137 @@ impl Vst3Instance {
 
     /// Give the controller the new value of `param` (a plain value of the
     /// device) that Sounder sent to the processor, so that the controller
-    /// and a plugin window show it.
-    pub(crate) fn set_controller_value(&self, param: &PluginParam, value: f32) {
+    /// and a plugin window show it. A control that the user holds in the plugin
+    /// window keeps its value.
+    pub(crate) fn set_controller_value(&mut self, param: &PluginParam, value: f32) {
         let Some(controller) = &self.controller else {
             return;
         };
-        let range = param.max - param.min;
-        let normalized = if range > 0.0 {
-            f64::from(((value - param.min) / range).clamp(0.0, 1.0))
-        } else {
-            0.0
-        };
-        // SAFETY: valid controller. The call is on the UI thread, like all controller calls.
-        unsafe {
-            controller.setParamNormalized(param.id, normalized);
+        let show = |id, value| show_value(controller, &self.handler, id, value);
+        match &mut self.link {
+            Some(link) => link.show(param, value, show),
+            None => {
+                show(param.id, normalized(param, value));
+            }
         }
     }
 
-    /// Give the parameter edits of the controller since the last call:
-    /// parameter ID and normalized value.
-    pub(crate) fn take_edits(&self) -> Vec<(ParamID, f64)> {
-        self.handler.take_edits()
+    /// Send the edits of the controller to the processor and keep them for the project.
+    fn collect_edits(&mut self) {
+        let edits = self.handler.take_edits();
+        let Some(link) = &mut self.link else {
+            return;
+        };
+        link.flush();
+        let now = Instant::now();
+        (self.changes).extend(edits.into_iter().filter_map(|edit| link.edit(edit, now)));
     }
 
-    /// Give the restart flags since the last call.
-    pub(crate) fn take_restart(&self) -> i32 {
-        self.handler.take_restart()
+    /// Keep the new values of a preset that the plugin loaded in its window.
+    fn collect_changed_values(&mut self) {
+        // Without a window, the controller has older values than the project.
+        if self
+            .handler
+            .take_restart(RestartFlags_::kParamValuesChanged)
+            == 0
+            || self.window.is_none()
+        {
+            return;
+        }
+        let (Some(controller), Some(link)) = (&self.controller, &mut self.link) else {
+            return;
+        };
+        // SAFETY: valid controller.
+        let changed = link.changed(|id| unsafe { controller.getParamNormalized(id) });
+        let now = Instant::now();
+        (self.changes).extend(changed.into_iter().filter_map(|edit| link.edit(edit, now)));
+    }
+
+    /// Give the parameter changes that the plugin made in its controller
+    /// since the last call.
+    pub(crate) fn take_changes(&mut self) -> Vec<ParamChange> {
+        self.collect_edits();
+        std::mem::take(&mut self.changes)
+    }
+
+    /// Tell if [`Self::take_changes`] has something to give.
+    pub(crate) fn has_changes(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
+    /// Tell if the plugin asked for a new render graph since the last call.
+    /// `takes_latency` tells if a report of the given latency needs one.
+    pub(crate) fn take_restart(&self, takes_latency: impl FnOnce(u32) -> bool) -> bool {
+        let flags = self.handler.take_restart(RESTART_FLAGS | LATENCY_FLAG);
+        // SAFETY: valid processor.
+        flags & RESTART_FLAGS != 0
+            || flags & LATENCY_FLAG != 0
+                && takes_latency(unsafe { self.processor.getLatencySamples() })
+    }
+
+    /// Tell if the plugin has a window that Sounder can open. The plugin makes
+    /// its view for it: ask one time for each plugin.
+    pub(crate) fn has_window(&self) -> bool {
+        self.controller.as_ref().is_some_and(view::has_window)
+    }
+
+    /// Tell if the window of the plugin is open.
+    pub(crate) fn window_open(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// Open the window of the plugin, or bring it to the front.
+    ///
+    /// # Errors
+    ///
+    /// Gives an error if the plugin has no window or it does not open.
+    pub(crate) fn open_window(&mut self, request: &WindowRequest<'_>) -> Result<(), PluginError> {
+        if let Some(window) = &self.window {
+            window.activate();
+            return Ok(());
+        }
+        // The first picture shows the values that play now.
+        self.follow();
+        let controller = self.controller.as_ref().ok_or(PluginError::NoWindow)?;
+        self.window = Some(Vst3Window::open(controller, request)?);
+        Ok(())
+    }
+
+    /// Close the window of the plugin. Give its place on the screen.
+    pub(crate) fn close_window(&mut self) -> Option<(i32, i32)> {
+        let window = self.window.take()?;
+        let place = window.place();
+        drop(window);
+        // A control under the pointer gets no release any more.
+        self.collect_edits();
+        for id in self.link.iter().flat_map(ControllerLink::held) {
+            self.handler.note(id, EditStep::End);
+        }
+        self.collect_edits();
+        place
+    }
+
+    /// Do the main thread work of the plugin: its timers and file descriptors,
+    /// its window, and the values between the controller and the processor.
+    pub(crate) fn service(&mut self) -> WindowNews {
+        self.host.run_loop.service();
+        let news = (self.window.as_ref()).map_or_else(WindowNews::default, Vst3Window::service);
+        self.collect_edits();
+        self.collect_changed_values();
+        if self.window.is_some() && self.followed.elapsed() >= FOLLOW_PERIOD {
+            self.follow();
+        }
+        news
+    }
+
+    /// Give the controller the new values of the processor.
+    fn follow(&mut self) {
+        self.followed = Instant::now();
+        if let (Some(controller), Some(link)) = (&self.controller, &mut self.link) {
+            link.follow(self.followed, |id, value| {
+                show_value(controller, &self.handler, id, value)
+            });
+        }
     }
 
     fn component_state(&self) -> Option<Vec<u8>> {
@@ -457,6 +586,8 @@ impl Vst3Instance {
             },
             out_buses[0].channels().clamp(1, 2),
         );
+        let (edits, edit_queue) = rtrb::RingBuffer::new(EDIT_QUEUE);
+        self.link = Some(ControllerLink::new(params, Arc::clone(&known), edits));
         let runner = Vst3Runner::new(
             self.processor.clone(),
             params,
@@ -467,6 +598,7 @@ impl Vst3Instance {
             side_bus,
             sample_rate,
             changes,
+            edit_queue,
             EchoFilter::new(known, params.iter().map(|p| p.max - p.min)),
         );
         Ok((runner, latency))
@@ -569,6 +701,7 @@ fn arrangement(channels: usize) -> SpeakerArrangement {
 
 impl Drop for Vst3Instance {
     fn drop(&mut self) {
+        self.close_window();
         self.deactivate();
         // SAFETY: valid objects. The order follows the VST3 SDK host code:
         // disconnect, then terminate the controller, then the component.
@@ -585,8 +718,29 @@ impl Drop for Vst3Instance {
             }
             self.component.terminate();
         }
-        // The host context lives until the plugin is terminated.
-        let _ = &self.host;
+        // The host context lives until the plugin is terminated. The plugin can keep
+        // it longer: the handlers must go before the library does.
+        self.host.run_loop.close();
+    }
+}
+
+/// Give the controller the normalized value of a parameter. Give the value that
+/// the controller has then: a plugin can round it.
+fn show_value(
+    controller: &ComPtr<IEditController>,
+    handler: &ComponentHandler,
+    id: ParamID,
+    value: f64,
+) -> f64 {
+    // SAFETY: valid controller. The call is on the UI thread, like all controller calls.
+    unsafe {
+        // A second set of the same value can disturb a text field of the window.
+        if !same(controller.getParamNormalized(id), value) {
+            handler.muted(|| {
+                controller.setParamNormalized(id, value);
+            });
+        }
+        controller.getParamNormalized(id)
     }
 }
 

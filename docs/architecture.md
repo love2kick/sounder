@@ -1146,7 +1146,7 @@ expressions use the pitch as the note ID.
     The project state of a VST3 plugin is `SVS3`, the length of the
     component state, the component state, then the controller state.
 
-Plugin windows (`clap_gui.rs`, `run_loop.rs`, `window/`):
+Plugin windows (`clap_gui.rs`, `vst3/view.rs`, `run_loop.rs`, `window/`):
 
 - `window` makes the parent window and knows no plugin format: a title, a size
   with a rule (`ResizeRule`), a place, the events (close, size, Space) and the
@@ -1158,6 +1158,23 @@ Plugin windows (`clap_gui.rs`, `run_loop.rs`, `window/`):
   `get_size`, the parent window, `set_parent`, `show`. A plugin without an
   embedded window can float. On Windows and macOS only a floating window opens. At the close, `destroy` comes before the end of
   the parent window.
+- `vst3::view` opens the window of a VST3 plugin (Linux): `createView`, `setFrame`, the
+  scale, `getSize`, the parent window, `attached`, `onSize`. At the close: `removed`,
+  `setFrame(null)`, the release of the view, then the end of the parent window.
+  The frame (`IPlugFrame`) takes `resizeView`. `window::SizeKeeper` stops a loop of
+  sizes between the window and the plugin for both formats.
+- `vst3::run_loop` is the `IRunLoop` for the timers and the file descriptors of a plugin.
+  The frame and the host context give it. It takes calls only from the main
+  thread, and it lets all handlers go before the plugin ends.
+- `vst3::link` carries the values between the controller and the processor of a VST3
+  plugin, because these two parts do not talk to each other. An edit
+  of the window (`beginEdit`, `performEdit`, `endEdit`) goes to the processor through a
+  lock-free queue, and to the project as a `ParamEdit`. While the window is open, the
+  controller gets the values that the audio thread last sent (`KnownValues`), each
+  30 ms. A held control keeps its value.
+- The VST3 API has no question for "has a window". The host makes a view and
+  releases it, one time for each plugin ID and only with a desktop. A plugin process
+  answers later (`Request::FindWindow`), so nothing waits.
 - `PluginHost::set_desktop` permits windows. Only the main window of Sounder and
   the console command `window` call it. Thus an agent, an export and a test
   open no window.
@@ -1176,7 +1193,10 @@ Plugin windows (`clap_gui.rs`, `run_loop.rs`, `window/`):
   plugins send it after each activation: before, they started again without an end.
 - `open_library` loads a plugin file with `RTLD_NOW`. With lazy binding, a plugin that has
   its own FreeType could call the FreeType of the system, which the graphics driver
-  loads later.
+  loads later. If a function is missing, the library opens with lazy binding and the log
+  has a warning.
+- `plugin_command` starts each scan and plugin process in its own process group. Glitch 2
+  sends `SIGKILL` to its full group when it finds no X display.
 - `ignore_x_errors` replaces the standard error handler of Xlib, which ends the
   process at an X error of a plugin. It keeps a handler that is there already.
 - In a plugin process, the child opens the window (`Request::OpenWindow`) on the same

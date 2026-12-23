@@ -73,6 +73,17 @@ impl KnownValues {
         Arc::new(Self((0..count).map(|_| AtomicU32::new(none)).collect()))
     }
 
+    /// Give the known value of the parameter `index`, or NaN if there is none.
+    pub(crate) fn get(&self, index: usize) -> f32 {
+        (self.0.get(index)).map_or(f32::NAN, |v| f32::from_bits(v.load(Ordering::Relaxed)))
+    }
+
+    /// Note the value of the parameter `index`, like the audio thread.
+    #[cfg(test)]
+    pub(crate) fn set(&self, index: usize, value: f32) {
+        self.0[index].store(value.to_bits(), Ordering::Relaxed);
+    }
+
     /// Give the values of `base` that are not the known value of the plugin:
     /// index and base value.
     pub(crate) fn moved(&self, base: &[f32]) -> Vec<(usize, f32)> {
@@ -166,11 +177,7 @@ impl EchoFilter {
         };
         if span.block != self.block {
             // The plugin can report the value of the block before late.
-            let last = self
-                .known
-                .0
-                .get(index)
-                .map_or(value, |v| f32::from_bits(v.load(Ordering::Relaxed)));
+            let last = self.known.get(index);
             (span.low, span.high, span.block) = (last, last, self.block);
         }
         // `min` and `max` ignore NaN: the first value replaces it.

@@ -13,20 +13,21 @@ mod common;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use sounder_dsp::Device;
 use sounder_engine::PluginProvider;
-use sounder_model::DeviceId;
+use sounder_model::{DeviceId, TrackId};
 use sounder_plugin::{
     BLOCK_FRAMES, Catalog, Desktop, HostProgram, Owner, ParamEdit, PluginHost, PluginStatus,
-    catalog,
+    Scanner, catalog,
 };
-use sounder_test_plugins::window_plugin::{
-    BIG_SIZE, OPEN_WINDOWS, SLIDER_COLOR, SMALL_SIZE, START_SIZE, TEST_DISPLAY, WINDOW_ID,
-    WINDOW_LATENCY,
+use sounder_test_plugins::slider_window::{
+    BIG_SIZE, OPEN_WINDOWS, SLIDER_COLOR, SMALL_SIZE, START_SIZE, TEST_DISPLAY,
 };
+use sounder_test_plugins::window_plugin::{WINDOW_ID, WINDOW_LATENCY};
+use sounder_test_plugins::{VST3_GAIN_CID, VST3_SINE_CID, VST3_WINDOW_CID};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     AtomEnum, ButtonPressEvent, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask,
@@ -34,7 +35,7 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
-use common::{RATE, device, host};
+use common::{RATE, device, host, instrument};
 
 /// The longest wait for a window or a plugin process.
 const WAIT: Duration = Duration::from_secs(10);
@@ -196,8 +197,10 @@ impl Screen {
 
 /// The host, the effect with the window and the screen of a test.
 struct Rig<'a> {
-    host: PluginHost,
+    // The first field: the processor goes before its host, like in the program.
     effect: Box<dyn Device>,
+    host: PluginHost,
+    owner: Owner,
     title: &'a str,
     screen: &'a Screen,
     /// The restarts that the plugin got.
@@ -216,9 +219,30 @@ fn plugin_file() -> PathBuf {
         .expect("Cargo builds the test plugin file")
 }
 
+/// Make a host with the VST3 test plugins in a bundle, like an installed plugin.
+fn vst3_host() -> PluginHost {
+    static FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
+        let folder =
+            std::env::temp_dir().join(format!("sounder-vst3-windows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let arch = std::env::consts::ARCH;
+        let binary = folder.join(format!("SounderTest.vst3/Contents/{arch}-linux"));
+        std::fs::create_dir_all(&binary).unwrap();
+        std::os::unix::fs::symlink(plugin_file(), binary.join("SounderTest.so")).unwrap();
+        folder
+    });
+    let folders = [FOLDER.clone()];
+    let mut host = PluginHost::new(catalog::scan(&folders, &Scanner::InProcess, None, false));
+    host.set_host_program(Some(HostProgram {
+        program: PathBuf::from(env!("CARGO_BIN_EXE_sounder-plugin-host")),
+        args: Vec::new(),
+    }));
+    host
+}
+
 impl<'a> Rig<'a> {
     fn new(screen: &'a Screen, title: &'a str, isolated: bool) -> Self {
-        let mut host = if isolated {
+        let host = if isolated {
             let plugins = catalog::scan_file(&plugin_file()).unwrap();
             let mut host = PluginHost::new(Catalog::from_plugins(plugins));
             host.set_host_program(Some(HostProgram {
@@ -229,14 +253,30 @@ impl<'a> Rig<'a> {
         } else {
             host()
         };
+        Self::with(host, WINDOW_ID, screen, title, isolated)
+    }
+
+    /// Make a rig with the VST3 effect with a window.
+    fn vst3(screen: &'a Screen, title: &'a str, isolated: bool) -> Self {
+        Self::with(vst3_host(), VST3_WINDOW_CID, screen, title, isolated)
+    }
+
+    fn with(
+        mut host: PluginHost,
+        plugin: &str,
+        screen: &'a Screen,
+        title: &'a str,
+        isolated: bool,
+    ) -> Self {
         host.set_desktop(Some(screen.desktop()));
-        let mut model = device(&mut host, 1, WINDOW_ID);
+        let mut model = device(&mut host, 1, plugin);
         model.plugin.as_mut().unwrap().isolated = isolated;
         let effect = host.effect(&model, RATE);
         assert_eq!(host.is_isolated(OWNER), isolated);
         Self {
             host,
             effect,
+            owner: OWNER,
             title,
             screen,
             restarts: 0,
@@ -270,7 +310,10 @@ impl<'a> Rig<'a> {
 
     /// Open the window. Give the parent window and the window of the plugin.
     fn open(&mut self) -> (Window, Window) {
-        self.host.open_window(OWNER, self.title).unwrap();
+        self.wait("answer of the plugin", |rig| {
+            rig.host.has_window(rig.owner).then_some(())
+        });
+        self.host.open_window(self.owner, self.title).unwrap();
         self.wait("window", |rig| {
             let parent = *rig.screen.windows(rig.title).first()?;
             Some((parent, rig.screen.content(parent)?))
@@ -280,7 +323,7 @@ impl<'a> Rig<'a> {
     fn wait_closed(&mut self) {
         self.wait("closed window", |rig| {
             let gone = rig.screen.windows(rig.title).is_empty();
-            (gone && !rig.host.window_open(OWNER)).then_some(())
+            (gone && !rig.host.window_open(rig.owner)).then_some(())
         });
     }
 
@@ -374,7 +417,11 @@ fn a_drag_in_the_window_gives_begin_values_and_end() {
 #[test]
 fn the_sizes_of_the_window_and_the_plugin_follow_each_other() {
     let Some(screen) = screen() else { return };
-    let mut rig = Rig::new(&screen, "Size · Test", false);
+    check_sizes(&screen, Rig::new(&screen, "Size · Test", false));
+}
+
+/// Check the sizes of the window and the plugin after a wish of each side.
+fn check_sizes(screen: &Screen, mut rig: Rig<'_>) {
     let (parent, content) = rig.open();
     let both = |rig: &mut Rig, size: (u32, u32)| {
         rig.wait(&format!("size {size:?}"), |rig| {
@@ -444,4 +491,159 @@ fn a_crash_in_the_window_of_an_isolated_plugin_closes_only_the_window() {
         "{status:?}"
     );
     assert!(rig.host.open_window(OWNER, rig.title).is_err());
+}
+
+/// Give the number of open files and connections of this process.
+fn open_files() -> usize {
+    std::fs::read_dir("/proc/self/fd").unwrap().count()
+}
+
+#[test]
+fn a_vst3_window_opens_draws_and_closes_twenty_times() {
+    let Some(screen) = screen() else { return };
+    let mut rig = Rig::vst3(&screen, "VST3 · Test", false);
+    assert!(rig.host.has_window(OWNER));
+    let files = open_files();
+    for _ in 0..20 {
+        let (parent, content) = rig.open();
+        assert_eq!(screen.size(parent), Some(START_SIZE));
+        rig.wait("picture of the slider", |rig| {
+            (rig.screen.pixel(content, 5, 5) == Some(SLIDER_COLOR)).then_some(())
+        });
+        rig.host.open_window(OWNER, "VST3 · Test").unwrap();
+        assert_eq!(screen.windows("VST3 · Test"), [parent]);
+        screen.close(parent);
+        rig.wait_closed();
+    }
+    assert_eq!(open_files(), files, "the plugin closed its connections");
+    assert_eq!(rig.restarts, 0);
+}
+
+#[test]
+fn a_drag_in_a_vst3_window_reaches_the_sound_and_the_project() {
+    let Some(screen) = screen() else { return };
+    for isolated in [false, true] {
+        let mut rig = Rig::vst3(&screen, "VST3 drag · Test", isolated);
+        let (_, content) = rig.open();
+        let edits = rig.drag(content);
+        assert_eq!(edits.first(), Some(&ParamEdit::Begin), "{edits:?}");
+        assert!(edits.contains(&ParamEdit::Value(0.75)), "{edits:?}");
+        assert_eq!(edits.last(), Some(&ParamEdit::End));
+        // The controller is one object, the processor another: the gain is 2 × 0.75.
+        rig.wait("sound with the new gain", |rig| {
+            let frames = 8 * BLOCK_FRAMES;
+            let out = (0..frames).map(|_| rig.effect.process(0.5, 0.5).0);
+            let last = out.last().unwrap_or_default();
+            ((last - 0.75).abs() < 1e-4).then_some(())
+        });
+
+        // The window follows a value of the audio thread, for example automation.
+        rig.effect.set_param(0, 0.1);
+        rig.wait("new picture", |rig| {
+            let black = rig.screen.pixel(content, 60, 5) == Some(0);
+            (black && rig.screen.pixel(content, 5, 5) == Some(SLIDER_COLOR)).then_some(())
+        });
+    }
+}
+
+#[test]
+fn a_closed_vst3_window_releases_the_held_control() {
+    let Some(screen) = screen() else { return };
+    let mut rig = Rig::vst3(&screen, "VST3 hold · Test", false);
+    let (_, content) = rig.open();
+    screen.button(content, 1, 100, true);
+    rig.wait("press", |rig| {
+        rig.changes.contains(&ParamEdit::Begin).then_some(())
+    });
+    rig.host.close_window(OWNER);
+    rig.wait("release", |rig| {
+        (rig.changes.last() == Some(&ParamEdit::End)).then_some(())
+    });
+}
+
+#[test]
+fn the_sizes_of_a_vst3_window_and_the_plugin_follow_each_other() {
+    let Some(screen) = screen() else { return };
+    let rig = Rig::vst3(&screen, "VST3 size · Test", false);
+    check_sizes(&screen, rig);
+}
+
+#[test]
+fn a_vst3_window_closes_with_its_plugin_and_after_faults() {
+    let Some(screen) = screen() else { return };
+    let mut rig = Rig::vst3(&screen, "VST3 life · Test", false);
+    let (parent, _) = rig.open();
+    // A window that the X server destroyed ends no process.
+    screen.connection.destroy_window(parent).unwrap();
+    screen.connection.flush().unwrap();
+    rig.wait_closed();
+    rig.open();
+    // The graph gets a new instance of the same plugin.
+    let model = device(&mut rig.host, 1, VST3_WINDOW_CID);
+    rig.host.retire(OWNER);
+    rig.effect = rig.host.effect(&model, RATE);
+    rig.wait("window of the new instance", |rig| {
+        (rig.screen.windows(rig.title).len() == 1).then_some(())
+    });
+    drop(rig);
+    assert!(screen.windows("VST3 life · Test").is_empty());
+
+    let mut rig = Rig::vst3(&screen, "VST3 crash · Test", true);
+    let (_, content) = rig.open();
+    screen.button(content, 2, 5, true);
+    rig.wait_closed();
+    let status = rig.host.status(OWNER);
+    assert!(
+        matches!(status, Some(PluginStatus::Crashed(_))),
+        "{status:?}"
+    );
+}
+
+/// The component and the controller of this plugin are one object.
+#[test]
+fn a_vst3_instrument_in_one_object_has_a_window() {
+    let Some(screen) = screen() else { return };
+    let mut host = vst3_host();
+    host.set_desktop(Some(screen.desktop()));
+    let model = instrument(&mut host, VST3_SINE_CID);
+    let effect = host.instrument(TrackId(1), &model, RATE);
+    let mut rig = Rig {
+        host,
+        effect,
+        owner: Owner::Instrument(TrackId(1)),
+        title: "VST3 sine · Test",
+        screen: &screen,
+        restarts: 0,
+        changes: Vec::new(),
+    };
+    let (_, content) = rig.open();
+    let edits = rig.drag(content);
+    assert!(edits.contains(&ParamEdit::Value(0.75)), "{edits:?}");
+}
+
+#[test]
+fn a_vst3_plugin_without_a_view_has_no_window() {
+    // Without a desktop no plugin makes a view, not even for a question.
+    let mut host = vst3_host();
+    let model = device(&mut host, 1, VST3_WINDOW_CID);
+    let _effect = host.effect(&model, RATE);
+    assert!(!host.has_window(OWNER));
+    assert!(host.open_window(OWNER, "Test").is_err());
+
+    // The question needs no X server: this display does not exist.
+    host.set_desktop(Some(Desktop {
+        display: Some("/no/such/socket:0".into()),
+        main_window: None,
+    }));
+    assert!(host.has_window(OWNER));
+    assert!(host.open_window(OWNER, "Test").is_err());
+    let other = Owner::Device(DeviceId(2));
+    let model = device(&mut host, 2, VST3_GAIN_CID);
+    let _plain = host.effect(&model, RATE);
+    assert!(!host.has_window(other));
+    let error = host.open_window(other, "Test").unwrap_err();
+    assert!(
+        matches!(error, sounder_plugin::PluginError::NoWindow),
+        "{error}"
+    );
 }

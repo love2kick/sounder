@@ -20,6 +20,17 @@ mod unsupported;
 #[cfg(not(target_os = "linux"))]
 pub(crate) use unsupported::{ParentWindow, WindowSystem};
 
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+/// The size of a window whose plugin tells none.
+pub(crate) const DEFAULT_SIZE: (u32, u32) = (640, 480);
+
+/// The time without a new size after which the window takes the size that the
+/// plugin chose. A drag of the window edge is over then.
+const SETTLE_TIME: Duration = Duration::from_millis(200);
+
 /// The largest side of a window, in pixels.
 pub(crate) const MAX_SIDE: u32 = 16_384;
 
@@ -27,7 +38,7 @@ pub(crate) const MAX_SIDE: u32 = 16_384;
 ///
 /// The host opens no window before it gets a desktop: a console run, an MCP
 /// server and the tests have none.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Desktop {
     /// The X display, for example `:97`. `None` is the display of the
     /// environment (`DISPLAY`). Tests use it.
@@ -35,6 +46,62 @@ pub struct Desktop {
     /// The X11 ID of the main window of Sounder. The plugin windows stay over
     /// it. `None` if Sounder is not an X11 window.
     pub main_window: Option<u32>,
+}
+
+/// What the host needs to open a window.
+#[derive(Debug, Clone)]
+pub(crate) struct WindowRequest<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) desktop: &'a Desktop,
+    /// The place of the last window of this plugin.
+    pub(crate) place: Option<(i32, i32)>,
+}
+
+/// What happened in a plugin window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct WindowNews {
+    /// The user closed the window.
+    pub(crate) closed: bool,
+    /// The user pressed Space for the transport of Sounder.
+    pub(crate) space: bool,
+}
+
+/// The size that a plugin has, and the size that its window must take after
+/// the user dragged the edge to a size that the plugin does not take.
+#[derive(Debug)]
+pub(crate) struct SizeKeeper {
+    size: (u32, u32),
+    /// The end of the wait for the next size of the user.
+    settle: Option<Instant>,
+}
+
+impl SizeKeeper {
+    /// Start with the size `size` of the plugin.
+    pub(crate) fn new(size: (u32, u32)) -> Self {
+        Self { size, settle: None }
+    }
+
+    /// The size that the plugin has.
+    pub(crate) fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// Note that the plugin chose `size` and that the window has it.
+    pub(crate) fn set(&mut self, size: (u32, u32)) {
+        *self = Self::new(size);
+    }
+
+    /// Note that the user gave the window the size `wish` and that the plugin took `size`.
+    pub(crate) fn wished(&mut self, wish: (u32, u32), size: (u32, u32)) {
+        self.size = size;
+        self.settle = (size != wish).then(|| Instant::now() + SETTLE_TIME);
+    }
+
+    /// Give the size that the window must take now, one time.
+    pub(crate) fn settled(&mut self) -> Option<(u32, u32)> {
+        let due = self.settle.take_if(|at| *at <= Instant::now());
+        due.map(|_| self.size)
+    }
 }
 
 /// How the user can change the size of a window.
@@ -86,5 +153,21 @@ mod tests {
     fn a_wrong_size_becomes_a_size_that_x11_takes() {
         assert_eq!(checked_size((0, 300)), (1, 300));
         assert_eq!(checked_size((800, u32::MAX)), (800, MAX_SIDE));
+    }
+
+    #[test]
+    fn a_window_takes_the_size_of_the_plugin_after_the_drag() {
+        let mut keeper = SizeKeeper::new((200, 100));
+        keeper.wished((210, 100), (210, 100));
+        assert!(keeper.settle.is_none(), "the plugin took the size");
+        keeper.wished((50, 20), (120, 60));
+        assert_eq!(keeper.size(), (120, 60));
+        assert_eq!(keeper.settled(), None, "the drag can go on");
+        keeper.settle = Some(Instant::now());
+        assert_eq!(keeper.settled(), Some((120, 60)));
+        assert_eq!(keeper.settled(), None, "one time");
+        keeper.wished((50, 20), (120, 60));
+        keeper.set((320, 160));
+        assert!(keeper.settle.is_none(), "the plugin chose another size");
     }
 }

@@ -4,6 +4,9 @@
 //! - [`instance`] makes and starts the component and the controller of one
 //!   plugin, reads its parameters and keeps its state.
 //! - [`runner`] runs the plugin in the audio thread.
+//! - `view` opens the window of the plugin, and `run_loop` calls its timers and
+//!   file descriptors.
+//! - `link` carries the parameter values between the controller and the processor.
 //! - [`com`] has the COM objects that Sounder gives to the plugin.
 //! - [`preset`] reads and writes `.vstpreset` files.
 //!
@@ -12,9 +15,12 @@
 
 mod com;
 pub(crate) mod instance;
+mod link;
 pub(crate) mod module;
 pub mod preset;
+mod run_loop;
 pub(crate) mod runner;
+mod view;
 
 use std::path::Path;
 
@@ -42,8 +48,10 @@ pub fn scan_module(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
     Ok(Module::load(path)?.describe(path))
 }
 
-/// The restart flags of a plugin that need a new render graph: a new
-/// latency, new buses or a new I/O mode.
-pub(crate) const RESTART_FLAGS: i32 = ::vst3::Steinberg::Vst::RestartFlags_::kLatencyChanged
-    | ::vst3::Steinberg::Vst::RestartFlags_::kIoChanged
+/// The restart flags of a plugin that always need a new render graph: new
+/// buses or a new I/O mode.
+pub(crate) const RESTART_FLAGS: i32 = ::vst3::Steinberg::Vst::RestartFlags_::kIoChanged
     | ::vst3::Steinberg::Vst::RestartFlags_::kReloadComponent;
+
+/// The restart flag of a new latency. Not each report needs a new graph.
+pub(crate) const LATENCY_FLAG: i32 = ::vst3::Steinberg::Vst::RestartFlags_::kLatencyChanged;

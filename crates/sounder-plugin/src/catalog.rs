@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdout, Command, Stdio};
+use std::process::{ChildStdout, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -491,7 +491,7 @@ fn scan_isolated(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<Vec<PluginInfo>, String> {
-    let mut child = Command::new(program)
+    let mut child = crate::plugin_command(program)
         .arg(SCAN_FLAG)
         .arg(path)
         .stdin(Stdio::null())

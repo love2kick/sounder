@@ -547,11 +547,12 @@ impl Controller {
         // A plugin that starts much later would open its window by surprise.
         if self.plugin_ref(owner).is_none() || since.elapsed() > NEW_WINDOW_WAIT {
             self.new_plugin_window = None;
-        } else if self.plugin_status(owner) == Some(PluginStatus::Running) {
+        } else if self.plugin_status(owner) == Some(PluginStatus::Running)
+            // The process of a VST3 plugin tells a moment later that it has a window.
+            && self.plugin_has_window(owner)
+        {
             self.new_plugin_window = None;
-            if self.plugin_has_window(owner)
-                && let Err(error) = self.open_plugin_window(owner)
-            {
+            if let Err(error) = self.open_plugin_window(owner) {
                 self.notice(NoticeKind::Error, error);
             }
         }
