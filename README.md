@@ -135,9 +135,10 @@ Sounder has the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
 - **Noncommercial use is free.** You can use, change and share Sounder for
   personal use, study, hobby projects and research. Schools and charities can
   use it too. Give the license text with each copy.
-- **Commercial use is not permitted by this license.** It needs a separate
-  written agreement with the author, with a royalty. Contact the author
-  before you start.
+- **Commercial use needs an agreement with a royalty.** This includes the sale
+  of music that you make with Sounder, the sale of Sounder or its parts, and
+  paid products and services that use it. Write to the author before you
+  start: [odvnagual@gmail.com](mailto:odvnagual@gmail.com).
 
 This text is a summary. The terms in [LICENSE.md](LICENSE.md) apply. The
 source code is public, but this is not an open source license, because it
