@@ -1,4 +1,6 @@
 Sounder 0.5.0 (2026-12-23)
+Automation lanes: the header names the device and the parameter with its value, for example "Filter 2" and "Cutoff". Click it to see the knob.
+Automation lanes: "▾" at the first lane folds all lanes of a track into a thin strip ("3 lanes"). Click the strip to show them again. Folded lanes play.
 Arrangement: right-click a track header → "Add automation…" (or "A", or Ctrl+Alt+A). Type a part of a name, for example "cut" or "reverb", and press Enter: the lane shows under the track.
 Right-click any knob, fader or send → "Add automation": Sounder opens the Arrangement at the new lane. "Show automation" goes to a lane that exists.
 A fade: Shift+drag on a lane, right-click, "Ramp down". The two ramps are now at the top of the menu.

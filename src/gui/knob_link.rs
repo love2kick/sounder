@@ -1,8 +1,9 @@
-//! The link from a modulator to the knob that it moves.
+//! The link from a modulator or an automation lane to the knob that it moves.
 //!
 //! A row of a target in a modulator box points at its knob ([`point`]): the knob
 //! shows a halo in the color of the modulator while the pointer is on the row. A
-//! click on the name goes to the knob ([`go`]). The panels then show the page,
+//! click on the name goes to the knob ([`open`]), as a click on the header of a
+//! lane in the Arrangement does. The panels then show the page,
 //! the section, the pad or the rack chain with the knob ([`wanted`],
 //! [`wanted_instrument`]). The knob scrolls into view and keeps the halo for
 //! [`FLASH`] seconds ([`mark`]).
@@ -13,7 +14,11 @@ use std::time::Duration;
 
 use eframe::egui::{Color32, Context, Id, Rect, Stroke, StrokeKind, Ui};
 use sounder_engine::TrackId;
-use sounder_model::{AutomationTarget, ChannelTarget, LearnTarget};
+use sounder_model::rack::find_device;
+use sounder_model::{AutomationTarget, ChannelTarget, CollapsedBox, LearnTarget};
+
+use super::actions::Action;
+use crate::controller::Controller;
 
 /// The time in seconds that a knob keeps its halo after a click on its name.
 const FLASH: f64 = 2.0;
@@ -44,7 +49,9 @@ impl Link {
     fn is(&self, learn: LearnTarget) -> bool {
         match (self.target, learn) {
             (AutomationTarget::Volume, LearnTarget::Volume(channel))
-            | (AutomationTarget::Pan, LearnTarget::Pan(channel)) => channel == self.channel,
+            | (AutomationTarget::Pan, LearnTarget::Pan(channel))
+            | (AutomationTarget::Mute, LearnTarget::Mute(channel)) => channel == self.channel,
+            (AutomationTarget::Crossfader, LearnTarget::Crossfader) => true,
             (AutomationTarget::Send(target), LearnTarget::Send(track, ret)) => {
                 self.channel == ChannelTarget::Track(track) && target == ret
             }
@@ -96,6 +103,48 @@ pub fn point(ctx: &Context, channel: ChannelTarget, target: AutomationTarget, co
     if !link.seeks {
         ctx.data_mut(|d| d.insert_temp(link_id(), link));
     }
+}
+
+/// Open the place of the control of `target` of `channel` and go to it (see
+/// [`go`]): the boxes of its device, or the mixer for the volume, the pan, the
+/// mute, a send and the crossfader. `color` is the color of its halo.
+pub fn open(
+    ctx: &Context,
+    controller: &Controller,
+    (channel, target): (ChannelTarget, AutomationTarget),
+    color: Color32,
+    actions: &mut Vec<Action>,
+) {
+    let devices = controller.project().devices(channel).unwrap_or_default();
+    let mut boxes = Vec::new();
+    match target {
+        AutomationTarget::Device(device, _) => {
+            // The device, the racks around it, or the instrument with its rack.
+            let outer = devices
+                .iter()
+                .find(|d| find_device(std::slice::from_ref(d), device).is_some());
+            match (outer, channel) {
+                (Some(outer), _) => boxes.push(CollapsedBox::Device(outer.id)),
+                (None, ChannelTarget::Track(track)) => {
+                    boxes.push(CollapsedBox::Instrument(track));
+                }
+                _ => {}
+            }
+            boxes.push(CollapsedBox::Device(device));
+        }
+        AutomationTarget::Instrument(_) => {
+            if let ChannelTarget::Track(track) = channel {
+                boxes.push(CollapsedBox::Instrument(track));
+            }
+        }
+        _ => actions.push(Action::OpenTab(crate::settings::ViewTab::Mixer)),
+    }
+    for key in boxes {
+        if controller.is_collapsed(key) {
+            actions.push(Action::SetCollapsed(key, false));
+        }
+    }
+    go(ctx, channel, target, color);
 }
 
 /// Go to the knob of `target` of `channel`: the panels show it in the next

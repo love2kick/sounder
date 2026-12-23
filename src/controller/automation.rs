@@ -33,7 +33,7 @@ use sounder_model::{
     SlotClip, TimelineContent, humanize_notes, legato_notes, quantize_notes,
 };
 
-use super::{Controller, NoticeKind};
+use super::{ChannelPart, Controller, NoticeKind, TargetLabel};
 
 /// The time after the last change of a parameter that ends an automation touch.
 pub const TOUCH_TIMEOUT: Duration = Duration::from_millis(400);
@@ -170,9 +170,16 @@ pub struct TargetInfo {
     /// The target.
     pub target: AutomationTarget,
     /// The name for people.
-    pub name: String,
+    pub label: TargetLabel,
     /// The value scale.
     pub scale: ValueScale,
+}
+
+impl TargetInfo {
+    /// Give the full name for people (see [`TargetLabel::name`]).
+    pub fn name(&self) -> String {
+        self.label.name()
+    }
 }
 
 /// A touch of a lane by the automation recording.
@@ -343,18 +350,16 @@ impl Controller {
             ChannelTarget::Track(id) => self.project.track(id),
             _ => None,
         };
-        let (name, scale) = match target {
-            AutomationTarget::Volume => ("Volume".to_owned(), ValueScale::Gain),
-            AutomationTarget::Pan => ("Pan".to_owned(), ValueScale::Pan),
-            AutomationTarget::Mute => ("Mute".to_owned(), ValueScale::Toggle),
-            AutomationTarget::Crossfader if channel == ChannelTarget::Master => {
-                ("Crossfader".to_owned(), ValueScale::Pan)
-            }
+        let scale = match target {
+            AutomationTarget::Volume => ValueScale::Gain,
+            AutomationTarget::Pan => ValueScale::Pan,
+            AutomationTarget::Mute => ValueScale::Toggle,
+            AutomationTarget::Crossfader if channel == ChannelTarget::Master => ValueScale::Pan,
             AutomationTarget::Crossfader => return None,
             AutomationTarget::Send(id) => {
                 track?;
-                let ret = self.project.return_track(id)?;
-                (format!("Send to {}", ret.name), ValueScale::Gain)
+                self.project.return_track(id)?;
+                ValueScale::Gain
             }
             AutomationTarget::Device(id, index) => {
                 let device = match track {
@@ -365,24 +370,16 @@ impl Controller {
                 if param_changes_latency(device.kind, index) {
                     return None;
                 }
-                let info = model_params(device).get(index)?;
-                (
-                    format!("{id} {}: {}", device.name(), info.name),
-                    ValueScale::Param(info),
-                )
+                ValueScale::Param(model_params(device).get(index)?)
             }
             AutomationTarget::Instrument(index) => {
                 let instrument = track?.instrument.as_ref()?;
-                let info = instrument_model_params(instrument).get(index)?;
-                (
-                    format!("{}: {}", instrument.name(), info.name),
-                    ValueScale::Param(info),
-                )
+                ValueScale::Param(instrument_model_params(instrument).get(index)?)
             }
         };
         Some(TargetInfo {
             target,
-            name,
+            label: self.target_label(channel, target),
             scale,
         })
     }
@@ -390,12 +387,19 @@ impl Controller {
     /// All targets of a channel that automation can change, in the order of
     /// [`Self::automation_groups`].
     pub fn automation_targets(&self, channel: impl Into<ChannelTarget>) -> Vec<TargetInfo> {
-        let channel = channel.into();
-        self.automation_groups(channel)
-            .iter()
-            .flat_map(|group| &group.params)
-            .filter_map(|param| self.target_info(channel, param.target))
-            .collect()
+        let mut targets = Vec::new();
+        for group in self.automation_groups(channel) {
+            let device = (group.part != ChannelPart::Mixer).then_some(group.name);
+            targets.extend(group.params.into_iter().map(|param| TargetInfo {
+                target: param.target,
+                label: TargetLabel {
+                    device: device.clone(),
+                    param: param.name,
+                },
+                scale: param.scale,
+            }));
+        }
+        targets
     }
 
     /// Give the value of a target without automation: the fader, the knob or
@@ -455,6 +459,21 @@ impl Controller {
             (None, _) => return None,
         };
         Some(scale.clamp(value))
+    }
+
+    /// Show the arrangement lanes of a channel as one thin strip, or all of them.
+    /// The lanes keep their points and play. The project file keeps the state,
+    /// but it is not an undo step, as the fold of a group.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the channel does not exist.
+    pub fn set_lanes_folded(&mut self, channel: ChannelTarget, folded: bool) -> Result<(), String> {
+        let owner = AutomationOwner::of_channel(channel);
+        self.project
+            .set_lanes_folded(owner, folded)
+            .then_some(())
+            .ok_or_else(|| format!("The {owner} is gone. Select another one."))
     }
 
     /// Add a lane for a target with one point at the start: a flat line at
@@ -725,7 +744,7 @@ impl Controller {
             format!(
                 "The automation of {} on {owner} is off now. \
                  Use \"Re-enable automation\" to turn it on.",
-                info.name
+                info.name()
             ),
         );
         self.rebuild_graph();
@@ -949,7 +968,10 @@ impl Controller {
         lanes
             .iter()
             .position(|lane| lane.target == target)
-            .ok_or_else(|| format!("The {owner} has no {target} lane."))
+            .ok_or_else(|| {
+                let name = self.target_label(owner.channel(), target).name();
+                format!("The {owner} has no lane for {name}.")
+            })
     }
 
     fn check_target(
@@ -1250,6 +1272,37 @@ mod tests {
                 ticks(&c, AutomationOwner::Return(ret), AutomationTarget::Pan),
                 [1920.0]
             );
+        }
+
+        /// LN-2: a recording writes into folded lanes and does not unfold them. The
+        /// fold is no undo step: an undo gives the fold of the state before the edit.
+        #[test]
+        fn folded_lanes_stay_folded_in_a_recording() {
+            let mut c = offline_controller();
+            let owner = AutomationOwner::Master;
+            c.add_automation_lane(owner, AutomationTarget::Volume)
+                .unwrap();
+            let steps = c.history_depth();
+            c.set_lanes_folded(ChannelTarget::Master, true).unwrap();
+            assert_eq!(c.history_depth(), steps);
+            c.set_automation_write(true);
+            c.settings.playing = true;
+            c.settings.position = 1920.0;
+            c.set_channel(ChannelTarget::Master, ChannelParam::Volume(0.3))
+                .unwrap();
+            c.set_crossfader(-0.5);
+            assert_eq!(c.project().lanes(owner).unwrap().len(), 2);
+            assert!(c.project().lanes_folded(owner));
+
+            c.set_automation_write(false);
+            c.settings.playing = false;
+            c.add_automation_point(owner, AutomationTarget::Volume, 3840.0, 0.5)
+                .unwrap();
+            c.set_lanes_folded(ChannelTarget::Master, false).unwrap();
+            c.undo().unwrap();
+            assert!(c.project().lanes_folded(owner), "as the fold of a group");
+            let gone = ChannelTarget::Track(TrackId(99));
+            assert!(c.set_lanes_folded(gone, true).is_err());
         }
 
         #[test]

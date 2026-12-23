@@ -730,7 +730,7 @@ mod tests {
         let info = c
             .target_info(track, AutomationTarget::Instrument(mute_param(3)))
             .unwrap();
-        assert!(info.name.ends_with("Pad 4 Mute"), "{}", info.name);
+        assert!(info.label.param.ends_with("Pad 4 Mute"), "{info:?}");
         assert_eq!(info.scale.format(1.0), "On");
         assert_eq!(info.scale.format(0.0), "Off");
     }

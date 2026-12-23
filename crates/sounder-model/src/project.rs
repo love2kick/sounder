@@ -155,6 +155,9 @@ pub struct TrackModel {
     /// [`MIN_TRACK_HEIGHT`] to [`MAX_TRACK_HEIGHT`]. `None` is the default
     /// height of the view.
     pub height: Option<f32>,
+    /// Tells if the Arrangement view shows the automation lanes as one thin
+    /// strip. The lanes play as before.
+    pub lanes_folded: bool,
 }
 
 /// The smallest height of the clip row of a track in points.
@@ -294,6 +297,9 @@ pub struct ReturnModel {
     /// The arrangement automation of the return track (version 9 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<AutomationLane>,
+    /// Tells if the automation lanes show as one thin strip (version 30 and later).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lanes_folded: bool,
 }
 
 /// The project: the full editable state of the mix.
@@ -701,6 +707,7 @@ impl Project {
             routing: TrackRouting::default(),
             takes: Vec::new(),
             height: None,
+            lanes_folded: false,
         });
         id
     }
@@ -1525,6 +1532,7 @@ impl Project {
             channel: ChannelModel::default(),
             devices: Vec::new(),
             automation: Vec::new(),
+            lanes_folded: false,
         });
         id
     }
@@ -2209,6 +2217,33 @@ impl Project {
                 .map(|r| &mut r.automation),
             AutomationOwner::Master => Some(&mut self.song.master_automation),
         }
+    }
+
+    /// Tell if the arrangement lanes of a channel show as one thin strip. The
+    /// envelopes of a clip have no strip.
+    pub fn lanes_folded(&self, owner: AutomationOwner) -> bool {
+        match owner {
+            AutomationOwner::Track(id) => self.track(id).is_some_and(|t| t.lanes_folded),
+            AutomationOwner::Return(id) => self.return_track(id).is_some_and(|r| r.lanes_folded),
+            AutomationOwner::Master => self.song.master_lanes_folded,
+            AutomationOwner::Slot(..) | AutomationOwner::Clip(..) => false,
+        }
+    }
+
+    /// Show the arrangement lanes of a channel as one thin strip, or all of them. Give
+    /// `false` if the owner does not exist or is a clip.
+    pub fn set_lanes_folded(&mut self, owner: AutomationOwner, folded: bool) -> bool {
+        self.touch();
+        let state = match owner {
+            AutomationOwner::Track(id) => self.track_mut(id).map(|t| &mut t.lanes_folded),
+            AutomationOwner::Return(id) => {
+                let mut returns = self.returns.iter_mut();
+                returns.find(|r| r.id == id).map(|r| &mut r.lanes_folded)
+            }
+            AutomationOwner::Master => Some(&mut self.song.master_lanes_folded),
+            AutomationOwner::Slot(..) | AutomationOwner::Clip(..) => None,
+        };
+        state.map(|state| *state = folded).is_some()
     }
 
     /// The song data: locators, tempo map, groove pool and master automation.

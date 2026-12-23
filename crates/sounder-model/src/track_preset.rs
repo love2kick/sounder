@@ -35,6 +35,7 @@ fn without_song(track: &mut TrackModel) {
     track.automation.clear();
     track.armed = false;
     track.height = None;
+    track.lanes_folded = false;
     track.routing.folded = false;
     track.channel.mute = false;
     track.channel.solo = false;
@@ -99,6 +100,7 @@ impl Project {
             .map(|r| ReturnModel {
                 devices: Vec::new(),
                 automation: Vec::new(),
+                lanes_folded: false,
                 channel: ChannelModel::default(),
                 ..r.clone()
             })

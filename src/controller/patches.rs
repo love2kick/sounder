@@ -193,7 +193,7 @@ impl Controller {
         let old = self.patch(owner)?;
         if old.kind != patch.kind {
             return Err(format!(
-                "The {owner} takes an {} patch, not an {} patch.",
+                "This Sounder Patch takes an {} patch, not an {} patch.",
                 old.kind.label(),
                 patch.kind.label()
             ));
@@ -409,6 +409,22 @@ mod tests {
     use super::*;
     use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
     use sounder_patch::ModuleKind;
+
+    /// LN-1: the message in the window has no device ID.
+    #[test]
+    fn a_patch_of_the_other_kind_gives_a_reason_without_an_id() {
+        let mut c = offline_controller();
+        let kind = sounder_engine::InstrumentKind::Patch;
+        let choice = InstrumentChoice::Builtin(kind);
+        let track = c.add_track(NewTrack::Midi(Some(choice)), None).unwrap();
+        let owner = PatchOwner::Track(track);
+        let mut patch = c.patch(owner).unwrap();
+        patch.kind = sounder_patch::PatchKind::Effect;
+        assert_eq!(
+            c.set_patch(owner, patch, "Load patch").unwrap_err(),
+            "This Sounder Patch takes an instrument patch, not an effect patch."
+        );
+    }
 
     #[test]
     fn a_granular_patch_on_a_short_word_warns() {

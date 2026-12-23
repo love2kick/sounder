@@ -353,7 +353,10 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 SceneChoice::Down => controller::LearnTarget::SceneDown,
             };
             controller.start_learn(target);
-            say!("Press a MIDI button for the {target}.");
+            say!(
+                "Press a MIDI button for the {}.",
+                controller.control_name(target)
+            );
             Ok(())
         }
         ConsoleCommand::StopClip(track) => {
@@ -912,7 +915,10 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Learn(track, index) => {
             let target = controller::LearnTarget::Instrument(track, index);
             controller.start_learn(target);
-            say!("Move a MIDI controller for the {target}.");
+            say!(
+                "Move a MIDI controller for the {}.",
+                controller.control_name(target)
+            );
             Ok(())
         }
         ConsoleCommand::LearnOff => {
@@ -924,7 +930,8 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 say!("No MIDI learn connections.");
             }
             for ((channel, cc), target) in controller.learned() {
-                say!("CC {cc} (channel {}) controls the {target}.", channel + 1);
+                let name = controller.control_name(*target);
+                say!("CC {cc} (channel {}) controls the {name}.", channel + 1);
             }
             Ok(())
         }
@@ -954,7 +961,10 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 say!("No key mappings.");
             }
             for (key, target) in controller.key_mappings() {
-                say!("Key {key} controls the {target}.");
+                say!(
+                    "Key {key} controls the {}.",
+                    controller.control_name(*target)
+                );
             }
             Ok(())
         }

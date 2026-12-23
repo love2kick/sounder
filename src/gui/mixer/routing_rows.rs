@@ -264,7 +264,9 @@ fn crossfader(ui: &mut Ui, context: &Context<'_>, rect: Rect, actions: &mut Vec<
         } else if response.changed() {
             actions.push(Action::Routing(RoutingAction::Crossfader(position)));
         }
-        learn_menu(&response, controller, LearnTarget::Crossfader, actions);
+        let learn = LearnTarget::Crossfader;
+        crate::gui::knob_link::mark(ui, response.rect, learn);
+        learn_menu(&response, controller, learn, actions);
     });
 }
 

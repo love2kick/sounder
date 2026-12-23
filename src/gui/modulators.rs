@@ -15,8 +15,7 @@
 
 use eframe::egui::{self, Button, Color32, Rect, RichText, Ui};
 use sounder_engine::DeviceId;
-use sounder_model::rack::find_device;
-use sounder_model::{AutomationTarget, ChannelTarget, CollapsedBox, DeviceModel, ModulationTarget};
+use sounder_model::{AutomationTarget, ChannelTarget, DeviceModel, ModulationTarget};
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 
 use super::actions::Action;
@@ -157,8 +156,7 @@ fn point(ui: &Ui, controller: &Controller, id: DeviceId, target: AutomationTarge
     }
 }
 
-/// Go to the control of `target` of the modulator `id`: open its boxes, or the
-/// mixer for the volume, the pan and a send (see [`knob_link::go`]).
+/// Go to the control of `target` of the modulator `id` (see [`knob_link::open`]).
 fn go(
     ui: &Ui,
     controller: &Controller,
@@ -166,41 +164,10 @@ fn go(
     target: AutomationTarget,
     actions: &mut Vec<Action>,
 ) {
-    let project = controller.project();
-    let Some(channel) = project.device_channel(id) else {
-        return;
-    };
-    let devices = project.devices(channel).unwrap_or_default();
-    let mut boxes = Vec::new();
-    match target {
-        AutomationTarget::Device(device, _) => {
-            // The device, the racks around it, or the instrument with its rack.
-            let outer = devices
-                .iter()
-                .find(|d| find_device(std::slice::from_ref(d), device).is_some());
-            match (outer, channel) {
-                (Some(outer), _) => boxes.push(CollapsedBox::Device(outer.id)),
-                (None, ChannelTarget::Track(track)) => {
-                    boxes.push(CollapsedBox::Instrument(track));
-                }
-                _ => {}
-            }
-            boxes.push(CollapsedBox::Device(device));
-        }
-        AutomationTarget::Instrument(_) => {
-            if let ChannelTarget::Track(track) = channel {
-                boxes.push(CollapsedBox::Instrument(track));
-            }
-        }
-        _ => actions.push(Action::OpenTab(crate::settings::ViewTab::Mixer)),
+    if let Some(channel) = controller.project().device_channel(id) {
+        let color = mod_colors::chain(ui.visuals(), controller, id);
+        knob_link::open(ui.ctx(), controller, (channel, target), color, actions);
     }
-    for key in boxes {
-        if controller.is_collapsed(key) {
-            actions.push(Action::SetCollapsed(key, false));
-        }
-    }
-    let color = mod_colors::chain(ui.visuals(), controller, id);
-    knob_link::go(ui.ctx(), channel, target, color);
 }
 
 /// Show the row of one target: its name, a button with the depth that opens
@@ -216,7 +183,12 @@ fn target_row(
     let place = egui::Id::unique(("modulator target", id, route.target));
     let found = controller.modulation_target_name(id, route.target);
     let exists = found.is_some();
-    let name = found.unwrap_or_else(|| format!("{} (gone)", route.target));
+    let name = found.unwrap_or_else(|| {
+        let channel = controller.project().device_channel(id);
+        let channel = channel.unwrap_or(ChannelTarget::Master);
+        let label = controller.target_label(channel, route.target);
+        format!("{} (gone)", label.name())
+    });
     let row = ui.vertical(|ui| {
         let text = RichText::new(&name).small();
         let link = ui

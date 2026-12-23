@@ -90,6 +90,7 @@ pub fn track_menu(
     ui.label(RichText::new(format!("{} {}", track.id, track.name)).strong());
     if view == View::Arrangement {
         automation_item(ui, ChannelTarget::Track(track.id), actions);
+        fold_lanes_item(ui, controller, ChannelTarget::Track(track.id), actions);
         ui.separator();
     }
     new_track_items(ui, controller, Some(track.id), "Insert", actions);
@@ -162,6 +163,36 @@ fn automation_item(ui: &mut Ui, channel: ChannelTarget, actions: &mut Vec<Action
         .clicked()
     {
         actions.push(Action::ChooseAutomation(channel));
+        ui.close();
+    }
+}
+
+/// Show the item that folds or unfolds the automation lanes of `channel`, if it has lanes.
+fn fold_lanes_item(
+    ui: &mut Ui,
+    controller: &Controller,
+    channel: ChannelTarget,
+    actions: &mut Vec<Action>,
+) {
+    let project = controller.project();
+    let owner = sounder_model::AutomationOwner::of_channel(channel);
+    if project.lanes(owner).is_none_or(<[_]>::is_empty) {
+        return;
+    }
+    let folded = project.lanes_folded(owner);
+    let (text, hint) = if folded {
+        (
+            "Show automation lanes",
+            "Show each automation lane of this channel again",
+        )
+    } else {
+        (
+            "Hide automation lanes",
+            "Show the automation lanes as one thin strip. They keep their points and play",
+        )
+    };
+    if ui.button(text).hint(hint).clicked() {
+        actions.push(Action::FoldLanes(channel, !folded));
         ui.close();
     }
 }
@@ -363,6 +394,7 @@ pub fn bus_menu(
     ui.label(RichText::new(name).strong());
     if view == View::Arrangement {
         automation_item(ui, target, actions);
+        fold_lanes_item(ui, controller, target, actions);
         ui.separator();
     }
     ui.menu_button("Add effect", |ui| {

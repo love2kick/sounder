@@ -16,7 +16,6 @@ use sounder_model::rack::find_device;
 use sounder_model::{AutomationTarget, ChannelTarget, DeviceModel, LearnTarget};
 
 use super::Controller;
-use super::automation::ValueScale;
 use super::automation_groups::AutomationGroup;
 
 /// The amount of a target that the map mode makes.
@@ -268,13 +267,7 @@ impl Controller {
         target: AutomationTarget,
     ) -> Option<String> {
         let channel = self.project.device_channel(device)?;
-        let info = self.target_info(channel, target)?;
-        Some(match (target, info.scale) {
-            (AutomationTarget::Device(id, _), ValueScale::Param(param)) => {
-                format!("{}: {}", self.device_label(id), param.name)
-            }
-            _ => info.name,
-        })
+        Some(self.target_info(channel, target)?.name())
     }
 
     /// Give the last output of a modulator from the engine, or `None`
@@ -386,7 +379,7 @@ impl Controller {
         self.set_modulation(device, target, Some(MAP_AMOUNT))?;
         let name = self
             .modulation_target_name(device, target)
-            .unwrap_or_else(|| target.to_string());
+            .unwrap_or_else(|| "the parameter".to_owned());
         Ok(format!("The modulator moves {name}."))
     }
 }

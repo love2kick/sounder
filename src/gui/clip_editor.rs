@@ -3580,7 +3580,7 @@ fn clip_envelopes(
             let current = targets
                 .iter()
                 .find(|t| t.target == state.envelope_target)
-                .map_or_else(String::new, |t| t.name.clone());
+                .map_or_else(String::new, |t| t.name());
             ComboBox::from_id_salt("clip envelope target")
                 .selected_text(current)
                 .width(220.0)
@@ -3594,7 +3594,7 @@ fn clip_envelopes(
                         ui.selectable_value(
                             &mut state.envelope_target,
                             info.target,
-                            format!("{mark}{}", info.name),
+                            format!("{mark}{}", info.name()),
                         );
                     }
                 });

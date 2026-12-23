@@ -36,6 +36,34 @@ pub enum ChannelPart {
     Device(DeviceId),
 }
 
+/// The name of an automation target for people, in two parts. It has no ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetLabel {
+    /// The name of the device or the instrument, for example `Filter 2`, or
+    /// `None` for a control of the mixer.
+    pub device: Option<String>,
+    /// The name of the parameter, for example `Cutoff`.
+    pub param: Cow<'static, str>,
+}
+
+impl TargetLabel {
+    /// Give the name of the part: the device, the instrument or `Mixer`.
+    pub fn part(&self) -> &str {
+        self.device.as_deref().unwrap_or(MIXER)
+    }
+
+    /// Give the full name, for example `Filter 2: Cutoff` or `Volume`.
+    pub fn name(&self) -> String {
+        match &self.device {
+            Some(device) => format!("{device}: {}", self.param),
+            None => self.param.to_string(),
+        }
+    }
+}
+
+/// The name of the part with the volume, the pan, the mute and the sends.
+const MIXER: &str = "Mixer";
+
 /// The mark of a parameter that people automate often.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Usual {
@@ -131,7 +159,7 @@ impl Controller {
         let params = targets.into_iter().enumerate();
         AutomationGroup {
             part: ChannelPart::Mixer,
-            name: "Mixer".to_owned(),
+            name: MIXER.to_owned(),
             place: None,
             params: params
                 .map(|(rank, (target, name))| AutomationParam {
@@ -207,6 +235,80 @@ impl Controller {
                 self.device_groups(device, Some(&place), has_lane, groups);
             }
         }
+    }
+
+    /// Give the name of `target` of `channel` for people. A target that the channel
+    /// does not have now gets a name too: the original of a frozen track names it,
+    /// else it is a parameter with its number.
+    pub fn target_label(&self, channel: ChannelTarget, target: AutomationTarget) -> TargetLabel {
+        let mixer = |param: Cow<'static, str>| TargetLabel {
+            device: None,
+            param,
+        };
+        let track = match channel {
+            ChannelTarget::Track(id) => self.project.track(id),
+            _ => None,
+        };
+        let original = track.and_then(|t| self.project.frozen_original(t.id));
+        let (device, name, index) = match target {
+            AutomationTarget::Volume => return mixer("Volume".into()),
+            AutomationTarget::Pan => return mixer("Pan".into()),
+            AutomationTarget::Mute => return mixer("Mute".into()),
+            AutomationTarget::Crossfader => return mixer("Crossfader".into()),
+            AutomationTarget::Send(id) => {
+                return mixer(match self.project.return_track(id) {
+                    Some(ret) => format!("Send to {}", ret.name).into(),
+                    None => "Send to a removed return track".into(),
+                });
+            }
+            AutomationTarget::Device(id, index) => {
+                let live = self.project.device(id);
+                let model = live.or_else(|| original?.automation_device(id));
+                let name = match (live, model) {
+                    (Some(_), _) => self.device_label(id),
+                    (None, Some(model)) => model.name().to_owned(),
+                    (None, None) => "Removed device".to_owned(),
+                };
+                (name, model.and_then(|m| device_param_name(m, index)), index)
+            }
+            AutomationTarget::Instrument(index) => {
+                let live = track.and_then(|t| t.instrument.as_ref());
+                let model = live.or_else(|| original?.instrument.as_ref());
+                let name = model.map_or("Removed instrument", InstrumentModel::name);
+                let param = model.and_then(|m| {
+                    let names = own_names(m.rack.as_deref(), m.patch.as_deref());
+                    let info = instrument_model_params(m).get(index)?;
+                    Some(names(index).unwrap_or(info.name.into()))
+                });
+                (name.to_owned(), param, index)
+            }
+        };
+        TargetLabel {
+            device: Some(device),
+            param: name.unwrap_or_else(|| format!("Parameter {}", index + 1).into()),
+        }
+    }
+
+    /// Give the name of the control with the MIDI learn target `control` for people,
+    /// for example `Cutoff of Filter 2 on track 3`.
+    pub fn control_name(&self, control: LearnTarget) -> String {
+        let (channel, target) = match control {
+            LearnTarget::Instrument(track, index) => (
+                Some(ChannelTarget::Track(track)),
+                AutomationTarget::Instrument(index),
+            ),
+            LearnTarget::Device(id, index) => (
+                self.project.device_channel(id),
+                AutomationTarget::Device(id, index),
+            ),
+            _ => return control.to_string(),
+        };
+        let Some(channel) = channel else {
+            return "parameter of a removed device".to_owned();
+        };
+        let label = self.target_label(channel, target);
+        let owner = AutomationOwner::of_channel(channel);
+        format!("{} of {} on {owner}", label.param, label.part())
     }
 
     /// Give the parameter of a channel that the user moved last with the mouse,
@@ -324,6 +426,13 @@ fn instrument_group(
             })
             .collect(),
     }
+}
+
+/// Give the name of parameter `index` of `device`, or `None` if it has no such parameter.
+fn device_param_name(device: &DeviceModel, index: usize) -> Option<Cow<'static, str>> {
+    let info = model_params(device).get(index)?;
+    let names = own_names(device.rack.as_deref(), device.patch.as_deref());
+    Some(names(index).unwrap_or(info.name.into()))
 }
 
 /// Give the function that names the macros of a rack and the knobs of a patch
@@ -461,6 +570,76 @@ mod tests {
             c.automation_groups(ChannelTarget::Master)[0].params[3].name,
             "Crossfader"
         );
+    }
+
+    /// LN-1: the names for people have no ID. The second filter has its number, a
+    /// macro has the name of the user, and a gone target has a name too.
+    #[test]
+    fn the_names_of_targets_have_no_id() {
+        let (mut c, track) = synth_track();
+        let channel = ChannelTarget::Track(track);
+        let owner = AutomationOwner::Track(track);
+        let filter = DeviceChoice::Builtin(DeviceKind::Filter);
+        let add = |c: &mut Controller| c.insert_device(channel, None, &filter).unwrap();
+        let (first, second) = (add(&mut c), add(&mut c));
+        let cutoff = sounder_dsp::effects::filter::CUTOFF;
+        let name = |c: &Controller, id| {
+            let target = AutomationTarget::Device(id, cutoff);
+            c.target_info(channel, target).unwrap().name()
+        };
+        assert_eq!(name(&c, first), "Filter: Cutoff");
+        assert_eq!(name(&c, second), "Filter 2: Cutoff");
+        let label = c.target_label(channel, AutomationTarget::Volume);
+        assert_eq!((label.part(), label.name()), ("Mixer", "Volume".into()));
+
+        // The list of a menu and the single target have the same names.
+        for info in c.automation_targets(channel) {
+            let single = c.target_info(channel, info.target);
+            assert_eq!(single.map(|i| i.name()), Some(info.name()));
+        }
+
+        let learn = LearnTarget::Device(second, cutoff);
+        let text = format!("Cutoff of Filter 2 on {owner}");
+        assert_eq!(c.control_name(learn), text);
+        c.start_key_learn(learn);
+        c.press_key("Q");
+        let target = AutomationTarget::Device(second, cutoff);
+        c.add_automation_lane(owner, target).unwrap();
+        c.set_device_param(second, cutoff, 500.0).unwrap();
+        let texts: Vec<String> = c.take_notices().into_iter().map(|n| n.text).collect();
+        assert!(texts.iter().any(|t| t.contains(&text)), "{texts:?}");
+        let off = "The automation of Filter 2: Cutoff on";
+        assert!(texts.iter().any(|t| t.contains(off)), "{texts:?}");
+        let pan = c.remove_automation_lane(owner, AutomationTarget::Pan);
+        assert!(pan.unwrap_err().ends_with("has no lane for Pan."));
+
+        c.remove_device(second).unwrap();
+        let gone = c.target_label(channel, target).name();
+        assert_eq!(gone, format!("Removed device: Parameter {}", cutoff + 1));
+        assert_eq!(c.control_name(learn), "parameter of a removed device");
+    }
+
+    /// LN-1: a frozen track has no devices, but its original names a lane of them.
+    #[test]
+    fn the_original_of_a_frozen_track_names_its_lanes() {
+        let (mut c, track) = synth_track();
+        let channel = ChannelTarget::Track(track);
+        let choice = DeviceChoice::Builtin(DeviceKind::Reverb);
+        let reverb = c.insert_device(channel, None, &choice).unwrap();
+        let mut original = c.project.track(track).unwrap().clone();
+        let live = c.project.track_mut(track).unwrap();
+        live.devices.clear();
+        original.instrument = live.instrument.take();
+        c.project.set_frozen_original(original);
+        for (target, start) in [
+            (AutomationTarget::Device(reverb, 0), "Reverb: "),
+            (AutomationTarget::Instrument(0), "Synth"),
+        ] {
+            assert!(c.target_info(channel, target).is_none());
+            let name = c.target_label(channel, target).name();
+            assert!(name.starts_with(start), "{name}");
+            assert!(!name.contains("Parameter"), "{name}");
+        }
     }
 
     /// AU-1: a lane marks its parameter, at the track and at the master.

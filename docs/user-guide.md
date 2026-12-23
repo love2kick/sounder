@@ -1140,7 +1140,7 @@ Toolbar, from left to right:
 | Fit              | Zoom to the full arrangement (Ctrl+0). Ctrl+Shift+0 zooms to the time selection, else to the selected clips. A project with no saved view opens like this. |
 | ↕ Fit            | Fit tracks: give all tracks one height that fills the view. |
 | Tempo            | Show the tempo lane under the ruler. It shows by default when the project has tempo changes. |
-| Mixer lanes      | Show the automation rows of the return tracks and the master. They show by default when one has lanes. |
+| Mixer lanes      | Show the automation rows of the return tracks and the master. They show by default when one has lanes. Lanes that you folded stay folded. |
 | ✏ Draw           | Draw mode: a drag on an automation lane draws points on the grid. |
 | Ripple           | A clip delete closes the gap on its track, and a clip move moves the later clips of its track. |
 | Groove           | The groove pool: add, extract and commit grooves (see below).  |
@@ -4754,8 +4754,17 @@ Arrangement lanes (Arrangement view):
 - A new lane starts as a flat line at the value that the parameter has now (for the volume,
   the fader value). "✕" in the lane header removes the lane. A lane is at least 30 points high, also
   under a low track.
-- The lane header shows the name of the parameter and its value at the play
-  position. The left edge of the lane shows the top, middle and bottom values.
+- The lane header has two lines: the device ("Filter 2", "Mixer" or the instrument), then the
+  parameter with its value at the play position. Hold the pointer on it to see the full name.
+  With a large interface text and a low lane, the header has one line with the name.
+- Click a lane header to go to the knob: the devices of the track open, and the knob lights for a
+  moment. The volume, the pan, the mute, the sends and the crossfader light in the mixer.
+- "▾" at the first lane folds all lanes of the track into a thin strip, for example "3 lanes". Click the
+  strip to show them again. The track menu has "Hide automation lanes" and "Show automation lanes". The
+  return tracks and the master have the same. Folded lanes keep their points and play. "Add automation"
+  and "Show automation" unfold the lanes. The project file keeps the fold (format version 30). A fold is
+  not an undo step.
+- The left edge of the lane shows the top, middle and bottom values.
   Hold the pointer on the line or on a point: a label shows the time and the
   value. The label also shows while a point moves.
 - Double-click a lane to add a point. Drag a point to move it. Double-click a
@@ -4804,7 +4813,7 @@ Override (as in Ableton Live):
 
 - A manual change of a parameter with an arrangement lane (with the mouse,
   in the console or from a MIDI controller) turns that lane off. The lane is
-  gray, with "off". This applies to the lanes of the tracks, the return
+  gray, with "lane off" in the header. This applies to the lanes of the tracks, the return
   tracks, the master and the crossfader.
 - "Re-enable automation" in the transport bar turns all these lanes on again,
   also the clip envelopes that a recording turned off.

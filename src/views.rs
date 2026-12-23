@@ -395,9 +395,7 @@ pub fn print_automation(controller: &Controller, owner: AutomationOwner) -> Resu
     }
     for lane in lanes {
         let info = controller.target_info(owner.channel(), lane.target);
-        let name = info
-            .as_ref()
-            .map_or_else(|| lane.target.to_string(), |i| i.name.clone());
+        let name = controller.target_label(owner.channel(), lane.target).name();
         let state = if lane.overridden {
             " (off: manual change)"
         } else {

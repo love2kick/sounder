@@ -150,7 +150,8 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     });
     if let Some(target) = controller.learn_waiting() {
         ui.horizontal(|ui| {
-            ui.label(format!("Move a MIDI controller for the {target}."));
+            let name = controller.control_name(target);
+            ui.label(format!("Move a MIDI controller for the {name}."));
             if ui.button("Cancel").clicked() {
                 actions.push(Action::CancelLearn);
             }
@@ -161,7 +162,8 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     }
     for ((channel, cc), target) in controller.learned() {
         ui.horizontal(|ui| {
-            ui.label(format!("CC {cc} (channel {}) → {target}", channel + 1));
+            let name = controller.control_name(*target);
+            ui.label(format!("CC {cc} (channel {}) → {name}", channel + 1));
             if ui.small_button("✕").hint("Remove").clicked() {
                 actions.push(Action::ForgetLearn(*target));
             }

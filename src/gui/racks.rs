@@ -44,7 +44,7 @@ pub fn show(
     chain_list(ui, owner, rack, notes, &mut selected, actions);
     ui.data_mut(|d| d.insert_temp(selected_id, selected));
     if !rack.maps.is_empty() {
-        mappings(ui, controller.project(), owner, rack, actions);
+        mappings(ui, controller, owner, rack, actions);
     }
     macro_names(ui, owner, rack, actions);
     let Some(chain) = rack.chains.get(selected) else {
@@ -221,7 +221,7 @@ fn zone_edit(ui: &mut Ui, zone: Zone, notes: bool) -> Option<Zone> {
 /// Show the macro mappings with their ranges.
 fn mappings(
     ui: &mut Ui,
-    project: &Project,
+    controller: &Controller,
     owner: RackOwner,
     rack: &RackModel,
     actions: &mut Vec<Action>,
@@ -234,7 +234,7 @@ fn mappings(
                 .show(ui, |ui| {
                     for (index, map) in rack.maps.iter().enumerate() {
                         ui.label(rack.macro_name(map.index));
-                        ui.label(format!("→ {}", target_name(project, rack, map)));
+                        ui.label(format!("→ {}", target_name(controller, rack, map)));
                         let mut min = map.min;
                         let mut max = map.max;
                         let changed = ui
@@ -260,17 +260,17 @@ fn mappings(
 }
 
 /// Give the name for people of the parameter of a macro mapping.
-fn target_name(project: &Project, rack: &RackModel, map: &MacroMap) -> String {
+fn target_name(controller: &Controller, rack: &RackModel, map: &MacroMap) -> String {
     match map.target {
-        MacroTarget::Device(id, param) => project.device(id).map_or_else(
-            || format!("{id} {}", param + 1),
-            |device| {
+        MacroTarget::Device(id, param) => match controller.project().device(id) {
+            Some(device) => {
                 let name = sounder_engine::model_params(device)
                     .get(param)
                     .map_or("?", |info| info.name);
-                format!("{} {name}", device.name())
-            },
-        ),
+                format!("{} {name}", controller.device_label(id))
+            }
+            None => "Removed device".to_owned(),
+        },
         MacroTarget::ChainInstrument(chain, param) => {
             let instrument = rack.chains.get(chain).and_then(|c| c.instrument.as_ref());
             let name = instrument

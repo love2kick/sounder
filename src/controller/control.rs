@@ -86,7 +86,10 @@ impl Controller {
             self.learn.keys.push((key.to_owned(), target));
             self.notice(
                 NoticeKind::Info,
-                format!("Key map: the key {key} controls the {target}."),
+                format!(
+                    "Key map: the key {key} controls the {}.",
+                    self.control_name(target)
+                ),
             );
             return true;
         }

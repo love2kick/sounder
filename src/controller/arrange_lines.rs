@@ -983,8 +983,16 @@ mod tests {
         assert_eq!(names, ["Old", "Intro", "Verse"]);
         assert_eq!(locators(&c)[1].1, 3.0);
         c.undo().unwrap();
+        let folds = [ChannelTarget::Track(bass), ChannelTarget::Master];
+        for channel in folds {
+            c.set_lanes_folded(channel, true).unwrap();
+        }
         c.copy_to_arrangement(&GridPart::AllLines, ArrangePlace::Replace)
             .unwrap();
+        for channel in folds {
+            let owner = AutomationOwner::of_channel(channel);
+            assert!(c.project().lanes_folded(owner), "{owner}: the fold stays");
+        }
         assert_eq!(clips(&c, bass).len(), 2);
         assert_eq!(locators(&c).len(), 2);
         c.undo().unwrap();

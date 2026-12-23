@@ -92,7 +92,7 @@ pub use arrange_lines::{ArrangeError, ArrangePlace, GridPart};
 pub use automation::{ClipRef, ValueScale};
 #[cfg(test)]
 pub use automation_groups::Usual;
-pub use automation_groups::{AutomationGroup, AutomationParam, ChannelPart};
+pub use automation_groups::{AutomationGroup, AutomationParam, ChannelPart, TargetLabel};
 pub use browser::Place;
 pub use clipboard::{bars_text, clips_word};
 pub use clips::MAX_CLIP_BARS;

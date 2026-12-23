@@ -210,7 +210,7 @@ fn the_search_takes_all_keys() {
     let owner = AutomationOwner::Track(a);
     let target = lanes(&harness, owner)[0];
     let info = controller(&harness).target_info(a, target).unwrap();
-    assert!(info.name.to_lowercase().contains("cut"), "{}", info.name);
+    assert!(info.name().to_lowercase().contains("cut"), "{info:?}");
 
     // Down selects the next row, and Esc adds nothing.
     open_from_header(&mut harness, a);

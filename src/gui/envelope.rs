@@ -116,6 +116,12 @@ impl LaneState {
         self.selection.is_some() || self.range.is_some()
     }
 
+    /// The owner of the lane with the selected points or the time range, or `None`.
+    pub fn owner(&self) -> Option<AutomationOwner> {
+        let points = self.selection.as_ref().map(|(owner, ..)| *owner);
+        points.or_else(|| self.range.map(|(owner, ..)| owner))
+    }
+
     /// Clear the point selection and the time range.
     pub fn clear(&mut self) {
         self.selection = None;

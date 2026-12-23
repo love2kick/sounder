@@ -1145,7 +1145,7 @@ impl SounderApp {
     }
 
     /// Go to the lane of `target` in the Arrangement view, and add it if it is
-    /// missing. The groups around a hidden track unfold.
+    /// missing. The groups around a hidden track and the lanes of the channel unfold.
     fn show_automation(
         &mut self,
         controller: &mut Controller,
@@ -1171,6 +1171,8 @@ impl SounderApp {
             // `group_of` gives only group tracks: the call has no error.
             let _ = controller.set_folded(id, false);
         }
+        // The channel has the new lane: the call has no error.
+        let _ = controller.set_lanes_folded(channel, false);
         self.activate_tab(controller, View::Arrangement.tab());
         self.arrangement.reveal_lane(owner, target);
     }

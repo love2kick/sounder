@@ -781,7 +781,8 @@ fn buttons(
         let gap = ui.spacing().item_spacing.x;
         let size = vec2((rect.width() - 2.0 * gap) / 3.0, rect.height());
         ui.spacing_mut().button_padding.x = 0.0;
-        track_controls::mute(ui, controller, target, model, size, actions);
+        let mute = track_controls::mute(ui, controller, target, model, size, actions);
+        knob_link::mark(ui, mute.rect, LearnTarget::Mute(target));
         match channel.kind {
             Kind::Track(track) => {
                 track_controls::solo(ui, controller, target, model, size, actions);

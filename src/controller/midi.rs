@@ -544,8 +544,9 @@ impl Controller {
                 self.notice(
                     NoticeKind::Info,
                     format!(
-                        "MIDI learn: controller {controller} (channel {}) controls the {target}.",
-                        channel + 1
+                        "MIDI learn: controller {controller} (channel {}) controls the {}.",
+                        channel + 1,
+                        self.control_name(target)
                     ),
                 );
             }
@@ -597,7 +598,7 @@ impl Controller {
                     Some(info) => self
                         .set_instrument_param(track, index, learned_value(info, value))
                         .map(|_| ()),
-                    None => Err(format!("The {target} does not exist.")),
+                    None => Err(format!("The {} does not exist.", self.control_name(target))),
                 }
             }
             LearnTarget::Device(device, index) => {
@@ -609,7 +610,7 @@ impl Controller {
                     Some(info) => self
                         .set_device_param(device, index, learned_value(info, value))
                         .map(|_| ()),
-                    None => Err(format!("The {target} does not exist.")),
+                    None => Err(format!("The {} does not exist.", self.control_name(target))),
                 }
             }
             LearnTarget::LaunchScene(scene) => self.launch_scene_with_velocity(scene, value),

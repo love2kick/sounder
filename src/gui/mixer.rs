@@ -31,7 +31,7 @@ use eframe::egui::{
     style::ScrollAnimation, vec2,
 };
 use sounder_engine::{ChannelParam, ChannelTarget, ReturnId, TrackId};
-use sounder_model::{Project, ReturnModel, TrackModel};
+use sounder_model::{AutomationTarget, Project, ReturnModel, TrackModel};
 use sounder_ui::level::{fader_to_gain, gain_to_fader};
 use sounder_ui::widgets::MeterSide;
 
@@ -493,6 +493,9 @@ pub fn show(
         mixer.set_width(mixer.width() * zoom.powf(WHEEL_ZOOM));
     }
 
+    // A click on a lane of the crossfader: its row is one of the routing rows.
+    let wanted = super::knob_link::wanted(ui.ctx());
+    mixer.routing |= wanted.is_some_and(|(_, target)| target == AutomationTarget::Crossfader);
     let mut row = track_row(project);
     let gaps = row.last().map_or(0.0, |last| last.left);
     let divide = |area: Rect| Columns::new(area, mixer.strips, (row.len(), gaps), returns.len());

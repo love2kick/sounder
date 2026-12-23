@@ -21,7 +21,8 @@
 //!   context menu adds them. The tempo lane (toolbar "Tempo") shows the tempo
 //!   map: a double-click adds a tempo point, a drag moves it.
 //! - "Mixer lanes" shows the automation rows of the return tracks and the master.
-//! - The tracks of a folded group do not show.
+//! - The tracks of a folded group do not show. The lanes of a channel fold into a
+//!   thin strip (see [`lane_headers`]).
 //! - The overview strip above the ruler shows the full song. A drag of its
 //!   frame moves the view, a drag of a frame edge zooms.
 //! - Shift and a drag on the ruler scrub: the audio under the pointer plays.
@@ -148,6 +149,7 @@ const MIN_LINE_SPACING: f32 = 6.0;
 pub struct ClipPayload(pub ClipId);
 
 mod group_frames;
+mod lane_headers;
 mod section_bar;
 
 use group_frames::Frames;
@@ -357,7 +359,7 @@ pub struct ArrangementUi {
     /// The track rows of the last frame (the clip row and the lanes), for file drops.
     rows: Vec<(TrackId, Rect)>,
     /// A drag of an automation point.
-    lanes: LaneState,
+    pub(super) lanes: LaneState,
     /// The lane that the next frame scrolls into view and marks (see
     /// [`Self::reveal_lane`]).
     reveal: Option<(AutomationOwner, AutomationTarget)>,
@@ -1212,6 +1214,10 @@ pub fn show(
             (owner, rect)
         })
         .collect();
+    // The keys do not act on the points of lanes that do not show.
+    if (state.lanes.owner()).is_some_and(|owner| project.lanes_folded(owner)) {
+        state.lanes.clear();
+    }
     if state.selected.is_some_and(|id| project.clip(id).is_none()) {
         state.selected = None;
     }
@@ -1955,17 +1961,26 @@ fn lane_height(row: f32) -> f32 {
 /// The height of a track with the clip row height `row`: the clip row, the
 /// automation lanes and the take lanes.
 fn track_height(track: &TrackModel, row: f32) -> f32 {
-    row + track.automation.len() as f32 * lane_height(row) + track.takes.len() as f32 * TAKE_HEIGHT
+    row + lanes_height(track, row) + track.takes.len() as f32 * TAKE_HEIGHT
+}
+
+/// The height of the automation lanes of a track with the clip row height `row`, or
+/// of their strip.
+fn lanes_height(track: &TrackModel, row: f32) -> f32 {
+    lane_headers::total_height(track.automation.len(), track.lanes_folded, lane_height(row))
 }
 
 /// Give the clip row height that makes `tracks` fill `room` (points), in
 /// the limits of a track height.
 fn fit_height(room: f32, tracks: &[&TrackModel]) -> f32 {
-    let lanes: usize = tracks.iter().map(|t| t.automation.len()).sum();
+    let (folded, open): (Vec<&TrackModel>, _) =
+        tracks.iter().copied().partition(|t| t.lanes_folded);
+    let lanes: usize = open.iter().map(|t| t.automation.len()).sum();
+    let strips: f32 = folded.iter().map(|t| lanes_height(t, ROW_HEIGHT)).sum();
     let takes: usize = tracks.iter().map(|t| t.takes.len()).sum();
     // Each row counts one time, each lane its part of a row.
     let rows = tracks.len() as f32 + lanes as f32 * LANE_HEIGHT / ROW_HEIGHT;
-    let room = room - takes as f32 * TAKE_HEIGHT;
+    let room = room - takes as f32 * TAKE_HEIGHT - strips;
     let mut height = room / rows.max(1.0);
     if lane_height(height) <= MIN_LANE_HEIGHT {
         // The lanes stay at their smallest height: the rows share the rest.
@@ -2019,7 +2034,7 @@ fn take_lanes(
     let (tempo, signature) = (settings.tempo, settings.time_signature);
     let row_top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
     let row = state.clip_row(index);
-    let first = row_top + row + track.automation.len() as f32 * lane_height(row);
+    let first = row_top + row + lanes_height(track, row);
     for (number, lane) in track.takes.iter().enumerate() {
         let top = first + number as f32 * TAKE_HEIGHT;
         let rect = Rect::from_min_max(
@@ -2130,8 +2145,9 @@ fn channel_owners(controller: &Controller, show: bool) -> Vec<AutomationOwner> {
 
 /// The height of the automation row of a return track or the master.
 fn channel_height(controller: &Controller, owner: AutomationOwner) -> f32 {
-    let lanes = controller.project().lanes(owner).map_or(0, <[_]>::len);
-    CHANNEL_ROW + lanes as f32 * LANE_HEIGHT
+    let project = controller.project();
+    let lanes = project.lanes(owner).map_or(0, <[_]>::len);
+    CHANNEL_ROW + lane_headers::total_height(lanes, project.lanes_folded(owner), LANE_HEIGHT)
 }
 
 /// Show the automation lanes of the return tracks and the master.
@@ -2176,10 +2192,9 @@ fn channel_header(
     actions: &mut Vec<Action>,
 ) {
     let lanes = controller.project().lanes(owner).unwrap_or_default();
-    lane_headers(
+    lane_headers::show(
         ui,
         controller,
-        state,
         owner,
         lanes,
         (rect.top() + CHANNEL_ROW, LANE_HEIGHT),
@@ -2253,7 +2268,7 @@ fn automation_button(
 }
 
 /// Show automation lanes that start at `top` in the timeline area. Each
-/// lane is `height` points high.
+/// lane is `height` points high. Folded lanes show as a strip.
 #[expect(
     clippy::too_many_arguments,
     reason = "the view state, the lanes and their place"
@@ -2268,6 +2283,13 @@ fn automation_lanes(
     color: Color32,
     actions: &mut Vec<Action>,
 ) {
+    if lanes.is_empty() {
+        return;
+    }
+    if controller.project().lanes_folded(owner) {
+        lane_headers::timeline_strip(ui, owner.channel(), top, state.timeline, actions);
+        return;
+    }
     let signature = controller.settings().time_signature;
     let axis = state.axis();
     let snap_state = (state.snap, state.timeline);
@@ -2323,7 +2345,9 @@ fn lane_span(
     target: AutomationTarget,
 ) -> Option<[f32; 3]> {
     let project = controller.project();
-    let lanes = project.lanes(owner)?;
+    let lanes = project
+        .lanes(owner)
+        .filter(|_| !project.lanes_folded(owner))?;
     let number = lanes.iter().position(|lane| lane.target == target)? as f32;
     let (track, row, height) = match owner.track() {
         Some(id) => {
@@ -2353,8 +2377,14 @@ fn mark_lane(ui: &Ui, controller: &Controller, state: &mut ArrangementUi) {
         return;
     };
     let left = until - ui.input(|i| i.time);
-    let lanes = controller.project().lanes(owner).unwrap_or_default();
-    let number = lanes.iter().position(|lane| lane.target == target);
+    let project = controller.project();
+    let lanes = project
+        .lanes(owner)
+        .filter(|_| !project.lanes_folded(owner));
+    let number = lanes
+        .unwrap_or_default()
+        .iter()
+        .position(|lane| lane.target == target);
     let place = match owner.track() {
         Some(id) => state
             .rows
@@ -3244,10 +3274,9 @@ fn track_headers(
         // stand in line: the column is wider by the rails.
         let left = column.left() + frames.indent(index);
         let controls = column.right() - HEADER_WIDTH;
-        lane_headers(
+        lane_headers::show(
             ui,
             controller,
-            state,
             owner,
             &track.automation,
             (top + height, lane_height(height)),
@@ -3462,91 +3491,6 @@ fn height_edge(
             sounder_model::MAX_TRACK_HEIGHT,
         );
         actions.push(Action::TrackHeights(vec![(id, Some(height))]));
-    }
-}
-
-/// Show the headers of automation lanes of the height `height` that start
-/// at `top`: the name, the value and a remove button. A low lane has no
-/// room for the value.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the view state, the lanes and their place"
-)]
-fn lane_headers(
-    ui: &mut Ui,
-    controller: &Controller,
-    state: &ArrangementUi,
-    owner: AutomationOwner,
-    lanes: &[AutomationLane],
-    (top, height): (f32, f32),
-    column: Rect,
-    actions: &mut Vec<Action>,
-) {
-    let _ = state;
-    for (number, lane) in lanes.iter().enumerate() {
-        let rect = lane_rect_at(top, height, number, column.left(), column.right());
-        if rect.top() < column.top() || rect.bottom() > column.bottom() {
-            continue;
-        }
-        ui.painter()
-            .rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
-        let info = controller.target_info(owner.channel(), lane.target);
-        let name = info
-            .as_ref()
-            .map_or_else(|| lane.target.to_string(), |info| info.name.clone());
-        let color = if lane.overridden {
-            ui.visuals().weak_text_color()
-        } else {
-            ui.visuals().text_color()
-        };
-        // D14: the name of the target on one line, and the value at the play position.
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            name.clone(),
-            FontId::proportional(11.0),
-            color,
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 14.0);
-        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-        ui.painter()
-            .galley(rect.left_top() + Vec2::new(10.0, 4.0), galley, color);
-        if let Some(info) = info.as_ref().filter(|_| rect.height() >= 40.0) {
-            let position = controller.settings().position;
-            let automated = (!lane.overridden)
-                .then(|| lane.envelope.value_at(position, info.scale.holds()))
-                .flatten();
-            let value = automated.or_else(|| controller.target_value(owner.channel(), lane.target));
-            let text = match (value, lane.overridden) {
-                (Some(value), false) => info.scale.format(value),
-                (Some(value), true) => format!("off · {}", info.scale.format(value)),
-                (None, _) => String::new(),
-            };
-            ui.painter().text(
-                Pos2::new(rect.left() + 10.0, rect.top() + 24.0),
-                Align2::LEFT_TOP,
-                text,
-                super::label_font(ui.style()),
-                if lane.overridden {
-                    ui.visuals().weak_text_color()
-                } else {
-                    ui.visuals().strong_text_color()
-                },
-            );
-        }
-        let size = Vec2::new(22.0, rect.height().min(20.0));
-        let remove = Rect::from_min_size(
-            Pos2::new(
-                rect.right() - 26.0,
-                (rect.top() + 20.0).min(rect.bottom() - size.y),
-            ),
-            size,
-        );
-        if ui
-            .put(remove, Button::new("✕"))
-            .hint_with(|| format!("Remove the lane \"{name}\" and its points"))
-            .clicked()
-        {
-            actions.push(Action::RemoveAutomationLane(owner, lane.target));
-        }
     }
 }
 
@@ -4746,6 +4690,13 @@ mod tests {
         assert!((total - 300.0).abs() < 0.01, "{total}");
         assert_eq!(fit_height(10_000.0, &refs), sounder_model::MAX_TRACK_HEIGHT);
         assert_eq!(fit_height(10.0, &refs), sounder_model::MIN_TRACK_HEIGHT);
+        // The strip of folded lanes has its own height.
+        tracks[2].lanes_folded = true;
+        let refs: Vec<&TrackModel> = tracks.iter().collect();
+        let folded = fit_height(300.0, &refs);
+        let total: f32 = refs.iter().map(|t| track_height(t, folded)).sum();
+        assert!((total - 300.0).abs() < 0.01, "{total}");
+        assert!(folded > height);
     }
 
     #[test]

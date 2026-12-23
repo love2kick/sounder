@@ -2597,8 +2597,13 @@ fn automation_read(c: &Controller, args: &AutomationArgs) -> Result<Value, Strin
         .target_info(owner.channel(), target)
         .ok_or_else(|| format!("The {} has no {target}.", owner.channel()))?;
     let value = c.target_value(owner.channel(), target);
+    // The name for people has no ID, but the agent finds its device by the ID.
+    let name = match target {
+        AutomationTarget::Device(id, _) => format!("{id} {}", info.name()),
+        _ => info.name(),
+    };
     Ok(json!({
-        "target": info.name,
+        "target": name,
         "value": value,
         "value_text": value.map(|v| info.scale.format(v)),
         "points": points,

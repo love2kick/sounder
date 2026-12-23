@@ -1229,6 +1229,7 @@ impl Controller {
                 track.sends.clone_from(&source.sends);
                 // The render is before the fader: the mixer automation stays.
                 track.automation = channel_lanes(&source.automation);
+                track.lanes_folded = source.lanes_folded;
                 // The audio slots stay. The MIDI slots get their renders.
                 track.slots = source
                     .slots
@@ -1409,6 +1410,7 @@ fn keep_mixer_settings(original: &mut TrackModel, frozen: &TrackModel) {
     original
         .automation
         .extend(channel_lanes(&frozen.automation));
+    original.lanes_folded = frozen.lanes_folded;
 }
 
 /// Tell if an automation target is a setting of the mixer channel: the
@@ -2017,10 +2019,18 @@ pub(super) mod tests {
             .add_track(crate::controller::NewTrack::Audio, None)
             .unwrap();
         controller.rename_track(original, "Lead").unwrap();
+        let channel = ChannelTarget::Track(original);
+        controller.set_lanes_folded(channel, true).unwrap();
         let model = controller.project().track(original).unwrap().clone();
         // Freeze without the render: the frozen track replaces the original.
         let frozen = controller.put_render_track(&model, 0, RenderMode::Freeze);
         assert_eq!(frozen, original);
+        let folded = |c: &Controller| c.project().track(original).unwrap().lanes_folded;
+        assert!(
+            folded(&controller),
+            "the freeze keeps the strip of the lanes"
+        );
+        controller.set_lanes_folded(channel, false).unwrap();
         controller
             .set_channel(
                 ChannelTarget::Track(frozen),
@@ -2038,6 +2048,7 @@ pub(super) mod tests {
         controller.unfreeze(frozen).unwrap();
         assert!(controller.project().track(original).is_some());
         assert!(!controller.is_frozen(frozen));
+        assert!(!folded(&controller), "the unfreeze keeps the last state");
         assert_eq!(
             controller.project().track(original).unwrap().channel.volume,
             0.5

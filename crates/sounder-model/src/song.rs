@@ -202,6 +202,8 @@ pub struct SongModel {
     pub grooves: Vec<Groove>,
     /// The arrangement automation of the master.
     pub master_automation: Vec<AutomationLane>,
+    /// Tells if the lanes of the master show as one thin strip.
+    pub master_lanes_folded: bool,
     /// The scale of the project, or `None` for no scale. The clip editor
     /// and the MIDI tools use it.
     pub scale: Option<ProjectScale>,

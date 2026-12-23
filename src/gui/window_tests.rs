@@ -25,6 +25,7 @@ use crate::mcp::{Answer, Call};
 use crate::settings::Theme;
 
 mod automation_chooser;
+mod automation_lanes;
 mod cells;
 mod grid_play;
 mod groups;
@@ -624,12 +625,10 @@ fn automation_lanes_show_the_target_and_the_values() {
         (track.id, lane.target, info, point)
     };
     frames(&mut harness, 3);
-    let short: String = info.name.chars().take(8).collect();
-    assert!(
-        shows_text(&harness, &short),
-        "the header names {}",
-        info.name
-    );
+    for part in [info.label.part(), &info.label.param] {
+        let short: String = part.chars().take(6).collect();
+        assert!(shows_text(&harness, &short), "the header names {part}");
+    }
     let start_value = controller(&harness)
         .project()
         .track(track)

@@ -106,6 +106,11 @@
 //!     it is as long as its longest clip.
 //! 28. Repeats of a scene in the song (`repeats`). A scene of an older file
 //!     plays one time.
+//! 29. The target `Send` in the MIDI connections and the key mappings. An
+//!     older file has none.
+//! 30. Folded automation lanes: the lanes of a track or a return track
+//!     (`lanes_folded`) and of the master (`master_lanes_folded`) show as
+//!     one strip. The lanes of an older file show. The new fields have defaults.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -143,7 +148,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 29;
+pub const FORMAT_VERSION: u32 = 30;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -420,6 +425,9 @@ pub struct TrackFile {
     /// (version 22 and later), or `None` for the default height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f32>,
+    /// Tells if the automation lanes show as one thin strip (version 30 and later).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lanes_folded: bool,
 }
 
 /// A project file.
@@ -473,6 +481,9 @@ pub struct ProjectFile {
     /// The automation of the master (version 9 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub master_automation: Vec<AutomationLane>,
+    /// Tells if the lanes of the master show as one thin strip (version 30 and later).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub master_lanes_folded: bool,
     /// The project scale (version 10 and later).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<crate::song::ProjectScale>,
@@ -653,6 +664,7 @@ impl ProjectFile {
                     routing: track.routing.clone(),
                     takes,
                     height: track.height,
+                    lanes_folded: track.lanes_folded,
                 }
             })
             .collect();
@@ -678,6 +690,7 @@ impl ProjectFile {
             signature_changes: project.song().signatures.clone(),
             grooves: project.song().grooves.clone(),
             master_automation: project.song().master_automation.clone(),
+            master_lanes_folded: project.song().master_lanes_folded,
             scale: project.song().scale,
             last_pass_only: project.song().last_pass_only,
             captures: project.song().captures,
@@ -878,6 +891,7 @@ impl ProjectFile {
                     routing: track.routing,
                     takes,
                     height: track.height.and_then(crate::project::clamp_track_height),
+                    lanes_folded: track.lanes_folded,
                 }
             })
             .collect();
@@ -912,6 +926,7 @@ impl ProjectFile {
         song.signatures = self.signature_changes;
         song.grooves = self.grooves;
         song.master_automation = self.master_automation;
+        song.master_lanes_folded = self.master_lanes_folded;
         song.last_pass_only = self.last_pass_only;
         song.captures = self.captures;
         song.collapsed = self.collapsed;
@@ -2179,6 +2194,60 @@ mod tests {
         let read = ProjectFile::from_text(&text).unwrap();
         assert_eq!(read.version, FORMAT_VERSION);
         assert_eq!(read.into_project(None).project.tracks()[0].height, None);
+    }
+
+    #[test]
+    fn folded_lanes_round_trip_and_version_29_files_show_their_lanes() {
+        use crate::automation::AutomationLane;
+        let lane = || vec![AutomationLane::new(AutomationTarget::Volume)];
+        let mut project = Project::new();
+        let track = project.add_track("track");
+        let ret = project.add_return("return");
+        let owners = [
+            AutomationOwner::Track(track),
+            AutomationOwner::Return(ret),
+            AutomationOwner::Master,
+        ];
+        for owner in owners {
+            *project.lanes_mut(owner).unwrap() = lane();
+        }
+        let text = |project: &Project| {
+            let (file, _) = ProjectFile::new(project, transport(), None);
+            file.to_text().unwrap()
+        };
+        let load = |text: &str| {
+            let read = ProjectFile::from_text(text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            read.into_project(None).project
+        };
+
+        // A version 29 file has no folds: all lanes show.
+        let old = text(&project).replace(&format!("version: {FORMAT_VERSION}"), "version: 29");
+        assert!(!old.contains("lanes_folded"), "{old}");
+        let old = load(&old);
+        for owner in owners {
+            assert!(!old.lanes_folded(owner), "{owner}");
+            assert_eq!(old.lanes(owner).unwrap().len(), 1, "{owner}");
+        }
+
+        // Each channel keeps its own fold, and its lanes.
+        for owner in owners {
+            let mut folded = project.clone();
+            assert!(folded.set_lanes_folded(owner, true));
+            let read = load(&text(&folded));
+            for other in owners {
+                assert_eq!(read.lanes_folded(other), other == owner, "{owner} {other}");
+                assert_eq!(read.lanes(other), project.lanes(other), "{other}");
+            }
+        }
+        assert!(!project.set_lanes_folded(AutomationOwner::Slot(track, 0), true));
+
+        // A copy of the track keeps the fold with the lanes. A preset has no lanes.
+        project.set_lanes_folded(owners[0], true);
+        let copy = project.duplicate_track(track).unwrap();
+        assert!(project.lanes_folded(AutomationOwner::Track(copy)));
+        let preset = project.track_preset(track).unwrap();
+        assert!(!preset.tracks()[0].lanes_folded);
     }
 
     #[test]

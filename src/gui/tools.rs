@@ -31,8 +31,8 @@ pub fn mappings_window(
                     row(ui, format!("CC {cc} (channel {})", channel + 1), || {
                         actions.push(Action::ForgetLearn(*target));
                     })
-                    .on_hover_text(target.to_string());
-                    ui.label(format!("    → {target}"));
+                    .on_hover_text(controller.control_name(*target));
+                    ui.label(format!("    → {}", controller.control_name(*target)));
                 }
                 ui.separator();
                 ui.label(RichText::new("Keys").strong());
@@ -43,7 +43,7 @@ pub fn mappings_window(
                     row(ui, format!("Key {key}"), || {
                         actions.push(Action::ForgetKey(*target));
                     });
-                    ui.label(format!("    → {target}"));
+                    ui.label(format!("    → {}", controller.control_name(*target)));
                 }
             });
         });
@@ -52,8 +52,13 @@ pub fn mappings_window(
 /// Show the target that waits for a MIDI controller or a key, with a cancel button.
 fn waiting(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     let text = match (controller.learn_waiting(), controller.key_learn_waiting()) {
-        (Some(target), _) => format!("Move a MIDI controller for the {target}."),
-        (_, Some(target)) => format!("Press a key for the {target}."),
+        (Some(target), _) => {
+            let name = controller.control_name(target);
+            format!("Move a MIDI controller for the {name}.")
+        }
+        (_, Some(target)) => {
+            format!("Press a key for the {}.", controller.control_name(target))
+        }
         (None, None) => return,
     };
     ui.horizontal(|ui| {

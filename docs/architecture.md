@@ -901,6 +901,14 @@ limit: a first test with `alsa:null` (a device that never waits) got
   modal area takes the clicks. It draws only the visible rows. `Action::ShowAutomation` adds the lane
   if it is missing, unfolds the groups around the track and calls `ArrangementUi::reveal_lane`: the next
   frame scrolls to the lane and marks it for 2 s. `menu_item` is the item of all knob menus.
+- `src/gui/arrangement/lane_headers.rs` draws the headers of the automation lanes and the strip of
+  folded lanes. The names come from `Controller::target_label` (`TargetLabel`: the device and the
+  parameter). It also names a lane of a frozen track or of a removed device, and never gives a device
+  ID to a person. The answers for agents and the console keep the ID where it is an address. A click on
+  a header calls `knob_link::open`, as a target of a modulator does. The fold is a part of the project
+  and works as the fold of a group: `set_lanes_folded` makes no undo step, and the undo of another
+  edit gives back the fold of that state. Only `SounderApp::show_automation` unfolds lanes, not a
+  recording or an agent.
 - `src/gui/groups.rs` has the groups for the three views. `Runs` finds the visible tracks
   of each group that stand together, at each depth. The views calculate only the places and
   use the same band, line color (`Palette::group_line`, 3:1 on the panel), background and light
@@ -1644,6 +1652,10 @@ the test program `sounder-plugin-host`.
 - Version 29 (phase 143) adds the target `Send` (track, return track) to the MIDI connections and
   the key mappings. An older file has none and does not change. A version 28 build cannot open a
   version 29 file.
+- Version 30 (phase 154) adds `lanes_folded` to the tracks and the return tracks and
+  `master_lanes_folded` to the project: the automation lanes show as a thin strip. An older file
+  shows all lanes. The fold does not change the sound. A version 29 build cannot open a version 30
+  file.
 - Phase 138 repairs the parameters of the drum machine in the engine: before, a knob, MIDI
   learn or an automation lane of a drum parameter had an effect only after the next graph
   build. An old project with such a lane now plays it.
@@ -1833,6 +1845,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
 | `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
 | `src/gui/automation_chooser.rs` | The window "Add automation" with its search, and the item "Add automation" of the knob menus |
+| `src/gui/arrangement/lane_headers.rs` | The headers of the automation lanes and the strip of folded lanes |
 | `src/gui/groups.rs`, `src/gui/arrangement/group_frames.rs` | The groups in the three views: bands, frames, the drag of a track into a group |
 | `src/gui/line_light.rs` | The lines of the window that move with the music |
 | `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |

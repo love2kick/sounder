@@ -617,6 +617,8 @@ pub enum Action {
     ChooseAutomation(ChannelTarget),
     /// Go to the lane of a parameter in the Arrangement. A missing lane is added.
     ShowAutomation(ChannelTarget, AutomationTarget),
+    /// Show the automation lanes of a channel as one thin strip (`true`) or all of them.
+    FoldLanes(ChannelTarget, bool),
     /// Remove an automation lane with its points.
     RemoveAutomationLane(AutomationOwner, AutomationTarget),
     /// Add an automation point (position in ticks, value).
@@ -991,6 +993,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.freeze_all_midi()?;
         }
         Action::Routing(change) => change.apply(controller)?,
+        Action::FoldLanes(channel, folded) => controller.set_lanes_folded(channel, folded)?,
         Action::DropTrack(track, place) => {
             controller.drop_track(track, place)?;
         }
