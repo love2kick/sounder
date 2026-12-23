@@ -34,11 +34,12 @@ struct Timer {
 ///
 /// The methods take `&self`: a plugin can add and remove entries while the
 /// host calls it. Thus the caller asks [`Self::has_timer`] or
-/// [`Self::has_fd`] before each call.
+/// `has_fd` before each call.
 #[derive(Default)]
 pub(crate) struct RunLoop {
     timers: RefCell<Vec<Timer>>,
     last_timer: Cell<u32>,
+    #[cfg(target_os = "linux")]
     fds: RefCell<Vec<(i32, FdEvents)>>,
 }
 
@@ -99,6 +100,7 @@ impl RunLoop {
     }
 
     /// Tell if the list watches `fd`.
+    #[cfg(target_os = "linux")]
     pub(crate) fn has_fd(&self, fd: i32) -> bool {
         self.fds.borrow().iter().any(|(known, _)| *known == fd)
     }

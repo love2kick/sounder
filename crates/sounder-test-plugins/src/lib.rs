@@ -24,6 +24,7 @@
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use clack_extensions::audio_ports::{
@@ -60,6 +61,37 @@ pub use vst3_plugins::{
     VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_GAIN_PARAM_GAIN, VST3_GAIN_PARAM_MODE, VST3_SINE_CID,
     VST3_SINE_PARAM_VOLUME, VST3_WINDOW_CID,
 };
+
+/// Give the plugin library `library` the second name `to`: a link, or a copy on
+/// a system where links need special rights.
+///
+/// # Errors
+///
+/// Gives an error if the link or the copy cannot be made.
+pub fn link_library(library: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(library, to);
+    #[cfg(not(unix))]
+    std::fs::copy(library, to).map(|_| ())
+}
+
+/// Put the plugin library `library` into `folder` as the bundle
+/// `SounderTest.vst3` of this system.
+///
+/// # Errors
+///
+/// Gives an error if the bundle cannot be written.
+pub fn add_vst3_bundle(library: &Path, folder: &Path) -> std::io::Result<()> {
+    let arch = std::env::consts::ARCH;
+    let (binary, name) = if cfg!(windows) {
+        (format!("{arch}-win"), "SounderTest.vst3")
+    } else {
+        (format!("{arch}-linux"), "SounderTest.so")
+    };
+    let binary = folder.join("SounderTest.vst3/Contents").join(binary);
+    std::fs::create_dir_all(&binary)?;
+    link_library(library, &binary.join(name))
+}
 
 /// The ID of the gain effect.
 pub const GAIN_ID: &str = "org.sounder.test.gain";

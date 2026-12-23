@@ -1021,6 +1021,7 @@ mod tests {
         (sounder_workstation::ID, "Workstation"),
     ];
 
+    #[cfg(unix)]
     #[test]
     fn the_start_takes_the_cache_and_the_scan_runs_in_the_background() {
         use std::os::unix::fs::PermissionsExt;

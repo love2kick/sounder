@@ -2754,6 +2754,7 @@ fn export_writes_the_default_file_in_the_project_folder() {
 }
 
 /// P-2: the plugin scan runs in the background, and the status bar shows it.
+#[cfg(unix)]
 #[test]
 fn the_status_bar_shows_the_plugin_scan() {
     use std::os::unix::fs::PermissionsExt;

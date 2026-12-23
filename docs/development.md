@@ -69,6 +69,26 @@ Extract it and start `./sounder` in the extracted folder.
 The workflow `.github/workflows/release.yml` builds the packages for Linux,
 macOS and Windows on GitHub. Start it by hand or with a version tag (`v*`).
 
+## Other systems
+
+Linux is the tested system. The code and the tests also compile for Windows
+and macOS. Check the types for these systems on Linux, without a linker:
+
+```sh
+rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin
+cargo check --locked --workspace --target x86_64-pc-windows-msvc
+cargo check --locked --workspace --target aarch64-apple-darwin
+```
+
+- With `--tests`, `cargo` also builds `alloca` (from `criterion`), which needs a C
+  compiler for the other system.
+- A test that needs Unix functions (links, file rights, shell scripts) has
+  `#[cfg(unix)]`. A test that needs Linux has `#[cfg(target_os = "linux")]`.
+- The enums of the `vst3` crate are `i32` on Windows and `u32` on the other
+  systems. Use `signed` and `flags` of `sounder-plugin/src/vst3/mod.rs`, not `as`.
+- The CI job `other-systems` builds and tests on macOS and Windows. A failure
+  there does not stop the CI yet.
+
 ## CPU level
 
 `.cargo/config.toml` builds for the CPU level `x86-64-v2` on x86-64 (SSE4.2 and

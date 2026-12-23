@@ -1152,7 +1152,7 @@ impl Controller {
             .project_path()
             .and_then(Path::parent)
             .map_or_else(|| self.timeline.record_dir.clone(), Path::to_owned);
-        let name = sanitize_export_name(self.project_name());
+        let name = sanitize_export_name(self.project_name(), cfg!(windows));
         let mut path = folder.join(format!("{name}.{extension}"));
         let mut number = 2;
         while path.exists() {
@@ -1273,12 +1273,16 @@ pub fn threads_text(threads: usize) -> String {
 
 /// Give a loudness value in LUFS or dBTP as text: one decimal, or "none" for no value.
 /// Give a file name from a project name: no folder separators and no
-/// control characters, "export" for an empty name.
-fn sanitize_export_name(name: &str) -> String {
+/// control characters, "export" for an empty name. `windows` also removes the
+/// characters that Windows does not allow in a file name.
+fn sanitize_export_name(name: &str, windows: bool) -> String {
     let clean: String = name
         .chars()
         .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':') {
+            if c.is_control()
+                || matches!(c, '/' | '\\' | ':')
+                || (windows && matches!(c, '*' | '?' | '"' | '<' | '>' | '|'))
+            {
                 '_'
             } else {
                 c
@@ -1433,8 +1437,9 @@ mod tests {
         std::fs::write(folder.join("my beat.wav"), b"x").unwrap();
         assert_eq!(c.default_export_path("wav"), folder.join("my beat 2.wav"));
         let _ = std::fs::remove_dir_all(&folder);
-        assert_eq!(sanitize_export_name(" a/b:c "), "a_b_c");
-        assert_eq!(sanitize_export_name(".."), "export");
+        assert_eq!(sanitize_export_name(" a/b:c? ", false), "a_b_c?");
+        assert_eq!(sanitize_export_name("a \"b\" <c>|*?", true), "a _b_ _c____");
+        assert_eq!(sanitize_export_name("..", false), "export");
     }
 
     #[test]

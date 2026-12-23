@@ -4861,7 +4861,8 @@ it in a text editor.
   file. A file in the project folder (or in a folder below it) gets a
   relative path. A file next to the project folder (they share a folder under
   the root, on Windows also the drive) gets a relative path with `..`, for
-  example `../audio/kick.wav`. Move the project folder and the folder of the
+  example `../audio/kick.wav`. A relative path has the separator `/` on each
+  system. Move the project folder and the folder of the
   samples together, and the project opens on another computer. Other files
   get an absolute path.
 - The first fields are `format: "sounder-project"` and `version: 1`. A newer

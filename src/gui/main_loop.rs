@@ -71,6 +71,10 @@ pub(super) fn run(
 /// Give the X11 ID of the main window, or `None` on another window system.
 fn x11_window(context: &eframe::CreationContext<'_>) -> Option<u32> {
     match context.window_handle().ok()?.as_raw() {
+        #[allow(
+            clippy::useless_conversion,
+            reason = "the C type of the handle has 32 bits on Windows and 64 bits on Linux"
+        )]
         RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),
         RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
         _ => None,

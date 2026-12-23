@@ -92,9 +92,13 @@ pub(crate) fn load_entry(path: &Path) -> Result<PluginEntry, PluginError> {
 /// The process gets its own process group. Glitch 2 sends `SIGKILL` to its full
 /// group if it finds no X display: Sounder and its terminal must not be in it.
 pub(crate) fn plugin_command(program: &Path) -> std::process::Command {
-    let mut command = std::process::Command::new(program);
+    let command = std::process::Command::new(program);
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let command = {
+        let mut command = command;
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command
+    };
     command
 }
 

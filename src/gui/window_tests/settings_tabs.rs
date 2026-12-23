@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use sounder_engine::ChannelTarget;
 use sounder_model::PluginFormat;
 use sounder_plugin::{Owner, PluginStatus, Scanner};
-use sounder_test_plugins::{GAIN_ID, VST3_GAIN_CID};
+use sounder_test_plugins::{GAIN_ID, link_library};
+#[cfg(not(target_os = "macos"))]
+use sounder_test_plugins::{VST3_GAIN_CID, add_vst3_bundle};
 
 use super::settings::Tab;
 use super::*;
@@ -39,17 +41,13 @@ fn library() -> PathBuf {
 /// Put the CLAP test plugins into `folder`.
 pub(super) fn add_clap(folder: &Path) {
     std::fs::create_dir_all(folder).unwrap();
-    std::os::unix::fs::symlink(library(), folder.join("SounderTest.clap")).unwrap();
+    link_library(&library(), &folder.join("SounderTest.clap")).unwrap();
 }
 
 /// Put the bundle of the VST3 test plugins into `folder`.
+#[cfg(not(target_os = "macos"))]
 pub(super) fn add_vst3(folder: &Path) {
-    let binary = folder.join(format!(
-        "SounderTest.vst3/Contents/{}-linux",
-        std::env::consts::ARCH
-    ));
-    std::fs::create_dir_all(&binary).unwrap();
-    std::os::unix::fs::symlink(library(), binary.join("SounderTest.so")).unwrap();
+    add_vst3_bundle(&library(), folder).unwrap();
 }
 
 /// Open the window with the settings file `file` and no standard plugin
@@ -127,6 +125,7 @@ fn has_plugin(harness: &Harness<'static, SounderApp>, id: &str) -> bool {
 }
 
 /// Tell if the list of the browser finds the item `name`.
+#[cfg(not(target_os = "macos"))]
 fn browser_shows(harness: &mut Harness<'static, SounderApp>, name: &str) -> bool {
     // The search field shows only a part of the name.
     let part = name.split_once(' ').unwrap().1;
@@ -257,6 +256,7 @@ fn defaults_reset_only_the_open_tab() {
 /// P-2, P-3: "Add folder…" of each list finds the plugins at once, the
 /// folders stay after a restart, and a removed folder takes its plugins out
 /// of the browser.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn plugin_folders_add_restart_and_remove() {
     let dir = test_dir("folders");
@@ -418,6 +418,7 @@ fn a_plugin_of_a_removed_folder_is_missing_and_keeps_its_state() {
 }
 
 /// P-3: a new folder during a long scan stops this scan and starts a new one.
+#[cfg(unix)]
 #[test]
 fn a_new_folder_during_a_scan_is_searched() {
     use std::os::unix::fs::PermissionsExt;

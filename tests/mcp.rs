@@ -52,6 +52,17 @@ fn home(name: &str) -> PathBuf {
     dir
 }
 
+/// Give the data folder of Sounder in the home folder of a test.
+fn data_dir(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Sounder")
+    } else if cfg!(windows) {
+        home.join("data/Sounder")
+    } else {
+        home.join("data/sounder")
+    }
+}
+
 async fn start(home: &Path) -> Client {
     start_with(home, ()).await
 }
@@ -63,6 +74,8 @@ async fn start_with<H: ClientHandler>(home: &Path, handler: H) -> RunningService
             .env("XDG_DATA_HOME", home.join("data"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_STATE_HOME", home.join("state"))
+            .env("APPDATA", home.join("config"))
+            .env("LOCALAPPDATA", home.join("data"))
             .env("RUST_LOG", "warn")
             .env_remove("CLAP_PATH");
     });
@@ -265,7 +278,7 @@ async fn agent_makes_renders_and_hears_a_song() {
         "{render}"
     );
     let file = PathBuf::from(render["files"][0]["file"].as_str().unwrap());
-    assert!(file.starts_with(home.join("data")), "{}", file.display());
+    assert!(file.starts_with(data_dir(&home)), "{}", file.display());
 
     // The hearing aids: numbers over time, stems and two PNG pictures.
     let result = call(
@@ -517,7 +530,7 @@ async fn typed_tools_and_long_render_with_progress_and_cancel() {
     assert!(values.iter().all(|v| (0.0..=1.0).contains(v)), "{values:?}");
 
     // A cancelled render stops and leaves no file.
-    let renders = home.join("data/sounder/agent/Renders");
+    let renders = data_dir(&home).join("agent/Renders");
     let files_before = std::fs::read_dir(&renders).map_or(0, Iterator::count);
     let before = progress.values().len();
     let mut params = CallToolRequestParams::new("render");

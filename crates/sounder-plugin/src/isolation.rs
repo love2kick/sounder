@@ -149,8 +149,19 @@ pub(crate) struct Block {
 pub(crate) struct SharedBlock {
     _map: MmapMut,
     block: NonNull<Block>,
-    /// The file to remove when the map is dropped, or `None`.
-    remove: Option<PathBuf>,
+    /// The file of the map in the process that made it. The field is after the
+    /// map: Windows does not remove a file with an open map.
+    file: Option<SharedFile>,
+}
+
+/// The file of a shared block. It goes with this value.
+struct SharedFile(PathBuf);
+
+impl Drop for SharedFile {
+    fn drop(&mut self) {
+        // The file can be gone already (it is removed after the start on Unix).
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 // SAFETY: `Block` has only atomic fields, so shared access from many threads
@@ -169,7 +180,7 @@ impl SharedBlock {
             .open(path)?;
         file.set_len(size_of::<Block>() as u64)?;
         let mut shared = Self::map(&file)?;
-        shared.remove = Some(path.to_owned());
+        shared.file = Some(SharedFile(path.to_owned()));
         Ok(shared)
     }
 
@@ -193,7 +204,7 @@ impl SharedBlock {
         Ok(Self {
             _map: map,
             block,
-            remove: None,
+            file: None,
         })
     }
 
@@ -202,15 +213,6 @@ impl SharedBlock {
         // SAFETY: `map` checked the size and the alignment, all bit patterns
         // are valid for atomics, and the map lives as long as `self`.
         unsafe { self.block.as_ref() }
-    }
-}
-
-impl Drop for SharedBlock {
-    fn drop(&mut self) {
-        if let Some(path) = &self.remove {
-            // The file can be gone already (it is removed after the start on Unix).
-            let _ = fs::remove_file(path);
-        }
     }
 }
 

@@ -28,10 +28,10 @@ use vst3::Steinberg::Vst::{
     Event_::EventTypes_, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler,
     IComponentTrait, IEditController, IEditControllerTrait, IEventListTrait, IMidiMapping,
     IMidiMappingTrait, IParamValueQueueTrait, IParameterChangesTrait, IUnitInfo, IUnitInfoTrait,
-    IoMode, MediaType, MediaTypes_, NoteExpressionTypeIDs_, ParamID, ParamValue, ParameterInfo,
-    ParameterInfo_::ParameterFlags_, ProcessData, ProcessSetup, ProgramListID, ProgramListInfo,
-    RoutingInfo, SpeakerArr, SpeakerArrangement, String128, TChar, UnitID, UnitInfo,
-    kNoParentUnitId, kRootUnitId,
+    IoMode, MediaType, MediaTypes, MediaTypes_, NoteExpressionTypeIDs_, ParamID, ParamValue,
+    ParameterInfo, ParameterInfo_::ParameterFlags_, ProcessData, ProcessSetup, ProgramListID,
+    ProgramListInfo, RoutingInfo, SpeakerArr, SpeakerArrangement, String128, TChar, UnitID,
+    UnitInfo, kNoParentUnitId, kRootUnitId,
 };
 use vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IBStreamTrait, IPlugView, IPluginBaseTrait, IPluginFactory,
@@ -56,6 +56,25 @@ pub const VST3_GAIN_PARAM_MODE: u32 = 2;
 pub const VST3_GAIN_LATENCY: usize = 16;
 /// The parameter ID of the volume of the VST3 sine instrument.
 pub const VST3_SINE_PARAM_VOLUME: u32 = 1;
+
+/// The type of the enums of the `vst3` crate: `i32` on Windows, `u32` on the
+/// other systems.
+type EnumValue = MediaTypes;
+
+/// Give an enum value of the `vst3` crate for a signed field. The bits stay the same.
+const fn signed(value: EnumValue) -> i32 {
+    i32::from_ne_bytes(value.to_ne_bytes())
+}
+
+/// Give an enum value of the `vst3` crate for a field with flags. The bits stay the same.
+const fn flags(value: EnumValue) -> u32 {
+    u32::from_ne_bytes(value.to_ne_bytes())
+}
+
+/// The event types with the type of `Event::type`.
+const NOTE_ON: u16 = EventTypes_::kNoteOnEvent as u16;
+const NOTE_OFF: u16 = EventTypes_::kNoteOffEvent as u16;
+const NOTE_EXPRESSION: u16 = EventTypes_::kNoteExpressionValueEvent as u16;
 
 const GAIN_CID: TUID = uid(0x5D2A1E3F, 0x6C9B4A7D, 0x8E0F1A2B, 0x3C4D5E6F);
 const GAIN_CONTROLLER_CID: TUID = uid(0x0E1D2C3B, 0x4A594867, 0x76859403, 0xA2B1C0D9);
@@ -136,8 +155,8 @@ fn bus_info(media: MediaType, direction: i32, bus: &mut BusInfo, name: &str, cha
     bus.direction = direction;
     bus.channelCount = channels;
     copy_wstring(name, &mut bus.name);
-    bus.busType = BusTypes_::kMain as i32;
-    bus.flags = BusFlags_::kDefaultActive;
+    bus.busType = signed(BusTypes_::kMain);
+    bus.flags = flags(BusFlags_::kDefaultActive);
 }
 
 /// Read the last value of each parameter change of a block.
@@ -195,6 +214,8 @@ unsafe fn stereo<'a>(
 
 /// A parameter that a controller shares with its view.
 pub(crate) struct Knob {
+    /// Only the view reads the ID.
+    #[cfg(target_os = "linux")]
     pub(crate) id: ParamID,
     value: AtomicU64,
     handler: RefCell<Option<ComPtr<IComponentHandler>>>,
@@ -203,7 +224,10 @@ pub(crate) struct Knob {
 impl Knob {
     /// Make the parameter `id` with a normalized value.
     fn new(id: ParamID, value: f64) -> Rc<Self> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = id;
         Rc::new(Self {
+            #[cfg(target_os = "linux")]
             id,
             value: AtomicU64::new(value.to_bits()),
             handler: RefCell::new(None),
@@ -303,8 +327,8 @@ impl IComponentTrait for GainComponent {
 
     unsafe fn getBusCount(&self, media: MediaType, direction: i32) -> int32 {
         match (
-            media == MediaTypes_::kAudio as i32,
-            direction == BusDirections_::kInput as i32,
+            media == signed(MediaTypes_::kAudio),
+            direction == signed(BusDirections_::kInput),
         ) {
             (true, true) => 2,
             (true, false) => 1,
@@ -319,9 +343,9 @@ impl IComponentTrait for GainComponent {
         index: int32,
         bus: *mut BusInfo,
     ) -> tresult {
-        let input = dir == BusDirections_::kInput as i32;
+        let input = dir == signed(BusDirections_::kInput);
         let side = input && index == 1;
-        if media != MediaTypes_::kAudio as i32 || !(index == 0 || side) || bus.is_null() {
+        if media != signed(MediaTypes_::kAudio) || !(index == 0 || side) || bus.is_null() {
             return kInvalidArgument;
         }
         let name = match (input, side) {
@@ -333,7 +357,7 @@ impl IComponentTrait for GainComponent {
         let bus = unsafe { &mut *bus };
         bus_info(media, dir, bus, name, 2);
         if side {
-            bus.busType = BusTypes_::kAux as i32;
+            bus.busType = signed(BusTypes_::kAux);
             bus.flags = 0;
         }
         kResultOk
@@ -763,8 +787,8 @@ impl IComponentTrait for Sine {
     }
 
     unsafe fn getBusCount(&self, media: MediaType, direction: i32) -> int32 {
-        let output = direction == BusDirections_::kOutput as i32;
-        let audio = media == MediaTypes_::kAudio as i32;
+        let output = direction == signed(BusDirections_::kOutput);
+        let audio = media == signed(MediaTypes_::kAudio);
         i32::from(audio == output)
     }
 
@@ -778,7 +802,7 @@ impl IComponentTrait for Sine {
         if index != 0 || bus.is_null() {
             return kInvalidArgument;
         }
-        let (name, channels) = if media == MediaTypes_::kAudio as i32 {
+        let (name, channels) = if media == signed(MediaTypes_::kAudio) {
             ("Output", 2)
         } else {
             ("Notes", 1)
@@ -835,7 +859,7 @@ impl IAudioProcessorTrait for Sine {
         index: int32,
         arr: *mut SpeakerArrangement,
     ) -> tresult {
-        if dir != BusDirections_::kOutput as i32 || index != 0 || arr.is_null() {
+        if dir != signed(BusDirections_::kOutput) || index != 0 || arr.is_null() {
             return kInvalidArgument;
         }
         // SAFETY: a non-null place for the arrangement.
@@ -883,8 +907,8 @@ impl IAudioProcessorTrait for Sine {
                     if events.getEvent(index, &mut event) != kResultOk {
                         continue;
                     }
-                    match u32::from(event.r#type) {
-                        EventTypes_::kNoteOnEvent => {
+                    match event.r#type {
+                        NOTE_ON => {
                             let note = event.__field0.noteOn;
                             if let Some(voice) = voices.iter_mut().find(|v| !v.on) {
                                 *voice = Voice {
@@ -896,7 +920,7 @@ impl IAudioProcessorTrait for Sine {
                                 };
                             }
                         }
-                        EventTypes_::kNoteExpressionValueEvent => {
+                        NOTE_EXPRESSION => {
                             let expression = event.__field0.noteExpressionValue;
                             // The tuning range is -120 to 120 semitones, 0.5 is no change.
                             if expression.typeId == NoteExpressionTypeIDs_::kTuningTypeID {
@@ -908,7 +932,7 @@ impl IAudioProcessorTrait for Sine {
                                 }
                             }
                         }
-                        EventTypes_::kNoteOffEvent => {
+                        NOTE_OFF => {
                             let pitch = event.__field0.noteOff.pitch;
                             for voice in voices.iter_mut().filter(|v| v.pitch == pitch) {
                                 voice.on = false;

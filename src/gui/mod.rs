@@ -4453,7 +4453,8 @@ fn open_folder(folder: &Path) -> std::io::Result<()> {
         "xdg-open"
     };
     std::process::Command::new(program)
-        .arg(folder)
+        // The parts again: the Windows Explorer does not read a path with `/`.
+        .arg(folder.components().collect::<PathBuf>())
         .spawn()
         .map(|_| ())
 }

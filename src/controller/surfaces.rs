@@ -632,13 +632,13 @@ impl Controller {
                 continue;
             }
             state.scenes[row] = PadColor::of(palette::DIM);
-            for column in 0..GRID {
+            for (column, pad) in state.pads[row].iter_mut().enumerate() {
                 let Some(track) = tracks.get(first + column) else {
                     continue;
                 };
                 let slot_state = self.slot_state(track.id, slot);
                 playing |= matches!(slot_state, SlotState::Playing | SlotState::Queued);
-                state.pads[row][column] = slot_color(slot_state, track.color);
+                *pad = slot_color(slot_state, track.color);
             }
         }
         let lit = |on: bool| PadColor::of(if on { palette::WHITE } else { 0 });

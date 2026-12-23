@@ -471,13 +471,13 @@ impl Dsp for Noise {
         let len = io.len;
         match kind {
             0 => {
-                for i in 0..len {
-                    io.outs[i] = self.white();
+                for out in &mut io.outs[..len] {
+                    *out = self.white();
                 }
             }
             1 => {
-                for i in 0..len {
-                    io.outs[i] = self.pink();
+                for out in &mut io.outs[..len] {
+                    *out = self.pink();
                 }
             }
             _ => {
@@ -485,12 +485,12 @@ impl Dsp for Noise {
                 let table =
                     &tables[(kind - sounder_dsp::synth2::noise::GENERATED).min(tables.len() - 1)];
                 let length = table.len() as f32;
-                for i in 0..len {
+                for out in &mut io.outs[..len] {
                     let index = self.position as usize;
                     let part = self.position - index as f32;
                     let a = table[index % table.len()];
                     let b = table[(index + 1) % table.len()];
-                    io.outs[i] = a + (b - a) * part;
+                    *out = a + (b - a) * part;
                     self.position += self.step;
                     if self.position >= length {
                         self.position -= length;

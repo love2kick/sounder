@@ -117,6 +117,10 @@ pub(crate) enum ResizeRule {
 
 /// A window to open.
 #[derive(Debug, Clone)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "no plugin windows on this system")
+)]
 pub(crate) struct WindowSpec<'a> {
     pub(crate) title: &'a str,
     /// The size of the content in pixels.
@@ -131,6 +135,10 @@ pub(crate) struct WindowSpec<'a> {
 
 /// An event of a [`ParentWindow`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "no plugin windows on this system")
+)]
 pub(crate) enum WindowEvent {
     /// The user closed the window, or the window is gone.
     Close,

@@ -112,6 +112,7 @@
 //!     (`lanes_folded`) and of the master (`master_lanes_folded`) show as
 //!     one strip. The lanes of an older file show. The new fields have defaults.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -1162,8 +1163,8 @@ fn is_default_launch(launch: &ClipLaunch) -> bool {
 /// A file in `base` (or in a folder below it) gets a relative path. A file
 /// that shares a folder under the root with `base` (on Windows: the same
 /// drive and a folder) gets a relative path with `..`: the project and its
-/// files can move together to another computer (D96). Other files get an
-/// absolute path. Without `base`, all paths are absolute.
+/// files can move together to another computer (D96). A relative path has the
+/// separator `/` on each system. Other files get an absolute path. Without `base`, all paths are absolute.
 pub fn relative_path(file: &Path, base: Option<&Path>) -> PathBuf {
     let file = normalize(&std::path::absolute(file).unwrap_or_else(|_| file.to_owned()));
     let Some(base) = base else {
@@ -1185,12 +1186,14 @@ pub fn relative_path(file: &Path, base: Option<&Path>) -> PathBuf {
     if folders == 0 {
         return file;
     }
-    let mut relative: PathBuf = base_parts[shared..]
-        .iter()
-        .map(|_| Component::ParentDir)
+    // With `/` on each system: Windows reads it too, but Linux and macOS do
+    // not read the `\` of Windows.
+    let parents = base_parts[shared..].iter().map(|_| Component::ParentDir);
+    let parts: Vec<_> = parents
+        .chain(file_parts[shared..].iter().copied())
+        .map(Component::as_os_str)
         .collect();
-    relative.extend(&file_parts[shared..]);
-    relative
+    parts.join(OsStr::new("/")).into()
 }
 
 /// Give `plugin` with the sample file paths of its state (the zones of

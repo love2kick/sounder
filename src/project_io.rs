@@ -418,7 +418,18 @@ pub fn process_runs(pid: u32) -> bool {
         fs::read_to_string(format!("/proc/{pid}/comm"))
             .is_ok_and(|name| name.trim_start().starts_with("sounder"))
     }
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        let mut name = [0_u8; 64];
+        // SAFETY: the buffer is valid for the length that the call gets.
+        let length = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+        // 0 or less: no such process.
+        length > 0 && name.starts_with(b"sounder")
+    }
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
     {
         let Ok(pid) = i32::try_from(pid) else {
             return false;
@@ -1881,6 +1892,8 @@ mod tests {
         assert_eq!(lock_owner(&autosave, |_| false), None);
         // No running process has this ID: the real check finds no Sounder.
         assert!(!process_runs(4_194_303));
+        // The test program has the name `sounder-<hash>`. Windows has no check yet.
+        assert_eq!(process_runs(std::process::id()), cfg!(unix));
         let project = dir.join("song.sounder");
         fs::write(&project, "project").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));

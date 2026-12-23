@@ -3,6 +3,8 @@
 //! Each test makes a bundle folder `SounderTest.vst3` in a temporary folder
 //! with a link to the library that Cargo builds for these tests. The global
 //! allocator stops the process if code inside `assert_no_alloc` allocates.
+//! Sounder does not load VST3 plugins on macOS.
+#![cfg(not(target_os = "macos"))]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,7 +19,7 @@ use sounder_model::{
 };
 use sounder_plugin::isolation::lag_blocks;
 use sounder_plugin::{BLOCK_FRAMES, HostProgram, Owner, PluginHost, Scanner, catalog};
-use sounder_test_plugins::{VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_SINE_CID};
+use sounder_test_plugins::{VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_SINE_CID, add_vst3_bundle};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -47,13 +49,7 @@ fn library() -> PathBuf {
 fn bundle_folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("sounder-vst3-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
-    let binary = folder.join(format!(
-        "SounderTest.vst3/Contents/{}-linux",
-        std::env::consts::ARCH
-    ));
-    fs::create_dir_all(&binary).expect("the bundle folder can be made");
-    std::os::unix::fs::symlink(library(), binary.join("SounderTest.so"))
-        .expect("the bundle gets a link to the library");
+    add_vst3_bundle(&library(), &folder).expect("the bundle can be made");
     folder
 }
 

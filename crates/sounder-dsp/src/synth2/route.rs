@@ -146,7 +146,7 @@ impl Schedule {
             }
         }
         schedule.step_count = order.len() as u8;
-        for osc in 0..OSCILLATORS {
+        for (osc, phase) in schedule.phase.iter_mut().enumerate() {
             let start = links.len();
             let into = patch
                 .links
@@ -159,7 +159,7 @@ impl Schedule {
                 balance: Balance::None,
                 feedback: false,
             }));
-            schedule.phase[osc] = (start as u8, links.len() as u8);
+            *phase = (start as u8, links.len() as u8);
         }
         schedule.link_count = links.len() as u8;
         schedule.links[..links.len()].copy_from_slice(&links);

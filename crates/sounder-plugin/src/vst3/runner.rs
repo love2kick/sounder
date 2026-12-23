@@ -16,6 +16,7 @@ use vst3::{ComPtr, ComWrapper};
 
 use super::com::{EventList, ParamChanges};
 use super::link::{ControllerEdit, EditStep};
+use super::{flags, signed};
 use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, EchoFilter, ParamChange, ParamEdit, Runner};
 
 /// The number of MIDI controller numbers that a plugin can map: the 128
@@ -163,7 +164,7 @@ impl Vst3Runner {
                 value: value.clamp(0.0, 1.0),
             },
         };
-        self.push_event(frame, EventTypes_::kNoteExpressionValueEvent, data);
+        self.push_event(frame, EventTypes_::kNoteExpressionValueEvent as u16, data);
     }
 
     /// Tell if the plugin has a side-chain input bus.
@@ -171,14 +172,14 @@ impl Vst3Runner {
         self.side_bus.is_some()
     }
 
-    fn push_event(&self, frame: u32, kind: u32, data: Event__type0) {
+    fn push_event(&self, frame: u32, kind: u16, data: Event__type0) {
         if self.has_events {
             self.in_events.push(Event {
                 busIndex: 0,
                 sampleOffset: frame as i32,
                 ppqPosition: 0.0,
                 flags: 0,
-                r#type: kind as u16,
+                r#type: kind,
                 __field0: data,
             });
         }
@@ -189,12 +190,14 @@ impl Vst3Runner {
         let context = &mut self.context;
         context.state = 0;
         if let Some(info) = transport {
-            context.state = StatesAndFlags_::kTempoValid
-                | StatesAndFlags_::kTimeSigValid
-                | StatesAndFlags_::kProjectTimeMusicValid
-                | StatesAndFlags_::kBarPositionValid;
+            context.state = flags(
+                StatesAndFlags_::kTempoValid
+                    | StatesAndFlags_::kTimeSigValid
+                    | StatesAndFlags_::kProjectTimeMusicValid
+                    | StatesAndFlags_::kBarPositionValid,
+            );
             if info.playing {
-                context.state |= StatesAndFlags_::kPlaying;
+                context.state |= flags(StatesAndFlags_::kPlaying);
             }
             context.tempo = info.tempo;
             context.projectTimeMusic = info.beats;
@@ -309,7 +312,7 @@ impl Runner for Vst3Runner {
                 noteId: i32::from(pitch),
             },
         };
-        self.push_event(frame, EventTypes_::kNoteOnEvent, data);
+        self.push_event(frame, EventTypes_::kNoteOnEvent as u16, data);
     }
 
     fn note_off(&mut self, frame: u32, pitch: u8, velocity: u8) {
@@ -322,7 +325,7 @@ impl Runner for Vst3Runner {
                 tuning: 0.0,
             },
         };
-        self.push_event(frame, EventTypes_::kNoteOffEvent, data);
+        self.push_event(frame, EventTypes_::kNoteOffEvent as u16, data);
     }
 
     /// Send a controller as a change of the parameter that the plugin maps
@@ -350,7 +353,7 @@ impl Runner for Vst3Runner {
                         noteId: i32::from(pitch),
                     },
                 };
-                self.push_event(frame, EventTypes_::kPolyPressureEvent, data);
+                self.push_event(frame, EventTypes_::kPolyPressureEvent as u16, data);
                 return;
             }
             // The tuning range of a VST3 note expression is -120 to 120 semitones.
@@ -405,8 +408,8 @@ impl Runner for Vst3Runner {
                     .map_or(std::ptr::null_mut(), |r| r.as_ptr())
             };
             let mut data = ProcessData {
-                processMode: ProcessModes_::kRealtime as i32,
-                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+                processMode: signed(ProcessModes_::kRealtime),
+                symbolicSampleSize: signed(SymbolicSampleSizes_::kSample32),
                 numSamples: BLOCK_FRAMES as i32,
                 numInputs: self.in_buffers.len() as i32,
                 numOutputs: self.out_buffers.len() as i32,

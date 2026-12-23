@@ -12,6 +12,8 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${1:-$root/target/package}"
 cd "$root"
+# The tar of macOS: no extra "._" files for the file attributes.
+export COPYFILE_DISABLE=1
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
 case "$(uname -s)" in

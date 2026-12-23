@@ -23,7 +23,7 @@ use super::module::Module;
 use super::run_loop::HostRunLoop;
 use super::runner::{Bus, MIDI_CONTROLLERS, NO_PARAM, Vst3Runner};
 use super::view::{self, Vst3Window};
-use super::{LATENCY_FLAG, RESTART_FLAGS};
+use super::{LATENCY_FLAG, RESTART_FLAGS, signed};
 use crate::PluginError;
 use crate::processor::{BLOCK_FRAMES, EchoFilter, KnownValues, ParamChange, Role, Runner as _};
 use crate::window::{WindowNews, WindowRequest};
@@ -492,12 +492,12 @@ impl Vst3Instance {
         changes: rtrb::Producer<ParamChange>,
         known: Arc<KnownValues>,
     ) -> Result<(Vst3Runner, u32), PluginError> {
-        let inputs = self.buses(MediaTypes_::kAudio as i32, BusDirections_::kInput as i32);
-        let outputs = self.buses(MediaTypes_::kAudio as i32, BusDirections_::kOutput as i32);
+        let inputs = self.buses(signed(MediaTypes_::kAudio), signed(BusDirections_::kInput));
+        let outputs = self.buses(signed(MediaTypes_::kAudio), signed(BusDirections_::kOutput));
         if outputs.is_empty() {
             return Err(PluginError::Load("the plugin has no audio output".into()));
         }
-        let event_inputs = self.buses(MediaTypes_::kEvent as i32, BusDirections_::kInput as i32);
+        let event_inputs = self.buses(signed(MediaTypes_::kEvent), signed(BusDirections_::kInput));
         // The second input bus of an effect is its side-chain input (an aux bus in VST3).
         let side_bus =
             (role == Role::Effect && inputs.get(1).is_some_and(|b| b.channels > 0)).then_some(1);
@@ -511,7 +511,7 @@ impl Vst3Instance {
                 for index in 0..buses.len() {
                     let side = direction == 0 && Some(index) == side_bus;
                     self.component.activateBus(
-                        MediaTypes_::kAudio as i32,
+                        signed(MediaTypes_::kAudio),
                         direction,
                         index as i32,
                         u8::from(index == 0 || side),
@@ -520,7 +520,7 @@ impl Vst3Instance {
             }
             if !event_inputs.is_empty() {
                 self.component
-                    .activateBus(MediaTypes_::kEvent as i32, 0, 0, 1);
+                    .activateBus(signed(MediaTypes_::kEvent), 0, 0, 1);
             }
             let mut in_arr: Vec<SpeakerArrangement> =
                 inputs.iter().map(|b| arrangement(b.channels)).collect();
@@ -538,8 +538,8 @@ impl Vst3Instance {
                 out_arr.len() as i32,
             );
             let mut setup = ProcessSetup {
-                processMode: ProcessModes_::kRealtime as i32,
-                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+                processMode: signed(ProcessModes_::kRealtime),
+                symbolicSampleSize: signed(SymbolicSampleSizes_::kSample32),
                 maxSamplesPerBlock: BLOCK_FRAMES as i32,
                 sampleRate: f64::from(sample_rate),
             };

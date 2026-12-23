@@ -48,6 +48,20 @@ pub fn scan_module(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
     Ok(Module::load(path)?.describe(path))
 }
 
+/// The type of the enums of the `vst3` crate: `i32` on Windows, `u32` on the
+/// other systems.
+type EnumValue = ::vst3::Steinberg::Vst::MediaTypes;
+
+/// Give an enum value of the `vst3` crate for a signed field. The bits stay the same.
+pub(crate) const fn signed(value: EnumValue) -> i32 {
+    i32::from_ne_bytes(value.to_ne_bytes())
+}
+
+/// Give an enum value of the `vst3` crate for a field with flags. The bits stay the same.
+pub(crate) const fn flags(value: EnumValue) -> u32 {
+    u32::from_ne_bytes(value.to_ne_bytes())
+}
+
 /// The restart flags of a plugin that always need a new render graph: new
 /// buses or a new I/O mode.
 pub(crate) const RESTART_FLAGS: i32 = ::vst3::Steinberg::Vst::RestartFlags_::kIoChanged

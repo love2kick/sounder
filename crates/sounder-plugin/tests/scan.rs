@@ -1,4 +1,7 @@
 //! Tests of the plugin scan: folder search, broken files and the child process.
+//!
+//! A shell script takes the place of the scan process, so these tests need Unix.
+#![cfg(unix)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
