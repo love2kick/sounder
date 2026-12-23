@@ -26,6 +26,15 @@
 | 49-56 | Drop B2 | Acid line and wide lead come back, more rim ghosts. Macro 1 goes from 0.7 to 0.95. |
 | 57-64 | Outro | Fold kick (57-60), bass 1, snare, pad, bells. Fade 61-65. |
 
+## Scenes
+
+The Session view has one scene for each section of the arrangement (Intro, Build, Drop A1,
+Drop A2, Break, Drop B1, Drop B2, Outro).
+Each scene has one clip for each track that plays in the section, made with the console
+command `sectiontoscene`. "▶ In order" plays the full song from the scenes.
+A scene has no automation of the master and of a track without a clip in the section. Thus the
+Break is 1.7 dB louder than in the arrangement, and the Outro does not fade.
+
 ## Tracks, synths and features
 
 | Track | Instrument | Features |

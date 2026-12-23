@@ -29,6 +29,16 @@ The build script `build_jcore.py` makes the full project through MCP. Run it fro
 
 Crashes on bars 25, 33, 41, 49, 57, 81, 89, 97, 105, 113.
 
+## Scenes
+
+The Session view has one scene for each section of the arrangement (Intro, Build, Drop A,
+Breakdown, Build 2, Drop B, Outro).
+Each scene has one clip for each track that plays in the section, made with the console
+command `sectiontoscene`. "▶ In order" plays the full song from the scenes.
+A scene has no automation of the master and of a track without a clip in the section. Thus the
+quiet sections (Intro, Breakdown, Outro) are 1.5 to 2.5 dB louder than in the arrangement,
+and the Outro does not fade.
+
 ## Tracks and presets
 
 | Track | Instrument / preset | Effects |
