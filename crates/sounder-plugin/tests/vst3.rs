@@ -10,7 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+#[cfg(debug_assertions)]
+use assert_no_alloc::AllocDisabler;
+use assert_no_alloc::assert_no_alloc;
 use sounder_core::midi::ControlKind;
 use sounder_dsp::{Device, Instrument};
 use sounder_engine::PluginProvider;
@@ -19,8 +21,11 @@ use sounder_model::{
 };
 use sounder_plugin::isolation::lag_blocks;
 use sounder_plugin::{BLOCK_FRAMES, HostProgram, Owner, PluginHost, Scanner, catalog};
-use sounder_test_plugins::{VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_SINE_CID, add_vst3_bundle};
+use sounder_test_plugins::{
+    VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_SINE_CID, add_vst3_bundle, library_file,
+};
 
+#[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 
@@ -30,26 +35,11 @@ const RATE: u32 = 48_000;
 const GAIN: usize = 0;
 const MODE: usize = 1;
 
-/// Give the library of the test plugins next to the test program.
-fn library() -> PathBuf {
-    let exe = std::env::current_exe().expect("the test program has a path");
-    let name = format!(
-        "{}sounder_test_plugins{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    let deps = exe.parent().expect("the test program is in a folder");
-    [deps.join(&name), deps.parent().unwrap_or(deps).join(&name)]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("Cargo builds the test plugin file")
-}
-
 /// Make a folder `name` with the bundle `SounderTest.vst3`. Give the folder.
 fn bundle_folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("sounder-vst3-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
-    add_vst3_bundle(&library(), &folder).expect("the bundle can be made");
+    add_vst3_bundle(&library_file(), &folder).expect("the bundle can be made");
     folder
 }
 

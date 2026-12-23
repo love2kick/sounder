@@ -7,7 +7,9 @@
 
 mod common;
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+#[cfg(debug_assertions)]
+use assert_no_alloc::AllocDisabler;
+use assert_no_alloc::assert_no_alloc;
 use sounder_engine::{
     ChannelTarget, Command, Engine, EngineSettings, PluginProvider, compile_with,
 };
@@ -17,6 +19,7 @@ use sounder_test_plugins::{GAIN_ID, SINE_ID};
 
 use common::{RATE, device, host, instrument};
 
+#[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 

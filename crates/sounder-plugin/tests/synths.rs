@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+#[cfg(debug_assertions)]
+use assert_no_alloc::AllocDisabler;
+use assert_no_alloc::assert_no_alloc;
 use clack_host::prelude::PluginEntry;
 use sounder_core::midi::ControlKind;
 use sounder_dsp::Instrument;
@@ -15,6 +17,7 @@ use sounder_synths::params::STATE_HEADER;
 
 const RATE: u32 = 48_000;
 
+#[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 

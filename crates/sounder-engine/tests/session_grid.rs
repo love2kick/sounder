@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+#[cfg(debug_assertions)]
+use assert_no_alloc::AllocDisabler;
+use assert_no_alloc::assert_no_alloc;
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::TimeSignature;
 use sounder_dsp::effects::compressor;
@@ -25,6 +27,7 @@ use sounder_model::{
 };
 
 /// Each block of these tests runs without an allocation (in debug builds).
+#[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 

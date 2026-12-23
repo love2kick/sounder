@@ -47,7 +47,10 @@ fn classic_synth_render_is_unchanged() {
     )
     .unwrap();
     assert!(out.iter().any(|s| s.abs() > 0.01), "the synth plays");
-    assert_eq!(hash(&out), REFERENCE, "hash {:#x}", hash(&out));
+    // The mathematical functions of other systems give other last bits.
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        assert_eq!(hash(&out), REFERENCE, "hash {:#x}", hash(&out));
+    }
 }
 
 /// Write the fixture again. Run with `--ignored` only before a change of the format.

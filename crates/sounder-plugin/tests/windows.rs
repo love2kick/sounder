@@ -27,7 +27,7 @@ use sounder_test_plugins::slider_window::{
     BIG_SIZE, OPEN_WINDOWS, SLIDER_COLOR, SMALL_SIZE, START_SIZE, TEST_DISPLAY,
 };
 use sounder_test_plugins::window_plugin::{WINDOW_ID, WINDOW_LATENCY};
-use sounder_test_plugins::{VST3_GAIN_CID, VST3_SINE_CID, VST3_WINDOW_CID};
+use sounder_test_plugins::{VST3_GAIN_CID, VST3_SINE_CID, VST3_WINDOW_CID, library_file};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     AtomEnum, ButtonPressEvent, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask,
@@ -208,17 +208,6 @@ struct Rig<'a> {
     changes: Vec<ParamEdit>,
 }
 
-/// Give the plugin file of the test plugins next to the test program.
-fn plugin_file() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let deps = exe.parent().unwrap();
-    [deps, deps.parent().unwrap()]
-        .map(|folder| folder.join("libsounder_test_plugins.so"))
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("Cargo builds the test plugin file")
-}
-
 /// Make a host with the VST3 test plugins in a bundle, like an installed plugin.
 fn vst3_host() -> PluginHost {
     static FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -228,7 +217,7 @@ fn vst3_host() -> PluginHost {
         let arch = std::env::consts::ARCH;
         let binary = folder.join(format!("SounderTest.vst3/Contents/{arch}-linux"));
         std::fs::create_dir_all(&binary).unwrap();
-        std::os::unix::fs::symlink(plugin_file(), binary.join("SounderTest.so")).unwrap();
+        std::os::unix::fs::symlink(library_file(), binary.join("SounderTest.so")).unwrap();
         folder
     });
     let folders = [FOLDER.clone()];
@@ -243,7 +232,7 @@ fn vst3_host() -> PluginHost {
 impl<'a> Rig<'a> {
     fn new(screen: &'a Screen, title: &'a str, isolated: bool) -> Self {
         let host = if isolated {
-            let plugins = catalog::scan_file(&plugin_file()).unwrap();
+            let plugins = catalog::scan_file(&library_file()).unwrap();
             let mut host = PluginHost::new(Catalog::from_plugins(plugins));
             host.set_host_program(Some(HostProgram {
                 program: PathBuf::from(env!("CARGO_BIN_EXE_sounder-plugin-host")),

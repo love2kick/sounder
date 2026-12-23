@@ -4,7 +4,7 @@
 
 ## About the project
 
-Sounder is a hobby project. Its goal is a digital audio workstation (DAW) for
+Sounder is a hobby project, 100% vibe coded. Its goal is a digital audio workstation (DAW) for
 beginner sound engineers, for performers and for all people who want to learn
 to work with sound.
 

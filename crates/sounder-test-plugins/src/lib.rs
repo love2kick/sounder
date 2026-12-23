@@ -24,7 +24,7 @@
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use clack_extensions::audio_ports::{
@@ -61,6 +61,37 @@ pub use vst3_plugins::{
     VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_GAIN_PARAM_GAIN, VST3_GAIN_PARAM_MODE, VST3_SINE_CID,
     VST3_SINE_PARAM_VOLUME, VST3_WINDOW_CID,
 };
+
+/// Find the library file of this crate that Cargo made for the running test program.
+///
+/// Up to Rust 1.99, Cargo puts all files into one folder (`target/debug/deps`).
+/// From 1.100, each crate has its own folders
+/// (`target/debug/build/<crate>/<hash>/out`): the newest library is the right one.
+///
+/// # Panics
+///
+/// Panics if there is no library file.
+pub fn library_file() -> PathBuf {
+    let exe = std::env::current_exe().expect("the test program has a path");
+    let name = format!(
+        "{}sounder_test_plugins{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let mut folders = exe.ancestors().skip(1);
+    let near = folders.by_ref().take(2).map(|folder| folder.join(&name));
+    if let Some(file) = near.into_iter().find(|file| file.is_file()) {
+        return file;
+    }
+    folders
+        .filter_map(|folder| std::fs::read_dir(folder.join("sounder-test-plugins")).ok())
+        .flat_map(|builds| builds.flatten())
+        .map(|build| build.path().join("out").join(&name))
+        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file)))
+        .max()
+        .map(|(_, file)| file)
+        .expect("Cargo builds the test plugin file")
+}
 
 /// Give the plugin library `library` the second name `to`: a link, or a copy on
 /// a system where links need special rights.

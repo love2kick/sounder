@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use sounder_engine::ChannelTarget;
 use sounder_model::PluginFormat;
 use sounder_plugin::{Owner, PluginStatus, Scanner};
-use sounder_test_plugins::{GAIN_ID, link_library};
+use sounder_test_plugins::{GAIN_ID, library_file, link_library};
 #[cfg(not(target_os = "macos"))]
 use sounder_test_plugins::{VST3_GAIN_CID, add_vst3_bundle};
 
@@ -23,31 +23,16 @@ pub(super) fn test_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// Give the library of the test plugins next to the test program.
-fn library() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let name = format!(
-        "{}sounder_test_plugins{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    let deps = exe.parent().unwrap();
-    [deps.join(&name), deps.parent().unwrap().join(&name)]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("Cargo builds the test plugin file")
-}
-
 /// Put the CLAP test plugins into `folder`.
 pub(super) fn add_clap(folder: &Path) {
     std::fs::create_dir_all(folder).unwrap();
-    link_library(&library(), &folder.join("SounderTest.clap")).unwrap();
+    link_library(&library_file(), &folder.join("SounderTest.clap")).unwrap();
 }
 
 /// Put the bundle of the VST3 test plugins into `folder`.
 #[cfg(not(target_os = "macos"))]
 pub(super) fn add_vst3(folder: &Path) {
-    add_vst3_bundle(&library(), folder).unwrap();
+    add_vst3_bundle(&library_file(), folder).unwrap();
 }
 
 /// Open the window with the settings file `file` and no standard plugin

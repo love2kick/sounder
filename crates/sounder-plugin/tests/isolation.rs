@@ -8,7 +8,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+#[cfg(debug_assertions)]
+use assert_no_alloc::AllocDisabler;
+use assert_no_alloc::assert_no_alloc;
 use sounder_dsp::Device;
 use sounder_engine::PluginProvider;
 use sounder_model::{DeviceId, DeviceKind, DeviceModel, InstrumentKind, InstrumentModel, TrackId};
@@ -16,8 +18,9 @@ use sounder_plugin::isolation::lag_blocks;
 use sounder_plugin::{
     BLOCK_FRAMES, Catalog, HostProgram, Owner, ParamEdit, PluginHost, PluginStatus, catalog,
 };
-use sounder_test_plugins::{FAULT_EDIT_LEVEL, FAULT_EXIT_CODE, FAULT_ID, GAIN_ID};
+use sounder_test_plugins::{FAULT_EDIT_LEVEL, FAULT_EXIT_CODE, FAULT_ID, GAIN_ID, library_file};
 
+#[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 
@@ -32,27 +35,12 @@ const GAIN: usize = 0;
 /// The parameter index of the fault switch in the test fault plugin.
 const FAULT: usize = 0;
 
-/// Give the plugin file of the test plugins next to the test program.
-fn plugin_file() -> PathBuf {
-    let exe = std::env::current_exe().expect("the test program has a path");
-    let name = format!(
-        "{}sounder_test_plugins{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    let deps = exe.parent().expect("the test program is in a folder");
-    [deps.join(&name), deps.parent().unwrap_or(deps).join(&name)]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("Cargo builds the test plugin file")
-}
-
 /// The audio callback size of the tests: one plugin block.
 const CALLBACK: u32 = BLOCK_FRAMES as u32;
 
 /// Make a host with the test plugin file and the test plugin process.
 fn host() -> PluginHost {
-    let plugins = catalog::scan_file(&plugin_file()).expect("the test plugin file loads");
+    let plugins = catalog::scan_file(&library_file()).expect("the test plugin file loads");
     let mut host = PluginHost::new(Catalog::from_plugins(plugins));
     host.set_host_program(Some(HostProgram {
         program: PathBuf::from(env!("CARGO_BIN_EXE_sounder-plugin-host")),

@@ -11,7 +11,7 @@ use sounder_engine::PluginProvider;
 use sounder_model::{InstrumentKind, InstrumentModel, TrackId};
 use sounder_plugin::catalog::{self, Scanner};
 use sounder_plugin::{BuiltinPlugin, PluginHost, builtin};
-use sounder_test_plugins::TestEntry;
+use sounder_test_plugins::{TestEntry, library_file};
 
 /// The sample rate of the tests.
 const RATE: u32 = 48_000;
@@ -23,21 +23,6 @@ fn builtin_path() -> PathBuf {
 
 fn register() {
     builtin::register(vec![BuiltinPlugin::new::<TestEntry>(builtin_path())]);
-}
-
-/// Give the plugin file of the test plugins next to the test program.
-fn plugin_file() -> PathBuf {
-    let exe = std::env::current_exe().expect("the test program has a path");
-    let name = format!(
-        "{}sounder_test_plugins{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    let deps = exe.parent().expect("the test program is in a folder");
-    [deps.join(&name), deps.parent().unwrap_or(deps).join(&name)]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("Cargo builds the test plugin file")
 }
 
 fn test_dir(name: &str) -> PathBuf {
@@ -96,7 +81,7 @@ fn file_with_builtin_ids_is_a_duplicate() {
     register();
     let dir = test_dir("duplicate");
     let copy = dir.join("Test.clap");
-    fs::copy(plugin_file(), &copy).expect("the test plugin file can be copied");
+    fs::copy(library_file(), &copy).expect("the test plugin file can be copied");
     let catalog = catalog::scan(std::slice::from_ref(&dir), &Scanner::InProcess, None, false);
     assert_eq!(catalog.duplicates(), [copy]);
     // Each plugin is in the catalog one time, from the built-in entry.
