@@ -60,6 +60,8 @@ fn must_arrive(command: &Command) -> bool {
             | Command::Locate(_)
             | Command::CountIn(_)
             | Command::LaunchScene(..)
+            | Command::PlayLines(_)
+            | Command::LeaveOrder
             | Command::PrepareSlot(..)
             | Command::StartGrid
             | Command::BackToArrangement

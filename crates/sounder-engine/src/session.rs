@@ -375,6 +375,9 @@ struct SlotNode {
     state: VoiceState,
     /// The gain of the last launch from the launch velocity.
     gain: f32,
+    /// Tells if the clip starts again at each pass of its line in the order
+    /// mode: it is no loop that fits into the line.
+    restarts: bool,
 }
 
 /// The session clips of one track.
@@ -417,6 +420,8 @@ pub(crate) struct SessionLane {
     samples_per_tick: f64,
     /// The tick of the follow action of the clip that plays, or `None`.
     follow_at: Option<Follow>,
+    /// Tells if the lines play in order: the follow actions and legato rest.
+    in_order: bool,
     /// The state of the random numbers for follow actions.
     random: u32,
     /// Tells if the status changed since the last report.
@@ -461,6 +466,7 @@ impl SessionLane {
                     launch: slot.launch,
                     state: VoiceState::Idle,
                     gain: 1.0,
+                    restarts: false,
                 })
             })
             .collect();
@@ -484,6 +490,7 @@ impl SessionLane {
             generation: None,
             samples_per_tick: 1.0,
             follow_at: None,
+            in_order: false,
             // Any odd value works. Each track gets its own sequence from its ID.
             random: track.id.0.wrapping_mul(0x9E37_79B9) | 1,
             dirty: true,
@@ -691,6 +698,7 @@ impl SessionLane {
         self.looped_at = old.looped_at;
         self.samples_per_tick = old.samples_per_tick;
         self.random = old.random;
+        self.in_order = old.in_order;
         self.dirty = true;
 
         let map = |index: Option<usize>| {
@@ -931,6 +939,38 @@ impl SessionLane {
             ..Pending::new(action, at)
         });
         self.dirty = true;
+    }
+
+    /// Set for each slot if its clip starts again at each pass of its line.
+    /// Slots without a value do not change.
+    pub(crate) fn set_restarts(&mut self, restarts: impl Iterator<Item = bool>) {
+        for (slot, restarts) in self.slots.iter_mut().zip(restarts) {
+            if let Some(node) = slot {
+                node.restarts = restarts;
+            }
+        }
+    }
+
+    /// Follow the order mode of the lines. The follow actions rest in it.
+    pub(crate) fn set_in_order(&mut self, on: bool) {
+        self.in_order = on;
+        if on {
+            self.follow_at = None;
+        }
+    }
+
+    /// The line `slot` starts its next pass at `tick`: a clip that does not
+    /// loop into it starts again. A clip of another line and an action of the
+    /// user that waits do not change.
+    pub(crate) fn repeat_at(&mut self, slot: usize, tick: f64, generation: u64) {
+        let node = self.slots.get(slot).and_then(Option::as_ref);
+        if node.is_some_and(|n| n.restarts)
+            && self.playing.is_none_or(|playing| playing == slot)
+            && self.pending.is_none()
+            && self.recording.is_none()
+        {
+            self.launch_at(slot, Some(tick), generation, FULL_VELOCITY);
+        }
     }
 
     /// The scene launch that [`SessionLane::launch_at`] queued fires at `tick`:
@@ -1378,12 +1418,12 @@ impl SessionLane {
             .playing
             .and_then(|i| self.slots.get(i)?.as_ref())
             .is_some_and(|n| n.state == VoiceState::Playing);
-        let since = self.since;
+        let (since, in_order) = (self.since, self.in_order);
         let samples_per_tick = self.samples_per_tick;
         let Some(node) = self.slots.get_mut(slot).and_then(Option::as_mut) else {
             return;
         };
-        let start = if launch.legato && node.launch.legato && others_play {
+        let start = if launch.legato && node.launch.legato && others_play && !in_order {
             since
         } else {
             tick
@@ -1391,7 +1431,7 @@ impl SessionLane {
         node.gain = node.launch.velocity_gain(launch.velocity);
         node.player.launch(start, node.gain);
         node.state = VoiceState::Playing;
-        self.follow_at = node.launch.follow.and_then(|follow| {
+        self.follow_at = node.launch.follow.filter(|_| !in_order).and_then(|follow| {
             let time = if follow.linked {
                 node.player.length(samples_per_tick).0
             } else {

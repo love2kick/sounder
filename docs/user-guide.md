@@ -738,6 +738,8 @@ button, the scene buttons and the track button.
 | + Scene              | Add a scene at the bottom (Ctrl+Shift+I). A new project (Ctrl+N) starts with one scene. |
 | Capture scene        | Capture and insert scene: a new scene below the selected scene gets a copy of each clip that plays now. |
 | Scene keys           | The keys for the scenes, and MIDI learn for the buttons "launch the selected scene", "scene up" and "scene down". |
+| ▶ In order (over the scenes) | Play the lines in order (see [Lines make the song](#lines-make-the-song)). |
+| Make song (over the scenes) | Copy all lines into the arrangement (see [Lines make the song](#lines-make-the-song)). |
 | + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
 | Mixer row            | Show a row under the grid with a small volume slider and a pan slider for each track column. Right-click a slider for MIDI learn. Double-click the pan slider: center. |
 | Track header         | Click: select the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
@@ -756,7 +758,9 @@ clips that play together, for example the intro or a verse. A line is a scene.
 of the line. New clips and recordings get this length.
 
 - Click the text to change it: "Longest clip", or 1, 2, 4, 8, 16 or 32 bars. The
-  scene menu has the same list under "Length". One Ctrl+Z takes a change back.
+  scene menu has the same list under "Length and repeats". One Ctrl+Z takes a change back.
+- "Repeats" in the same menu tells how many times the line plays in order and in the song (×1 to
+  ×8). The text then shows it: "4 bars ×2".
 - "Longest clip" is the default. The line has the length of its longest clip, in whole
   bars. An empty line has 4 bars.
 - A length that you set stays, and its text is brighter. It cuts no clip: a clip
@@ -814,10 +818,9 @@ recording".
 head of the track into the slot. The item is off when the track has no clip
 at the play head.
 
-"Copy to the arrangement at the play head" puts one pass of the clip on the
-timeline of its track, at the play position. The scene menu has the same item
-for all clips of the scene. The copies replace the timeline clips in their
-range, the Arrangement view selects them, and one Ctrl+Z takes them back.
+"To the arrangement, at the end" and "To the arrangement, at the play head" copy the clip,
+or all selected clips, to the timeline (see [Into the arrangement](#into-the-arrangement)).
+A cell of a group track has only ■: a group has no clips.
 
 When the selected scene has no clips, Space tells you so: "Line 1 has no clips.
 Click + in a cell." When the full grid is empty and the arrangement has clips,
@@ -890,10 +893,26 @@ The scene button of a free row: a click on the number makes the row a
 scene and selects it. A click on ▷ makes the row a scene and launches it:
 all clips stop. When the transport is stopped, nothing starts. Each new set of scenes is one undo step.
 
-The scene menu: "Launch", "Select", "Insert scene above", "Insert scene
-below", "Duplicate scene" (with its clips), "Move up", "Move down",
-"Rename…", "Length", "Color", "Tempo, time signature and follow action…", "MIDI learn:
-launch this scene" and "Remove scene". All scene edits are undo steps.
+**Names.** The first free row has "+ line…": a click shows the names Intro, Verse, Build,
+Chorus, Drop, Break and Outro, and "Other name…" for your own text. A name that another line
+has gets a number: "Verse 2". The names go to the locators of the song.
+
+The scene menu:
+
+| Item | Function |
+|------|----------|
+| Launch | Launch the line. It plays in a loop and does not go to the next line. |
+| Play in order from here | See [Lines make the song](#lines-make-the-song). |
+| Rename | A name of the list, or "Other name…". |
+| Length and repeats, Color | The length, the repeats and the color of the line. |
+| Duplicate | A copy with all clips below the line: "Verse 2" from "Verse". |
+| Insert above, Insert below | A new line with a name of the list, or without a name. |
+| Move up, Move down | Move the line with its clips. |
+| To the arrangement, at the end or at the play head | See [Into the arrangement](#into-the-arrangement). |
+| Delete | Remove the line with its clips. |
+| More | "Tempo, time signature and follow action…" and "MIDI learn: launch this scene". |
+
+All scene edits are undo steps.
 
 The name of the selected scene is highlighted. The launch button tells the
 state: ▷ stopped, ◌ queued (fills up), ▶ the last launched scene. The tempo
@@ -907,6 +926,66 @@ Scene settings ("Tempo, time signature and follow action…"):
   the scene. The clips of the scene start with the new tempo. The tempo of the
   song does not change: "Back to the Arrangement" gives it back.
 - **Follow action**: see the next section.
+
+### Lines make the song
+
+Line 1 is the intro, line 2 the verse, line 3 the chorus. Hear them as a song, then make the
+song:
+
+1. Set the repeats of each line: click the small text under its name.
+2. Click "▶ In order" over the scenes. Each line plays its length and its repeats, then the next
+   line starts, exactly on the bar. The last line stops the playback. Lines without clips are
+   left out.
+3. Click "Make song". Sounder copies the lines one after the other into the arrangement and
+   shows it.
+
+**In order.** The line that plays shows its pass ("2/4"), and the line after it shows "next".
+
+- While a line plays, a click on "▶ In order" goes on in order from this line. From stop, the
+  order starts at the first line. "Play in order from here" in the scene menu starts at a line.
+- A second click ends the order, and the music does not stop: the line goes on in a loop.
+- A launch of another line during the order goes on in order from that line.
+- The follow actions of the lines and clips do not act during the order. They stay in the project
+  and act again after it. A recording into a slot ends the order.
+
+**Make song.** Each line gets a locator with its name, so the section bar shows the parts. The
+line also brings its tempo and its time signature. If the arrangement is not empty, a window asks:
+
+- "At the end" (the default): the lines come after the last clip.
+- "Replace the arrangement": the window tells what goes away. Ctrl+Z brings it back.
+
+The Session keeps its lines.
+
+### Into the arrangement
+
+All that you make in the Session can go into the arrangement:
+
+| What | How |
+|------|-----|
+| One clip, or the selected clips | The slot menu, or a drag. One clip gives one pass. A selection fills the length of its lines, one line after the other. |
+| One line | The scene menu, or a drag of the scene name. |
+| All lines | "Make song". |
+| What you play | "● Record to the arrangement" (Ctrl+R). |
+
+For a drag, hold the clip or the scene name over the tab "Arrangement" until the view opens, then
+drop it on the timeline. A line starts on the nearest bar line.
+
+- The copies replace the clips in their range. A line clears its range on all tracks, because a
+  track with an empty slot is silent in the line. One Ctrl+Z takes all back.
+- The arrangement sounds like the grid: a short loop repeats to the end of its line, and a loop
+  that does not fit is cut there. A clip that plays one time plays one time.
+- All values go along: notes, steps, controllers, envelopes, gain, transpose, reverse, warp,
+  color and name. The launch settings of a slot (mode, grid, legato, velocity, follow action) have
+  no function on the timeline.
+- The grid does not read the song automation. Thus the automation in the range gets the values of
+  the knobs, and the message tells it. The automation before and after the range stays.
+- The tempo and the time signature of a line go along with a full line, not with single clips.
+- A frozen track in the range gives a message, and nothing changes.
+
+**The way back.** Right-click a block of the section bar and click "To the Session": the section
+becomes a new line with one clip for each track. The MIDI clips of a track become one clip. An
+audio loop that fills the section keeps its file, other audio becomes one new file. The
+automation of a track becomes the envelopes of its clip. The arrangement does not change.
 
 ### Follow actions
 
@@ -1263,7 +1342,8 @@ block for each section. Without locators the bar tells how to add them.
 - Click a block to select the section. Delete then removes it with its time: the later
   sections move earlier. Esc clears the selection.
 - Double-click a block to loop the section.
-- Right-click a block for "Loop this", "Duplicate section" and "Delete section".
+- Right-click a block for "Loop this", "Duplicate section", "Delete section" and "To the Session"
+  (a line of the Session from the section, see [Into the arrangement](#into-the-arrangement)).
 
 Each edit is one undo step. All content of the time range moves: the clips and the take lanes of all
 tracks (also of folded and hidden tracks), the automation of the tracks, the return tracks and the master, the
@@ -5121,6 +5201,10 @@ Session. `<SCENE>` is a scene number from 1:
 | `capture`                        | Make a new scene below the selected scene from the clips that play. |
 | `scenes`                         | Show the scene settings and the clip launch settings.       |
 | `scenelength <SCENE> <BARS>\|auto` | The length of a scene (1 to 128 bars): new clips and recordings get it. `auto`: its longest clip. |
+| `scenerepeats <SCENE> <TIMES>`   | How many times a scene plays in order and in the song (1 to 32). |
+| `playlines [SCENE]\|off`         | Play the scenes in order from a scene, or on from the scene that plays. `off`: end the order, the scene goes on in a loop. |
+| `tosong all\|<SCENE> [end\|replace\|<BAR>]` | Copy all scenes or one scene into the arrangement: at the end (the default), at a bar, or in place of the arrangement. |
+| `sectiontoscene <SECTION>`       | Make a scene from a section of the song (1 is the first section). |
 | `scenetempo <SCENE> <BPM>\|off`  | The tempo that a launch of the scene sets.                  |
 | `samplewarp <TRACK> on\|off\|<BPM>` | The first sample of a sampler follows the project tempo (on: its tempo from the name, the beat or the length). |
 | `cue on\|off\|<DB>`              | The browser preview plays on the outputs 3 and 4 with a volume in dB. |
@@ -5250,7 +5334,7 @@ MIDI:
 | `step <CLIP> <PAD> <STEP> [VEL]` | Set a step of a drum clip (velocity 0 clears it), for example `step 11:2 1 5`. |
 | `steps <CLIP>`                   | Show the steps of a drum clip: `x` is a step, `X` an accent. |
 | `noterepeat <TRACK> <GRID\|off>` | Repeat the held live notes of a track at each step of the grid (1/32 to 1/2) while the transport plays, or stop the repeat. |
-| `totimeline <TRACK> <SCENE> <BAR> [TIMES]` | Copy the MIDI clip of a slot to the timeline.   |
+| `totimeline <TRACK> <SCENE> <BAR> [TIMES]` | Copy the clip of a slot to the timeline.        |
 | `learn <TRACK> <N>`, `learn off` | Connect the next MIDI controller to instrument parameter N, or stop the wait. |
 | `learned`                        | Show the MIDI learn connections.                          |
 
@@ -5501,13 +5585,15 @@ during the call. The description of each tool names the main fields of
 | `notes_generate` | Fill a clip or a range with a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. |
 | `scale_set` | Set or remove the project scale. |
 | `clip_groove` | Play a MIDI clip with a groove of the groove pool (live groove), or remove it. |
-| `scene_set` | Change a scene: `name`, `bars` (its length, 0 for its longest clip), `tempo` (0 for none) and `signature` (`3/4`, or `off`). `project_info` gives the tempo and the time signature of each scene. |
+| `scene_set` | Change a scene: `name`, `bars` (its length, 0 for its longest clip), `repeats` (how many times it plays in order and in the song), `tempo` (0 for none) and `signature` (`3/4`, or `off`). `project_info` gives the tempo and the time signature of each scene. |
 | `sampler_warp` | Make a sample of a sampler follow the project tempo: `on` (the tempo from the file name, the beat or the length), `bpm` (the original tempo), `mode` (the warp mode), `on: false` for its own speed. `sample` selects a zone sample (1 is the first). |
 | `clip_warp` | Turn warp of an audio clip or a session slot on or off, set the original tempo (`bpm`) or the length in bars (`bars`) and the warp mode. `quantize` ("1/4" to "1/32") with `strength` (0 to 100 %) puts the hits of a timeline clip on the grid. `project_info` gives `warp_bpm`, `warp_mode` and `warp` (one line for people) of each audio clip. |
 | `track_input` | Set the input monitor of a track, record the master output on an audio track (resampling), or let a MIDI track play the notes of another MIDI track (`midi_from_track`). |
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
 | `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |
-| `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. A launch makes the arrangement silent on all tracks. `transport` with `play` plays the arrangement again. |
+| `scenes_to_arrangement` | Make the song from the scenes: one after the other into the arrangement, with repeats, locators and tempo. `scenes` selects some scenes, `tracks` only the clips of some tracks. `bar` is the place (without it: the end of the song), `replace: true` removes the arrangement first. |
+| `section_to_scene` | Make a new scene from a section of the song, with one clip for each track. |
+| `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. `in_order: true` plays the scenes in order, from `scene` on, and `in_order: false` ends the order. A launch makes the arrangement silent on all tracks. `transport` with `play` plays the arrangement again. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
 | `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |

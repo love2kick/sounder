@@ -61,6 +61,8 @@ use sounder_model::{
     Quantization, Section, TimelineClip, TimelineContent, TrackModel,
 };
 
+use crate::controller::{ArrangePlace, GridPart};
+
 use super::actions::{Action, EditAction, RangeEdit, SectionEdit};
 use sounder_ui::widgets::level_bar;
 
@@ -401,6 +403,10 @@ pub struct ArrangementUi {
     /// Tells if the next frame zooms to the full song: a project that opened
     /// with no saved view.
     fit_song: bool,
+    /// The range that the next frame zooms to (see [`Self::show_range_soon`]).
+    show_range: Option<(f64, f64)>,
+    /// The number of Session slots that the user drags: a drop copies all of them.
+    pub dragged_cells: usize,
 }
 
 /// A time selection on one or more tracks.
@@ -458,6 +464,8 @@ impl Default for ArrangementUi {
             start: 0.0,
             show_start: true,
             fit_song: false,
+            show_range: None,
+            dragged_cells: 0,
             selected_track: None,
             drag: None,
             loop_drag: None,
@@ -724,14 +732,27 @@ impl ArrangementUi {
         self.scroll = start.max(0.0);
     }
 
+    /// Zoom to the range from `start` to `end` (ticks) in the next frame that
+    /// shows the view. "Follow" keeps its state.
+    pub fn show_range_soon(&mut self, start: f64, end: f64) {
+        self.show_range = Some((start, end));
+    }
+
     /// Zoom to the full song in the next frame that shows the view. "Follow"
     /// keeps its state. A project with no clips keeps the zoom.
     pub fn fit_song_soon(&mut self) {
         self.fit_song = true;
     }
 
-    /// Do the zoom of [`Self::fit_song_soon`], when the size of the timeline is known.
+    /// Do the zoom of [`Self::fit_song_soon`] or [`Self::show_range_soon`], when
+    /// the size of the timeline is known.
     fn fit_song_now(&mut self, controller: &Controller) {
+        if let Some((start, end)) = self.show_range.take() {
+            let follow = self.follow;
+            self.zoom_to(start, end);
+            self.follow = follow;
+            self.fit_song = false;
+        }
         if !std::mem::take(&mut self.fit_song) {
             return;
         }
@@ -834,7 +855,7 @@ impl ArrangementUi {
     }
 
     /// The selected clips: the main selection and the clips that Ctrl+click added.
-    fn selection(&self) -> Vec<ClipId> {
+    pub(super) fn selection(&self) -> Vec<ClipId> {
         self.selected
             .into_iter()
             .chain(self.extra.iter().copied())
@@ -1169,7 +1190,7 @@ pub fn show(
                 )
             });
         super::browser::accept_drop(ui, &row, controller, place, actions);
-        slot_drop(ui, controller, &row, track, place, actions);
+        slot_drop(ui, controller, state, &row, track, place, actions);
         // The insert position of a paste: a thin line in the selected row.
         if state.selected_track == Some(track.id)
             && let Some(insert) = state.insert
@@ -1638,12 +1659,13 @@ pub(super) fn warp_factor(half: bool, double: bool) -> Option<f64> {
     }
 }
 
-/// Make the clip row `row` of `track` a target for a slot that the user
-/// drags from the Session view (the payload of the slot cell): a drop puts
-/// a copy of the slot clip at `place`.
+/// Make the clip row `row` of `track` a target for a slot, a block of slots or
+/// a line that the user drags from the Session view: a drop puts a copy of
+/// the slot clip at `place`, and the clips of a block or a line on their tracks.
 fn slot_drop(
     ui: &Ui,
     controller: &Controller,
+    state: &ArrangementUi,
     row: &egui::Response,
     track: &TrackModel,
     place: Place,
@@ -1652,7 +1674,27 @@ fn slot_drop(
     let Place::Timeline(_, tick) = place else {
         return;
     };
+    let at = MusicalPosition::from_ticks(tick, controller.settings().time_signature);
+    super::dnd::target::<super::session::SceneDrag>(ui, row, |line| {
+        let scene = controller.project().scenes().get(line.0);
+        let name = &scene.ok_or("The line is gone.")?.name;
+        Ok(crate::controller::DropPlan {
+            doing: format!("Put line \"{name}\" with all its clips at bar {}", at.bar),
+            done: format!("Line \"{name}\" copied"),
+        })
+    });
+    if let Some(line) = super::dnd::take::<super::session::SceneDrag>(row) {
+        let place = ArrangePlace::At(tick);
+        actions.push(Action::ToArrangement(GridPart::Lines(vec![line.0]), place));
+    }
+    let cells = state.dragged_cells;
     super::dnd::target::<(TrackId, usize)>(ui, row, |&(from, scene)| {
+        if cells > 1 {
+            return Ok(crate::controller::DropPlan {
+                doing: format!("Copy {cells} clips to their tracks at {at}"),
+                done: format!("{cells} clips copied"),
+            });
+        }
         let slot = controller
             .project()
             .slot(from, scene)
@@ -1664,7 +1706,6 @@ fn slot_drop(
                 track.id, track.name
             ));
         }
-        let at = MusicalPosition::from_ticks(tick, controller.settings().time_signature);
         Ok(crate::controller::DropPlan {
             doing: format!(
                 "Copy \"{}\" to {} {} at {at}",

@@ -793,17 +793,27 @@
   },
   {
     "name": "launch",
-    "description": "Launch a scene, or the slot of one track in a scene, in the Session view. Only the clips of the grid play then, in a loop: the arrangement is silent on all tracks until `transport` with `action: play`, or the console command `arrangement`. Answer `result`: a `summary` text only (`result` is empty).",
+    "description": "Launch a scene, or the slot of one track in a scene, in the Session view, or play the scenes in order. Only the clips of the grid play then, in a loop: the arrangement is silent on all tracks until `transport` with `action: play`, or the console command `arrangement`. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "description": "The input of `launch`.",
       "properties": {
+        "in_order": {
+          "description": "`true`: play the scenes in order, from `scene` on, or on from the scene that plays. Each\nscene plays its length and its repeats, and the last one stops the playback. `false`: end\nthe order: the scene that plays goes on in a loop.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "scene": {
-          "description": "The scene (1 is the first scene).",
+          "description": "The scene (1 is the first scene). Only `in_order` works without it.",
           "format": "uint",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "track": {
           "description": "Launch only the slot of this track. Leave it out to launch the whole scene.",
@@ -815,9 +825,6 @@
           ]
         }
       },
-      "required": [
-        "scene"
-      ],
       "title": "LaunchArgs",
       "type": "object"
     }
@@ -2580,7 +2587,7 @@
   },
   {
     "name": "scene_set",
-    "description": "Change a scene: its name, its length in bars, and the tempo and the time signature that its launch sets. Answer `result`: `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`.",
+    "description": "Change a scene: its name, its length in bars, its repeats, and the tempo and the time signature that its launch sets. Answer `result`: `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2599,6 +2606,15 @@
           "description": "A new name.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "repeats": {
+          "description": "How many times the scene plays in order and in the song (1 to 32).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -3133,6 +3149,81 @@
   {
     "name": "section_delete",
     "description": "Delete a section of the song with its time on all tracks. The later sections move earlier. Answer `result`: `sections`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `section_delete`.",
+      "properties": {
+        "section": {
+          "description": "The number of the section in `project_info` (1 is the first section).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "SectionArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "scenes_to_arrangement",
+    "description": "Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator with its name, its tempo and its time signature. The result sounds like the Session. Or copy only the clips of some tracks. One undo step. Answer `result`: `text`, `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `scenes_to_arrangement`.",
+      "properties": {
+        "bar": {
+          "description": "Put them at the start of this bar (1 is the first bar). Without it: at the end of the song.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "replace": {
+          "description": "`true`: remove the full arrangement first (clips, take lanes, automation, locators, tempo\nmap) and start at bar 1. `undo` brings it back.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "scenes": {
+          "description": "The scenes (1 is the first scene) in the order of the song. Leave it out for all scenes.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "tracks": {
+          "description": "Copy only the clips of these tracks, one pass each, without a locator and without the tempo\nof the scenes. Leave it out for full scenes.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "title": "ScenesToArrangementArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "section_to_scene",
+    "description": "Make a new scene from a section of the song, with one clip for each track. The arrangement does not change. Answer `result`: `text`, `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

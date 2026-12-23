@@ -100,7 +100,8 @@ use sounder_engine::{ChannelTarget, DeviceId, Source, TrackId};
 use sounder_model::PROJECT_EXTENSION;
 
 use crate::controller::{
-    ClipRef, Controller, NewTrack, Notice, NoticeKind, bars_text, clips_word, percent,
+    ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind, bars_text,
+    clips_word, percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::project_views::ProjectViews;
@@ -491,6 +492,8 @@ struct SounderApp {
     mixer: MixerUi,
     /// The track or scene that the rename window changes, and the new name.
     rename: Option<(RenameTarget, String)>,
+    /// The question of "Make song" with the chosen place, if it is open.
+    make_song: Option<ArrangePlace>,
     /// The tags of the preset that the save window saves, separated by commas.
     preset_tags: String,
     file: FileUi,
@@ -605,6 +608,7 @@ impl SounderApp {
             detail: detail::DetailUi::default(),
             mixer: MixerUi::default(),
             rename: None,
+            make_song: None,
             preset_tags: String::new(),
             file: FileUi::default(),
             settings,
@@ -1725,9 +1729,20 @@ impl SounderApp {
                 field.request_focus();
             }
             let enter = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            if let RenameTarget::Scene(scene) = *target {
+                ui.horizontal(|ui| {
+                    for line in sounder_model::LINE_NAMES {
+                        let hint = "Take this name. A name that another line has gets a number.";
+                        if ui.small_button(line).hint(hint).clicked() {
+                            actions.push(Action::NameScene(scene, line.to_owned()));
+                            done = true;
+                        }
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 apply = ui.button("OK").clicked() || enter;
-                done = ui.button("Cancel").clicked()
+                done |= ui.button("Cancel").clicked()
                     || ui.input(|input| input.key_pressed(Key::Escape));
             });
         });
@@ -1750,6 +1765,81 @@ impl SounderApp {
         }
         if apply || done {
             self.rename = None;
+        }
+    }
+
+    /// Copy a part of the grid into the arrangement, show the Arrangement view
+    /// with the new clips selected, and tell what was made.
+    fn copy_grid_part(
+        &mut self,
+        controller: &mut Controller,
+        part: &GridPart,
+        place: ArrangePlace,
+    ) {
+        match controller.copy_to_arrangement(part, place) {
+            Ok(arranged) => {
+                self.activate_tab(controller, View::Arrangement.tab());
+                self.arrangement.clear_selection();
+                self.arrangement.select_pasted(&arranged.clips);
+                if arranged.lines > 0 {
+                    self.arrangement
+                        .show_range_soon(arranged.start, arranged.end);
+                }
+                self.show_done(arranged.text);
+            }
+            Err(text) => self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            }),
+        }
+    }
+
+    /// Show the question of "Make song" for a song with an arrangement: at the
+    /// end, or in place of the arrangement. Enter or OK does it.
+    fn make_song_window(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &Controller,
+        actions: &mut Vec<Action>,
+    ) {
+        let Some(place) = &mut self.make_song else {
+            return;
+        };
+        let Some(content) = controller.arrangement_content() else {
+            self.make_song = None;
+            return;
+        };
+        let bar = controller.tick_bar(controller.song_end());
+        let (mut ok, mut done) = (false, false);
+        egui::Modal::new(egui::Id::unique("make song")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.heading("Make the song from the lines");
+            ui.label("The lines go into the arrangement one after the other, each with its repeats and a locator.");
+            ui.add_space(6.0);
+            ui.radio_value(place, ArrangePlace::End, format!("At the end, from bar {bar}"))
+                .hint("The arrangement stays. The lines come after it.");
+            ui.radio_value(place, ArrangePlace::Replace, "Replace the arrangement")
+                .hint("The lines start at bar 1. The clips in the Session stay.");
+            // The text always has its place: a choice moves no control.
+            let text = format!("Replace removes {content}. Ctrl+Z brings it back.");
+            if *place == ArrangePlace::Replace {
+                ui.label(text);
+            } else {
+                ui.weak(text);
+            }
+            ui.add_space(6.0);
+            let (enter, escape) =
+                ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+            ui.horizontal(|ui| {
+                ok = ui.button("Make song").clicked() || enter;
+                done = ui.button("Cancel").clicked() || escape;
+            });
+        });
+        if ok {
+            actions.push(Action::ToArrangement(GridPart::AllLines, *place));
+        }
+        if ok || done {
+            self.make_song = None;
         }
     }
 
@@ -3060,6 +3150,10 @@ impl eframe::App for SounderApp {
                 )
             }
             Some(View::Arrangement) => {
+                let dragged = egui::DragAndDrop::payload::<(TrackId, usize)>(ui.ctx());
+                self.arrangement.dragged_cells = dragged.map_or(0, |cell| {
+                    self.session.dragged_cells(&controller, *cell).len()
+                });
                 self.arrangement.show_start =
                     self.settings.saved().space_start == SpaceStart::Marker;
                 arrangement::show(
@@ -3187,6 +3281,7 @@ impl eframe::App for SounderApp {
             actions.push(Action::RemoveTrack(track));
         }
         self.rename_window(&ctx, &mut actions);
+        self.make_song_window(&ctx, &controller, &mut actions);
         if actions.is_empty() {
             self.note_idle_keys(&ctx, &controller);
         }
@@ -3510,33 +3605,35 @@ impl eframe::App for SounderApp {
                     }
                     continue;
                 }
-                Action::CopyToArrangement(ref slots) => {
-                    let at = controller.settings().position;
-                    let tempo = controller.settings().tempo;
-                    match controller.copy_slots_to_arrangement(slots, at) {
-                        Ok(ids) => {
-                            let clips: Vec<_> = ids
-                                .iter()
-                                .filter_map(|&id| {
-                                    let (track, clip) = controller.project().clip(id)?;
-                                    Some((track, id, clip.start(), clip.end(tempo)))
-                                })
-                                .collect();
-                            self.arrangement.select_pasted(&clips);
-                            let bar = sounder_core::time::MusicalPosition::from_ticks(
-                                at,
-                                controller.settings().time_signature,
-                            )
-                            .bar;
-                            let count = clips.len();
-                            let noun = if count == 1 { "clip" } else { "clips" };
-                            self.add_notice(Notice {
-                                kind: NoticeKind::Info,
-                                text: format!(
-                                    "Copied {count} {noun} to the arrangement at bar {bar}. \
-                                     Tab shows the Arrangement view. Ctrl+Z takes it back."
-                                ),
-                            });
+                Action::ToArrangement(ref part, place) => {
+                    self.copy_grid_part(&mut controller, part, place);
+                    continue;
+                }
+                Action::SlotToTrack(from, track, at) => {
+                    let cells = self.session.dragged_cells(&controller, from);
+                    let part = if cells.len() > 1 {
+                        GridPart::Cells(cells)
+                    } else {
+                        GridPart::CellOnTrack(from, track)
+                    };
+                    self.copy_grid_part(&mut controller, &part, ArrangePlace::At(at));
+                    continue;
+                }
+                Action::OpenMakeSong => {
+                    if controller.arrangement_content().is_some() {
+                        self.make_song = Some(ArrangePlace::End);
+                    } else {
+                        let part = GridPart::AllLines;
+                        self.copy_grid_part(&mut controller, &part, ArrangePlace::Replace);
+                    }
+                    continue;
+                }
+                Action::SectionToLine(section) => {
+                    match controller.section_to_line(section) {
+                        Ok(line) => {
+                            self.activate_tab(&controller, View::Session.tab());
+                            self.session.show_scene(&controller, line.scene);
+                            self.show_done(line.text);
                         }
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,

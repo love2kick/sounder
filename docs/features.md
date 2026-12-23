@@ -19,7 +19,8 @@ works inside.
 
 - **Session view**: a grid of clip slots and scenes. Launch modes, launch
   grids, follow actions, legato, scene tempo and time signature. Each line has a length:
-  new clips get it, and a recording ends by itself and loops.
+  new clips get it, and a recording ends by itself and loops. The lines play in order with their
+  repeats, and one click makes the song from them. A section of the song can become a line again.
 - **Arrangement view**: a timeline with clips, time selection, split, trim,
   ripple edits, locators, a section bar for the song form, tempo points, loop, scrub and an overview strip.
   Arrangement recording of the audio input and of the session clips.

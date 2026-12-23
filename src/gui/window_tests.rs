@@ -26,6 +26,7 @@ use crate::settings::Theme;
 
 mod cells;
 mod grid_play;
+mod lines;
 mod pad_mutes;
 mod settings_tabs;
 mod shapers;
@@ -2687,7 +2688,7 @@ fn a_stop_with_follow_and_fit_show_the_start() {
     assert_eq!(harness.state().arrangement.scroll, 0.0);
 }
 
-/// W-030 step 7: "Copy to the arrangement at the play head" in the scene menu
+/// W-030 step 7: "To the arrangement, at the play head" in the scene menu
 /// puts the clips of the scene on the timeline, and one Ctrl+Z takes them back.
 #[test]
 fn the_scene_menu_copies_its_clips_to_the_arrangement() {
@@ -2714,7 +2715,7 @@ fn the_scene_menu_copies_its_clips_to_the_arrangement() {
             1,
         ),
     );
-    click_label(&mut harness, "Copy to the arrangement at the play head");
+    click_label(&mut harness, "To the arrangement, at the play head");
     frames(&mut harness, 2);
     // The copies start at the play head (bar 1) and replace the clips there.
     let at_start = controller(&harness)
@@ -2729,7 +2730,10 @@ fn the_scene_menu_copies_its_clips_to_the_arrangement() {
         })
         .count();
     assert_eq!(at_start, slots);
-    assert!(shows_text(&harness, &format!("Copied {slots} clips")));
+    assert!(shows_text(
+        &harness,
+        &format!("Line \"{scene}\" is in the arrangement: {slots} clips")
+    ));
     press_key(&mut harness, Key::Z, Modifiers::COMMAND);
     frames(&mut harness, 2);
     assert_eq!(timeline_clip_count(&harness), before);

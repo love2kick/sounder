@@ -9,6 +9,7 @@ use std::io;
 use std::path::Path;
 
 use sounder_core::buffer::AudioBuffer;
+use sounder_core::midi::ControlPoint;
 use sounder_dsp::onset;
 use sounder_engine::{ClipPlayer, TransportFrame};
 use sounder_io::export::{WavExport, WavFormat};
@@ -85,9 +86,11 @@ pub fn render_range(
 }
 
 /// Give one MIDI clip with the notes of the MIDI clips from `start` to `end`
-/// ticks, as they play (loops repeat). Notes that start in the range stay.
+/// ticks, as they play (loops repeat). Notes and controller values that start
+/// in the range stay.
 pub fn merge_midi(clips: &[TimelineClip], start: f64, end: f64, tempo: f64) -> MidiClip {
     let mut notes = Vec::new();
+    let mut controls = Vec::new();
     for clip in clips {
         let TimelineContent::Midi(midi) = &clip.content else {
             continue;
@@ -109,6 +112,15 @@ pub fn merge_midi(clips: &[TimelineClip], start: f64, end: f64, tempo: f64) -> M
                     });
                 }
             }
+            for control in midi.clip.controls().iter().filter(|c| c.tick >= first) {
+                let at = pass_start + control.tick;
+                if at >= clip_start.max(start) && at < clip_end {
+                    controls.push(ControlPoint {
+                        tick: at - start,
+                        ..*control
+                    });
+                }
+            }
             if !midi.clip.looped {
                 break;
             }
@@ -121,7 +133,7 @@ pub fn merge_midi(clips: &[TimelineClip], start: f64, end: f64, tempo: f64) -> M
         }
     }
     notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
-    MidiClip::new(notes, end - start, false)
+    MidiClip::new(notes, end - start, false).with_controls(controls)
 }
 
 /// Give the start frames of the slices of the source content of `audio` (in

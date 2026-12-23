@@ -118,6 +118,11 @@ impl Controller {
             let _ = self.project.set_slot(track, scene, None);
         }
         graph.set_tempo_timeline(&self.tempo_timeline(f64::from(rate)));
+        graph.set_line_times(
+            &self.project,
+            self.settings.tempo,
+            self.settings.time_signature,
+        );
         let mut inputs = self.midi.input_names();
         inputs.resize(usize::from(KEYBOARD_PORT), String::new());
         inputs.push(KEYBOARD_PORT_NAME.to_owned());

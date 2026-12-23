@@ -13,11 +13,9 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_core::input::InputLink;
 use sounder_engine::{BlockStatus, LaneStatus, MAX_RESAMPLE, ResampleSet, ResampleSource, TrackId};
 use sounder_io::record::{AudioRecorder, QueueRecorder, RecordOutput, RecordingResult};
-use sounder_model::automation::lane_or_insert;
 use sounder_model::{
-    AudioTimelineClip, AutomationOwner, AutomationPoint, ClipId, ClipSource, ClipTempo,
-    MIN_CLIP_TICKS, MidiArrangementClip, Monitor, POINT_EPSILON, Project, SlotClip, TimelineClip,
-    TimelineContent, WARP_TEMPO_RANGE,
+    AudioTimelineClip, ClipId, ClipSource, ClipTempo, LinePlace, MIN_CLIP_TICKS, Monitor, Project,
+    SlotClip, TimelineClip, TimelineContent, WARP_TEMPO_RANGE,
 };
 
 use super::scenes::{keys_scene_map, scene_keys};
@@ -849,9 +847,9 @@ impl Controller {
     /// other timeline clips, then the other slots.
     fn warp_jobs(&self) -> Vec<WarpNeed> {
         // A warped timeline clip follows the tempo map over its length. A
-        // slot clip has no place on the timeline: it renders for the tempo now.
+        // slot clip has no place on the timeline: it renders for its line.
         let timeline = self.tempo_timeline(48_000.0);
-        let slot_tempo = ClipTempo::constant(self.play_tempo());
+        let play_tempo = ClipTempo::constant(self.play_tempo());
         let position = self.settings.position;
         let mut jobs = Vec::new();
         let mut add = |priority, target, audio: &AudioTimelineClip, tempo: ClipTempo| {
@@ -882,7 +880,8 @@ impl Controller {
                     });
                     let priority = if playing { PLAYING } else { SLOT };
                     let target = WarpTarget::Slot(track.id, scene);
-                    add(priority, target, audio, slot_tempo.clone());
+                    let tempo = ClipTempo::constant(self.slot_tempo(track.id, scene));
+                    add(priority, target, audio, tempo);
                 }
             }
         }
@@ -891,10 +890,26 @@ impl Controller {
                 SLOT,
                 WarpTarget::Sample(track, index),
                 &audio,
-                slot_tempo.clone(),
+                play_tempo.clone(),
             );
         }
         jobs
+    }
+
+    /// The tempo in BPM that a slot clip plays with: now, if it plays, else the
+    /// tempo that its line sets, or that of the song or the grid. The warp
+    /// render of the clip is for this tempo.
+    pub fn slot_tempo(&self, track: TrackId, scene: usize) -> f64 {
+        let plays = |lane: &sounder_engine::LaneStatus| lane.playing == Some(scene);
+        if self.session.get(&track).is_some_and(plays) {
+            return self.play_tempo();
+        }
+        let own = (self.project.scenes().get(scene)).and_then(|line| line.tempo);
+        own.unwrap_or_else(|| match self.line_order() {
+            // In order, a line without a tempo plays with that of the song.
+            Some(_) => self.settings.tempo,
+            None => self.play_tempo(),
+        })
     }
 
     /// Start the render of each clip with warp or a transpose that has no
@@ -1021,7 +1036,6 @@ impl Controller {
             let source = Arc::as_ptr(&original) as usize;
             let original = ClipSource::Memory(original);
             let timeline = self.tempo_timeline(48_000.0);
-            let slot_tempo = ClipTempo::constant(self.play_tempo());
             // A render for an old tempo or old settings is not used: a newer render comes.
             let fits = |audio: &AudioTimelineClip, tempo: &ClipTempo| {
                 audio.render_key_for(&stretched.tempo) == stretched.key
@@ -1044,8 +1058,9 @@ impl Controller {
                     }
                 }
                 for (scene, slot) in track.slots.iter().enumerate() {
+                    let tempo = ClipTempo::constant(self.slot_tempo(track.id, scene));
                     if let Some(audio) = slot.as_ref().and_then(|s| s.clip.audio())
-                        && (WarpTarget::Slot(track.id, scene) == target || fits(audio, &slot_tempo))
+                        && fits(audio, &tempo)
                     {
                         targets.push(WarpTarget::Slot(track.id, scene));
                     }
@@ -1068,7 +1083,7 @@ impl Controller {
                         WarpTarget::Slot(track, scene) => {
                             if let Some(slot) = project.slot_mut(track, scene)
                                 && let SlotClip::Audio(audio) = &mut slot.clip
-                                && fits(audio, &slot_tempo)
+                                && audio.render_key_for(&stretched.tempo) == stretched.key
                             {
                                 audio.stretched = Some(stretched.clone());
                                 changed = true;
@@ -1548,180 +1563,32 @@ impl Controller {
         let Some(model) = self.project.slot(track, slot).cloned() else {
             return;
         };
-        let content = match &model.clip {
-            SlotClip::Audio(clip) => {
-                // The arrangement clip keeps the warp settings of the slot.
-                let mut audio = AudioTimelineClip {
-                    stretched: None,
-                    ..clip.clone()
-                };
-                audio.clip.params.start = since;
-                if audio.clip.params.looped {
-                    audio.clip.params.loop_length = end - since;
-                }
-                TimelineContent::Audio(audio)
-            }
-            SlotClip::Midi(clip) => TimelineContent::Midi(MidiArrangementClip {
-                clip: Arc::clone(clip),
-                start: since,
-                length: end - since,
-                offset: 0.0,
-            }),
+        let place = LinePlace {
+            start: since,
+            length: end - since,
+            repeats: 1,
+            tempo,
         };
+        let Some(owner) = self.project.track(track) else {
+            return;
+        };
+        let hold = |target| super::sections::holds(Some(owner), &owner.devices, target);
+        let clips = model.timeline_clips(&place, &hold);
         self.checkpoint("Record session", None);
         let map = self.tempo_timeline_48k();
         self.project.clear_range(track, start, end, &map);
-        if let Some(id) =
-            self.project
-                .add_clip(track, model.name.clone(), model.file.clone(), content)
-        {
-            // A one-shot clip that is shorter than the range keeps its own length.
-            self.project.change_clip(id, |clip| {
-                if clip.end(tempo) > end {
-                    clip.trim_end(end, tempo);
-                }
-                if start > since {
-                    clip.trim_start(start, tempo);
-                }
-            });
-        }
-        self.capture_envelopes(track, &model, since, (start, end));
-        self.rebuild_graph();
-    }
-
-    /// Copy session clips to the arrangement at the tick `at`, one pass each,
-    /// in one undo step. The clips replace the timeline clips in their range.
-    /// Give the IDs of the new timeline clips.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if no slot of `slots` has a clip.
-    pub fn copy_slots_to_arrangement(
-        &mut self,
-        slots: &[(TrackId, usize)],
-        at: f64,
-    ) -> Result<Vec<ClipId>, String> {
-        let models: Vec<(TrackId, sounder_model::SlotModel)> = slots
-            .iter()
-            .filter_map(|&(track, scene)| Some((track, self.project.slot(track, scene)?.clone())))
-            .collect();
-        if models.is_empty() {
-            return Err("The slot is empty. Select a slot with a clip.".into());
-        }
-        self.checkpoint("Copy to the arrangement", None);
-        let ids = models
-            .into_iter()
-            .filter_map(|(track, model)| self.place_slot_clip(track, &model, at))
-            .collect();
-        self.rebuild_graph();
-        Ok(ids)
-    }
-
-    /// Copy the clip of the slot `(from, scene)` to the timeline of `track`
-    /// at the tick `at`, one pass, in one undo step. The track can be another
-    /// track of the same kind. The clip replaces the timeline clips in its
-    /// range. Give the ID of the new timeline clip.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the slot is empty or the clip does not fit the track.
-    pub fn copy_slot_to_track(
-        &mut self,
-        (from, scene): (TrackId, usize),
-        track: TrackId,
-        at: f64,
-    ) -> Result<ClipId, String> {
-        let model = self
-            .project
-            .slot(from, scene)
-            .cloned()
-            .ok_or("The slot is empty. Drag a slot with a clip.")?;
-        let model = self.fitted_slot(model, track)?;
-        self.checkpoint("Copy to the arrangement", None);
-        let id = self.place_slot_clip(track, &model, at);
-        self.rebuild_graph();
-        id.ok_or_else(|| format!("Track {track} is gone. Select another track."))
-    }
-
-    /// Put the clip of a session slot on the timeline of `track` at the
-    /// tick `at` (one pass) with its clip envelopes, without an undo step.
-    /// The clip replaces the timeline clips in its range.
-    fn place_slot_clip(
-        &mut self,
-        track: TrackId,
-        model: &sounder_model::SlotModel,
-        at: f64,
-    ) -> Option<ClipId> {
-        let tempo = self.settings.tempo;
-        let at = at.max(0.0);
-        let (content, length) = match &model.clip {
-            SlotClip::Audio(clip) => {
-                let mut audio = AudioTimelineClip {
-                    stretched: None,
-                    ..clip.clone()
-                };
-                audio.clip.params.start = at;
-                let length = clip.content_ticks(tempo);
-                (TimelineContent::Audio(audio), length)
+        for mut clip in clips {
+            if clip.end(tempo) <= start {
+                // A clip that plays one time and ended before the recording.
+                continue;
             }
-            SlotClip::Midi(clip) => {
-                let length = clip.length().max(MIN_CLIP_TICKS);
-                let content = TimelineContent::Midi(MidiArrangementClip {
-                    clip: Arc::clone(clip),
-                    start: at,
-                    length,
-                    offset: 0.0,
-                });
-                (content, length)
+            if start > since {
+                clip.trim_start(start, tempo);
             }
-        };
-        let map = self.tempo_timeline_48k();
-        self.project.clear_range(track, at, at + length, &map);
-        let id = self
-            .project
-            .add_clip(track, model.name.clone(), model.file.clone(), content)?;
-        self.capture_envelopes(track, model, at, (at, at + length));
-        Some(id)
-    }
-
-    /// Copy the clip envelopes of a session clip into the arrangement lanes of
-    /// its track for the range `(start, end)`. The clip started at `since`. A
-    /// looped clip repeats its envelopes at each pass.
-    fn capture_envelopes(
-        &mut self,
-        track: TrackId,
-        slot: &sounder_model::SlotModel,
-        since: f64,
-        (start, end): (f64, f64),
-    ) {
-        let (length, looped) = match &slot.clip {
-            SlotClip::Midi(clip) => (clip.length(), clip.looped),
-            SlotClip::Audio(clip) => (
-                clip.content_ticks(self.settings.tempo),
-                clip.clip.params.looped,
-            ),
-        };
-        let Some(lanes) = self.project.lanes_mut(AutomationOwner::Track(track)) else {
-            return;
-        };
-        for envelope in slot.envelopes.iter().filter(|e| !e.envelope.is_empty()) {
-            let lane = lane_or_insert(lanes, envelope.target);
-            lane.envelope.clear_range(start - POINT_EPSILON, end);
-            let passes = if looped && length > 0.0 {
-                ((end - since) / length).ceil().max(1.0) as u64
-            } else {
-                1
-            };
-            for pass in 0..passes {
-                let offset = since + pass as f64 * length;
-                for point in envelope.envelope.points() {
-                    let tick = point.tick + offset;
-                    if (start..end).contains(&tick) {
-                        lane.envelope.insert(AutomationPoint { tick, ..*point });
-                    }
-                }
-            }
+            clip.id = self.project.new_clip_id();
+            self.project.insert_clip(track, clip);
         }
+        self.rebuild_graph();
     }
 
     /// Import a finished audio recording onto the record tracks, at the
@@ -1942,32 +1809,6 @@ mod tests {
         let id = controller.project.track(track).unwrap().clips[0].id;
         controller.set_warp(id, Some(120.0)).unwrap();
         id
-    }
-
-    #[test]
-    fn slots_copy_to_the_arrangement_at_the_play_head_in_one_undo_step() {
-        use crate::controller::InstrumentChoice;
-        use sounder_model::InstrumentKind;
-        let mut c = offline_controller();
-        let scene = c.add_scene("A");
-        let synth = Some(InstrumentChoice::Builtin(InstrumentKind::Synth2));
-        let a = c.add_track(NewTrack::Midi(synth.clone()), None).unwrap();
-        let b = c.add_track(NewTrack::Midi(synth), None).unwrap();
-        c.insert_midi_clip(a, scene, Some(1)).unwrap();
-        c.insert_midi_clip(b, scene, Some(1)).unwrap();
-        let at = 4.0 * f64::from(sounder_core::time::TICKS_PER_QUARTER);
-        let ids = c
-            .copy_slots_to_arrangement(&[(a, scene), (b, scene)], at)
-            .unwrap();
-        assert_eq!(ids.len(), 2);
-        for (track, id) in [(a, ids[0]), (b, ids[1])] {
-            let (owner, clip) = c.project().clip(id).unwrap();
-            assert_eq!(owner, track);
-            assert_eq!(clip.start(), at);
-        }
-        c.undo().unwrap();
-        assert!(c.project().tracks().iter().all(|t| t.clips.is_empty()));
-        assert!(c.copy_slots_to_arrangement(&[(a, scene + 1)], at).is_err());
     }
 
     /// Wait until no warp render is in progress.
@@ -2713,7 +2554,9 @@ mod tests {
 
     #[test]
     fn session_record_copies_clip_envelopes_for_each_pass() {
-        use sounder_model::{AutomationLane, AutomationTarget, Envelope, MidiClip, SlotModel};
+        use sounder_model::{
+            AutomationLane, AutomationPoint, AutomationTarget, Envelope, MidiClip, SlotModel,
+        };
 
         let mut controller = super::super::offline_controller();
         let track = controller
@@ -2743,12 +2586,10 @@ mod tests {
         controller.settings.position = 3_840.0 + 1_920.0;
         controller.end_arrangement_recording();
 
-        let lanes = controller
-            .project()
-            .lanes(AutomationOwner::Track(track))
-            .unwrap();
+        // The curve stays in the clip, one time for each pass.
+        let lanes = &controller.project().track(track).unwrap().clips[0].envelopes;
         let ticks: Vec<f64> = lanes[0].envelope.points().iter().map(|p| p.tick).collect();
-        assert_eq!(ticks, [3_840.0, 4_320.0, 4_800.0, 5_280.0]);
+        assert_eq!(ticks, [0.0, 480.0, 959.0, 960.0, 1_440.0]);
     }
 
     #[test]

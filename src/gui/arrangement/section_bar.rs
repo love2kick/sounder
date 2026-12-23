@@ -175,6 +175,15 @@ pub(super) fn show(
             }
             if item(
                 ui,
+                "To the Session",
+                "",
+                "Make a line of the Session from the section, with one clip for each track. \
+                 The arrangement does not change.",
+            ) {
+                actions.push(Action::SectionToLine(index));
+            }
+            if item(
+                ui,
                 "Delete section",
                 "Delete",
                 "Remove the section with its time on all tracks. The later sections move earlier.",

@@ -59,7 +59,7 @@ pub use plugins::{
     MissingPlugin, NoPlugins, PluginProvider, instrument_model_params, model_params, plugin_params,
 };
 pub use resample::{MAX_RESAMPLE, ResampleSet, ResampleSource};
-pub use scenes::SceneStatus;
+pub use scenes::{OrderStatus, SceneStatus};
 pub use session::{FULL_VELOCITY, FinishedRecording, LaneStatus, Queued, Source};
 pub use sounder_dsp::loudness::Loudness;
 pub use sounder_model::{

@@ -10,7 +10,11 @@ use super::Controller;
 
 /// Tell if the values of an automation target hold between the points. A
 /// target that is gone does not hold.
-fn holds(track: Option<&TrackModel>, devices: &[DeviceModel], target: AutomationTarget) -> bool {
+pub(super) fn holds(
+    track: Option<&TrackModel>,
+    devices: &[DeviceModel],
+    target: AutomationTarget,
+) -> bool {
     let stepped = |params: &[sounder_dsp::ParamInfo], index: usize| {
         params.get(index).is_some_and(|info| !info.steps.is_empty())
     };

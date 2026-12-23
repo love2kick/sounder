@@ -26,7 +26,7 @@ use sounder_model::{
 };
 
 use super::lines::check_line_bars;
-use super::{Controller, NoticeKind};
+use super::{ArrangePlace, Controller, GridPart, NoticeKind};
 
 /// The time between two updates of the clips of an overdub.
 const OVERDUB_INTERVAL: Duration = Duration::from_millis(200);
@@ -966,36 +966,9 @@ impl Controller {
         bar: u64,
         repeats: u32,
     ) -> Result<(), String> {
-        let clip = self
-            .project
-            .slot(track, scene)
-            .and_then(|slot| slot.clip.midi())
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "The slot of track {track} in scene {} has no MIDI clip.",
-                    scene + 1
-                )
-            })?;
-        let start = sounder_core::time::bar_to_ticks(bar, self.settings.time_signature);
-        let length = clip.length() * f64::from(repeats.max(1));
-        let name = self
-            .project
-            .slot(track, scene)
-            .map_or_else(String::new, |slot| slot.name.clone());
-        self.checkpoint("Put on timeline", None);
-        let content = TimelineContent::Midi(MidiArrangementClip {
-            clip,
-            start,
-            length,
-            offset: 0.0,
-        });
-        self.notice(
-            NoticeKind::Info,
-            format!("Put '{name}' on the timeline at bar {bar}."),
-        );
-        self.project.add_clip(track, name, None, content);
-        self.rebuild_graph();
+        let part = GridPart::CellTimes((track, scene), repeats.max(1));
+        let arranged = self.copy_to_arrangement(&part, ArrangePlace::Bar(bar))?;
+        self.notice(NoticeKind::Info, arranged.text);
         Ok(())
     }
 }

@@ -82,7 +82,7 @@ use super::actions::Action;
 use super::menus;
 use super::theme::Palette;
 use super::track_controls;
-use crate::controller::{ClipRef, Controller, LearnTarget, Place};
+use crate::controller::{ClipRef, Controller, GridPart, LearnTarget, Place};
 use crate::gui::info::Hint;
 
 /// The width of a slot cell in points. Eight track columns and the scene
@@ -94,6 +94,12 @@ const CELL_WIDTH: f32 = 120.0;
 /// note or step picture side by side, then the progress line. Eight lines and the
 /// stop buttons fit a window of 1400 × 860 points with the detail area open.
 const CELL_HEIGHT: f32 = 30.0;
+
+/// The least height of the buttons over the lines.
+const CORNER_BUTTON_HEIGHT: f32 = 16.0;
+
+/// The width of the length of a line. The state of the order starts after it.
+const LINE_LENGTH_WIDTH: f32 = 60.0;
 
 /// The height of the first text line of a cell (the name).
 const NAME_HEIGHT: f32 = 15.0;
@@ -149,7 +155,7 @@ type Block = (Vec<TrackId>, Range<usize>);
 const KIT_BUTTON: egui::Vec2 = vec2(22.0, 16.0);
 
 /// The drag payload of a scene (scene index).
-struct SceneDrag(usize);
+pub(super) struct SceneDrag(pub(super) usize);
 
 /// A press that can select a rectangle of slots.
 #[derive(Debug, Clone, Copy)]
@@ -283,6 +289,20 @@ impl SessionUi {
         self.block
             .clone()
             .filter(|(tracks, rows)| tracks.len() * rows.len() > 1 && self.is_selected(cell))
+    }
+
+    /// The full slots that a drag of `cell` moves: those of the selected block, or the cell.
+    pub fn dragged_cells(&self, controller: &Controller, cell: Cell) -> Vec<Cell> {
+        let (tracks, rows) = (self.block_with(cell)).unwrap_or((vec![cell.0], cell.1..cell.1 + 1));
+        block_cells(controller, &tracks, &rows)
+    }
+
+    /// Select the line `scene` and scroll the grid to it.
+    pub fn show_scene(&mut self, controller: &Controller, scene: usize) {
+        self.select_none();
+        self.scroll_to_slot = shown_tracks(controller.project())
+            .first()
+            .map(|&track| (track, scene));
     }
 
     /// Follow the pointer of a press that selects a rectangle, and end it at
@@ -541,7 +561,7 @@ fn grid(
     egui::Grid::new("session_grid")
         .spacing(vec2(4.0, 4.0))
         .show(ui, |ui| {
-            ui.label(RichText::new("Scenes").strong());
+            corner_cell(ui, controller, actions);
             let view = ui.clip_rect();
             for (index, track) in project.tracks().iter().enumerate() {
                 if !shown.iter().any(|t| t.id == track.id) {
@@ -594,7 +614,10 @@ fn grid(
                 }
                 match project.scenes().get(scene) {
                     Some(model) => scene_cell(ui, controller, scene, model, state, actions),
-                    None => free_scene_cell(ui, scene, state, actions),
+                    None => {
+                        let first = scene == project.scenes().len();
+                        free_scene_cell(ui, scene, first, state, actions);
+                    }
                 }
                 for &track in &shown {
                     let cell = (track.id, scene);
@@ -966,7 +989,7 @@ fn new_key(
     }
     if track.is_midi() {
         new_clip((track.id, scene), state, actions);
-    } else {
+    } else if !track.routing.group {
         actions.push(Action::OpenSlotDialog(track.id, scene));
     }
 }
@@ -1054,6 +1077,57 @@ fn move_selection(
     if new_row < scenes && new_row != controller.selected_scene() {
         actions.push(Action::SelectScene(new_row));
     }
+}
+
+/// Give the full slots of a block.
+fn block_cells(controller: &Controller, tracks: &[TrackId], rows: &Range<usize>) -> Vec<Cell> {
+    let cells = rows
+        .clone()
+        .flat_map(|row| tracks.iter().map(move |&t| (t, row)));
+    cells
+        .filter(|&(track, row)| controller.project().slot(track, row).is_some())
+        .collect()
+}
+
+/// Show the cell over the lines: the title, and the two commands for all lines.
+fn corner_cell(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(RichText::new("Scenes").strong());
+        let project = controller.project();
+        let any = (0..project.scenes().len()).any(|scene| project.line_plays(scene));
+        let on = controller.line_order().is_some();
+        let button = |text: &str| {
+            let text = RichText::new(text).small();
+            Button::new(text).min_size(vec2(CELL_WIDTH - 2.0, CORNER_BUTTON_HEIGHT))
+        };
+        let none = "The lines have no clips. Click + in a cell.";
+        let hint = "Play the lines in order: each line plays its length and its repeats, then \
+                    the next one starts. The last line stops the playback. During the order the \
+                    follow actions wait. A second click ends the order: the line goes on in a loop.";
+        if ui
+            .add_enabled(any || on, button("▶ In order").selected(on))
+            .hint(hint)
+            .why(none)
+            .clicked()
+        {
+            actions.push(if on {
+                Action::LeaveLineOrder
+            } else {
+                Action::PlayLines(None)
+            });
+        }
+        let hint = "Make the song: copy all lines one after the other into the arrangement, with \
+                    their repeats and a locator for each line. The Session does not change.";
+        if ui
+            .add_enabled(any, button("Make song"))
+            .hint(hint)
+            .why(none)
+            .clicked()
+        {
+            actions.push(Action::OpenMakeSong);
+        }
+    });
 }
 
 /// Give the action of Enter on a slot: a record on an empty slot of an armed
@@ -1151,6 +1225,11 @@ fn scene_cell(
     let text = ui.visuals().strong_text_color();
     paint_text(ui, text_area(body), plain_job(ui, &label, text));
     let length = line_length(ui, controller, body, scene, model, actions);
+    if let Some(state) = order_text(controller, scene, model) {
+        let area = info_area(body);
+        let area = area.with_min_x(area.left() + LINE_LENGTH_WIDTH);
+        paint_text(ui, area, small_job(ui, &state, mark_color));
+    }
     if launch.clicked() {
         actions.push(Action::LaunchScene(scene));
     }
@@ -1171,7 +1250,19 @@ fn scene_cell(
     whole.context_menu(|ui| scene_menu(ui, controller, scene, model, state, actions));
 }
 
-/// Show the length of a line under its name: weak for the length of the longest
+/// Give the state of a line in the order: "2/4" for the second of four passes of
+/// the line that plays, "next" for the line after it, or `None`.
+fn order_text(controller: &Controller, scene: usize, model: &SceneModel) -> Option<String> {
+    let order = controller.line_order()?;
+    let playing = controller.scene_status().playing == Some(scene);
+    if playing {
+        Some(format!("{}/{}", order.pass + 1, model.repeat_count()))
+    } else {
+        (order.next == Some(scene)).then(|| "next".to_owned())
+    }
+}
+
+/// Show the length and the repeats of a line under its name: weak for the length of the longest
 /// clip, strong for a length that the user set. A click opens the lengths.
 fn line_length(
     ui: &Ui,
@@ -1182,8 +1273,13 @@ fn line_length(
     actions: &mut Vec<Action>,
 ) -> Response {
     let area = info_area(body);
+    let area = area.with_max_x(area.left() + LINE_LENGTH_WIDTH - 4.0);
     let set = model.fixed_bars().is_some();
-    let text = bars_text(f64::from(controller.line_bars(scene)), 4);
+    let mut text = bars_text(f64::from(controller.line_bars(scene)), 4);
+    let repeats = model.repeat_count();
+    if repeats > 1 {
+        text.push_str(&format!(" ×{repeats}"));
+    }
     let length = ui
         .interact(
             area.expand2(vec2(MARGIN - 1.0, 1.0)),
@@ -1198,7 +1294,8 @@ fn line_length(
             };
             format!(
                 "Length of the line: {text}. {from} New clips and recordings get this length. \
-                 A longer clip keeps its own length. Click to change it."
+                 A longer clip keeps its own length. In order and in the song the line plays \
+                 {repeats} times. Click to change it."
             )
         });
     length.widget_info(|| {
@@ -1221,8 +1318,15 @@ fn line_length(
 }
 
 /// Show the scene button of a free row: a click on it makes the row a scene
-/// (with the free rows above it), and the launch area launches it.
-fn free_scene_cell(ui: &mut Ui, scene: usize, state: &mut SessionUi, actions: &mut Vec<Action>) {
+/// (with the free rows above it), and the launch area launches it. The first
+/// free row (`first`) shows the names for a new line.
+fn free_scene_cell(
+    ui: &mut Ui,
+    scene: usize,
+    first: bool,
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
     let rect = cell_rect(ui);
     let (launch_rect, body) = cell_parts(rect);
     let id = egui::Id::unique(("session free scene", scene));
@@ -1245,6 +1349,15 @@ fn free_scene_cell(ui: &mut Ui, scene: usize, state: &mut SessionUi, actions: &m
     );
     let color = ui.visuals().weak_text_color();
     paint_text(ui, text_area(body), plain_job(ui, &label, color));
+    if first {
+        let names = ui
+            .interact(info_area(body), id.with("names"), Sense::click())
+            .hint("Make a line with a name: Intro, Verse, Chorus …");
+        names.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "+ line…"));
+        let color = mark_color(ui, names.hovered());
+        paint_text(ui, info_area(body), small_job(ui, "+ line…", color));
+        egui::Popup::menu(&names).show(|ui| cells::new_line_items(ui, scene, actions));
+    }
     if launch.clicked() {
         actions.push(Action::AddScenes(scene + 1));
         actions.push(Action::LaunchScene(scene));
@@ -1290,7 +1403,7 @@ fn scene_hover(controller: &Controller, model: &SceneModel) -> String {
     text
 }
 
-/// Show the menu of a scene.
+/// Show the menu of a line: the usual actions first, all others under "More".
 fn scene_menu(
     ui: &mut Ui,
     controller: &Controller,
@@ -1299,8 +1412,9 @@ fn scene_menu(
     state: &mut SessionUi,
     actions: &mut Vec<Action>,
 ) {
-    ui.label(RichText::new(format!("Scene {} {}", scene + 1, model.name)).strong());
+    ui.label(RichText::new(format!("{} {}", scene + 1, model.name)).strong());
     let count = controller.project().scenes().len();
+    let plays = controller.project().line_plays(scene);
     let mut item = |ui: &mut Ui, enabled: bool, text: &str, action: Action| {
         if ui.add_enabled(enabled, Button::new(text)).clicked() {
             actions.push(action);
@@ -1308,43 +1422,19 @@ fn scene_menu(
         }
     };
     item(ui, true, "Launch", Action::LaunchScene(scene));
-    item(ui, true, "Select", Action::SelectScene(scene));
-    let full: Vec<(TrackId, usize)> = controller
-        .project()
-        .tracks()
-        .iter()
-        .filter(|t| controller.project().slot(t.id, scene).is_some())
-        .map(|t| (t.id, scene))
-        .collect();
-    item(
-        ui,
-        !full.is_empty(),
-        "Copy to the arrangement at the play head",
-        Action::CopyToArrangement(full),
-    );
+    let from_here = Action::PlayLines(Some(scene));
+    item(ui, plays, "Play in order from here", from_here);
     ui.separator();
-    item(ui, true, "Insert scene above", Action::InsertScene(scene));
-    item(
-        ui,
-        true,
-        "Insert scene below",
-        Action::InsertScene(scene + 1),
-    );
-    item(ui, true, "Duplicate scene", Action::DuplicateScene(scene));
-    item(
-        ui,
-        scene > 0,
-        "Move up",
-        Action::MoveScene(scene, scene.saturating_sub(1)),
-    );
-    item(
-        ui,
-        scene + 1 < count,
-        "Move down",
-        Action::MoveScene(scene, scene + 1),
-    );
-    item(ui, true, "Rename…", Action::OpenSceneRename(scene));
-    ui.menu_button("Length", |ui| {
+    ui.menu_button("Rename", |ui| {
+        let name = |name: &str| Action::NameScene(scene, name.to_owned());
+        cells::line_name_items(ui, name, actions);
+        ui.separator();
+        if ui.button("Other name…").clicked() {
+            actions.push(Action::OpenSceneRename(scene));
+            ui.close();
+        }
+    });
+    ui.menu_button("Length and repeats", |ui| {
         line_length_items(ui, controller, scene, model, actions);
     });
     ui.menu_button("Color", |ui| {
@@ -1356,25 +1446,55 @@ fn scene_menu(
             actions,
         );
     });
-    if ui
-        .button("Tempo, time signature and follow action…")
-        .clicked()
-    {
-        state.scene_window = Some(scene);
+    ui.separator();
+    if ui.button("Duplicate").clicked() {
+        actions.push(Action::DuplicateScene(scene));
         ui.close();
     }
-    learn_items(
-        ui,
-        controller,
-        LearnTarget::LaunchScene(scene),
-        "MIDI learn: launch this scene",
-        actions,
-    );
+    for (text, at) in [("Insert above", scene), ("Insert below", scene + 1)] {
+        ui.menu_button(text, |ui| {
+            let insert = |name: &str| Action::InsertNamedScene(at, name.to_owned());
+            cells::line_name_items(ui, insert, actions);
+            ui.separator();
+            if ui.button("Without a name").clicked() {
+                actions.push(Action::InsertScene(at));
+                ui.close();
+            }
+        });
+    }
+    let mut item = |ui: &mut Ui, enabled: bool, text: &str, action: Action| {
+        if ui.add_enabled(enabled, Button::new(text)).clicked() {
+            actions.push(action);
+            ui.close();
+        }
+    };
+    let up = Action::MoveScene(scene, scene.saturating_sub(1));
+    item(ui, scene > 0, "Move up", up);
+    let down = Action::MoveScene(scene, scene + 1);
+    item(ui, scene + 1 < count, "Move down", down);
     ui.separator();
-    if ui.button("Remove scene").clicked() {
+    cells::to_arrangement_items(ui, plays, &GridPart::Lines(vec![scene]), actions);
+    ui.separator();
+    if ui.button("Delete").clicked() {
         actions.push(Action::RemoveScene(scene));
         ui.close();
     }
+    ui.menu_button("More", |ui| {
+        if ui
+            .button("Tempo, time signature and follow action…")
+            .clicked()
+        {
+            state.scene_window = Some(scene);
+            ui.close();
+        }
+        learn_items(
+            ui,
+            controller,
+            LearnTarget::LaunchScene(scene),
+            "MIDI learn: launch this scene",
+            actions,
+        );
+    });
 }
 
 /// Show the header of a track: the color, the name, the instrument, and the
@@ -2027,6 +2147,8 @@ fn empty_slot(
         return record_slot(ui, controller, rect, cell, slot_state, &text, state);
     }
     let midi = track_model.is_midi();
+    // A group has no clips of its own: its cells have only the stop mark.
+    let group = track_model.routing.group;
     let (launch_rect, body) = cell_parts(rect);
     let id = egui::Id::unique(("session slot", track.0, scene));
     let stop = ui
@@ -2050,6 +2172,8 @@ fn empty_slot(
     let add_area = body.with_min_x(split);
     let text = if midi {
         format!("+ {length}")
+    } else if group {
+        String::new()
     } else {
         "+ file…".to_owned()
     };
@@ -2061,6 +2185,8 @@ fn empty_slot(
                     "Make an empty clip of {length} and open it (N). A click on the length under \
                      the name of the line changes the length."
                 )
+            } else if group {
+                "A group has no clips. Its tracks have them.".to_owned()
             } else {
                 "Load an audio file or a MIDI file (N). You can also drop a sample from the \
                  browser or the file manager here."
@@ -2105,6 +2231,8 @@ fn empty_slot(
     if add.clicked() {
         if midi {
             new_clip(cell, state, actions);
+        } else if group {
+            state.select(cell);
         } else {
             state.select(cell);
             actions.push(Action::OpenSlotDialog(track, scene));

@@ -195,15 +195,19 @@ fn a_track_becomes_a_preset_and_the_default_midi_track() {
     assert!(shows_text(&harness, &format!("Save track {a} as a preset")));
     click_exact(&mut harness, "OK");
     frames(&mut harness, 2);
-    wait_for(&mut harness, "the track presets", |h| {
-        !labels_with(h, "Tracks (").is_empty()
-    });
     find_in_browser(&mut harness, "Zebra kit");
-    let row = |h: &Harness<'static, SounderApp>| {
-        let mut rows = rects_of(h, "Zebra kit");
-        rows.sort_by(|a, b| a.left().total_cmp(&b.left()));
-        rows[0].center()
+    // The scan of the preset folders runs on its own thread. The list has the
+    // factory tracks before the scan ends: wait for the row of the new preset.
+    let preset_row = |h: &Harness<'static, SounderApp>| {
+        let browser = h.state().browser.rect().expect("the browser shows");
+        rects_of(h, "Zebra kit")
+            .into_iter()
+            .find(|row| browser.contains_rect(*row))
     };
+    wait_for(&mut harness, "the new track preset", |h| {
+        preset_row(h).is_some()
+    });
+    let row = |h: &Harness<'static, SounderApp>| preset_row(h).unwrap().center();
     let at = row(&harness);
     double_click(&mut harness, at);
     frames(&mut harness, 2);

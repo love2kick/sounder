@@ -1,4 +1,7 @@
 Sounder 0.5.0 (2026-12-23)
+Session: the lines make the song. "+ line…" gives a line its name (Intro, Verse, Chorus …), and "▶ In order" plays the lines with their repeats.
+"Make song" copies all lines into the arrangement with a locator for each part. Clips and lines also go there with a drag over the tab.
+Right-click a block of the section bar: "To the Session" makes a line from a part of the song.
 Session: click "+ 4 bars" in an empty cell for a clip with the length of its line. The small text under a scene name changes the length.
 "●" in an empty cell records while the line plays, ends by itself and loops. The computer keyboard works. New clips stop with a second click.
 The count-in now ends at each tempo. Before, it waited without an end at some tempos, for example 165 or 180 BPM.
@@ -24,7 +27,7 @@ A drag from an empty slot selects a rectangle of Session slots. Each project ope
 An overloaded engine shows a warning with "Fix…": freeze tracks, or change the workers or the block size.
 A new track selects itself: its device panel shows at once, and the computer keyboard plays it. Right-click "Keys" to pin the keys.
 A click on a drum pad plays it on any track. The step view has a header row, and the small pads show their names.
-"Copy to the arrangement at the play head" in the slot and scene menus. "● Record to the arrangement" in the Session view.
+"● Record to the arrangement" in the Session view.
 "Export" writes the file of the project name in the project folder at once. "Choose a file…" opens the dialog.
 Sounder uses about half the CPU for the audio and nothing for the window while the transport stops.
 The synths Sketch, Mono, Supernova, FM6 and Workstation are built in: no build step, always in the browser.

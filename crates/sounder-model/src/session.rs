@@ -424,7 +424,24 @@ pub struct SceneModel {
     /// longest clip. See [`SceneModel::fixed_bars`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bars: Option<u32>,
+    /// How many times the line plays in the song. See [`SceneModel::repeat_count`].
+    #[serde(default = "one_repeat", skip_serializing_if = "is_one_repeat")]
+    pub repeats: u32,
 }
+
+/// The repeats of a scene of an older file.
+fn one_repeat() -> u32 {
+    1
+}
+
+/// Tell if the repeats have the default value, which the file does not keep.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+fn is_one_repeat(repeats: &u32) -> bool {
+    *repeats == 1
+}
+
+/// The most repeats of a line that the user can set.
+pub const MAX_LINE_REPEATS: u32 = 32;
 
 /// The longest length of a line that the user can set, in bars.
 pub const MAX_LINE_BARS: u32 = 128;
@@ -446,7 +463,16 @@ impl SceneModel {
             signature: None,
             follow: None,
             bars: None,
+            repeats: 1,
         }
+    }
+
+    /// How many times the line plays in the song: when the lines play in
+    /// order, and in the arrangement that they make. A launch of the line
+    /// repeats it until a stop. A value out of the limits (an edited file)
+    /// goes to the limit.
+    pub fn repeat_count(&self) -> u32 {
+        self.repeats.clamp(1, MAX_LINE_REPEATS)
     }
 
     /// The length in bars that the user set, or `None`. A value out of the

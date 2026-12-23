@@ -1,6 +1,6 @@
 # Sounder MCP tools
 
-This list comes from `src/mcp/tools.snapshot.json` (78 tools). An argument with `*` is required.
+This list comes from `src/mcp/tools.snapshot.json` (80 tools). An argument with `*` is required.
 The full description and the schema of each tool come from the server (`tools/list`).
 Numbers of tracks, scenes, clips, devices and bars start at 1.
 
@@ -20,9 +20,9 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
 | `transport` | `action`, `bar`, `loop_bars`, `loop_enabled`, `loop_start_bar`, `metronome`, `signature`, `tempo` | Play or stop, and set the tempo, the time signature, the position, the loop and the metronome. | a `summary` text only (`result` is empty). |
-| `scene_set` | `bars`, `name`, `scene`*, `signature`, `tempo` | Change a scene: its name, its length in bars, and the tempo and the time signature that its launch sets. | `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`. |
+| `scene_set` | `bars`, `name`, `repeats`, `scene`*, `signature`, `tempo` | Change a scene: its name, its length in bars, its repeats, and the tempo and the time signature that its launch sets. | `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`. |
 | `scale_set` | `root`, `scale` | Set the project scale (root and scale) or remove it. The scale tools and generators use it. | a `summary` text only (`result` is empty). |
-| `launch` | `scene`*, `track` | Launch a scene, or the slot of one track in a scene, in the Session view. The arrangement is silent then on all tracks, until `transport` with `action: play`. | a `summary` text only (`result` is empty). |
+| `launch` | `in_order`, `scene`, `track` | Launch a scene, or the slot of one track in a scene, in the Session view, or play the scenes in order (`in_order`). The arrangement is silent then on all tracks, until `transport` with `action: play`. | a `summary` text only (`result` is empty). |
 | `stop_clips` | `track` | Stop the session clips of one track or of all tracks. The tracks are silent then. | a `summary` text only (`result` is empty). |
 
 ## Tracks
@@ -58,6 +58,8 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `section_move` | `before`, `section`* | Move a section of the song before another section (without `before`: to the end). A section goes from its locator to the next locator, the last one to the end of the song. Its clips, take lanes, automation, tempo points, time signatures and locators on all tracks move with it. | `sections` (list of `section`, `name`, `start_beat`, `end_beat`). |
 | `section_duplicate` | `before`, `section`* | Put a copy of a section of the song after it, or before another section. The later sections move later. | `sections`. |
 | `section_delete` | `section`* | Delete a section of the song with its time on all tracks. The later sections move earlier. | `sections`. |
+| `scenes_to_arrangement` | `bar`, `replace`, `scenes`, `tracks` | Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator, its tempo and its time signature. Or copy only the clips of some tracks. | `text`, `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`. |
+| `section_to_scene` | `section`* | Make a new scene from a section of the song, with one clip for each track. The arrangement does not change. | `text`, `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`. |
 | `sampler_warp` | `bpm`, `mode`, `on`, `sample`, `track`* | Make a sampler sample follow the project tempo with its pitch (warp), or play at its own speed. | `track`, `sample`, `warp` (`bpm`, `mode`). |
 
 ## Browser, devices and parameters

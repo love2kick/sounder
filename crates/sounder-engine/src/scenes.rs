@@ -11,6 +11,12 @@
 //! tracks process the frames after the event with the new tempo, the new
 //! launch grid and their new pending launches. A transport jump moves a
 //! pending scene launch to the next grid step, the same rule as the tracks.
+//!
+//! In the order mode ([`crate::Command::PlayLines`]) the scenes play one after
+//! the other like in a song: each scene plays its length times its repeats, and
+//! the last one stops the clips. The follow actions of the scenes and of the
+//! clips rest then. The tracks get each step shortly before its tick, so it is
+//! exact also when they read ahead by the latency.
 
 use sounder_core::time::TimeSignature;
 use sounder_model::{FollowAction, FollowKind, SceneModel};
@@ -26,6 +32,20 @@ pub(crate) struct SceneNode {
     pub signature: Option<TimeSignature>,
     /// The follow action, or `None`.
     pub follow: Option<FollowAction>,
+    /// The time of the scene in the order mode.
+    pub time: LineTime,
+}
+
+/// The time of a scene in the order mode.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LineTime {
+    /// The length of one pass in ticks.
+    pub length: f64,
+    /// The number of passes.
+    pub repeats: u32,
+    /// Tells if the scene plays: the order skips a scene without a clip and
+    /// without a length of the user.
+    pub plays: bool,
 }
 
 impl SceneNode {
@@ -35,8 +55,20 @@ impl SceneNode {
             tempo: scene.tempo,
             signature: scene.time_signature(),
             follow: scene.follow,
+            // `RenderGraph::set_line_times` gives the values of the project.
+            time: LineTime {
+                length: f64::from(TimeSignature::default().ticks_per_bar()),
+                repeats: 1,
+                plays: false,
+            },
         }
     }
+}
+
+/// Give the first scene from index `from` on that plays in the order mode, or `None`.
+pub(crate) fn next_line(scenes: &[SceneNode], from: usize) -> Option<usize> {
+    let rest = scenes.get(from..)?;
+    rest.iter().position(|s| s.time.plays).map(|i| from + i)
 }
 
 /// The scene state for the user.
@@ -46,6 +78,41 @@ pub struct SceneStatus {
     pub playing: Option<usize>,
     /// The scene that waits for the launch grid, or `None`.
     pub queued: Option<usize>,
+    /// The state of the order mode, or `None` if it is off.
+    pub order: Option<OrderStatus>,
+}
+
+/// The state of the order mode for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrderStatus {
+    /// The scene after the current one, or `None`: then the clips stop.
+    pub next: Option<usize>,
+    /// The pass of the scene that plays, from 1. It is 0 while the first scene waits.
+    pub pass: u32,
+}
+
+/// The order mode: the scenes play one after the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Order {
+    /// The pass of the scene that plays, from 1. It is 0 until a scene starts.
+    pass: u32,
+    /// The start of this pass in ticks.
+    since: f64,
+    /// The step that the tracks know already, and its tick.
+    step: Option<(f64, OrderStep)>,
+    /// Tells if the mode ends after the step that the tracks know.
+    leaves: bool,
+}
+
+/// The next step of the order mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OrderStep {
+    /// The scene plays one more time.
+    Repeat(usize),
+    /// Another scene starts.
+    Line(usize),
+    /// The clips stop after the last scene.
+    End,
 }
 
 /// A scene event that is due now.
@@ -88,6 +155,10 @@ pub(crate) struct ScenePlayer {
     playing: Option<usize>,
     /// The tick of the follow action of the playing scene, or `None`.
     follow_at: Option<f64>,
+    /// The start of the playing scene in ticks.
+    since: f64,
+    /// The order mode, or `None`.
+    order: Option<Order>,
     /// The state of the random numbers for follow actions.
     random: u32,
     /// Tells if the status changed since the last report.
@@ -100,6 +171,8 @@ impl Default for ScenePlayer {
             pending: None,
             playing: None,
             follow_at: None,
+            since: 0.0,
+            order: None,
             random: 0x2545_F491,
             dirty: false,
         }
@@ -118,14 +191,106 @@ impl ScenePlayer {
             velocity,
         });
         self.follow_at = None;
+        if let Some(order) = &mut self.order {
+            order.step = None;
+        }
         self.dirty = true;
     }
 
-    /// Forget the pending launch, the playing scene and its follow action.
+    /// Queue the launch of the next scene of the order mode, which the tracks know.
+    pub(crate) fn queue_line(&mut self, scene: usize, tick: f64, generation: u64) {
+        let order = self.order;
+        self.request(scene, tick, generation, FULL_VELOCITY);
+        self.order = order;
+    }
+
+    /// Start the order mode with the scene that waits for its launch, or go on
+    /// in order from the scene that plays. `position` is the play position in
+    /// ticks. Without a scene, nothing changes.
+    pub(crate) fn start_order(&mut self, scenes: &[SceneNode], position: f64) {
+        let mut order = Order {
+            pass: 0,
+            since: 0.0,
+            step: None,
+            leaves: false,
+        };
+        if self.pending.is_none() {
+            let Some(line) = self.playing.and_then(|scene| scenes.get(scene)) else {
+                return;
+            };
+            let passes = ((position - self.since) / line.time.length).max(0.0) as u32;
+            order.pass = passes + 1;
+            order.since = self.since + f64::from(passes) * line.time.length;
+        }
+        self.order = Some(order);
+        self.follow_at = None;
+        self.dirty = true;
+    }
+
+    /// End the order mode. The scene that plays goes on in a loop. A step that
+    /// the tracks know already still comes: it is less than a moment away.
+    pub(crate) fn leave_order(&mut self) {
+        match &mut self.order {
+            Some(order) if order.step.is_some() => order.leaves = true,
+            _ => self.drop_order(),
+        }
+    }
+
+    /// End the order mode at once.
+    pub(crate) fn drop_order(&mut self) {
+        self.dirty |= self.order.take().is_some();
+    }
+
+    /// Tell if the order mode is on.
+    pub(crate) fn in_order(&self) -> bool {
+        self.order.is_some()
+    }
+
+    /// Give the next step of the order mode and its tick, if the tracks must
+    /// know it now: it comes before `until` ticks. The tracks are at `ahead`
+    /// ticks (the play position and the latency). Call it before each graph
+    /// block, and give the step to the tracks.
+    pub(crate) fn order_step(
+        &mut self,
+        scenes: &[SceneNode],
+        ahead: f64,
+        until: f64,
+    ) -> Option<(f64, OrderStep)> {
+        let order = self.order.as_mut()?;
+        if order.step.is_some() || order.pass == 0 || self.pending.is_some() {
+            return None;
+        }
+        let scene = self.playing?;
+        let time = scenes.get(scene)?.time;
+        let mut tick = order.since + time.length;
+        if tick < ahead {
+            // The line got shorter while it plays: it ends at its next pass.
+            tick += ((ahead - tick) / time.length).ceil() * time.length;
+        }
+        if tick > until {
+            return None;
+        }
+        let step = if order.pass < time.repeats {
+            OrderStep::Repeat(scene)
+        } else {
+            next_line(scenes, scene + 1).map_or(OrderStep::End, OrderStep::Line)
+        };
+        order.step = Some((tick, step));
+        Some((tick, step))
+    }
+
+    /// Give the launch that waits: its scene, its tick and its transport generation.
+    pub(crate) fn waiting_launch(&self) -> Option<(usize, f64, u64)> {
+        self.pending.map(|p| (p.scene, p.tick, p.generation))
+    }
+
+    /// Forget the pending launch, the playing scene and its follow action, and
+    /// end the order mode.
     pub(crate) fn clear(&mut self) {
-        if self.pending.is_some() || self.playing.is_some() || self.follow_at.is_some() {
+        if !self.is_idle() || self.playing.is_some() {
             self.dirty = true;
         }
+        self.order = None;
         self.pending = None;
         self.playing = None;
         self.follow_at = None;
@@ -138,9 +303,9 @@ impl ScenePlayer {
         waited
     }
 
-    /// Tell if no launch waits and no follow action runs.
+    /// Tell if no launch waits, no follow action runs and the order mode is off.
     pub(crate) fn is_idle(&self) -> bool {
-        self.pending.is_none() && self.follow_at.is_none()
+        self.pending.is_none() && self.follow_at.is_none() && self.order.is_none()
     }
 
     /// Forget the scenes from index `count`: a graph with fewer scenes came.
@@ -165,6 +330,16 @@ impl ScenePlayer {
         if self.playing.is_none() {
             self.follow_at = None;
         }
+        if let Some(order) = &mut self.order {
+            // The step comes again if its scene is gone.
+            let line = matches!(order.step, Some((_, OrderStep::Line(_))));
+            if line && self.pending.is_none() {
+                order.step = None;
+            }
+            if self.playing.is_none() && self.pending.is_none() {
+                self.order = None;
+            }
+        }
         self.dirty = true;
     }
 
@@ -185,7 +360,8 @@ impl ScenePlayer {
             }
             return position + GRID_EPSILON >= pending.tick;
         }
-        self.follow_at
+        let step = self.order.and_then(|o| o.step).map(|(tick, _)| tick);
+        step.or(self.follow_at)
             .is_some_and(|at| position + GRID_EPSILON >= at)
     }
 
@@ -200,6 +376,10 @@ impl ScenePlayer {
                 velocity: pending.velocity,
                 queued: true,
             });
+        }
+        if let Some((tick, step)) = self.order.as_mut().and_then(|o| o.step.take()) {
+            self.take_order_step(tick, step);
+            return None;
         }
         let tick = self.follow_at.take()?;
         let current = self.playing?;
@@ -217,21 +397,59 @@ impl ScenePlayer {
         })
     }
 
+    /// Note that a step of the order mode without a new scene is at its tick.
+    /// The tracks have acted on it.
+    fn take_order_step(&mut self, tick: f64, step: OrderStep) {
+        let Some(order) = &mut self.order else {
+            return;
+        };
+        if matches!(step, OrderStep::Repeat(_)) {
+            order.pass += 1;
+            order.since = tick;
+            if order.leaves {
+                self.order = None;
+            }
+        } else {
+            self.clear();
+        }
+        self.dirty = true;
+    }
+
     /// Note that a scene started at `tick`. A follow time in ticks (more than
     /// 0) starts the follow action. It waits at least one tick: a smaller time
     /// can round to the launch tick and launch again in the same frame.
     pub(crate) fn started(&mut self, scene: usize, tick: f64, follow_time: Option<f64>) {
         self.playing = Some(scene);
-        self.follow_at = follow_time.filter(|&t| t > 0.0).map(|t| tick + t.max(1.0));
+        self.since = tick;
+        self.order = self.order.filter(|o| !o.leaves).map(|_| Order {
+            pass: 1,
+            since: tick,
+            step: None,
+            leaves: false,
+        });
+        self.follow_at = follow_time
+            .filter(|&t| t > 0.0 && self.order.is_none())
+            .map(|t| tick + t.max(1.0));
         self.dirty = true;
     }
 
     /// Give the status if it changed since the last call. `report` gives
     /// `false` if it cannot take the status now: then the next call tries again.
-    pub(crate) fn report_change(&mut self, report: impl FnOnce(SceneStatus) -> bool) {
+    pub(crate) fn report_change(
+        &mut self,
+        scenes: &[SceneNode],
+        report: impl FnOnce(SceneStatus) -> bool,
+    ) {
+        let queued = self.pending.map(|p| p.scene);
         let status = SceneStatus {
             playing: self.playing,
-            queued: self.pending.map(|p| p.scene),
+            queued,
+            order: self.order.map(|order| OrderStatus {
+                next: queued
+                    .or(self.playing)
+                    .and_then(|scene| next_line(scenes, scene + 1)),
+                pass: order.pass,
+            }),
         };
         if self.dirty && report(status) {
             self.dirty = false;
@@ -267,9 +485,91 @@ mod tests {
                 tempo: None,
                 signature: None,
                 follow,
+                time: LineTime {
+                    length: 100.0,
+                    repeats: 1,
+                    plays: true,
+                },
             };
             count
         ]
+    }
+
+    #[test]
+    fn the_order_repeats_skips_and_ends() {
+        let mut nodes = scenes(4, follow(FollowKind::First, 10.0));
+        nodes[0].time.repeats = 2;
+        nodes[1].time.plays = false;
+        let mut player = ScenePlayer::default();
+        player.request(0, 1_000.0, 1, FULL_VELOCITY);
+        player.start_order(&nodes, 0.0);
+        assert_eq!(player.order_step(&nodes, 0.0, 9_999.0), None, "it waits");
+        assert!(player.is_due(1_000.0, 1, (None, 0.0)));
+        let _ = player.take_event(&nodes);
+        player.started(0, 1_000.0, Some(10.0));
+        assert_eq!(player.follow_at, None, "the follow action rests");
+
+        assert_eq!(player.order_step(&nodes, 1_000.0, 1_099.0), None);
+        let step = player.order_step(&nodes, 1_095.0, 1_105.0);
+        assert_eq!(step, Some((1_100.0, OrderStep::Repeat(0))));
+        assert_eq!(
+            player.order_step(&nodes, 1_095.0, 1_105.0),
+            None,
+            "one time"
+        );
+        assert!(!player.is_due(1_099.0, 1, (None, 0.0)));
+        assert!(player.is_due(1_100.0, 1, (None, 0.0)));
+        assert_eq!(player.take_event(&nodes), None);
+
+        // The line gets shorter: its second pass ends at the next multiple.
+        nodes[0].time.length = 30.0;
+        let step = player.order_step(&nodes, 1_150.0, 1_170.0);
+        assert_eq!(step, Some((1_160.0, OrderStep::Line(2))));
+        player.request(2, 1_160.0, 1, FULL_VELOCITY);
+        let _ = player.take_event(&nodes);
+        player.started(2, 1_160.0, None);
+        // A step that the tracks know still comes after "leave".
+        let step = player.order_step(&nodes, 1_255.0, 1_265.0);
+        assert_eq!(step, Some((1_260.0, OrderStep::Line(3))));
+        player.request(3, 1_260.0, 1, FULL_VELOCITY);
+        let _ = player.take_event(&nodes);
+        player.started(3, 1_260.0, None);
+        let step = player.order_step(&nodes, 1_355.0, 1_365.0);
+        assert_eq!(step, Some((1_360.0, OrderStep::End)));
+        assert!(player.is_due(1_360.0, 1, (None, 0.0)));
+        assert_eq!(player.take_event(&nodes), None);
+        assert!(player.is_idle() && player.playing.is_none());
+    }
+
+    #[test]
+    fn the_order_starts_in_a_line_that_plays_and_ends_without_a_stop() {
+        let mut nodes = scenes(2, None);
+        nodes[0].time.repeats = 4;
+        let mut player = ScenePlayer::default();
+        player.start_order(&nodes, 0.0);
+        assert!(player.is_idle(), "no line plays");
+        player.started(0, 50.0, Some(10.0));
+        // The third pass runs: one more pass comes.
+        player.start_order(&nodes, 270.0);
+        let mut status = None;
+        player.report_change(&nodes, |s| {
+            status = s.order;
+            true
+        });
+        let next = Some(1);
+        assert_eq!(status, Some(OrderStatus { next, pass: 3 }));
+        let step = player.order_step(&nodes, 345.0, 351.0);
+        assert_eq!(step, Some((350.0, OrderStep::Repeat(0))));
+        player.leave_order();
+        assert!(player.in_order(), "the step comes");
+        assert!(player.is_due(350.0, 1, (None, 0.0)));
+        assert_eq!(player.take_event(&nodes), None);
+        assert!(!player.in_order());
+        assert_eq!(player.playing, Some(0));
+        // A removed line ends the order.
+        player.start_order(&nodes, 360.0);
+        player.remap(&[None, Some(0)]);
+        assert!(player.is_idle());
     }
 
     #[test]
@@ -364,19 +664,18 @@ mod tests {
         let mut player = ScenePlayer::default();
         let mut reports = Vec::new();
         player.request(1, 0.0, 0, FULL_VELOCITY);
-        player.report_change(|s| {
-            reports.push(s);
-            true
-        });
-        player.report_change(|s| {
-            reports.push(s);
-            true
-        });
+        for _ in 0..2 {
+            player.report_change(&[], |s| {
+                reports.push(s);
+                true
+            });
+        }
         assert_eq!(
             reports,
             [SceneStatus {
                 playing: None,
-                queued: Some(1)
+                queued: Some(1),
+                order: None,
             }]
         );
     }

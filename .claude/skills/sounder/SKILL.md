@@ -115,6 +115,9 @@ Each call that changes the project is one undo step "Agent: <tool>".
    [references/workflow.md](references/workflow.md#console-commands-for-agents)).
    `automation_write` moves volumes and parameters over time (`shape`: ramps, a pump).
    `section_move`, `section_duplicate` and `section_delete` change the song form.
+   To write the song in the Session: one scene for each part (`scene_set` with `name`, `bars`,
+   `repeats`), then `scenes_to_arrangement` makes the song with locators. `section_to_scene` is the
+   way back, and `launch` with `in_order: true` plays the scenes in order.
    `bounce_range` renders bars of tracks into audio, with `in_place: true` instead of their clips.
 6. **Check**: `render` and the analysis tools (section 7). Change, then
    check again. Stop when the numbers do not get better.

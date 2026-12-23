@@ -38,8 +38,8 @@ use super::{
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
-    AutomationShape, ClipRef, Controller, Generator, InstrumentChoice, NewTrack, NoteTool, Notice,
-    NoticeKind, Place, ShapeEdit,
+    ArrangePlace, AutomationShape, ClipRef, Controller, Generator, GridPart, InstrumentChoice,
+    NewTrack, NoteTool, Notice, NoticeKind, Place, ShapeEdit,
 };
 use crate::project_io::{ExportContent, ExportProgress, ExportRange, range_ticks};
 
@@ -542,6 +542,8 @@ impl Agent {
             "section_move" => section_move(c, input(args)?),
             "section_duplicate" => section_duplicate(c, input(args)?),
             "section_delete" => section_delete(c, input(args)?),
+            "scenes_to_arrangement" => scenes_to_arrangement(c, input(args)?),
+            "section_to_scene" => section_to_scene(c, &input(args)?),
             "plugin_restart" => plugin_restart(c, input(args)?),
             "console" => self.console(c, &input::<ConsoleArgs>(args)?.line),
             "pattern_view" => {
@@ -894,6 +896,7 @@ fn console_takes_transport(command: &ConsoleCommand) -> bool {
             | ConsoleCommand::ArrangementRecord(_)
             | ConsoleCommand::LaunchSlot(..)
             | ConsoleCommand::LaunchScene(_)
+            | ConsoleCommand::PlayLines(_)
             | ConsoleCommand::StopClip(_)
             | ConsoleCommand::BackToArrangement
             | ConsoleCommand::RecordSlot(..)
@@ -1712,8 +1715,12 @@ fn scene_set(c: &mut Controller, args: SceneSetArgs) -> Result<Value, String> {
         && args.tempo.is_none()
         && args.signature.is_none()
         && args.bars.is_none()
+        && args.repeats.is_none()
     {
-        return Err("Give `name`, `tempo`, `signature` or `bars`.".into());
+        return Err("Give `name`, `tempo`, `signature`, `bars` or `repeats`.".into());
+    }
+    if let Some(repeats) = args.repeats {
+        c.set_scene_repeats(scene, repeats)?;
     }
     if let Some(bars) = args.bars {
         c.set_scene_bars(scene, (bars != 0).then_some(bars))?;
@@ -1748,6 +1755,7 @@ fn scene_json(c: &Controller, scene: usize) -> Value {
             .map(|s| format!("{}/{}", s.numerator(), s.denominator())),
         "bars": c.line_bars(scene),
         "bars_auto": model.bars.is_none(),
+        "repeats": model.repeat_count(),
     })
 }
 
@@ -1921,6 +1929,72 @@ fn section_delete(c: &mut Controller, args: SectionArgs) -> Result<Value, String
     Ok(json!({ "sections": sections_json(c) }))
 }
 
+fn scenes_to_arrangement(
+    c: &mut Controller,
+    args: ScenesToArrangementArgs,
+) -> Result<Value, String> {
+    let count = c.project().scenes().len();
+    let scenes = match args.scenes {
+        None => (0..count).collect(),
+        Some(list) => {
+            let mut scenes = Vec::new();
+            for number in list {
+                let scene = number.checked_sub(1).filter(|s| *s < count);
+                scenes.push(scene.ok_or_else(|| {
+                    format!("Scene {number} does not exist. The project has {count} scenes.")
+                })?);
+            }
+            scenes
+        }
+    };
+    let part = match args.tracks {
+        None => GridPart::Lines(scenes),
+        Some(tracks) => {
+            let mut cells = Vec::new();
+            for track in tracks.into_iter().map(TrackId) {
+                c.project()
+                    .track(track)
+                    .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
+                let row = scenes.iter().map(|&scene| (track, scene));
+                cells.extend(row.filter(|&(t, s)| c.project().slot(t, s).is_some()));
+            }
+            GridPart::Cells(cells)
+        }
+    };
+    let place = match (args.replace, args.bar) {
+        (Some(true), Some(_)) => return Err("Give `bar` or `replace`, not both.".into()),
+        (Some(true), None) => ArrangePlace::Replace,
+        (_, Some(0)) => return Err("Bars start at 1.".into()),
+        (_, Some(bar)) => ArrangePlace::Bar(bar),
+        _ => ArrangePlace::End,
+    };
+    let made = c.copy_to_arrangement(&part, place)?;
+    let clips: Vec<Value> = (made.clips.iter())
+        .map(|&(track, clip, start, end)| {
+            json!({
+                "clip": clip.0,
+                "track": track.0,
+                "start_beat": beats(start),
+                "end_beat": beats(end),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "text": made.text,
+        "start_beat": beats(made.start),
+        "end_beat": beats(made.end),
+        "clips": clips,
+        "sections": sections_json(c),
+    }))
+}
+
+fn section_to_scene(c: &mut Controller, args: &SectionArgs) -> Result<Value, String> {
+    let line = c.section_to_line(section_index(args.section)?)?;
+    let mut scene = scene_json(c, line.scene);
+    scene["text"] = json!(line.text);
+    Ok(scene)
+}
+
 fn clip_warp(c: &mut Controller, args: ClipWarpArgs) -> Result<Value, String> {
     let clip = clip_ref(c, args.clip, args.track, args.scene)?;
     if args.warp.is_none()
@@ -2089,30 +2163,48 @@ fn note(args: &NoteArgs) -> Result<Note, String> {
 
 fn launch(c: &mut Controller, args: LaunchArgs) -> Result<Value, String> {
     let scenes = c.project().scenes().len();
-    if args.scene == 0 || args.scene > scenes {
+    let scene = args.scene;
+    if scene.is_some_and(|scene| scene == 0 || scene > scenes) {
         return Err(format!("The scene must be 1 to {scenes}."));
     }
+    match (args.in_order, args.track) {
+        (Some(_), Some(_)) => return Err("`in_order` plays full scenes: leave out `track`.".into()),
+        (Some(true), None) => {
+            c.play_lines(scene.map(|scene| scene - 1))?;
+            return Ok(json!(
+                "The scenes play in order. The arrangement is silent. The last scene stops the playback."
+            ));
+        }
+        (Some(false), None) => {
+            c.leave_line_order();
+            return Ok(json!(
+                "The order ends. The scene that plays goes on in a loop."
+            ));
+        }
+        (None, _) => {}
+    }
+    let scene = scene.ok_or("Give `scene`, or `in_order`.")?;
     match args.track {
         Some(track) => {
             c.project()
                 .track(TrackId(track))
                 .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
-            let filled = c.project().slot(TrackId(track), args.scene - 1).is_some();
-            if !c.launch_slot(TrackId(track), args.scene - 1) {
+            let filled = c.project().slot(TrackId(track), scene - 1).is_some();
+            if !c.launch_slot(TrackId(track), scene - 1) {
                 return Ok(json!("The clip plays already. It goes on."));
             }
-            c.release_slot(TrackId(track), args.scene - 1);
+            c.release_slot(TrackId(track), scene - 1);
             if !filled {
                 return Ok(json!("The slot is empty: the track stops."));
             }
         }
-        None if !c.settings().playing && !c.line_starts(args.scene - 1) => {
+        None if !c.settings().playing && !c.line_starts(scene - 1) => {
             return Err(format!(
                 "Scene {} has no clips: nothing starts. Add a clip to it first.",
-                args.scene
+                scene
             ));
         }
-        None => c.launch_scene(args.scene - 1)?,
+        None => c.launch_scene(scene - 1)?,
     }
     Ok(json!(
         "Launched. Only the clips of the Session grid play, the arrangement is silent."
@@ -2745,6 +2837,49 @@ pub(super) mod tests {
         assert_eq!(source(&mut agent, &mut c), "session");
     }
 
+    /// L-4 to L-6: the order, the song from the scenes, and a scene from a section.
+    #[test]
+    fn scenes_play_in_order_and_go_into_the_arrangement_and_back() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+        let none = json!({ "in_order": true });
+        let empty = call(&mut agent, &mut c, "launch", none);
+        assert!(matches!(empty, Answer::Error(_)), "{empty:?}");
+        for (row, name) in ["Intro", "Verse"].into_iter().enumerate() {
+            c.add_scene(name);
+            c.insert_midi_clip(TrackId(1), row, Some(2)).unwrap();
+        }
+        let mut json =
+            |c: &mut Controller, tool: &str, args: Value| match call(&mut agent, c, tool, args) {
+                Answer::Json(answer) => answer.get("result").unwrap_or(&answer).clone(),
+                other => panic!("{tool}: {other:?}"),
+            };
+        json(&mut c, "launch", json!({ "in_order": true, "scene": 2 }));
+        assert!(c.sent.join(" ").contains("PlayLines(Some(1))"));
+        json(&mut c, "launch", json!({ "in_order": false }));
+        assert!(c.sent.join(" ").contains("LeaveOrder"));
+        json(&mut c, "scene_set", json!({ "scene": 2, "repeats": 2 }));
+        let song = json(&mut c, "scenes_to_arrangement", json!({}));
+        assert_eq!(song["end_beat"], 24.0, "{song}");
+        assert_eq!(song["sections"][1]["name"], "Verse", "{song}");
+        assert_eq!(song["clips"].as_array().unwrap().len(), 2, "{song}");
+        let args = json!({ "scenes": [2], "tracks": [1], "bar": 9 });
+        let cell = json(&mut c, "scenes_to_arrangement", args);
+        assert_eq!(
+            (&cell["start_beat"], &cell["end_beat"]),
+            (&json!(32.0), &json!(40.0))
+        );
+        json(&mut c, "scenes_to_arrangement", json!({ "replace": true }));
+        assert_eq!(c.project().tracks()[0].clips.len(), 2);
+        let scene = json(&mut c, "section_to_scene", json!({ "section": 2 }));
+        assert_eq!((&scene["scene"], &scene["bars"]), (&json!(3), &json!(4)));
+        assert_eq!(scene["name"], "Verse 2");
+        // One call is one undo step.
+        json(&mut c, "undo", json!({}));
+        assert_eq!(c.project().scenes().len(), 2);
+    }
+
     #[test]
     fn a_preset_on_an_instrument_names_the_device_and_the_changes() {
         // An agent cannot hear a preset: before, `device_add` gave an empty
@@ -3183,6 +3318,11 @@ pub(super) mod tests {
             panic!("project_info gives JSON");
         };
         assert_eq!(info["scenes"][0]["tempo"], 128.0);
+        let args = json!({ "scene": 1, "repeats": 3 });
+        let Answer::Json(scene) = call(&mut agent, &mut c, "scene_set", args) else {
+            panic!("scene_set gives JSON");
+        };
+        assert_eq!(scene["repeats"], 3);
         let answer = call(
             &mut agent,
             &mut c,
@@ -4877,6 +5017,8 @@ pub(super) mod tests {
             "section_move": { "section": 1 },
             "section_duplicate": { "section": 1 },
             "section_delete": { "section": 1 },
+            "section_to_scene": { "section": 1 },
+            "scenes_to_arrangement": { "scenes": [1] },
             "synth_patch_read": { "track": track, "only_changed": true },
             "synth_patch_write": { "track": track,
                 "patch": { "params": { "Filter 1 cutoff": "900 Hz" } } },

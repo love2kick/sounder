@@ -246,6 +246,18 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             Ok(())
         }
         ConsoleCommand::SceneBars(scene, bars) => controller.set_scene_bars(scene, bars),
+        ConsoleCommand::SceneRepeats(scene, times) => controller.set_scene_repeats(scene, times),
+        ConsoleCommand::PlayLines(scene) => controller.play_lines(scene),
+        ConsoleCommand::LeaveLineOrder => {
+            controller.leave_line_order();
+            Ok(())
+        }
+        ConsoleCommand::ToSong(part, place) => controller
+            .copy_to_arrangement(&part, place)
+            .map(|made| say!("{}", made.text)),
+        ConsoleCommand::SectionToLine(section) => controller
+            .section_to_line(section)
+            .map(|line| say!("{}", line.text)),
         ConsoleCommand::SceneTempo(scene, tempo) => controller.set_scene_tempo(scene, tempo),
         ConsoleCommand::SampleWarp(track, tempo) => {
             let mode = controller

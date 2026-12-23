@@ -270,6 +270,23 @@ The text names the development phase that added or measured a function
   rest with the new tempo and grid. `Status::Scene` reports the playing and
   the queued scene, `Status::Transport` a tempo or signature change. The tempo of
   the scene is a value of the grid: the model and the song keep their tempo.
+- The order of the lines (`Order` in `scenes.rs`): `Command::PlayLines` starts it and
+  `Command::LeaveOrder` ends it. The length, the repeats, the tempo and the signature of each line are
+  in the graph (`RenderGraph::set_line_times`), so an edit acts at the next graph. At the end of
+  the last pass the engine launches the next line that plays on its exact tick, without the
+  launch grid. After the last line the transport stops. The order does not use the follow actions of the
+  user and does not change them: they rest while the order runs. `SceneStatus::order` gives the
+  pass and the next line.
+- The grid in the arrangement: `Project::line_place` gives the range of a line and
+  `SlotModel::timeline_clips` its clips (`sounder-model/src/lines.rs`). The controller
+  (`Controller::copy_to_arrangement`) uses them for a cell, a block, a line and all lines, and the
+  session recording uses them too. `SongModel::set_range` sets the tempo and the signature of the
+  range. `crates/sounder-engine/tests/line_order.rs` renders the order and the arrangement and
+  compares them. Known differences: the last milliseconds at the end of an audio clip (the grid
+  fades 4 ms after the end, the arrangement before it), random notes (another seed), and one tick
+  at a jump of an envelope.
+- Read-ahead of tracks with latency (`TrackContext::ahead`) uses the new tempo after the
+  next tempo change of the song or the grid.
 
 ## MIDI in the engine
 
@@ -1483,6 +1500,9 @@ the test program `sounder-plugin-host`.
   An older file gets none: a line has the length of its longest clip. The launch mode of
   each clip is in the file, so old clips keep it. A version 26 build cannot open a
   version 27 file.
+- Version 28 (phase 141) adds `repeats` to the scenes: how many times a line plays in order
+  and in the song. An older file gets 1. The scene names do not change. A version 27 build
+  cannot open a version 28 file.
 - Phase 138 repairs the parameters of the drum machine in the engine: before, a knob, MIDI
   learn or an automation lane of a drum parameter had an effect only after the next graph
   build. An old project with such a lane now plays it.
@@ -1638,6 +1658,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
 | `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |
 | `src/controller/lines.rs` | The length of a line and of a slot clip, whole bars for warped loops |
+| `src/controller/arrange_lines.rs` | The lines in order, a part of the grid into the arrangement, a section into the grid |
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |

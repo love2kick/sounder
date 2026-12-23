@@ -124,7 +124,9 @@ pub fn rendering(controller: &Controller, clip: ClipRef, audio: &AudioTimelineCl
             .project()
             .clip(id)
             .map(|(_, c)| controller.clip_tempo(audio, c.start())),
-        ClipRef::Slot(..) => Some(ClipTempo::constant(controller.play_tempo())),
+        ClipRef::Slot(track, scene) => {
+            Some(ClipTempo::constant(controller.slot_tempo(track, scene)))
+        }
     };
     tempo.is_some_and(|tempo| !audio.is_rendered(&tempo))
 }

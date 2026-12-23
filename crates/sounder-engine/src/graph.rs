@@ -75,7 +75,7 @@ use crate::note_repeat::NoteRepeat;
 use crate::plugins::{NoPlugins, PluginProvider};
 use crate::rack::Rack;
 use crate::routing::{Routing, tap_slot};
-use crate::scenes::SceneNode;
+use crate::scenes::{LineTime, SceneNode};
 use crate::session::{FinishedRecording, LaneStatus, RecordSpan, SessionLane, Source};
 use crate::workers::WorkerPool;
 
@@ -194,6 +194,9 @@ pub(crate) struct BlockInput<'a> {
     /// The ticks from the first frame to the end of the count-in and the ticks
     /// of one frame, or `None` without a count-in.
     pub count_in: Option<(f64, f64)>,
+    /// The tick of the next tempo change and the samples of one tick after it, or
+    /// `None`. The players that read ahead over it use the new tempo from there.
+    pub next_tempo: Option<(f64, f64)>,
 }
 
 impl BlockInput<'_> {
@@ -320,6 +323,30 @@ impl TrackContext<'_> {
     fn reads_automation(&self, frame: usize) -> bool {
         frame >= self.automation_start
             && (frame - self.automation_start).is_multiple_of(AUTOMATION_STEP as usize)
+    }
+
+    /// Give the frame that the players read for the frame `transport`: it is
+    /// later by the graph latency.
+    ///
+    /// The samples of the latency that come after the next tempo change have the
+    /// new tempo. So a clip of the new tempo is at its place from its first sample.
+    fn ahead(&self, transport: &TransportFrame) -> TransportFrame {
+        let mut ahead = TransportFrame {
+            position: transport.position + self.read_ahead,
+            read_ahead: self.read_ahead,
+            ..*transport
+        };
+        if let Some((tick, samples_per_tick)) = self.input.next_tempo
+            && self.read_ahead > 0.0
+            && ahead.position > tick
+            && transport.position < tick
+        {
+            let after = (ahead.position - tick) * transport.samples_per_tick / samples_per_tick;
+            ahead.position = tick + after;
+            ahead.read_ahead = ahead.position - transport.position;
+            ahead.samples_per_tick = samples_per_tick;
+        }
+        ahead
     }
 }
 
@@ -1263,6 +1290,32 @@ impl RenderGraph {
         }
     }
 
+    /// Use the lengths and the repeats of the scenes of `project` for the order
+    /// mode ([`crate::Command::PlayLines`]). `tempo` and `signature` are the values
+    /// at the song start. Call this on the UI thread after [`compile`].
+    pub fn set_line_times(&mut self, project: &Project, tempo: f64, signature: TimeSignature) {
+        let places: Vec<_> = (0..self.scenes.len())
+            .map(|scene| project.line_place(scene, 0.0, tempo, signature))
+            .collect();
+        for (scene, (node, place)) in self.scenes.iter_mut().zip(&places).enumerate() {
+            node.time = LineTime {
+                length: place.length,
+                repeats: place.repeats,
+                plays: project.line_plays(scene),
+            };
+        }
+        for track in &mut self.tracks {
+            let Some(model) = project.track(track.id) else {
+                continue;
+            };
+            let restarts = (model.slots.iter().zip(&places)).map(|(slot, place)| {
+                let slot = slot.as_ref();
+                slot.is_some_and(|slot| !slot.clip.loops_into(place.length, place.tempo))
+            });
+            track.session.set_restarts(restarts);
+        }
+    }
+
     /// The changes of the tempo map.
     pub fn tempo_changes(&self) -> &[TempoChange] {
         &self.tempo_changes
@@ -2011,6 +2064,20 @@ impl RenderGraph {
         }
     }
 
+    /// Tell the tracks if the lines play in order: see [`SessionLane::set_in_order`].
+    pub(crate) fn set_in_order(&mut self, on: bool) {
+        for track in &mut self.tracks {
+            track.session.set_in_order(on);
+        }
+    }
+
+    /// Start the next pass of a scene at `tick`: see [`SessionLane::repeat_at`].
+    pub(crate) fn repeat_scene(&mut self, scene: usize, tick: f64, generation: u64) {
+        for track in &mut self.tracks {
+            track.session.repeat_at(scene, tick, generation);
+        }
+    }
+
     /// The queued launch of a scene fires at `tick`: see [`SessionLane::confirm_launch`].
     pub(crate) fn confirm_scene(&mut self, scene: usize, tick: f64, generation: u64, velocity: u8) {
         for track in &mut self.tracks {
@@ -2718,8 +2785,9 @@ impl TrackNode {
         // One frame of ticks after the last frame: the next block starts there.
         // A track of the grid reads no arrangement clip and no lane of the timeline.
         let grid = !self.session.is_arrangement();
-        let from = first.position + context.read_ahead;
-        let to = last.position + context.read_ahead + 1.0 / last.samples_per_tick;
+        let from = context.ahead(first).position;
+        let end = context.ahead(last);
+        let to = end.position + 1.0 / end.samples_per_tick;
         first.generation == last.generation
             && last.position >= first.position
             && (self.players.is_empty()
@@ -2782,11 +2850,7 @@ impl TrackNode {
         let mut last = None;
         for frame in frames {
             let transport = input.transports[frame];
-            let ahead = TransportFrame {
-                position: transport.position + context.read_ahead,
-                read_ahead: context.read_ahead,
-                ..transport
-            };
+            let ahead = context.ahead(&transport);
             let clips = self.arrangement_frame(&ahead);
             let (mut left, mut right) = (0.0, 0.0);
             for (_, player) in &mut self.players {
@@ -2845,11 +2909,7 @@ impl TrackNode {
             }
             self.notes.set_tag(NoteTag::default());
         }
-        let ahead = TransportFrame {
-            position: transport.position + context.read_ahead,
-            read_ahead: context.read_ahead,
-            ..transport
-        };
+        let ahead = context.ahead(&transport);
         if frame == 0 || ahead.generation != self.transport_generation {
             self.render_instrument(frame, context);
             self.transport_generation = ahead.generation;
@@ -2859,6 +2919,9 @@ impl TrackNode {
                 node.instrument.set_transport(&info);
             }
         }
+        // First the launches: the envelopes of a clip act from its first frame.
+        self.session
+            .advance(&ahead, (input.grid, input.bar_origin), input.signature);
         if context.reads_automation(frame) {
             self.render_instrument(frame, context);
             let mute_changed = self.read_automation(ahead.position, ahead.samples_per_tick);
@@ -2869,8 +2932,6 @@ impl TrackNode {
             }
         }
 
-        self.session
-            .advance(&ahead, (input.grid, input.bar_origin), input.signature);
         let clips = self.arrangement_frame(&ahead);
         let (mut arr_left, mut arr_right) = (0.0, 0.0);
         for (_, player) in &mut self.players {
@@ -3583,6 +3644,7 @@ mod tests {
                 clock_ports: 0,
                 frame_offset: 0,
                 count_in: None,
+                next_tempo: None,
             };
             let mut mix = vec![(0.0, 0.0); count];
             graph.process_block(&input, &mut mix, &mut midi_out, pool);
@@ -3638,6 +3700,7 @@ mod tests {
                 clock_ports: 0,
                 frame_offset: 0,
                 count_in: None,
+                next_tempo: None,
             };
             let mut mix = vec![(0.0, 0.0); count];
             graph.process_block(&input, &mut mix, &mut midi_out, None);

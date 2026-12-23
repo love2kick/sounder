@@ -11,7 +11,7 @@ use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId};
 use sounder_model::{
     AudioTimelineClip, AutomationLane, AutomationTarget, ClipId, ClipLaunch, FollowAction, Project,
-    SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel,
+    SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel, free_line_name,
 };
 
 use super::{Controller, NoticeKind};
@@ -30,6 +30,10 @@ pub(super) struct SceneState {
 
 /// A block of slots: one column for each track, one entry for each row.
 pub type SlotBlock = Vec<Vec<Option<SlotModel>>>;
+
+/// The error of a clip for a group track.
+pub(super) const GROUP_HAS_NO_CLIPS: &str =
+    "A group has no clips. Put the clip on a track of the group.";
 
 impl Controller {
     /// The scene state from the engine: the playing scene and the queued scene.
@@ -108,7 +112,40 @@ impl Controller {
         Ok(index)
     }
 
-    /// Put a copy of a scene with its clips directly below it. Give the index of the copy.
+    /// Insert a scene with the name `name` at `index`. A name that another scene
+    /// has gets a number ("Verse 2"). Give its index.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the index is too large.
+    pub fn insert_named_scene(&mut self, index: usize, name: &str) -> Result<usize, String> {
+        let index = self.insert_scene(index)?;
+        let names = self.project.scenes().iter().map(|s| s.name.as_str());
+        let name = free_line_name(name.trim(), names);
+        // The insert is the undo step.
+        if let Some(line) = self.project.scene_mut(index).filter(|_| !name.is_empty()) {
+            line.name = name;
+        }
+        Ok(index)
+    }
+
+    /// Give a scene a name of the list [`sounder_model::LINE_NAMES`]. A name that another
+    /// scene has gets a number ("Verse 2").
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist.
+    pub fn name_scene(&mut self, scene: usize, name: &str) -> Result<(), String> {
+        let scenes = self.project.scenes().iter().enumerate();
+        let others = scenes
+            .filter(|(i, _)| *i != scene)
+            .map(|(_, s)| s.name.as_str());
+        let name = free_line_name(name, others);
+        self.rename_scene(scene, &name)
+    }
+
+    /// Put a copy of a scene with its clips directly below it. The name of the
+    /// copy has the next number: "Verse 2" from "Verse". Give the index of the copy.
     ///
     /// # Errors
     ///
@@ -123,6 +160,12 @@ impl Controller {
             .project
             .duplicate_scene(scene)
             .ok_or_else(|| format!("Scene {} is gone. Select another scene.", scene + 1))?;
+        let name = self.project.scenes()[scene].name.clone();
+        let names = self.project.scenes().iter().map(|s| s.name.as_str());
+        let name = free_line_name(&name, names);
+        if let Some(line) = self.project.scene_mut(copy) {
+            line.name = name;
+        }
         self.scenes.selected = copy;
         self.rebuild_after_scene_change(map);
         Ok(copy)
@@ -226,7 +269,10 @@ impl Controller {
                 range.end()
             ));
         }
-        self.change_scene(scene, "Scene tempo", |s| s.tempo = tempo)
+        self.change_scene(scene, "Scene tempo", |s| s.tempo = tempo)?;
+        // The warped clips of the line render for its tempo before its launch.
+        self.refresh_warp();
+        Ok(())
     }
 
     /// Set the time signature that a launch of the scene sets, or none (`None`).
@@ -708,6 +754,9 @@ impl Controller {
             .project
             .track(track)
             .ok_or_else(|| format!("Track {track} is gone. Select another track."))?;
+        if model.routing.group {
+            return Err(GROUP_HAS_NO_CLIPS.into());
+        }
         if slot.clip.midi().is_some() != model.is_midi() {
             return Err(if model.is_midi() {
                 format!("Track {track} is a MIDI track. Put audio clips on audio tracks.")
@@ -740,6 +789,9 @@ impl Controller {
         let status = &mut self.scenes.status;
         status.playing = status.playing.and_then(new);
         status.queued = status.queued.and_then(new);
+        if let Some(order) = &mut status.order {
+            order.next = order.next.and_then(new);
+        }
         if let Some(rate) = self.sample_rate() {
             let mut graph = self.compile_graph(rate);
             graph.set_scene_map(map);
@@ -887,7 +939,7 @@ mod tests {
         assert!(controller.rename_scene(0, "  ").is_err());
         controller.set_scene_color(0, Some(3)).unwrap();
         assert_eq!(controller.duplicate_scene(0), Ok(1));
-        assert_eq!(names(&controller), ["Verse", "Verse", "Scene 2"]);
+        assert_eq!(names(&controller), ["Verse", "Verse 2", "Scene 2"]);
         assert_eq!(controller.project().slot(TrackId(2), 1).unwrap().name, "a");
         controller.move_scene(0, 2).unwrap();
         assert_eq!(controller.selected_scene(), 2);
@@ -992,21 +1044,6 @@ mod tests {
         assert!(controller.project().slot(TrackId(2), 1).is_none());
         // A drop of the clip on a slot of the audio track gives an error.
         assert!(controller.copy_clip_to_slot(clip, TrackId(1), 1).is_err());
-        // The slot clip goes to the timeline of a track at bar 5, one undo step.
-        let steps = controller.history.len();
-        let id = controller
-            .copy_slot_to_track((TrackId(2), 0), TrackId(2), 4.0 * 3_840.0)
-            .unwrap();
-        assert_eq!(
-            controller.project().clip(id).unwrap().1.start(),
-            4.0 * 3_840.0
-        );
-        assert_eq!(controller.history.len(), steps + 1);
-        assert!(
-            controller
-                .copy_slot_to_track((TrackId(2), 0), TrackId(1), 0.0)
-                .is_err()
-        );
     }
 
     #[test]

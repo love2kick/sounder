@@ -337,6 +337,68 @@ impl SongModel {
         self.sort();
     }
 
+    /// Give the range from `start` to `end` ticks one tempo and one time
+    /// signature, and remove its locators. `song` has the values at the song
+    /// start. With `keep_after`, the song after `end` keeps its tempo and its
+    /// time signature. A tempo ramp that the range cuts ends before it with
+    /// the tempo that it has there.
+    pub fn set_range(
+        &mut self,
+        (start, end): (f64, f64),
+        (tempo, signature): (f64, TimeSignature),
+        song: (f64, TimeSignature),
+        keep_after: bool,
+    ) {
+        let map = self.timeline(48_000.0, song.0, song.1);
+        let at = |tick: f64| {
+            let (tempo, ramp) = self.ramp_at(tick).unwrap_or((song.0, false));
+            (tempo, ramp, map.state_at(tick).signature)
+        };
+        let after = at(end);
+        let (mut before, _, before_signature) = at((start - 1.0).max(0.0));
+        let ramps_in = start > 0.0
+            && (self.tempo.iter().rfind(|p| p.tick < start - POINT_EPSILON))
+                .is_some_and(|p| p.ramp);
+        let outside = |tick: f64| tick < start - POINT_EPSILON || tick >= end - POINT_EPSILON;
+        self.locators.retain(|l| outside(l.tick));
+        self.tempo.retain(|p| outside(p.tick));
+        self.signatures.retain(|c| outside(c.tick));
+        let point = |tick: f64, tempo: f64, ramp: bool| TempoPoint { tick, tempo, ramp };
+        let change = |tick: f64, signature: TimeSignature| SignatureChange {
+            tick,
+            numerator: signature.numerator(),
+            denominator: signature.denominator(),
+        };
+        if ramps_in {
+            self.tempo.push(point(start - 1.0, before, false));
+        }
+        if start == 0.0 {
+            // No tick before the range: the song start gives the values.
+            before = song.0;
+        }
+        if tempo != before {
+            self.tempo.push(point(start, tempo, false));
+        }
+        let before_signature = if start == 0.0 {
+            song.1
+        } else {
+            before_signature
+        };
+        if signature != before_signature {
+            self.signatures.push(change(start, signature));
+        }
+        if keep_after {
+            let has = |tick: f64| (tick - end).abs() <= POINT_EPSILON;
+            if (after.0 != tempo || after.1) && !self.tempo.iter().any(|p| has(p.tick)) {
+                self.tempo.push(point(end, after.0, after.1));
+            }
+            if after.2 != signature && !self.signatures.iter().any(|c| has(c.tick)) {
+                self.signatures.push(change(end, after.2));
+            }
+        }
+        self.sort();
+    }
+
     /// Give the tempo at `tick` with the exact value in a ramp, and tell if
     /// the tempo moves in a ramp there. Gives `None` before the first point.
     fn ramp_at(&self, tick: f64) -> Option<(f64, bool)> {
@@ -477,6 +539,63 @@ mod tests {
         };
         song.arrange(&without(2.0, 3.0), 120.0, four);
         assert_eq!(song.signatures, [change(2.0, 5, 4)]);
+    }
+
+    #[test]
+    fn a_range_gets_its_time_and_the_song_around_it_keeps_its_own() {
+        let four = TimeSignature::default();
+        let three = TimeSignature::new(3, 4).unwrap();
+        let point = |bar: f64, tempo: f64, ramp: bool| TempoPoint {
+            tick: bar * BAR,
+            tempo,
+            ramp,
+        };
+        let locator = |bar: f64| Locator {
+            tick: bar * BAR,
+            name: format!("bar {bar}"),
+        };
+        // A ramp from 100 to 200 BPM in bars 0 to 10, then 6/8 from bar 5.
+        let song = SongModel {
+            locators: vec![locator(0.0), locator(4.0), locator(6.0)],
+            tempo: vec![point(0.0, 100.0, true), point(10.0, 200.0, false)],
+            signatures: vec![change(5.0, 6, 8)],
+            ..SongModel::default()
+        };
+        let mut cut = song.clone();
+        cut.set_range((2.0 * BAR, 6.0 * BAR), (90.0, three), (120.0, four), true);
+        assert_eq!(cut.locators, [locator(0.0), locator(6.0)]);
+        let end = cut.tempo[1];
+        assert_eq!((end.tick, end.ramp), (2.0 * BAR - 1.0, false));
+        assert!((end.tempo - 120.0).abs() < 0.01, "{end:?}");
+        let rest = [
+            point(2.0, 90.0, false),
+            point(6.0, 160.0, true),
+            point(10.0, 200.0, false),
+        ];
+        assert_eq!(cut.tempo[2..], rest);
+        assert_eq!(cut.signatures, [change(2.0, 3, 4), change(6.0, 6, 8)]);
+
+        // At the end of the song, nothing after the range needs a point.
+        let mut end = song.clone();
+        end.set_range(
+            (12.0 * BAR, 14.0 * BAR),
+            (120.0, four),
+            (120.0, four),
+            false,
+        );
+        assert_eq!(end.tempo[2..], [point(12.0, 120.0, false)]);
+        assert_eq!(end.signatures[1..], [change(12.0, 4, 4)]);
+
+        // The values of the song need no point, also from tick 0.
+        let mut plain = SongModel::default();
+        plain.set_range((0.0, BAR), (120.0, four), (120.0, four), true);
+        plain.set_range((BAR, 2.0 * BAR), (90.0, four), (120.0, four), true);
+        plain.set_range((2.0 * BAR, 3.0 * BAR), (120.0, four), (120.0, four), false);
+        assert_eq!(
+            plain.tempo,
+            [point(1.0, 90.0, false), point(2.0, 120.0, false)]
+        );
+        assert!(plain.signatures.is_empty() && plain.locators.is_empty());
     }
 
     #[test]

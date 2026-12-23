@@ -117,6 +117,10 @@ pub fn print_scenes(controller: &Controller) {
             controller.line_bars(index),
             if scene.bars.is_some() { "" } else { " auto" }
         );
+        let bars = match scene.repeat_count() {
+            1 => bars,
+            repeats => format!("{bars} ×{repeats}"),
+        };
         say!(
             "{:<4}{:<18}bars {bars:<9}tempo {tempo:<10}sig {sig:<6}follow {follow}",
             index + 1,

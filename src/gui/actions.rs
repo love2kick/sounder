@@ -23,8 +23,8 @@ use crate::audio_edit::SliceMode;
 use crate::browser::BrowserItem;
 use crate::controller::mods::ModOwner;
 use crate::controller::{
-    ChainChange, ClipRef, Controller, DeviceChoice, InstrumentChoice, LearnTarget, NewTrack, Place,
-    ScaleFrom, ShapeEdit,
+    ArrangePlace, ChainChange, ClipRef, Controller, DeviceChoice, GridPart, InstrumentChoice,
+    LearnTarget, NewTrack, Place, ScaleFrom, ShapeEdit,
 };
 
 /// The file name extensions for the file dialog.
@@ -189,6 +189,22 @@ pub enum Action {
     RemoveScene(usize),
     /// Insert an empty scene at a position (scene index).
     InsertScene(usize),
+    /// Insert an empty scene at a position (scene index) with a name of the list of lines.
+    InsertNamedScene(usize, String),
+    /// Give a scene a name of the list of lines (scene index).
+    NameScene(usize, String),
+    /// Set how many times a line plays in order and in the song.
+    SceneRepeats(usize, u32),
+    /// Play the lines in order: from this line, or on from the line that plays.
+    PlayLines(Option<usize>),
+    /// End the order of the lines: the line that plays goes on in a loop.
+    LeaveLineOrder,
+    /// Copy cells or lines of the grid into the arrangement and show them there.
+    ToArrangement(GridPart, ArrangePlace),
+    /// Make the song from the lines: ask first if the arrangement is not empty.
+    OpenMakeSong,
+    /// Make a line of the grid from a section of the song (section index).
+    SectionToLine(usize),
     /// Put a copy of a scene with its clips below it.
     DuplicateScene(usize),
     /// Move a scene to a position (from, to).
@@ -385,9 +401,6 @@ pub enum Action {
     RecordQuantization(Quantization),
     /// Copy the MIDI clip of a slot (track, scene index) to the timeline at bar 1, four times.
     PutOnTimeline(TrackId, usize),
-    /// Copy the clips of slots (track, scene index) to the timeline at the play
-    /// position, one pass each, in one undo step.
-    CopyToArrangement(Vec<(TrackId, usize)>),
     /// Start a note on the keys track and the armed tracks (pitch, velocity).
     NoteOn(u8, u8),
     /// End a note on the keys track and the armed tracks.
@@ -906,6 +919,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenZoneDialog(..)
         | Action::OpenWaveEditor(..)
         | Action::OpenSceneRename(_)
+        | Action::OpenMakeSong
         | Action::OpenClipRename(_)
         | Action::SelectTrack(_)
         | Action::SelectDevice(..)
@@ -1025,6 +1039,19 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::InsertScene(scene) => {
             controller.insert_scene(scene)?;
         }
+        Action::InsertNamedScene(scene, name) => {
+            controller.insert_named_scene(scene, &name)?;
+        }
+        Action::NameScene(scene, name) => controller.name_scene(scene, &name)?,
+        Action::SceneRepeats(scene, repeats) => controller.set_scene_repeats(scene, repeats)?,
+        Action::PlayLines(scene) => controller.play_lines(scene)?,
+        Action::LeaveLineOrder => controller.leave_line_order(),
+        Action::ToArrangement(part, place) => {
+            controller.copy_to_arrangement(&part, place)?;
+        }
+        Action::SectionToLine(section) => {
+            controller.section_to_line(section)?;
+        }
         Action::DuplicateScene(scene) => {
             controller.duplicate_scene(scene)?;
         }
@@ -1063,7 +1090,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.copy_clip_to_slot(clip, track, scene)?;
         }
         Action::SlotToTrack(from, track, at) => {
-            controller.copy_slot_to_track(from, track, at)?;
+            let part = GridPart::CellOnTrack(from, track);
+            controller.copy_to_arrangement(&part, ArrangePlace::At(at))?;
         }
         Action::TrackHeights(heights) => controller.set_track_heights(&heights),
         Action::ClearSlot(track, scene) => controller.clear_slot(track, scene)?,
@@ -1184,10 +1212,6 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::PutOnTimeline(track, scene) => {
             controller.put_on_timeline(track, scene, 1, TIMELINE_REPEATS)?;
-        }
-        Action::CopyToArrangement(slots) => {
-            let at = controller.settings().position;
-            controller.copy_slots_to_arrangement(&slots, at)?;
         }
         Action::NoteOn(pitch, velocity) => controller.play_note(pitch, velocity),
         Action::NoteOff(pitch) => controller.release_note(pitch),

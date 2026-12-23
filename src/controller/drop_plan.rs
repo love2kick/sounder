@@ -320,6 +320,9 @@ impl Controller {
             ));
         }
         let track = match place {
+            Place::Slot(track, _) if self.project.track(track).is_some_and(|t| t.routing.group) => {
+                return Err(super::scenes::GROUP_HAS_NO_CLIPS.into());
+            }
             Place::Slot(track, scene) => return Ok(load(self.slot_name(track, scene))),
             Place::Pad(track, pad) => return Ok(load(self.chain_name(ChainRef::Pad(track, pad)))),
             Place::NewTrack => {

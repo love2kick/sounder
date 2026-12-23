@@ -191,7 +191,9 @@ impl Transport {
 
     /// Set the tempo and the time signature of a line of the grid from `tick`
     /// on. The values of the song do not change. A new time signature counts
-    /// its bars from `tick`. Give `true` if a value changed.
+    /// its bars from `tick`. If the position is less than one sample after
+    /// `tick`, the change is at `tick`, as a change of the tempo map. Give
+    /// `true` if a value changed.
     pub fn set_line(
         &mut self,
         tempo: Option<f64>,
@@ -199,7 +201,10 @@ impl Transport {
         tick: f64,
     ) -> bool {
         let before = (self.tempo(), self.signature);
-        let position = self.position();
+        let mut position = self.position();
+        if (0.0..self.tempo_map.ticks_per_sample()).contains(&(position - tick)) {
+            position = tick;
+        }
         if let Some(tempo) = tempo {
             self.tempo_map.set_tempo(tempo);
         }
@@ -212,6 +217,22 @@ impl Transport {
             self.retime(position);
         }
         changed
+    }
+
+    /// The tempo and the time signature at the song start.
+    pub fn song_start(&self) -> (f64, TimeSignature) {
+        (self.start.tempo, self.start.signature)
+    }
+
+    /// Give the tick and the tempo of the next change of the tempo map that the
+    /// position reaches, or `None`. A change after the loop end does not come.
+    pub fn next_tempo(&self) -> Option<(f64, f64)> {
+        let (at, index) = self.next_change?;
+        if self.loop_end.is_some_and(|end| end <= at) {
+            return None;
+        }
+        let change = self.changes.get(index)?;
+        Some((change.tick, change.state.tempo))
     }
 
     /// Play faster or slower for a moment. In the song it is the same as

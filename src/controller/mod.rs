@@ -32,6 +32,7 @@ use crate::importer::{ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
 mod agent_marks;
+mod arrange_lines;
 pub use agent_marks::Fingerprints;
 mod automation;
 mod browser;
@@ -83,6 +84,7 @@ mod warp_queue;
 mod waves;
 mod zones;
 
+pub use arrange_lines::{ArrangePlace, GridPart};
 pub use automation::{ClipRef, ValueScale};
 pub use browser::Place;
 pub use clipboard::{bars_text, clips_word};
@@ -1346,6 +1348,9 @@ impl Controller {
             return self.load_midi_into_slot(&path, track, scene);
         }
         self.check_slot(track, scene)?;
+        if self.project.track(track).is_some_and(|t| t.routing.group) {
+            return Err(scenes::GROUP_HAS_NO_CLIPS.into());
+        }
         let rate = self.import_rate();
         let kind = ImportKind::Slot {
             track,

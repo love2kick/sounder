@@ -1,9 +1,13 @@
 //! The texts and the menus of the cells of the Session grid.
 
 use super::*;
+use crate::controller::ArrangePlace;
 
 /// The lengths in bars that the menus of a line and of a clip show.
 const LENGTHS: [u32; 6] = [1, 2, 4, 8, 16, 32];
+
+/// The numbers of repeats that the menu of a line shows.
+const REPEATS: [u32; 5] = [1, 2, 3, 4, 8];
 
 /// The least width of the slot menu in points: the names of the "Duplicate" item differ.
 const MENU_WIDTH: f32 = 200.0;
@@ -168,6 +172,75 @@ pub(super) fn line_length_items(
     ui.separator();
     ui.weak("New clips and recordings get this length.");
     ui.weak("It cuts no clip.");
+    ui.separator();
+    ui.label("Repeats in order and in the song");
+    let now = model.repeat_count();
+    let other = Some(now).filter(|n| !REPEATS.contains(n));
+    ui.horizontal(|ui| {
+        for repeats in REPEATS.into_iter().chain(other) {
+            if ui
+                .selectable_label(now == repeats, format!("×{repeats}"))
+                .clicked()
+            {
+                actions.push(Action::SceneRepeats(scene, repeats));
+                ui.close();
+            }
+        }
+    });
+}
+
+/// Show the names for a line, each with the action that `action` gives.
+pub(super) fn line_name_items(
+    ui: &mut Ui,
+    action: impl Fn(&str) -> Action,
+    actions: &mut Vec<Action>,
+) {
+    for name in sounder_model::LINE_NAMES {
+        if ui.button(name).clicked() {
+            actions.push(action(name));
+            ui.close();
+        }
+    }
+}
+
+/// Show the names for a new line at the end of the lines, in the first free row.
+pub(super) fn new_line_items(ui: &mut Ui, scene: usize, actions: &mut Vec<Action>) {
+    let insert = |name: &str| Action::InsertNamedScene(scene, name.to_owned());
+    line_name_items(ui, insert, actions);
+    ui.separator();
+    if ui.button("Other name…").clicked() {
+        actions.push(Action::AddScenes(scene + 1));
+        actions.push(Action::OpenSceneRename(scene));
+        ui.close();
+    }
+}
+
+/// Show the two menu items that copy a part of the grid into the arrangement.
+pub(super) fn to_arrangement_items(
+    ui: &mut Ui,
+    enabled: bool,
+    part: &GridPart,
+    actions: &mut Vec<Action>,
+) {
+    let end = "Copy it to the end of the song, on its tracks. All values of the clips go along.";
+    let head = "Copy it to the play head. It replaces the clips in its range.";
+    for (text, hint, place) in [
+        ("To the arrangement, at the end", end, ArrangePlace::End),
+        (
+            "To the arrangement, at the play head",
+            head,
+            ArrangePlace::PlayHead,
+        ),
+    ] {
+        if ui
+            .add_enabled(enabled, Button::new(text))
+            .hint(hint)
+            .clicked()
+        {
+            actions.push(Action::ToArrangement(part.clone(), place));
+            ui.close();
+        }
+    }
 }
 
 /// Show the lengths of the clip in a slot.
@@ -304,6 +377,9 @@ fn full_menu(
         actions.push(Action::ClearSlots(tracks.clone(), rows.clone()));
     }
     ui.separator();
+    let part = GridPart::Cells(block_cells(controller, &tracks, &rows));
+    to_arrangement_items(ui, true, &part, actions);
+    ui.separator();
     ui.menu_button("More", |ui| {
         ui.set_min_width(MENU_WIDTH);
         ui.menu_button("Launch mode", |ui| {
@@ -350,14 +426,6 @@ fn full_menu(
             menus::freeze_clip_item(ui, controller, track, actions);
         }
         ui.separator();
-        if ui
-            .button("Copy to the arrangement at the play head")
-            .hint("Put one pass of the clip on the timeline of the track, at the play position")
-            .clicked()
-        {
-            actions.push(Action::CopyToArrangement(vec![cell]));
-            ui.close();
-        }
         if midi
             && ui
                 .button("Put on timeline (bar 1, 4 times)")
@@ -403,6 +471,13 @@ fn empty_menu(
 ) {
     let (track, scene) = cell;
     let midi = track_model.is_midi();
+    if track_model.routing.group {
+        ui.weak("A group has no clips.");
+        if item(ui, "Stop the group", "") {
+            actions.push(Action::StopClips(Some(track)));
+        }
+        return;
+    }
     if midi {
         let length = bars_text(f64::from(controller.line_bars(scene)), 4);
         if item(ui, format!("New clip, {length}"), "N") {

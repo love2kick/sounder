@@ -26,7 +26,9 @@ use crate::midi_clock::{ClockOut, ClockSettings};
 use crate::mixer::{ChannelParam, MeterLevels};
 use crate::preview::Preview;
 use crate::resample::{ResampleSet, Resampler};
-use crate::scenes::{AT_START, SceneEvent, ScenePlayer, SceneStatus};
+use crate::scenes::{
+    AT_START, OrderStep, SceneEvent, SceneNode, ScenePlayer, SceneStatus, next_line,
+};
 use crate::session::{
     FULL_VELOCITY, FinishedRecording, GRID_EPSILON, LaneStatus, RecordSpan, Source, next_step,
 };
@@ -169,6 +171,18 @@ pub enum Command {
     /// of the scene apply, and its follow action starts. With the transport
     /// stopped, a scene with no clip and no follow action does nothing.
     LaunchScene(usize, u8),
+    /// Play the lines (scenes) in order like a song, from this line on, or go
+    /// on in order from the line that plays (`None`). Each line plays its length
+    /// times its repeats, with its own tempo and time signature or those of the
+    /// song. Lines without a clip and without a length are skipped. The clips
+    /// stop after the last line. The follow actions of the lines and of the
+    /// clips, and legato, rest until the order ends.
+    ///
+    /// A [`Command::LaunchScene`] goes on in order from its line. A stop of all
+    /// clips, a recording and a return to the arrangement end the order.
+    PlayLines(Option<usize>),
+    /// End the order of [`Command::PlayLines`]. The line that plays goes on in a loop.
+    LeaveOrder,
     /// Stop the session clip of a track, or of all tracks for `None`, at the
     /// next grid step. The tracks do not go back to the arrangement.
     StopClips(Option<TrackId>),
@@ -848,6 +862,8 @@ impl Engine {
             if self.scene_due() {
                 self.fire_scene();
             }
+            self.queue_order();
+            let next_tempo = self.next_tempo();
             let mut watch = TakeoverWatch::default();
             let grid = self.grid();
             let limit = (block_frames - done).min(MAX_BLOCK);
@@ -927,6 +943,7 @@ impl Engine {
                 clock_ports: self.clock_out.ports(),
                 frame_offset: done,
                 count_in,
+                next_tempo,
             };
             self.graph.process_block(
                 &input,
@@ -1051,7 +1068,7 @@ impl Engine {
             news = true;
             status.push(Status::Session(track, lane)).is_ok()
         });
-        self.scenes.report_change(|scene| {
+        self.scenes.report_change(self.graph.scenes(), |scene| {
             news = true;
             status.push(Status::Scene(scene)).is_ok()
         });
@@ -1313,8 +1330,10 @@ impl Engine {
                 }
                 Command::LaunchScene(scene, velocity) => {
                     self.record_launch = false;
-                    self.request_scene(scene, velocity);
+                    self.request_scene(scene, velocity, false);
                 }
+                Command::PlayLines(line) => self.play_lines(line),
+                Command::LeaveOrder => self.scenes.leave_order(),
                 Command::StopClips(track) => {
                     if self.transport.is_playing() {
                         self.graph.stop_clips(track);
@@ -1345,6 +1364,7 @@ impl Engine {
                 Command::RecordSlot(track, slot) => {
                     // During a count-in the recording starts with the play.
                     let counting = self.count_in.is_some();
+                    self.scenes.drop_order();
                     self.count_in_grid |= counting && !self.recording;
                     let now = counting || self.start_transport();
                     self.graph.record_slot(track, slot, now);
@@ -1548,10 +1568,13 @@ impl Engine {
     }
 
     /// Queue a scene launch at the next grid step, or at once if the transport
-    /// was stopped. The tracks show the queued slots until the launch.
-    fn request_scene(&mut self, scene: usize, velocity: u8) {
+    /// was stopped. The tracks show the queued slots until the launch. `pause`
+    /// lets a scene without a clip start the transport.
+    fn request_scene(&mut self, scene: usize, velocity: u8, pause: bool) {
         let playing = self.transport.is_playing();
-        if scene >= self.graph.scenes().len() || !(playing || self.graph.scene_starts(scene)) {
+        if scene >= self.graph.scenes().len()
+            || !(playing || pause || self.graph.scene_starts(scene))
+        {
             return;
         }
         if self.count_in.is_some() {
@@ -1573,6 +1596,73 @@ impl Engine {
         self.scenes.request(scene, tick, generation, velocity);
     }
 
+    /// Play the lines in order from `line` on, or from the line that plays
+    /// (`None`). See [`Command::PlayLines`].
+    fn play_lines(&mut self, line: Option<usize>) {
+        if let Some(line) = line {
+            let Some(first) = next_line(self.graph.scenes(), line) else {
+                return;
+            };
+            self.record_launch = false;
+            self.request_scene(first, FULL_VELOCITY, true);
+        }
+        let position = self.transport.position();
+        self.scenes.start_order(self.graph.scenes(), position);
+    }
+
+    /// Give the tracks the next step of the order mode shortly before its tick.
+    /// They read ahead by the latency, so they must know it before that time.
+    fn queue_order(&mut self) {
+        self.graph.set_in_order(self.scenes.in_order());
+        if !(self.scenes.in_order() && self.transport.is_playing()) {
+            return;
+        }
+        let ahead = self.transport.position() + self.latency_ticks();
+        let lead = (MAX_BLOCK + 1) as f64 / self.transport.samples_per_tick();
+        let nodes = self.graph.scenes();
+        let Some((tick, step)) = self.scenes.order_step(nodes, ahead, ahead + lead) else {
+            return;
+        };
+        let generation = self.transport.generation();
+        match step {
+            OrderStep::Repeat(scene) => self.graph.repeat_scene(scene, tick, generation),
+            OrderStep::Line(scene) => {
+                self.graph
+                    .launch_scene(scene, Some(tick), generation, FULL_VELOCITY);
+                self.scenes.queue_line(scene, tick, generation);
+            }
+            OrderStep::End => self.graph.stop_clips_at(tick, generation),
+        }
+    }
+
+    /// The tempo and the time signature that a scene sets. In the order mode, a
+    /// scene without its own values has those of the song start.
+    fn line_time(&self, node: &SceneNode) -> (Option<f64>, Option<TimeSignature>) {
+        if !self.scenes.in_order() {
+            return (node.tempo, node.signature);
+        }
+        let (tempo, signature) = self.transport.song_start();
+        (
+            node.tempo.or(Some(tempo)),
+            node.signature.or(Some(signature)),
+        )
+    }
+
+    /// Give the tick of the next tempo change that this moment knows, and the
+    /// samples of one tick after it: a line that waits, or the tempo map.
+    fn next_tempo(&self) -> Option<(f64, f64)> {
+        let (tick, tempo) = match self.scenes.waiting_launch() {
+            Some((scene, tick, generation)) if self.graph.source() == Source::Grid => {
+                let node = self.graph.scenes().get(scene)?;
+                let valid = generation == self.transport.generation() && tick != AT_START;
+                (tick, self.line_time(node).0.filter(|_| valid)?)
+            }
+            _ => self.transport.next_tempo()?,
+        };
+        let samples_per_tick = 60.0 / tempo * self.sample_rate / f64::from(TICKS_PER_QUARTER);
+        Some((tick, samples_per_tick))
+    }
+
     /// Launch the line `scene` and record its cell of `track` (see
     /// [`Command::RecordLine`]).
     fn record_line(
@@ -1586,6 +1676,7 @@ impl Engine {
         let Some(node) = self.graph.scenes().get(scene).copied() else {
             return;
         };
+        self.scenes.drop_order();
         let playing = self.transport.is_playing() && self.scrub_frames == 0;
         if playing && let Some(start) = self.graph.line_start(scene, track, line) {
             (self.graph).record_span(track, scene, span, Some((line, start)));
@@ -1669,8 +1760,9 @@ impl Engine {
                 };
                 // During an arrangement recording the other tracks play the
                 // song, and the recording writes no tempo: it stays.
+                let (tempo, signature) = self.line_time(&node);
                 if self.graph.source() == Source::Grid
-                    && self.transport.set_line(node.tempo, node.signature, tick)
+                    && self.transport.set_line(tempo, signature, tick)
                 {
                     self.tempo_news = true;
                 }
@@ -3643,7 +3735,8 @@ mod tests {
             s,
             Status::Scene(SceneStatus {
                 playing: Some(1),
-                queued: None
+                queued: None,
+                order: None
             })
         )));
         // The tempo changed at the bar line (tick 3840) exactly: the block

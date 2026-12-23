@@ -104,6 +104,8 @@
 //!     none: all pads play.
 //! 27. Length of a scene in bars (`bars`). A scene of an older file has none:
 //!     it is as long as its longest clip.
+//! 28. Repeats of a scene in the song (`repeats`). A scene of an older file
+//!     plays one time.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -141,7 +143,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 27;
+pub const FORMAT_VERSION: u32 = 28;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2219,6 +2221,37 @@ mod tests {
         };
         assert_eq!((length(0), length(1)), (2, 2));
         assert_eq!(old.slot(track, 0).unwrap().mode, LaunchMode::Trigger);
+    }
+
+    #[test]
+    fn scene_repeats_round_trip_and_version_27_files_play_each_line_one_time() {
+        let mut project = Project::new();
+        project.add_scene("Verse");
+        project.add_scene("Outro");
+        project.scene_mut(0).unwrap().repeats = 2;
+        let repeats = |p: &Project| -> Vec<_> { p.scenes().iter().map(|s| s.repeats).collect() };
+        let text = |p: &Project| {
+            let (file, _) = ProjectFile::new(p, transport(), None);
+            file.to_text().unwrap()
+        };
+        let load = |text: &str| {
+            let read = ProjectFile::from_text(text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            read.into_project(None).project
+        };
+        assert_eq!(repeats(&load(&text(&project))), [2, 1]);
+
+        project.scene_mut(0).unwrap().repeats = 1;
+        let old = text(&project).replace(&format!("version: {FORMAT_VERSION}"), "version: 27");
+        assert!(!old.contains("repeats"), "{old}");
+        assert_eq!(repeats(&load(&old)), [1, 1]);
+
+        // An edited file with a wrong value.
+        project.scene_mut(0).unwrap().repeats = 0;
+        assert_eq!(load(&text(&project)).scenes()[0].repeat_count(), 1);
+        project.scene_mut(0).unwrap().repeats = 9_999;
+        let most = load(&text(&project)).scenes()[0].repeat_count();
+        assert_eq!(most, crate::session::MAX_LINE_REPEATS);
     }
 
     #[test]

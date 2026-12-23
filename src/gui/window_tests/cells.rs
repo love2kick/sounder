@@ -7,11 +7,11 @@ use sounder_core::midi::MidiEvent;
 use sounder_engine::{FinishedRecording, LaneStatus, LaunchMode, Queued, RecordedEvent, Source};
 use sounder_model::SlotState;
 
-const BAR: f64 = 3840.0;
+pub(super) const BAR: f64 = 3840.0;
 
 /// An empty project with a drum track, a synth track and an audio track, in the
 /// Session view. It has no scenes.
-fn cells_window() -> (Harness<'static, SounderApp>, [TrackId; 3]) {
+pub(super) fn cells_window() -> (Harness<'static, SounderApp>, [TrackId; 3]) {
     let mut controller = offline_controller();
     controller.stop_autosave();
     let midi = |kind| NewTrack::Midi(Some(InstrumentChoice::Builtin(kind)));
@@ -26,7 +26,7 @@ fn cells_window() -> (Harness<'static, SounderApp>, [TrackId; 3]) {
     (open_window(controller, saved, View::Session), tracks)
 }
 
-fn cell(harness: &Harness<'static, SounderApp>, track: TrackId, row: usize) -> Rect {
+pub(super) fn cell(harness: &Harness<'static, SounderApp>, track: TrackId, row: usize) -> Rect {
     let rect = harness.state().session.slot_rect((track, row));
     rect.expect("the slot shows")
 }
@@ -39,20 +39,24 @@ fn part(harness: &Harness<'static, SounderApp>, at: Rect, label: &str) -> Rect {
         .unwrap_or_else(|| panic!("the cell has no {label}"))
 }
 
-fn click_part(harness: &mut Harness<'static, SounderApp>, at: Rect, label: &str) {
+pub(super) fn click_part(harness: &mut Harness<'static, SounderApp>, at: Rect, label: &str) {
     let to = part(harness, at, label).center();
     click_at(harness, to, Modifiers::NONE);
     frames(harness, 2);
 }
 
 /// Give the painted texts of a cell.
-fn cell_texts(harness: &Harness<'static, SounderApp>, at: Rect) -> Vec<String> {
+pub(super) fn cell_texts(harness: &Harness<'static, SounderApp>, at: Rect) -> Vec<String> {
     let texts = texts_in(harness, at.shrink(2.0)).into_iter();
     texts.map(|(text, _)| text).collect()
 }
 
 /// Open the menu of a cell and click through the items `path`.
-fn menu(harness: &mut Harness<'static, SounderApp>, (track, row): (TrackId, usize), path: &[&str]) {
+pub(super) fn menu(
+    harness: &mut Harness<'static, SounderApp>,
+    (track, row): (TrackId, usize),
+    path: &[&str],
+) {
     let at = cell(harness, track, row);
     play(
         harness,
@@ -74,7 +78,7 @@ fn menu(harness: &mut Harness<'static, SounderApp>, (track, row): (TrackId, usiz
 }
 
 /// Act as the engine: the grid plays at `position` and `lanes` are the states of the tracks.
-fn engine(
+pub(super) fn engine(
     harness: &mut Harness<'static, SounderApp>,
     position: f64,
     lanes: &[(TrackId, LaneStatus)],
@@ -87,7 +91,7 @@ fn engine(
     frames(harness, 2);
 }
 
-fn plays(row: usize) -> LaneStatus {
+pub(super) fn plays(row: usize) -> LaneStatus {
     LaneStatus {
         playing: Some(row),
         ..LaneStatus::default()
@@ -95,12 +99,12 @@ fn plays(row: usize) -> LaneStatus {
 }
 
 /// Put a clip into a cell of a row that can be free.
-fn put_clip(live: &mut Controller, track: TrackId, row: usize) {
+pub(super) fn put_clip(live: &mut Controller, track: TrackId, row: usize) {
     live.add_scenes_until(row + 1);
     live.insert_midi_clip(track, row, None).unwrap();
 }
 
-fn sent(harness: &mut Harness<'static, SounderApp>) -> String {
+pub(super) fn sent(harness: &mut Harness<'static, SounderApp>) -> String {
     std::mem::take(&mut controller_mut(harness).sent).join("\n")
 }
 
@@ -376,7 +380,8 @@ fn the_menus_keep_all_old_entries() {
             "Open as a tab",
             "Ask the agent…",
             "Freeze",
-            "Copy to the arrangement at the play head",
+            "To the arrangement, at the end",
+            "To the arrangement, at the play head",
             "Put on timeline (bar 1, 4 times)",
             "Copy from the Arrangement",
             "Load another file…",

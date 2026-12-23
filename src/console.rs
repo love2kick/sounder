@@ -16,7 +16,9 @@ use sounder_model::{
     GrooveAmounts, LearnTarget, Monitor, RackOwner, WarpMode,
 };
 
-use crate::controller::{ChainChange, ClipRef, Generator, NoteTool, RecordLength};
+use crate::controller::{
+    ArrangePlace, ChainChange, ClipRef, Generator, GridPart, NoteTool, RecordLength,
+};
 use crate::project_io::{
     ExportContent, ExportRange, ExportRequest, LoudnessTarget, MAX_MP3_MARGIN_DB, Mp3Options,
 };
@@ -205,6 +207,14 @@ Session (SCENE is a scene number from 1):
   scenes              Show the scene settings and the clip launch settings.
   scenelength <SCENE> <BARS>|auto   The length of a scene: new clips and recordings get it
                       (1 to 128 bars). `auto` is the length of its longest clip.
+  scenerepeats <SCENE> <TIMES>   How many times the scene plays in order and in the song.
+  playlines [<SCENE>]|off  Play the scenes in order, from a scene or on from the scene that
+                      plays: each one plays its length and its repeats. The last one stops
+                      the playback. `off`: the scene that plays goes on in a loop.
+  tosong all|<SCENE> [end|replace|<BAR>]  Copy all scenes or one scene into the arrangement,
+                      with their repeats, a locator and their tempo: at the end (the default),
+                      at a bar, or in place of the full arrangement.
+  sectiontoscene <SECTION>   Make a scene from a section of the song (from a locator to the next).
   scenetempo <SCENE> <BPM>|off   The tempo that a launch of the scene sets.
   samplewarp <TRACK> on|off|<BPM>  The sample of a sampler follows the project tempo
                       with its own tempo (on: from the name, the beat or the length).
@@ -420,7 +430,7 @@ with `monitor in`):
                       retrigger (on, off), glide (on, off).
   sample <TRACK>[:<PAD>] <PATH>  Load a sample into the sampler of a track, or into
                            a drum machine pad (1 to 16).
-  totimeline <TRACK> <SCENE> <BAR> [TIMES]  Copy a MIDI slot clip to the timeline.
+  totimeline <TRACK> <SCENE> <BAR> [TIMES]  Copy a slot clip to the timeline.
   learn <TRACK> <N>   Connect the next MIDI controller to instrument parameter N.
   learn off           Stop the wait of MIDI learn.
   learned             Show the MIDI learn connections.
@@ -768,6 +778,16 @@ pub enum ConsoleCommand {
     Scenes,
     /// Set the length of a scene in bars, or `None` for its longest clip.
     SceneBars(usize, Option<u32>),
+    /// Set how many times a scene plays in order and in the song.
+    SceneRepeats(usize, u32),
+    /// Play the scenes in order from a scene, or on from the scene that plays.
+    PlayLines(Option<usize>),
+    /// End the order of the scenes: the scene that plays goes on in a loop.
+    LeaveLineOrder,
+    /// Copy scenes into the arrangement.
+    ToSong(GridPart, ArrangePlace),
+    /// Make a scene from a section of the song (section index).
+    SectionToLine(usize),
     /// Set the tempo of a scene, or none.
     SceneTempo(usize, Option<f64>),
     /// Set the original tempo of the first sample of a sampler (it follows
@@ -1861,6 +1881,27 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("scenelength", [scene, bars]) => {
             ConsoleCommand::SceneBars(parse_scene(scene)?, Some(parse_number(bars)?))
         }
+        ("scenerepeats", [scene, times]) => {
+            ConsoleCommand::SceneRepeats(parse_scene(scene)?, parse_repeats(times)?)
+        }
+        ("playlines", []) => ConsoleCommand::PlayLines(None),
+        ("playlines", ["off"]) => ConsoleCommand::LeaveLineOrder,
+        ("playlines", [scene]) => ConsoleCommand::PlayLines(Some(parse_scene(scene)?)),
+        ("tosong", [part, place @ ..]) if place.len() < 2 => {
+            let part = match *part {
+                "all" => GridPart::AllLines,
+                scene => GridPart::Lines(vec![parse_scene(scene)?]),
+            };
+            let place = match place {
+                [] | ["end"] => ArrangePlace::End,
+                ["replace"] => ArrangePlace::Replace,
+                [bar, ..] => {
+                    ArrangePlace::Bar(parse_bar(bar)?)
+                }
+            };
+            ConsoleCommand::ToSong(part, place)
+        }
+        ("sectiontoscene", [section]) => ConsoleCommand::SectionToLine(parse_scene(section)?),
         ("scenetempo", [scene, "off"]) => ConsoleCommand::SceneTempo(parse_scene(scene)?, None),
         ("scenetempo", [scene, bpm]) => {
             ConsoleCommand::SceneTempo(parse_scene(scene)?, Some(parse_tempo(bpm)?))
@@ -2084,7 +2125,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
             | "selscene" | "insertscene" | "dupscene" | "movescene" | "removescene"
-            | "renamescene" | "capture" | "scenes" | "scenelength" | "scenetempo" | "scenesig" | "scenefollow"
+            | "renamescene" | "capture" | "scenes" | "scenelength" | "scenerepeats" | "playlines" | "tosong" | "sectiontoscene" | "scenetempo" | "scenesig" | "scenefollow"
             | "samplewarp" | "cue"
             | "slotfollow" | "slotgrid" | "slotlegato" | "slotvelocity" | "copyslot"
             | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
@@ -4848,6 +4889,22 @@ mod tests {
             let command = ConsoleCommand::NewClip(TrackId(2), 2, bars);
             assert_eq!(parse(text), Ok(Some(command)));
         }
+        let all = |place| ConsoleCommand::ToSong(GridPart::AllLines, place);
+        let one = |place| ConsoleCommand::ToSong(GridPart::Lines(vec![1]), place);
+        for (text, command) in [
+            ("scenerepeats 2 3", ConsoleCommand::SceneRepeats(1, 3)),
+            ("playlines", ConsoleCommand::PlayLines(None)),
+            ("playlines 2", ConsoleCommand::PlayLines(Some(1))),
+            ("playlines off", ConsoleCommand::LeaveLineOrder),
+            ("tosong all", all(ArrangePlace::End)),
+            ("tosong all replace", all(ArrangePlace::Replace)),
+            ("tosong 2 end", one(ArrangePlace::End)),
+            ("tosong 2 9", one(ArrangePlace::Bar(9))),
+            ("sectiontoscene 1", ConsoleCommand::SectionToLine(0)),
+        ] {
+            assert_eq!(parse(text), Ok(Some(command)), "{text}");
+        }
+        assert!(parse("tosong").is_err() && parse("tosong 1 x").is_err());
         for (text, bars) in [("scenelength 1 auto", None), ("scenelength 1 8", Some(8))] {
             assert_eq!(parse(text), Ok(Some(ConsoleCommand::SceneBars(0, bars))));
         }

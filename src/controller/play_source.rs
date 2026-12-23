@@ -284,6 +284,20 @@ impl Controller {
         self.session.insert(track, lane);
     }
 
+    /// Act as the engine: the line `playing` plays, in order with `order`.
+    pub(crate) fn report_line_for_tests(
+        &mut self,
+        playing: Option<usize>,
+        order: Option<sounder_engine::OrderStatus>,
+    ) {
+        self.scenes.status = sounder_engine::SceneStatus {
+            playing,
+            order,
+            ..sounder_engine::SceneStatus::default()
+        };
+        self.follow_line(playing);
+    }
+
     /// Act as the engine: a track recorded `events` into a slot and ended the recording.
     pub(crate) fn report_recording_for_tests(
         &mut self,

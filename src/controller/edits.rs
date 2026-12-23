@@ -547,7 +547,7 @@ impl Controller {
     }
 
     /// Give a new file path in the `Renders` folder for an edit, and make the folder.
-    fn edit_file(&self, name: &str) -> Result<PathBuf, String> {
+    pub(super) fn edit_file(&self, name: &str) -> Result<PathBuf, String> {
         let folder = self.render_folder();
         std::fs::create_dir_all(&folder)
             .map_err(|e| format!("Cannot make {}: {e}", folder.display()))?;

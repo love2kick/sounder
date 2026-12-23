@@ -8,6 +8,7 @@ pub mod clip;
 pub mod device;
 pub mod generate;
 pub mod history;
+pub mod lines;
 pub mod mapping;
 pub mod midi;
 pub mod plugin;
@@ -32,6 +33,7 @@ pub use automation::{
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget};
 pub use history::{History, HistoryMark, MAX_STEPS as MAX_UNDO_STEPS};
+pub use lines::{LINE_NAMES, LinePlace, free_line_name};
 pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{
     ClipGroove, DEFAULT_RELEASE, DRUM_PADS, FULL_CHANCE, InstrumentKind, InstrumentModel,
@@ -57,8 +59,8 @@ pub use routing::{
 };
 pub use sections::{Section, SongTime};
 pub use session::{
-    ClipLaunch, EMPTY_LINE_BARS, FollowAction, FollowKind, LaunchMode, MAX_LINE_BARS, Quantization,
-    SceneModel, SlotClip, SlotModel, SlotState,
+    ClipLaunch, EMPTY_LINE_BARS, FollowAction, FollowKind, LaunchMode, MAX_LINE_BARS,
+    MAX_LINE_REPEATS, Quantization, SceneModel, SlotClip, SlotModel, SlotState,
 };
 pub use song::{
     CollapsedBox, Groove, GrooveAmounts, Locator, ProjectScale, RAMP_STEP_TICKS, SignatureChange,

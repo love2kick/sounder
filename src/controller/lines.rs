@@ -4,7 +4,7 @@
 //! is the length of a new clip and of a recording. It cuts no clip.
 
 use sounder_engine::TrackId;
-use sounder_model::{AudioTimelineClip, MAX_LINE_BARS, SceneModel, SlotClip, SlotModel};
+use sounder_model::{AudioTimelineClip, MAX_LINE_BARS, SceneModel};
 
 use super::{ClipRef, Controller};
 
@@ -45,32 +45,21 @@ impl Controller {
         f64::from(own.unwrap_or(self.settings.time_signature).ticks_per_bar())
     }
 
-    /// The length of the clip in a slot in ticks: one pass of its loop. A sample without
-    /// warp has its own speed: its length depends on the tempo of the line.
-    fn slot_ticks(&self, scene: usize, slot: &SlotModel) -> f64 {
-        match &slot.clip {
-            SlotClip::Midi(clip) => clip.length(),
-            SlotClip::Audio(clip) => {
-                let tempo = self.project.scenes().get(scene).and_then(|s| s.tempo);
-                clip.content_ticks(tempo.unwrap_or(self.settings.tempo))
-            }
-        }
-    }
-
-    /// The length in bars of the clip in a slot, or `None` for an empty slot.
+    /// The length in bars of the clip in a slot, or `None` for an empty slot. A
+    /// sample without warp has its own speed: its length depends on the tempo of
+    /// the line.
     pub fn slot_bars(&self, track: TrackId, scene: usize) -> Option<f64> {
         let slot = self.project.slot(track, scene)?;
-        Some(self.slot_ticks(scene, slot) / self.line_bar_ticks(scene))
+        let settings = &self.settings;
+        let (tempo, _) = (self.project).line_time(scene, settings.tempo, settings.time_signature);
+        Some(slot.clip.length_ticks(tempo) / self.line_bar_ticks(scene))
     }
 
     /// The length of a line in bars (see [`SceneModel::length_bars`]). A row
     /// without a scene has the length of an empty line.
     pub fn line_bars(&self, scene: usize) -> u32 {
-        let lengths = (self.project.tracks().iter()).filter_map(|t| self.slot_bars(t.id, scene));
-        match self.project.scenes().get(scene) {
-            Some(line) => line.length_bars(lengths),
-            None => sounder_model::EMPTY_LINE_BARS,
-        }
+        let settings = &self.settings;
+        (self.project).line_bars(scene, settings.tempo, settings.time_signature)
     }
 
     /// Set the length of a line in bars, or give it the length of its longest
@@ -125,7 +114,7 @@ mod tests {
     use sounder_engine::{
         FinishedRecording, InstrumentKind, LaneStatus, LaunchMode, RecordedEvent,
     };
-    use sounder_model::{ClipModel, ClipParams, ClipSource, SlotState};
+    use sounder_model::{ClipModel, ClipParams, ClipSource, SlotClip, SlotModel, SlotState};
 
     use super::*;
     use crate::controller::{InstrumentChoice, NewTrack, offline_controller};

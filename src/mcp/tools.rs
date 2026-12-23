@@ -258,10 +258,14 @@ pub struct NotesWriteArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchArgs {
-    /// The scene (1 is the first scene).
-    pub scene: usize,
+    /// The scene (1 is the first scene). Only `in_order` works without it.
+    pub scene: Option<usize>,
     /// Launch only the slot of this track. Leave it out to launch the whole scene.
     pub track: Option<u32>,
+    /// `true`: play the scenes in order, from `scene` on, or on from the scene that plays. Each
+    /// scene plays its length and its repeats, and the last one stops the playback. `false`: end
+    /// the order: the scene that plays goes on in a loop.
+    pub in_order: Option<bool>,
 }
 
 /// The input of `stop_clips`.
@@ -1287,6 +1291,8 @@ pub struct SceneSetArgs {
     /// The length of the scene in bars (1 to 128): new clips and recordings get it. 0: the
     /// length of its longest clip (the default). It cuts no clip.
     pub bars: Option<u32>,
+    /// How many times the scene plays in order and in the song (1 to 32).
+    pub repeats: Option<u32>,
 }
 
 /// The input of `sampler_warp`.
@@ -1452,6 +1458,22 @@ pub struct SectionArgs {
     pub section: usize,
 }
 
+/// The input of `scenes_to_arrangement`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScenesToArrangementArgs {
+    /// The scenes (1 is the first scene) in the order of the song. Leave it out for all scenes.
+    pub scenes: Option<Vec<usize>>,
+    /// Copy only the clips of these tracks, one pass each, without a locator and without the tempo
+    /// of the scenes. Leave it out for full scenes.
+    pub tracks: Option<Vec<u32>>,
+    /// Put them at the start of this bar (1 is the first bar). Without it: at the end of the song.
+    pub bar: Option<u64>,
+    /// `true`: remove the full arrangement first (clips, take lanes, automation, locators, tempo
+    /// map) and start at bar 1. `undo` brings it back.
+    pub replace: Option<bool>,
+}
+
 /// The input of `plugin_restart`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1480,7 +1502,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 51] = [
+const ANSWER_FIELDS: [(&str, &str); 53] = [
     (
         "project_info",
         "`source`, `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1524,7 +1546,7 @@ const ANSWER_FIELDS: [(&str, &str); 51] = [
     ("notes_generate", "`generator`, `new_notes` (list of notes)"),
     (
         "scene_set",
-        "`scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`",
+        "`scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`",
     ),
     ("sampler_warp", "`track`, `sample`, `warp` (`bpm`, `mode`)"),
     ("clip_warp", "`warp_bpm`, `quantized_hits`"),
@@ -1538,6 +1560,14 @@ const ANSWER_FIELDS: [(&str, &str); 51] = [
     ),
     ("section_duplicate", "`sections`"),
     ("section_delete", "`sections`"),
+    (
+        "scenes_to_arrangement",
+        "`text`, `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`",
+    ),
+    (
+        "section_to_scene",
+        "`text`, `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`",
+    ),
     (
         "render",
         "`seconds`, `files` (list of `file`, `analysis`), `stems` (list of `name`, `kind`, `group`, `file`, `loudness_lufs`, `rms_dbfs`, `peak_dbfs`, `share_percent`, `under_100hz_percent`, `note`, `bands`), `stems_table`, `stems_note`, `detail`, `pictures` (list of `name`, `file`)",
@@ -1782,7 +1812,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<LaunchArgs>(
             "launch",
-            "Launch a scene, or the slot of one track in a scene, in the Session view. Only the clips of the grid play then, in a loop: the arrangement is silent on all tracks until `transport` with `action: play`, or the console command `arrangement`.",
+            "Launch a scene, or the slot of one track in a scene, in the Session view, or play the scenes in order. Only the clips of the grid play then, in a loop: the arrangement is silent on all tracks until `transport` with `action: play`, or the console command `arrangement`.",
         ),
         tool::<StopArgs>(
             "stop_clips",
@@ -1848,7 +1878,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<SceneSetArgs>(
             "scene_set",
-            "Change a scene: its name, its length in bars, and the tempo and the time signature that its launch sets.",
+            "Change a scene: its name, its length in bars, its repeats, and the tempo and the time signature that its launch sets.",
         ),
         tool::<SamplerWarpArgs>(
             "sampler_warp",
@@ -1885,6 +1915,14 @@ pub fn definitions() -> Vec<Tool> {
         tool::<SectionArgs>(
             "section_delete",
             "Delete a section of the song with its time on all tracks. The later sections move earlier.",
+        ),
+        tool::<ScenesToArrangementArgs>(
+            "scenes_to_arrangement",
+            "Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator with its name, its tempo and its time signature. The result sounds like the Session. Or copy only the clips of some tracks. One undo step.",
+        ),
+        tool::<SectionArgs>(
+            "section_to_scene",
+            "Make a new scene from a section of the song, with one clip for each track. The arrangement does not change.",
         ),
         tool::<PluginRestartArgs>(
             "plugin_restart",
