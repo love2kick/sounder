@@ -1,5 +1,18 @@
 # Sounder
 
+## About the project
+
+Sounder is a hobby project. Its goal is a digital audio workstation (DAW) for
+beginner sound engineers, for performers and for all people who want to learn
+to work with sound.
+
+- **It does not replace a professional DAW.** For professional work, use a
+  professional program.
+- **It is free for noncommercial use only.** Commercial use needs a separate
+  agreement with a royalty. See [License](#license).
+
+## Overview
+
 Sounder is an audio sequencer and digital audio workstation (DAW) in Rust.
 The model for the workflow is Ableton Live: a Session view with clips, an
 Arrangement view with a timeline, tracks, devices and a mixer. You control
@@ -117,4 +130,28 @@ cargo test --workspace
 
 ## License
 
-Not selected yet.
+Sounder has the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+
+- **Noncommercial use is free.** You can use, change and share Sounder for
+  personal use, study, hobby projects and research. Schools and charities can
+  use it too. Give the license text with each copy.
+- **Commercial use is not permitted by this license.** It needs a separate
+  written agreement with the author, with a royalty. Contact the author
+  before you start.
+
+This text is a summary. The terms in [LICENSE.md](LICENSE.md) apply. The
+source code is public, but this is not an open source license, because it
+limits commercial use. The libraries and the demo sounds keep their own licenses
+(for the sounds, see [`demo/SOURCES.md`](demo/SOURCES.md)).
+
+## Donations
+
+Sounder is free, and donations are welcome. A donation is not a payment for a
+commercial license.
+
+| Currency | Network | Address |
+|----------|---------|---------|
+| BTC | Bitcoin | `<BTC_ADDRESS>` |
+| USDT | TRON (TRC-20) | `<USDT_TRC20_ADDRESS>` |
+| USDT | Ethereum (ERC-20) | `<USDT_ERC20_ADDRESS>` |
+| TON | TON | `<TON_ADDRESS>` |

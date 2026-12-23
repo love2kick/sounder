@@ -37,7 +37,7 @@ cp -R presets "$stage/presets"
 # Only the demo files in git: the local demo songs stay out of the package.
 git ls-files -z demo | tar --null -T - -cf - | tar -C "$stage" -xf -
 cp -R impulses "$stage/impulses"
-cp README.md "$stage/"
+cp README.md LICENSE.md "$stage/"
 cp docs/*.md "$stage/docs/"
 
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"
