@@ -88,7 +88,7 @@ pub fn write_kit(path: &Path, kit: &Kit) -> Result<(), String> {
             .map(|file| file.as_deref().map(|file| relative_path(file, base)))
             .collect(),
     };
-    let text = ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default())
+    let text = ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::new().new_line("\n"))
         .map_err(|error| format!("Cannot write the kit: {error}"))?;
     write_atomic(path, &text).map_err(|error| format!("Cannot write {}: {error}", path.display()))
 }

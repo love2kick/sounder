@@ -141,7 +141,7 @@ fn zones_and_kit_routes_load_with_the_state_and_play_without_allocation() {
             zones.zones[0]
                 .file
                 .as_deref()
-                .is_some_and(|f| f.starts_with('/'))
+                .is_some_and(|f| std::path::Path::new(f).is_absolute())
         );
     }
 }

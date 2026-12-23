@@ -337,10 +337,15 @@ mod tests {
     #[test]
     fn a_long_path_keeps_its_end() {
         egui::__run_test_ui(|ui| {
-            let path = "/a/very/long/way/to/the/folder/of/the/vst3 plugins";
+            let sep = std::path::MAIN_SEPARATOR_STR;
+            let path = "/a/very/long/way/to/the/folder/of/the/vst3 plugins".replace('/', sep);
+            let path = path.as_str();
             assert_eq!(fit_path(ui, path, 2_000.0), path);
             let short = fit_path(ui, path, 150.0);
-            assert!(short.starts_with("…/") && short.ends_with("/vst3 plugins"));
+            assert!(
+                short.starts_with(&format!("…{sep}"))
+                    && short.ends_with(&format!("{sep}vst3 plugins"))
+            );
             assert!(short.len() < path.len());
             assert_eq!(fit_path(ui, path, 5.0), path, "no part fits");
         });

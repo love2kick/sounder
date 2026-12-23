@@ -165,7 +165,7 @@ impl PluginPreset {
     ///
     /// Gives an error if the serialization fails.
     pub fn to_ron(&self) -> Result<String, ron::Error> {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::new().new_line("\n"))
     }
 
     /// Read a preset from RON text.

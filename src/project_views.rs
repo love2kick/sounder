@@ -193,7 +193,8 @@ mod tests {
         views.set(Path::new("/a.sounder"), view(10.0));
         assert_eq!(views.get(Path::new("/a.sounder")), Some(view(10.0)));
         // An entry of another version can have fewer values.
-        fs::write(&file, r#"[(path: "/a.sounder", view: (zoom: 12.0))]"#).unwrap();
+        let path = key(Path::new("/a.sounder")).unwrap();
+        fs::write(&file, format!("[(path: {path:?}, view: (zoom: 12.0))]")).unwrap();
         let old = views.get(Path::new("/a.sounder")).unwrap();
         assert_eq!((old.zoom, old.tab, old.track), (12.0, None, None));
         let _ = fs::remove_dir_all(&dir);

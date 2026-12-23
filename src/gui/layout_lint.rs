@@ -43,7 +43,8 @@ fn sources() -> Vec<(String, String)> {
         .map(|path| {
             let text = std::fs::read_to_string(&path).expect("the source file reads");
             let name = path.strip_prefix(root).unwrap_or(&path);
-            (name.display().to_string(), text)
+            let name = name.display().to_string();
+            (name.replace(std::path::MAIN_SEPARATOR, "/"), text)
         })
         .collect()
 }

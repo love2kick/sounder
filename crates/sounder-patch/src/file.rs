@@ -45,7 +45,7 @@ pub fn to_text(patch: &Patch) -> Result<String, FileError> {
         version: FORMAT_VERSION,
         ..patch.clone()
     };
-    let config = ron::ser::PrettyConfig::new().depth_limit(4);
+    let config = ron::ser::PrettyConfig::new().new_line("\n").depth_limit(4);
     ron::ser::to_string_pretty(&patch, config).map_err(|e| FileError::Parse(e.to_string()))
 }
 

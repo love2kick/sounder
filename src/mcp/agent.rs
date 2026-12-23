@@ -2898,7 +2898,8 @@ pub(super) mod tests {
         call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
         let path = crate::presets::factory_root()
             .expect("the factory presets")
-            .join("builtin.synth2/Kick.sounderpreset");
+            .join("builtin.synth2")
+            .join("Kick.sounderpreset");
         let key = format!("preset:{}", path.display());
         let answer = call(
             &mut agent,

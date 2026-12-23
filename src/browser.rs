@@ -770,7 +770,13 @@ fn file_entry(path: &Path, root: &Path, category: Category) -> Option<Entry> {
     let group = path
         .parent()
         .and_then(|parent| parent.strip_prefix(root).ok())
-        .map(|relative| relative.display().to_string())
+        // With `/` on each system, as in the project files.
+        .map(|relative| {
+            relative
+                .display()
+                .to_string()
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        })
         .unwrap_or_default();
     Some(Entry {
         name,
@@ -986,7 +992,7 @@ mod tests {
                 p.strip_prefix(&root)
                     .unwrap()
                     .to_string_lossy()
-                    .into_owned()
+                    .replace(std::path::MAIN_SEPARATOR, "/")
             })
             .collect();
         assert_eq!(

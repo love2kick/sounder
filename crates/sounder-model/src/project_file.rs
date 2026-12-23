@@ -708,7 +708,9 @@ impl ProjectFile {
     /// Gives an error if a value cannot be written, for example a number that is not finite.
     pub fn to_text(&self) -> Result<String, ProjectFileError> {
         // Deeper values (parameter lists, notes, points) stay on one line: the file is shorter.
+        // The same line ends on each system.
         let config = ron::ser::PrettyConfig::new()
+            .new_line("\n")
             .indentor("  ".to_owned())
             .depth_limit(TEXT_DEPTH);
         ron::ser::to_string_pretty(self, config).map_err(|e| ProjectFileError::Parse(e.to_string()))
@@ -1531,6 +1533,11 @@ mod tests {
         );
     }
 
+    /// Give the absolute path of `path`: on Windows with the drive.
+    fn absolute(path: &str) -> PathBuf {
+        std::path::absolute(path).unwrap()
+    }
+
     #[test]
     fn full_project_round_trip_keeps_all_parts() {
         let base = Path::new("/projects/song");
@@ -1547,7 +1554,7 @@ mod tests {
             loaded.files,
             [
                 base.join("audio/drums.wav"),
-                PathBuf::from("/elsewhere/loop.wav")
+                absolute("/elsewhere/loop.wav")
             ]
         );
         assert_eq!(
@@ -1613,10 +1620,11 @@ mod tests {
     #[test]
     fn the_sample_zones_of_a_plugin_state_get_relative_paths() {
         use sounder_core::zones::{ZoneDef, ZoneMap, decode_zones, replace_zones};
-        let base = Path::new("/music/song");
+        let base = &absolute("/music/song");
+        let kick = absolute("/music/drums/kick.wav");
         let map = ZoneMap {
             zones: vec![ZoneDef {
-                file: Some("/music/drums/kick.wav".into()),
+                file: Some(kick.to_str().unwrap().into()),
                 ..ZoneDef::default()
             }],
         };
@@ -1782,11 +1790,11 @@ mod tests {
         );
         assert_eq!(
             relative_path(Path::new("/samples/b.wav"), Some(base)),
-            PathBuf::from("/samples/b.wav")
+            absolute("/samples/b.wav")
         );
         assert_eq!(
             relative_path(Path::new("/samples/b.wav"), None),
-            PathBuf::from("/samples/b.wav")
+            absolute("/samples/b.wav")
         );
         // D96: a file next to the project folder gets a path with `..`.
         assert_eq!(

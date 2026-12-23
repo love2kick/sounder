@@ -948,7 +948,8 @@ fn a_preset_for_another_instrument_names_the_new_track() {
     let t = track(&mut agent, &mut c, "synth");
     let path = crate::presets::factory_root()
         .expect("the factory presets")
-        .join("org.sounder.supernova/Tri Mod Bell.sounderpreset");
+        .join("org.sounder.supernova")
+        .join("Tri Mod Bell.sounderpreset");
     let answer = json_of(call(
         &mut agent,
         &mut c,
