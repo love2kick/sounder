@@ -54,6 +54,12 @@ const BACKUPS_SUFFIX: &str = ".backups";
 /// The largest number of versions that the backups folder keeps.
 pub const MAX_BACKUPS: usize = 20;
 
+/// The end of the name of a copy that Sounder writes before "Replace the arrangement".
+const REPLACE_SUFFIX: &str = " before Replace";
+
+/// The largest number of copies before "Replace", over all projects.
+pub const MAX_REPLACE_COPIES: usize = 20;
+
 /// The name of the autosave file of a project without a file.
 const UNTITLED_AUTOSAVE: &str = "untitled.sounder";
 
@@ -221,6 +227,103 @@ pub fn backup_label(path: &Path) -> String {
         }
         _ => name,
     }
+}
+
+/// Give the folder of the copies before "Replace the arrangement": the autosave
+/// folder in the data folder. It is never the folder of the project.
+pub fn replace_copies_dir() -> PathBuf {
+    data_dir().join("autosave")
+}
+
+/// Write the project text `text` as a copy before "Replace the arrangement" into
+/// `dir`, then remove the oldest copies over [`MAX_REPLACE_COPIES`]. The file name
+/// has the time (UTC) and the name of the project. Give the path of the copy.
+///
+/// # Errors
+///
+/// Gives an error if the folder or the file cannot be written.
+pub fn write_replace_copy(
+    dir: &Path,
+    project: &str,
+    text: &str,
+    time: SystemTime,
+) -> std::io::Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let project: String = project
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .take(80)
+        .collect();
+    let name = |n: u32| {
+        let stamp = backup_name(time, n);
+        let stamp = stamp.trim_end_matches(&format!(".{PROJECT_EXTENSION}"));
+        format!("{stamp} {project}{REPLACE_SUFFIX}.{PROJECT_EXTENSION}")
+    };
+    // An empty file takes the name first: two copies in one second never share it.
+    let mut number = 1;
+    let path = loop {
+        let path = dir.join(name(number));
+        match fs::File::create_new(&path) {
+            Ok(_) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    if let Err(error) = sounder_model::project_file::write_atomic(&path, text) {
+        let _ = fs::remove_file(&path);
+        return Err(error);
+    }
+    // The new copy always stays, also when the clock of the computer went back.
+    let old = replace_copies(dir).into_iter().filter(|p| *p != path);
+    for old in old.skip(MAX_REPLACE_COPIES - 1) {
+        // A failed removal keeps one more copy: no harm.
+        let _ = fs::remove_file(old);
+    }
+    Ok(path)
+}
+
+/// Give the copies before "Replace the arrangement" in `dir`, the newest first.
+pub fn replace_copies(dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut files: Vec<PathBuf> = entries
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && replace_copy_parts(p).is_some())
+        .collect();
+    files.sort_by_key(|p| replace_copy_parts(p).map(|(stamp, n, _)| (stamp, n)));
+    files.reverse();
+    files
+}
+
+/// Give the time stamp, the count in the second and the project name of a copy
+/// before "Replace", or `None` for another file.
+fn replace_copy_parts(path: &Path) -> Option<(String, u32, String)> {
+    if path.extension()? != PROJECT_EXTENSION {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?.strip_suffix(REPLACE_SUFFIX)?;
+    let (stamp, project) = stem.split_once(' ')?;
+    if !is_backup_name(&format!("{stamp}.{PROJECT_EXTENSION}")) {
+        return None;
+    }
+    let count = stamp.get(20..).map_or(Some(1), |n| n.parse().ok())?;
+    Some((stamp.get(..19)?.to_owned(), count, project.to_owned()))
+}
+
+/// Give the project name and the time of a copy before "Replace" for people, for
+/// example `Song, 2026-12-23 18:30:05 UTC`, or `None` for another file.
+pub fn replace_copy_label(path: &Path) -> Option<String> {
+    let (stamp, count, project) = replace_copy_parts(path)?;
+    let time = backup_label(Path::new(&stamp));
+    let count = if count > 1 {
+        format!(" ({count})")
+    } else {
+        String::new()
+    };
+    Some(format!("{project}, {time}{count}"))
 }
 
 /// Give the autosave file to offer after a crash, or `None`.
@@ -1854,6 +1957,57 @@ mod tests {
         assert!(!written[4].exists());
         assert!(folder.join("notes.txt").exists());
         assert!(folder.join("old take.sounder").exists());
+    }
+
+    /// R-3: the copies before "Replace" keep their names and their limit, and no
+    /// other file of the autosave folder goes away.
+    #[test]
+    fn copies_before_replace_have_a_limit_and_leave_other_files() {
+        let dir = dir("replace-copies");
+        let _ = fs::remove_dir_all(&dir);
+        assert!(replace_copies(&dir).is_empty());
+        let time = |seconds: u64| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let write = |name: &str, seconds| write_replace_copy(&dir, name, name, time(seconds));
+        let first = write("My: song", 0).unwrap();
+        assert_eq!(
+            first.file_name().unwrap(),
+            "1970-01-01_00-00-00 My- song before Replace.sounder"
+        );
+        let same = write("My: song", 0).unwrap();
+        assert_ne!(first, same);
+        assert_eq!(
+            replace_copy_label(&same).as_deref(),
+            Some("My- song, 1970-01-01 00:00:00 UTC (2)")
+        );
+        assert_eq!(replace_copies(&dir), [same.clone(), first.clone()]);
+        let others = [
+            "untitled.sounder",
+            "1970-01-01_00-00-00.sounder",
+            "x before Replace.sounder",
+        ];
+        for other in others {
+            fs::write(dir.join(other), "").unwrap();
+            assert_eq!(replace_copy_label(&dir.join(other)), None);
+        }
+        for second in 1..=25 {
+            write("Song", second).unwrap();
+        }
+        let copies = replace_copies(&dir);
+        assert_eq!(copies.len(), MAX_REPLACE_COPIES);
+        assert_eq!(
+            replace_copy_label(&copies[0]).as_deref(),
+            Some("Song, 1970-01-01 00:00:25 UTC")
+        );
+        assert!(!first.exists() && !same.exists());
+        // The clock went back: the new copy stays.
+        let late = write("Song", 1).unwrap();
+        assert!(late.exists());
+        assert_eq!(replace_copies(&dir).len(), MAX_REPLACE_COPIES);
+        assert!(others.iter().all(|other| dir.join(other).exists()));
+        // The folder is a file: an error and no copy.
+        let file = dir.join("untitled.sounder");
+        assert!(write_replace_copy(&file, "Song", "", time(0)).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

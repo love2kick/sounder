@@ -183,9 +183,20 @@ The text names the development phase that added or measured a function
   project opens, at "Save as" and at the end, and puts it back. It is not in the
   project file. A damaged file gives no views. Tests use `ProjectViews::at` or
   the test home.
-- A rectangle of slots (`SessionUi::band`) starts at a press on "+ 4 bars" or with
+- A rectangle of slots (`SessionUi::band`) starts at a press on an empty slot or with
   Shift on any slot. With Shift, the slot parts get a list of actions that the
   grid throws away. `Controller::move_slots` moves or copies the block.
+- `src/gui/session/record.rs` decides what "●" of the transport bar and Ctrl+R do
+  (`record_press`): the button, its hint and `Action::Record` use the same answer, so the hint
+  is never wrong.
+- A copy of the grid into the arrangement (`Controller::copy_to_arrangement`) is one undo step
+  of the full project. `src/controller/arrange_undo_tests.rs` compares the text of the project
+  file before the copy and after the undo. `ArrangePlace::Replace` first writes this text into the
+  autosave folder (`project_io::write_replace_copy`, 20 files for all projects). Without the file
+  it changes nothing and gives `ArrangeError::NoCopy`. `ReplaceNoCopy` is the answer of the person
+  to the second question.
+- The "Undo" of a message has the number of its edit (`History::last_edit`). It acts only while
+  this edit is the last one.
 
 ## Session in the audio thread
 
@@ -1762,6 +1773,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/session/cells.rs` | The texts and the menus of the cells of the Session grid |
+| `src/gui/session/record.rs` | The target of the record button of the transport bar |
 | `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
 | `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
 | `src/gui/mixer/`      | The parts of the Mixer view: `strip.rs` (a strip), `bars.rs` (the sends and the pan), `routing_rows.rs` ("Routing") |

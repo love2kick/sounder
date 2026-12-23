@@ -1768,7 +1768,7 @@ pub(super) fn chrono_stamp() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -2251,7 +2251,7 @@ mod tests {
     }
 
     /// Tick the controller until the renders and their imports end.
-    pub(super) fn wait_render(controller: &mut Controller) {
+    pub(in crate::controller) fn wait_render(controller: &mut Controller) {
         let start = Instant::now();
         while controller.is_rendering() || controller.importer.pending() > 0 {
             controller.tick();

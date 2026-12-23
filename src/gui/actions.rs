@@ -154,10 +154,15 @@ pub enum Action {
     AddClipFromFile(TrackId, PathBuf, f64),
     /// Undo the last edit.
     Undo,
+    /// Undo the edit with this number (`Controller::last_edit`), if it is the last one.
+    UndoEdit(u64),
     /// Do the last undone edit again.
     Redo,
     /// Start or stop the arrangement recording.
     ArrangementRecord(bool),
+    /// "●" of the transport bar or Ctrl+R. The window gives the target, see
+    /// [`super::session::record_press`].
+    Record,
     /// Change a mixer channel.
     Channel(ChannelTarget, ChannelParam),
     /// Set a send.
@@ -945,6 +950,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenWaveEditor(..)
         | Action::OpenSceneRename(_)
         | Action::OpenMakeSong
+        | Action::Record
         | Action::OpenClipRename(_)
         | Action::SelectTrack(_)
         | Action::SelectChannel(_)
@@ -1033,6 +1039,14 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.add_clip_from_file(track, path, at)?
         }
         Action::Undo => {
+            controller.undo()?;
+        }
+        Action::UndoEdit(edit) => {
+            if controller.last_edit() != Some(edit) {
+                return Err(
+                    "Another edit came after it. Take the edits back one by one (Ctrl+Z).".into(),
+                );
+            }
             controller.undo()?;
         }
         Action::Redo => {

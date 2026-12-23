@@ -33,6 +33,8 @@ use crate::midi_io::MidiIo;
 
 mod agent_marks;
 mod arrange_lines;
+#[cfg(test)]
+mod arrange_undo_tests;
 pub use agent_marks::Fingerprints;
 mod automation;
 mod browser;
@@ -84,7 +86,7 @@ mod warp_queue;
 mod waves;
 mod zones;
 
-pub use arrange_lines::{ArrangePlace, GridPart};
+pub use arrange_lines::{ArrangeError, ArrangePlace, GridPart};
 pub use automation::{ClipRef, ValueScale};
 pub use browser::Place;
 pub use clipboard::{bars_text, clips_word};

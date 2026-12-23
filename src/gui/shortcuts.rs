@@ -195,7 +195,7 @@ pub const GLOBAL: &[Binding] = &[
         Key::R,
         Shortcut::Record,
         "Ctrl+R",
-        "Start or stop the arrangement recording",
+        "Session view: record into the selected cell. Other views: start or stop the arrangement recording",
     ),
     bind(
         CMD_SHIFT,
@@ -567,8 +567,8 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Session",
-        "Click + 4 bars, + file…, ●, ■",
-        "In an empty slot: make a MIDI clip with the length of the line, load a file, record, stop the track. A free row under the last scene becomes a scene",
+        "Click Empty, + 4 bars, + file…, ■",
+        "In an empty slot: only select it, make a MIDI clip with the length of the line, load a file, stop the track. A free row under the last scene becomes a scene",
     ),
     (
         "Session",
@@ -582,7 +582,7 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Session",
-        "Drag from + 4 bars or + file…, Shift+drag",
+        "Drag from an empty slot, Shift+drag",
         "Select a rectangle of slots with the mouse (Shift: also from a full slot)",
     ),
     (

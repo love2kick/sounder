@@ -13,6 +13,7 @@ use sounder_ui::cell;
 
 use super::actions::{Action, EditAction, loop_bars};
 use super::line_light;
+use super::session::RecordPress;
 use super::theme::Palette;
 use crate::gui::info::Hint;
 
@@ -141,6 +142,7 @@ pub fn show(
     settings: &EngineSettings,
     scale: Option<ProjectScale>,
     automation: RecordButtons,
+    record: &RecordPress,
     play: PlayState,
     actions: &mut Vec<Action>,
 ) {
@@ -221,7 +223,7 @@ pub fn show(
         loop_controls(ui, settings, actions);
 
         line_light::separator(ui);
-        record_buttons(ui, automation, actions);
+        record_buttons(ui, automation, record, actions);
         if ui
             .add_enabled(automation.can_capture, Button::new("Capture MIDI"))
             .why("Capture MIDI: select a MIDI track and play notes while the transport runs")
@@ -270,20 +272,20 @@ pub fn show(
     });
 }
 
-/// Show the record toggle, the overdub toggle and the "Record" menu with
-/// all options of a recording.
-fn record_buttons(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>) {
-    let mut arrangement = automation.arrangement;
+/// Show "●" with its target `record` in the hint, the overdub toggle and the "Record"
+/// menu with all options of a recording.
+fn record_buttons(
+    ui: &mut Ui,
+    automation: RecordButtons,
+    record: &RecordPress,
+    actions: &mut Vec<Action>,
+) {
     if ui
-        .toggle_value(&mut arrangement, "●")
-        .hint(
-            "Arrangement recording (Ctrl+R): the armed tracks record into the timeline, and the \
-             session clips that play go to the timeline. With no armed track, the notes of \
-             the keys track record",
-        )
-        .changed()
+        .selectable_label(record.on, "●")
+        .hint(&*record.hint)
+        .clicked()
     {
-        actions.push(Action::ArrangementRecord(arrangement));
+        actions.push(Action::Record);
     }
     let mut overdub = automation.overdub;
     if ui
@@ -303,6 +305,20 @@ fn record_buttons(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Acti
 
 /// The items of the "Record" menu.
 fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>) {
+    let on = automation.arrangement;
+    let item = Button::new("● Record to the arrangement").selected(on);
+    if ui
+        .add(item)
+        .hint(
+            "Record the armed tracks and the session clips that play into the timeline, from \
+             each view. Click again to stop the recording",
+        )
+        .clicked()
+    {
+        actions.push(Action::ArrangementRecord(!on));
+        ui.close();
+    }
+    line_light::separator(ui);
     ui.label("Count-in before a recording from stop");
     ui.horizontal(|ui| {
         for bars in [0, 1, 2, 4] {

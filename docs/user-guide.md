@@ -253,9 +253,9 @@ Transport bar, from left to right:
 | N / D            | The time signature: beats in one bar, and the note value of a beat. |
 | Metronome        | Turn the metronome on or off.                                   |
 | Loop             | Turn the loop on or off. "bar" and "bars" set the first bar and the length of the loop. |
-| ●                | Start or stop the arrangement recording (Ctrl+R).               |
-| ● Overdub        | MIDI overdub of the armed tracks into the session clips that play. With no armed MIDI track, the keys track records. For one clip only, use "●" on the clip (see [Session view](#4-session-view)). |
-| Record ⏷         | The options of a recording: count-in, record quantization, overdub, loop passes, punch in and out, open the clip after a slot recording. See [Recording takes](#recording-takes). |
+| ●                | In the Session view: record into the selected cell (Ctrl+R). In the other views: start or stop the arrangement recording. See [The record button](#the-record-button). |
+| ● Overdub        | MIDI overdub of the armed tracks into the session clips that play. With no armed MIDI track, the keys track records. For one clip only, select the clip in the Session view and use "●" (see [Session view](#4-session-view)). |
+| Record ⏷         | "● Record to the arrangement" (in each view) and the options of a recording: count-in, record quantization, overdub, loop passes, punch in and out, open the clip after a slot recording. See [Recording takes](#recording-takes). |
 | Capture MIDI     | Make clips of the notes that you played with no recording. See [Capture MIDI](#capture-midi). |
 | ● Automation     | Automation recording. While it is on, "Touch" or "Latch" next to it selects the mode. "Re-enable automation" shows when a manual change turned off a lane. |
 
@@ -738,7 +738,7 @@ button, the scene buttons and the track button.
 | Launch grid          | The global grid for launches and stops: None, 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars. The default is 1 bar. |
 | ■ Stop all clips     | Stop the session clips of all tracks at the next grid step. The scene follow action stops too. Then nothing plays, and the transport stops. |
 | Back to the Arrangement | Stop all session clips now and play the arrangement again, from the song position (Ctrl+B). The button is on only while the grid has the tracks. |
-| ● Record to the arrangement | Record the clips that you launch into the arrangement (the same as Ctrl+R). Click again to stop. |
+| ● Record to the arrangement | Record the clips that you launch into the arrangement. Click again to stop. The "Record ⏷" menu of the transport bar has the same item. |
 | + Scene              | Add a scene at the bottom (Ctrl+Shift+I). A new project (Ctrl+N) starts with one scene. |
 | Capture scene        | Capture and insert scene: a new scene below the selected scene gets a copy of each clip that plays now. |
 | Scene keys           | The keys for the scenes, and MIDI learn for the buttons "launch the selected scene", "scene up" and "scene down". |
@@ -754,8 +754,8 @@ button, the scene buttons and the track button.
 ### Clip slots
 
 Work in three steps: click "+ 4 bars" in an empty slot and draw the notes. Click
-"●" in another slot and play: the other clips of the line play while you
-record. Click ▶ of a clip to start or stop it. A row of the grid is a **line**: the
+another empty slot, click "●" in the transport bar and play: the other clips of the
+line play while you record. Click ▶ of a clip to start or stop it. A row of the grid is a **line**: the
 clips that play together, for example the intro or a verse. A line is a scene.
 
 **Length of a line.** The small text under the scene name ("4 bars") is the length
@@ -775,6 +775,9 @@ left and a body on the right. A full slot has the clip color, the clip
 name, its length, the note or step picture of a MIDI clip and the state mark. An empty
 slot is a dim plate with a thin border.
 
+Each slot names its content in small text: "MIDI" or "Audio" under the launch mark of a clip,
+and "Empty" in an empty slot. A slot of a group has no text: a group has no clips.
+
 | Part of a full slot   | Mouse                                                       |
 |-----------------------|-------------------------------------------------------------|
 | Launch area (left, ▷ ◌ ▶ ■ ●) | Click: launch the clip. Click a clip that plays: it stops at the next grid step. Click a clip that waits: the launch is canceled. (See the launch modes for clips with another mode.) |
@@ -782,15 +785,15 @@ slot is a dim plate with a thin border.
 | Length ("4 bars")     | The length of the clip. "2 bars ×2": the clip is shorter than its line and plays two times in it. "2 bars, once": the clip does not loop. |
 | Thin line (lower edge) | The part of the clip that is over, while it plays. |
 
-An empty slot always shows in quiet text what a click makes. The pointer, a selected
-slot and an armed track also show "●".
+The button of an empty slot shows under the pointer and in the selected slot. A click on the
+other part only selects the slot: it makes no clip and starts nothing.
 
 | Part of an empty slot | Mouse                                                       |
 |-----------------------|-------------------------------------------------------------|
 | ■ (left)              | Stop the clip of the track at the next grid step.            |
+| Empty                 | Select the slot and its line. Then "●" in the transport bar, Ctrl+R or R records into it, and N makes a clip. |
 | + 4 bars (MIDI track) | Make an empty MIDI clip with the length of the line and open it: the piano roll, or the step view for a drum machine. All bars of the clip are in view in the piano roll. |
 | + file… (audio track) | Load an audio file or a MIDI file into the slot.             |
-| ● (MIDI track)        | Record the notes that you play (see [MIDI, instruments and recording](#8-midi-instruments-and-recording)). |
 | All of the slot       | Drop target for clips, files and browser items. Right-click: the slot menu. |
 
 A clip that you drag onto a full slot replaces its clip. An audio clip can
@@ -813,9 +816,10 @@ The menu of a full slot:
 | Delete | Empty the slot. |
 | More | Launch mode, "Launch settings…", MIDI learn, warp, "Open as a tab", "Copy to the arrangement at the play head", "Put on timeline" (MIDI), "Copy from the Arrangement", "Load another file…" and "Cut". |
 
-The menu of an empty slot: "New clip", "● Record", "Load sample or MIDI file…", "Paste", and
+The menu of an empty slot: "New clip", "● Record 4 bars", "Load sample or MIDI file…", "Paste", and
 under "More": "Record without a length", "Capture MIDI here" and "Copy from the
-Arrangement". While a slot records, its menu has "End at the next bar" and "Cancel the
+Arrangement". While a slot records or waits, it shows the state and the bars, and a click on it
+ends or cancels the recording. Its menu has "End at the next bar" and "Cancel the
 recording".
 
 "Copy from the Arrangement" puts a copy of the timeline clip under the play
@@ -860,8 +864,7 @@ have ("Trigger" in most of them). A copy of a clip keeps its mode.
 
 ### Select slots with the mouse
 
-- Drag from "+ 4 bars" or "+ file…" of an empty slot over the grid to select a
-  rectangle of slots.
+- Drag from an empty slot over the grid to select a rectangle of slots.
 - Shift+drag from any slot, also from a clip. The clip does not move.
 - Shift+click a slot to select the rectangle from the selected slot to it. With
   Shift, a click launches, records and stops nothing.
@@ -956,7 +959,16 @@ song:
 line also brings its tempo and its time signature. If the arrangement is not empty, a window asks:
 
 - "At the end" (the default): the lines come after the last clip.
-- "Replace the arrangement": the window tells what goes away. Ctrl+Z brings it back.
+- "Replace the arrangement": the window tells what goes away. Ctrl+Z brings back all of it: the
+  clips, the takes, the automation, the tempo, the time signatures and the locators.
+
+After "Replace the arrangement":
+
+- A message with an "Undo" button shows for 15 seconds. The button takes back only this step.
+  When you make another edit, the message goes away. Then use Ctrl+Z step by step.
+- Sounder keeps a copy of the project from before. File → "Versions…" opens it, also after you
+  close Sounder. See "Versions" in [Projects and export](#11-projects-and-export).
+- If Sounder cannot write the copy, nothing changes, and a window asks again.
 
 The Session keeps its lines.
 
@@ -969,7 +981,7 @@ All that you make in the Session can go into the arrangement:
 | One clip, or the selected clips | The slot menu, or a drag. One clip gives one pass. A selection fills the length of its lines, one line after the other. |
 | One line | The scene menu, or a drag of the scene name. |
 | All lines | "Make song". |
-| What you play | "● Record to the arrangement" (Ctrl+R). |
+| What you play | "● Record to the arrangement" in the toolbar or in the "Record ⏷" menu. |
 
 For a drag, hold the clip or the scene name over the tab "Arrangement" until the view opens, then
 drop it on the timeline. A line starts on the nearest bar line.
@@ -1104,7 +1116,7 @@ into the song.
   slot: drag the clip, hold the pointer on the "Session" tab for 0.4 s, then
   drop the clip on the slot. A full slot gets the copy in place of its clip.
   Files dropped elsewhere make new tracks.
-- The arrangement recording (Ctrl+R) records the session play: each clip
+- The arrangement recording ("● Record to the arrangement") records the session play: each clip
   that plays becomes a timeline clip, also the launches of follow actions. A
   legato clip keeps its play position on the timeline. During this recording a
   launch takes only its own track, and the other tracks play the arrangement:
@@ -2071,9 +2083,9 @@ connections.
 | + Track → Add MIDI track | Add a MIDI track with an instrument or without one. The keys play the new track. It is not armed. A right-click on a track header inserts it after that track. |
 | ● (track header, mixer) | Arm the track. A click arms only this MIDI track, Ctrl+click arms more tracks. |
 | In / Auto / Off, In, Out ("Routing" in the mixer) | The monitor setting and the MIDI routes of the track. |
-| ● (transport bar)       | Start or stop the arrangement recording (Ctrl+R). |
+| ● (transport bar)       | Record into the selected cell (Session view), or into the arrangement (other views). Ctrl+R does the same. See [The record button](#the-record-button). |
 | ● Overdub (transport bar) | The armed MIDI tracks record their input into the session clips that play. With no armed MIDI track, the keys track records. The clips continue to play. A track with no session clip that plays records its controller values into the timeline MIDI clip at the play position. |
-| Record ⏷ (transport bar) | All options of a recording: count-in, quantization of the recorded notes, overdub, "Loop record keeps all passes", punch in and out, "Open the clip after a slot recording". |
+| Record ⏷ (transport bar) | "● Record to the arrangement", and all options of a recording: count-in, quantization of the recorded notes, overdub, "Loop record keeps all passes", punch in and out, "Open the clip after a slot recording". |
 | Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a control sets the default value. |
 | Sample zone (sampler)   | Drop an audio file on it, or click it to load a sample. The root note (default C4) plays the sample at the original speed. |
 | MIDI… (transport bar)   | The MIDI window: input and output ports, MIDI clock, computer keyboard, MIDI learn connections. |
@@ -2141,11 +2153,28 @@ Make an empty MIDI clip:
   1 bar or more). In Draw mode ("✏ Draw"), drag on an empty place to draw a
   clip of the drag length. The right-click menu has "Insert MIDI clip here".
 
+### The record button
+
+"●" in the transport bar and Ctrl+R do the same. The hint of the button names the target, for
+example "Record into 6 Bass, line 2 (4 bars)".
+
+| View and selection | "●" |
+|--------------------|-----|
+| Session view, an empty slot of a MIDI track | Record a new clip with the length of the line. It ends by itself. |
+| Session view, a MIDI clip | Overdub into this clip. A second click ends it. |
+| Session view, a slot that records or waits | End or cancel the recording, also when another slot is selected. |
+| Session view, an audio slot, a slot of a group or no slot | Nothing starts. A message tells what to do. |
+| Other views | Start the arrangement recording. |
+| Each view, while the arrangement records | End the arrangement recording. |
+
+To record into the arrangement from the Session view, click "● Record to the arrangement" in
+the toolbar or in the "Record ⏷" menu.
+
 Recording into a clip slot:
 
-1. Move the pointer to an empty slot of a MIDI track and click "●". Or select the
-   slot and press R. The track needs no arm. Without a MIDI device, play with the computer
-   keyboard: the click turns it on.
+1. Click the word "Empty" in a slot of a MIDI track, then click "●" in the transport bar. Or press
+   R, or right-click the slot and click "● Record 4 bars". The track needs no arm. Without a
+   MIDI device, play with the computer keyboard: the recording turns it on.
 2. From stop, a count-in of one bar plays ("3…", "2…", "1…"), or the longer
    count-in of the "Record ⏷" menu. Then the other clips of the line and the recording
    start together.
@@ -2173,12 +2202,12 @@ of the tracks does not change.
 
 Overdub into one clip:
 
-1. Move the pointer to a MIDI clip in a slot. "●" shows at the right end of the
-   clip. The slot menu has the same function: "● Overdub".
-2. Click "●". The clip starts at the next grid step if it does not play. "●"
-   stays red.
+1. Click a MIDI clip in a slot and click "●" in the transport bar. Or press R, or
+   right-click the clip and click "● Overdub".
+2. The clip starts at the next grid step if it does not play. A red "●" shows at
+   the right end of the clip during the overdub. The computer keyboard is on.
 3. Play notes. They go into this clip only, with the record quantization.
-4. Click "●" again to end the overdub. The clip continues to play. The overdub
+4. Click "●" on the clip or in the transport bar to end the overdub. The clip continues to play. The overdub
    also ends when the clip stops.
 
 - Record quantization ("Record ⏷" in the transport bar, or "Also when you
@@ -4820,6 +4849,11 @@ Versions:
   and a copy cannot find them (use "Relink…").
 - If Sounder cannot write a copy, a message tells it. The save of the
   project itself is done.
+- "Before "Replace the arrangement"" in the same window lists the copies from before each
+  "Replace the arrangement", of all projects, the newest first. Sounder writes them into
+  the `autosave` folder of the data folder, for example
+  `2026-12-23_18-30-05 My song before Replace.sounder`, and keeps the 20 newest. The folder
+  of your project does not change.
 
 Templates:
 
@@ -5141,7 +5175,7 @@ the focus.
 | Space          | Play from the start marker, or stop. In the Session view: play the clips that played last, else the selected scene. See [What plays](#what-plays). |
 | Shift+Space    | Continue from the stop position, or stop.        |
 | Home           | Go to the start.                                 |
-| Ctrl+R         | Start or stop the arrangement recording.         |
+| Ctrl+R         | Session view: record into the selected cell. Other views: start or stop the arrangement recording. |
 | Ctrl+Shift+A   | Turn the automation recording on or off.         |
 | Ctrl+Shift+P   | Open the command palette: find and run any command. |
 | Ctrl+M         | Turn the metronome on or off.                    |
@@ -5344,7 +5378,7 @@ Session. `<SCENE>` is a scene number from 1:
 | `scenelength <SCENE> <BARS>\|auto` | The length of a scene (1 to 128 bars): new clips and recordings get it. `auto`: its longest clip. |
 | `scenerepeats <SCENE> <TIMES>`   | How many times a scene plays in order and in the song (1 to 32). |
 | `playlines [SCENE]\|off`         | Play the scenes in order from a scene, or on from the scene that plays. `off`: end the order, the scene goes on in a loop. |
-| `tosong all\|<SCENE> [end\|replace\|<BAR>]` | Copy all scenes or one scene into the arrangement: at the end (the default), at a bar, or in place of the arrangement. |
+| `tosong all\|<SCENE> [end\|replace [nocopy]\|<BAR>]` | Copy all scenes or one scene into the arrangement: at the end (the default), at a bar, or in place of the arrangement. `replace` keeps a copy of the project first and shows its path. `nocopy`: replace without this copy. |
 | `sectiontoscene <SECTION>`       | Make a scene from a section of the song (1 is the first section). |
 | `scenetempo <SCENE> <BPM>\|off`  | The tempo that a launch of the scene sets.                  |
 | `samplewarp <TRACK> on\|off\|<BPM>` | The first sample of a sampler follows the project tempo (on: its tempo from the name, the beat or the length). |
@@ -5735,7 +5769,7 @@ during the call. The description of each tool names the main fields of
 | `track_input` | Set the input monitor of a track, record the master output on an audio track (resampling), or let a MIDI track play the notes of another MIDI track (`midi_from_track`). |
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
 | `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |
-| `scenes_to_arrangement` | Make the song from the scenes: one after the other into the arrangement, with repeats, locators and tempo. `scenes` selects some scenes, `tracks` only the clips of some tracks. `bar` is the place (without it: the end of the song), `replace: true` removes the arrangement first. |
+| `scenes_to_arrangement` | Make the song from the scenes: one after the other into the arrangement, with repeats, locators and tempo. `scenes` selects some scenes, `tracks` only the clips of some tracks. `bar` is the place (without it: the end of the song), `replace: true` removes the arrangement first. Sounder keeps a copy of the project from before, `copy` in the answer is its path. |
 | `section_to_scene` | Make a new scene from a section of the song, with one clip for each track. |
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. `in_order: true` plays the scenes in order, from `scene` on, and `in_order: false` ends the order. A launch makes the arrangement silent on all tracks. `transport` with `play` plays the arrangement again. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |

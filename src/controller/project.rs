@@ -143,6 +143,8 @@ pub(super) struct ProjectState {
     stream_warp_told: bool,
     /// The autosave file to offer after a crash.
     recovery: Option<PathBuf>,
+    /// The folder of the copies before "Replace the arrangement".
+    replace_copies: PathBuf,
     /// The lock of the autosave that this Sounder writes, or `None`.
     lock: Option<AutosaveLock>,
     /// The project file and the process ID of another Sounder that has the
@@ -182,6 +184,7 @@ impl Default for ProjectState {
             missing: Vec::new(),
             stream_warp_told: false,
             recovery: None,
+            replace_copies: project_io::replace_copies_dir(),
             lock: None,
             elsewhere: None,
             share_autosave: false,
@@ -419,19 +422,43 @@ impl Controller {
             .unwrap_or_default()
     }
 
-    /// Open a version of the project as a copy: the project has no file
-    /// after the load, so a save asks for a path and the project file and
-    /// its versions do not change.
+    /// The copies of projects before "Replace the arrangement", the newest first.
+    pub fn replace_copies(&self) -> Vec<PathBuf> {
+        project_io::replace_copies(&self.file.replace_copies)
+    }
+
+    /// Write a copy of the project before "Replace the arrangement" (see
+    /// [`project_io::write_replace_copy`]). The project and its file do not change.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the copy cannot be written.
+    pub(super) fn write_replace_copy(&mut self) -> Result<PathBuf, String> {
+        self.store_plugin_states();
+        let text = self.document(None).0.to_text().map_err(|e| e.to_string())?;
+        let (dir, name) = (&self.file.replace_copies, &self.file.name);
+        project_io::write_replace_copy(dir, name, &text, std::time::SystemTime::now())
+            .map_err(|e| format!("Cannot write into {}: {e}", dir.display()))
+    }
+
+    /// Set the folder of the copies before "Replace", for a test of a failed write.
+    #[cfg(test)]
+    pub(crate) fn set_replace_copies_dir(&mut self, dir: PathBuf) {
+        self.file.replace_copies = dir;
+    }
+
+    /// Open a version of the project, or a copy before "Replace", as a copy: the
+    /// project has no file after the load, so a save asks for a path and the project
+    /// file and its versions do not change.
     ///
     /// # Errors
     ///
     /// Gives a message if the version cannot be read.
     pub fn open_version(&mut self, version: &Path) -> Result<(), String> {
-        let name = format!(
-            "{} ({})",
-            self.project_name(),
-            project_io::backup_label(version)
-        );
+        let name = project_io::replace_copy_label(version).unwrap_or_else(|| {
+            let time = project_io::backup_label(version);
+            format!("{} ({time})", self.project_name())
+        });
         self.open_template(version, &name)?;
         self.notice(
             NoticeKind::Info,

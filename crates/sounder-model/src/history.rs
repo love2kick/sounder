@@ -21,6 +21,8 @@ const MERGE_WINDOW: Duration = Duration::from_millis(1_500);
 /// One undo or redo step.
 #[derive(Debug, Clone)]
 struct Step {
+    /// The number of the edit: no other edit of the history has it.
+    edit: u64,
     label: String,
     project: Project,
 }
@@ -38,6 +40,8 @@ pub struct History {
     /// after the limit, and all steps of a [`History::clear`]. It makes the
     /// positions of [`History::mark`] stay valid.
     dropped: usize,
+    /// The number of the newest edit.
+    edits: u64,
 }
 
 /// A place in the undo history: the project state after a number of steps.
@@ -72,7 +76,9 @@ impl History {
             self.undo.pop_front();
             self.dropped += 1;
         }
+        self.edits += 1;
         self.undo.push_back(Step {
+            edit: self.edits,
             label: label.to_owned(),
             project: before.clone(),
         });
@@ -85,6 +91,7 @@ impl History {
         self.last = None;
         let after = std::mem::replace(current, step.project);
         self.redo.push(Step {
+            edit: step.edit,
             label: step.label.clone(),
             project: after,
         });
@@ -97,6 +104,7 @@ impl History {
         self.last = None;
         let before = std::mem::replace(current, step.project);
         self.undo.push_back(Step {
+            edit: step.edit,
             label: step.label.clone(),
             project: before,
         });
@@ -110,6 +118,12 @@ impl History {
         let index = self.undo.len().checked_sub(steps.max(1))?;
         let step = &self.undo[index];
         Some((&step.project, step.label.as_str()))
+    }
+
+    /// The number of the edit that undo puts back, or `None`. An edit keeps its
+    /// number through undo and redo, and no other edit gets it.
+    pub fn last_edit(&self) -> Option<u64> {
+        self.undo.back().map(|step| step.edit)
     }
 
     /// The label of the edit that undo puts back, or `None`.
@@ -213,6 +227,28 @@ mod tests {
         history.clear();
         assert_eq!(history.steps_to(now), None);
         assert_eq!(history.steps_to(history.mark()), Some(0));
+    }
+
+    #[test]
+    fn an_edit_keeps_its_number_through_undo_and_redo() {
+        let mut history = History::new();
+        let mut project = Project::new();
+        assert_eq!(history.last_edit(), None);
+        history.record("a", None, &project);
+        let first = history.last_edit();
+        history.record("b", None, &project);
+        let second = history.last_edit();
+        assert!(first.is_some() && first != second);
+        history.undo(&mut project);
+        assert_eq!(history.last_edit(), first);
+        history.redo(&mut project);
+        assert_eq!(history.last_edit(), second);
+        // Another edit at the same place has another number.
+        history.undo(&mut project);
+        history.record("b", None, &project);
+        assert_ne!(history.last_edit(), second);
+        history.clear();
+        assert_eq!(history.last_edit(), None);
     }
 
     #[test]

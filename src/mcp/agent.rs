@@ -1981,6 +1981,7 @@ fn scenes_to_arrangement(
         .collect();
     Ok(json!({
         "text": made.text,
+        "copy": made.copy.map(|path| path.display().to_string()),
         "start_beat": beats(made.start),
         "end_beat": beats(made.end),
         "clips": clips,
@@ -2870,8 +2871,11 @@ pub(super) mod tests {
             (&cell["start_beat"], &cell["end_beat"]),
             (&json!(32.0), &json!(40.0))
         );
-        json(&mut c, "scenes_to_arrangement", json!({ "replace": true }));
+        assert_eq!(cell["copy"], Value::Null, "nothing goes away: {cell}");
+        let song = json(&mut c, "scenes_to_arrangement", json!({ "replace": true }));
         assert_eq!(c.project().tracks()[0].clips.len(), 2);
+        let copy = std::path::Path::new(song["copy"].as_str().unwrap());
+        assert!(copy.is_file(), "the copy from before the replace: {song}");
         let scene = json(&mut c, "section_to_scene", json!({ "section": 2 }));
         assert_eq!((&scene["scene"], &scene["bars"]), (&json!(3), &json!(4)));
         assert_eq!(scene["name"], "Verse 2");

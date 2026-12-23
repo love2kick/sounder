@@ -211,9 +211,10 @@ Session (SCENE is a scene number from 1):
   playlines [<SCENE>]|off  Play the scenes in order, from a scene or on from the scene that
                       plays: each one plays its length and its repeats. The last one stops
                       the playback. `off`: the scene that plays goes on in a loop.
-  tosong all|<SCENE> [end|replace|<BAR>]  Copy all scenes or one scene into the arrangement,
+  tosong all|<SCENE> [end|replace [nocopy]|<BAR>]  Copy all scenes or one scene into the arrangement,
                       with their repeats, a locator and their tempo: at the end (the default),
-                      at a bar, or in place of the full arrangement.
+                      at a bar, or in place of the full arrangement. `replace` first keeps a copy
+                      of the project, `replace nocopy` does not.
   sectiontoscene <SECTION>   Make a scene from a section of the song (from a locator to the next).
   scenetempo <SCENE> <BPM>|off   The tempo that a launch of the scene sets.
   samplewarp <TRACK> on|off|<BPM>  The sample of a sampler follows the project tempo
@@ -1887,7 +1888,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("playlines", []) => ConsoleCommand::PlayLines(None),
         ("playlines", ["off"]) => ConsoleCommand::LeaveLineOrder,
         ("playlines", [scene]) => ConsoleCommand::PlayLines(Some(parse_scene(scene)?)),
-        ("tosong", [part, place @ ..]) if place.len() < 2 => {
+        ("tosong", [part, place @ ..]) if place.len() < 3 => {
             let part = match *part {
                 "all" => GridPart::AllLines,
                 scene => GridPart::Lines(vec![parse_scene(scene)?]),
@@ -1895,9 +1896,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             let place = match place {
                 [] | ["end"] => ArrangePlace::End,
                 ["replace"] => ArrangePlace::Replace,
-                [bar, ..] => {
-                    ArrangePlace::Bar(parse_bar(bar)?)
-                }
+                ["replace", "nocopy"] => ArrangePlace::ReplaceNoCopy,
+                [bar] => ArrangePlace::Bar(parse_bar(bar)?),
+                _ => return Err("Usage: tosong all|<SCENE> [end|replace [nocopy]|<BAR>]".into()),
             };
             ConsoleCommand::ToSong(part, place)
         }
@@ -4898,6 +4899,10 @@ mod tests {
             ("playlines off", ConsoleCommand::LeaveLineOrder),
             ("tosong all", all(ArrangePlace::End)),
             ("tosong all replace", all(ArrangePlace::Replace)),
+            (
+                "tosong all replace nocopy",
+                all(ArrangePlace::ReplaceNoCopy),
+            ),
             ("tosong 2 end", one(ArrangePlace::End)),
             ("tosong 2 9", one(ArrangePlace::Bar(9))),
             ("sectiontoscene 1", ConsoleCommand::SectionToLine(0)),
@@ -4905,6 +4910,7 @@ mod tests {
             assert_eq!(parse(text), Ok(Some(command)), "{text}");
         }
         assert!(parse("tosong").is_err() && parse("tosong 1 x").is_err());
+        assert!(parse("tosong 1 3 nocopy").is_err() && parse("tosong all nocopy").is_err());
         for (text, bars) in [("scenelength 1 auto", None), ("scenelength 1 8", Some(8))] {
             assert_eq!(parse(text), Ok(Some(ConsoleCommand::SceneBars(0, bars))));
         }

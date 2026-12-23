@@ -173,8 +173,17 @@ pub struct FileUi {
     pub templates: Vec<PathBuf>,
     /// The name in the "Save as template" window while it is open.
     pub template_name: Option<String>,
-    /// The versions in the "Versions" window while it is open, the newest first.
-    pub versions: Option<Vec<PathBuf>>,
+    /// The files of the "Versions" window while it is open.
+    pub versions: Option<Versions>,
+}
+
+/// The files of the "Versions" window, the newest first.
+#[derive(Debug)]
+pub struct Versions {
+    /// The versions of the project file: one for each save.
+    pub saves: Vec<PathBuf>,
+    /// The copies of all projects from before "Replace the arrangement".
+    pub copies: Vec<PathBuf>,
 }
 
 /// Give the window title: the project name, with `*` for unsaved changes.
@@ -268,48 +277,69 @@ fn template_label(path: &Path) -> String {
     )
 }
 
-/// Show the "Versions" window: the saved copies of the project file, the
-/// newest first. Gives the version that the user opens as a copy.
-pub fn versions_window(
-    ctx: &egui::Context,
-    versions: &mut Option<Vec<PathBuf>>,
-) -> Option<PathBuf> {
+/// Show the "Versions" window: the saved versions of the project file, and the copies from
+/// before "Replace the arrangement", the newest first. Gives the file that the user
+/// opens as a copy.
+pub fn versions_window(ctx: &egui::Context, versions: &mut Option<Versions>) -> Option<PathBuf> {
     let mut result = None;
     let mut open = versions.is_some();
-    if let Some(list) = versions.as_ref() {
+    if let Some(Versions { saves, copies }) = versions.as_ref() {
         egui::Window::new("Versions")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                if list.is_empty() {
+                ui.strong("Saves of this project");
+                if saves.is_empty() {
                     ui.label("No versions yet. Each save of the project keeps a version.");
-                    return;
+                } else {
+                    ui.label(format!(
+                        "Each save keeps a version, at most {}. A version opens as a copy: \
+                         the project file does not change.",
+                        crate::project_io::MAX_BACKUPS
+                    ));
+                    file_rows(ui, saves, crate::project_io::backup_label, &mut result);
                 }
+                ui.add_space(8.0);
+                ui.strong("Before \"Replace the arrangement\"");
                 ui.label(format!(
-                    "Each save keeps a version, at most {}. A version opens as a copy: \
-                     the project file does not change.",
-                    crate::project_io::MAX_BACKUPS
+                    "\"Make song\" keeps the full project here before it replaces an \
+                     arrangement, at most {} for all projects.",
+                    crate::project_io::MAX_REPLACE_COPIES
                 ));
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for path in list {
-                            ui.horizontal(|ui| {
-                                ui.label(crate::project_io::backup_label(path))
-                                    .hint(path.display().to_string());
-                                if ui.button("Open as copy").clicked() {
-                                    result = Some(path.clone());
-                                }
-                            });
-                        }
-                    });
+                let label = |path: &Path| {
+                    crate::project_io::replace_copy_label(path).unwrap_or_else(|| path_label(path))
+                };
+                file_rows(ui, copies, label, &mut result);
             });
     }
     if !open || result.is_some() {
         *versions = None;
     }
     result
+}
+
+/// Show a row for each file: its label and a button that puts it into `result`.
+fn file_rows(
+    ui: &mut Ui,
+    files: &[PathBuf],
+    label: impl Fn(&Path) -> String,
+    result: &mut Option<PathBuf>,
+) {
+    let id = files.first();
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(220.0)
+        .show(ui, |ui| {
+            for path in files {
+                ui.horizontal(|ui| {
+                    ui.label(label(path)).hint(path.display().to_string());
+                    if ui.button("Open as copy").clicked() {
+                        *result = Some(path.clone());
+                    }
+                });
+            }
+        });
 }
 
 /// Show the "Save as template" window. Gives the name when the user pushes "Save".

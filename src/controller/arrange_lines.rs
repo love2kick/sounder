@@ -53,8 +53,46 @@ pub enum ArrangePlace {
     At(f64),
     /// At the start of this bar of the song (1 is the first bar).
     Bar(u64),
-    /// From bar 1, in place of the full arrangement.
+    /// From bar 1, in place of the full arrangement. A copy of the project goes
+    /// into the autosave folder before the change.
     Replace,
+    /// As `Replace`, without the copy: only after a person knows that the copy
+    /// cannot be written ([`ArrangeError::NoCopy`]).
+    ReplaceNoCopy,
+}
+
+impl ArrangePlace {
+    /// Tell if the full arrangement goes away.
+    fn replaces(self) -> bool {
+        matches!(self, Self::Replace | Self::ReplaceNoCopy)
+    }
+}
+
+/// The reason why nothing went into the arrangement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArrangeError {
+    /// The copy of the project before a "Replace" cannot be written. Ask the
+    /// person, then use [`ArrangePlace::ReplaceNoCopy`].
+    NoCopy(String),
+    /// All other reasons.
+    Other(String),
+}
+
+impl From<String> for ArrangeError {
+    fn from(text: String) -> Self {
+        Self::Other(text)
+    }
+}
+
+impl From<ArrangeError> for String {
+    fn from(error: ArrangeError) -> Self {
+        match error {
+            ArrangeError::NoCopy(text) => format!(
+                "The arrangement did not change: Sounder cannot keep a copy of the project. {text}."
+            ),
+            ArrangeError::Other(text) => text,
+        }
+    }
 }
 
 /// The result of a copy into the arrangement.
@@ -70,6 +108,8 @@ pub struct Arranged {
     pub lines: usize,
     /// What was made, for people.
     pub text: String,
+    /// The copy of the project from before a "Replace" of an arrangement.
+    pub copy: Option<PathBuf>,
 }
 
 /// The result of [`Controller::section_to_line`].
@@ -148,7 +188,7 @@ impl Controller {
         let clips: usize = (project.tracks().iter())
             .map(|t| t.clips.len() + t.takes.iter().map(|l| l.clips.len()).sum::<usize>())
             .sum();
-        let lanes = project.all_lanes().filter(|l| !l.envelope.is_empty());
+        let lanes = song_lanes(project).filter(|l| !l.envelope.is_empty());
         let parts: Vec<String> = [
             (clips, "clip"),
             (lanes.count(), "automation lane"),
@@ -188,16 +228,17 @@ impl Controller {
     /// # Errors
     ///
     /// Gives a message if the part has no clip, a clip does not fit its track, a
-    /// track is frozen, or the song gets too long. Then nothing changes.
+    /// track is frozen, the song gets too long, or the copy before a "Replace"
+    /// cannot be written. Then nothing changes.
     pub fn copy_to_arrangement(
         &mut self,
         part: &GridPart,
         place: ArrangePlace,
-    ) -> Result<Arranged, String> {
+    ) -> Result<Arranged, ArrangeError> {
         let lines = matches!(part, GridPart::Lines(_) | GridPart::AllLines);
         let map = self.tempo_timeline_48k();
         let start = match place {
-            ArrangePlace::Replace => 0.0,
+            ArrangePlace::Replace | ArrangePlace::ReplaceNoCopy => 0.0,
             ArrangePlace::End => self.song_end(),
             ArrangePlace::PlayHead => self.settings.position,
             ArrangePlace::At(tick) => tick,
@@ -212,9 +253,9 @@ impl Controller {
         let rows = self.grid_rows(part, start, map.tempo_at(start))?;
         let end = rows.last().map_or(start, |row| row.place.end());
         if end > MAX_BARS as f64 * f64::from(self.settings.time_signature.ticks_per_bar()) {
-            return Err(format!("The song would be longer than {MAX_BARS} bars."));
+            return Err(format!("The song would be longer than {MAX_BARS} bars.").into());
         }
-        let replace = place == ArrangePlace::Replace;
+        let replace = place.replaces();
         let tracks = rows.iter().flat_map(|row| &row.slots).map(|s| s.0);
         let tracks: Vec<TrackId> = if replace || lines {
             self.project.tracks().iter().map(|t| t.id).collect()
@@ -222,7 +263,7 @@ impl Controller {
             tracks.collect()
         };
         if let Some(&id) = tracks.iter().find(|&&id| self.is_frozen(id)) {
-            return Err(format!("Track {id} is frozen. Unfreeze it first."));
+            return Err(format!("Track {id} is frozen. Unfreeze it first.").into());
         }
 
         let mut project = self.project.clone();
@@ -283,6 +324,12 @@ impl Controller {
             (_, true) => "Copy lines to the arrangement",
             _ => "Copy to the arrangement",
         };
+        // The last step before the change: a copy that nobody needs is not written.
+        let copy = if place == ArrangePlace::Replace && self.arrangement_content().is_some() {
+            Some(self.write_replace_copy().map_err(ArrangeError::NoCopy)?)
+        } else {
+            None
+        };
         self.checkpoint(label, None);
         self.project = project;
         self.tempo_map_changed();
@@ -308,6 +355,7 @@ impl Controller {
             end,
             lines: if lines { count } else { 0 },
             text,
+            copy,
         })
     }
 
@@ -744,11 +792,21 @@ fn loses_fade(slot: &SlotModel) -> bool {
     })
 }
 
+/// The automation lanes of the timeline: of the tracks, the returns and the master. The
+/// envelopes of the clips are not in them.
+fn song_lanes(project: &Project) -> impl Iterator<Item = &AutomationLane> {
+    let tracks = project.tracks().iter().flat_map(|t| &t.automation);
+    let returns = project.returns().iter().flat_map(|r| &r.automation);
+    tracks
+        .chain(returns)
+        .chain(&project.song().master_automation)
+}
+
 /// Tell if the song has a clip, a point or a locator after `end` ticks.
 fn song_goes_on(project: &Project, end: f64, map: &TempoTimeline) -> bool {
     let song = project.song();
     let clips = project.tracks().iter().flat_map(|t| &t.clips);
-    let mut ticks = (project.all_lanes().flat_map(|l| l.envelope.points()))
+    let mut ticks = (song_lanes(project).flat_map(|l| l.envelope.points()))
         .map(|p| p.tick)
         .chain(song.locators.iter().map(|l| l.tick))
         .chain(song.tempo.iter().map(|p| p.tick))
@@ -759,7 +817,7 @@ fn song_goes_on(project: &Project, end: f64, map: &TempoTimeline) -> bool {
 
 /// Remove the full arrangement: the clips, the take lanes, the automation, the
 /// locators and the tempo map. The Session, the mixer and the devices stay.
-fn clear_arrangement(project: &mut Project) {
+pub(super) fn clear_arrangement(project: &mut Project) {
     let tracks: Vec<TrackId> = project.tracks().iter().map(|t| t.id).collect();
     for id in tracks {
         if let Some(track) = project.track_mut(id) {

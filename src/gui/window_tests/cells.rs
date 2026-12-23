@@ -114,7 +114,9 @@ pub(super) fn sent(harness: &mut Harness<'static, SounderApp>) -> String {
 #[test]
 fn one_click_makes_a_clip_of_the_length_of_the_line() {
     let (mut harness, [drums, synth, audio]) = cells_window();
-    assert!(cell_texts(&harness, cell(&harness, audio, 0)).contains(&"+ file…".to_owned()));
+    let at = cell(&harness, audio, 0);
+    hover(&mut harness, at.center());
+    assert_eq!(cell_texts(&harness, at), ["■", "Empty", "+ file…"]);
     for track in [drums, synth] {
         let at = cell(&harness, track, 0);
         click_part(&mut harness, at, "+ 4 bars");
@@ -166,25 +168,25 @@ fn a_recording_gives_the_keys_a_track() {
     frames(&mut harness, 2);
     assert_eq!(controller(&harness).keys_track(), None);
     let at = cell(&harness, drums, 0);
-    click_part(&mut harness, at, "● Record");
+    click_part(&mut harness, at, "Empty");
+    press_key(&mut harness, Key::R, Modifiers::NONE);
+    frames(&mut harness, 2);
     assert_eq!(controller(&harness).keys_track(), Some(drums));
 }
 
-/// C-3, C-4: one click on ● records the line with the computer keyboard, the cell
-/// counts the bars, and the clip has the length of the line. A double-click is one click.
+/// C-3, C-4: a click on an empty cell and a click on ● of the transport bar record the line
+/// with the computer keyboard, the cell counts the bars, and the clip has the length of the line.
 #[test]
-fn one_click_records_a_clip_that_ends_by_itself() {
+fn two_clicks_record_a_clip_that_ends_by_itself() {
     let (mut harness, [drums, synth, _]) = cells_window();
     let at = cell(&harness, drums, 0);
     click_part(&mut harness, at, "+ 4 bars");
     harness.state_mut().keyboard.enabled = false;
     sent(&mut harness);
     let at = cell(&harness, synth, 0);
-    let mark = part(&harness, at, "● Record").center();
-    play(
-        &mut harness,
-        ui_driver::click_events(mark, PointerButton::Primary, Modifiers::NONE, 2),
-    );
+    click_part(&mut harness, at, "Empty");
+    assert_eq!(sent(&mut harness), "", "a selection does nothing else");
+    click_exact(&mut harness, "●");
     frames(&mut harness, 2);
     let commands = sent(&mut harness);
     assert_eq!(commands.matches("RecordLine").count(), 1, "{commands}");

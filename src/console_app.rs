@@ -15,8 +15,8 @@ use crate::console::{
     self, ConsoleCommand, EditCommand, PortChoice, SceneChoice, SliceSpec, SongCommand,
 };
 use crate::controller::{
-    self, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place, RecordLength,
-    percent,
+    self, ArrangeError, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place,
+    RecordLength, percent,
 };
 use crate::views;
 
@@ -267,7 +267,22 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::ToSong(part, place) => controller
             .copy_to_arrangement(&part, place)
-            .map(|made| say!("{}", made.text)),
+            .map(|made| {
+                say!("{}", made.text);
+                if let Some(copy) = made.copy {
+                    say!(
+                        "`undo` takes it back. A copy of the project from before: {}",
+                        copy.display()
+                    );
+                }
+            })
+            .map_err(|error| match &error {
+                ArrangeError::NoCopy(_) => format!(
+                    "{} Repair the folder, or type `replace nocopy` in place of `replace`.",
+                    String::from(error)
+                ),
+                ArrangeError::Other(_) => error.into(),
+            }),
         ConsoleCommand::SectionToLine(section) => controller
             .section_to_line(section)
             .map(|line| say!("{}", line.text)),

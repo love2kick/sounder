@@ -34,6 +34,7 @@ mod pad_lights;
 mod pad_mutes;
 #[cfg(target_os = "linux")]
 mod plugin_windows;
+mod record_target;
 mod settings_tabs;
 mod shapers;
 mod space;
@@ -2480,19 +2481,12 @@ fn hover(harness: &mut Harness<'static, SounderApp>, at: Pos2) {
     frames(harness, 2);
 }
 
-/// The places of the painted record marks (●) of the empty slots.
-fn record_marks(harness: &Harness<'static, SounderApp>) -> Vec<Rect> {
-    rects_of(harness, "● Record")
-}
-
-/// Phase 130, R-2 and R-3: the selection of a MIDI track arms nothing. The mark
-/// shows in the selected line and under the pointer, and a click on it records
-/// there without the arm. An armed track shows its marks in all lines.
+/// Phase 130, R-2: the selection of a MIDI track arms nothing. Phase 149: a recording
+/// into a cell of another track needs no arm and does not move the keys track.
 #[test]
-fn a_selection_arms_nothing_and_the_slot_under_the_pointer_records() {
+fn a_selection_arms_nothing_and_a_cell_records_without_the_arm() {
     let (mut harness, [first, second]) = midi_window();
     harness.state_mut().view = View::Session;
-    hover(&mut harness, Pos2::new(2.0, 2.0));
     controller_mut(&mut harness).add_scenes_until(2);
     frames(&mut harness, 2);
     let name = |h: &Harness<'static, SounderApp>, id: TrackId| {
@@ -2502,28 +2496,23 @@ fn a_selection_arms_nothing_and_the_slot_under_the_pointer_records() {
         let found = found.find(|(t, _)| *t == text);
         found.expect("the header shows").1.center()
     };
-    for (track, other) in [(first, second), (second, first)] {
+    for track in [first, second] {
         let at = name(&harness, track);
         click_at(&mut harness, at, Modifiers::NONE);
         frames(&mut harness, 2);
         assert_eq!(controller(&harness).keys_track(), Some(track));
         assert_eq!(controller(&harness).armed_track(), None);
-        assert_eq!(record_marks(&harness).len(), 2, "the selected line");
-        // The other track shows the mark too: it needs no selection.
-        let slot = harness.state().session.slot_rect((other, 1)).unwrap();
-        let add = grid_order(&harness, "+ 4 bars");
-        hover(&mut harness, slot.center());
-        let marks = record_marks(&harness);
-        assert_eq!(marks.iter().filter(|m| slot.contains_rect(**m)).count(), 1);
-        assert_eq!(marks.len(), 3);
-        assert_eq!(grid_order(&harness, "+ 4 bars"), add, "no control moves");
-        hover(&mut harness, Pos2::new(2.0, 2.0));
     }
 
     // The keys are on the second track, the first track records.
-    let mark = grid_order(&harness, "● Record")[0].center();
+    let slot = harness.state().session.slot_rect((first, 0)).unwrap();
+    click_at(
+        &mut harness,
+        slot.left_center() + Vec2::new(40.0, 0.0),
+        Modifiers::NONE,
+    );
     controller_mut(&mut harness).sent.clear();
-    click_at(&mut harness, mark, Modifiers::NONE);
+    press_key(&mut harness, Key::R, Modifiers::COMMAND);
     frames(&mut harness, 2);
     let sent = controller(&harness).sent.join("\n");
     assert!(
@@ -2533,28 +2522,34 @@ fn a_selection_arms_nothing_and_the_slot_under_the_pointer_records() {
     assert!(!sent.contains("SetArmed"));
     assert_eq!(controller(&harness).armed_track(), None);
     assert_eq!(controller(&harness).keys_track(), Some(second));
-
-    // The arm that the user asks for shows all marks of the track.
-    controller_mut(&mut harness).set_armed(first, true).unwrap();
-    hover(&mut harness, Pos2::new(2.0, 2.0));
-    let column = harness.state().session.slot_rect((first, 0)).unwrap();
-    let marks = record_marks(&harness).into_iter();
-    let marks = marks.filter(|m| column.x_range().contains(m.center().x));
-    assert!(marks.count() > 2, "the rows in view");
 }
 
-/// Phase 130, R-4: "●" under the pointer on a MIDI clip in a slot starts the
-/// overdub into this clip, a second click ends it, and the slot menu does the
-/// same. The clip name keeps its place, in all themes and with a larger interface.
+/// Phase 130, R-4 and phase 149: the slot menu starts the overdub into one clip. Only then
+/// the clip shows "●", in all themes, and a click on it ends the overdub. Nothing moves.
 #[test]
-fn the_overdub_mark_of_a_clip_records_into_this_clip_only() {
+fn the_overdub_of_a_clip_shows_its_mark_only_while_it_runs() {
     let (mut harness, [first, second]) = midi_window();
     harness.state_mut().view = View::Session;
     let c = controller_mut(&mut harness);
     c.add_scene("one");
     c.insert_midi_clip(first, 0, Some(1)).unwrap();
-    hover(&mut harness, Pos2::new(2.0, 2.0));
+    frames(&mut harness, 2);
     let mark = "● Overdub clip";
+    let slot = harness.state().session.slot_rect((first, 0)).unwrap();
+    let from_menu = |harness: &mut Harness<'static, SounderApp>, item: &str| {
+        play(
+            harness,
+            ui_driver::click_events(slot.center(), PointerButton::Secondary, Modifiers::NONE, 1),
+        );
+        frames(harness, 2);
+        // The transport bar has a "● Overdub" too: the menu item is under it.
+        let named = |label: String| label.starts_with(item) && !label.ends_with("clip");
+        let nodes = harness.query_all_by(|node| node.label().is_some_and(named));
+        let rects = nodes.map(|node| node.rect());
+        let rect = rects.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+        click_at(harness, rect.center(), Modifiers::NONE);
+        frames(harness, 2);
+    };
     for theme in [
         crate::settings::Theme::Dark,
         crate::settings::Theme::Light,
@@ -2562,18 +2557,12 @@ fn the_overdub_mark_of_a_clip_records_into_this_clip_only() {
     ] {
         settings::apply_theme(&harness.ctx, theme);
         frames(&mut harness, 2);
-        assert!(rects_of(&harness, mark).is_empty());
         let slot = harness.state().session.slot_rect((first, 0)).unwrap();
         hover(&mut harness, slot.center());
-        let rect = rects_of(&harness, mark)[0];
-        assert!(slot.contains_rect(rect));
-        assert_eq!(
-            harness.state().session.slot_rect((first, 0)),
-            Some(slot),
-            "no control moves"
-        );
-        click_at(&mut harness, rect.center(), Modifiers::NONE);
-        frames(&mut harness, 2);
+        assert!(rects_of(&harness, mark).is_empty(), "no mark on a hover");
+        harness.state_mut().keyboard.enabled = false;
+        from_menu(&mut harness, "● Overdub");
+        assert!(harness.state().keyboard.enabled, "the keys play the notes");
         assert_eq!(controller(&harness).clip_overdub(), Some((first, 0)));
         assert_eq!(controller(&harness).armed_track(), None);
         assert_eq!(controller(&harness).keys_track(), Some(second));
@@ -2581,32 +2570,19 @@ fn the_overdub_mark_of_a_clip_records_into_this_clip_only() {
             &harness,
             &format!("Keys: C3 · vel 100 → {first} ")
         ));
-        // The mark stays while the overdub runs.
         hover(&mut harness, Pos2::new(2.0, 2.0));
-        assert_eq!(rects_of(&harness, mark), [rect]);
+        let rect = rects_of(&harness, mark)[0];
+        assert!(slot.contains_rect(rect));
+        let now = harness.state().session.slot_rect((first, 0));
+        assert_eq!(now, Some(slot), "no control moves");
         click_at(&mut harness, rect.center(), Modifiers::NONE);
         frames(&mut harness, 2);
         assert_eq!(controller(&harness).clip_overdub(), None);
-        hover(&mut harness, Pos2::new(2.0, 2.0));
+        assert!(rects_of(&harness, mark).is_empty());
     }
-
-    let slot = harness.state().session.slot_rect((first, 0)).unwrap();
-    let at = slot.center();
-    for (item, state) in [("● Overdub", Some((first, 0))), ("End the overdub", None)] {
-        play(
-            &mut harness,
-            ui_driver::click_events(at, PointerButton::Secondary, Modifiers::NONE, 1),
-        );
-        frames(&mut harness, 2);
-        // The transport bar has a "● Overdub" too: the menu item is under it.
-        let named = |label: String| label.starts_with(item) && !label.ends_with("clip");
-        let nodes = harness.query_all_by(|node| node.label().is_some_and(named));
-        let rects = nodes.map(|node| node.rect());
-        let rect = rects.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
-        click_at(&mut harness, rect.center(), Modifiers::NONE);
-        frames(&mut harness, 2);
-        assert_eq!(controller(&harness).clip_overdub(), state);
-    }
+    from_menu(&mut harness, "● Overdub");
+    from_menu(&mut harness, "End the overdub");
+    assert_eq!(controller(&harness).clip_overdub(), None);
 }
 
 /// Click the button with exactly the label `label`.
@@ -7199,7 +7175,7 @@ fn shift_click_extends_the_slot_selection() {
     let first = slot(&harness, tracks[0], 0).center();
     click_at(&mut harness, first, Modifiers::NONE);
     for (track, row) in [(tracks[1], 1), (tracks[1], 2), (tracks[0], 1)] {
-        let at = slot(&harness, track, row).left_center() + Vec2::new(30.0, 0.0);
+        let at = slot(&harness, track, row).left_center() + Vec2::new(40.0, 0.0);
         click_at(&mut harness, at, Modifiers::SHIFT);
         let selection = harness.state().session.selection();
         assert_eq!(selection, (Some((track, row)), Some((tracks[0], 0))));

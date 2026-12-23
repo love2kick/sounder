@@ -1,4 +1,8 @@
 Sounder 0.5.0 (2026-12-23)
+Session: the cells have no record button now. Click "Empty" in a cell, then "●" at the top (Ctrl+R), or press R. The right-click menu has "● Record 4 bars" too.
+"●" at the top and Ctrl+R in the Session view record into the selected cell, not into the arrangement. For the arrangement, use "● Record to the arrangement" in the toolbar or in the "Record" menu.
+Session: each cell tells its content: "MIDI", "Audio" or "Empty". "+ 4 bars" shows under the pointer and in the selected cell.
+"Make song" → "Replace the arrangement": the message has an "Undo" button, and Sounder keeps a copy from before in File → "Versions…".
 Drum machine: the pads light for each clip of the track that plays, also when another clip is open. A muted pad stays dark. Marks on the pads: a dot for the open clip, a ring for only other clips.
 Steps of a drum clip: the row above names the track and its drum machine. "Playing: …" tells which other clip of the track plays: click it to open that clip.
 Plugins: CLAP and VST3 plugins now show their own windows. The window opens when you add the plugin. Later, click "Open window" in its box or the icon in the mixer.
@@ -14,7 +18,7 @@ Session: the lines make the song. "+ line…" gives a line its name (Intro, Vers
 "Make song" copies all lines into the arrangement with a locator for each part. Clips and lines also go there with a drag over the tab.
 Right-click a block of the section bar: "To the Session" makes a line from a part of the song.
 Session: click "+ 4 bars" in an empty cell for a clip with the length of its line. The small text under a scene name changes the length.
-"●" in an empty cell records while the line plays, ends by itself and loops. The computer keyboard works. New clips stop with a second click.
+A recording into an empty cell runs while the line plays, ends by itself and loops. The computer keyboard works. New clips stop with a second click.
 The count-in now ends at each tempo. Before, it waited without an end at some tempos, for example 165 or 180 BPM.
 The Session view plays only its grid: a click on a clip or a scene makes the arrangement silent. "Back to the Arrangement" (Ctrl+B) gives the song back.
 A ▶ in the tab "Session" or "Arrangement" shows what plays. Space in the Session view plays the clips that played last.

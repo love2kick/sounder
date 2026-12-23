@@ -103,8 +103,8 @@ use sounder_model::PROJECT_EXTENSION;
 use sounder_ui::level::METER_MIN_DB;
 
 use crate::controller::{
-    ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind, bars_text,
-    clips_word, percent,
+    ArrangeError, ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind,
+    bars_text, clips_word, percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::project_views::ProjectViews;
@@ -132,6 +132,9 @@ const IDLE_FRAME: Duration = Duration::from_secs(2);
 
 /// The seconds that a toast with a link to a clip or an error stays.
 const TOAST_SECONDS: f64 = 8.0;
+
+/// The seconds that the message after "Replace the arrangement" stays, with its "Undo".
+const REPLACE_TOAST_SECONDS: f64 = 15.0;
 
 /// The seconds after a click in which a message belongs to the clicked widget.
 const ACTION_SECONDS: f64 = 0.5;
@@ -400,8 +403,11 @@ struct Toast {
     kind: NoticeKind,
     /// The clip that the "Open" link opens, or `None`: then a click opens the messages.
     clip: Option<ClipRef>,
-    /// Tells if the toast has an "Undo" link for the change that it names.
-    undo: bool,
+    /// The number of the edit that the "Undo" button takes back, or `None` for no button
+    /// (see [`Controller::last_edit`]). The button goes away when another edit comes.
+    undo: Option<u64>,
+    /// Tells if other messages wait until this toast ends: the "Undo" of a "Replace".
+    hold: bool,
     /// The time when the toast goes away, set in its first frame.
     until: Option<f64>,
     /// The widget that the action came from, set in the first frame: the toast
@@ -412,12 +418,22 @@ struct Toast {
 impl Toast {
     /// The seconds that the toast stays.
     fn seconds(&self) -> f64 {
-        if self.clip.is_some() || self.undo || self.kind == NoticeKind::Error {
+        if self.hold {
+            REPLACE_TOAST_SECONDS
+        } else if self.clip.is_some() || self.undo.is_some() || self.kind == NoticeKind::Error {
             TOAST_SECONDS
         } else {
             INFO_TOAST_SECONDS
         }
     }
+}
+
+/// The question of "Make song".
+struct MakeSong {
+    /// The chosen place.
+    place: ArrangePlace,
+    /// Why the copy before a "Replace" cannot be written: the window then asks again.
+    no_copy: Option<String>,
 }
 
 /// The state of the window.
@@ -499,7 +515,7 @@ struct SounderApp {
     /// The track or scene that the rename window changes, and the new name.
     rename: Option<(RenameTarget, String)>,
     /// The question of "Make song" with the chosen place, if it is open.
-    make_song: Option<ArrangePlace>,
+    make_song: Option<MakeSong>,
     /// The tags of the preset that the save window saves, separated by commas.
     preset_tags: String,
     file: FileUi,
@@ -516,6 +532,8 @@ struct SounderApp {
     show_history: bool,
     /// The short message at the bottom right or next to the widget of the action.
     toast: Option<Toast>,
+    /// The message that waits for the end of a toast with `hold`.
+    next_toast: Option<Toast>,
     /// The widget that got the last click and the time of the click.
     last_click: Option<(egui::Rect, f64)>,
     /// The red frame around the widget of an error and the time when it goes.
@@ -628,6 +646,7 @@ impl SounderApp {
             show_mappings: window_from_env("mappings"),
             show_history: window_from_env("history"),
             toast: None,
+            next_toast: None,
             last_click: None,
             flash: None,
             key_note: None,
@@ -1153,11 +1172,12 @@ impl SounderApp {
             self.log.push(notice);
             return;
         }
-        self.toast = Some(Toast {
+        self.put_toast(Toast {
             text: notice.text.clone(),
             kind: notice.kind,
             clip: None,
-            undo: false,
+            undo: None,
+            hold: false,
             until: None,
             near: None,
         });
@@ -1457,7 +1477,12 @@ impl SounderApp {
             FileRequest::SaveTemplate => self.file.template_name = Some(String::new()),
             FileRequest::LoadFiles => self.open_file_dialog(ctx, DialogTarget::Tracks),
             FileRequest::MidiWindow => self.toggle_midi_window(),
-            FileRequest::Versions => self.file.versions = Some(controller.versions()),
+            FileRequest::Versions => {
+                self.file.versions = Some(file::Versions {
+                    saves: controller.versions(),
+                    copies: controller.replace_copies(),
+                });
+            }
         }
     }
 
@@ -1868,8 +1893,11 @@ impl SounderApp {
         part: &GridPart,
         place: ArrangePlace,
     ) {
+        let had_song = controller.arrangement_content().is_some();
         match controller.copy_to_arrangement(part, place) {
             Ok(arranged) => {
+                // A new result ends the message of the last Replace.
+                self.toast = None;
                 self.activate_tab(controller, View::Arrangement.tab());
                 self.arrangement.clear_selection();
                 self.arrangement.select_pasted(&arranged.clips);
@@ -1877,9 +1905,24 @@ impl SounderApp {
                     self.arrangement
                         .show_range_soon(arranged.start, arranged.end);
                 }
-                self.show_done(arranged.text);
+                let mut text = arranged.text;
+                if arranged.copy.is_some() {
+                    text += " The arrangement from before is in File → Versions….";
+                }
+                self.show_done(controller, text);
+                // The message of a Replace stays longer than all others.
+                let replaces = matches!(place, ArrangePlace::Replace | ArrangePlace::ReplaceNoCopy);
+                if let Some(toast) = self.toast.as_mut().filter(|_| replaces && had_song) {
+                    toast.hold = true;
+                }
             }
-            Err(text) => self.add_notice(Notice {
+            Err(ArrangeError::NoCopy(text)) => {
+                self.make_song = Some(MakeSong {
+                    place,
+                    no_copy: Some(text),
+                });
+            }
+            Err(ArrangeError::Other(text)) => self.add_notice(Notice {
                 kind: NoticeKind::Error,
                 text,
             }),
@@ -1887,14 +1930,15 @@ impl SounderApp {
     }
 
     /// Show the question of "Make song" for a song with an arrangement: at the
-    /// end, or in place of the arrangement. Enter or OK does it.
+    /// end, or in place of the arrangement. Enter or OK does it. A "Replace" without its
+    /// copy needs a second click: Enter does not do it.
     fn make_song_window(
         &mut self,
         ctx: &egui::Context,
         controller: &Controller,
         actions: &mut Vec<Action>,
     ) {
-        let Some(place) = &mut self.make_song else {
+        let Some(question) = &mut self.make_song else {
             return;
         };
         let Some(content) = controller.arrangement_content() else {
@@ -1904,7 +1948,29 @@ impl SounderApp {
         let bar = controller.tick_bar(controller.song_end());
         let (mut ok, mut done) = (false, false);
         egui::Modal::new(egui::Id::unique("make song")).show(ctx, |ui| {
-            ui.set_max_width(420.0);
+            ui.set_max_width(640.0);
+            let (enter, escape) =
+                ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+            if let Some(error) = &question.no_copy {
+                ui.heading("Replace without a copy?");
+                ui.label(format!(
+                    "Nothing changed. Sounder cannot keep a copy of the project. {error}."
+                ));
+                ui.label(format!(
+                    "Replace removes {content}. Then only Undo brings it back, until you \
+                     close the project."
+                ));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Replace without a copy").clicked() {
+                        question.place = ArrangePlace::ReplaceNoCopy;
+                        ok = true;
+                    }
+                    done = ui.button("Cancel").clicked() || escape;
+                });
+                return;
+            }
+            let place = &mut question.place;
             ui.heading("Make the song from the lines");
             ui.label("The lines go into the arrangement one after the other, each with its repeats and a locator.");
             ui.add_space(6.0);
@@ -1913,22 +1979,22 @@ impl SounderApp {
             ui.radio_value(place, ArrangePlace::Replace, "Replace the arrangement")
                 .hint("The lines start at bar 1. The clips in the Session stay.");
             // The text always has its place: a choice moves no control.
-            let text = format!("Replace removes {content}. Ctrl+Z brings it back.");
+            let text = format!(
+                "Replace removes {content}. Undo or File → Versions… brings it back."
+            );
             if *place == ArrangePlace::Replace {
                 ui.label(text);
             } else {
                 ui.weak(text);
             }
             ui.add_space(6.0);
-            let (enter, escape) =
-                ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
             ui.horizontal(|ui| {
                 ok = ui.button("Make song").clicked() || enter;
                 done = ui.button("Cancel").clicked() || escape;
             });
         });
         if ok {
-            actions.push(Action::ToArrangement(GridPart::AllLines, *place));
+            actions.push(Action::ToArrangement(GridPart::AllLines, question.place));
         }
         if ok || done {
             self.make_song = None;
@@ -2100,6 +2166,12 @@ impl SounderApp {
         Action::Play
     }
 
+    /// Give what "●" of the transport bar and Ctrl+R do in the shown view.
+    fn record_press(&self, controller: &Controller) -> session::RecordPress {
+        let session = self.shown_view() == Some(View::Session);
+        session::record_press(controller, &self.session, session)
+    }
+
     /// Tell if a play of the arrangement and a recording from stop use the
     /// start marker of the timeline. The Session view does not show the
     /// marker: there the song goes on from the song position.
@@ -2137,11 +2209,7 @@ impl SounderApp {
             Shortcut::PlayStop => actions.push(Action::PlayStart),
             Shortcut::Continue => actions.push(Action::Continue),
             Shortcut::ToStart => actions.push(Action::ToStart),
-            Shortcut::Record => {
-                actions.push(Action::ArrangementRecord(
-                    !controller.is_arrangement_recording(),
-                ));
-            }
+            Shortcut::Record => actions.push(Action::Record),
             Shortcut::AutomationWrite => {
                 actions.push(Action::AutomationWrite(!controller.automation_write()));
             }
@@ -2257,7 +2325,10 @@ impl SounderApp {
         let zoom = crate::settings::clamp_zoom(change(self.settings.saved().zoom));
         self.update_settings(move |s| s.zoom = zoom);
         settings::apply_interface(ctx, self.settings.saved());
-        self.show_done(format!("Interface size {:.0} %.", zoom * 100.0));
+        self.add_notice(Notice {
+            kind: NoticeKind::Info,
+            text: format!("Interface size {:.0} %.", zoom * 100.0),
+        });
     }
 
     fn status_bar(&mut self, ui: &mut Ui, controller: &mut Controller) {
@@ -2519,11 +2590,12 @@ impl SounderApp {
 
     /// Show a short message with an "Open" link to a clip for some seconds.
     fn show_toast(&mut self, text: String, clip: ClipRef) {
-        self.toast = Some(Toast {
+        self.put_toast(Toast {
             text,
             kind: NoticeKind::Info,
             clip: Some(clip),
-            undo: false,
+            undo: None,
+            hold: false,
             until: None,
             near: None,
         });
@@ -2538,16 +2610,26 @@ impl SounderApp {
         }
     }
 
-    /// Show the result of a drop or a browser item with an "Undo" link.
-    fn show_done(&mut self, text: String) {
-        self.toast = Some(Toast {
+    /// Show the result of an edit with an "Undo" button for exactly this edit.
+    fn show_done(&mut self, controller: &Controller, text: String) {
+        self.put_toast(Toast {
             text,
             kind: NoticeKind::Info,
             clip: None,
-            undo: true,
+            undo: controller.last_edit(),
+            hold: false,
             until: None,
             near: None,
         });
+    }
+
+    /// Show a toast now, or after the toast that holds its place.
+    fn put_toast(&mut self, toast: Toast) {
+        if self.toast.as_ref().is_some_and(|now| now.hold) {
+            self.next_toast = Some(toast);
+        } else {
+            self.toast = Some(toast);
+        }
     }
 
     /// Run a copy, a cut or a time range edit and show its result.
@@ -2610,7 +2692,7 @@ impl SounderApp {
             _ => return,
         };
         match result {
-            Ok(text) => self.show_done(text),
+            Ok(text) => self.show_done(controller, text),
             Err(text) => self.add_notice(Notice {
                 kind: NoticeKind::Error,
                 text,
@@ -2659,11 +2741,28 @@ impl SounderApp {
     }
 
     /// Show the toast next to the widget of its action, or at the bottom right.
-    /// The "Open" link opens its clip. A click on a toast without a clip opens
+    /// The "Open" link opens its clip, the "Undo" button takes back its edit. A click on
+    /// a toast without them opens
     /// the messages. An error gets a red frame around its widget for a short time.
-    fn toast_area(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    fn toast_area(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &Controller,
+        actions: &mut Vec<Action>,
+    ) {
         let now = ctx.input(|input| input.time);
         self.flash_frame(ctx, now);
+        // An "Undo" takes back only its own edit: it goes away with the next edit.
+        if let Some(toast) = &mut self.toast
+            && toast.undo.is_some()
+            && toast.undo != controller.last_edit()
+        {
+            toast.undo = None;
+            if toast.hold {
+                self.toast = None;
+            }
+        }
+        self.toast = self.toast.take().or_else(|| self.next_toast.take());
         let Some(toast) = &mut self.toast else {
             return;
         };
@@ -2716,9 +2815,9 @@ impl SounderApp {
                                 close = true;
                             }
                         }
-                        None if toast.undo => {
-                            if ui.link("Undo").clicked() {
-                                actions.push(Action::Undo);
+                        None if toast.undo.is_some() => {
+                            if ui.button("Undo").clicked() {
+                                actions.extend(toast.undo.map(Action::UndoEdit));
                                 close = true;
                             }
                         }
@@ -3097,6 +3196,7 @@ impl eframe::App for SounderApp {
                 controller.settings(),
                 controller.project().song().scale,
                 automation,
+                &self.record_press(&controller),
                 play_state(&controller),
                 &mut actions,
             );
@@ -3396,7 +3496,7 @@ impl eframe::App for SounderApp {
             self.note_idle_keys(&ctx, &controller);
         }
         self.note_click(&ctx);
-        self.toast_area(&ctx, &mut actions);
+        self.toast_area(&ctx, &controller, &mut actions);
         self.log_window(&ctx);
         self.console_window(&ctx);
         self.help_window(&ctx, &controller, &mut actions, &mut file_request);
@@ -3480,6 +3580,17 @@ impl eframe::App for SounderApp {
             if matches!(action, Action::PlayStart | Action::Continue) {
                 let go_on = matches!(action, Action::Continue);
                 action = self.play_action(&mut controller, go_on);
+            }
+            if matches!(action, Action::Record) {
+                let press = self.record_press(&controller);
+                let Some(target) = press.action else {
+                    self.add_notice(Notice {
+                        kind: NoticeKind::Info,
+                        text: press.hint,
+                    });
+                    continue;
+                };
+                action = target;
             }
             if matches!(action, Action::ArrangementRecord(true)) {
                 self.go_to_start_marker(&mut controller);
@@ -3576,7 +3687,7 @@ impl eframe::App for SounderApp {
                             if let Some(section) = section {
                                 self.arrangement.select_section(&section);
                             }
-                            self.show_done(text);
+                            self.show_done(&controller, text);
                         }
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,
@@ -3590,7 +3701,7 @@ impl eframe::App for SounderApp {
                         Ok(ids) => {
                             self.arrangement.select_copies(&controller, &ids);
                             let count = clips_word(ids.len());
-                            self.show_done(format!("{count} copied."));
+                            self.show_done(&controller, format!("{count} copied."));
                         }
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,
@@ -3748,7 +3859,10 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenMakeSong => {
                     if controller.arrangement_content().is_some() {
-                        self.make_song = Some(ArrangePlace::End);
+                        self.make_song = Some(MakeSong {
+                            place: ArrangePlace::End,
+                            no_copy: None,
+                        });
                     } else {
                         let part = GridPart::AllLines;
                         self.copy_grid_part(&mut controller, &part, ArrangePlace::Replace);
@@ -3760,7 +3874,7 @@ impl eframe::App for SounderApp {
                         Ok(line) => {
                             self.activate_tab(&controller, View::Session.tab());
                             self.session.show_scene(&controller, line.scene);
-                            self.show_done(line.text);
+                            self.show_done(&controller, line.text);
                         }
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,
@@ -3855,6 +3969,10 @@ impl eframe::App for SounderApp {
                         self.select_with_keys(&mut controller, track);
                     }
                 }
+                // The notes of an overdub need the keys too.
+                Action::OverdubClip(track, scene) => {
+                    self.keyboard.enabled |= controller.clip_overdub() != Some((track, scene));
+                }
                 Action::ShowBrowser(show) => {
                     self.update_settings(move |s| s.show_browser = show);
                     continue;
@@ -3887,7 +4005,7 @@ impl eframe::App for SounderApp {
                     match controller.use_item_owner(item, place) {
                         Ok(owner) => {
                             if let Ok(plan) = plan {
-                                self.show_done(plan.done);
+                                self.show_done(&controller, plan.done);
                             }
                             if let Some(sounder_plugin::Owner::Device(id)) = owner {
                                 self.select_new_device(&controller, id);
@@ -3913,7 +4031,7 @@ impl eframe::App for SounderApp {
                     match controller.move_device_to_chain(device, chain, position, copy) {
                         Ok(id) => {
                             if let Ok(plan) = plan {
-                                self.show_done(plan.done);
+                                self.show_done(&controller, plan.done);
                             }
                             self.select_new_device(&controller, id);
                         }
@@ -3940,7 +4058,7 @@ impl eframe::App for SounderApp {
             match actions::apply(&mut controller, action) {
                 Ok(()) => {
                     if let Some(text) = done {
-                        self.show_done(text);
+                        self.show_done(&controller, text);
                     }
                 }
                 Err(text) => self.add_notice(Notice {
@@ -4632,7 +4750,8 @@ mod tests {
             text: String::new(),
             kind,
             clip,
-            undo: false,
+            undo: None,
+            hold: false,
             until: None,
             near: None,
         };
@@ -4641,10 +4760,12 @@ mod tests {
         let clip = Some(ClipRef::Slot(TrackId(1), 0));
         assert_eq!(toast(NoticeKind::Info, clip).seconds(), TOAST_SECONDS);
         let done = Toast {
-            undo: true,
+            undo: Some(1),
             ..toast(NoticeKind::Info, None)
         };
         assert_eq!(done.seconds(), TOAST_SECONDS);
+        let replace = Toast { hold: true, ..done };
+        assert!(replace.seconds() >= 10.0);
     }
 
     #[test]

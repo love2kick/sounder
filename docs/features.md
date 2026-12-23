@@ -56,7 +56,8 @@ works inside.
   clock, MIDI file import and export, Mackie Control and Launchpad control
   surfaces.
 - **Projects**: project files with versions and migration, autosave and
-  recovery, backups, templates, track presets, collect.
+  recovery, backups, a copy from before each "Replace the arrangement", templates, track
+  presets, collect.
 - **Export**: WAV, FLAC and MP3, with dither, bar ranges, stems, session
   clips and a loudness target with a true peak limit. An offline render with the worker pool.
 - **Window**: three themes (Dark, Light, High contrast), lines that move with
@@ -98,6 +99,8 @@ works inside.
   zooms to the time selection.
 - A drag from an empty slot, Shift+drag or Shift+click selects a rectangle of
   slots in the Session view. A drag of a selected slot moves all of them.
+- Each cell of the Session names its content ("MIDI", "Audio", "Empty"). "●" in the transport
+  bar records into the selected cell.
 - Each project opens with the zoom, the tab and the selected track of its last use.
 - The overview strip above the ruler shows the full song: drag its frame to
   move the view, drag a frame edge to zoom. Shift and a drag on the ruler

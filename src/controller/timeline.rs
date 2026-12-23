@@ -187,6 +187,11 @@ impl Controller {
         Ok(label)
     }
 
+    /// The number of the edit that undo puts back, or `None` (see [`sounder_model::History::last_edit`]).
+    pub fn last_edit(&self) -> Option<u64> {
+        self.history.last_edit()
+    }
+
     /// The label of the edit that undo puts back, or `None`.
     pub fn undo_label(&self) -> Option<&str> {
         self.history.undo_label()
@@ -1261,6 +1266,12 @@ impl Controller {
             self.send(sounder_engine::Command::CountIn(self.timeline.count_in));
         }
         Ok(())
+    }
+
+    /// Start an arrangement recording without an audio output, for window tests.
+    #[cfg(test)]
+    pub(crate) fn start_capture_for_tests(&mut self) {
+        self.start_capture();
     }
 
     /// Start the capture of the session clips: the clips that play now, from

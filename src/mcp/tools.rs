@@ -1470,7 +1470,8 @@ pub struct ScenesToArrangementArgs {
     /// Put them at the start of this bar (1 is the first bar). Without it: at the end of the song.
     pub bar: Option<u64>,
     /// `true`: remove the full arrangement first (clips, take lanes, automation, locators, tempo
-    /// map) and start at bar 1. `undo` brings it back.
+    /// map) and start at bar 1. `undo` brings it back, and `copy` of the answer is a project file
+    /// with the state before.
     pub replace: Option<bool>,
 }
 
@@ -1562,7 +1563,7 @@ const ANSWER_FIELDS: [(&str, &str); 53] = [
     ("section_delete", "`sections`"),
     (
         "scenes_to_arrangement",
-        "`text`, `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`",
+        "`text`, `copy` (the project file from before a `replace`), `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`",
     ),
     (
         "section_to_scene",

@@ -3170,7 +3170,7 @@
   },
   {
     "name": "scenes_to_arrangement",
-    "description": "Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator with its name, its tempo and its time signature. The result sounds like the Session. Or copy only the clips of some tracks. One undo step. Answer `result`: `text`, `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`.",
+    "description": "Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator with its name, its tempo and its time signature. The result sounds like the Session. Or copy only the clips of some tracks. One undo step. Answer `result`: `text`, `copy` (the project file from before a `replace`), `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3186,7 +3186,7 @@
           ]
         },
         "replace": {
-          "description": "`true`: remove the full arrangement first (clips, take lanes, automation, locators, tempo\nmap) and start at bar 1. `undo` brings it back.",
+          "description": "`true`: remove the full arrangement first (clips, take lanes, automation, locators, tempo\nmap) and start at bar 1. `undo` brings it back, and `copy` of the answer is a project file\nwith the state before.",
           "type": [
             "boolean",
             "null"
