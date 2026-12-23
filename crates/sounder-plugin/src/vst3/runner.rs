@@ -15,7 +15,7 @@ use vst3::Steinberg::kResultOk;
 use vst3::{ComPtr, ComWrapper};
 
 use super::com::{EventList, ParamChanges};
-use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, EchoFilter, ParamChange, Runner};
+use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, EchoFilter, ParamChange, ParamEdit, Runner};
 
 /// The number of MIDI controller numbers that a plugin can map: the 128
 /// controllers, channel pressure (128) and pitch bend (129).
@@ -238,7 +238,10 @@ impl Vst3Runner {
                 let value = param.min + value as f32 * param.range;
                 if echo.is_edit(index, value) {
                     // A full queue drops the change: the UI thread reads it late.
-                    let _ = changes.push(ParamChange { index, value });
+                    let _ = changes.push(ParamChange {
+                        index,
+                        edit: ParamEdit::Value(value),
+                    });
                 }
             }
         });

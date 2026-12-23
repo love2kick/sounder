@@ -15,6 +15,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use serde::{Deserialize, Serialize};
 use sounder_core::midi::ControlKind;
 use sounder_dsp::{Device, Instrument, TransportInfo};
 
@@ -32,13 +33,27 @@ const START_VALUES_PER_BLOCK: usize = 128;
 /// The number of MIDI keys.
 const KEYS: usize = 128;
 
+/// One step of an edit that the plugin made itself, for example in its window.
+///
+/// `Begin` and `End` are the press and the release of a control. Not every
+/// plugin sends them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum ParamEdit {
+    /// The user holds the control now.
+    Begin,
+    /// The new value.
+    Value(f32),
+    /// The user released the control.
+    End,
+}
+
 /// A parameter change that the plugin made itself, for example in its window.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ParamChange {
     /// The parameter index in the device.
     pub index: usize,
-    /// The new value.
-    pub value: f32,
+    /// The step of the edit.
+    pub edit: ParamEdit,
 }
 
 /// The parameter values that a running plugin has, as far as Sounder knows:
@@ -77,6 +92,11 @@ impl KnownValues {
 /// that Sounder sent. The conversions of the values need it.
 const ECHO_TOLERANCE: f32 = 1e-5;
 
+/// The blocks after the last change of a held control in which the plugin
+/// keeps the control: about 2 s at 48 kHz. It frees a control whose plugin
+/// never tells the release.
+const HOLD_BLOCKS: u64 = 1_500;
+
 /// The values of one parameter in the last block with a value from Sounder.
 #[derive(Debug, Clone, Copy)]
 struct SentSpan {
@@ -93,6 +113,8 @@ struct SentSpan {
 pub(crate) struct EchoFilter {
     known: Arc<KnownValues>,
     spans: Vec<SentSpan>,
+    /// The block up to which the user holds each parameter in the plugin window.
+    held: Vec<u64>,
     block: u64,
 }
 
@@ -106,11 +128,29 @@ impl EchoFilter {
             block: 0,
             tolerance: range.abs() * ECHO_TOLERANCE,
         };
+        let spans: Vec<SentSpan> = ranges.map(span).collect();
         Self {
             known,
-            spans: ranges.map(span).collect(),
+            held: vec![0; spans.len()],
+            spans,
             block: 1,
         }
+    }
+
+    /// Note that the user holds (`true`) or released a control in the plugin window.
+    pub(crate) fn hold(&mut self, index: usize, on: bool) {
+        if let Some(until) = self.held.get_mut(index) {
+            *until = if on { self.block + HOLD_BLOCKS } else { 0 };
+        }
+    }
+
+    /// Tell if the user holds the control of a parameter in the plugin
+    /// window. The plugin then gets no value of Sounder: it would move the
+    /// control under the pointer back to an older value.
+    pub(crate) fn is_held(&self, index: usize) -> bool {
+        self.held
+            .get(index)
+            .is_some_and(|until| *until > self.block)
     }
 
     fn know(&self, index: usize, value: f32) {
@@ -150,6 +190,9 @@ impl EchoFilter {
         }
         (span.low, span.high) = (value, value);
         self.know(index, value);
+        if self.is_held(index) {
+            self.hold(index, true);
+        }
         true
     }
 
@@ -715,6 +758,31 @@ mod tests {
         assert!(filter.is_edit(1, 45.0));
         assert_eq!(known.moved(&[0.7, 45.0]), []);
         assert!(!filter.is_edit(9, 1.0), "an unknown parameter");
+    }
+
+    #[test]
+    fn a_held_control_stays_with_the_plugin_until_its_release() {
+        let mut filter = EchoFilter::new(KnownValues::new(2), [1.0, 1.0].into_iter());
+        assert!(!filter.is_held(0));
+        filter.hold(0, true);
+        assert!(filter.is_held(0) && !filter.is_held(1));
+        filter.hold(0, false);
+        assert!(!filter.is_held(0));
+        assert!(!filter.is_held(9), "an unknown parameter");
+
+        // Without a release, each change holds the control for some time more.
+        filter.hold(0, true);
+        for step in 0..3 {
+            for _ in 0..HOLD_BLOCKS - 1 {
+                filter.next_block();
+            }
+            assert!(filter.is_held(0));
+            assert!(filter.is_edit(0, 0.1 * (step + 1) as f32));
+        }
+        for _ in 0..HOLD_BLOCKS {
+            filter.next_block();
+        }
+        assert!(!filter.is_held(0));
     }
 
     #[test]

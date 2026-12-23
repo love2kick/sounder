@@ -4384,6 +4384,7 @@ dependencies = [
  "tower-service",
  "tracing",
  "tracing-subscriber",
+ "winit",
 ]
 
 [[package]]
@@ -4526,6 +4527,7 @@ dependencies = [
  "clack-extensions",
  "clack-host",
  "clack-plugin",
+ "libc",
  "libloading",
  "memmap2",
  "ron",
@@ -4546,6 +4548,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "vst3",
+ "x11rb",
 ]
 
 [[package]]
@@ -4607,6 +4610,7 @@ dependencies = [
  "clack-extensions",
  "clack-plugin",
  "vst3",
+ "x11rb",
 ]
 
 [[package]]

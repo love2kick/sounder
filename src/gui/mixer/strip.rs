@@ -16,6 +16,7 @@ use sounder_model::{
     AutomationOwner, AutomationTarget, ChannelModel, ChannelTarget, DeviceModel, ReturnModel,
     TrackModel,
 };
+use sounder_plugin::Owner;
 use sounder_ui::format::reduction_text;
 use sounder_ui::level::gain_to_fader;
 use sounder_ui::widgets::{meter_scale, stereo_meter, stereo_meter_width, volume_fader};
@@ -24,6 +25,7 @@ use super::bars::{self, cut_text, level_text};
 use super::{Context, MixerUi, drag_handle, menus, routing_rows};
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::Action;
+use crate::gui::devices;
 use crate::gui::info::Hint;
 use crate::gui::line_light;
 use crate::gui::track_controls::{self, learn_menu};
@@ -515,7 +517,7 @@ fn effect_line(
     rect: Rect,
     actions: &mut Vec<Action>,
 ) {
-    let (dot, name) = rect.split_left_right_at_x(rect.left() + DOT);
+    let (dot, mut name) = rect.split_left_right_at_x(rect.left() + DOT);
     let palette = &context.palette;
     let text = device.name();
     let on = !device.bypass;
@@ -547,6 +549,15 @@ fn effect_line(
         .clicked()
     {
         actions.push(Action::DeviceBypass(device.id, on));
+    }
+
+    let owner = Owner::Device(device.id);
+    if context.controller.plugin_can_open_window(owner) {
+        let icon;
+        (name, icon) = name.split_left_right_at_x(name.right() - DOT);
+        if window_icon(ui, context, owner, text, icon) {
+            actions.push(Action::OpenPluginWindow(owner));
+        }
     }
 
     let response = ui.interact(
@@ -586,6 +597,32 @@ fn effect_line(
             actions,
         );
     });
+}
+
+/// Show the icon that opens the window of the plugin `name` in `rect`. Tell if
+/// the user clicked it. The icon of an open window is filled.
+fn window_icon(ui: &Ui, context: &Context<'_>, owner: Owner, name: &str, rect: Rect) -> bool {
+    let palette = &context.palette;
+    let open = context.controller.plugin_window_open(owner);
+    let response = ui.interact(rect, ui.scope_id().with(("window", owner)), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::Button, true, open, format!("Open window of {name}"))
+    });
+    let color = if response.hovered() {
+        palette.strong
+    } else {
+        palette.text
+    };
+    let frame = Rect::from_center_size(rect.center(), vec2(9.0, 8.0));
+    let stroke = Stroke::new(1.0, color);
+    let painter = ui.painter();
+    if open {
+        painter.rect_filled(frame, 1.0, color);
+    } else {
+        painter.rect_stroke(frame, 1.0, stroke, StrokeKind::Inside);
+        painter.hline(frame.x_range(), frame.top() + 2.5, stroke);
+    }
+    response.hint(devices::window_hint(open)).clicked()
 }
 
 /// Show the tracks that send to the return track `ret`, or what to do if none does.

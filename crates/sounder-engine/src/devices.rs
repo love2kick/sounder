@@ -757,6 +757,21 @@ impl DeviceChain {
         true
     }
 
+    /// Store the value of a parameter that a plugin device changed itself,
+    /// without a call of the device: [`DeviceChain::restore_param`] and the
+    /// modulators use it. Give `false` if the device is not in this chain.
+    pub(crate) fn note_param(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
+        let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {
+            return self
+                .racks_mut()
+                .any(|rack| rack.note_device_param(id, index, value));
+        };
+        if let Some(stored) = node.params.get_mut(index) {
+            *stored = value;
+        }
+        true
+    }
+
     /// The racks in the chain.
     fn racks_mut(&mut self) -> impl Iterator<Item = &mut Rack> {
         self.nodes.iter_mut().filter_map(|n| n.device.rack_mut())
@@ -1036,5 +1051,22 @@ mod tests {
         assert!((frame(&mut chain, 1.0, 1.0).0 - 0.5).abs() < 1e-3);
         assert!(!chain.set_param(DeviceId(3), 0, 0.0));
         assert!(chain.has_device(DeviceId(2)));
+    }
+
+    #[test]
+    fn a_noted_value_does_not_reach_the_device_until_a_restore() {
+        let mut chain =
+            DeviceChain::new(&[model(2, DeviceKind::Utility, &[])], RATE, &mut NoPlugins);
+        let settle = |chain: &mut DeviceChain| {
+            for _ in 0..2_000 {
+                frame(chain, 1.0, 1.0);
+            }
+            frame(chain, 1.0, 1.0).0
+        };
+        assert!(chain.note_param(DeviceId(2), utility::GAIN, -6.0206));
+        assert!((settle(&mut chain) - 1.0).abs() < 1e-3);
+        chain.restore_param(DeviceId(2), utility::GAIN);
+        assert!((settle(&mut chain) - 0.5).abs() < 1e-3);
+        assert!(!chain.note_param(DeviceId(3), 0, 0.0));
     }
 }

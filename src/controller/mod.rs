@@ -287,6 +287,11 @@ pub struct Controller {
     /// The automated plugin values that the VST3 controllers have, by owner and
     /// parameter index (see [`Controller::sync_automated_plugins`]).
     synced_automation: HashMap<(sounder_plugin::Owner, usize), f32>,
+    /// The controls that the user holds in plugin windows (owner and parameter
+    /// index), and if the drag has its undo step already.
+    plugin_edits: HashMap<(sounder_plugin::Owner, usize), bool>,
+    /// The new plugin whose window opens when it runs, and the time of the insert.
+    new_plugin_window: Option<(sounder_plugin::Owner, Instant)>,
     timeline: timeline::TimelineState,
     automation: automation::AutomationState,
     /// The project file, the autosave and the export.
@@ -368,6 +373,8 @@ impl Controller {
             default_midi_track: None,
             compare: HashMap::new(),
             synced_automation: HashMap::new(),
+            plugin_edits: HashMap::new(),
+            new_plugin_window: None,
             timeline: timeline::TimelineState::new(default_record_dir()),
             automation: automation::AutomationState::default(),
             file: project::ProjectState::default(),
@@ -1616,6 +1623,7 @@ impl Controller {
             }
             self.send(Command::SwapGraph(graph));
         }
+        self.close_unused_plugin_windows();
         // An undo or a removed track can change the keys track.
         self.sync_keys();
         self.refresh_warp();

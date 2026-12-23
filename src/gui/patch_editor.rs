@@ -552,7 +552,7 @@ pub fn tab_label(controller: &Controller, tab: PatchTab) -> String {
         PatchTab::Device(id) => {
             let channel = project
                 .device_channel(id)
-                .map(|c| super::devices::channel_label(project, c))
+                .map(|c| project.channel_label(c))
                 .unwrap_or_default();
             format!("◇ {channel} effect patch")
         }

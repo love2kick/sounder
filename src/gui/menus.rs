@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 use sounder_engine::{ChannelTarget, DeviceKind, InstrumentKind, TrackId};
 use sounder_model::{DeviceModel, TrackModel};
-use sounder_plugin::{Owner, PluginStatus};
+use sounder_plugin::Owner;
 
 use super::actions::{Action, RoutingAction};
 use super::devices::plugin_menu;
@@ -1015,18 +1015,33 @@ pub fn is_midi_track(controller: &Controller, target: ChannelTarget) -> bool {
     }
 }
 
-/// Show "Show plugin window" if the owner has a running plugin with a window,
-/// and the "Run in own process" switch for a plugin.
+/// Show "Open plugin window" and "Close plugin window" if the owner has a
+/// running plugin with a window, and the "Run in own process" switch for a plugin.
 fn plugin_window_item(
     ui: &mut Ui,
     controller: &Controller,
     owner: Owner,
     actions: &mut Vec<Action>,
 ) {
-    let running = matches!(controller.plugin_status(owner), Some(PluginStatus::Running));
-    if running && controller.plugin_has_window(owner) && ui.button("Show plugin window").clicked() {
-        actions.push(Action::OpenPluginWindow(owner));
-        ui.close();
+    if controller.plugin_can_open_window(owner) {
+        let open = controller.plugin_window_open(owner);
+        if ui
+            .button("Open plugin window")
+            .hint(super::devices::window_hint(open))
+            .clicked()
+        {
+            actions.push(Action::OpenPluginWindow(owner));
+            ui.close();
+        }
+        if open
+            && ui
+                .button("Close plugin window")
+                .hint("Close the window. The plugin plays on")
+                .clicked()
+        {
+            actions.push(Action::ClosePluginWindow(owner));
+            ui.close();
+        }
     }
     if controller.plugin_status(owner).is_some() {
         let mut isolated = controller.plugin_isolated(owner);

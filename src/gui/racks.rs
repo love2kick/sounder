@@ -319,9 +319,7 @@ fn chain_instrument(
                 });
                 if let Some(id) = instrument.and_then(|i| i.id.filter(|_| i.plugin.is_some())) {
                     let owner = sounder_plugin::Owner::Chain(id);
-                    if ui.button("Window").clicked() {
-                        actions.push(Action::OpenPluginWindow(owner));
-                    }
+                    super::devices::window_button(ui, controller, owner, actions);
                     if ui.button("Parameters…").clicked() {
                         actions.push(Action::OpenPluginParams(owner));
                     }

@@ -385,6 +385,13 @@ impl Rack {
             .any(|c| c.devices.set_param(id, index, value))
     }
 
+    /// Store the value of a parameter that a plugin in a chain changed itself.
+    pub(crate) fn note_device_param(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
+        self.chains
+            .iter_mut()
+            .any(|c| c.devices.note_param(id, index, value))
+    }
+
     /// Set a parameter of a device in a chain from automation, or back to the model value.
     pub(crate) fn automate_device_param(
         &mut self,

@@ -1696,6 +1696,17 @@ impl RenderGraph {
                 .any(|rack| rack.set_device_param(device, index, value))
     }
 
+    /// Store the value of a parameter that a plugin device changed itself: the
+    /// base for modulators and for the end of an automation. Give `false` if
+    /// the device is not in the graph.
+    pub(crate) fn note_device_param(&mut self, device: DeviceId, index: usize, value: f32) -> bool {
+        self.chains_mut()
+            .any(|chain| chain.note_param(device, index, value))
+            || self
+                .instrument_racks_mut()
+                .any(|rack| rack.note_device_param(device, index, value))
+    }
+
     /// The racks of the track instruments: instrument racks and drum machines.
     fn instrument_racks_mut(&mut self) -> impl Iterator<Item = &mut Rack> {
         self.tracks
@@ -1757,6 +1768,16 @@ impl RenderGraph {
                 *stored = value;
             }
             node.instrument.set_param(index, value);
+        }
+    }
+
+    /// Store the value of a parameter that a plugin instrument changed itself
+    /// (see [`RenderGraph::note_device_param`]).
+    pub(crate) fn note_instrument_param(&mut self, track: TrackId, index: usize, value: f32) {
+        if let Some(node) = self.track_mut(track).and_then(|t| t.instrument.as_mut())
+            && let Some(stored) = node.params.get_mut(index)
+        {
+            *stored = value;
         }
     }
 

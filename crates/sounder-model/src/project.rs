@@ -1724,6 +1724,17 @@ impl Project {
             .find_map(|(_, chain)| find_device_mut(chain, id))
     }
 
+    /// Give the name of a channel for a title: "Bass", "Reverb", "Master". A
+    /// channel that is gone has an empty name.
+    pub fn channel_label(&self, target: ChannelTarget) -> String {
+        match target {
+            ChannelTarget::Track(id) => self.track(id).map(|t| t.name.clone()),
+            ChannelTarget::Return(id) => self.return_track(id).map(|r| r.name.clone()),
+            ChannelTarget::Master => Some("Master".to_owned()),
+        }
+        .unwrap_or_default()
+    }
+
     /// Give the channel of a device, also of a device in a rack chain or a pad chain.
     pub fn device_channel(&self, id: DeviceId) -> Option<ChannelTarget> {
         let tracks = self.tracks.iter().flat_map(|t| {
@@ -2251,6 +2262,21 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_channel_label_is_the_name_without_a_number() {
+        let mut project = Project::new();
+        let bass = project.add_track("Bass");
+        let reverb = project.add_return("Reverb");
+        assert_eq!(project.channel_label(ChannelTarget::Track(bass)), "Bass");
+        assert_eq!(
+            project.channel_label(ChannelTarget::Return(reverb)),
+            "Reverb"
+        );
+        assert_eq!(project.channel_label(ChannelTarget::Master), "Master");
+        project.remove_track(bass);
+        assert_eq!(project.channel_label(ChannelTarget::Track(bass)), "");
+    }
 
     #[test]
     fn ids_increase_and_are_not_used_again() {

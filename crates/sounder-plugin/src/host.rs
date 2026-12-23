@@ -10,24 +10,24 @@
 //! (see [`crate::isolation`]). Its record keeps the process, and the render
 //! graph gets a [`RemoteProcessor`].
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use clack_extensions::audio_ports::{AudioPortInfoBuffer, PluginAudioPorts};
-use clack_extensions::gui::{
-    GuiApiType, GuiConfiguration, GuiSize, HostGui, HostGuiImpl, PluginGui,
-};
+use clack_extensions::gui::{GuiSize, HostGui, HostGuiImpl, PluginGui};
 use clack_extensions::latency::{HostLatency, HostLatencyImpl, PluginLatency};
 use clack_extensions::params::{
     HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamInfoBuffer,
     ParamInfoFlags, ParamRescanFlags, PluginParams,
 };
+#[cfg(target_os = "linux")]
+use clack_extensions::posix_fd::{FdFlags, HostPosixFd, HostPosixFdImpl, PluginPosixFd};
 use clack_extensions::state::{HostState, HostStateImpl, PluginState};
 use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
 use clack_host::events::Pckn;
@@ -42,22 +42,32 @@ use sounder_model::{
 use sounder_synths::params::{STATE_HEADER, with_values};
 
 use crate::catalog::{Catalog, PluginInfo};
+use crate::clap_gui::{self, ClapWindowState, WindowNews, WindowRequest};
 use crate::clap_runner::ClapRunner;
-use crate::isolation::{self, HostProgram, Remote, RemoteProcessor, Reply, Request, StartPlugin};
-use crate::processor::{BLOCK_FRAMES, EchoFilter, KnownValues, ParamChange, PluginProcessor, Role};
+use crate::isolation::{
+    self, HostProgram, Remote, RemoteProcessor, Reply, Request, StartPlugin, WindowMessage,
+};
+use crate::processor::{
+    BLOCK_FRAMES, EchoFilter, KnownValues, ParamChange, ParamEdit, PluginProcessor, Role,
+};
+#[cfg(target_os = "linux")]
+use crate::run_loop::FdEvents;
+use crate::run_loop::RunLoop;
 use crate::vst3::preset::VstPreset;
 use crate::vst3::{self, Vst3Instance};
+use crate::window::{Desktop, MAX_SIDE};
 use crate::{PluginError, load_entry};
 
 /// The number of parameter changes from one plugin that wait for the UI thread.
 const CHANGE_QUEUE_CAPACITY: usize = 1024;
 
-/// The shortest timer period that a plugin gets, in milliseconds.
-const MIN_TIMER_MS: u32 = 10;
-
 /// The longest time that a plugin process can wait for one block before
 /// Sounder stops it as hung.
 const HANG_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// In this time after its activation, a plugin only reports the latency that it
+/// has from the start (see [`takes_restart`]).
+const START_TIME: Duration = Duration::from_secs(2);
 
 /// The time between two copies of the state of an isolated plugin. A restart
 /// after a crash uses the last copy.
@@ -91,6 +101,8 @@ impl HostHandlers for SounderHost {
             .register::<HostLatency>()
             .register::<HostTimer>()
             .register::<HostGui>();
+        #[cfg(target_os = "linux")]
+        builder.register::<HostPosixFd>();
     }
 }
 
@@ -101,24 +113,37 @@ pub(crate) struct Extensions {
     state: Option<PluginState>,
     latency: Option<PluginLatency>,
     audio_ports: Option<PluginAudioPorts>,
-    gui: Option<PluginGui>,
+    pub(crate) gui: Option<PluginGui>,
     timer: Option<PluginTimer>,
+    #[cfg(target_os = "linux")]
+    posix_fd: Option<PluginPosixFd>,
 }
 
 /// The host data that all threads of a plugin share.
 pub struct SharedState {
+    main_thread: ThreadId,
     callback: AtomicBool,
     restart: AtomicBool,
+    /// The plugin asked for a restart on the main thread (see [`takes_restart`]).
+    restart_main: AtomicBool,
     gui_closed: AtomicBool,
+    /// The size that the plugin asks for its window (width, then height in the
+    /// low half), or 0.
+    gui_size: AtomicU64,
+    gui_show: AtomicBool,
     extensions: OnceLock<Extensions>,
 }
 
 impl SharedState {
     fn new() -> Self {
         Self {
+            main_thread: std::thread::current().id(),
             callback: AtomicBool::new(false),
             restart: AtomicBool::new(false),
+            restart_main: AtomicBool::new(false),
             gui_closed: AtomicBool::new(false),
+            gui_size: AtomicU64::new(0),
+            gui_show: AtomicBool::new(false),
             extensions: OnceLock::new(),
         }
     }
@@ -137,11 +162,17 @@ impl<'a> SharedHandler<'a> for SharedState {
             audio_ports: instance.get_extension(),
             gui: instance.get_extension(),
             timer: instance.get_extension(),
+            #[cfg(target_os = "linux")]
+            posix_fd: instance.get_extension(),
         });
     }
 
     fn request_restart(&self) {
-        self.restart.store(true, Ordering::Release);
+        if std::thread::current().id() == self.main_thread {
+            self.restart_main.store(true, Ordering::Release);
+        } else {
+            self.restart.store(true, Ordering::Release);
+        }
     }
 
     fn request_process(&self) {}
@@ -158,16 +189,25 @@ impl HostParamsImplShared for SharedState {
 impl HostGuiImpl for SharedState {
     fn resize_hints_changed(&self) {}
 
-    fn request_resize(&self, _new_size: GuiSize) -> Result<(), HostError> {
-        // A floating window resizes itself.
+    fn request_resize(&self, size: GuiSize) -> Result<(), HostError> {
+        let sides = 1..=MAX_SIDE;
+        if !sides.contains(&size.width) || !sides.contains(&size.height) {
+            return Err(HostError::Message("the window size is not possible"));
+        }
+        // Any thread can call this: the next poll of the main thread does it.
+        let size = u64::from(size.width) << 32 | u64::from(size.height);
+        self.gui_size.store(size, Ordering::Release);
         Ok(())
     }
 
     fn request_show(&self) -> Result<(), HostError> {
+        self.gui_show.store(true, Ordering::Release);
         Ok(())
     }
 
     fn request_hide(&self) -> Result<(), HostError> {
+        // A hidden window has no use here: it closes, and the user opens it again.
+        self.gui_closed.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -176,18 +216,10 @@ impl HostGuiImpl for SharedState {
     }
 }
 
-/// A timer that a plugin registered.
-struct Timer {
-    id: TimerId,
-    period: Duration,
-    next: Instant,
-}
-
 /// The host data of the main (UI) thread of a plugin.
 pub struct MainState<'a> {
     shared: &'a SharedState,
-    timers: RefCell<Vec<Timer>>,
-    next_timer: Cell<u32>,
+    run_loop: RunLoop,
 }
 
 impl<'a> MainThreadHandler<'a> for MainState<'a> {}
@@ -205,26 +237,46 @@ impl HostStateImpl for MainState<'_> {
 impl HostLatencyImpl for MainState<'_> {
     fn changed(&self) {
         // A new latency needs a new render graph: the host restarts the plugin.
-        self.shared.restart.store(true, Ordering::Release);
+        self.shared.restart_main.store(true, Ordering::Release);
     }
 }
 
 impl HostTimerImpl for MainState<'_> {
     fn register_timer(&self, period_ms: u32) -> Result<TimerId, HostError> {
-        let id = TimerId(self.next_timer.get());
-        self.next_timer.set(id.0 + 1);
-        let period = Duration::from_millis(u64::from(period_ms.max(MIN_TIMER_MS)));
-        self.timers.borrow_mut().push(Timer {
-            id,
-            period,
-            next: Instant::now() + period,
-        });
-        Ok(id)
+        let period = Duration::from_millis(u64::from(period_ms));
+        Ok(TimerId(self.run_loop.add_timer(period)))
     }
 
     fn unregister_timer(&self, timer_id: TimerId) -> Result<(), HostError> {
-        self.timers.borrow_mut().retain(|t| t.id != timer_id);
+        self.run_loop.remove_timer(timer_id.0);
         Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl HostPosixFdImpl for MainState<'_> {
+    fn register_fd(&self, fd: i32, flags: FdFlags) -> Result<(), HostError> {
+        self.run_loop.watch_fd(fd, fd_events(flags));
+        Ok(())
+    }
+
+    fn modify_fd(&self, fd: i32, flags: FdFlags) -> Result<(), HostError> {
+        self.run_loop.watch_fd(fd, fd_events(flags));
+        Ok(())
+    }
+
+    fn unregister_fd(&self, fd: i32) -> Result<(), HostError> {
+        self.run_loop.forget_fd(fd);
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn fd_events(flags: FdFlags) -> FdEvents {
+    FdEvents {
+        read: flags.contains(FdFlags::READ),
+        write: flags.contains(FdFlags::WRITE),
+        error: flags.contains(FdFlags::ERROR),
     }
 }
 
@@ -259,6 +311,10 @@ enum Backend {
         instance: PluginInstance<SounderHost>,
         changes: rtrb::Consumer<ParamChange>,
         known: Arc<KnownValues>,
+        /// The open window of the plugin.
+        window: Option<Box<ClapWindowState>>,
+        /// The time of the activation.
+        started: Instant,
     },
     /// A VST3 plugin in the Sounder process.
     Vst3 {
@@ -287,9 +343,8 @@ struct Record {
     /// The parameters of the device.
     params: Vec<PluginParam>,
     alive: Arc<AtomicBool>,
-    /// Tells if the plugin has a floating window for this system.
-    window: bool,
-    gui_open: bool,
+    /// Tells if the plugin has a window for this system.
+    has_window: bool,
     /// Tells if the plugin has a side-chain input.
     sidechain: bool,
     /// Tells if the processor takes the audio input of the track (an
@@ -332,6 +387,29 @@ pub struct PluginHost {
     /// Tells if a plugin scan runs: a plugin that is not in the catalog then
     /// waits for the scan without a message.
     scan_running: bool,
+    /// Where the windows of the plugins open, or `None` for no windows.
+    desktop: Option<Desktop>,
+    /// The last place of the window of each owner on the screen.
+    places: HashMap<Owner, (i32, i32)>,
+    /// The windows of instances that start again (owner, plugin ID, title):
+    /// they open again with the new instance.
+    reopen: HashMap<Owner, (String, String)>,
+    /// The title of the last window of each owner.
+    titles: HashMap<Owner, String>,
+    /// The user pressed Space in a plugin window.
+    space: bool,
+}
+
+/// The result of [`PluginHost::pump_windows`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PumpResult {
+    /// Tells if a plugin window is open: call again soon.
+    pub open: bool,
+    /// Tells if [`PluginHost::poll`] has news now, for example a new value of
+    /// a parameter.
+    pub news: bool,
+    /// The user pressed Space in a plugin window: start or stop the song.
+    pub space: bool,
 }
 
 impl Record {
@@ -346,6 +424,30 @@ impl Record {
             Backend::Local { instance, .. } => save_state(instance),
             Backend::Vst3 { instance, .. } => instance.save_state(),
             Backend::Remote(remote) => remote.state(None, STATE_TIMEOUT),
+        }
+    }
+
+    /// Tell if the window of the plugin is open.
+    fn window_open(&self) -> bool {
+        match &self.backend {
+            Backend::Local { window, .. } => window.is_some(),
+            Backend::Vst3 { .. } => false,
+            Backend::Remote(remote) => remote.window_open(),
+        }
+    }
+
+    /// Close the window of the plugin. Give its place on the screen if this
+    /// process knows it.
+    fn close_window(&mut self) -> Option<(i32, i32)> {
+        match &mut self.backend {
+            Backend::Local {
+                instance, window, ..
+            } => window.take()?.close(instance),
+            Backend::Vst3 { .. } => None,
+            Backend::Remote(remote) => {
+                remote.close_window();
+                None
+            }
         }
     }
 
@@ -387,6 +489,11 @@ impl PluginHost {
             host_info,
             messages: Vec::new(),
             scan_running: false,
+            desktop: None,
+            places: HashMap::new(),
+            reopen: HashMap::new(),
+            titles: HashMap::new(),
+            space: false,
             param_updates: Vec::new(),
             host_program: HostProgram::current(),
             hang_timeout: HANG_TIMEOUT,
@@ -813,9 +920,10 @@ impl PluginHost {
                     for (id, normalized) in instance.take_edits() {
                         if let Some(index) = record.params.iter().position(|p| p.id == id) {
                             let param = &record.params[index];
+                            let value = param.min + normalized as f32 * (param.max - param.min);
                             add(ParamChange {
                                 index,
-                                value: param.min + normalized as f32 * (param.max - param.min),
+                                edit: ParamEdit::Value(value),
                             });
                         }
                     }
@@ -833,17 +941,33 @@ impl PluginHost {
     /// state. Give the parameter changes that the plugins made, and the owners
     /// of plugins that asked for a restart.
     pub fn poll(&mut self) -> (Vec<OwnerChange>, Vec<Owner>) {
+        self.reopen_windows();
         let mut restarts = Vec::new();
-        let now = Instant::now();
         for (owner, record) in &mut self.records {
-            let instance = match &mut record.backend {
-                Backend::Local { instance, .. } => instance,
+            match &mut record.backend {
+                Backend::Local {
+                    instance, window, ..
+                } => {
+                    let news = service_clap(instance, window);
+                    self.space |= news.space;
+                    if news.closed
+                        && let Some(place) = record.close_window()
+                    {
+                        self.places.insert(*owner, place);
+                    }
+                    if let Backend::Local {
+                        instance, started, ..
+                    } = &mut record.backend
+                        && takes_restart(instance, started.elapsed(), record.latency)
+                    {
+                        restarts.push(*owner);
+                    }
+                }
                 Backend::Vst3 { instance, .. } => {
                     // A new latency or new buses need a new render graph.
                     if instance.take_restart() & vst3::RESTART_FLAGS != 0 {
                         restarts.push(*owner);
                     }
-                    continue;
                 }
                 Backend::Remote(remote) => {
                     if remote.check(self.hang_timeout, STATE_COPY_PERIOD)
@@ -856,35 +980,131 @@ impl PluginHost {
                     if remote.take_restart() {
                         restarts.push(*owner);
                     }
-                    continue;
+                    for message in remote.take_window_messages() {
+                        match message {
+                            WindowMessage::Opened => {}
+                            WindowMessage::Closed(place) => {
+                                if let Some(place) = place {
+                                    self.places.insert(*owner, place);
+                                }
+                            }
+                            WindowMessage::Failed(reason) => self
+                                .messages
+                                .push(format!("Cannot open the plugin window: {reason}.")),
+                            WindowMessage::Space => self.space = true,
+                        }
+                    }
                 }
-            };
-            let shared = instance.access_shared_handler(|s| {
-                (
-                    s.callback.swap(false, Ordering::AcqRel),
-                    s.restart.swap(false, Ordering::AcqRel),
-                    s.gui_closed.swap(false, Ordering::AcqRel),
-                )
-            });
-            let (callback, restart, gui_closed) = shared;
-            if callback {
-                instance.call_on_main_thread_callback();
             }
-            if restart {
-                restarts.push(*owner);
-            }
-            if gui_closed {
-                record.gui_open = false;
-            }
-            run_timers(instance, now);
         }
         (self.take_changes(), restarts)
     }
 
-    /// Stop using the instance of `owner`. A new graph gets a new instance.
+    /// Open the windows of the instances that started again.
+    fn reopen_windows(&mut self) {
+        let ready: Vec<Owner> = self
+            .reopen
+            .keys()
+            .filter(|owner| self.records.contains_key(owner))
+            .copied()
+            .collect();
+        for owner in ready {
+            if let Some((plugin_id, title)) = self.reopen.remove(&owner)
+                && self.records[&owner].plugin_id == plugin_id
+                && let Err(error) = self.open_window(owner, &title)
+            {
+                tracing::warn!(%error, plugin_id, "A plugin window did not open again");
+            }
+        }
+    }
+
+    /// Set where the windows of the plugins open. Without a desktop (`None`,
+    /// the start value) no plugin opens a window.
+    pub fn set_desktop(&mut self, desktop: Option<Desktop>) {
+        self.desktop = desktop;
+    }
+
+    /// Tell if the user pressed Space in a plugin window since the last call.
+    pub(crate) fn take_space(&mut self) -> bool {
+        std::mem::take(&mut self.space)
+    }
+
+    /// Give the last place of the window of `owner` on the screen.
+    pub(crate) fn window_place(&self, owner: Owner) -> Option<(i32, i32)> {
+        self.places.get(&owner).copied()
+    }
+
+    /// Set the place of the next window of `owner`.
+    pub(crate) fn set_window_place(&mut self, owner: Owner, place: Option<(i32, i32)>) {
+        if let Some(place) = place {
+            self.places.insert(owner, place);
+        }
+    }
+
+    /// Do the work of the open plugin windows: their timers, file descriptors
+    /// and window events. Does not wait, and does nothing without an open window.
+    ///
+    /// The windows need this call more often than the window of Sounder draws
+    /// a frame. [`Self::poll`] does the same work, and all other work.
+    pub fn pump_windows(&mut self) -> PumpResult {
+        let mut result = PumpResult::default();
+        for (owner, record) in &mut self.records {
+            if !record.window_open() {
+                continue;
+            }
+            result.open = true;
+            match &mut record.backend {
+                Backend::Local {
+                    instance, window, ..
+                } => {
+                    let news = service_clap(instance, window);
+                    result.space |= news.space;
+                    if news.closed {
+                        result.news = true;
+                        if let Some(place) = record.close_window() {
+                            self.places.insert(*owner, place);
+                        }
+                    }
+                    if let Backend::Local { changes, .. } = &record.backend {
+                        result.news |= !changes.is_empty();
+                    }
+                }
+                Backend::Vst3 { .. } => {}
+                Backend::Remote(remote) => result.news |= remote.has_news(),
+            }
+        }
+        result.space |= self.take_space();
+        result
+    }
+
+    /// Tell if the window of the plugin of `owner` is open.
+    pub fn window_open(&self, owner: Owner) -> bool {
+        self.records.get(&owner).is_some_and(Record::window_open)
+    }
+
+    /// Close the window of the plugin of `owner`. Its next window opens at the same place.
+    pub fn close_window(&mut self, owner: Owner) {
+        if let Some(record) = self.records.get_mut(&owner)
+            && let Some(place) = record.close_window()
+        {
+            self.places.insert(owner, place);
+        }
+        self.reopen.remove(&owner);
+    }
+
+    /// Stop using the instance of `owner`. A new graph gets a new instance. An
+    /// open window closes, and opens again if the new instance has the same plugin.
     pub fn retire(&mut self, owner: Owner) {
         if let Some(mut record) = self.records.remove(&owner) {
-            close_gui(&mut record);
+            if record.window_open()
+                && let Some(title) = self.titles.get(&owner)
+            {
+                self.reopen
+                    .insert(owner, (record.plugin_id.clone(), title.clone()));
+            }
+            if let Some(place) = record.close_window() {
+                self.places.insert(owner, place);
+            }
             self.retired.push(record);
         }
         self.missing.remove(&owner);
@@ -897,6 +1117,34 @@ impl PluginHost {
             self.retire(owner);
         }
         self.missing.clear();
+    }
+
+    /// Close the windows of all plugins and forget their places, for example
+    /// before another project opens.
+    pub fn forget_windows(&mut self) {
+        for record in self.records.values_mut() {
+            record.close_window();
+        }
+        self.reopen.clear();
+        self.places.clear();
+        self.titles.clear();
+    }
+
+    /// Tell if a plugin window is open, or opens with the next instance.
+    pub fn has_open_windows(&self) -> bool {
+        !self.reopen.is_empty() || self.records.values().any(Record::window_open)
+    }
+
+    /// Close the windows of the owners that are not in `in_use`. The instances
+    /// can go only after the audio thread gave the old graph back
+    /// ([`Self::collect`]), but a removed device must not keep its window.
+    pub fn close_unused_windows(&mut self, in_use: &[Owner]) {
+        for (owner, record) in &mut self.records {
+            if !in_use.contains(owner) {
+                record.close_window();
+            }
+        }
+        self.reopen.retain(|owner, _| in_use.contains(owner));
     }
 
     /// Free the instances whose processors are dropped, and forget the owners
@@ -912,6 +1160,7 @@ impl PluginHost {
             self.retire(owner);
         }
         self.missing.retain(|owner, _| in_use.contains(owner));
+        self.reopen.retain(|owner, _| in_use.contains(owner));
         self.retired.retain_mut(|record| {
             if record.alive.load(Ordering::Acquire) {
                 return true;
@@ -931,7 +1180,10 @@ impl PluginHost {
         });
     }
 
-    /// Open the window of the plugin of `owner`.
+    /// Open the window of the plugin of `owner`, or bring it to the front.
+    ///
+    /// The window of a plugin process opens a little later. If it fails, the
+    /// text comes with [`Self::take_messages`].
     ///
     /// # Errors
     ///
@@ -940,49 +1192,42 @@ impl PluginHost {
         let record = self
             .records
             .get_mut(&owner)
-            .ok_or_else(|| PluginError::NotFound("the plugin does not run".into()))?;
-        if record.gui_open {
-            return Ok(());
-        }
-        let instance = match &mut record.backend {
-            Backend::Local { instance, .. } => instance,
-            // The windows of VST3 plugins wait for the plugin window decision.
-            Backend::Vst3 { .. } => return Err(PluginError::NoWindow),
-            Backend::Remote(remote) => {
-                return match remote
-                    .request(&Request::OpenWindow(title.to_owned()), STATE_TIMEOUT)?
-                {
-                    Reply::Done => Ok(()),
-                    Reply::Failed(reason) => Err(PluginError::Load(reason)),
-                    _ => Err(PluginError::NoWindow),
-                };
-            }
-        };
-        let gui = extensions(instance)
-            .and_then(|e| e.gui)
-            .ok_or(PluginError::NoWindow)?;
-        let config = GuiConfiguration {
-            api_type: GuiApiType::default_for_current_platform().ok_or(PluginError::NoWindow)?,
-            is_floating: true,
-        };
-        let handle = instance.plugin_handle();
-        if !gui.is_api_supported(&handle, config) {
+            .ok_or_else(|| PluginError::Window("the plugin does not run".into()))?;
+        if !record.has_window {
             return Err(PluginError::NoWindow);
         }
-        gui.create(&handle, config)
-            .map_err(|e| PluginError::Load(e.to_string()))?;
-        if let Ok(title) = CString::new(title) {
-            gui.suggest_title(&handle, &title);
+        let desktop = self.desktop.as_ref().ok_or_else(|| {
+            PluginError::Window("windows of plugins need the window of Sounder".into())
+        })?;
+        let request = WindowRequest {
+            title,
+            desktop,
+            place: self.places.get(&owner).copied(),
+        };
+        match &mut record.backend {
+            Backend::Local {
+                instance, window, ..
+            } => match window {
+                Some(window) => window.activate(instance),
+                None => {
+                    // An old wish of the plugin is not for the new window.
+                    instance.access_shared_handler(|s| {
+                        s.gui_closed.store(false, Ordering::Release);
+                        s.gui_size.store(0, Ordering::Release);
+                    });
+                    *window = Some(Box::new(clap_gui::open(instance, &request)?));
+                }
+            },
+            Backend::Vst3 { .. } => return Err(PluginError::NoWindow),
+            Backend::Remote(remote) => remote.open_window(&request)?,
         }
-        gui.show(&handle)
-            .map_err(|e| PluginError::Load(e.to_string()))?;
-        record.gui_open = true;
+        self.titles.insert(owner, title.to_owned());
         Ok(())
     }
 
     /// Tell if the plugin of `owner` has a window.
     pub fn has_window(&self, owner: Owner) -> bool {
-        self.records.get(&owner).is_some_and(|r| r.window)
+        self.records.get(&owner).is_some_and(|r| r.has_window)
     }
 
     fn entry(&mut self, path: &Path) -> Result<&PluginEntry, PluginError> {
@@ -1021,8 +1266,7 @@ impl PluginHost {
             |_| SharedState::new(),
             |shared| MainState {
                 shared,
-                timers: RefCell::new(Vec::new()),
-                next_timer: Cell::new(1),
+                run_loop: RunLoop::default(),
             },
             entry,
             &id,
@@ -1080,8 +1324,7 @@ impl PluginHost {
                 backend: Backend::Remote(Box::new(start.remote)),
                 params: plugin.params.clone(),
                 alive,
-                window: start.window,
-                gui_open: false,
+                has_window: start.window,
                 sidechain: false,
                 takes_input: start.processor.takes_audio_input(),
                 base: None,
@@ -1141,19 +1384,17 @@ impl PluginHost {
             .filter_map(|p| ClapId::from_raw(p.id))
             .collect();
         let channels = audio_channels(&mut instance, role);
-        let plugin_latency = extensions(&instance)
-            .and_then(|e| e.latency)
-            .map_or(0, |latency| latency.get(&instance.plugin_handle()));
-
         let config = PluginAudioConfiguration {
             sample_rate: f64::from(sample_rate),
             min_frames_count: BLOCK_FRAMES as u32,
             max_frames_count: BLOCK_FRAMES as u32,
         };
-        let window = supports_window(&mut instance);
+        let has_window = clap_gui::has_window(&mut instance);
         let processor = instance
             .activate(|_, _| (), config)
             .map_err(|e| PluginError::Load(e.to_string()))?;
+        // A plugin knows its latency only after the activation.
+        let plugin_latency = clap_latency(&mut instance);
         let (producer, consumer) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
         let known = KnownValues::new(plugin.params.len());
         let echo = EchoFilter::new(
@@ -1189,11 +1430,12 @@ impl PluginHost {
                     instance,
                     changes: consumer,
                     known,
+                    window: None,
+                    started: Instant::now(),
                 },
                 params: plugin.params.clone(),
                 alive,
-                window,
-                gui_open: false,
+                has_window,
                 sidechain: false,
                 takes_input: processor.takes_audio_input(),
                 base: None,
@@ -1259,8 +1501,7 @@ impl PluginHost {
                 },
                 params: plugin.params.clone(),
                 alive,
-                window: false,
-                gui_open: false,
+                has_window: false,
                 sidechain,
                 takes_input: processor.takes_audio_input(),
                 base: None,
@@ -1436,12 +1677,12 @@ impl PluginProvider for PluginHost {
 impl Drop for PluginHost {
     fn drop(&mut self) {
         for record in self.records.values_mut() {
-            close_gui(record);
+            record.close_window();
         }
     }
 }
 
-fn extensions(instance: &PluginInstance<SounderHost>) -> Option<Extensions> {
+pub(crate) fn extensions(instance: &PluginInstance<SounderHost>) -> Option<Extensions> {
     instance.access_shared_handler(SharedState::extensions)
 }
 
@@ -1610,52 +1851,95 @@ fn audio_channels(instance: &mut PluginInstance<SounderHost>, role: Role) -> (us
     (channels(true), channels(false).max(1))
 }
 
-fn run_timers(instance: &mut PluginInstance<SounderHost>, now: Instant) {
+/// Do the main thread work of a CLAP plugin: its callback, its timers, its
+/// file descriptors and the events and wishes of its window.
+fn service_clap(
+    instance: &mut PluginInstance<SounderHost>,
+    window: &mut Option<Box<ClapWindowState>>,
+) -> WindowNews {
+    if instance.access_shared_handler(|s| s.callback.swap(false, Ordering::AcqRel)) {
+        instance.call_on_main_thread_callback();
+    }
+    run_timers(instance);
+    #[cfg(target_os = "linux")]
+    run_fds(instance);
+
+    let Some(window) = window else {
+        return WindowNews::default();
+    };
+    let (closed, size, show) = instance.access_shared_handler(|s| {
+        (
+            s.gui_closed.swap(false, Ordering::AcqRel),
+            s.gui_size.swap(0, Ordering::AcqRel),
+            s.gui_show.swap(false, Ordering::AcqRel),
+        )
+    });
+    if size != 0 {
+        window.resize(GuiSize {
+            width: (size >> 32) as u32,
+            height: size as u32,
+        });
+    }
+    if show {
+        window.activate(instance);
+    }
+    let mut news = window.poll(instance);
+    news.closed |= closed;
+    news
+}
+
+/// Tell if a plugin asked for a restart and needs it. `age` is the time since
+/// its activation, and `latency` the latency of its processor.
+///
+/// Many plugins set their latency in the activation and report it as a change a
+/// moment later, on the main thread. The graph has this latency already. A
+/// restart makes a new instance that asks again: the plugin would start
+/// again without an end, and its window would never stay open.
+fn takes_restart(instance: &mut PluginInstance<SounderHost>, age: Duration, latency: u32) -> bool {
+    let (any, main) = instance.access_shared_handler(|s| {
+        (
+            s.restart.swap(false, Ordering::AcqRel),
+            s.restart_main.swap(false, Ordering::AcqRel),
+        )
+    });
+    any || main && (age > START_TIME || clap_latency(instance) + BLOCK_FRAMES as u32 != latency)
+}
+
+/// Give the latency of an active CLAP plugin in frames.
+fn clap_latency(instance: &mut PluginInstance<SounderHost>) -> u32 {
+    extensions(instance)
+        .and_then(|e| e.latency)
+        .map_or(0, |latency| latency.get(&instance.plugin_handle()))
+}
+
+fn run_timers(instance: &mut PluginInstance<SounderHost>) {
     let Some(timer) = extensions(instance).and_then(|e| e.timer) else {
         return;
     };
-    let due: Vec<TimerId> = instance.access_handler(|main: &MainState| {
-        let mut timers = main.timers.borrow_mut();
-        timers
-            .iter_mut()
-            .filter(|t| t.next <= now)
-            .map(|t| {
-                t.next = now + t.period;
-                t.id
-            })
-            .collect()
-    });
-    for id in due {
-        timer.on_timer(&instance.plugin_handle(), id);
+    let now = Instant::now();
+    for id in instance.access_handler(|main: &MainState| main.run_loop.due_timers(now)) {
+        // The call before can remove this timer.
+        if instance.access_handler(|main: &MainState| main.run_loop.has_timer(id)) {
+            timer.on_timer(&instance.plugin_handle(), TimerId(id));
+        }
     }
 }
 
-/// Tell if the plugin has a floating window for this system.
-fn supports_window(instance: &mut PluginInstance<SounderHost>) -> bool {
-    let Some(gui) = extensions(instance).and_then(|e| e.gui) else {
-        return false;
-    };
-    let Some(api_type) = GuiApiType::default_for_current_platform() else {
-        return false;
-    };
-    let config = GuiConfiguration {
-        api_type,
-        is_floating: true,
-    };
-    gui.is_api_supported(&instance.plugin_handle(), config)
-}
-
-fn close_gui(record: &mut Record) {
-    if !record.gui_open {
+#[cfg(target_os = "linux")]
+fn run_fds(instance: &mut PluginInstance<SounderHost>) {
+    let Some(posix_fd) = extensions(instance).and_then(|e| e.posix_fd) else {
         return;
+    };
+    for (fd, events) in instance.access_handler(|main: &MainState| main.run_loop.ready_fds()) {
+        // The call before can remove this descriptor.
+        if instance.access_handler(|main: &MainState| main.run_loop.has_fd(fd)) {
+            let mut flags = FdFlags::empty();
+            flags.set(FdFlags::READ, events.read);
+            flags.set(FdFlags::WRITE, events.write);
+            flags.set(FdFlags::ERROR, events.error);
+            posix_fd.on_fd(&instance.plugin_handle(), fd, flags);
+        }
     }
-    // The window of a plugin process closes with the process.
-    if let Backend::Local { instance, .. } = &mut record.backend
-        && let Some(gui) = extensions(instance).and_then(|e| e.gui)
-    {
-        gui.destroy(&instance.plugin_handle());
-    }
-    record.gui_open = false;
 }
 
 #[cfg(test)]

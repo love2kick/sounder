@@ -35,6 +35,15 @@ impl SettingsUi {
             "Sounder loads VST3 and CLAP plugins from these folders and their sub-folders. \
              VST2 plugins do not load. The Sounder synths are built in.",
         );
+        ui.checkbox(
+            &mut self.draft.open_plugin_windows,
+            "Open the window of a new plugin",
+        )
+        .hint(
+            "When you add a plugin that has its own window, the window opens at once. \
+             The button \"Open window\" of a plugin always opens it.",
+        );
+        ui.separator();
         scan_row(ui, controller);
         for format in [PluginFormat::Vst3, PluginFormat::Clap] {
             ui.separator();

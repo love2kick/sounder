@@ -198,6 +198,9 @@ pub enum Command {
     SetLaunchQuantization(Quantization),
     /// Change a parameter of the instrument of a track (track, parameter index, value).
     SetInstrumentParam(TrackId, usize, f32),
+    /// Note the value of a parameter that the plugin instrument of a track
+    /// changed itself (track, parameter index, value). The plugin gets nothing.
+    NoteInstrumentParam(TrackId, usize, f32),
     /// Apply one change of the Mod kit patch of the instrument of a track.
     EditInstrumentMods(TrackId, sounder_modkit::ModEdit),
     /// Arm a track for the MIDI recording, or disarm it.
@@ -253,6 +256,10 @@ pub enum Command {
     /// Change a parameter of an effect device (device, parameter index, value).
     /// A parameter that changes the latency needs a new render graph instead.
     SetDeviceParam(DeviceId, usize, f32),
+    /// Note the value of a parameter that a plugin device changed itself
+    /// (device, parameter index, value). The plugin gets nothing: a value
+    /// that comes back late would move the control in its window.
+    NoteDeviceParam(DeviceId, usize, f32),
     /// Turn the bypass of an effect device on or off.
     SetDeviceBypass(DeviceId, bool),
     /// Clear the measures of a loudness meter device, or of the master
@@ -1352,6 +1359,9 @@ impl Engine {
                 Command::SetInstrumentParam(track, index, value) => {
                     self.graph.set_instrument_param(track, index, value);
                 }
+                Command::NoteInstrumentParam(track, index, value) => {
+                    self.graph.note_instrument_param(track, index, value);
+                }
                 Command::EditInstrumentMods(track, edit) => {
                     self.graph.edit_instrument_mods(track, &edit);
                 }
@@ -1395,6 +1405,9 @@ impl Engine {
                 Command::ResetLoudness(None) => self.master_loudness.reset(),
                 Command::SetDeviceParam(device, index, value) => {
                     self.graph.set_device_param(device, index, value);
+                }
+                Command::NoteDeviceParam(device, index, value) => {
+                    self.graph.note_device_param(device, index, value);
                 }
                 Command::SetDeviceBypass(device, bypass) => {
                     self.graph.set_device_bypass(device, bypass);

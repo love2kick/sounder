@@ -351,7 +351,10 @@ impl SettingsUi {
                 draft.clock_follow = new.clock_follow;
                 draft.surfaces = new.surfaces;
             }
-            Tab::Plugins => draft.plugin_folders = new.plugin_folders,
+            Tab::Plugins => {
+                draft.plugin_folders = new.plugin_folders;
+                draft.open_plugin_windows = new.open_plugin_windows;
+            }
             Tab::Appearance => {
                 draft.theme = new.theme;
                 draft.accent = new.accent;

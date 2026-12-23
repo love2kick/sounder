@@ -14,7 +14,7 @@ use crate::controller::DeviceChoice;
 use crate::settings::{Accent, Settings};
 
 /// Give an empty folder for a test.
-fn test_dir(name: &str) -> PathBuf {
+pub(super) fn test_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sounder-w142-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -37,7 +37,7 @@ fn library() -> PathBuf {
 }
 
 /// Put the CLAP test plugins into `folder`.
-fn add_clap(folder: &Path) {
+pub(super) fn add_clap(folder: &Path) {
     std::fs::create_dir_all(folder).unwrap();
     std::os::unix::fs::symlink(library(), folder.join("SounderTest.clap")).unwrap();
 }
@@ -97,7 +97,7 @@ pub(super) fn settings_rect(harness: &Harness<'static, SounderApp>) -> Rect {
 }
 
 /// Run frames until no plugin scan runs.
-fn wait_scan(harness: &mut Harness<'static, SounderApp>) {
+pub(super) fn wait_scan(harness: &mut Harness<'static, SounderApp>) {
     wait_for(harness, "the end of the scan", |h| {
         !controller(h).plugin_scan_running()
     });

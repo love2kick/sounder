@@ -1,7 +1,7 @@
 //! CLAP test plugins of Sounder.
 //!
 //! The tests and the live checks of the plugin host use these plugins, because
-//! the build machine has no CLAP plugins. One entry has three plugins:
+//! the build machine has no CLAP plugins. One entry has these plugins:
 //!
 //! - [`GAIN_ID`]: a stereo gain effect with a mute switch. It delays the
 //!   signal by [`GAIN_LATENCY`] frames and reports this latency.
@@ -11,8 +11,10 @@
 //! - [`FAULT_ID`]: an effect that passes the signal through, and stops its
 //!   process or hangs on request ([`FAULT_PARAM_FAULT`]). Use it only in a
 //!   separate plugin process.
+//! - [`WINDOW_ID`](window_plugin::WINDOW_ID), only on Linux: an effect with a
+//!   small X11 window (see [`window_plugin`]).
 //!
-//! Both plugins save their parameter values with the state extension. Build
+//! All plugins save their parameter values with the state extension. Build
 //! the crate (`cargo build -p sounder-test-plugins`) and copy
 //! `libsounder_test_plugins.so` to a folder in `CLAP_PATH` as
 //! `sounder-test.clap`.
@@ -47,6 +49,8 @@ use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
 
 pub mod vst3_plugins;
+#[cfg(target_os = "linux")]
+pub mod window_plugin;
 
 pub use vst3_plugins::{
     VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_GAIN_PARAM_GAIN, VST3_GAIN_PARAM_MODE, VST3_SINE_CID,
@@ -743,11 +747,13 @@ pub struct TestFactory {
     gain: PluginDescriptor,
     sine: PluginDescriptor,
     fault: PluginDescriptor,
+    #[cfg(target_os = "linux")]
+    window: PluginDescriptor,
 }
 
 impl PluginFactoryImpl for TestFactory {
     fn plugin_count(&self) -> u32 {
-        3
+        if cfg!(target_os = "linux") { 4 } else { 3 }
     }
 
     fn plugin_descriptor(&self, index: u32) -> Option<&PluginDescriptor> {
@@ -755,6 +761,8 @@ impl PluginFactoryImpl for TestFactory {
             0 => Some(&self.gain),
             1 => Some(&self.sine),
             2 => Some(&self.fault),
+            #[cfg(target_os = "linux")]
+            3 => Some(&self.window),
             _ => None,
         }
     }
@@ -804,6 +812,10 @@ impl PluginFactoryImpl for TestFactory {
                 },
             ))
         } else {
+            #[cfg(target_os = "linux")]
+            if plugin_id == self.window.id()? {
+                return Some(window_plugin::new(host_info, &self.window));
+            }
             None
         }
     }
@@ -829,7 +841,13 @@ impl Entry for TestEntry {
             .with_version("1.0.0")
             .with_features([c"audio-effect", c"stereo"]);
         Ok(Self {
-            factory: PluginFactoryWrapper::new(TestFactory { gain, sine, fault }),
+            factory: PluginFactoryWrapper::new(TestFactory {
+                gain,
+                sine,
+                fault,
+                #[cfg(target_os = "linux")]
+                window: window_plugin::descriptor(),
+            }),
         })
     }
 

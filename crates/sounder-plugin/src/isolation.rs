@@ -16,9 +16,11 @@
 //!   dropout: an effect gives its dry input, an instrument gives silence.
 //! - **Control:** the main thread sends [`Request`]s as RON lines to the
 //!   standard input of the child and reads [`Reply`]s from its standard output:
-//!   start, state, presets and the window.
+//!   start, state, presets and the window. The plugin process makes the
+//!   window of the plugin itself. Sounder does not wait for it.
 //! - **Crash detection:** the UI thread sees when the child stops, or when it
-//!   does not finish a block for some time (then it stops the child). The
+//!   does not finish a block or answer a request for some time (then it stops
+//!   the child). The
 //!   last state of the plugin stays, and a restart starts a new child with it.
 //!
 //! The only `unsafe` code maps the shared memory and reads it as a [`Block`].
@@ -41,8 +43,10 @@ use sounder_model::{DeviceId, PluginParam, PluginRef, TrackId};
 
 use crate::PluginError;
 use crate::catalog::{Catalog, PluginInfo};
+use crate::clap_gui::WindowRequest;
 use crate::host::{Owner, PluginHost};
 use crate::processor::{BLOCK_FRAMES, ParamChange, PendingValues, PluginProcessor, Role};
+use crate::window::Desktop;
 
 /// The command line flag of the plugin process: `sounder --plugin-host <FILE>`.
 pub const PLUGIN_HOST_FLAG: &str = "--plugin-host";
@@ -64,6 +68,19 @@ const START_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The longest time for other requests to the child.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The longest time for an answer of the main thread of the child before
+/// Sounder stops it as hung. The start of a large window can take seconds.
+const MAIN_HANG: Duration = Duration::from_secs(20);
+
+/// The time between two polls of the main thread of the child.
+const CHILD_MAIN_POLL: Duration = Duration::from_millis(10);
+
+/// The time between two polls while the window of the plugin is open.
+const CHILD_WINDOW_POLL: Duration = Duration::from_millis(4);
+
+/// The time that the child has to stop after Sounder is gone.
+const CHILD_STOP_TIME: Duration = Duration::from_secs(3);
 
 /// The child polls for a new block this often after a short spin.
 const CHILD_POLL: Duration = Duration::from_micros(50);
@@ -202,7 +219,7 @@ impl Drop for SharedBlock {
 ///
 /// Each line on the pipe is `(id, request)`. The plugin process answers with
 /// `(id, reply)` with the same ID. A message that is not an answer
-/// ([`Reply::Change`], [`Reply::Restart`]) has the ID 0. Sounder starts the
+/// ([`Reply::Change`], [`Reply::Window`], [`Reply::Restart`]) has the ID 0. Sounder starts the
 /// plugin process from its own program file, so both sides always use the
 /// same form of the lines.
 #[derive(Debug, Serialize, Deserialize)]
@@ -214,10 +231,35 @@ pub(crate) enum Request {
     SaveState(Option<Vec<f32>>),
     /// Load a state (a preset) and give the parameter values after it.
     LoadState(Vec<u8>),
-    /// Open the plugin window with this title.
-    OpenWindow(String),
+    /// Open the window of the plugin, or bring it to the front. The answer is
+    /// a [`Reply::Window`].
+    OpenWindow(OpenWindow),
+    /// Close the window of the plugin.
+    CloseWindow,
     /// Stop the process.
     Quit,
+}
+
+/// The window to open in a plugin process.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct OpenWindow {
+    title: String,
+    display: Option<String>,
+    main_window: Option<u32>,
+    place: Option<(i32, i32)>,
+}
+
+/// News of the window of a plugin process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum WindowMessage {
+    /// The window is open.
+    Opened,
+    /// The window closed at this place on the screen.
+    Closed(Option<(i32, i32)>),
+    /// The window did not open.
+    Failed(String),
+    /// The user pressed Space in the window.
+    Space,
 }
 
 /// The plugin to start in a plugin process.
@@ -248,7 +290,9 @@ pub(crate) enum Reply {
     /// The request failed.
     Failed(String),
     /// The plugin changed a parameter itself (not an answer).
-    Change { index: usize, value: f32 },
+    Change(ParamChange),
+    /// News of the window (not an answer).
+    Window(WindowMessage),
     /// The plugin asked for a restart, for example for a new latency (not an answer).
     Restart,
 }
@@ -258,7 +302,7 @@ pub(crate) enum Reply {
 pub(crate) struct StartedPlugin {
     /// The latency of the processor in Sounder: the plugin and one block.
     pub(crate) latency: u32,
-    /// Tells if the plugin has a floating window.
+    /// Tells if the plugin has a window.
     pub(crate) window: bool,
     /// Tells if an instrument takes the audio input of its track (an input port).
     pub(crate) input: bool,
@@ -294,6 +338,15 @@ pub(crate) struct Remote {
     /// The ID of the last request. The first request has the ID 1.
     last_id: u64,
     changes: mpsc::Receiver<ParamChange>,
+    /// The changes that [`Remote::has_news`] took from the channel already.
+    early_changes: Vec<ParamChange>,
+    window_messages: mpsc::Receiver<WindowMessage>,
+    /// The messages that [`Remote::has_news`] took from the channel already.
+    early_messages: Vec<WindowMessage>,
+    /// Tells if the window of the plugin is open or opens now.
+    window_open: bool,
+    /// The request for a state copy that waits for its answer, and its time.
+    state_copy: Option<(u64, Instant)>,
     shared: Arc<SharedBlock>,
     /// The number of done blocks at the last progress, and its time.
     progress: (u64, Instant),
@@ -359,15 +412,15 @@ impl Remote {
         };
         let (reply_tx, replies) = mpsc::channel();
         let (change_tx, changes) = mpsc::channel();
+        let (window_tx, window_messages) = mpsc::channel();
         let restart = Arc::new(AtomicBool::new(false));
         let restart_flag = Arc::clone(&restart);
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let sent = match ron::from_str::<(u64, Reply)>(&line) {
-                    Ok((_, Reply::Change { index, value })) => {
-                        change_tx.send(ParamChange { index, value }).is_ok()
-                    }
+                    Ok((_, Reply::Change(change))) => change_tx.send(change).is_ok(),
+                    Ok((_, Reply::Window(message))) => window_tx.send(message).is_ok(),
                     Ok((_, Reply::Restart)) => {
                         restart_flag.store(true, Ordering::Release);
                         true
@@ -386,6 +439,11 @@ impl Remote {
             replies,
             last_id: 0,
             changes,
+            early_changes: Vec::new(),
+            window_messages,
+            early_messages: Vec::new(),
+            window_open: false,
+            state_copy: None,
             shared: Arc::clone(&shared),
             progress: (0, Instant::now()),
             crashed: None,
@@ -421,12 +479,38 @@ impl Remote {
         })
     }
 
-    /// Send `request` and wait at most `timeout` for the answer.
+    /// Send `request` and wait at most `timeout` for the answer. Does not wait
+    /// for a process that did not answer the last state copy in time.
     pub(crate) fn request(
         &mut self,
         request: &Request,
         timeout: Duration,
     ) -> Result<Reply, PluginError> {
+        if self
+            .state_copy
+            .is_some_and(|(_, sent)| sent.elapsed() >= REQUEST_TIMEOUT)
+        {
+            self.take_state_copy();
+            if self.state_copy.is_some() {
+                return Err(no_answer());
+            }
+        }
+        let id = self.send(request)?;
+        let copy = self.state_copy.map(|(id, _)| id);
+        let mut state = None;
+        let reply = wait_reply(&self.replies, id, timeout, |answer, reply| {
+            if Some(answer) == copy {
+                state = Some(reply);
+            }
+        });
+        if let Some(copy) = state {
+            self.keep_state_copy(copy);
+        }
+        reply
+    }
+
+    /// Send `request` without a wait. Give its ID.
+    fn send(&mut self, request: &Request) -> Result<u64, PluginError> {
         if let Some(reason) = &self.crashed {
             return Err(PluginError::Load(reason.clone()));
         }
@@ -436,7 +520,7 @@ impl Remote {
         writeln!(self.stdin, "{line}")
             .and_then(|()| self.stdin.flush())
             .map_err(|e| PluginError::Load(format!("plugin process: {e}")))?;
-        wait_reply(&self.replies, id, timeout)
+        Ok(id)
     }
 
     /// Give the state of the plugin (see [`Request::SaveState`]), or its last
@@ -447,6 +531,73 @@ impl Remote {
             self.last_state = Some(state);
         }
         self.last_state.clone()
+    }
+
+    /// Take the answer to the state copy, if it is here.
+    fn take_state_copy(&mut self) {
+        while let Some((id, _)) = self.state_copy {
+            match self.replies.try_recv() {
+                Ok((answer, reply)) if answer == id => self.keep_state_copy(reply),
+                // The late answer to a request that nobody waits for.
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn keep_state_copy(&mut self, reply: Reply) {
+        self.state_copy = None;
+        if let Reply::State(Some(state)) = reply {
+            self.last_state = Some(state);
+        }
+    }
+
+    /// Ask the process to open the window of the plugin. Does not wait: the
+    /// result comes with [`Self::take_window_messages`].
+    pub(crate) fn open_window(&mut self, request: &WindowRequest<'_>) -> Result<(), PluginError> {
+        self.send(&Request::OpenWindow(OpenWindow {
+            title: request.title.to_owned(),
+            display: request.desktop.display.clone(),
+            main_window: request.desktop.main_window,
+            place: request.place,
+        }))?;
+        self.window_open = true;
+        Ok(())
+    }
+
+    /// Ask the process to close the window of the plugin.
+    pub(crate) fn close_window(&mut self) {
+        if self.window_open {
+            // The window of a process that is gone is closed already.
+            let _ = self.send(&Request::CloseWindow);
+            self.window_open = false;
+        }
+    }
+
+    /// Tell if the window of the plugin is open or opens now.
+    pub(crate) fn window_open(&self) -> bool {
+        self.window_open && self.crashed.is_none()
+    }
+
+    /// Give the news of the window since the last call.
+    pub(crate) fn take_window_messages(&mut self) -> Vec<WindowMessage> {
+        let mut messages = std::mem::take(&mut self.early_messages);
+        messages.extend(self.window_messages.try_iter());
+        for message in &messages {
+            match message {
+                WindowMessage::Opened => self.window_open = true,
+                WindowMessage::Closed(_) | WindowMessage::Failed(_) => self.window_open = false,
+                WindowMessage::Space => {}
+            }
+        }
+        messages
+    }
+
+    /// Tell if parameter changes or window messages wait.
+    pub(crate) fn has_news(&mut self) -> bool {
+        self.early_changes.extend(self.changes.try_iter());
+        self.early_messages.extend(self.window_messages.try_iter());
+        !self.early_changes.is_empty() || !self.early_messages.is_empty()
     }
 
     /// Give the reason of the crash, or `None` while the plugin runs.
@@ -461,7 +612,9 @@ impl Remote {
 
     /// Give the parameter changes that the plugin made itself.
     pub(crate) fn take_changes(&mut self) -> Vec<ParamChange> {
-        self.changes.try_iter().collect()
+        let mut changes = std::mem::take(&mut self.early_changes);
+        changes.extend(self.changes.try_iter());
+        changes
     }
 
     /// Tell if the plugin asked for a restart since the last call.
@@ -479,7 +632,10 @@ impl Remote {
         }
         let reason = match self.child.try_wait() {
             Ok(Some(status)) => Some(format!("The plugin process stopped ({status}).")),
-            Ok(None) => self.hung(hang),
+            Ok(None) => {
+                self.take_state_copy();
+                self.hung(hang)
+            }
             Err(error) => Some(format!("The plugin process is lost: {error}.")),
         };
         if let Some(reason) = reason {
@@ -487,15 +643,28 @@ impl Remote {
             self.crashed = Some(reason);
             return true;
         }
-        if self.last_state_time.elapsed() >= state_every {
+        if self.state_copy.is_none() && self.last_state_time.elapsed() >= state_every {
             self.last_state_time = Instant::now();
-            self.state(None, REQUEST_TIMEOUT);
+            // The answer comes later: a slow plugin must not stop the window
+            // of Sounder. A process that is gone shows in the next check.
+            self.state_copy = self
+                .send(&Request::SaveState(None))
+                .ok()
+                .map(|id| (id, Instant::now()));
         }
         false
     }
 
-    /// Give the reason if a block waits longer than `hang`.
+    /// Give the reason if a block waits longer than `hang`, or the main thread
+    /// of the plugin does not answer for [`MAIN_HANG`].
     fn hung(&mut self, hang: Duration) -> Option<String> {
+        const REASON: &str = "The plugin stopped answering. Sounder stopped its process.";
+        if self
+            .state_copy
+            .is_some_and(|(_, sent)| sent.elapsed() >= MAIN_HANG)
+        {
+            return Some(REASON.to_owned());
+        }
         let block = self.shared.get();
         let done = block.done.load(Ordering::Acquire);
         let waiting = block.sent.load(Ordering::Acquire) > done;
@@ -503,8 +672,7 @@ impl Remote {
             self.progress = (done, Instant::now());
             return None;
         }
-        (self.progress.1.elapsed() >= hang)
-            .then(|| "The plugin stopped answering. Sounder stopped its process.".to_owned())
+        (self.progress.1.elapsed() >= hang).then(|| REASON.to_owned())
     }
 
     fn kill(&mut self) {
@@ -848,25 +1016,26 @@ impl Drop for RemoteProcessor {
 /// Wait at most `timeout` for the answer to request `id`.
 ///
 /// An answer to an older request came after the timeout of that request:
-/// it is skipped, so each request gets its own answer.
+/// it goes to `other`, so each request gets its own answer.
 fn wait_reply(
     replies: &mpsc::Receiver<(u64, Reply)>,
     id: u64,
     timeout: Duration,
+    mut other: impl FnMut(u64, Reply),
 ) -> Result<Reply, PluginError> {
     let end = Instant::now() + timeout;
     loop {
         let left = end.saturating_duration_since(Instant::now());
         match replies.recv_timeout(left) {
             Ok((answer, reply)) if answer == id => return Ok(reply),
-            Ok(_) => {}
-            Err(_) => {
-                return Err(PluginError::Load(
-                    "the plugin process does not answer".into(),
-                ));
-            }
+            Ok((answer, reply)) => other(answer, reply),
+            Err(_) => return Err(no_answer()),
         }
     }
+}
+
+fn no_answer() -> PluginError {
+    PluginError::Load("the plugin process does not answer".into())
 }
 
 // --- The plugin process ---
@@ -892,6 +1061,10 @@ pub fn run_child(path: &Path) -> Result<(), String> {
                 break;
             }
         }
+        // Sounder is gone. A plugin that hangs must not stay alone.
+        drop(tx);
+        thread::sleep(CHILD_STOP_TIME);
+        std::process::exit(1);
     });
     let mut child = ChildHost {
         host: None,
@@ -899,9 +1072,25 @@ pub fn run_child(path: &Path) -> Result<(), String> {
         audio: None,
         shared,
     };
+    let mut window_open = false;
     loop {
-        match requests.recv_timeout(Duration::from_millis(10)) {
+        let wait = if window_open {
+            CHILD_WINDOW_POLL
+        } else {
+            CHILD_MAIN_POLL
+        };
+        match requests.recv_timeout(wait) {
             Ok((_, Request::Quit)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok((_, Request::OpenWindow(window))) => {
+                if let Err(error) = child.open_window(&window) {
+                    send(0, &Reply::Window(WindowMessage::Failed(error.to_string())));
+                }
+            }
+            Ok((_, Request::CloseWindow)) => {
+                if let Some(host) = &mut child.host {
+                    host.close_window(child.owner);
+                }
+            }
             Ok((id, request)) => {
                 let reply = child.handle(request);
                 send(id, &reply);
@@ -911,17 +1100,26 @@ pub fn run_child(path: &Path) -> Result<(), String> {
         if let Some(host) = &mut child.host {
             let (changes, restarts) = host.poll();
             for change in changes {
-                send(
-                    0,
-                    &Reply::Change {
-                        index: change.change.index,
-                        value: change.change.value,
-                    },
-                );
+                send(0, &Reply::Change(change.change));
             }
             // Sounder stops this process and starts a new one with the state.
             if !restarts.is_empty() {
                 send(0, &Reply::Restart);
+            }
+            if host.take_space() {
+                send(0, &Reply::Window(WindowMessage::Space));
+            }
+            let open = host.window_open(child.owner);
+            if open != window_open {
+                window_open = open;
+                send(
+                    0,
+                    &Reply::Window(if open {
+                        WindowMessage::Opened
+                    } else {
+                        WindowMessage::Closed(host.window_place(child.owner))
+                    }),
+                );
             }
         }
     }
@@ -965,15 +1163,22 @@ impl ChildHost {
                 },
                 None => Reply::Failed("the plugin does not run".into()),
             },
-            Request::OpenWindow(title) => match &mut self.host {
-                Some(host) => match host.open_window(self.owner, &title) {
-                    Ok(()) => Reply::Done,
-                    Err(error) => Reply::Failed(error.to_string()),
-                },
-                None => Reply::Failed("the plugin does not run".into()),
-            },
-            Request::Quit => Reply::Done,
+            Request::OpenWindow(_) | Request::CloseWindow | Request::Quit => Reply::Done,
         }
+    }
+
+    /// Open the window of the plugin in this process.
+    fn open_window(&mut self, window: &OpenWindow) -> Result<(), PluginError> {
+        let host = self
+            .host
+            .as_mut()
+            .ok_or_else(|| PluginError::Window("the plugin does not run".into()))?;
+        host.set_desktop(Some(Desktop {
+            display: window.display.clone(),
+            main_window: window.main_window,
+        }));
+        host.set_window_place(self.owner, window.place);
+        host.open_window(self.owner, &window.title)
     }
 
     fn start(&mut self, start: StartPlugin) -> Reply {
@@ -1153,9 +1358,13 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send((1, Reply::State(Some(vec![1])))).unwrap();
         tx.send((2, Reply::Done)).unwrap();
-        let reply = wait_reply(&rx, 2, Duration::from_millis(100)).unwrap();
+        let mut late = Vec::new();
+        let mut other = |id, _| late.push(id);
+        let reply = wait_reply(&rx, 2, Duration::from_millis(100), &mut other).unwrap();
         assert!(matches!(reply, Reply::Done), "{reply:?}");
-        assert!(wait_reply(&rx, 3, Duration::from_millis(10)).is_err());
+        assert!(wait_reply(&rx, 3, Duration::from_millis(10), &mut other).is_err());
+        // The late answer is not lost: a state copy can use it.
+        assert_eq!(late, [1]);
     }
 
     #[test]

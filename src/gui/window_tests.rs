@@ -31,6 +31,8 @@ mod lines;
 mod mixer;
 mod notes_editor;
 mod pad_mutes;
+#[cfg(target_os = "linux")]
+mod plugin_windows;
 mod settings_tabs;
 mod shapers;
 mod space;
@@ -6321,7 +6323,7 @@ fn the_map_mode_shows_a_banner_and_moves_nothing() {
     let (other, ..) = filter_with_lfos(&mut harness, 0);
     controller_mut(&mut harness).set_modulation_mapping(Some(lfos[1]));
     frames(&mut harness, 3);
-    let name = devices::channel_label(controller(&harness).project(), track);
+    let name = controller(&harness).project().channel_label(track);
     assert!(shows_text(
         &harness,
         &format!("Mapping LFO 2: show {name} and")

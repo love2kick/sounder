@@ -210,6 +210,10 @@ impl Controller {
     /// `scenes` are the scene row keys before the change: the clips that play
     /// and the playing scene mark keep their rows when the rows moved.
     fn after_history_change(&mut self, flags: &[(TrackId, bool, Monitor)], scenes: &[String]) {
+        // A drag in a plugin window that goes on now is a new edit.
+        for recorded in self.plugin_edits.values_mut() {
+            *recorded = false;
+        }
         for &(id, armed, monitor) in flags {
             if let Some(track) = self.project.track_mut(id) {
                 track.armed = armed;

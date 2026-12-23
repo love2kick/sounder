@@ -43,6 +43,7 @@ mod knob_link;
 mod layout_lint;
 mod layouts;
 mod line_light;
+mod main_loop;
 mod menus;
 mod messages;
 mod midi;
@@ -180,16 +181,12 @@ pub fn run(
         ..Default::default()
     };
     let settings = SettingsUi::new(saved, settings_path);
-    eframe::run_native(
-        "Sounder",
-        options,
-        Box::new(|context| {
-            settings::apply_look(&context.egui_ctx, settings.saved());
-            settings::apply_interface(&context.egui_ctx, settings.saved());
-            watch_terminate(context.egui_ctx.clone());
-            Ok(Box::new(SounderApp::new(controller, settings)))
-        }),
-    )
+    main_loop::run(options, |context| {
+        settings::apply_look(&context.egui_ctx, settings.saved());
+        settings::apply_interface(&context.egui_ctx, settings.saved());
+        watch_terminate(context.egui_ctx.clone());
+        SounderApp::new(controller, settings)
+    })
     .map_err(|error| anyhow::anyhow!("cannot open the window: {error}. Try `--console`."))
 }
 
@@ -729,10 +726,7 @@ impl SounderApp {
             .list()
             .map(|tab| match tab {
                 ViewTab::Devices(target) => {
-                    format!(
-                        "{} devices",
-                        devices::channel_label(controller.project(), target)
-                    )
+                    format!("{} devices", controller.project().channel_label(target))
                 }
                 ViewTab::Patch(patch) => patch_editor::tab_label(controller, patch),
                 tab => tabs::tab_clip(tab)
@@ -3474,7 +3468,14 @@ impl eframe::App for SounderApp {
             let text = controller.clipboard_text().unwrap_or_else(|| "copy".into());
             ctx.copy_text(format!("Sounder: {text}"));
         }
+        // The plugins before the first action that can add one, if the window of
+        // a new plugin opens: not for an agent that works in the window.
+        let opens = self.settings.saved().open_plugin_windows && !self.agent_input;
+        let mut plugins = None;
         for mut action in actions {
+            if opens && plugins.is_none() && action.adds_plugin() {
+                plugins = Some(controller.plugin_list());
+            }
             if matches!(action, Action::PlayStart | Action::Continue) {
                 let go_on = matches!(action, Action::Continue);
                 action = self.play_action(&mut controller, go_on);
@@ -3946,6 +3947,9 @@ impl eframe::App for SounderApp {
                     text,
                 }),
             }
+        }
+        if let Some(before) = plugins {
+            controller.open_new_plugin_window(&before);
         }
 
         // The spinners of the status bar turn at the play frame rate.

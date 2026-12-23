@@ -467,6 +467,8 @@ pub struct Settings {
     pub synth_looks: SynthLooks,
     /// The plugin folders (Settings → Plugins).
     pub plugin_folders: PluginFolders,
+    /// Open the window of a plugin when the user adds the plugin.
+    pub open_plugin_windows: bool,
     /// The number of worker threads for the tracks. 0 processes all tracks on the
     /// audio thread. The default is the physical cores less one (see [`suggested_threads`]).
     pub threads: usize,
@@ -654,6 +656,7 @@ impl Default for Settings {
             line_light: LineLight::default(),
             synth_looks: SynthLooks::default(),
             plugin_folders: PluginFolders::default(),
+            open_plugin_windows: true,
             threads: suggested_threads(),
             realtime: true,
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
@@ -1096,11 +1099,13 @@ mod tests {
         };
         settings.plugin_folders.vst3.own = vec!["/plugins/vst3 with space".into()];
         settings.plugin_folders.clap.off = vec!["/usr/lib/clap".into()];
+        settings.open_plugin_windows = false;
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);
         fs::write(&path, "(theme: Light)").unwrap();
         let old = Settings::load(&path).unwrap();
         assert_eq!(old.plugin_folders, PluginFolders::default());
+        assert!(old.open_plugin_windows);
         assert_eq!(old.accent, Accent::Blue);
         assert_eq!(old.synth_looks, SynthLooks::default());
         let _ = fs::remove_file(&path);

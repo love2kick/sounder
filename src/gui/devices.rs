@@ -254,7 +254,7 @@ fn map_banner(
     let name = controller.device_label(modulator);
     let text = match controller.project().device_channel(modulator) {
         Some(channel) if channel != shown => {
-            let channel = channel_label(controller.project(), channel);
+            let channel = controller.project().channel_label(channel);
             format!("Mapping {name}: show {channel} and click a knob · Esc stops")
         }
         _ => format!("Mapping {name}: click a knob · Esc stops"),
@@ -830,18 +830,6 @@ fn channel_name(project: &Project, target: ChannelTarget) -> String {
     }
 }
 
-/// Give the name of a channel for its device tab: "Bass", "Reverb", "Master".
-pub fn channel_label(project: &Project, target: ChannelTarget) -> String {
-    match target {
-        ChannelTarget::Track(id) => project.track(id).map_or("", |t| t.name.as_str()).to_owned(),
-        ChannelTarget::Return(id) => project
-            .return_track(id)
-            .map_or("", |r| r.name.as_str())
-            .to_owned(),
-        ChannelTarget::Master => "Master".to_owned(),
-    }
-}
-
 /// Show a device box with a frame in the selection color for a selected
 /// box. Give the response of its background for the clicks, the drops and
 /// the right-click menu.
@@ -1089,7 +1077,7 @@ pub fn plugin_menu(
     action: impl Fn(String) -> Action,
     actions: &mut Vec<Action>,
 ) {
-    ui.label(RichText::new("CLAP plugins").weak());
+    ui.label(RichText::new("Plugins").weak());
     let catalog = controller.plugin_catalog();
     let plugins: Vec<_> = if instruments {
         catalog.instruments().collect()
@@ -1142,14 +1130,45 @@ pub fn plugin_menu(
 /// The parameter count from which a plugin box offers the "Parameters…" window.
 const PARAMS_WINDOW_MIN: usize = 64;
 
-/// Show the state of a plugin: "missing" or "crashed" with the reason, or
-/// the process mark and a window button.
+/// The hint of a control that opens the window of a plugin. `open`: the window is open now.
+pub fn window_hint(open: bool) -> &'static str {
+    if open {
+        "The window of the plugin is open. Click to bring it to the front"
+    } else {
+        "Open the window of the plugin with its own controls"
+    }
+}
+
+/// Show the button "Open window" for a running plugin that has its own window.
+/// While the window is open, the button is lit.
+pub fn window_button(
+    ui: &mut Ui,
+    controller: &Controller,
+    owner: Owner,
+    actions: &mut Vec<Action>,
+) {
+    if !controller.plugin_can_open_window(owner) {
+        return;
+    }
+    let open = controller.plugin_window_open(owner);
+    if ui
+        .add(eframe::egui::Button::new("Open window").selected(open))
+        .hint(window_hint(open))
+        .clicked()
+    {
+        actions.push(Action::OpenPluginWindow(owner));
+    }
+}
+
+/// Show the state of a plugin: the window button, "missing" or "crashed" with
+/// the reason, or the process mark.
 pub fn plugin_status(
     ui: &mut Ui,
     controller: &Controller,
     owner: Owner,
     actions: &mut Vec<Action>,
 ) {
+    window_button(ui, controller, owner, actions);
     if let Some(plugin) = controller.plugin_ref(owner) {
         let (badge, hint) = match plugin.format {
             PluginFormat::Clap => ("CLAP", "A CLAP plugin"),
@@ -1220,14 +1239,6 @@ pub fn plugin_status(
                     "The plugin runs in its own process: a crash does not stop Sounder. \
                      A dropout is a block that came too late.",
                 );
-            }
-            if controller.plugin_has_window(owner)
-                && ui
-                    .button("Open window")
-                    .hint("Open the window of the plugin")
-                    .clicked()
-            {
-                actions.push(Action::OpenPluginWindow(owner));
             }
             if !super::synth_header::has_header(controller, owner) {
                 preset_bar(ui, controller, owner, actions);

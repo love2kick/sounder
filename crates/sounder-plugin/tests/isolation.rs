@@ -14,7 +14,7 @@ use sounder_engine::PluginProvider;
 use sounder_model::{DeviceId, DeviceKind, DeviceModel, InstrumentKind, InstrumentModel, TrackId};
 use sounder_plugin::isolation::lag_blocks;
 use sounder_plugin::{
-    BLOCK_FRAMES, Catalog, HostProgram, Owner, PluginHost, PluginStatus, catalog,
+    BLOCK_FRAMES, Catalog, HostProgram, Owner, ParamEdit, PluginHost, PluginStatus, catalog,
 };
 use sounder_test_plugins::{FAULT_EDIT_LEVEL, FAULT_EXIT_CODE, FAULT_ID, GAIN_ID};
 
@@ -220,8 +220,11 @@ fn a_state_keeps_the_project_values_and_a_report_of_automation_is_no_edit() {
         assert_eq!(changes.len(), 1, "isolated: {isolated}");
         assert_eq!(changes[0].owner, owner);
         assert_eq!(changes[0].change.index, LEVEL);
-        assert_eq!(f64::from(changes[0].change.value), FAULT_EDIT_LEVEL);
-        let edited = host.base_state(owner, &[4.0, changes[0].change.value]);
+        let ParamEdit::Value(value) = changes[0].change.edit else {
+            panic!("a value, not {:?}", changes[0].change.edit);
+        };
+        assert_eq!(f64::from(value), FAULT_EDIT_LEVEL);
+        let edited = host.base_state(owner, &[4.0, value]);
         assert_eq!(edited.unwrap()[8..], FAULT_EDIT_LEVEL.to_le_bytes());
     }
 }

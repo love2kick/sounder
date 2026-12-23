@@ -865,6 +865,9 @@ impl Controller {
         // Device and track IDs of the new project can be the same as in the old
         // project: the old plugin instances must not continue.
         self.plugins.retire_all();
+        self.plugins.forget_windows();
+        self.plugin_edits.clear();
+        self.new_plugin_window = None;
         self.clear_play_source();
         self.project = project;
         self.file.loads += 1;

@@ -14,7 +14,7 @@ use sounder_core::midi::{BEND_CENTER, BEND_MAX, ControlKind, MPE_BEND_RANGE};
 use sounder_dsp::TransportInfo;
 
 use crate::host::SounderHost;
-use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, EchoFilter, ParamChange, Runner};
+use crate::processor::{BLOCK_FRAMES, EVENT_CAPACITY, EchoFilter, ParamChange, ParamEdit, Runner};
 
 /// The audio processor and the buffers of a running CLAP plugin.
 pub(crate) struct ClapRunner {
@@ -68,21 +68,32 @@ impl ClapRunner {
     /// Send the parameter changes of the plugin to the UI thread.
     fn read_output_events(&mut self) {
         for event in &self.out_events {
-            let Some(CoreEventSpace::ParamValue(change)) = event.as_core_event() else {
+            let (id, edit) = match event.as_core_event() {
+                Some(CoreEventSpace::ParamValue(change)) => {
+                    (change.param_id(), ParamEdit::Value(change.value() as f32))
+                }
+                Some(CoreEventSpace::ParamGestureBegin(gesture)) => {
+                    (gesture.param_id(), ParamEdit::Begin)
+                }
+                Some(CoreEventSpace::ParamGestureEnd(gesture)) => {
+                    (gesture.param_id(), ParamEdit::End)
+                }
+                _ => continue,
+            };
+            let Some(index) = id.and_then(|id| self.param_ids.iter().position(|p| *p == id)) else {
                 continue;
             };
-            let Some(id) = change.param_id() else {
-                continue;
-            };
-            if let Some(index) = self.param_ids.iter().position(|p| *p == id)
-                && self.echo.is_edit(index, change.value() as f32)
-            {
-                // A full queue drops the change: the UI thread reads it late.
-                let _ = self.changes.push(ParamChange {
-                    index,
-                    value: change.value() as f32,
-                });
+            match edit {
+                ParamEdit::Begin => self.echo.hold(index, true),
+                ParamEdit::End => self.echo.hold(index, false),
+                ParamEdit::Value(value) => {
+                    if !self.echo.is_edit(index, value) {
+                        continue;
+                    }
+                }
             }
+            // A full queue drops the change: the UI thread reads it late.
+            let _ = self.changes.push(ParamChange { index, edit });
         }
         self.out_events.clear();
         self.echo.next_block();
@@ -91,6 +102,9 @@ impl ClapRunner {
 
 impl Runner for ClapRunner {
     fn param(&mut self, frame: u32, index: usize, value: f32) {
+        if self.echo.is_held(index) {
+            return;
+        }
         if let Some(id) = self.param_ids.get(index).copied() {
             let event = ParamValueEvent::new(frame, id, Pckn::match_all(), f64::from(value));
             self.push_event(&event);

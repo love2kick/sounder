@@ -1146,6 +1146,44 @@ expressions use the pitch as the note ID.
     The project state of a VST3 plugin is `SVS3`, the length of the
     component state, the component state, then the controller state.
 
+Plugin windows (`clap_gui.rs`, `run_loop.rs`, `window/`):
+
+- `window` makes the parent window and knows no plugin format: a title, a size
+  with a rule (`ResizeRule`), a place, the events (close, size, Space) and the
+  scale of the desktop (`Xft.dpi`). `window/x11.rs` uses `x11rb` with one
+  connection for each window and never waits for an event. On other systems
+  `window/unsupported.rs` gives an error text. `run_loop::RunLoop` keeps the
+  timers and the file descriptors that a plugin registers.
+- `clap_gui` opens the window of a CLAP plugin: `create`, `set_scale`,
+  `get_size`, the parent window, `set_parent`, `show`. A plugin without an
+  embedded window can float. On Windows and macOS only a floating window opens. At the close, `destroy` comes before the end of
+  the parent window.
+- `PluginHost::set_desktop` permits windows. Only the main window of Sounder and
+  the console command `window` call it. Thus an agent, an export and a test
+  open no window.
+- `PluginHost::pump_windows` does the work of the open windows. `src/gui/main_loop.rs`
+  wraps the application of `eframe` in the `winit` event loop and calls it before each
+  wait. While a window is open, the loop wakes every 4 ms, also when the main window
+  is minimized. The main window draws a frame only for news (a value, a closed window).
+  Without a plugin window the loop does not change.
+- A plugin reports the start, the values and the end of a drag (`ParamEdit`).
+  `Controller::keep_plugin_change` makes one undo step for each drag and writes the
+  automation. While the user holds a control, `EchoFilter` keeps the values of
+  Sounder away from it. `Command::NoteDeviceParam` and `Command::NoteInstrumentParam`
+  tell the engine the new base value without sending it back to the plugin.
+- `PluginHost::poll` ignores a restart request that comes from the main thread in the
+  first 2 s if the latency is the same as at the start (`takes_restart`). The JUCE
+  plugins send it after each activation: before, they started again without an end.
+- `open_library` loads a plugin file with `RTLD_NOW`. With lazy binding, a plugin that has
+  its own FreeType could call the FreeType of the system, which the graphics driver
+  loads later.
+- `ignore_x_errors` replaces the standard error handler of Xlib, which ends the
+  process at an X error of a plugin. It keeps a handler that is there already.
+- In a plugin process, the child opens the window (`Request::OpenWindow`) on the same
+  display. The requests for the window and the copies of the state do not wait for the
+  child, so a plugin that hangs does not stop Sounder. The child ends 3 s after
+  its input closes, also if the plugin hangs.
+
 Crash protection: the scan runs each new file in a child process. A
 running plugin is in the Sounder process by default. The option "Run in own
 process" (`PluginRef::isolated`, saved in the project) runs it in a plugin
@@ -1721,6 +1759,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs`, `src/gui/settings/` | Settings window: the tabs, the plugin folders, the appearance |
+| `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
 | `src/gui/line_light.rs` | The lines of the window that move with the music |
 | `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |

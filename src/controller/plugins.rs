@@ -13,14 +13,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use sounder_engine::{ChannelTarget, Command};
 use sounder_model::{AutomationOwner, AutomationTarget, DeviceId, PluginFormat};
 use sounder_plugin::catalog::{self, FolderReport, ScanRequest, ScanResult, Scanner};
 use sounder_plugin::folders::{
     FolderState, MAX_ENTRIES, PluginFolders, SearchFolder, StandardFolders, VST2_EXTENSION,
 };
-use sounder_plugin::{BuiltinPlugin, Catalog, Owner, OwnerChange, PluginStatus, builtin};
+use sounder_plugin::{
+    BuiltinPlugin, Catalog, Desktop, Owner, OwnerChange, ParamEdit, PluginStatus, PumpResult,
+    builtin,
+};
 use sounder_synths::SynthEntry;
 
 use super::{Controller, NoticeKind};
@@ -30,6 +34,12 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The name of the scan cache file in the cache folder.
 const SCAN_CACHE_NAME: &str = "clap-scan.ron";
+
+/// The longest time from the insert of a plugin to its window.
+const NEW_WINDOW_WAIT: Duration = Duration::from_secs(10);
+
+/// The label of the undo step of an edit in a plugin window.
+const PLUGIN_EDIT: &str = "Plugin parameter";
 
 /// The scan settings and the scan in progress.
 pub(crate) struct PluginScan {
@@ -503,6 +513,50 @@ impl Controller {
         self.plugins.has_window(owner)
     }
 
+    /// Tell if the plugin of `owner` runs and has its own window.
+    pub fn plugin_can_open_window(&self, owner: Owner) -> bool {
+        self.plugin_has_window(owner)
+            && matches!(self.plugin_status(owner), Some(PluginStatus::Running))
+    }
+
+    /// Give each plugin of the project with its ID.
+    pub fn plugin_list(&self) -> Vec<(Owner, String)> {
+        let id = |owner| self.plugin_ref(owner).map(|p| p.id.clone());
+        (self.plugin_owners().into_iter())
+            .filter_map(|owner| Some((owner, id(owner)?)))
+            .collect()
+    }
+
+    /// Open the window of the one plugin that is not in `before`, because the
+    /// user added it. The window opens when the plugin runs. Two or more new
+    /// plugins, for example of a rack, open no window.
+    pub fn open_new_plugin_window(&mut self, before: &[(Owner, String)]) {
+        let mut new = self.plugin_list();
+        new.retain(|plugin| !before.contains(plugin));
+        if let [(owner, _)] = new[..] {
+            self.new_plugin_window = Some((owner, Instant::now()));
+        }
+    }
+
+    /// Open the window that [`Self::open_new_plugin_window`] asked for, if its plugin runs now.
+    fn open_waiting_window(&mut self) {
+        let Some((owner, since)) = self.new_plugin_window else {
+            return;
+        };
+        // The project decides: a removed plugin runs until its graph is gone.
+        // A plugin that starts much later would open its window by surprise.
+        if self.plugin_ref(owner).is_none() || since.elapsed() > NEW_WINDOW_WAIT {
+            self.new_plugin_window = None;
+        } else if self.plugin_status(owner) == Some(PluginStatus::Running) {
+            self.new_plugin_window = None;
+            if self.plugin_has_window(owner)
+                && let Err(error) = self.open_plugin_window(owner)
+            {
+                self.notice(NoticeKind::Error, error);
+            }
+        }
+    }
+
     /// Tell if the plugin of `owner` runs in its own process.
     pub fn plugin_isolated(&self, owner: Owner) -> bool {
         self.plugin_ref(owner).is_some_and(|p| p.isolated)
@@ -593,22 +647,73 @@ impl Controller {
         Ok(())
     }
 
-    /// Open the window of the plugin of `owner`.
+    /// Set where the plugin windows open: the window of Sounder calls it at the
+    /// start. Without it (console, MCP server, tests) no plugin opens a window.
+    pub fn set_plugin_desktop(&mut self, desktop: Option<Desktop>) {
+        self.plugins.set_desktop(desktop);
+    }
+
+    /// Do the work of the open plugin windows (see
+    /// [`sounder_plugin::PluginHost::pump_windows`]).
+    pub fn pump_plugin_windows(&mut self) -> PumpResult {
+        self.plugins.pump_windows()
+    }
+
+    /// Tell if the window of the plugin of `owner` is open.
+    pub fn plugin_window_open(&self, owner: Owner) -> bool {
+        self.plugins.window_open(owner)
+    }
+
+    /// Close the window of the plugin of `owner`.
+    pub fn close_plugin_window(&mut self, owner: Owner) {
+        self.plugins.close_window(owner);
+    }
+
+    /// Close the windows of the plugins that are not in the project any more.
+    pub(crate) fn close_unused_plugin_windows(&mut self) {
+        if self.plugins.has_open_windows() {
+            let owners = self.plugin_owners();
+            self.plugins.close_unused_windows(&owners);
+        }
+    }
+
+    /// Give the title of the window of the plugin of `owner`: the channel and
+    /// the plugin.
+    fn plugin_window_title(&self, owner: Owner) -> String {
+        let project = &self.project;
+        let (channel, name) = match owner {
+            Owner::Device(id) => (
+                project.device_channel(id),
+                project.device(id).map(|d| d.name().to_owned()),
+            ),
+            Owner::Chain(id) => (
+                project
+                    .chain_instrument_place(id)
+                    .map(|(track, _)| ChannelTarget::Track(track)),
+                project.chain_instrument(id).map(|i| i.name()),
+            ),
+            Owner::Instrument(track) => (
+                Some(ChannelTarget::Track(track)),
+                project
+                    .track(track)
+                    .and_then(|t| t.instrument.as_ref())
+                    .map(|i| i.name().to_owned()),
+            ),
+        };
+        let name = name.unwrap_or_default();
+        match channel {
+            Some(channel) => format!("{} · {name}", project.channel_label(channel)),
+            None => name,
+        }
+    }
+
+    /// Open the window of the plugin of `owner`, or bring it to the front.
     ///
     /// # Errors
     ///
     /// Gives a message if the plugin does not run or has no window.
     pub fn open_plugin_window(&mut self, owner: Owner) -> Result<(), String> {
-        let title = match owner {
-            Owner::Device(id) => self.project.device(id).map(|d| d.name().to_owned()),
-            Owner::Chain(id) => self.project.chain_instrument(id).map(|i| i.name()),
-            Owner::Instrument(track) => self
-                .project
-                .track(track)
-                .and_then(|t| t.instrument.as_ref())
-                .map(|i| i.name().to_owned()),
-        }
-        .unwrap_or_default();
+        let title = self.plugin_window_title(owner);
         self.plugins
             .open_window(owner, &title)
             .map_err(|e| format!("Cannot open the window of {title}: {e}."))
@@ -654,13 +759,72 @@ impl Controller {
     }
 
     /// Put one parameter change of a plugin into the project.
+    ///
+    /// A change of a person (a held control, or any change while the window of
+    /// the plugin is open) is an undo step and can write automation. One drag
+    /// is one step. A change that the plugin makes alone only keeps the value.
     fn keep_plugin_change(&mut self, OwnerChange { owner, change }: OwnerChange) {
-        if let Some(value) = self
+        let key = (owner, change.index);
+        let value = match change.edit {
+            ParamEdit::Begin => {
+                self.plugin_edits.insert(key, false);
+                return;
+            }
+            ParamEdit::End => {
+                self.plugin_edits.remove(&key);
+                return;
+            }
+            ParamEdit::Value(value) => value,
+        };
+        let old = self
+            .plugin_params(owner)
+            .and_then(|values| values.get(change.index).copied());
+        if old.is_none_or(|old| old == value) {
+            return;
+        }
+        let held = self.plugin_edits.get(&key).copied();
+        let by_person = held.is_some() || self.plugins.window_open(owner);
+        match held {
+            // The drag has its step already, also after a long pause.
+            Some(true) => self.project.touch(),
+            Some(false) => {
+                self.checkpoint(PLUGIN_EDIT, None);
+                self.plugin_edits.insert(key, true);
+            }
+            // A plugin without press and release, or a preset in its window:
+            // changes that follow each other are one step.
+            None if by_person => self.checkpoint(PLUGIN_EDIT, Some(&format!("plugin {owner:?}"))),
+            None => {}
+        }
+        if let Some(stored) = self
             .plugin_params_mut(owner)
             .and_then(|values| values.get_mut(change.index))
         {
-            // The plugin has the value already: only the project changes.
-            *value = change.value;
+            *stored = value;
+        }
+        // The plugin has the value already: only the engine notes it.
+        let (note, touched) = match owner {
+            Owner::Device(id) => (
+                Some(Command::NoteDeviceParam(id, change.index, value)),
+                self.project
+                    .device_channel(id)
+                    .map(|channel| (channel, AutomationTarget::Device(id, change.index))),
+            ),
+            Owner::Instrument(track) => (
+                Some(Command::NoteInstrumentParam(track, change.index, value)),
+                Some((
+                    ChannelTarget::Track(track),
+                    AutomationTarget::Instrument(change.index),
+                )),
+            ),
+            // A chain instrument has no automation lane and no command.
+            Owner::Chain(_) => (None, None),
+        };
+        if let Some(note) = note {
+            self.send(note);
+        }
+        if by_person && let Some((channel, target)) = touched {
+            self.touch_parameter(channel, target, value);
         }
     }
 
@@ -784,6 +948,7 @@ impl Controller {
             self.rebuild_graph();
         }
         self.sync_automated_plugins();
+        self.open_waiting_window();
         for message in self.plugins.take_messages() {
             self.notice(NoticeKind::Error, message);
         }
@@ -833,6 +998,10 @@ impl Controller {
         }
     }
 }
+
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {

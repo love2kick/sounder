@@ -21,10 +21,12 @@ const MUTE: usize = 1;
 fn catalog_lists_the_test_plugins() {
     let host = host();
     let catalog = host.catalog();
-    assert_eq!(catalog.plugins().len(), 3);
+    // The effect with a window is only on Linux.
+    let window = usize::from(cfg!(target_os = "linux"));
+    assert_eq!(catalog.plugins().len(), 3 + window);
     assert!(catalog.find(SINE_ID).unwrap().is_instrument());
     assert!(!catalog.find(GAIN_ID).unwrap().is_instrument());
-    assert_eq!(catalog.effects().count(), 2);
+    assert_eq!(catalog.effects().count(), 2 + window);
     assert_eq!(catalog.instruments().count(), 1);
 }
 
@@ -325,7 +327,7 @@ fn collect_frees_retired_instances() {
 }
 
 #[test]
-fn test_plugins_have_no_window() {
+fn a_plugin_without_a_window_opens_none() {
     let mut host = host();
     let model = device(&mut host, 1, GAIN_ID);
     let _effect = host.effect(&model, RATE);

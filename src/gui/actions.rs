@@ -462,6 +462,8 @@ pub enum Action {
     RescanPlugins,
     /// Open the window of a plugin.
     OpenPluginWindow(Owner),
+    /// Close the window of a plugin.
+    ClosePluginWindow(Owner),
     /// Run a plugin in its own process (`true`) or in the Sounder process.
     SetPluginIsolated(Owner, bool),
     /// Start a crashed plugin process again.
@@ -818,6 +820,22 @@ pub fn undo_text(project: &sounder_model::Project, action: &Action) -> Option<St
         _ => return None,
     };
     Some(text)
+}
+
+impl Action {
+    /// Tell if the user adds or changes a device with this action, so a new plugin can come.
+    pub fn adds_plugin(&self) -> bool {
+        matches!(
+            self,
+            Self::AddTrack(..)
+                | Self::SetInstrument(..)
+                | Self::InsertDevice(..)
+                | Self::ReplaceDevice(..)
+                | Self::InsertChainDevice(..)
+                | Self::ChainPlugin(..)
+                | Self::UseItem(..)
+        )
+    }
 }
 
 /// Apply an action. The file dialog actions are not applied here: the window opens the dialog.
@@ -1266,6 +1284,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::RescanPlugins => controller.start_plugin_scan(true),
         Action::OpenPluginWindow(owner) => controller.open_plugin_window(owner)?,
+        Action::ClosePluginWindow(owner) => controller.close_plugin_window(owner),
         Action::SetPluginIsolated(owner, on) => controller.set_plugin_isolated(owner, on)?,
         Action::RestartPlugin(owner) => controller.restart_plugin(owner)?,
         Action::RestartPluginDefaults(owner) => controller.restart_plugin_defaults(owner)?,
@@ -1505,6 +1524,14 @@ mod tests {
 
     fn four_four() -> TimeSignature {
         TimeSignature::default()
+    }
+
+    #[test]
+    fn only_actions_that_add_a_device_can_open_a_plugin_window() {
+        let synth = InstrumentChoice::Builtin(InstrumentKind::Synth2);
+        assert!(Action::AddTrack(NewTrack::Midi(Some(synth)), None).adds_plugin());
+        assert!(!Action::Undo.adds_plugin());
+        assert!(!Action::Redo.adds_plugin());
     }
 
     #[test]

@@ -130,6 +130,15 @@ test and does not run with the other tests:
 cargo test --release -- --ignored frame_budget --nocapture
 ```
 
+The tests of the plugin windows (`crates/sounder-plugin/tests/windows.rs`) need an
+X server of their own. Without it they print `SKIPPED` and pass. They never use
+the display in `DISPLAY`:
+
+```sh
+Xvfb :98 -noreset &        # or: Xephyr :98 -noreset &
+SOUNDER_TEST_DISPLAY=:98 cargo test -p sounder-plugin --test windows
+```
+
 Screenshot of the window for a check (no X11 capture, so other windows are
 never in the picture):
 

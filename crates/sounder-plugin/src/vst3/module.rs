@@ -48,8 +48,7 @@ impl Module {
         // check this code: a broken plugin can crash the process. The scan
         // loads unknown files in a child process (see `catalog`).
         unsafe {
-            let library = libloading::Library::new(&binary)
-                .map_err(|e| PluginError::Load(format!("{}: {e}", binary.display())))?;
+            let library = crate::open_library(&binary)?;
             enter(&library)?;
             let get_factory = library
                 .get::<unsafe extern "system" fn() -> *mut IPluginFactory>(b"GetPluginFactory\0")

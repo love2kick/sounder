@@ -1542,7 +1542,7 @@ All strips have the same parts in the same lines, from the top:
 |------|------------------------|
 | Color and name | The track color, the handle (⠿) and the name. A dot at the name is a heavy CPU load. |
 | Instrument | The MIDI activity, the badge and the instrument. A click shows the instrument in the device panel. An arrow (→) tells that the track has a changed routing: the pointer on it names the settings, a click shows the routing. |
-| Effects | A click on the name of an effect shows it in the device panel. A click on its dot turns the effect off or on. A right-click opens the menu of the effect. A low mixer has one line, for example "4 effects": click it for the list. |
+| Effects | A click on the name of an effect shows it in the device panel. A click on its dot turns the effect off or on. The icon at the right of a plugin opens the window of the plugin. A right-click opens the menu of the effect. A low mixer has one line, for example "4 effects": click it for the list. |
 | Sends | One bar for each return track, in the color of the return track. Drag it to the side (Shift: fine steps). A double-click turns the send off. Right-click it for the exact level, "Pre-fader" and MIDI learn. A "•" marks a pre-fader send. |
 | Pan | Drag it to the side. Double-click: center. Right-click it for the exact value and MIDI learn. |
 | M, S, ● | Mute, solo and arm. A group track, a return track and the master have no ●. |
@@ -4044,10 +4044,10 @@ In the window:
 
 | Control                      | Function                                              |
 |------------------------------|-------------------------------------------------------|
-| + Add effect → CLAP plugins  | Add a plugin effect at the end of the chain.          |
-| + Track → Add MIDI track → CLAP plugins | Add a MIDI track with a plugin instrument. The keys play the new track. |
+| + Add effect → Plugins       | Add a plugin effect at the end of the chain.          |
+| + Track → Add MIDI track → Plugins | Add a MIDI track with a plugin instrument. The keys play the new track. |
 | Rescan plugins               | Search the plugin folders again (in both menus).      |
-| Open window                  | Open the plugin window (only for plugins with a window). |
+| Open window                  | Open the window of the plugin with its own controls (only for plugins with a window). The button is lit while the window is open. A click then brings the window to the front. See [The window of a plugin](#the-window-of-a-plugin). |
 | Presets menu                 | Load a preset. The menu shows the factory presets, then your presets. |
 | ◀ and ▶                      | Load the previous or the next preset of the list.     |
 | Save…                        | Save the current plugin state as your preset. A preset with the same name is replaced. |
@@ -4077,6 +4077,34 @@ In the window:
   so nothing is lost when the plugin comes back.
 - A plugin adds 64 frames of latency (see "Plugin host"). The engine
   compensates it like the compressor lookahead.
+
+#### The window of a plugin
+
+Many plugins have a panel of their own. Sounder shows it in a separate window
+over the main window. The title names the track and the plugin, for example
+"Drums · Parrot".
+
+- When you add a plugin, its window opens at once. To turn this off, clear
+  "Open the window of a new plugin" in Settings → Plugins. A project that
+  opens, an agent and the console open no window by themselves.
+- To open the window later, click "Open window" in the box of the plugin, or
+  the window icon at the right of the effect in a mixer strip. The right-click menu of
+  the plugin has "Open plugin window" and "Close plugin window".
+- A control in the window and the knob in Sounder have the same value. One
+  drag in the window is one undo step. With "Automation" on, a drag also writes
+  automation. A preset that you select in the window is one undo step in most plugins.
+- Drag a corner of the window to change its size, if the plugin permits it.
+- The window closes with the plugin, with the project and with an undo of the
+  insert. The plugin plays on when you close only the window. The window opens
+  again at the same place until you close Sounder.
+- A plugin in its own process shows its window too. If this plugin hangs or
+  crashes, only its window closes. A plugin in the Sounder process that hangs
+  stops the window of Sounder: use "Run in own process" for such a plugin.
+- Space starts and stops the transport if the plugin does not take the key. Many
+  plugins take all keys: click the main window first.
+- Plugin windows need Linux with X11. In a Wayland session they use XWayland.
+  VST3 plugins have no plugin windows yet. On Windows and macOS, only the CLAP
+  plugins that open a window of their own show it.
 
 ### VST3 plugins
 
@@ -5569,6 +5597,8 @@ says, find its test there and write the result.
 | The file dialog does not open. | The XDG desktop portal is missing. Install `xdg-desktop-portal`, or drop the files on the window. |
 | "Demo files not found". | The `demo` folder is not next to the program. Extract the full package, or start with `--no-demo`. |
 | A loop is out of time after a tempo change. | Clips without warp play at their original speed. Turn on "Warp" for the clip and set its original tempo. |
+| "Cannot open the window of …". | Plugin windows need an X server. In a Wayland session, install XWayland. Without it, use the knobs in the device panel. |
+| The window of a plugin stays empty or black. | The plugin draws with OpenGL: update the graphics driver. If the plugin crashes, turn on "Run in own process" in its right-click menu. |
 | A CLAP plugin is "missing". | The plugin file is not in a CLAP folder, or it did not load. Settings → Plugins shows the folders and the files that failed. Add the folder there with "Add folder…". |
 | A VST3 plugin is "missing". | The bundle is not in a VST3 folder, or it has no binary for this system. Settings → Plugins shows the folders and the files that failed. Add the folder there with "Add folder…". |
 | A file of a project is missing. | The "Missing files" window opens. Click "Relink…" and select the file. |

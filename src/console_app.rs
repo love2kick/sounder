@@ -22,8 +22,16 @@ use crate::views;
 
 /// The time between two runs of the control loop.
 const TICK: Duration = Duration::from_millis(50);
+/// The time between two runs of the control loop while a plugin window is open.
+const WINDOW_TICK: Duration = Duration::from_millis(5);
 /// The longest wait for the import of a patch sample.
 const SAMPLE_WAIT: Duration = Duration::from_secs(60);
+
+/// Open the window of a plugin on the desktop. Only this command opens a window.
+fn open_window(controller: &mut Controller, owner: sounder_plugin::Owner) -> Result<(), String> {
+    controller.set_plugin_desktop(Some(sounder_plugin::Desktop::default()));
+    controller.open_plugin_window(owner)
+}
 
 /// Run the console until the user types `quit` or closes the console input.
 pub fn run(mut controller: Controller) {
@@ -37,7 +45,12 @@ pub fn run(mut controller: Controller) {
     }
     let mut quit_warned = false;
     loop {
-        match lines.recv_timeout(TICK) {
+        let tick = if controller.pump_plugin_windows().open {
+            WINDOW_TICK
+        } else {
+            TICK
+        };
+        match lines.recv_timeout(tick) {
             Ok(line) => {
                 if !handle_line(&mut controller, &line, &mut quit_warned) {
                     break;
@@ -676,7 +689,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 .map(|track| say!("Track {track}: {id}. The keys play it."))
         }),
         ConsoleCommand::DeviceWindow(id) => {
-            controller.open_plugin_window(sounder_plugin::Owner::Device(id))
+            open_window(controller, sounder_plugin::Owner::Device(id))
         }
         ConsoleCommand::Isolate(owner, on) => controller.set_plugin_isolated(owner, on).map(|()| {
             let place = if on {
@@ -737,7 +750,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             .export_vstpreset(owner, &path)
             .map(|()| say!("Saved {}.", path.display())),
         ConsoleCommand::InstrumentWindow(track) => {
-            controller.open_plugin_window(sounder_plugin::Owner::Instrument(track))
+            open_window(controller, sounder_plugin::Owner::Instrument(track))
         }
         ConsoleCommand::MoveFx(id, position) => controller.move_device(id, position),
         ConsoleCommand::MoveFxTo(id, target) => controller

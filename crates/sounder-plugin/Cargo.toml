@@ -22,6 +22,7 @@ clack-extensions = { workspace = true, features = [
     "log",
     "note-ports",
     "params",
+    "posix-fd",
     "state",
     "timer",
 ] }
@@ -35,6 +36,10 @@ ron.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 vst3.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+x11rb.workspace = true
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
