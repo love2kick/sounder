@@ -604,7 +604,7 @@ Phase 82 made the window cheap while nothing moves:
   (`Hint::hint_with`). Knobs and slots out of view skip their texts and paint.
   The views share one tempo map for each change of the project. The notes of a
   MIDI clip in the Arrangement view are one cached mesh. The list of automation
-  targets is made only in the open "A" menu.
+  targets is made only while "Add automation" is open, and only after a change of the project.
 - **The voice dots stop with the sound** (phase 129). A synth panel draws at 30
   frames a second while the synth sounds. When the synth reports no voice and a
   level under -90 dB, the controller drops the notes that ended, and the window
@@ -891,6 +891,16 @@ limit: a first test with `alsa:null` (a device that never waits) got
   the main output, the output of each pad that plays to its pad chain, and
   the pad sends. The pad sends go to the send outputs of the track, after a
   delay of the track latency.
+- `src/controller/automation_groups.rs` gives the parameters that automation can change, in groups:
+  the mixer, the instrument, each device, also in rack chains. "Add automation", the target menu of the
+  modulators and the "Clip envelope" menu use this one list. `usual_params.rs` has the main parameters of
+  each device with a plain word: names, not indices, and a test looks for each name. `last_moved` is in memory
+  only: `touch_parameter` sets it for a person or a MIDI controller, not for an agent.
+- `src/gui/automation_chooser.rs` is the window "Add automation". It belongs to `SounderApp`, not to
+  a view. `take_keys` runs before all views and takes the keys, so no letter plays a note; an invisible
+  modal area takes the clicks. It draws only the visible rows. `Action::ShowAutomation` adds the lane
+  if it is missing, unfolds the groups around the track and calls `ArrangementUi::reveal_lane`: the next
+  frame scrolls to the lane and marks it for 2 s. `menu_item` is the item of all knob menus.
 - `src/gui/groups.rs` has the groups for the three views. `Runs` finds the visible tracks
   of each group that stand together, at each depth. The views calculate only the places and
   use the same band, line color (`Palette::group_line`, 3:1 on the panel), background and light
@@ -1821,6 +1831,8 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs`, `src/gui/settings/` | Settings window: the tabs, the plugin folders, the appearance |
 | `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
+| `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
+| `src/gui/automation_chooser.rs` | The window "Add automation" with its search, and the item "Add automation" of the knob menus |
 | `src/gui/groups.rs`, `src/gui/arrangement/group_frames.rs` | The groups in the three views: bands, frames, the drag of a track into a group |
 | `src/gui/line_light.rs` | The lines of the window that move with the music |
 | `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |

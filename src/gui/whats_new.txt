@@ -1,4 +1,7 @@
 Sounder 0.5.0 (2026-12-23)
+Arrangement: right-click a track header → "Add automation…" (or "A", or Ctrl+Alt+A). Type a part of a name, for example "cut" or "reverb", and press Enter: the lane shows under the track.
+Right-click any knob, fader or send → "Add automation": Sounder opens the Arrangement at the new lane. "Show automation" goes to a lane that exists.
+A fade: Shift+drag on a lane, right-click, "Ramp down". The two ramps are now at the top of the menu.
 Groups have a frame in the Arrangement and the Session. It holds all tracks of the group. A folded group shows the number of its tracks.
 Drag a track by "⠿" into the frame of a group: now the track is in the group. Drag it out: it leaves the group. A group takes its tracks along. Ctrl+Z takes it back.
 Session: the cells have no record button now. Click "Empty" in a cell, then "●" at the top (Ctrl+R), or press R. The right-click menu has "● Record 4 bars" too.

@@ -106,7 +106,8 @@ impl Area {
             Self::Session => {
                 "Session view: tracks are columns, scenes are rows. Click ▶ in a slot to launch \
                  or stop the clip, click a scene to launch the row. In an empty slot, \"+ 4 bars\" \
-                 makes a clip, ● records and \"+ file…\" loads a sample. Right-click for more."
+                 makes a clip and \"+ file…\" loads a sample. To record into the selected slot, press \
+                 R or click ● at the top. Right-click for more."
             }
             Self::Arrangement => {
                 "Arrangement view: the timeline. Drag clips to move them, drag their edges to \

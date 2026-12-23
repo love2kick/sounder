@@ -19,6 +19,7 @@ mod actions;
 mod agents;
 mod arrangement;
 mod audio_panel;
+mod automation_chooser;
 mod browser;
 mod clip_editor;
 mod commands;
@@ -100,7 +101,7 @@ use messages::notice_text;
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::{ChannelTarget, DeviceId, Source, TrackId};
-use sounder_model::PROJECT_EXTENSION;
+use sounder_model::{AutomationOwner, AutomationTarget, PROJECT_EXTENSION};
 use sounder_ui::level::METER_MIN_DB;
 
 use crate::controller::{
@@ -523,6 +524,11 @@ struct SounderApp {
     settings: SettingsUi,
     help: help::HelpUi,
     palette: palette::PaletteUi,
+    /// The window "Add automation".
+    automation: automation_chooser::AutomationChooser,
+    /// `SOUNDER_AUTOMATION` until the headers of the Arrangement show (see
+    /// [`Self::start_automation`]).
+    automation_start: Option<String>,
     /// Tells if the "What's new" window is open.
     show_whats_new: bool,
     /// Tells if the "What's new" window shows all lines, not only the first ones.
@@ -643,6 +649,8 @@ impl SounderApp {
             settings,
             help: help::HelpUi::with_open(window_from_env("help")),
             palette: palette::PaletteUi::from_env(window_from_env("palette")),
+            automation: automation_chooser::AutomationChooser::default(),
+            automation_start: std::env::var("SOUNDER_AUTOMATION").ok(),
             show_whats_new,
             whats_new_all: false,
             show_mappings: window_from_env("mappings"),
@@ -1094,6 +1102,77 @@ impl SounderApp {
     fn selected_channel(&self) -> Option<ChannelTarget> {
         self.selected_bus
             .or_else(|| self.selected_track.map(ChannelTarget::Track))
+    }
+
+    /// Open the window "Add automation" at the start for a screenshot of the live
+    /// checks. `choice` is the place of a track, from 1, with the text for the search
+    /// after a colon: `3:cutoff`. With `:add` at the end, the first result is added.
+    fn start_automation(
+        &mut self,
+        controller: &Controller,
+        choice: &str,
+        actions: &mut Vec<Action>,
+    ) {
+        let mut parts = choice.split(':');
+        let number = parts.next().and_then(|n| n.trim().parse::<usize>().ok());
+        let tracks = controller.project().tracks();
+        let Some(track) = number.and_then(|n| tracks.get(n.checked_sub(1)?)) else {
+            return;
+        };
+        let channel = ChannelTarget::Track(track.id);
+        if self.arrangement.header_rect(channel).is_none() {
+            // The view has no frame yet, or the track is below it.
+            let above = number.map_or(0, |n| n.saturating_sub(2));
+            self.arrangement.track_scroll = above as f32 * arrangement::ROW_HEIGHT;
+            self.automation_start = Some(choice.to_owned());
+            return;
+        }
+        self.choose_automation(controller, channel);
+        self.automation
+            .search_for(controller, parts.next().unwrap_or_default());
+        if parts.next() == Some("add") {
+            actions.extend(self.automation.take_selected());
+        }
+    }
+
+    /// Open the window "Add automation" for `channel`, beside its track header in
+    /// the Arrangement view.
+    fn choose_automation(&mut self, controller: &Controller, channel: ChannelTarget) {
+        let anchor = (self.shown_view() == Some(View::Arrangement))
+            .then(|| self.arrangement.header_rect(channel))
+            .flatten();
+        self.automation.open(controller, channel, anchor);
+    }
+
+    /// Go to the lane of `target` in the Arrangement view, and add it if it is
+    /// missing. The groups around a hidden track unfold.
+    fn show_automation(
+        &mut self,
+        controller: &mut Controller,
+        channel: ChannelTarget,
+        target: AutomationTarget,
+    ) {
+        let owner = AutomationOwner::of_channel(channel);
+        if let Err(text) = controller.add_automation_lane(owner, target) {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
+            return;
+        }
+        let project = controller.project();
+        let mut folded = Vec::new();
+        let mut group = owner.track().and_then(|track| project.group_of(track));
+        while let Some(id) = group.filter(|id| !folded.contains(id)) {
+            folded.push(id);
+            group = project.group_of(id);
+        }
+        for id in folded {
+            // `group_of` gives only group tracks: the call has no error.
+            let _ = controller.set_folded(id, false);
+        }
+        self.activate_tab(controller, View::Arrangement.tab());
+        self.arrangement.reveal_lane(owner, target);
     }
 
     /// Give the place that gets the edit keys (see [`key_owner`]).
@@ -2230,6 +2309,14 @@ impl SounderApp {
             Shortcut::AutomationWrite => {
                 actions.push(Action::AutomationWrite(!controller.automation_write()));
             }
+            Shortcut::AddAutomation => match self.selected_channel() {
+                Some(channel) => actions.push(Action::ChooseAutomation(channel)),
+                None => self.add_notice(Notice {
+                    kind: NoticeKind::Info,
+                    text: "Select a track first (click its header), then add the automation."
+                        .into(),
+                }),
+            },
             Shortcut::Metronome => actions.push(Action::Metronome(!settings.metronome)),
             Shortcut::Loop => actions.push(Action::LoopEnabled(!settings.loop_enabled)),
             Shortcut::LoopThis => match self.loop_this(controller) {
@@ -3025,6 +3112,7 @@ impl eframe::App for SounderApp {
         {
             ctx.input_mut(|input| input.events.append(&mut keys));
         }
+        self.automation.take_keys(&ctx);
         let Some(mut controller) = self.controller.take() else {
             return;
         };
@@ -3519,6 +3607,10 @@ impl eframe::App for SounderApp {
         self.console_window(&ctx);
         self.help_window(&ctx, &controller, &mut actions, &mut file_request);
         self.palette(&ctx, &mut controller, &mut actions, &mut file_request);
+        if let Some(choice) = self.automation_start.take() {
+            self.start_automation(&controller, &choice, &mut actions);
+        }
+        self.automation.show(&ctx, &controller, &mut actions);
         self.whats_new_window(&ctx);
         if let Some(text) = self.editor.take_message() {
             match self.editor.clip() {
@@ -3664,6 +3756,14 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenTab(tab) => {
                     self.activate_tab(&controller, tab);
+                    continue;
+                }
+                Action::ChooseAutomation(channel) => {
+                    self.choose_automation(&controller, channel);
+                    continue;
+                }
+                Action::ShowAutomation(channel, target) => {
+                    self.show_automation(&mut controller, channel, target);
                     continue;
                 }
                 Action::OpenEditor(clip) => {

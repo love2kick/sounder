@@ -7,9 +7,11 @@
 use eframe::egui::{self, Slider, TextEdit};
 use sounder_dsp::param::ParamInfo;
 use sounder_engine::{instrument_model_params, model_params};
+use sounder_model::LearnTarget;
 use sounder_plugin::Owner;
 
 use super::actions::Action;
+use super::info::Hint;
 use crate::controller::Controller;
 
 /// The state of the parameter window.
@@ -60,7 +62,15 @@ impl PluginParamsUi {
                 ui.separator();
                 egui::ScrollArea::vertical().show_rows(ui, 20.0, found.len(), |ui, rows| {
                     for &index in &found[rows] {
-                        param_row(ui, owner, &infos[index], index, values[index], actions);
+                        param_row(
+                            ui,
+                            controller,
+                            owner,
+                            &infos[index],
+                            index,
+                            values[index],
+                            actions,
+                        );
                     }
                 });
             });
@@ -102,6 +112,7 @@ fn plugin_params(
 /// Show one parameter: the name, a slider and the value text.
 fn param_row(
     ui: &mut egui::Ui,
+    controller: &Controller,
     owner: Owner,
     info: &ParamInfo,
     index: usize,
@@ -111,10 +122,20 @@ fn param_row(
     ui.horizontal(|ui| {
         let mut position = info.to_normalized(value);
         ui.add_sized([140.0, 18.0], egui::Label::new(&*info.name).truncate());
-        if ui
-            .add(Slider::new(&mut position, 0.0..=1.0).show_value(false))
-            .changed()
-        {
+        let slider = ui.add(Slider::new(&mut position, 0.0..=1.0).show_value(false));
+        // The slider of egui takes drags only.
+        slider
+            .interact(egui::Sense::click())
+            .hint("Right-click for automation")
+            .context_menu(|ui| {
+                let control = match owner {
+                    Owner::Device(id) => Some(LearnTarget::Device(id, index)),
+                    Owner::Instrument(track) => Some(LearnTarget::Instrument(track, index)),
+                    Owner::Chain(_) => None,
+                };
+                super::automation_chooser::menu_item(ui, controller, control, actions);
+            });
+        if slider.changed() {
             let value = info.from_normalized(position);
             actions.push(match owner {
                 Owner::Device(id) => Action::DeviceParam(id, index, value),

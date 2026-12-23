@@ -220,6 +220,19 @@ impl Controller {
         self.settings.playing = playing;
     }
 
+    /// Add a plugin effect at the end of a channel without its library, for the tests.
+    #[cfg(test)]
+    pub(crate) fn insert_plugin_for_tests(
+        &mut self,
+        channel: ChannelTarget,
+        plugin: sounder_model::PluginRef,
+    ) -> Option<DeviceId> {
+        let kind = sounder_engine::DeviceKind::Plugin;
+        let values = plugin.default_values();
+        let project = &mut self.project;
+        project.insert_device(channel, None, kind, values, Some(plugin))
+    }
+
     /// Keep only the first `count` values of a device, like a device of an
     /// older project.
     pub(crate) fn truncate_device_params_for_tests(&mut self, id: DeviceId, count: usize) {

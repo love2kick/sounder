@@ -4718,12 +4718,42 @@ the pan, the mute, a send, a parameter of an effect device on the track, or a
 parameter of the instrument. A parameter that changes the latency (the
 lookahead of the compressor) has no automation.
 
+Add automation, for example a fade of the volume:
+
+1. In the Arrangement view, right-click a track header and click "Add automation…". The
+   button "A" in the header and Ctrl+Alt+A (for the selected track) do the same.
+2. Click "Volume". A lane shows under the clips of the track. It has a mark for two seconds.
+3. Double-click the lane where the fade starts, then lower where it ends. The line between
+   the two points is the fade.
+
+The same with a range: Shift+drag on the lane, right-click it, "Ramp down". "Ramp up" is a fade in.
+
+The window "Add automation" finds each parameter of the track:
+
+- Type a part of the name, of the device or of the section: "cut", "reverb mix". Up and Down
+  select, Enter adds the lane, Tab goes to the next part, Esc or a click outside closes the window.
+- "Usual" shows the knob that you moved last ("Last moved"), the mixer and the main parameters of
+  each device with a plain word, for example "Cutoff brightness". A plugin shows its favorites, or
+  its first knobs if it has no favorites.
+- The other parts at the left show all parameters: the mixer, the instrument, each effect. A device in a
+  rack chain stands under its rack.
+- Each row shows the value of now. "Show" marks a parameter that has a lane already: a click
+  goes to the lane.
+- A frozen track has only the mixer part. The effects in drum pad chains have no automation. The
+  window tells you when this is so, and when the Session plays, because lanes do not play then.
+
+From a knob: right-click a knob, a fader or a send in any view, "Add automation". Sounder opens the
+Arrangement at the new lane. "Show automation" goes to the lane that exists. A knob that cannot have
+automation tells the reason.
+
+The return tracks and the master have lanes too: click "Mixer lanes" in the toolbar, then right-click
+their row or click its "A". The master has a crossfader lane.
+
 Arrangement lanes (Arrangement view):
 
-- Click "A" in a track header and select a parameter. The lane shows under
-  the clips of the track. A new lane starts as a flat line at the value that
-  the parameter has now (for the volume, the fader value). "✕" in the lane
-  header removes the lane.
+- A new lane starts as a flat line at the value that the parameter has now (for the volume,
+  the fader value). "✕" in the lane header removes the lane. A lane is at least 30 points high, also
+  under a low track.
 - The lane header shows the name of the parameter and its value at the play
   position. The left edge of the lane shows the top, middle and bottom values.
   Hold the pointer on the line or on a point: a label shows the time and the
@@ -4741,7 +4771,7 @@ Arrangement lanes (Arrangement view):
   Delete removes them.
 - "✏ Draw" in the toolbar: a drag on a lane draws points on the snap grid.
 - Shapes: Shift+drag on a lane to select a time range (on the grid), then right-click the
-  lane → "Shape". "Ramp up" and "Ramp down" draw one line over the range. "Saw", "Triangle", "Sine",
+  lane. "Ramp up" and "Ramp down" draw one line over the range. In "Shape", "Saw", "Triangle", "Sine",
   "Square" and "Pump" repeat with one cycle for each step of the Snap (one beat with the snap
   off). "Pump" drops at the start of each cycle and comes back, like a side-chain compressor.
   The menu shows the values that the shape uses: the lowest and the highest value of the lane in the
@@ -4751,8 +4781,6 @@ Arrangement lanes (Arrangement view):
   200 %) from the top, the middle or the bottom value. "Stretch the points" makes them × 0.5 to × 2 as
   long: the first point stays. With a range and no selected points, both use the points
   inside the range.
-- The return tracks and the master have lanes too ("Mixer lanes" in the
-  toolbar, then "A" in their row). The master has a crossfader lane.
 - The faders and the pan controls of the mixer show the automation value
   while a lane plays. A red frame marks an automated fader.
 - The lanes play while the arrangement plays. While the Session grid plays, no
@@ -5226,6 +5254,7 @@ the focus.
 | Home           | Go to the start.                                 |
 | Ctrl+R         | Session view: record into the selected cell. Other views: start or stop the arrangement recording. |
 | Ctrl+Shift+A   | Turn the automation recording on or off.         |
+| Ctrl+Alt+A     | Add automation to the selected track, return track or master. |
 | Ctrl+Shift+P   | Open the command palette: find and run any command. |
 | Ctrl+M         | Turn the metronome on or off.                    |
 | Ctrl+L         | Turn the loop on or off.                         |

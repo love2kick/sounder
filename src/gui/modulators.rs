@@ -103,18 +103,18 @@ fn target_menu(ui: &mut Ui, controller: &Controller, id: DeviceId, actions: &mut
             let mut groups = controller.modulation_groups(id);
             for group in &mut groups {
                 let name = group.name.to_lowercase();
-                group.targets.retain(|(_, target)| {
-                    let target = target.to_lowercase();
+                group.params.retain(|param| {
+                    let target = param.name.to_lowercase();
                     let mut words = words.iter();
                     words.all(|word| name.contains(word) || target.contains(word))
                 });
             }
-            groups.retain(|group| !group.targets.is_empty());
+            groups.retain(|group| !group.params.is_empty());
             let enter = !words.is_empty() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let mut chosen = groups
                 .first()
                 .filter(|_| enter)
-                .map(|group| group.targets[0].0);
+                .map(|group| group.params[0].target);
             egui::ScrollArea::vertical()
                 .max_height(MENU_HEIGHT)
                 .auto_shrink([false, false])
@@ -128,15 +128,15 @@ fn target_menu(ui: &mut Ui, controller: &Controller, id: DeviceId, actions: &mut
                         let searches = !words.is_empty();
                         egui::CollapsingHeader::new(&group.name)
                             .id_salt((n, &group.name, searches))
-                            .default_open(searches || group.targets.len() <= OPEN_GROUP)
+                            .default_open(searches || group.params.len() <= OPEN_GROUP)
                             .show(ui, |ui| {
-                                for (target, name) in &group.targets {
-                                    let item = ui.add(Button::new(name).frame(false));
+                                for param in &group.params {
+                                    let item = ui.add(Button::new(&*param.name).frame(false));
                                     if item.hovered() {
-                                        point(ui, controller, id, *target);
+                                        point(ui, controller, id, param.target);
                                     }
                                     if item.clicked() {
-                                        chosen = Some(*target);
+                                        chosen = Some(param.target);
                                     }
                                 }
                             });

@@ -211,6 +211,7 @@ fn a_click_on_a_control_does_one_thing() {
     play(&mut harness, right(fader.center()));
     frames(&mut harness, 2);
     assert!(shows_text(&harness, "MIDI learn"));
+    assert_eq!(rects_of(&harness, "Add automation").len(), 1);
     press_key(&mut harness, Key::Escape, Modifiers::NONE);
     frames(&mut harness, 2);
     assert!(harness.state().detail_state().hidden);
@@ -314,6 +315,7 @@ fn a_send_bar_drags_and_its_menu_has_pre_fader_and_learn() {
     let right = ui_driver::click_events(bar.center(), PointerButton::Secondary, Modifiers::NONE, 1);
     play(&mut harness, right.clone());
     frames(&mut harness, 2);
+    assert_eq!(rects_of(&harness, "Add automation").len(), 1);
     click_exact(&mut harness, "Pre-fader");
     frames(&mut harness, 2);
     let pre = send(&harness, reverb).unwrap();
@@ -842,6 +844,7 @@ fn the_sliders_of_the_session_mixer_row_take_clicks() {
         play(&mut harness, right);
         frames(&mut harness, 2);
         assert!(shows_text(&harness, "MIDI learn"));
+        assert_eq!(rects_of(&harness, "Add automation").len(), 1);
         press_key(&mut harness, Key::Escape, Modifiers::NONE);
         frames(&mut harness, 2);
     }

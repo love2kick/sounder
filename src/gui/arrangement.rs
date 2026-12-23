@@ -57,8 +57,8 @@ use sounder_core::time::{
 };
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId};
 use sounder_model::{
-    AutomationLane, AutomationOwner, ClipId, ClipParams, GrooveAmounts, MIN_CLIP_TICKS,
-    Quantization, Section, TimelineClip, TimelineContent, TrackModel,
+    AutomationLane, AutomationOwner, AutomationTarget, ClipId, ClipParams, GrooveAmounts,
+    MIN_CLIP_TICKS, Quantization, Section, TimelineClip, TimelineContent, TrackModel,
 };
 
 use crate::controller::{ArrangePlace, GridPart};
@@ -71,7 +71,7 @@ use super::groups::{self, Order};
 use super::menus;
 use super::mixer::MeterDisplay;
 use super::theme::{Palette, on_color};
-use super::track_controls;
+use super::{View, track_controls};
 use crate::audio_edit::SliceMode;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -95,11 +95,18 @@ const OVERVIEW_HEIGHT: f32 = 22.0;
 const OVERVIEW_EDGE: f32 = 5.0;
 
 /// The default height of the clip row of a track in points.
-const ROW_HEIGHT: f32 = 56.0;
+pub(super) const ROW_HEIGHT: f32 = 56.0;
 
 /// The height of an automation lane of a track with the default height, and
 /// of the lanes of the return tracks and the master, in points.
 const LANE_HEIGHT: f32 = 46.0;
+
+/// The smallest height of an automation lane in points: a lower lane has no room
+/// to set a point.
+const MIN_LANE_HEIGHT: f32 = 30.0;
+
+/// The time in seconds that a lane keeps its mark after "Add automation".
+const LANE_MARK: f64 = 2.0;
 
 /// The smallest clip row height that shows the buttons of the track header.
 const BUTTONS_HEIGHT: f32 = 48.0;
@@ -351,6 +358,11 @@ pub struct ArrangementUi {
     rows: Vec<(TrackId, Rect)>,
     /// A drag of an automation point.
     lanes: LaneState,
+    /// The lane that the next frame scrolls into view and marks (see
+    /// [`Self::reveal_lane`]).
+    reveal: Option<(AutomationOwner, AutomationTarget)>,
+    /// The lane with a mark, and the time until which it has the mark.
+    pub(super) marked: Option<(AutomationOwner, AutomationTarget, f64)>,
     /// The timeline area of the last frame.
     pub(super) timeline: Rect,
     /// The top of the ruler of the last frame.
@@ -485,6 +497,8 @@ impl Default for ArrangementUi {
             notes: HashMap::new(),
             rows: Vec::new(),
             lanes: LaneState::default(),
+            reveal: None,
+            marked: None,
             timeline: Rect::NOTHING,
             ruler_top: 0.0,
             extra: Vec::new(),
@@ -878,6 +892,44 @@ impl ArrangementUi {
         self.frames.rects(self)
     }
 
+    /// Give the track header of a channel in the last frame: the place for the
+    /// window "Add automation". `None` if the header is not in the view.
+    pub fn header_rect(&self, channel: ChannelTarget) -> Option<Rect> {
+        let row = match channel {
+            ChannelTarget::Track(id) => self.rows.iter().find(|(track, _)| *track == id)?.1,
+            _ => {
+                let owner = AutomationOwner::of_channel(channel);
+                self.channel_rows.iter().find(|(o, _)| *o == owner)?.1
+            }
+        };
+        let column = Rect::from_x_y_ranges(
+            self.timeline.left() - self.header_width..=self.timeline.left(),
+            self.timeline.y_range(),
+        );
+        let header = row.intersect(column);
+        header.is_positive().then_some(header)
+    }
+
+    /// Show the lane of `target` in the next frame: scroll to it and mark it.
+    /// The rows of the return tracks and the master show for one of their lanes.
+    pub fn reveal_lane(&mut self, owner: AutomationOwner, target: AutomationTarget) {
+        self.reveal = Some((owner, target));
+        if owner.track().is_none() {
+            self.channel_lanes = Some(true);
+        }
+    }
+
+    /// Scroll so that the lane in `span` (its track, its top and its bottom, in
+    /// points from the top of the rows) is in the view, with its track if both fit.
+    fn scroll_to_lane(&mut self, [track, top, bottom]: [f32; 3]) {
+        let view = self.timeline.height();
+        let first = if bottom - track <= view { track } else { top };
+        if bottom > self.track_scroll + view {
+            self.track_scroll = bottom - view;
+        }
+        self.track_scroll = self.track_scroll.min(first);
+    }
+
     /// The selected clips: the main selection and the clips that Ctrl+click added.
     pub(super) fn selection(&self) -> Vec<ClipId> {
         self.selected
@@ -1129,6 +1181,13 @@ pub fn show(
         0.0
     };
     let max_scroll = (rows_height + notice - state.timeline.height()).max(0.0);
+    if let Some((owner, target)) = state.reveal.take()
+        && let Some(lane) = lane_span(controller, state, (&heights, &channels), owner, target)
+    {
+        let lane = lane.map(|y| y + frames.top());
+        state.scroll_to_lane(lane);
+        state.marked = Some((owner, target, ui.input(|i| i.time) + LANE_MARK));
+    }
     state.track_scroll = state.track_scroll.clamp(0.0, max_scroll);
     let mut top = state.timeline.top() - state.track_scroll + frames.top();
     state.rows = tracks
@@ -1336,6 +1395,7 @@ pub fn show(
         take_lanes(ui, controller, state, track, index, color, actions);
     }
     channel_lanes(ui, controller, state, actions);
+    mark_lane(ui, controller, state);
     dim_silent_rows(ui, controller, state);
     draw_range(ui, controller, state);
     draw_drag_preview(ui, state, controller);
@@ -1887,9 +1947,9 @@ fn row_timeline_rect(state: &ArrangementUi, index: usize) -> Rect {
 }
 
 /// The height of an automation lane of a track with the clip row height
-/// `row`: the lanes scale with the track.
+/// `row`: the lanes scale with the track, down to [`MIN_LANE_HEIGHT`].
 fn lane_height(row: f32) -> f32 {
-    LANE_HEIGHT * row / ROW_HEIGHT
+    (LANE_HEIGHT * row / ROW_HEIGHT).max(MIN_LANE_HEIGHT)
 }
 
 /// The height of a track with the clip row height `row`: the clip row, the
@@ -1905,7 +1965,12 @@ fn fit_height(room: f32, tracks: &[&TrackModel]) -> f32 {
     let takes: usize = tracks.iter().map(|t| t.takes.len()).sum();
     // Each row counts one time, each lane its part of a row.
     let rows = tracks.len() as f32 + lanes as f32 * LANE_HEIGHT / ROW_HEIGHT;
-    let height = (room - takes as f32 * TAKE_HEIGHT) / rows.max(1.0);
+    let room = room - takes as f32 * TAKE_HEIGHT;
+    let mut height = room / rows.max(1.0);
+    if lane_height(height) <= MIN_LANE_HEIGHT {
+        // The lanes stay at their smallest height: the rows share the rest.
+        height = (room - lanes as f32 * MIN_LANE_HEIGHT) / tracks.len().max(1) as f32;
+    }
     height.clamp(
         sounder_model::MIN_TRACK_HEIGHT,
         sounder_model::MAX_TRACK_HEIGHT,
@@ -2129,6 +2194,25 @@ fn channel_header(
         return;
     }
     ui.painter().rect_filled(row, 0.0, ui.visuals().panel_fill);
+    let header = ui
+        .interact(
+            row,
+            Id::unique(("arrangement channel header", owner)),
+            Sense::click(),
+        )
+        .hint(
+            "The automation of this channel. Click to show its devices, right-click for its menu",
+        );
+    if header.clicked() {
+        actions.push(Action::SelectChannel(owner.channel()));
+    }
+    header.context_menu(|ui| {
+        let ret = match owner {
+            AutomationOwner::Return(id) => controller.project().return_track(id),
+            _ => None,
+        };
+        menus::bus_menu(ui, controller, ret, View::Arrangement, actions);
+    });
     let name = match owner {
         AutomationOwner::Return(id) => controller
             .project()
@@ -2148,25 +2232,24 @@ fn channel_header(
         Vec2::new(28.0, 20.0),
     );
     ui.put(button, |ui: &mut Ui| {
-        ui.menu_button("A", |ui| {
-            ui.label(RichText::new("Add an automation lane").strong());
-            // The list of all targets is long: make it only while the menu is open.
-            let existing: Vec<_> = lanes.iter().map(|l| l.target).collect();
-            let targets = controller.automation_targets(owner.channel());
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
-                .show(ui, |ui| {
-                    for info in targets.iter().filter(|t| !existing.contains(&t.target)) {
-                        if ui.button(&info.name).clicked() {
-                            actions.push(Action::AddAutomationLane(owner, info.target));
-                            ui.close();
-                        }
-                    }
-                });
-        })
-        .response
-        .hint("Add an automation lane")
+        automation_button(ui, owner.channel(), actions)
     });
+}
+
+/// Show the button "A" that opens the window "Add automation" for `channel`.
+fn automation_button(
+    ui: &mut Ui,
+    channel: ChannelTarget,
+    actions: &mut Vec<Action>,
+) -> egui::Response {
+    let response = ui.button("A").hint(
+        "Add automation: find the volume, a knob of the instrument or a knob of an effect, and \
+         draw its changes along the song",
+    );
+    if response.clicked() {
+        actions.push(Action::ChooseAutomation(channel));
+    }
+    response
 }
 
 /// Show automation lanes that start at `top` in the timeline area. Each
@@ -2227,6 +2310,81 @@ fn automation_lanes(
             actions,
         );
     }
+}
+
+/// Give the top of the track, the top and the bottom of the lane of `target` in
+/// points from the top of the first row, or `None` if the lane does not show.
+/// `heights` and `channels` are the rows of the tracks and of the other channels.
+fn lane_span(
+    controller: &Controller,
+    state: &ArrangementUi,
+    (heights, channels): (&[f32], &[AutomationOwner]),
+    owner: AutomationOwner,
+    target: AutomationTarget,
+) -> Option<[f32; 3]> {
+    let project = controller.project();
+    let lanes = project.lanes(owner)?;
+    let number = lanes.iter().position(|lane| lane.target == target)? as f32;
+    let (track, row, height) = match owner.track() {
+        Some(id) => {
+            let index = project.track_index(id).filter(|_| !project.is_hidden(id))?;
+            let row = state.clip_row(index);
+            (heights[..index].iter().sum::<f32>(), row, lane_height(row))
+        }
+        None => {
+            let place = channels.iter().position(|o| *o == owner)?;
+            let before = channels[..place].iter();
+            let before: f32 = before.map(|o| channel_height(controller, *o)).sum();
+            (
+                heights.iter().sum::<f32>() + before,
+                CHANNEL_ROW,
+                LANE_HEIGHT,
+            )
+        }
+    };
+    let top = track + row + number * height;
+    Some([track, top, top + height])
+}
+
+/// Paint the frame of the marked lane (see [`ArrangementUi::reveal_lane`]) until
+/// its time ends. Then the window sleeps again.
+fn mark_lane(ui: &Ui, controller: &Controller, state: &mut ArrangementUi) {
+    let Some((owner, target, until)) = state.marked else {
+        return;
+    };
+    let left = until - ui.input(|i| i.time);
+    let lanes = controller.project().lanes(owner).unwrap_or_default();
+    let number = lanes.iter().position(|lane| lane.target == target);
+    let place = match owner.track() {
+        Some(id) => state
+            .rows
+            .iter()
+            .position(|(track, _)| *track == id)
+            .map(|index| {
+                let row = state.clip_row(index);
+                (state.rows[index].1.top() + row, lane_height(row))
+            }),
+        None => state
+            .channel_rows
+            .iter()
+            .find(|(o, _)| *o == owner)
+            .map(|(_, rect)| (rect.top() + CHANNEL_ROW, LANE_HEIGHT)),
+    };
+    let (Some(number), Some((top, height)), true) = (number, place, left > 0.0) else {
+        state.marked = None;
+        return;
+    };
+    let edges = (state.timeline.left(), state.timeline.right());
+    let rect = lane_rect_at(top, height, number, edges.0, edges.1);
+    let painter = ui.painter_at(state.timeline);
+    painter.rect_stroke(
+        rect,
+        2.0,
+        Palette::of_ui(ui).stroke(2.5, Palette::of_ui(ui).selected),
+        egui::StrokeKind::Inside,
+    );
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64(left));
 }
 
 /// Draw the row backgrounds and the bar and beat lines.
@@ -3124,7 +3282,9 @@ fn track_headers(
             state.selected_track = Some(track.id);
             actions.push(Action::SelectTrack(track.id));
         }
-        header.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+        header.context_menu(|ui| {
+            menus::track_menu(ui, controller, track, View::Arrangement, actions);
+        });
         ui.painter().rect_filled(visible, 0.0, fill);
         super::devices::accept_device_drop(
             ui,
@@ -3160,7 +3320,7 @@ fn track_headers(
                 Vec2::new(14.0, 18.0),
             );
             ui.scope_builder(egui::UiBuilder::new().max_rect(handle), |ui| {
-                super::mixer::drag_handle(ui, controller, track, actions);
+                super::mixer::drag_handle(ui, controller, track, View::Arrangement, actions);
             });
         }
         if height >= BUTTONS_HEIGHT {
@@ -3245,27 +3405,7 @@ fn track_headers(
             });
         });
         ui.put(button(101.0), |ui: &mut Ui| {
-            ui.menu_button("A", |ui| {
-                ui.label(RichText::new("Add an automation lane").strong());
-                // The list of all targets is long: make it only while the menu is open.
-                let existing: Vec<_> = track.automation.iter().map(|l| l.target).collect();
-                let targets = controller.automation_targets(track.id);
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for info in targets.iter().filter(|t| !existing.contains(&t.target)) {
-                            if ui.button(&info.name).clicked() {
-                                actions.push(Action::AddAutomationLane(
-                                    AutomationOwner::Track(track.id),
-                                    info.target,
-                                ));
-                                ui.close();
-                            }
-                        }
-                    });
-            })
-            .response
-            .hint("Add an automation lane")
+            automation_button(ui, ChannelTarget::Track(track.id), actions)
         });
         // The badge of the instrument after the buttons, in a small font:
         // the header is narrow.

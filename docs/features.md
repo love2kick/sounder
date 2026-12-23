@@ -46,7 +46,7 @@ works inside.
   group tracks with a frame in each view (drag a track into a group or out of it),
   side-chains, track delay, crossfader, freeze, flatten and bounce, also of a
   time range in place.
-- **Automation**: automation lanes, shapes, scale and stretch of points,
+- **Automation**: automation lanes (a search finds each parameter, each knob can add its lane), shapes, scale and stretch of points,
   automation recording, clip envelopes.
 - **Plugins**: CLAP and VST3 plugins with presets. Both show their own
   windows (Linux, X11). A plugin can run in a process of its own, so its crash does not stop Sounder.

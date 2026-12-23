@@ -14,6 +14,7 @@
 //! - The left edge shows the value scale. The time and the value show next
 //!   to a point or the line under the pointer, and next to a moved point.
 //! - An empty lane shows the value without automation as a dashed line.
+//! - A lane with fewer than two points tells how to add one.
 
 use eframe::egui::containers::menu::{MenuConfig, SubMenuButton};
 use eframe::egui::{
@@ -292,6 +293,11 @@ pub fn show_lane(
             4.0,
         ));
     }
+    if points.len() < 2 && drag.is_none() {
+        let y = points.first().map(|p| p.1).or(lane.base);
+        let line = y.map_or(rect.bottom(), |value| y_of(rect, scale, value));
+        start_help(ui, &painter, area, line, state.draw);
+    }
     // The value labels show while the pointer is on the lane: the scale then goes away.
     let pointer = ui.ctx().pointer_hover_pos().filter(|p| area.contains(*p));
     if pointer.is_none() && drag.is_none() {
@@ -371,6 +377,39 @@ fn shown_value(points: &[(f64, f32, f32)], tick: f64, hold: bool) -> Option<f32>
             .collect(),
     );
     envelope.value_at(tick, hold)
+}
+
+/// Tell in the middle of a lane without a curve how to add points. The text
+/// stands on the free side of the line at the height `line`.
+fn start_help(ui: &Ui, painter: &egui::Painter, area: Rect, line: f32, draw: bool) {
+    let text = if draw {
+        "Drag to draw points."
+    } else {
+        "Double-click to add a point. Drag a point to move it."
+    };
+    let font = super::label_font(ui.style());
+    let galley = painter.layout_no_wrap(
+        text.to_owned(),
+        font,
+        ui.visuals().widgets.inactive.text_color(),
+    );
+    // Both ends of the lane keep room for the value scale.
+    if galley.size().x + 100.0 > area.width() {
+        return;
+    }
+    let half = galley.size().y / 2.0 + 1.0;
+    let center = area.center().y;
+    let y = if (line - center).abs() > half {
+        center
+    } else if line > center {
+        line - half - 1.0
+    } else {
+        line + half + 1.0
+    };
+    let place = Rect::from_center_size(Pos2::new(area.center().x, y), galley.size());
+    if area.contains_rect(place) {
+        painter.galley(place.min, galley, Color32::PLACEHOLDER);
+    }
 }
 
 /// Draw the values of the top, the middle and the bottom of the lane at its left edge.
@@ -557,7 +596,7 @@ fn lane_background(
         "Draw mode: drag to draw points on the grid."
     } else {
         "Double-click to add a point. Drag a point to move it. Ctrl+click selects points, \
-         Shift+drag selects a range (right-click: shapes), Alt+drag on a segment bends it."
+         Shift+drag selects a range (right-click: ramps and shapes), Alt+drag on a segment bends it."
     };
     background.hint(if lane.overridden {
         format!("Off: a manual change overrides this lane. {help}")
@@ -585,11 +624,41 @@ const TIME_FACTORS: [(&str, f64); 5] = [
     ("× 2", 2.0),
 ];
 
-/// The context menu of a lane: the shapes, the scale and the stretch.
+/// The context menu of a lane: the ramps, the shapes, the scale and the stretch.
 fn lane_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions: &mut Vec<Action>) {
     let (owner, target) = (lane.owner, lane.target);
     let range = state.range_of(owner, target);
     let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
+    for (shape, hint) in [
+        (
+            AutomationShape::RampUp,
+            "Fade in: one line from the low to the high value over the selected range",
+        ),
+        (
+            AutomationShape::RampDown,
+            "Fade out: one line from the high to the low value over the selected range",
+        ),
+    ] {
+        let item = ui.add_enabled(range.is_some(), egui::Button::new(shape.name()));
+        if item.clicked()
+            && let Some(range) = range
+        {
+            // The indexes of the points change. The range stays for the next shape.
+            state.selection = None;
+            let edit = ShapeEdit {
+                shape,
+                range,
+                cycle: quarter,
+                values: None,
+            };
+            actions.push(Action::AutomationShape(owner, target, edit));
+            ui.close();
+        }
+        item.hint(hint).why(format!(
+            "{}: select a range first (Shift+drag on the lane)",
+            shape.name()
+        ));
+    }
     ui.add_enabled_ui(range.is_some(), |ui| {
         ui.menu_button("Shape", |ui| {
             let Some(range) = range else {
@@ -600,16 +669,12 @@ fn lane_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions: &
                 ui.label(format!("{low} to {high}"))
                     .hint("The values of the shape: the lowest and the highest value of the range");
             }
-            for shape in AutomationShape::ALL {
+            for shape in AutomationShape::ALL.into_iter().filter(|s| s.repeats()) {
                 let cycle = lane.cycle.unwrap_or(quarter);
-                let hint = if shape.repeats() {
-                    format!(
-                        "One cycle is one step of the Snap: {} beats",
-                        ((cycle / quarter) * 1_000.0).round() / 1_000.0
-                    )
-                } else {
-                    "One line over the range".to_owned()
-                };
+                let hint = format!(
+                    "One cycle is one step of the Snap: {} beats",
+                    ((cycle / quarter) * 1_000.0).round() / 1_000.0
+                );
                 if ui.button(shape.name()).hint(hint).clicked() {
                     // The indexes of the points change. The range stays for the next shape.
                     state.selection = None;

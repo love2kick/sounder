@@ -1,0 +1,593 @@
+//! The parameters of a channel that automation can change, in groups: the
+//! mixer, the instrument and each device, also the devices in rack chains.
+//!
+//! The chooser of "Add automation" and the target menu of the modulators use
+//! the same groups. A group marks its usual parameters (see
+//! [`super::usual_params`]) and the parameters that have a lane.
+//!
+//! The controller also knows the parameter of each channel that the user
+//! moved last ([`Controller::last_moved`]): this is most often the parameter
+//! that the user wants to automate.
+
+use std::borrow::Cow;
+
+use sounder_dsp::ParamInfo;
+use sounder_engine::{
+    ChannelTarget, DeviceId, InstrumentKind, instrument_model_params, model_params,
+    param_changes_latency,
+};
+use sounder_model::automation::lane;
+use sounder_model::rack::{MACROS, RackModel};
+use sounder_model::{
+    AutomationOwner, AutomationTarget, DeviceModel, InstrumentModel, LearnTarget, PluginRef,
+};
+
+use super::usual_params::{self, USUAL_MAX};
+use super::{Controller, ValueScale};
+
+/// The part of a channel that a parameter belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChannelPart {
+    /// The volume, the pan, the mute, the sends and the crossfader.
+    Mixer,
+    /// The instrument of the track.
+    Instrument,
+    /// A device of the chain or of a rack chain.
+    Device(DeviceId),
+}
+
+/// The mark of a parameter that people automate often.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usual {
+    /// The place in the usual parameters of the device, from 0.
+    pub rank: usize,
+    /// A plain word for a beginner, for example `brightness`, or an empty text.
+    pub word: &'static str,
+}
+
+/// One parameter that automation can change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomationParam {
+    /// The parameter.
+    pub target: AutomationTarget,
+    /// The name in its group, for example `Cutoff`.
+    pub name: Cow<'static, str>,
+    /// The section of the device, for example `Filter`, or an empty text.
+    pub section: &'static str,
+    /// The mark of a usual parameter, or `None`.
+    pub usual: Option<Usual>,
+    /// The value scale.
+    pub scale: ValueScale,
+    /// Tells if the arrangement has a lane for the parameter.
+    pub has_lane: bool,
+}
+
+/// The parameters of one part of a channel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomationGroup {
+    /// The part.
+    pub part: ChannelPart,
+    /// The name for people, for example `Mixer` or `Filter 2`.
+    pub name: String,
+    /// The rack chains around a device, for example `Audio rack › Chain 1`, or `None`.
+    pub place: Option<String>,
+    /// The parameters in the order of the device.
+    pub params: Vec<AutomationParam>,
+}
+
+impl Controller {
+    /// Give all parameters of a channel that automation can change, in groups:
+    /// the mixer, the instrument, then each device. A device in a rack chain
+    /// follows its rack.
+    ///
+    /// The drum pad chains are not in the list: they cannot have a lane.
+    pub fn automation_groups(&self, channel: impl Into<ChannelTarget>) -> Vec<AutomationGroup> {
+        let channel = channel.into();
+        let Some(devices) = self.project.devices(channel) else {
+            return Vec::new();
+        };
+        let owner = AutomationOwner::of_channel(channel);
+        let lanes = self.project.lanes(owner).unwrap_or_default();
+        let has_lane = |target| lane(lanes, target).is_some();
+        let mut groups = vec![self.mixer_group(channel, &has_lane)];
+        let track = match channel {
+            ChannelTarget::Track(id) => self.project.track(id),
+            _ => None,
+        };
+        if let Some(instrument) = track.and_then(|t| t.instrument.as_ref()) {
+            groups.push(instrument_group(instrument, &has_lane));
+            if let Some(rack) = &instrument.rack {
+                self.chain_groups(rack, instrument.name(), &has_lane, &mut groups);
+            }
+        }
+        for device in devices {
+            self.device_groups(device, None, &has_lane, &mut groups);
+        }
+        groups.retain(|group| !group.params.is_empty());
+        groups
+    }
+
+    /// Give the group of the mixer of a channel.
+    fn mixer_group(
+        &self,
+        channel: ChannelTarget,
+        has_lane: &impl Fn(AutomationTarget) -> bool,
+    ) -> AutomationGroup {
+        let mut targets: Vec<(AutomationTarget, Cow<'static, str>)> = vec![
+            (AutomationTarget::Volume, "Volume".into()),
+            (AutomationTarget::Pan, "Pan".into()),
+            (AutomationTarget::Mute, "Mute".into()),
+        ];
+        match channel {
+            ChannelTarget::Master => {
+                targets.push((AutomationTarget::Crossfader, "Crossfader".into()));
+            }
+            ChannelTarget::Track(_) => targets.extend(self.project.returns().iter().map(|r| {
+                let name = format!("Send to {}", r.name);
+                (AutomationTarget::Send(r.id), name.into())
+            })),
+            ChannelTarget::Return(_) => {}
+        }
+        let params = targets.into_iter().enumerate();
+        AutomationGroup {
+            part: ChannelPart::Mixer,
+            name: "Mixer".to_owned(),
+            place: None,
+            params: params
+                .map(|(rank, (target, name))| AutomationParam {
+                    target,
+                    name,
+                    section: "",
+                    usual: Some(Usual { rank, word: "" }),
+                    scale: match target {
+                        AutomationTarget::Pan | AutomationTarget::Crossfader => ValueScale::Pan,
+                        AutomationTarget::Mute => ValueScale::Toggle,
+                        _ => ValueScale::Gain,
+                    },
+                    has_lane: has_lane(target),
+                })
+                .collect(),
+        }
+    }
+
+    /// Add the group of `device` in the rack chain `place`, and the groups of
+    /// the devices in its own chains.
+    fn device_groups(
+        &self,
+        device: &DeviceModel,
+        place: Option<&str>,
+        has_lane: &impl Fn(AutomationTarget) -> bool,
+        groups: &mut Vec<AutomationGroup>,
+    ) {
+        let infos = model_params(device);
+        let names = own_names(device.rack.as_deref(), device.patch.as_deref());
+        let usual = usual_marks(
+            infos,
+            usual_params::device(device.kind),
+            device.plugin.as_ref(),
+        );
+        let params = infos.iter().enumerate();
+        let name = self.device_label(device.id);
+        groups.push(AutomationGroup {
+            part: ChannelPart::Device(device.id),
+            place: place.map(str::to_owned),
+            params: params
+                .filter(|(index, _)| !param_changes_latency(device.kind, *index))
+                .map(|(index, info)| {
+                    let target = AutomationTarget::Device(device.id, index);
+                    AutomationParam {
+                        target,
+                        name: names(index).unwrap_or(info.name.into()),
+                        section: info.group,
+                        usual: usual_at(&usual, index),
+                        scale: ValueScale::Param(info),
+                        has_lane: has_lane(target),
+                    }
+                })
+                .collect(),
+            name: name.clone(),
+        });
+        if let Some(rack) = &device.rack {
+            let place = place.map_or_else(|| name.clone(), |place| format!("{place} › {name}"));
+            self.chain_groups(rack, &place, has_lane, groups);
+        }
+    }
+
+    /// Add the groups of the devices in the chains of `rack`.
+    fn chain_groups(
+        &self,
+        rack: &RackModel,
+        place: &str,
+        has_lane: &impl Fn(AutomationTarget) -> bool,
+        groups: &mut Vec<AutomationGroup>,
+    ) {
+        for chain in &rack.chains {
+            let place = format!("{place} › {}", chain.name);
+            for device in &chain.devices {
+                self.device_groups(device, Some(&place), has_lane, groups);
+            }
+        }
+    }
+
+    /// Give the parameter of a channel that the user moved last with the mouse,
+    /// the keys, a MIDI controller or the window of a plugin, or `None`.
+    ///
+    /// Automation, agents and the load of a project do not count. A mute does
+    /// not count too: people mute tracks while they listen. The project file
+    /// does not keep it.
+    pub fn last_moved(&self, channel: ChannelTarget) -> Option<AutomationTarget> {
+        let target = *self.automation.moved.get(&channel)?;
+        self.target_info(channel, target).map(|_| target)
+    }
+
+    /// Keep `target` as the parameter of `channel` that the user moved last.
+    pub(super) fn note_moved(&mut self, channel: ChannelTarget, target: AutomationTarget) {
+        if !self.agent_editing && target != AutomationTarget::Mute {
+            self.automation.moved.insert(channel, target);
+        }
+    }
+
+    /// Give the channel and the target of the lane of a control, or `None`
+    /// for a control that is not a parameter (a solo button, a clip).
+    ///
+    /// # Errors
+    ///
+    /// Gives the reason if the parameter cannot have a lane.
+    pub fn automation_place(
+        &self,
+        control: LearnTarget,
+    ) -> Option<Result<(ChannelTarget, AutomationTarget), &'static str>> {
+        let (channel, target) = self.learn_parameter(control)?;
+        if self.target_info(channel, target).is_some() {
+            return Some(Ok((channel, target)));
+        }
+        let latency = match target {
+            AutomationTarget::Device(id, index) => self
+                .project
+                .device(id)
+                .is_some_and(|device| param_changes_latency(device.kind, index)),
+            _ => false,
+        };
+        Some(Err(if latency {
+            "This knob changes the latency of the device: it cannot move while the song plays."
+        } else {
+            "This device is in the chain of a drum pad: these devices have no automation. Put \
+             the device after the drum machine."
+        }))
+    }
+
+    /// Tell if the arrangement has a lane for `target` of `channel`.
+    pub fn has_automation_lane(&self, channel: ChannelTarget, target: AutomationTarget) -> bool {
+        let lanes = self.project.lanes(AutomationOwner::of_channel(channel));
+        lanes.is_some_and(|lanes| lane(lanes, target).is_some())
+    }
+
+    /// Give the devices of a channel in the order of their numbers: first the
+    /// chain, then the devices in the rack chains.
+    pub(super) fn numbered_devices(&self, channel: ChannelTarget) -> Vec<&DeviceModel> {
+        /// Add the devices of all chains of `rack`, also of racks in it.
+        fn chains<'a>(rack: &'a RackModel, list: &mut Vec<&'a DeviceModel>) {
+            for device in rack.chains.iter().flat_map(|chain| &chain.devices) {
+                list.push(device);
+                if let Some(rack) = &device.rack {
+                    chains(rack, list);
+                }
+            }
+        }
+        let devices = self.project.devices(channel).unwrap_or_default();
+        let mut list: Vec<&DeviceModel> = devices.iter().collect();
+        if let ChannelTarget::Track(id) = channel {
+            let instrument = self.project.track(id).and_then(|t| t.instrument.as_ref());
+            if let Some(rack) = instrument.and_then(|i| i.rack.as_ref()) {
+                chains(rack, &mut list);
+            }
+        }
+        for rack in devices.iter().filter_map(|device| device.rack.as_ref()) {
+            chains(rack, &mut list);
+        }
+        list
+    }
+}
+
+/// Give the group of the instrument of a track.
+fn instrument_group(
+    instrument: &InstrumentModel,
+    has_lane: &impl Fn(AutomationTarget) -> bool,
+) -> AutomationGroup {
+    let infos = instrument_model_params(instrument);
+    let names = own_names(instrument.rack.as_deref(), instrument.patch.as_deref());
+    let usual = usual_marks(
+        infos,
+        usual_params::instrument(instrument.kind),
+        instrument.plugin.as_ref(),
+    );
+    let params = infos.iter().enumerate();
+    AutomationGroup {
+        part: ChannelPart::Instrument,
+        name: instrument.name().to_owned(),
+        place: None,
+        params: params
+            .map(|(index, info)| {
+                let target = AutomationTarget::Instrument(index);
+                AutomationParam {
+                    target,
+                    name: names(index).unwrap_or(info.name.into()),
+                    section: if instrument.kind == InstrumentKind::Drums {
+                        pad_section(info.name)
+                    } else {
+                        info.group
+                    },
+                    usual: usual_at(&usual, index),
+                    scale: ValueScale::Param(info),
+                    has_lane: has_lane(target),
+                }
+            })
+            .collect(),
+    }
+}
+
+/// Give the function that names the macros of a rack and the knobs of a patch
+/// with the names of the user.
+fn own_names<'a>(
+    rack: Option<&'a RackModel>,
+    patch: Option<&'a sounder_patch::Patch>,
+) -> impl Fn(usize) -> Option<Cow<'static, str>> + 'a {
+    move |index| match (rack, patch) {
+        (Some(rack), _) if index < MACROS => Some(rack.macro_name(index).into()),
+        (None, Some(patch)) => Some(patch.knob_name(index).into()),
+        _ => None,
+    }
+}
+
+/// Give the section of a parameter of the drum machine: `Pad 12` for
+/// `Pad 12 Tune`, or an empty text for the parameters of the full machine.
+fn pad_section(name: &'static str) -> &'static str {
+    let Some(rest) = name.strip_prefix("Pad ") else {
+        return "";
+    };
+    let number = rest.find(' ').unwrap_or(rest.len());
+    &name[..name.len() - rest.len() + number]
+}
+
+/// Give the usual parameters of a device as index and mark, in their order.
+///
+/// They come from `table`. A Sounder synth has its own table. Another plugin
+/// gives the favorites of the user, else its first continuous parameters: a
+/// plugin then always shows that automation can move it.
+fn usual_marks(
+    infos: &[ParamInfo],
+    table: usual_params::Usual,
+    plugin: Option<&PluginRef>,
+) -> Vec<(usize, Usual)> {
+    let of_table = |table: usual_params::Usual| -> Vec<(usize, &'static str)> {
+        let entries = table.iter();
+        entries
+            .filter_map(|(name, word)| {
+                let index = infos.iter().position(|info| info.name == *name)?;
+                Some((index, *word))
+            })
+            .collect()
+    };
+    let without_words = |indices: Vec<usize>| indices.into_iter().map(|i| (i, "")).collect();
+    let found: Vec<(usize, &'static str)> = match plugin {
+        None => of_table(table),
+        Some(plugin) if !plugin.favorites.is_empty() => without_words(plugin.favorite_indices()),
+        Some(plugin) => match usual_params::plugin(&plugin.id) {
+            Some(table) => of_table(table),
+            None => without_words(
+                (0..infos.len())
+                    .filter(|index| infos[*index].steps.is_empty())
+                    .take(USUAL_MAX)
+                    .collect(),
+            ),
+        },
+    };
+    let ranks = found.into_iter().enumerate();
+    ranks
+        .map(|(rank, (index, word))| (index, Usual { rank, word }))
+        .collect()
+}
+
+/// Give the mark of parameter `index`, or `None`.
+fn usual_at(marks: &[(usize, Usual)], index: usize) -> Option<Usual> {
+    let mark = marks.iter().find(|(i, _)| *i == index);
+    mark.map(|(_, usual)| *usual)
+}
+
+#[cfg(test)]
+mod tests {
+    use sounder_engine::{DeviceKind, TrackId};
+    use sounder_model::{ChainRef, RackOwner};
+
+    use super::*;
+    use crate::controller::{DeviceChoice, InstrumentChoice, NewTrack, offline_controller};
+
+    /// Make a controller with a track of the built-in synth.
+    fn synth_track() -> (Controller, TrackId) {
+        let mut c = offline_controller();
+        c.new_project();
+        let synth = InstrumentChoice::Builtin(InstrumentKind::Synth2);
+        let track = c.add_track(NewTrack::Midi(Some(synth)), None).unwrap();
+        (c, track)
+    }
+
+    fn insert(c: &mut Controller, channel: ChannelTarget, kind: DeviceKind) -> DeviceId {
+        c.insert_device(channel, None, &DeviceChoice::Builtin(kind))
+            .unwrap()
+    }
+
+    fn param(groups: &[AutomationGroup], target: AutomationTarget) -> Option<&AutomationParam> {
+        let mut params = groups.iter().flat_map(|group| &group.params);
+        params.find(|param| param.target == target)
+    }
+
+    /// AU-1: the groups have the parts in their order, two equal devices get a
+    /// number, and a device in a rack chain follows its rack with its place.
+    #[test]
+    fn the_groups_have_all_parts_with_their_numbers_and_places() {
+        let (mut c, track) = synth_track();
+        let channel = ChannelTarget::Track(track);
+        let first = insert(&mut c, channel, DeviceKind::Eq);
+        let rack = insert(&mut c, channel, DeviceKind::AudioRack);
+        let owner = RackOwner::Device(rack);
+        if c.project().rack(owner).unwrap().chains.is_empty() {
+            c.add_rack_chain(owner).unwrap();
+        }
+        let chain = ChainRef::Rack(rack, 0);
+        let eq = DeviceChoice::Builtin(DeviceKind::Eq);
+        let inner = c.insert_chain_device(chain, None, &eq).unwrap();
+        c.rename_macro(owner, 1, "Dirt").unwrap();
+
+        let groups = c.automation_groups(track);
+        let parts: Vec<ChannelPart> = groups.iter().map(|g| g.part).collect();
+        let devices = [first, rack, inner].map(ChannelPart::Device);
+        assert_eq!(parts[..2], [ChannelPart::Mixer, ChannelPart::Instrument]);
+        assert_eq!(parts[2..], devices);
+        assert_eq!(groups[2].name, "EQ");
+        assert_eq!(groups[4].name, "EQ 2");
+        assert_eq!(groups[2].place, None);
+        let place = groups[4].place.as_deref().unwrap();
+        assert!(place.starts_with(&groups[3].name), "{place}");
+        let dirt = param(&groups, AutomationTarget::Device(rack, 1)).unwrap();
+        assert_eq!(dirt.name, "Dirt");
+        // Each parameter of the list can really have a lane, with the same scale.
+        for channel in [channel, ChannelTarget::Master] {
+            for param in c.automation_groups(channel).iter().flat_map(|g| &g.params) {
+                let info = c.target_info(channel, param.target);
+                assert_eq!(info.map(|i| i.scale), Some(param.scale), "{param:?}");
+            }
+        }
+        assert_eq!(
+            c.automation_groups(ChannelTarget::Master)[0].params[3].name,
+            "Crossfader"
+        );
+    }
+
+    /// AU-1: a lane marks its parameter, at the track and at the master.
+    #[test]
+    fn a_lane_marks_its_parameter() {
+        let (mut c, track) = synth_track();
+        for channel in [ChannelTarget::Track(track), ChannelTarget::Master] {
+            let owner = AutomationOwner::of_channel(channel);
+            let volume = AutomationTarget::Volume;
+            assert!(!c.has_automation_lane(channel, volume));
+            c.add_automation_lane(owner, volume).unwrap();
+            assert!(c.has_automation_lane(channel, volume));
+            let groups = c.automation_groups(channel);
+            assert!(param(&groups, volume).unwrap().has_lane);
+            assert!(!param(&groups, AutomationTarget::Pan).unwrap().has_lane);
+        }
+    }
+
+    /// AU-1: only a move of the user on this channel counts as "last moved".
+    #[test]
+    fn the_last_moved_parameter_is_from_the_user() {
+        let (mut c, track) = synth_track();
+        let channel = ChannelTarget::Track(track);
+        assert_eq!(c.last_moved(channel), None);
+        c.set_instrument_param(track, 0, 0.5).unwrap();
+        let first = Some(AutomationTarget::Instrument(0));
+        assert_eq!(c.last_moved(channel), first);
+        assert_eq!(c.last_moved(ChannelTarget::Master), None);
+        c.set_channel(channel, sounder_engine::ChannelParam::Mute(true))
+            .unwrap();
+        assert_eq!(c.last_moved(channel), first, "a mute does not count");
+        c.agent_editing = true;
+        c.set_instrument_param(track, 1, 0.5).unwrap();
+        c.agent_editing = false;
+        assert_eq!(c.last_moved(channel), first, "an agent does not count");
+        let eq = insert(&mut c, channel, DeviceKind::Eq);
+        c.set_device_param(eq, 0, 200.0).unwrap();
+        assert_eq!(c.last_moved(channel), Some(AutomationTarget::Device(eq, 0)));
+        c.remove_device(eq).unwrap();
+        assert_eq!(c.last_moved(channel), None, "the device is gone");
+        c.set_instrument_param(track, 0, 0.6).unwrap();
+        c.new_project();
+        assert_eq!(c.last_moved(channel), None, "a new project");
+    }
+
+    /// AU-4: a control gives its lane or the reason why it has none.
+    #[test]
+    fn a_control_gives_its_lane_or_the_reason() {
+        let (mut c, track) = synth_track();
+        let channel = ChannelTarget::Track(track);
+        let place = c.automation_place(LearnTarget::Instrument(track, 0));
+        assert_eq!(place, Some(Ok((channel, AutomationTarget::Instrument(0)))));
+        assert_eq!(c.automation_place(LearnTarget::SceneUp), None);
+
+        let mut latency = 0;
+        for kind in DeviceKind::ALL {
+            let changes = (0..sounder_engine::device_params(kind).len())
+                .find(|index| param_changes_latency(kind, *index));
+            let Some(index) = changes else { continue };
+            let id = insert(&mut c, channel, kind);
+            let reason = c.automation_place(LearnTarget::Device(id, index));
+            assert!(reason.unwrap().unwrap_err().contains("latency"), "{kind:?}");
+            let target = AutomationTarget::Device(id, index);
+            assert!(param(&c.automation_groups(track), target).is_none());
+            latency += 1;
+        }
+        assert!(latency > 0);
+
+        let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
+        let drums = c.add_track(NewTrack::Midi(Some(drums)), None).unwrap();
+        let filter = DeviceChoice::Builtin(DeviceKind::Filter);
+        let pad = c
+            .insert_chain_device(ChainRef::Pad(drums, 0), None, &filter)
+            .unwrap();
+        let reason = c.automation_place(LearnTarget::Device(pad, 0));
+        assert!(reason.unwrap().unwrap_err().contains("drum pad"));
+        let groups = c.automation_groups(drums);
+        assert!(groups.iter().all(|g| g.part != ChannelPart::Device(pad)));
+        assert!(groups[1].params.iter().any(|p| p.section == "Pad 12"));
+    }
+
+    #[test]
+    fn the_section_of_a_pad_is_its_number() {
+        assert_eq!(pad_section("Pad 12 Tune"), "Pad 12");
+        assert_eq!(pad_section("Pad 3"), "Pad 3");
+        assert_eq!(pad_section("Volume"), "");
+    }
+
+    /// AU-1: a plugin shows its favorites, else its first continuous parameters.
+    #[test]
+    fn the_usual_parameters_of_a_plugin_are_its_favorites() {
+        let param = |id: u32, steps: &[&str]| sounder_model::PluginParam {
+            id,
+            name: format!("P{id}"),
+            min: 0.0,
+            max: 1.0,
+            default: 0.0,
+            stepped: !steps.is_empty(),
+            steps: steps.iter().map(|s| (*s).to_owned()).collect(),
+            unit: String::new(),
+            module: String::new(),
+        };
+        let mut plugin = PluginRef {
+            id: "org.example.test".into(),
+            name: "Test".into(),
+            vendor: String::new(),
+            version: String::new(),
+            params: vec![
+                param(0, &["Off", "On"]),
+                param(1, &[]),
+                param(2, &[]),
+                param(3, &[]),
+                param(4, &[]),
+            ],
+            state: None,
+            favorites: Vec::new(),
+            isolated: false,
+            format: Default::default(),
+        };
+        let indices = |plugin: &PluginRef| -> Vec<usize> {
+            let marks = usual_marks(sounder_engine::plugin_params(plugin), &[], Some(plugin));
+            marks.iter().map(|(index, _)| *index).collect()
+        };
+        assert_eq!(indices(&plugin), [1, 2, 3]);
+        plugin.favorites = vec![4, 0];
+        let mut favorites = indices(&plugin);
+        favorites.sort_unstable();
+        assert_eq!(favorites, [0, 4]);
+    }
+}

@@ -16,6 +16,7 @@
 //! stays and writes over the old points until the transport stops or the
 //! automation write turns off.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -192,6 +193,8 @@ pub(super) struct AutomationState {
     /// Tells if a touch keeps its last value until the stop (latch mode).
     pub latch: bool,
     pub touches: Vec<((AutomationOwner, AutomationTarget), Touch)>,
+    /// The parameter of each channel that the user moved last.
+    pub moved: HashMap<ChannelTarget, AutomationTarget>,
 }
 
 impl Controller {
@@ -384,41 +387,14 @@ impl Controller {
         })
     }
 
-    /// All targets of a channel that automation can change.
+    /// All targets of a channel that automation can change, in the order of
+    /// [`Self::automation_groups`].
     pub fn automation_targets(&self, channel: impl Into<ChannelTarget>) -> Vec<TargetInfo> {
         let channel = channel.into();
-        let Some(devices) = self.project.devices(channel) else {
-            return Vec::new();
-        };
-        let mut targets = vec![
-            AutomationTarget::Volume,
-            AutomationTarget::Pan,
-            AutomationTarget::Mute,
-        ];
-        if channel == ChannelTarget::Master {
-            targets.push(AutomationTarget::Crossfader);
-        }
-        if let ChannelTarget::Track(id) = channel
-            && let Some(model) = self.project.track(id)
-        {
-            targets.extend(
-                self.project
-                    .returns()
-                    .iter()
-                    .map(|r| AutomationTarget::Send(r.id)),
-            );
-            if let Some(instrument) = &model.instrument {
-                let count = instrument_model_params(instrument).len();
-                targets.extend((0..count).map(AutomationTarget::Instrument));
-            }
-        }
-        for device in devices {
-            let count = model_params(device).len();
-            targets.extend((0..count).map(|index| AutomationTarget::Device(device.id, index)));
-        }
-        targets
-            .into_iter()
-            .filter_map(|target| self.target_info(channel, target))
+        self.automation_groups(channel)
+            .iter()
+            .flat_map(|group| &group.params)
+            .filter_map(|param| self.target_info(channel, param.target))
             .collect()
     }
 
@@ -431,6 +407,19 @@ impl Controller {
         target: AutomationTarget,
     ) -> Option<f32> {
         let channel = channel.into();
+        let info = self.target_info(channel, target)?;
+        self.value_on(channel, target, info.scale)
+    }
+
+    /// Give the value of a target like [`Self::target_value`], with the `scale` that
+    /// the caller knows (see [`super::AutomationParam::scale`]). This is fast for a
+    /// plugin with many parameters: [`Self::target_info`] reads all of them.
+    pub fn value_on(
+        &self,
+        channel: ChannelTarget,
+        target: AutomationTarget,
+        scale: ValueScale,
+    ) -> Option<f32> {
         let mixer = match channel {
             ChannelTarget::Track(id) => self.project.track(id).map(|t| t.channel),
             ChannelTarget::Return(id) => self.project.return_track(id).map(|r| r.channel),
@@ -440,7 +429,6 @@ impl Controller {
             ChannelTarget::Track(id) => self.project.track(id),
             _ => None,
         };
-        let info = self.target_info(channel, target)?;
         let value = match target {
             AutomationTarget::Volume => Some(mixer.volume),
             AutomationTarget::Pan => Some(mixer.pan),
@@ -461,12 +449,12 @@ impl Controller {
                 track?.instrument.as_ref()?.params.get(index).copied()
             }
         };
-        let value = match (value, info.scale) {
+        let value = match (value, scale) {
             (Some(value), _) => value,
             (None, ValueScale::Param(param)) => param.default,
             (None, _) => return None,
         };
-        Some(info.scale.clamp(value))
+        Some(scale.clamp(value))
     }
 
     /// Add a lane for a target with one point at the start: a flat line at
@@ -713,6 +701,7 @@ impl Controller {
         let Some(info) = self.target_info(channel, target) else {
             return;
         };
+        self.note_moved(channel, target);
         if self.automation.write && self.settings.playing {
             self.write_automation(channel, target, value);
             return;

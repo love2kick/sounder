@@ -24,7 +24,7 @@ use super::strip::larger;
 use crate::controller::LearnTarget;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
-use crate::gui::{knob_link, label_font, session, small_mono};
+use crate::gui::{automation_chooser, knob_link, label_font, session, small_mono};
 
 /// The part of a drag with Shift that changes the value.
 const FINE: f32 = 0.1;
@@ -253,6 +253,7 @@ pub(super) fn send_bar(
             actions.push(set(db, pre));
         }
         ui.separator();
+        automation_chooser::menu_item(ui, controller, Some(learn), actions);
         session::learn_items(ui, controller, learn, "MIDI learn", actions);
     });
 }
@@ -318,6 +319,7 @@ pub(super) fn pan_bar(
             actions.push(set(new));
         }
         ui.separator();
+        automation_chooser::menu_item(ui, controller, Some(learn), actions);
         session::learn_items(ui, controller, learn, "MIDI learn", actions);
     });
 }

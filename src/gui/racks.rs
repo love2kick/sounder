@@ -13,9 +13,9 @@ use sounder_model::{
 use super::actions::Action;
 use super::mod_kit::KitView;
 use super::params::{self, MacroSource, ParamTarget};
-use super::{layouts, menus};
+use super::{automation_chooser, layouts, menus};
 use crate::controller::mods::ModOwner;
-use crate::controller::{ChainChange, Controller, Place};
+use crate::controller::{ChainChange, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 
 /// Show the chains of a rack under the rack knobs. `midi` tells if the rack is a MIDI rack.
@@ -436,6 +436,10 @@ fn macro_row(
                 &sounder_ui::knob::KnobStyle::Ring,
             )
             .hint("A macro of the rack. Drag to change it, double-click for 0. Right-click a knob of the instrument to map it.");
+            response.context_menu(|ui| {
+                let control = LearnTarget::Instrument(track, index);
+                automation_chooser::menu_item(ui, controller, Some(control), actions);
+            });
             if response.double_clicked() {
                 actions.push(Action::InstrumentParam(track, index, 0.0));
             } else if response.dragged() {
@@ -573,4 +577,38 @@ fn effects(
         |choice| Action::InsertChainDevice(chain, position, choice),
         actions,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use sounder_engine::InstrumentKind;
+
+    use super::*;
+    use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+
+    /// AU-4: a macro of an instrument rack has the item "Add automation".
+    #[test]
+    fn a_macro_of_the_rack_can_get_a_lane() {
+        let mut c = offline_controller();
+        let rack = InstrumentChoice::Builtin(InstrumentKind::Rack);
+        let track = c.add_track(NewTrack::Midi(Some(rack)), None).unwrap();
+        let instrument = c.project().track(track).unwrap().instrument.clone();
+        let rack = instrument.unwrap().rack.unwrap();
+        let mut harness = Harness::new_ui_state(
+            |ui, actions| macro_row(ui, &c, track, &rack, actions),
+            Vec::new(),
+        );
+        harness.get_by_label(&rack.macro_name(2)).click_secondary();
+        harness.run();
+        harness.get_by_label("Add automation").click();
+        harness.run();
+        let target = sounder_model::AutomationTarget::Instrument(2);
+        let channel = sounder_engine::ChannelTarget::Track(track);
+        assert_eq!(
+            harness.state().as_slice(),
+            [Action::ShowAutomation(channel, target)]
+        );
+    }
 }

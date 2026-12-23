@@ -13,6 +13,7 @@ use sounder_engine::{ChannelTarget, DeviceKind, InstrumentKind, TrackId};
 use sounder_model::{DeviceModel, TrackModel};
 use sounder_plugin::Owner;
 
+use super::View;
 use super::actions::{Action, RoutingAction};
 use super::devices::plugin_menu;
 use crate::controller::{
@@ -77,13 +78,20 @@ pub fn clickable(ui: &mut Ui, id_salt: impl AsIdSalt, contents: impl FnOnce(&mut
 }
 
 /// Show the menu of a track: insert tracks, duplicate, delete, rename and color.
+///
+/// `view` is the view with the menu. Only the Arrangement has "Add automation…".
 pub fn track_menu(
     ui: &mut Ui,
     controller: &Controller,
     track: &TrackModel,
+    view: View,
     actions: &mut Vec<Action>,
 ) {
     ui.label(RichText::new(format!("{} {}", track.id, track.name)).strong());
+    if view == View::Arrangement {
+        automation_item(ui, ChannelTarget::Track(track.id), actions);
+        ui.separator();
+    }
     new_track_items(ui, controller, Some(track.id), "Insert", actions);
     ui.separator();
     if ui.button("Duplicate track").clicked() {
@@ -139,6 +147,21 @@ pub fn track_menu(
     ui.separator();
     if ui.button("Delete the track").clicked() {
         actions.push(Action::RemoveTrack(track.id));
+        ui.close();
+    }
+}
+
+/// Show the item that opens the window "Add automation" for `channel`.
+fn automation_item(ui: &mut Ui, channel: ChannelTarget, actions: &mut Vec<Action>) {
+    if ui
+        .add(Button::new("Add automation…").shortcut_text("Ctrl+Alt+A"))
+        .hint(
+            "Find the volume, a knob of the instrument or a knob of an effect, and draw its \
+             changes along the song",
+        )
+        .clicked()
+    {
+        actions.push(Action::ChooseAutomation(channel));
         ui.close();
     }
 }
@@ -326,16 +349,22 @@ pub fn open_tab_item(ui: &mut Ui, text: &str, tab: ViewTab, actions: &mut Vec<Ac
     }
 }
 
-/// Show the menu of a return track (`Some`) or of the master (`None`).
+/// Show the menu of a return track (`Some`) or of the master (`None`) in `view`
+/// (see [`track_menu`]).
 pub fn bus_menu(
     ui: &mut Ui,
     controller: &Controller,
     ret: Option<&sounder_model::ReturnModel>,
+    view: View,
     actions: &mut Vec<Action>,
 ) {
     let target = ret.map_or(ChannelTarget::Master, |r| ChannelTarget::Return(r.id));
     let name = ret.map_or_else(|| "Master".to_owned(), |r| format!("{} {}", r.id, r.name));
     ui.label(RichText::new(name).strong());
+    if view == View::Arrangement {
+        automation_item(ui, target, actions);
+        ui.separator();
+    }
     ui.menu_button("Add effect", |ui| {
         effect_items(
             ui,

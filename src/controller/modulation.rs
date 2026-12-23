@@ -16,7 +16,8 @@ use sounder_model::rack::find_device;
 use sounder_model::{AutomationTarget, ChannelTarget, DeviceModel, LearnTarget};
 
 use super::Controller;
-use super::automation::{TargetInfo, ValueScale};
+use super::automation::ValueScale;
+use super::automation_groups::AutomationGroup;
 
 /// The amount of a target that the map mode makes.
 pub const MAP_AMOUNT: f32 = 0.5;
@@ -48,29 +49,22 @@ pub fn is_bipolar(device: &DeviceModel) -> bool {
     }
 }
 
-/// A group of targets for a new modulation: the mixer, the instrument or one device.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TargetGroup {
-    /// The name of the group, for example `Filter 2`.
-    pub name: String,
-    /// The targets with their names in the group, for example `Cutoff`.
-    pub targets: Vec<(AutomationTarget, String)>,
-}
-
 impl Controller {
     /// Give the name of a device for people: the name of its kind or its plugin.
-    /// From the second device with the same name in the chain of a channel, a
-    /// number follows: `LFO`, `LFO 2`. A device in a rack chain has no number.
+    /// From the second device with the same name on the channel, a number
+    /// follows: `LFO`, `LFO 2`. The devices of the chain come first, then the
+    /// devices in its rack chains. A device in a pad chain has no number.
     pub fn device_label(&self, device: DeviceId) -> String {
         let Some(model) = self.project.device(device) else {
             return "Device".to_owned();
         };
         let name = model.name();
-        let before = self
-            .project
-            .device_location(device)
-            .and_then(|(channel, position)| self.project.devices(channel)?.get(..position))
-            .map_or(0, |list| list.iter().filter(|d| d.name() == name).count());
+        let channel = self.project.device_channel(device);
+        let list = channel
+            .map(|c| self.numbered_devices(c))
+            .unwrap_or_default();
+        let position = list.iter().position(|d| d.id == device).unwrap_or(0);
+        let before = list[..position].iter().filter(|d| d.name() == name).count();
         match before {
             0 => name.to_owned(),
             n => format!("{name} {}", n + 1),
@@ -247,66 +241,22 @@ impl Controller {
     }
 
     /// Give the parameters that a modulator can move and that it does not move
-    /// yet, in groups: the mixer, the instrument, then each device.
-    pub fn modulation_groups(&self, device: DeviceId) -> Vec<TargetGroup> {
-        /// The part of a channel that a target belongs to.
-        #[derive(PartialEq)]
-        enum Part {
-            Mixer,
-            Instrument,
-            Device(DeviceId),
-        }
-        let mut last = None;
-        let mut groups: Vec<TargetGroup> = Vec::new();
-        for info in self.modulation_choices(device) {
-            let part = match info.target {
-                AutomationTarget::Device(id, _) => Part::Device(id),
-                AutomationTarget::Instrument(_) => Part::Instrument,
-                _ => Part::Mixer,
-            };
-            let name = match info.scale {
-                ValueScale::Param(param) => param.name.to_owned(),
-                _ => info.name.clone(),
-            };
-            if last.as_ref() != Some(&part) {
-                let group = match part {
-                    Part::Mixer => "Mixer".to_owned(),
-                    Part::Device(id) => self.device_label(id),
-                    // `Supernova: Cutoff` without the parameter.
-                    Part::Instrument => info
-                        .name
-                        .strip_suffix(name.as_str())
-                        .map_or("Instrument", |group| group.trim_end_matches(": "))
-                        .to_owned(),
-                };
-                groups.push(TargetGroup {
-                    name: group,
-                    targets: Vec::new(),
-                });
-                last = Some(part);
-            }
-            if let Some(group) = groups.last_mut() {
-                group.targets.push((info.target, name));
-            }
-        }
-        groups
-    }
-
-    /// Give the parameters that a modulator can move and that it does not move yet.
-    pub fn modulation_choices(&self, device: DeviceId) -> Vec<TargetInfo> {
+    /// yet, in the groups of [`Self::automation_groups`].
+    pub fn modulation_groups(&self, device: DeviceId) -> Vec<AutomationGroup> {
         let Ok(channel) = self.modulator_channel(device) else {
             return Vec::new();
         };
-        let used: Vec<AutomationTarget> = self
-            .project
-            .device(device)
-            .map(|d| d.modulation.iter().map(|m| m.target).collect())
-            .unwrap_or_default();
-        self.automation_targets(channel)
-            .into_iter()
-            .filter(|info| !used.contains(&info.target))
-            .filter(|info| self.check_modulation_target(channel, info.target).is_ok())
-            .collect()
+        let model = self.project.device(device);
+        let used = model.map_or(&[][..], |d| &d.modulation);
+        let mut groups = self.automation_groups(channel);
+        for group in &mut groups {
+            group.params.retain(|param| {
+                used.iter().all(|m| m.target != param.target)
+                    && self.check_modulation_target(channel, param.target).is_ok()
+            });
+        }
+        groups.retain(|group| !group.params.is_empty());
+        groups
     }
 
     /// Give the name of a target of a modulator for people, for example
@@ -371,6 +321,8 @@ impl Controller {
         match control {
             LearnTarget::Volume(channel) => Some((channel, AutomationTarget::Volume)),
             LearnTarget::Pan(channel) => Some((channel, AutomationTarget::Pan)),
+            LearnTarget::Mute(channel) => Some((channel, AutomationTarget::Mute)),
+            LearnTarget::Crossfader => Some((ChannelTarget::Master, AutomationTarget::Crossfader)),
             LearnTarget::Send(track, ret) => {
                 Some((ChannelTarget::Track(track), AutomationTarget::Send(ret)))
             }
@@ -513,16 +465,16 @@ mod tests {
             c.set_modulation(filter, AutomationTarget::Volume, Some(0.5))
                 .is_err()
         );
-        let choices = c.modulation_choices(lfo);
-        assert!(choices.iter().any(|i| i.target == AutomationTarget::Volume));
-        assert!(choices.iter().all(|i| i.target != AutomationTarget::Mute));
+        let offers = |c: &Controller, target| {
+            let groups = c.modulation_groups(lfo);
+            let mut params = groups.iter().flat_map(|g| &g.params);
+            params.any(|p| p.target == target)
+        };
+        assert!(offers(&c, AutomationTarget::Volume));
+        assert!(!offers(&c, AutomationTarget::Mute));
         c.set_modulation(lfo, AutomationTarget::Volume, Some(0.5))
             .unwrap();
-        assert!(
-            !c.modulation_choices(lfo)
-                .iter()
-                .any(|i| i.target == AutomationTarget::Volume)
-        );
+        assert!(!offers(&c, AutomationTarget::Volume));
     }
 
     #[test]
@@ -632,17 +584,15 @@ mod tests {
                 "LFO"
             ]
         );
-        assert_eq!(
-            groups[0].targets[0],
-            (AutomationTarget::Volume, "Volume".into())
-        );
+        let first = |group: usize| {
+            (
+                groups[group].params[0].target,
+                &*groups[group].params[0].name,
+            )
+        };
+        assert_eq!(first(0), (AutomationTarget::Volume, "Volume"));
         let cutoff = device_params(DeviceKind::Filter)[0].name;
-        assert_eq!(
-            groups[3].targets[0],
-            (AutomationTarget::Device(second, 0), cutoff.to_owned())
-        );
-        let count: usize = groups.iter().map(|g| g.targets.len()).sum();
-        assert_eq!(count, c.modulation_choices(lfo).len());
+        assert_eq!(first(3), (AutomationTarget::Device(second, 0), cutoff));
     }
 
     #[test]

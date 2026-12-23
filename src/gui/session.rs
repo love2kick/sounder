@@ -82,9 +82,9 @@ pub use record::{RecordPress, record_press};
 
 use super::actions::Action;
 use super::groups::{self, Order, Run, Runs};
-use super::menus;
 use super::theme::{GROUP_BACK, Palette};
 use super::track_controls;
+use super::{View, menus};
 use crate::controller::{ClipRef, Controller, GridPart, LearnTarget, Place};
 use crate::gui::info::Hint;
 
@@ -634,7 +634,15 @@ impl GroupFrames {
                 .set(*shape, egui::Shape::Vec(vec![back, frame]));
             let band = rect.with_max_y(rect.top() + groups::BAND - 1.0);
             let salt = ("session", run.places.start);
-            groups::band(ui, controller, (track, color), band, salt, actions);
+            groups::band(
+                ui,
+                controller,
+                (track, color),
+                band,
+                salt,
+                View::Session,
+                actions,
+            );
         }
         if let Some((column, target)) = self.target
             && let Some(run) = self
@@ -1673,7 +1681,7 @@ fn track_header(
                     .horizontal(|ui| {
                         let (bar, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
                         ui.painter().rect_filled(bar, 0.0, color);
-                        super::mixer::drag_handle(ui, controller, track, actions);
+                        super::mixer::drag_handle(ui, controller, track, View::Session, actions);
                         let left = ui.cursor().left();
                         ui.add(Label::new(text).truncate().selectable(false))
                             .hint("Click: select the track. Double-click: rename it. Right-click: the track menu.");
@@ -1697,7 +1705,7 @@ fn track_header(
     if response.clicked() {
         actions.push(Action::SelectTrack(track.id));
     }
-    response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+    response.context_menu(|ui| menus::track_menu(ui, controller, track, View::Session, actions));
     super::devices::accept_device_drop(
         ui,
         &response,

@@ -37,6 +37,7 @@ mod arrange_lines;
 mod arrange_undo_tests;
 pub use agent_marks::Fingerprints;
 mod automation;
+mod automation_groups;
 mod browser;
 mod clipboard;
 mod clips;
@@ -82,12 +83,16 @@ pub mod synth_edit;
 mod timeline;
 mod track_presets;
 mod tracks;
+mod usual_params;
 mod warp_queue;
 mod waves;
 mod zones;
 
 pub use arrange_lines::{ArrangeError, ArrangePlace, GridPart};
 pub use automation::{ClipRef, ValueScale};
+#[cfg(test)]
+pub use automation_groups::Usual;
+pub use automation_groups::{AutomationGroup, AutomationParam, ChannelPart};
 pub use browser::Place;
 pub use clipboard::{bars_text, clips_word};
 pub use clips::MAX_CLIP_BARS;

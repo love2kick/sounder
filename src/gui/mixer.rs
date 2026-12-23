@@ -39,7 +39,7 @@ use super::actions::Action;
 use super::groups::{self, BAND, Order, Run, Runs};
 use super::routing::PortNames;
 use super::theme::{GROUP_TINT, Palette};
-use super::{label_font, menus};
+use super::{View, label_font, menus};
 use crate::controller::{Controller, CpuLoad, NewTrack, Place};
 use crate::gui::info::Hint;
 use crate::settings::{
@@ -884,7 +884,15 @@ fn group_bands(
         ui.painter().rect_filled(back, 4.0, tint);
         let band = back.with_max_y(back.top() + BAND - 1.0);
         let salt = ("mixer", row[run.places.start].index);
-        if groups::band(ui, context.controller, (track, color), band, salt, actions) {
+        if groups::band(
+            ui,
+            context.controller,
+            (track, color),
+            band,
+            salt,
+            View::Mixer,
+            actions,
+        ) {
             // The band stays in the view, but the strip of the group can be out of it.
             mixer.reveal = Some(ChannelTarget::Track(track.id));
         }
@@ -1004,11 +1012,12 @@ pub struct TrackDrag(pub TrackId);
 /// Show a handle that drags a track to a new position.
 ///
 /// A click on the handle selects the track and a right-click gives the track
-/// menu, like the rest of the header.
+/// menu of `view`, like the rest of the header.
 pub fn drag_handle(
     ui: &mut Ui,
     controller: &Controller,
     track: &TrackModel,
+    view: View,
     actions: &mut Vec<Action>,
 ) {
     let handle = ui.dnd_drag_source(
@@ -1023,7 +1032,7 @@ pub fn drag_handle(
     if response.clicked() {
         actions.push(Action::SelectTrack(track.id));
     }
-    response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+    response.context_menu(|ui| menus::track_menu(ui, controller, track, view, actions));
 }
 
 #[cfg(test)]

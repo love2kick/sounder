@@ -1240,7 +1240,7 @@ fn modulation_items(
 }
 
 /// Show the right-click menu of a control: type a value, reset, the modulators
-/// of the chain, MIDI learn.
+/// of the chain, automation, MIDI learn.
 fn control_menu(
     ui: &mut Ui,
     controller: &Controller,
@@ -1266,10 +1266,11 @@ fn control_menu(
         ui.separator();
         modulation_items(ui, controller, id, learn, actions);
     }
+    ui.separator();
+    super::automation_chooser::menu_item(ui, controller, learn, actions);
     let Some(learn) = learn else {
         return;
     };
-    ui.separator();
     if controller.learn_waiting() == Some(learn) {
         if ui.button("Cancel MIDI learn").clicked() {
             actions.push(Action::CancelLearn);

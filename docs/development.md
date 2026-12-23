@@ -167,6 +167,8 @@ the full frame CPU time). It also shows the frame rate in the info view, like
 the setting "Frame times".
 `SOUNDER_BROWSE` is the text in the browser search at the start. The first
 result is selected, as Enter in the search does.
+`SOUNDER_AUTOMATION=3:cutoff` opens "Add automation" for the third track with this text
+in the search, in the Arrangement view. `3:cutoff:add` adds the first result.
 `SOUNDER_PALETTE` is the text in the command
 palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
 only if `SOUNDER_WINDOWS` names it.

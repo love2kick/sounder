@@ -186,7 +186,7 @@ pub fn mix_sliders(
     learn_menu(&response, controller, LearnTarget::Pan(target), actions);
 }
 
-/// Add a context menu with MIDI learn and key mapping to a control.
+/// Add a context menu with automation, MIDI learn and key mapping to a control.
 pub fn learn_menu(
     response: &Response,
     controller: &Controller,
@@ -194,6 +194,7 @@ pub fn learn_menu(
     actions: &mut Vec<Action>,
 ) {
     response.context_menu(|ui| {
+        super::automation_chooser::menu_item(ui, controller, Some(target), actions);
         super::session::learn_items(ui, controller, target, "MIDI learn", actions);
     });
 }

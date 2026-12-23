@@ -29,7 +29,7 @@ use crate::gui::devices;
 use crate::gui::info::Hint;
 use crate::gui::line_light;
 use crate::gui::track_controls::{self, learn_menu};
-use crate::gui::{agents, knob_link, label_font, small_font, small_mono, synth_skin};
+use crate::gui::{View, agents, knob_link, label_font, small_font, small_mono, synth_skin};
 
 /// The height of the color line in points.
 const COLOR: f32 = 4.0;
@@ -180,9 +180,9 @@ impl<'a> Channel<'a> {
     /// Show the right-click menu of the channel.
     pub fn menu(&self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         match self.kind {
-            Kind::Track(track) => menus::track_menu(ui, controller, track, actions),
-            Kind::Return(ret) => menus::bus_menu(ui, controller, Some(ret), actions),
-            Kind::Master => menus::bus_menu(ui, controller, None, actions),
+            Kind::Track(track) => menus::track_menu(ui, controller, track, View::Mixer, actions),
+            Kind::Return(ret) => menus::bus_menu(ui, controller, Some(ret), View::Mixer, actions),
+            Kind::Master => menus::bus_menu(ui, controller, None, View::Mixer, actions),
         }
     }
 
@@ -327,7 +327,7 @@ fn name_row(
     if let Kind::Track(track) = channel.kind {
         let grip = rect.with_max_x(rect.left() + GRIP);
         part(ui, (channel.target, "grip"), grip, |ui| {
-            drag_handle(ui, controller, track, actions);
+            drag_handle(ui, controller, track, View::Mixer, actions);
         });
         place.min.x = grip.right();
         if context.load.is_heavy(track.id, Instant::now()) {

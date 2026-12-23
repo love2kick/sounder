@@ -23,7 +23,7 @@ use sounder_model::{Project, TrackModel};
 use super::actions::{Action, RoutingAction};
 use super::mixer::{TrackDrag, cut_text};
 use super::theme::Palette;
-use super::{dnd, label_font, menus};
+use super::{View, dnd, label_font, menus};
 use crate::controller::{Controller, TrackDrop};
 use crate::gui::info::Hint;
 
@@ -199,14 +199,15 @@ pub fn describe(project: &Project, group: &TrackModel) -> String {
 
 /// Show the band of a group in `rect`: the fold arrow, the name and, for a
 /// folded group, the number of its tracks. The parts stay in the view while the
-/// tracks scroll. `salt` tells the bands of one group apart. Give `true` for a
-/// click on the name: it selects the group.
+/// tracks scroll. `salt` tells the bands of one group apart in `view`. Give `true`
+/// for a click on the name: it selects the group.
 pub fn band(
     ui: &mut Ui,
     controller: &Controller,
     (track, color): (&TrackModel, u8),
     rect: Rect,
     salt: (&str, usize),
+    view: View,
     actions: &mut Vec<Action>,
 ) -> bool {
     let palette = Palette::of_ui(ui);
@@ -232,7 +233,7 @@ pub fn band(
     if response.clicked() {
         actions.push(Action::SelectTrack(track.id));
     }
-    response.context_menu(|ui| menus::track_menu(ui, controller, track, actions));
+    response.context_menu(|ui| menus::track_menu(ui, controller, track, view, actions));
     let look = (label_font(ui.style()), palette.cell_text);
     if track.routing.folded {
         let count = count_text(controller.project(), track.id);

@@ -613,8 +613,10 @@ pub enum Action {
     PreviewNote(TrackId, u8, u8),
     /// Tell why a click on a preset plays nothing: its name and its device.
     ExplainPreset(String, String),
-    /// Add an empty automation lane.
-    AddAutomationLane(AutomationOwner, AutomationTarget),
+    /// Open the window that finds a parameter for a new automation lane of a channel.
+    ChooseAutomation(ChannelTarget),
+    /// Go to the lane of a parameter in the Arrangement. A missing lane is added.
+    ShowAutomation(ChannelTarget, AutomationTarget),
     /// Remove an automation lane with its points.
     RemoveAutomationLane(AutomationOwner, AutomationTarget),
     /// Add an automation point (position in ticks, value).
@@ -947,6 +949,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenSysexDialog(..)
         | Action::OpenVstPresetDialog(..)
         | Action::OpenPluginParams(_)
+        | Action::ChooseAutomation(_)
+        | Action::ShowAutomation(..)
         | Action::OpenWavetableDialog(..)
         | Action::OpenZoneDialog(..)
         | Action::OpenWaveEditor(..)
@@ -1417,9 +1421,6 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::RenameMacro(owner, index, name) => controller.rename_macro(owner, index, &name)?,
         Action::MacroRange(owner, map, min, max) => {
             controller.set_macro_range(owner, map, min, max)?;
-        }
-        Action::AddAutomationLane(owner, target) => {
-            controller.add_automation_lane(owner, target)?
         }
         Action::RemoveAutomationLane(owner, target) => {
             controller.remove_automation_lane(owner, target)?;

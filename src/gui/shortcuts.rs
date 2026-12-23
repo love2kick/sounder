@@ -19,6 +19,8 @@ pub enum Shortcut {
     Record,
     /// Turn the automation recording on or off.
     AutomationWrite,
+    /// Open the window "Add automation" for the selected channel.
+    AddAutomation,
     /// Turn the metronome on or off.
     Metronome,
     /// Turn the loop on or off.
@@ -203,6 +205,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::AutomationWrite,
         "Ctrl+Shift+A",
         "Automation recording on or off",
+    ),
+    bind(
+        CMD_ALT,
+        Key::A,
+        Shortcut::AddAutomation,
+        "Ctrl+Alt+A",
+        "Add automation to the selected track, return track or master (Arrangement)",
     ),
     bind(
         CMD_SHIFT,

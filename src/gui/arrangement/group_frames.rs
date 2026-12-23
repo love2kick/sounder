@@ -19,9 +19,9 @@ use crate::controller::Controller;
 use crate::gui::actions::{Action, RoutingAction};
 use crate::gui::groups::{self, BAND, LINE_GAP, LINE_STEP, Run, Runs, Target};
 use crate::gui::info::Hint;
-use crate::gui::label_font;
 use crate::gui::mixer::cut_text;
 use crate::gui::theme::Palette;
+use crate::gui::{View, label_font};
 
 /// The width of the rail of a group at the left of its members in points.
 const RAIL: f32 = 6.0;
@@ -220,7 +220,15 @@ impl Frames {
                 let band = rect.with_max_y(rect.top() + bands);
                 let band = band.with_max_x(column.right());
                 let salt = ("arrangement", index);
-                groups::band(&mut ui, controller, (track, color), band, salt, actions);
+                groups::band(
+                    &mut ui,
+                    controller,
+                    (track, color),
+                    band,
+                    salt,
+                    View::Arrangement,
+                    actions,
+                );
             }
             // The rail starts under the title.
             let title = if run.headed {

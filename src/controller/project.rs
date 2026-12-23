@@ -905,6 +905,7 @@ impl Controller {
         self.set_midi_map(&midi_map);
         self.set_key_map(&key_map);
         self.automation.touches.clear();
+        self.automation.moved.clear();
         self.file.missing.clear();
         self.file.stream_warp_told = false;
         self.file.waiting.clear();
