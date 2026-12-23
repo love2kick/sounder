@@ -12,7 +12,9 @@ Piano roll: the selection with a box is now Ctrl+drag (before: a plain drag). Sh
 Piano roll: the mouse wheel scrolls and zooms again, and a scroll bar is at the right. On a drum track the keys show the pad names.
 Steps of a drum clip: click and drag sets the steps of a row. A drag from a set step clears them.
 The thin lines of the window pulse softly with the music. "View" → "Moving lines" turns them off. Settings → Appearance has the modes: Pulse, Breathing and Strobe.
-Mixer: all channels fit, and a click selects a track, a group, a return or the master. Each strip has its effects: click a name to open one.
+Mixer: the strips are wider, with larger faders, meters, bars and buttons. The wheel scrolls the tracks, the returns and the master stay in view.
+Mixer: "Width" in the tab bar or Ctrl+wheel sets the width of the strips. "Fit all" shows all channels.
+Mixer: a click selects a track, a group, a return or the master. Each strip has its effects: click a name to open one.
 Mixer: a send is a bar with the name of its return. Drag it. The held peak is next to the volume, red over 0 dB. "Routing" shows the rare controls.
 Session: the lines make the song. "+ line…" gives a line its name (Intro, Verse, Chorus …), and "▶ In order" plays the lines with their repeats.
 "Make song" copies all lines into the arrangement with a locator for each part. Clips and lines also go there with a drag over the tab.

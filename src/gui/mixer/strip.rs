@@ -8,8 +8,8 @@
 use std::time::Instant;
 
 use eframe::egui::{
-    Align, Align2, Color32, Id, Layout, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind,
-    Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Align2, Color32, FontId, Id, Layout, Rect, Response, RichText, Role, Sense, Stroke,
+    StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use sounder_engine::{ChannelParam, ReturnId};
 use sounder_model::{
@@ -34,37 +34,72 @@ use crate::gui::{agents, knob_link, label_font, small_font, small_mono, synth_sk
 /// The height of the color line in points.
 const COLOR: f32 = 4.0;
 
-/// The height of the row with the grip and the name in points.
-const NAME: f32 = 22.0;
-
-/// The height of the row with the badge and the instrument in points.
-const INSTRUMENT: f32 = 20.0;
-
-/// The height of a send in points.
-pub(super) const SEND: f32 = 20.0;
-
-/// The height of the pan in points.
-const PAN: f32 = 22.0;
-
-/// The height of the row with M, S and ● in points.
-const BUTTONS: f32 = 24.0;
-
-/// The height of the row with the volume and the held peak in points.
-const VALUES: f32 = 20.0;
-
 /// The space at the top of the effects, the sends and the pan, and at the
 /// bottom of the strip, in points.
 const SPACE: f32 = 3.0;
 
-/// The height of a strip without the routing, the effects, the sends and the fader.
-pub(super) const FIXED_HEIGHT: f32 =
-    COLOR + NAME + INSTRUMENT + PAN + BUTTONS + VALUES + 4.0 * SPACE;
+/// The heights of the rows of a strip in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Rows {
+    /// The grip and the name.
+    name: f32,
+    /// The badge and the instrument.
+    instrument: f32,
+    /// A line of the effects.
+    pub effect: f32,
+    /// A send.
+    pub send: f32,
+    /// The pan.
+    pan: f32,
+    /// M, S and ●.
+    buttons: f32,
+    /// The volume and the held peak.
+    values: f32,
+}
+
+impl Rows {
+    /// The rows with large targets for the pointer: 24 points for the buttons
+    /// and 20 points for the bars.
+    pub const HIGH: Self = Self {
+        name: 24.0,
+        instrument: 22.0,
+        effect: 20.0,
+        send: 22.0,
+        pan: 24.0,
+        buttons: 28.0,
+        values: 22.0,
+    };
+
+    /// The rows for a low mixer area: the fader needs the room.
+    pub const LOW: Self = Self {
+        name: 20.0,
+        instrument: 18.0,
+        effect: 14.0,
+        send: 18.0,
+        pan: 20.0,
+        buttons: 24.0,
+        values: 18.0,
+    };
+
+    /// Give the height of a strip without the routing, the effects, the sends
+    /// and the fader.
+    pub fn fixed(&self) -> f32 {
+        let rows = self.name + self.instrument + self.pan + self.buttons + self.values;
+        COLOR + rows + 4.0 * SPACE
+    }
+}
 
 /// The space at the left and the right of the parts in points.
 const MARGIN: f32 = 4.0;
 
 /// The width of the grip in points.
 const GRIP: f32 = 12.0;
+
+/// The width of a strip in points that has room for larger texts.
+const ROOMY: f32 = 110.0;
+
+/// The width of a strip in points that has room for the largest texts.
+const WIDE: f32 = 150.0;
 
 /// The width of the bypass dot of an effect in points.
 const DOT: f32 = 14.0;
@@ -75,8 +110,14 @@ const MARK: f32 = 11.0;
 /// The width of the numbers of the meter scale in points.
 const SCALE: f32 = 21.0;
 
-/// The space between the fader and the meter in points.
-const FADER_GAP: f32 = 4.0;
+/// The width of the fader at the smallest and at the largest strip in points.
+const FADER: [f32; 2] = [18.0, 60.0];
+
+/// The width of one bar of the meter, as [`FADER`].
+const METER_BAR: [f32; 2] = [7.0, 24.0];
+
+/// The space between the fader and the meter, as [`FADER`].
+const FADER_GAP: [f32; 2] = [4.0, 12.0];
 
 /// What a strip shows.
 #[derive(Debug, Clone, Copy)]
@@ -209,6 +250,7 @@ pub(super) fn show(
     ui.painter()
         .rect_stroke(rect, 3.0, edge, StrokeKind::Inside);
 
+    let rows = &layout.rows;
     let mut top = rect.top();
     let inner = rect.shrink2(vec2(MARGIN, 0.0));
     let mut take = |height: f32| {
@@ -219,20 +261,20 @@ pub(super) fn show(
     let line = take(COLOR);
     let line = Rect::from_x_y_ranges(rect.x_range(), line.y_range());
     ui.painter().rect_filled(line, 2.0, channel.color);
-    name_row(ui, context, channel, take(NAME), actions);
-    instrument_row(ui, mixer, context, channel, take(INSTRUMENT), actions);
+    name_row(ui, context, channel, take(rows.name), actions);
+    instrument_row(ui, mixer, context, channel, take(rows.instrument), actions);
     if layout.routing {
-        let rows = take(routing_rows::HEIGHT);
-        routing_rows::show(ui, context, channel, rows, actions);
+        let place = take(routing_rows::HEIGHT);
+        routing_rows::show(ui, context, channel, place, actions);
     }
     take(SPACE);
     effects(ui, context, channel, take(layout.effects()), actions);
     take(SPACE);
-    let sends = take(layout.send_rows as f32 * SEND);
+    let sends = take(layout.send_rows as f32 * rows.send);
     match channel.kind {
         Kind::Track(track) => {
             for (index, ret) in context.returns.iter().enumerate() {
-                let bar = send_row(sends, index);
+                let bar = send_row(context, sends, index);
                 bars::send_bar(ui, context, bar, track, (index, ret), actions);
             }
         }
@@ -240,11 +282,11 @@ pub(super) fn show(
         Kind::Master => loudness(ui, context, sends, actions),
     }
     take(SPACE);
-    let pan = take(PAN).shrink2(vec2(0.0, 2.0));
+    let pan = take(rows.pan).shrink2(vec2(0.0, 2.0));
     bars::pan_bar(ui, context, pan, (channel.target, channel.model), actions);
-    buttons(ui, context, channel, take(BUTTONS), actions);
+    buttons(ui, context, channel, take(rows.buttons), actions);
     fader(ui, context, channel, take(layout.fader), actions);
-    values(ui, context, channel, take(VALUES), actions);
+    values(ui, context, channel, take(rows.values), actions);
     if selected {
         let stroke = Stroke::new(2.0, palette.selected);
         ui.painter()
@@ -252,10 +294,23 @@ pub(super) fn show(
     }
 }
 
+/// Give `font` larger by the points that the width of the strips has room for,
+/// and by `more` points in a strip with room.
+pub(super) fn larger(mut font: FontId, context: &Context<'_>, more: f32) -> FontId {
+    let extra = match context.layout.width {
+        width if width < ROOMY => 0.0,
+        width if width < WIDE => 1.0 + more,
+        _ => 2.0 + more,
+    };
+    font.size += extra;
+    font
+}
+
 /// Give the rectangle of the send at `index` in the rows `rect`.
-fn send_row(rect: Rect, index: usize) -> Rect {
-    let top = rect.top() + index as f32 * SEND;
-    Rect::from_x_y_ranges(rect.x_range(), top + 1.0..=top + SEND - 1.0)
+fn send_row(context: &Context<'_>, rect: Rect, index: usize) -> Rect {
+    let height = context.layout.rows.send;
+    let top = rect.top() + index as f32 * height;
+    Rect::from_x_y_ranges(rect.x_range(), top + 1.0..=top + height - 1.0)
 }
 
 /// Show the grip, the name and the mark of a heavy track.
@@ -290,7 +345,7 @@ fn name_row(
         }
     }
     let name = channel.name();
-    let look = (label_font(ui.style()), palette.strong);
+    let look = (larger(label_font(ui.style()), context, 1.0), palette.strong);
     cut_text(ui, place, &name, look, Align2::LEFT_CENTER);
     let response = ui.interact(
         place,
@@ -323,7 +378,7 @@ fn instrument_row(
 ) {
     let controller = context.controller;
     let palette = &context.palette;
-    let font = label_font(ui.style());
+    let font = larger(label_font(ui.style()), context, 0.0);
     if !context.layout.routing {
         let changes = routing_rows::changes(context, channel);
         if !changes.is_empty() {
@@ -407,7 +462,14 @@ fn instrument_row(
         Kind::Master => {
             let value = reduction_text(context.limiter_gain);
             let id = Id::unique("mixer limiter");
-            value_row(ui, rect, "Lim", value.trim_end_matches(" dB"), palette.text);
+            value_row(
+                ui,
+                context,
+                rect,
+                "Lim",
+                value.trim_end_matches(" dB"),
+                palette.text,
+            );
             ui.interact(rect, id, Sense::hover())
                 .hint("The limiter of the master: how much it lowers the level now, in dB");
         }
@@ -415,8 +477,8 @@ fn instrument_row(
 }
 
 /// Paint `name` at the left and `value` at the right of `rect`.
-fn value_row(ui: &Ui, rect: Rect, name: &str, value: &str, color: Color32) {
-    let font = small_mono(ui.style());
+fn value_row(ui: &Ui, context: &Context<'_>, rect: Rect, name: &str, value: &str, color: Color32) {
+    let font = larger(small_mono(ui.style()), context, 0.0);
     let painted = ui.painter().text(
         rect.right_center(),
         Align2::RIGHT_CENTER,
@@ -424,7 +486,10 @@ fn value_row(ui: &Ui, rect: Rect, name: &str, value: &str, color: Color32) {
         font,
         color,
     );
-    let look = (label_font(ui.style()), ui.visuals().text_color());
+    let look = (
+        larger(label_font(ui.style()), context, 0.0),
+        ui.visuals().text_color(),
+    );
     let rest = rect.with_max_x(painted.left() - 2.0);
     cut_text(ui, rest, name, look, Align2::LEFT_CENTER);
 }
@@ -439,7 +504,7 @@ fn effects(
     actions: &mut Vec<Action>,
 ) {
     let lines = context.layout.effect_lines;
-    let height = context.layout.effect_height;
+    let height = context.layout.rows.effect;
     let line = |index: usize| {
         let top = rect.top() + index as f32 * height;
         Rect::from_x_y_ranges(rect.x_range(), top..=top + height)
@@ -574,7 +639,7 @@ fn effect_line(
         (true, false) => palette.text,
         (false, _) => ui.visuals().weak_text_color(),
     };
-    let look = (label_font(ui.style()), color);
+    let look = (larger(label_font(ui.style()), context, 0.0), color);
     cut_text(ui, name, text, look, Align2::LEFT_CENTER);
     let response = response.hint_with(|| {
         let state = if on { "" } else { " (bypassed)" };
@@ -665,12 +730,26 @@ fn loudness(ui: &mut Ui, context: &Context<'_>, rect: Rect, actions: &mut Vec<Ac
     } else {
         palette.strong
     };
-    let area = send_row(rect, 0).union(send_row(rect, 1));
+    let area = send_row(context, rect, 0).union(send_row(context, rect, 1));
     let response = ui.interact(area, Id::unique("mixer loudness"), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Loudness"));
     let integrated = text(values.integrated);
-    value_row(ui, send_row(rect, 0), "LUFS", &integrated, palette.strong);
-    value_row(ui, send_row(rect, 1), "dBTP", &text(values.true_peak), peak);
+    value_row(
+        ui,
+        context,
+        send_row(context, rect, 0),
+        "LUFS",
+        &integrated,
+        palette.strong,
+    );
+    value_row(
+        ui,
+        context,
+        send_row(context, rect, 1),
+        "dBTP",
+        &text(values.true_peak),
+        peak,
+    );
     if response
         .hint(
             "The integrated loudness and the true peak of the master since the play start. \
@@ -682,7 +761,7 @@ fn loudness(ui: &mut Ui, context: &Context<'_>, rect: Rect, actions: &mut Vec<Ac
         actions.push(Action::ResetLoudness(None));
     }
     if let Some(db) = controller.cue_db() {
-        routing_rows::cue_volume(ui, context, send_row(rect, 2), db, actions);
+        routing_rows::cue_volume(ui, context, send_row(context, rect, 2), db, actions);
     }
 }
 
@@ -731,13 +810,16 @@ fn fader(
     let owner = AutomationOwner::of_channel(target);
     let automated = controller.automated_value(owner, AutomationTarget::Volume);
     let mut volume = automated.unwrap_or(channel.model.volume);
-    let handle = 18.0;
-    let width = handle + FADER_GAP + stereo_meter_width() + SCALE;
+    let size = |[small, large]: [f32; 2]| {
+        let part = context.layout.wideness();
+        (small + part * (large - small)).round()
+    };
+    let (handle, bar, gap) = (size(FADER), size(METER_BAR), size(FADER_GAP));
+    let width = handle + gap + stereo_meter_width(bar) + SCALE;
     let left = rect.center().x - width / 2.0;
     let place = Rect::from_min_size(pos2(left, rect.top()), vec2(handle, rect.height()));
     let response = part(ui, (target, "fader"), place, |ui| {
-        ui.spacing_mut().interact_size.y = handle;
-        volume_fader(ui, &mut volume, rect.height())
+        volume_fader(ui, &mut volume, place.size())
     });
     let response = response.hint(if automated.is_some() {
         "The volume. Automation moves it now"
@@ -759,12 +841,12 @@ fn fader(
 
     // The fader and the meter have different scales: the numbers stand at the
     // other side of the meter, so they do not look like the scale of the fader.
-    let left = place.right() + FADER_GAP;
-    let size = vec2(stereo_meter_width(), rect.height() - 6.0);
+    let left = place.right() + gap;
+    let size = vec2(stereo_meter_width(bar), rect.height() - 6.0);
     let meter = Rect::from_min_size(pos2(left, rect.top() + 3.0), size);
     let sides = context.meters.get(&target).copied().unwrap_or_default();
     part(ui, (target, "meter"), meter, |ui| {
-        stereo_meter(ui, &sides, meter.height());
+        stereo_meter(ui, &sides, bar, meter.height());
     });
     meter_scale(ui, meter, &small_font(ui.style()));
     if held_peak(controller, target) > 1.0 {
@@ -792,7 +874,7 @@ fn values(
     let (controller, target) = (context.controller, channel.target);
     let palette = &context.palette;
     let (left, right) = rect.split_left_right_at_fraction(0.5);
-    let mono = small_mono(ui.style());
+    let mono = larger(small_mono(ui.style()), context, 1.0);
     let volume = level_text(gain_to_fader(shown_volume(
         controller,
         target,

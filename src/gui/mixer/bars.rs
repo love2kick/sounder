@@ -20,6 +20,7 @@ use sounder_ui::level::{FADER_MAX_DB, FADER_MIN_DB, fader_to_gain, gain_to_fader
 use sounder_ui::widgets::parse_pan;
 
 use super::Context;
+use super::strip::larger;
 use crate::controller::LearnTarget;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
@@ -27,6 +28,9 @@ use crate::gui::{knob_link, label_font, session, small_mono};
 
 /// The part of a drag with Shift that changes the value.
 const FINE: f32 = 0.1;
+
+/// A bar under this width in points has short values.
+const NARROW: f32 = 90.0;
 
 /// The space between the edge of a bar and its text in points.
 const PADDING: f32 = 3.0;
@@ -80,12 +84,13 @@ pub(super) fn level_text(db: f32) -> String {
     }
 }
 
-/// Give the short text of a send level: `off`, `-6.0`, and `-18` from -10 dB
-/// down, so that the name of the return track has room.
-fn send_text(db: f32) -> String {
+/// Give the text of a send level in a bar of `width` points: `off` or `-18.0`.
+/// A narrow bar has `-18` from -10 dB down, so that the name of the return track
+/// has room.
+fn send_text(db: f32, width: f32) -> String {
     if db <= FADER_MIN_DB {
         "off".to_owned()
-    } else if db <= -9.95 {
+    } else if db <= -9.95 && width < NARROW {
         format!("{db:.0}")
     } else {
         level_text(db)
@@ -123,11 +128,14 @@ fn paint(ui: &Ui, context: &Context<'_>, rect: Rect, bar: &Bar<'_>, hovered: boo
         inner.right_center(),
         Align2::RIGHT_CENTER,
         &bar.value,
-        small_mono(ui.style()),
+        larger(small_mono(ui.style()), context, 0.0),
         palette.cell_text,
     );
     let name = inner.with_max_x(value.left() - 2.0);
-    let look = (label_font(ui.style()), palette.cell_text);
+    let look = (
+        larger(label_font(ui.style()), context, 0.0),
+        palette.cell_text,
+    );
     cut_text(ui, name, bar.name, look, Align2::LEFT_CENTER);
 }
 
@@ -195,7 +203,7 @@ pub(super) fn send_bar(
         }
     }
     let on = level > 0.0;
-    let mut value = send_text(db);
+    let mut value = send_text(db, rect.width());
     if pre_fader {
         value.insert(0, '•');
     }
@@ -325,9 +333,10 @@ mod tests {
         assert_eq!(text(-59.94), "-59.9");
         assert_eq!(text(-0.01), "0.0");
         assert_eq!(text(12.0), "12.0");
-        assert_eq!(send_text(FADER_MIN_DB), "off");
-        assert_eq!(send_text(-9.94), "-9.9");
-        assert_eq!(send_text(-9.96), "-10");
-        assert_eq!(send_text(-18.2), "-18");
+        assert_eq!(send_text(FADER_MIN_DB, 62.0), "off");
+        assert_eq!(send_text(-9.94, 62.0), "-9.9");
+        assert_eq!(send_text(-9.96, 62.0), "-10");
+        assert_eq!(send_text(-18.2, 62.0), "-18");
+        assert_eq!(send_text(-18.2, 116.0), "-18.2");
     }
 }

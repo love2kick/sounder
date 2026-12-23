@@ -29,6 +29,7 @@ mod grid_play;
 mod line_light;
 mod lines;
 mod mixer;
+mod mixer_width;
 mod notes_editor;
 mod pad_lights;
 mod pad_mutes;
@@ -5426,6 +5427,12 @@ fn frame_budget() {
     let mut harness = space::jcore_mixer(Vec2::new(1900.0, 1000.0));
     rows.push((
         "Mixer, 22 channels".to_owned(),
+        mean_ui_ms(&mut harness),
+        VIEW_BUDGET,
+    ));
+    click_exact(&mut harness, "Fit all");
+    rows.push((
+        "Mixer, 22 channels, Fit all".to_owned(),
         mean_ui_ms(&mut harness),
         VIEW_BUDGET,
     ));

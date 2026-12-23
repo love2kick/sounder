@@ -6,8 +6,10 @@
 //! [`Layout`] comes from the size of the area and from the project, so nothing is
 //! measured and a scroll moves nothing.
 //!
-//! The tracks scroll at the left. The return tracks and the master stay at the
-//! right. A band with the name of a group is over its tracks.
+//! The user sets the width of the strips ([`StripSize`]). The tracks scroll at
+//! the left: with the wheel, with the scroll bar, at the edges during a drag, and
+//! to a channel that something out of the mixer selects. The return tracks and
+//! the master stay at the right. A band with the name of a group is over its tracks.
 //!
 //! A click on a free place of a strip selects its channel, a double-click also
 //! shows its devices. A click on a control does not select. A right-click on a
@@ -22,8 +24,9 @@ use std::collections::HashMap;
 
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use eframe::egui::{
-    Align, Align2, Button, Color32, CornerRadius, Id, Key, PopupCloseBehavior, Pos2, Rect,
-    Response, RichText, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Align2, Button, Color32, CornerRadius, DragAndDrop, Id, Key, PopupCloseBehavior, Pos2,
+    Rect, Response, RichText, Role, ScrollArea, Sense, Slider, Ui, UiBuilder, Vec2, WidgetInfo,
+    pos2, style::ScrollAnimation, vec2,
 };
 use sounder_engine::{ChannelParam, ChannelTarget, ReturnId, TrackId};
 use sounder_model::{Project, ReturnModel, TrackModel};
@@ -36,10 +39,25 @@ use super::theme::Palette;
 use super::{label_font, menus};
 use crate::controller::{Controller, CpuLoad, NewTrack, Place};
 use crate::gui::info::Hint;
+use crate::settings::{
+    DEFAULT_STRIP_WIDTH, MAX_STRIP_WIDTH, MIN_STRIP_WIDTH, Settings, clamp_strip_width,
+};
 
-/// The smallest and the largest width of a strip in points: the strips get
-/// narrower until all channels fit, then the tracks scroll.
-const STRIP_WIDTH: [f32; 2] = [70.0, 112.0];
+/// The step of "−" and "+" for the width of the strips in points.
+const WIDTH_STEP: f32 = 10.0;
+
+/// The width of the slider for the width of the strips in points.
+const WIDTH_SLIDER: f32 = 80.0;
+
+/// The part of the zoom of egui that a turn of the wheel with Ctrl gives: one
+/// step of a wheel changes the width by about 13 %.
+const WHEEL_ZOOM: f32 = 0.5;
+
+/// The room at the edges of the strips where a drag scrolls them in points.
+const DRAG_EDGE: f32 = 36.0;
+
+/// The fastest scroll at an edge during a drag in points for each second.
+const DRAG_SPEED: f32 = 700.0;
 
 /// The space between two strips in points.
 const GAP: f32 = 2.0;
@@ -57,17 +75,22 @@ const BAND: f32 = 18.0;
 const FOLD_WIDTH: f32 = 16.0;
 
 /// The smallest width of the area of the return tracks: its title fits.
-const RETURNS_WIDTH: f32 = 2.0 * STRIP_WIDTH[0] + GAP;
+const RETURNS_WIDTH: f32 = 2.0 * MIN_STRIP_WIDTH + GAP;
 
-/// The largest part of the mixer for the return tracks: more return tracks scroll.
-const MAX_RETURNS_PART: f32 = 0.45;
+/// The largest part of the mixer for the return tracks while the tracks need
+/// the room: more return tracks scroll.
+const MAX_RETURNS_PART: f32 = 0.3;
 
 /// The smallest height of the volume fader in points: a lower mixer area scrolls.
 const MIN_FADER: f32 = 120.0;
 
-/// The height of the fader in points that each line of an effect needs: with a
+/// The height of the fader in points that all lines of the effects need: with a
 /// lower fader the effects are one line.
 const FULL_FADER: f32 = 200.0;
+
+/// The height of the fader in points that the high rows need: with a lower
+/// fader the rows are low.
+const HIGH_ROWS_FADER: f32 = 140.0;
 
 /// The lines of the effects of a strip in a high mixer area.
 const EFFECT_LINES: usize = 4;
@@ -81,15 +104,101 @@ const KEY_STEPS: [f32; 2] = [1.0, 0.1];
 /// The meter display state of each channel.
 pub type MeterDisplay = HashMap<ChannelTarget, [MeterSide; 2]>;
 
+/// The width of the strips that the user wants.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StripSize {
+    /// The width of a strip in points.
+    pub width: f32,
+    /// Tells if the strips get narrower until all channels fit.
+    pub fit: bool,
+}
+
+impl StripSize {
+    /// Give the width in the settings.
+    pub fn of(settings: &Settings) -> Self {
+        Self {
+            width: settings.mixer_strip_width,
+            fit: settings.mixer_fit_all,
+        }
+    }
+
+    /// Keep the width in the settings.
+    pub fn store(self, settings: &mut Settings) {
+        settings.mixer_strip_width = self.width;
+        settings.mixer_fit_all = self.fit;
+    }
+}
+
 /// The state of the mixer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MixerUi {
     /// Tells if the strips show their routing rows. The window keeps it in the settings.
     pub routing: bool,
+    /// The width of the strips. The window keeps it in the settings.
+    pub strips: StripSize,
+    /// The width of a strip in the last frame in points, or 0 before the first frame.
+    shown_width: f32,
+    /// The scroll of the tracks in the last frame in points.
+    offset: f32,
+    /// The selected channel of the last frame.
+    selected: Option<ChannelTarget>,
+    /// Tells if the user clicked in the mixer in the last frame.
+    clicked: bool,
+    /// The count of the return tracks in the last frame.
+    returns: usize,
     /// The return track under the pointer in the last frame: its sends are marked.
     hovered: Option<ReturnId>,
-    /// The channel that a key selected: its strip scrolls into the view.
+    /// The channel whose strip scrolls into the view in this frame.
     reveal: Option<ChannelTarget>,
+}
+
+impl MixerUi {
+    /// Make the state with the width of the strips in `settings`.
+    pub fn new(settings: &Settings) -> Self {
+        Self {
+            routing: settings.mixer_routing,
+            strips: StripSize::of(settings),
+            shown_width: 0.0,
+            offset: 0.0,
+            selected: None,
+            clicked: false,
+            returns: 0,
+            hovered: None,
+            reveal: None,
+        }
+    }
+
+    /// Give the width of a strip that shows, before the rounding to whole points.
+    fn width(&self) -> f32 {
+        if self.strips.fit && self.shown_width > 0.0 {
+            self.shown_width
+        } else {
+            self.strips.width
+        }
+    }
+
+    /// Set the width of the strips. "Fit all" ends.
+    fn set_width(&mut self, width: f32) {
+        self.strips = StripSize {
+            width: clamp_strip_width(width),
+            fit: false,
+        };
+    }
+
+    /// Find the channel that scrolls into the view: a channel that something out
+    /// of the mixer selected, or a new return track. A click in the mixer scrolls
+    /// nothing: the strip is under the pointer.
+    fn follow(&mut self, selected: Option<ChannelTarget>, returns: &[ReturnModel]) {
+        if self.selected != selected && !self.clicked {
+            self.reveal = self.reveal.or(selected);
+        }
+        self.selected = selected;
+        if returns.len() > self.returns && self.shown_width > 0.0 {
+            let last = returns.last().map(|r| ChannelTarget::Return(r.id));
+            self.reveal = last.or(self.reveal);
+        }
+        self.returns = returns.len();
+    }
 }
 
 /// The sizes of the strips for the mixer area: the same for each strip.
@@ -103,8 +212,8 @@ struct Layout {
     routing: bool,
     /// The lines of the effects: [`EFFECT_LINES`], or 1 in a low area.
     effect_lines: usize,
-    /// The height of a line of the effects in points.
-    effect_height: f32,
+    /// The heights of the rows.
+    rows: strip::Rows,
     /// The rows of the sends. The master has its loudness there.
     send_rows: usize,
     /// The height of the fader in points.
@@ -112,6 +221,11 @@ struct Layout {
 }
 
 impl Layout {
+    /// Give the place of the width between the smallest (0) and the largest (1).
+    fn wideness(&self) -> f32 {
+        (self.width - MIN_STRIP_WIDTH) / (MAX_STRIP_WIDTH - MIN_STRIP_WIDTH)
+    }
+
     /// Give the height of a strip in points.
     fn strip_height(&self) -> f32 {
         self.fixed() + self.effects() + self.fader
@@ -119,7 +233,7 @@ impl Layout {
 
     /// Give the height of the effects in points.
     fn effects(&self) -> f32 {
-        self.effect_lines as f32 * self.effect_height
+        self.effect_lines as f32 * self.rows.effect
     }
 
     /// Give the height of the parts of a strip that do not change with the area.
@@ -129,7 +243,7 @@ impl Layout {
         } else {
             0.0
         };
-        strip::FIXED_HEIGHT + routing + self.send_rows as f32 * strip::SEND
+        self.rows.fixed() + routing + self.send_rows as f32 * self.rows.send
     }
 
     /// Give the height of all strips with the bands of the groups in points.
@@ -137,13 +251,17 @@ impl Layout {
         self.bands as f32 * BAND + self.strip_height()
     }
 
-    /// Set the lines of the effects and the fader for `room` points of height.
+    /// Set the lines of the effects, the rows and the fader for `room` points of height.
     fn fit(mut self, room: f32) -> Self {
         let fader =
             |layout: &Self| room - layout.bands as f32 * BAND - layout.fixed() - layout.effects();
         self.effect_lines = EFFECT_LINES;
+        self.rows = strip::Rows::HIGH;
         if fader(&self) < FULL_FADER {
             self.effect_lines = 1;
+        }
+        if fader(&self) < HIGH_ROWS_FADER {
+            self.rows = strip::Rows::LOW;
         }
         self.fader = fader(&self).max(MIN_FADER).floor();
         self
@@ -210,9 +328,10 @@ fn place_tracks(row: &mut [TrackPlace<'_>], width: f32) {
     }
 }
 
-/// Give the width of a strip, so that all channels fit into `area` points:
-/// `gaps` are the gaps of the `tracks`, `returns` is the count of the return tracks.
-fn strip_width(area: f32, tracks: usize, gaps: f32, returns: usize) -> f32 {
+/// Give the width of a strip, so that all channels fit into `area` points, but
+/// at most `most` points: `gaps` are the gaps of the `tracks`, `returns` is the
+/// count of the return tracks.
+fn fit_width(area: f32, (tracks, gaps): (usize, f32), returns: usize, most: f32) -> f32 {
     let fixed = gaps + 2.0 * GROUP_GAP;
     let (room, count) = if returns < 2 {
         (area - fixed - RETURNS_WIDTH, tracks + 1)
@@ -220,9 +339,110 @@ fn strip_width(area: f32, tracks: usize, gaps: f32, returns: usize) -> f32 {
         let gaps = (returns - 1) as f32 * GAP;
         (area - fixed - gaps, tracks + returns + 1)
     };
-    (room / count as f32)
-        .floor()
-        .clamp(STRIP_WIDTH[0], STRIP_WIDTH[1])
+    (room / count as f32).floor().clamp(MIN_STRIP_WIDTH, most)
+}
+
+/// The places of the three areas and the width of a strip.
+struct Columns {
+    /// The width of a strip in whole points: the edges stay sharp.
+    width: f32,
+    /// The areas of the tracks, the return tracks and the master.
+    areas: [Rect; 3],
+    /// The width of all tracks and of all return tracks in points.
+    contents: [f32; 2],
+}
+
+impl Columns {
+    /// Divide `area`. `tracks` has the count and the gaps of the tracks,
+    /// `returns` is the count of the return tracks.
+    fn new(area: Rect, strips: StripSize, tracks: (usize, f32), returns: usize) -> Self {
+        let mut width = strips.width.round();
+        if strips.fit {
+            width = fit_width(area.width(), tracks, returns, width);
+        }
+        let tracks_width = tracks.1 + tracks.0 as f32 * width;
+        let returns_width = (returns as f32 * (width + GAP) - GAP).max(0.0);
+        let free = area.width() - width - 2.0 * GROUP_GAP - tracks_width;
+        let most = free.max(area.width() * MAX_RETURNS_PART);
+        let returns_room = returns_width.min(most).max(RETURNS_WIDTH);
+        let part = |left: f32, right: f32| {
+            Rect::from_x_y_ranges(left.max(area.left())..=right, area.y_range())
+        };
+        let master = part(area.right() - width, area.right());
+        let end = master.left() - GROUP_GAP;
+        let buses = part(end - returns_room, end);
+        let end = (buses.left() - GROUP_GAP).max(area.left());
+        Self {
+            width,
+            areas: [part(area.left(), end), buses, master],
+            contents: [tracks_width, returns_width],
+        }
+    }
+
+    /// Tell if the tracks and if the return tracks need a scroll.
+    fn scrolls(&self) -> [bool; 2] {
+        [0, 1].map(|index| self.contents[index] > self.areas[index].width())
+    }
+
+    /// Give the room for the scroll bar under the strips in points.
+    fn bar(&self) -> f32 {
+        if self.scrolls().contains(&true) {
+            SCROLL_BAR_ROOM
+        } else {
+            0.0
+        }
+    }
+
+    /// Give the largest scroll of the tracks in points.
+    fn max_offset(&self) -> f32 {
+        (self.contents[0] - self.areas[0].width()).max(0.0)
+    }
+}
+
+/// Give the scroll of the tracks after the width of a strip goes from `old` to
+/// `new`, so that the point of the strips at `x` points in the view stays at its
+/// place. `row` has the gaps only, `offset` is the scroll before.
+fn anchored_offset(row: &[TrackPlace<'_>], [old, new]: [f32; 2], offset: f32, x: f32) -> f32 {
+    let at = offset + x;
+    let left = |index: usize, width: f32| row[index].left + index as f32 * width;
+    let index = (0..row.len()).rev().find(|i| left(*i, old) <= at);
+    let Some(index) = index else {
+        return offset;
+    };
+    let inside = at - left(index, old);
+    let part = inside.min(old);
+    left(index, new) + part / old * new + (inside - part) - x
+}
+
+/// Give the scroll of the tracks for the new width in `columns`. The strip under
+/// the pointer stays at its place while the wheel (`pointer`) changes the width,
+/// else the selected strip if it shows, else the center of the view.
+fn zoomed_offset(
+    row: &[TrackPlace<'_>],
+    mixer: &MixerUi,
+    columns: &Columns,
+    pointer: Option<Pos2>,
+) -> f32 {
+    let widths = [mixer.shown_width, columns.width];
+    let view = columns.areas[0];
+    let offset = mixer.offset;
+    if let Some(pointer) = pointer.filter(|p| view.x_range().contains(p.x)) {
+        return anchored_offset(row, widths, offset, pointer.x - view.left());
+    }
+    let selected = row
+        .iter()
+        .position(|t| mixer.selected == Some(ChannelTarget::Track(t.track.id)));
+    if let Some(index) = selected {
+        let left = |width: f32| row[index].left + index as f32 * width;
+        let center = left(widths[0]) + widths[0] / 2.0 - offset;
+        if (0.0..=view.width()).contains(&center) {
+            let new = anchored_offset(row, widths, offset, center);
+            // The full strip stays in the view.
+            let last = left(widths[1]);
+            return new.max(last + widths[1] - view.width()).min(last);
+        }
+    }
+    anchored_offset(row, widths, offset, view.width() / 2.0)
 }
 
 /// Give the channels in the order of the mixer: the visible tracks, the return
@@ -284,61 +504,56 @@ pub fn show(
     let area = ui.available_rect_before_wrap();
     ui.advance_cursor_after_rect(area);
     let body = area.with_min_y(area.top() + HEADER);
+    mixer.follow(selected, returns);
+    let over = ui.rect_contains_pointer(area);
+    let zoom = if over {
+        ui.input(|i| i.zoom_delta())
+    } else {
+        1.0
+    };
+    if zoom != 1.0 {
+        mixer.set_width(mixer.width() * zoom.powf(WHEEL_ZOOM));
+    }
 
     let mut row = track_row(project);
     let gaps = row.last().map_or(0.0, |last| last.left);
-    let layout = Layout {
-        width: strip_width(area.width(), row.len(), gaps, returns.len()),
+    let divide = |area: Rect| Columns::new(area, mixer.strips, (row.len(), gaps), returns.len());
+    let mut columns = divide(area);
+    let mut layout = Layout {
+        width: columns.width,
         bands: row.iter().map(|t| t.groups.len()).max().unwrap_or(0),
         routing: mixer.routing,
         effect_lines: 1,
-        effect_height: label_font(ui.style()).size + 4.0,
+        rows: strip::Rows::HIGH,
         // The master shows its loudness in two rows and the cue volume in the third one.
         send_rows: returns
             .len()
             .max(2 + usize::from(controller.cue_db().is_some())),
         fader: MIN_FADER,
-    };
-    let width = layout.width;
-    place_tracks(&mut row, width);
-    let tracks_width = row.last().map_or(0.0, |last| last.left + width);
-    let returns_width = returns.len() as f32 * (width + GAP) - GAP;
-    let returns_room = returns_width.clamp(
-        RETURNS_WIDTH,
-        (area.width() * MAX_RETURNS_PART).max(RETURNS_WIDTH),
-    );
-    let mut layout = layout.fit(body.height());
-    // The areas from the right. A low area has a scroll bar at the right edge.
-    let areas = |right: f32| {
-        let part = |left: f32, right: f32| {
-            Rect::from_x_y_ranges(left.max(area.left())..=right, area.y_range())
-        };
-        let master = part(right - width, right);
-        let returns = part(
-            master.left() - GROUP_GAP - returns_room,
-            master.left() - GROUP_GAP,
-        );
-        let tracks = Rect::from_min_max(
-            area.min,
-            pos2((returns.left() - GROUP_GAP).max(area.left()), area.bottom()),
-        );
-        [tracks, returns, master]
-    };
-    let mut parts = areas(area.right());
-    let wide =
-        |parts: &[Rect; 3]| tracks_width > parts[0].width() || returns_width > parts[1].width();
-    let mut bar = 0.0;
-    if wide(&parts) {
-        bar = SCROLL_BAR_ROOM;
-        layout = layout.fit(body.height() - bar);
     }
-    if layout.height() + bar > body.height() {
-        parts = areas(area.right() - SCROLL_BAR_ROOM);
-        if wide(&parts) {
-            bar = SCROLL_BAR_ROOM;
+    .fit(body.height() - columns.bar());
+    // A low area scrolls: its scroll bar is at the right edge.
+    let tall = layout.height() + columns.bar() > body.height();
+    if tall {
+        columns = divide(area.with_max_x(area.right() - SCROLL_BAR_ROOM));
+        layout.width = columns.width;
+    }
+    let (width, bar) = (columns.width, columns.bar());
+    let [tracks, buses, master] = columns.areas;
+    let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|_| over);
+    let mut offset = (mixer.shown_width > 0.0 && mixer.shown_width != width)
+        .then(|| zoomed_offset(&row, mixer, &columns, pointer.filter(|_| zoom != 1.0)));
+    mixer.shown_width = width;
+    if let Some(pointer) = pointer
+        && !(body.contains(pointer) && scrolls_itself(&columns, pointer))
+    {
+        let way = take_wheel(ui, tall);
+        if way != 0.0 {
+            offset = Some(offset.unwrap_or(mixer.offset) - way);
         }
     }
-    let [tracks, buses, master] = parts;
+    let offset = offset.map(|offset| offset.clamp(0.0, columns.max_offset()));
+    place_tracks(&mut row, width);
     let context = Context {
         controller,
         project,
@@ -366,14 +581,14 @@ pub fn show(
             let size = vec2(ui.available_width(), layout.height() + bar);
             let (content, _) = ui.allocate_exact_size(size, Sense::hover());
             let part = |rect: Rect| Rect::from_x_y_ranges(rect.x_range(), content.y_range());
-            side_scroll(ui, "mixer tracks", part(tracks), |ui, view| {
+            // Without a scroll up and down, the wheel scrolls to the side.
+            ui.style_mut().always_scroll_the_only_direction = !tall;
+            mixer.offset = side_scroll(ui, "mixer tracks", part(tracks), offset, |ui, view| {
                 tracks_area(ui, mixer, &context, &row, view, actions);
             });
-            side_scroll(ui, "mixer returns", part(buses), |ui, view| {
-                let (place, _) = ui.allocate_exact_size(
-                    vec2(returns_width.max(1.0), layout.height()),
-                    Sense::hover(),
-                );
+            side_scroll(ui, "mixer returns", part(buses), None, |ui, view| {
+                let size = vec2(columns.contents[1].max(1.0), layout.height());
+                let (place, _) = ui.allocate_exact_size(size, Sense::hover());
                 if returns.is_empty() {
                     let room = Rect::from_min_size(place.min, vec2(view.width(), 60.0));
                     let text = "One effect for many tracks, for example a reverb. Add it with +";
@@ -393,6 +608,79 @@ pub fn show(
         });
     });
     mixer.reveal = None;
+    mixer.clicked = over && ui.input(|i| i.pointer.any_click());
+}
+
+/// Tell if the area of the strips at `pointer` takes the wheel for its own scroll.
+fn scrolls_itself(columns: &Columns, pointer: Pos2) -> bool {
+    let mut areas = columns.areas.iter().zip(columns.scrolls());
+    areas.any(|(area, scrolls)| scrolls && area.x_range().contains(pointer.x))
+}
+
+/// Take the way of the wheel to the side in points. While the strips scroll up
+/// and down (`tall`), the wheel without Shift is for that.
+fn take_wheel(ui: &Ui, tall: bool) -> f32 {
+    ui.input_mut(|input| {
+        let delta = &mut input.smooth_scroll_delta;
+        let way = if tall { delta.x } else { delta.x + delta.y };
+        *delta = if tall { vec2(0.0, delta.y) } else { Vec2::ZERO };
+        way
+    })
+}
+
+/// Show the controls for the width of the strips in the tab bar, from the right:
+/// "Fit all", "+", the slider and "−".
+pub fn width_controls(ui: &mut Ui, mixer: &mut MixerUi) {
+    let fit = mixer.strips.fit;
+    if ui
+        .selectable_label(fit, "Fit all")
+        .hint(
+            "Make the strips narrower until all channels show. Click again for the width \
+             of the slider",
+        )
+        .clicked()
+    {
+        mixer.strips.fit = !fit;
+    }
+    let step = |ui: &mut Ui, text: &str, name: &str, hint: &str| {
+        let response = ui.add(Button::new(text).min_size(vec2(20.0, 20.0)));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+        response.hint(hint).clicked()
+    };
+    if step(
+        ui,
+        "+",
+        "Wider strips",
+        "Make the strips of the mixer wider",
+    ) {
+        mixer.set_width(mixer.width() + WIDTH_STEP);
+    }
+    let mut width = mixer.width();
+    let slider = Slider::new(&mut width, MIN_STRIP_WIDTH..=MAX_STRIP_WIDTH)
+        .step_by(1.0)
+        .show_value(false);
+    ui.spacing_mut().slider_width = WIDTH_SLIDER;
+    let response = ui.add(slider);
+    response.widget_info(|| WidgetInfo::slider(true, f64::from(width), "Strip width"));
+    // The slider of egui takes drags only.
+    let response = response.union(response.interact(Sense::click())).hint(
+        "The width of the mixer strips. Ctrl+wheel over the strips changes it too. \
+         Double-click: the width of the first start",
+    );
+    if response.double_clicked() {
+        mixer.set_width(DEFAULT_STRIP_WIDTH);
+    } else if response.changed() {
+        mixer.set_width(width);
+    }
+    if step(
+        ui,
+        "−",
+        "Narrower strips",
+        "Make the strips of the mixer narrower",
+    ) {
+        mixer.set_width(mixer.width() - WIDTH_STEP);
+    }
+    ui.label("Width");
 }
 
 /// Give the rectangle of the strip with the left edge `left`. `top` is the top
@@ -406,18 +694,47 @@ fn strip_rect(context: &Context<'_>, top: f32, left: f32) -> Rect {
 }
 
 /// Show `contents` in `rect` with a scroll to the side. `contents` gets the
-/// part of the window that shows.
-fn side_scroll(ui: &mut Ui, id: &str, rect: Rect, contents: impl FnOnce(&mut Ui, Rect)) {
+/// part of the window that shows. `offset` sets the scroll. Give the scroll.
+fn side_scroll(
+    ui: &mut Ui,
+    id: &str,
+    rect: Rect,
+    offset: Option<f32>,
+    contents: impl FnOnce(&mut Ui, Rect),
+) -> f32 {
     let mut child = ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect));
     child.shrink_clip_rect(rect);
     child.spacing_mut().item_spacing = Vec2::ZERO;
-    ScrollArea::horizontal()
+    let mut scroll = ScrollArea::horizontal()
         .id_salt(id)
-        .auto_shrink([false, false])
-        .show(&mut child, |ui| {
-            let view = ui.clip_rect();
-            contents(ui, view);
-        });
+        .auto_shrink([false, false]);
+    if let Some(offset) = offset {
+        scroll = scroll.horizontal_scroll_offset(offset);
+    }
+    let output = scroll.show(&mut child, |ui| {
+        let view = ui.clip_rect();
+        contents(ui, view);
+        scroll_at_edges(ui, view);
+    });
+    output.state.clamped_offset().x
+}
+
+/// Scroll the strips while the user drags a track, a device or an item of the
+/// browser near the left or the right edge of `view`.
+fn scroll_at_edges(ui: &Ui, view: Rect) {
+    if !DragAndDrop::has_any_payload(ui.ctx()) {
+        return;
+    }
+    let pointer = ui.ctx().pointer_hover_pos().filter(|p| view.contains(*p));
+    let Some(pointer) = pointer else { return };
+    let depth = |distance: f32| (1.0 - distance / DRAG_EDGE).max(0.0);
+    let speed = depth(view.right() - pointer.x) - depth(pointer.x - view.left());
+    if speed != 0.0 {
+        let time = ui.input(|i| i.stable_dt).min(0.1);
+        let way = vec2(-speed * DRAG_SPEED * time, 0.0);
+        ui.scroll_with_delta_animation(way, ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
 }
 
 /// Show the strips and the bands of the tracks of `row` in the area `view`.
@@ -438,7 +755,7 @@ fn tracks_area(
     // The background takes the right-clicks and the drops on the empty area.
     let id = Id::unique("mixer background");
     let background = ui.interact(view, id, Sense::click());
-    group_bands(ui, context, row, place.min, actions);
+    group_bands(ui, mixer, context, row, place.min, actions);
     for track in row {
         let rect = strip_rect(context, place.top(), place.left() + track.left);
         let channel = strip::Channel::of_track(track.index, track.track);
@@ -465,7 +782,7 @@ fn tracks_area(
 
 /// Show the strip of `channel` in `rect` with its clicks, drops and menu, and
 /// give its response. A strip out of `view` draws nothing and gives `None`, but
-/// a strip that a key or a modulator asks for draws and scrolls into the view.
+/// a strip that scrolls into the view or that the user drags draws.
 fn strip_place(
     ui: &mut Ui,
     mixer: &mut MixerUi,
@@ -477,10 +794,14 @@ fn strip_place(
     let target = channel.target;
     let reveal = mixer.reveal == Some(target);
     let wanted = super::knob_link::wanted(ui.ctx()).is_some_and(|(channel, _)| channel == target);
-    if !(reveal || wanted || view.intersects(rect)) {
+    let dragged = DragAndDrop::payload::<TrackDrag>(ui.ctx())
+        .is_some_and(|drag| target == ChannelTarget::Track(drag.0));
+    if !(reveal || wanted || dragged || view.intersects(rect)) {
         return None;
     }
     if reveal {
+        // Only to the side: a low mixer area keeps its scroll up and down.
+        let rect = Rect::from_x_y_ranges(rect.x_range(), ui.clip_rect().y_range());
         ui.scroll_to_rect(rect, None);
     }
     let id = Id::unique(("mixer strip", target));
@@ -552,6 +873,7 @@ fn area_titles(ui: &mut Ui, areas: [Rect; 3], actions: &mut Vec<Action>) {
 /// `origin` is the top left corner of the row.
 fn group_bands(
     ui: &mut Ui,
+    mixer: &mut MixerUi,
     context: &Context<'_>,
     row: &[TrackPlace<'_>],
     origin: Pos2,
@@ -600,6 +922,8 @@ fn group_bands(
                 )
             });
             if response.clicked() {
+                // The band stays in the view, but the strip of the group can be out of it.
+                mixer.reveal = Some(ChannelTarget::Track(track.id));
                 actions.push(Action::SelectTrack(track.id));
             }
             response.context_menu(|ui| menus::track_menu(ui, context.controller, track, actions));
@@ -785,14 +1109,14 @@ mod tests {
     #[test]
     fn strips_get_narrower_until_all_channels_fit() {
         // Few channels: the largest width.
-        assert_eq!(strip_width(1100.0, 2, 2.0, 0), STRIP_WIDTH[1]);
+        assert_eq!(fit_width(1100.0, (2, 2.0), 0, 124.0), 124.0);
         // 19 tracks in a group and alone, 2 return tracks and the master.
         let gaps = 18.0 * GAP + 6.0;
-        let width = strip_width(1624.0, 19, gaps, 2);
+        let width = fit_width(1624.0, (19, gaps), 2, 124.0);
         assert!((70.0..73.0).contains(&width), "{width}");
         assert!(22.0 * width + gaps + 2.0 * GROUP_GAP + GAP <= 1624.0);
         // Too many channels: the smallest width, and the tracks scroll.
-        assert_eq!(strip_width(900.0, 19, gaps, 2), STRIP_WIDTH[0]);
+        assert_eq!(fit_width(900.0, (19, gaps), 2, 124.0), MIN_STRIP_WIDTH);
     }
 
     #[test]
@@ -802,7 +1126,7 @@ mod tests {
             bands: 1,
             routing: false,
             effect_lines: 1,
-            effect_height: 14.0,
+            rows: strip::Rows::HIGH,
             send_rows: 2,
             fader: 0.0,
         };
@@ -810,8 +1134,11 @@ mod tests {
         assert_eq!(high.effect_lines, EFFECT_LINES);
         assert!((high.height() - 760.0).abs() <= 1.0);
         let low = layout.fit(390.0);
-        assert_eq!(low.effect_lines, 1);
+        assert_eq!((low.effect_lines, low.rows), (1, strip::Rows::HIGH));
         assert!(low.fader > MIN_FADER && low.height() <= 390.0);
+        let lower = layout.fit(316.0);
+        assert_eq!(lower.rows, strip::Rows::LOW);
+        assert!(lower.fader >= MIN_FADER && lower.height() <= 316.0);
         // Too low: the fader keeps its height, and the strips scroll.
         let small = layout.fit(200.0);
         assert_eq!(small.fader, MIN_FADER);

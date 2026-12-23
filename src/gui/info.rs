@@ -114,7 +114,8 @@ impl Area {
             }
             Self::Mixer => {
                 "Mixer: click a strip to select its channel, click an effect to open it. Left and \
-                 Right select, Up and Down change the volume. Right-click a control for MIDI learn."
+                 Right select, Up and Down change the volume. The wheel scrolls the tracks, Ctrl+wheel \
+                 changes the width."
             }
             Self::Clip => {
                 "Clip editor: drag on a free place to draw a note or steps, Ctrl+drag selects. A drag \

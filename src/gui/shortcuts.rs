@@ -561,6 +561,12 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Volume of the selected channel: 1 dB, with Shift 0.1 dB",
     ),
     (
+        "Mixer",
+        "Wheel, Shift+wheel",
+        "Scroll the tracks to the side",
+    ),
+    ("Mixer", "Ctrl+wheel", "Width of the strips"),
+    (
         "Session",
         "N, R",
         "In the selected empty slot: new clip, record. R on a MIDI clip: overdub",

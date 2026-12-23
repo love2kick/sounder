@@ -144,8 +144,8 @@ The window has six parts:
    - The Session view: a grid of clip slots. See "Session view" below.
    - The Arrangement view: the timeline. See "Arrangement view" below.
    - The mixer: one channel strip for each track. The return tracks and the
-     master stay at the right while the tracks scroll. "Routing" in the tab bar
-     shows the routing of all strips (see [Mixer](#6-mixer)).
+     master stay at the right while the tracks scroll. The tab bar has the width
+     of the strips, "Fit all" and "Routing" (see [Mixer](#6-mixer)).
 4. The detail area above the status bar, at the right of the browser, with two tabs:
    - "Devices": the devices of one channel (see
      [Effects and plugins](#9-effects-and-plugins)).
@@ -1544,9 +1544,24 @@ While the clip plays, a green line shows the play position on the waveform.
 
 The Mixer view has three areas: "Tracks", "Shared effects (returns)" and
 "Master". The return tracks and the master keep their place while the tracks
-scroll. The strips are 70 to 112 points wide: they get narrower until all
-channels fit. In a window of 1900 points with the browser, 22 channels fit. In a
-window of 1400 points, about 15 channels fit.
+scroll. If there are many return tracks, their area scrolls too.
+
+**Width and scroll.** The tab bar has the controls while the Mixer shows:
+
+| Control or mouse | Function |
+|------------------|----------|
+| "Width" with "−", a slider and "+" | The width of all strips, from 70 to 180 points. Double-click the slider: the first width (124 points). A wide strip has a wider fader and meter, larger texts and longer bars. |
+| Ctrl+wheel over the strips | The same. The strip under the pointer stays there. |
+| Fit all | The strips get narrower until all channels show, but not narrower than 70 points. Then the tracks scroll. The strips do not get wider than your width. Click it again, or change the width, to end it. |
+| Wheel, or Shift+wheel | Scroll the tracks to the side. The pointer can be on a fader or a bar: the wheel changes no value. If the strips are higher than the view, the wheel scrolls them up and down, and Shift+wheel scrolls to the side. |
+
+Sounder keeps the width and "Fit all" in the settings. In a window of 1900 points
+with the browser, "Fit all" shows 22 channels.
+
+The mixer scrolls to the selected channel when you select it with a key or in
+another view, and when you add a track. After a scroll by hand, the view stays where it is. A
+drag of a track, an effect or a sample to the left or right edge of the strips scrolls
+them too.
 
 All strips have the same parts in the same lines, from the top:
 
@@ -1597,7 +1612,7 @@ crossfader there. Sounder keeps "Routing" in the settings.
 
 A strip has no remove button. To delete a track, right-click its strip and
 click "Delete the track". Ctrl+Z brings it back. A strip that is higher than the
-view scrolls: the scroll bar is at the right.
+view scrolls: the scroll bar is at the right. In a low mixer the rows are lower too.
 
 - Each track and each return track has a channel: volume, pan, mute and solo.
   The master track has volume, pan and mute.

@@ -345,7 +345,7 @@ pub(super) fn jcore_mixer(size: Vec2) -> Harness<'static, SounderApp> {
 }
 
 /// The vertical faders that show, from the left.
-fn faders(harness: &Harness<'static, SounderApp>) -> Vec<Rect> {
+pub(super) fn faders(harness: &Harness<'static, SounderApp>) -> Vec<Rect> {
     let view = harness.state().layout_rects.0;
     let mut faders: Vec<Rect> = (controls(harness).into_iter())
         .filter(|(_, role, rect)| {
@@ -357,13 +357,15 @@ fn faders(harness: &Harness<'static, SounderApp>) -> Vec<Rect> {
     faders
 }
 
-/// Phase 133 (A5) and 143: all 22 channels of the J-Core demo show at
-/// 1900 × 1000 points, with the browser. The faders have one height and one
+/// Phase 133 (A5), 143 and 150: with "Fit all", all 22 channels of the J-Core
+/// demo show at 1900 × 1000 points, with the browser. The faders have one height and one
 /// top. The other themes keep the strips whole, an interface of 125 % too: then
 /// the tracks scroll.
 #[test]
 fn all_channels_of_a_large_song_show() {
     let mut harness = jcore_mixer(Vec2::new(1900.0, 1000.0));
+    click_exact(&mut harness, "Fit all");
+    frames(&mut harness, 3);
     let project = controller(&harness).project();
     let channels = project.tracks().len() + project.returns().len() + 1;
     assert_eq!(channels, 22);
@@ -408,13 +410,14 @@ fn the_master_and_the_returns_stay_while_the_tracks_scroll() {
     assert!(after.iter().all(|r| r.y_range() == before[0].y_range()));
     wheel(&mut harness, at, egui::vec2(300.0, 0.0));
     assert_eq!(faders(&harness), before);
-    // A strip is 70 to 112 points wide. The steps are 2 points more in a group
-    // and 8 points more between two groups.
+    // The steps are 2 points wider than a strip in a group and 8 points wider
+    // between two groups.
     let steps: Vec<f32> = (before[..count - 3].windows(2))
         .map(|w| w[1].left() - w[0].left())
         .collect();
     let inside = steps.iter().copied().fold(f32::INFINITY, f32::min);
-    assert!((72.0..=114.0).contains(&inside), "{steps:?}");
+    let width = crate::settings::DEFAULT_STRIP_WIDTH;
+    assert_eq!(inside, width + 2.0, "{steps:?}");
     let known = |step: &f32| (step - inside).abs() < 0.1 || (step - inside - 6.0).abs() < 0.1;
     assert!(steps.iter().all(known), "{steps:?}");
 }

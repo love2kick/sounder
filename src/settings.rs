@@ -404,6 +404,25 @@ pub fn clamp_zoom(zoom: f32) -> f32 {
     }
 }
 
+/// The smallest width of a strip of the mixer in points.
+pub const MIN_STRIP_WIDTH: f32 = 70.0;
+
+/// The largest width of a strip of the mixer in points.
+pub const MAX_STRIP_WIDTH: f32 = 180.0;
+
+/// The width of a strip of the mixer at the first start in points.
+pub const DEFAULT_STRIP_WIDTH: f32 = 124.0;
+
+/// Give a strip width from [`MIN_STRIP_WIDTH`] to [`MAX_STRIP_WIDTH`]. A value
+/// that is not a number gives [`DEFAULT_STRIP_WIDTH`].
+pub fn clamp_strip_width(width: f32) -> f32 {
+    if width.is_nan() {
+        DEFAULT_STRIP_WIDTH
+    } else {
+        width.clamp(MIN_STRIP_WIDTH, MAX_STRIP_WIDTH)
+    }
+}
+
 /// The size, the position and the state of a window at the end of the last
 /// run. The values are in points at the interface size 100 %.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -495,6 +514,12 @@ pub struct Settings {
     pub detail_states: Vec<(TabKind, DetailState)>,
     /// Tells if the strips of the mixer show their routing.
     pub mixer_routing: bool,
+    /// The width of a strip of the mixer in points, from [`MIN_STRIP_WIDTH`]
+    /// to [`MAX_STRIP_WIDTH`].
+    pub mixer_strip_width: f32,
+    /// Tells if the strips of the mixer get narrower until all channels fit
+    /// ("Fit all").
+    pub mixer_fit_all: bool,
     /// The open tab of the detail area.
     pub detail_tab: DetailTab,
     /// Tells if a window wider than [`SIDE_BY_SIDE_WIDTH`] shows the devices
@@ -667,6 +692,8 @@ impl Default for Settings {
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             detail_states: Vec::new(),
             mixer_routing: false,
+            mixer_strip_width: DEFAULT_STRIP_WIDTH,
+            mixer_fit_all: false,
             detail_tab: DetailTab::Devices,
             side_by_side: false,
             side_part: DEFAULT_SIDE_PART,
@@ -721,6 +748,7 @@ impl Settings {
             settings.stream_threshold = DEFAULT_STREAM_THRESHOLD;
         }
         settings.zoom = clamp_zoom(settings.zoom);
+        settings.mixer_strip_width = clamp_strip_width(settings.mixer_strip_width);
         settings.line_light = settings.line_light.checked();
         Ok(settings)
     }
@@ -925,6 +953,8 @@ mod tests {
             show_browser: false,
             browser_window: true,
             mixer_routing: true,
+            mixer_strip_width: 151.5,
+            mixer_fit_all: true,
             show_info: false,
             show_frame_times: true,
             detail_tab: DetailTab::Clip,
@@ -973,8 +1003,26 @@ mod tests {
         let settings = Settings::load(&path).unwrap();
         assert_eq!((settings.theme, settings.threads), (Theme::Light, 2));
         assert!(!settings.mixer_routing, "the routing starts closed");
+        assert_eq!(settings.mixer_strip_width, DEFAULT_STRIP_WIDTH);
+        assert!(!settings.mixer_fit_all);
         let text = ron::to_string(&settings).unwrap();
         assert!(!text.contains("mixer_narrow"), "{text}");
+    }
+
+    /// W-2: a width from a text editor stays in the range of the slider.
+    #[test]
+    fn a_bad_strip_width_is_fixed() {
+        let path = temp_file("strip-width.ron");
+        for (text, width) in [
+            ("20", MIN_STRIP_WIDTH),
+            ("9000.0", MAX_STRIP_WIDTH),
+            ("NaN", DEFAULT_STRIP_WIDTH),
+            ("96.0", 96.0),
+        ] {
+            fs::write(&path, format!("(mixer_strip_width: {text})")).unwrap();
+            let settings = Settings::load(&path).unwrap();
+            assert_eq!(settings.mixer_strip_width, width, "{text}");
+        }
     }
 
     /// G-3: an old file gets the default light. A file from a text editor

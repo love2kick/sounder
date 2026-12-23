@@ -1,5 +1,6 @@
 //! Widgets for the mixer: faders, pan sliders, meters.
 
+use egui::style::HandleShape;
 use egui::{Align2, Color32, FontId, Rect, Response, Sense, Slider, Ui, Vec2, pos2, vec2};
 use sounder_core::level::gain_to_db;
 
@@ -45,8 +46,17 @@ const PAN_CHARS: usize = 4;
 /// The numbers of the meter scale in dB.
 const METER_TICKS: [i8; 5] = [0, -6, -12, -24, -48];
 
-/// The width of one meter bar in points.
+/// The width of one bar of a small meter in points.
 const BAR_WIDTH: f32 = 7.0;
+
+/// The space between the two bars of a stereo meter in points.
+const BAR_GAP: f32 = 3.0;
+
+/// The height of the handle of a volume fader in points.
+const FADER_HANDLE: f32 = 14.0;
+
+/// The width of a slider of egui divided by the width of its handle.
+const HANDLE_PART: f32 = 1.25;
 
 /// The length of the 0 dB marks at the two sides of a fader in points.
 const FADER_MARK: f32 = 4.0;
@@ -63,11 +73,19 @@ fn with_clicks(ui: &Ui, response: &Response, rail: Rect) -> Response {
 ///
 /// `gain` is a linear gain. A double click sets 0 dB. The caller gives the hint.
 /// Two short marks at the sides of the rail show the place of the handle at 0 dB.
-pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
+/// The full `size` takes the pointer: the handle is as wide as the fader allows.
+pub fn volume_fader(ui: &mut Ui, gain: &mut f32, size: Vec2) -> Response {
     let mut db = gain_to_fader(*gain);
+    let handle = vec2(size.x / HANDLE_PART, FADER_HANDLE);
+    let shape = HandleShape::Rect {
+        aspect_ratio: handle.y / handle.x,
+    };
     let mut response = ui
         .scope(|ui| {
-            ui.spacing_mut().slider_width = height;
+            ui.spacing_mut().slider_width = size.y;
+            ui.spacing_mut().interact_size.y = size.x;
+            ui.spacing_mut().slider_rail_height = (size.x / 4.0).max(8.0);
+            ui.visuals_mut().handle_shape = shape;
             ui.add(
                 Slider::new(&mut db, FADER_MIN_DB..=FADER_MAX_DB)
                     .vertical()
@@ -77,11 +95,18 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
         })
         .inner;
     let rect = response.rect;
-    let zero = fader_y(ui, rect, 0.0);
+    let zero = fader_y(rect, 0.0);
     let stroke = egui::Stroke::new(1.0, ui.visuals().text_color());
     for x in [rect.left(), rect.right() - FADER_MARK] {
         ui.painter().hline(x..=x + FADER_MARK, zero, stroke);
     }
+    // The line on the handle is at the exact level.
+    let line = Rect::from_center_size(
+        pos2(rect.center().x, fader_y(rect, db)),
+        vec2(handle.x - 8.0, 2.0),
+    );
+    let color = ui.visuals().strong_text_color();
+    ui.painter().rect_filled(line, 1.0, color);
     response = with_clicks(ui, &response, rect);
     if response.double_clicked() {
         db = 0.0;
@@ -95,18 +120,14 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, height: f32) -> Response {
 
 /// Give the y position of the handle of a vertical fader in `rect` at `db`: the
 /// handle stays inside the slider, as egui places it.
-fn fader_y(ui: &Ui, rect: Rect, db: f32) -> f32 {
-    let aspect = match ui.visuals().handle_shape {
-        egui::style::HandleShape::Circle => 1.0,
-        egui::style::HandleShape::Rect { aspect_ratio } => aspect_ratio,
-    };
-    let range = rect.y_range().shrink(rect.width() / 2.5 * aspect);
+fn fader_y(rect: Rect, db: f32) -> f32 {
+    let range = rect.y_range().shrink(FADER_HANDLE / 2.0);
     egui::remap(db, FADER_MIN_DB..=FADER_MAX_DB, range.max..=range.min)
 }
 
-/// Give the width of [`stereo_meter`] in points.
-pub fn stereo_meter_width() -> f32 {
-    BAR_WIDTH * 2.0 + 3.0
+/// Give the width of [`stereo_meter`] in points with bars of `bar` points.
+pub fn stereo_meter_width(bar: f32) -> f32 {
+    bar * 2.0 + BAR_GAP
 }
 
 /// The lines between the parts of a [`parts_row`].
@@ -242,8 +263,8 @@ pub fn level_bar(ui: &Ui, mesh: &mut egui::Mesh, rect: Rect, sides: &[MeterSide;
 ///
 /// The bar is the RMS level. The thin bright line is the peak level. The
 /// short line is the peak hold. The scale is -48 dB to +6 dB, with a mark at 0 dB.
-pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Response {
-    let size = vec2(stereo_meter_width(), height);
+pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], bar: f32, height: f32) -> Response {
+    let size = vec2(stereo_meter_width(bar), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(rect) {
         return response;
@@ -268,8 +289,8 @@ pub fn stereo_meter(ui: &mut Ui, sides: &[MeterSide; 2], height: f32) -> Respons
         );
     };
     for (index, side) in sides.iter().enumerate() {
-        let left = rect.left() + index as f32 * (BAR_WIDTH + 3.0);
-        let bar = Rect::from_min_size(pos2(left, rect.top()), vec2(BAR_WIDTH, height));
+        let left = rect.left() + index as f32 * (bar + BAR_GAP);
+        let bar = Rect::from_min_size(pos2(left, rect.top()), vec2(bar, height));
         mesh.add_colored_rect(bar, background);
         let rms_top = level_y(bar, side.rms.level_db);
         mesh.add_colored_rect(
@@ -416,7 +437,7 @@ fn zone_color(db: f32) -> Color32 {
 
 /// The size of a meter for a height, for layout.
 pub fn meter_size(height: f32) -> Vec2 {
-    vec2(BAR_WIDTH * 2.0 + 3.0, height)
+    vec2(BAR_WIDTH * 2.0 + BAR_GAP, height)
 }
 
 #[cfg(test)]

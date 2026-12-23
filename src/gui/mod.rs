@@ -593,6 +593,7 @@ impl SounderApp {
         let tabs = tabs::Tabs::new(&saved.view_tabs, same_project);
         let window_watch =
             window_state::WindowWatch::new(window_size_from_env().is_none(), saved.window, true);
+        let mixer = MixerUi::new(saved);
         let mut session = SessionUi::default();
         session.recent_projects = recent_buttons();
         let mut app = Self {
@@ -633,7 +634,7 @@ impl SounderApp {
             selected_bus: None,
             known_tracks: Vec::new(),
             detail: detail::DetailUi::default(),
-            mixer: MixerUi::default(),
+            mixer,
             rename: None,
             make_song: None,
             preset_tags: String::new(),
@@ -818,6 +819,7 @@ impl SounderApp {
                             {
                                 self.update_settings(move |s| s.mixer_routing = !routing);
                             }
+                            mixer::width_controls(ui, &mut self.mixer);
                         }
                         let room = ui.available_size();
                         ui.allocate_ui_with_layout(room, Layout::left_to_right(Align::Max), |ui| {
@@ -1071,6 +1073,20 @@ impl SounderApp {
         self.selected_bus = Some(target);
         self.arrangement.select_track(None);
         self.devices.show_channel(target);
+    }
+
+    /// Keep a new width of the mixer strips in the settings, after the drag or
+    /// the turn of the wheel: not in each frame of it.
+    fn save_strip_size(&mut self, ctx: &egui::Context) {
+        let strips = self.mixer.strips;
+        if strips == mixer::StripSize::of(self.settings.saved()) {
+            return;
+        }
+        if ctx.input(|i| i.pointer.any_down() || i.zoom_delta() != 1.0) {
+            ctx.request_repaint();
+        } else {
+            self.update_settings(move |s| strips.store(s));
+        }
     }
 
     /// Give the selected channel: a track, a return track or the master.
@@ -3386,6 +3402,7 @@ impl eframe::App for SounderApp {
                 if routing != self.settings.saved().mixer_routing {
                     self.update_settings(move |s| s.mixer_routing = routing);
                 }
+                self.save_strip_size(ui.ctx());
             }
             None => {
                 let tab = self.active_tab();

@@ -898,6 +898,13 @@ limit: a first test with `alsa:null` (a device that never waits) got
   `mixer/bars.rs` the sends and the pan, `mixer/routing_rows.rs` the rows of
   "Routing" and the texts of the mark for a changed routing. A strip out of the view
   draws nothing. The bands of the groups come from the places of the tracks.
+- `StripSize` is the width that the user wants, and "Fit all". `Columns` makes the
+  width of a strip and the three areas from it. `MixerUi` holds the size, and the window
+  writes it to the settings after the drag or the turn of the wheel. When the width
+  changes, `zoomed_offset` moves the scroll so that the strip under the pointer, or the
+  selected strip, stays at its place. `MixerUi::follow` scrolls to a new selection that
+  does not come from a click in the mixer. `Rows` has two sets of row heights: for a
+  normal and for a low area.
 - `SounderApp::selected_channel` is the selected channel: `selected_track`, or
   `selected_bus` for a return track or the master. With a bus, no track is selected:
   Delete removes nothing. The project view saves only a track. The keys of the mixer

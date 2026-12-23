@@ -9,7 +9,7 @@ use super::*;
 use crate::controller::{DeviceChoice, InstrumentChoice, NewTrack};
 use crate::gui::theme::Palette;
 
-type Window = Harness<'static, SounderApp>;
+pub(super) type Window = Harness<'static, SounderApp>;
 
 /// The names of the menu of a track strip.
 const TRACK_MENU: [&str; 14] = [
@@ -32,7 +32,7 @@ const TRACK_MENU: [&str; 14] = [
 /// Make a mixer with the tracks Kick and Snare (with an EQ and a saturator)
 /// in the group Drums, the track Lead, and the return tracks Reverb and Delay.
 /// Give the IDs of Kick, Snare, Lead and Drums, and of the return tracks.
-fn small_mixer() -> (Window, [TrackId; 4], [ReturnId; 2]) {
+pub(super) fn small_mixer() -> (Window, [TrackId; 4], [ReturnId; 2]) {
     let mut live = offline_controller();
     live.stop_autosave();
     let synth = || NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2)));
@@ -62,7 +62,7 @@ fn small_mixer() -> (Window, [TrackId; 4], [ReturnId; 2]) {
 }
 
 /// The rectangle of the name in the strip of `target`.
-fn name_rect(harness: &Window, target: ChannelTarget) -> Rect {
+pub(super) fn name_rect(harness: &Window, target: ChannelTarget) -> Rect {
     let project = controller(harness).project();
     let name = match target {
         ChannelTarget::Track(id) => format!("{id} {}", project.track(id).unwrap().name),
@@ -77,7 +77,7 @@ fn name_rect(harness: &Window, target: ChannelTarget) -> Rect {
 }
 
 /// The control `label` in the strip of `target`.
-fn control(harness: &Window, target: ChannelTarget, label: &str) -> Rect {
+pub(super) fn control(harness: &Window, target: ChannelTarget, label: &str) -> Rect {
     let name = name_rect(harness, target);
     let column = name.x_range().expand(16.0);
     *rects_of(harness, label)
