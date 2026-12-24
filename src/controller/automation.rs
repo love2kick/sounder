@@ -33,7 +33,7 @@ use sounder_model::{
     SlotClip, TimelineContent, humanize_notes, legato_notes, quantize_notes,
 };
 
-use super::{ChannelPart, Controller, NoticeKind, TargetLabel};
+use super::{Controller, NoticeKind, TargetLabel};
 
 /// The time after the last change of a parameter that ends an automation touch.
 pub const TOUCH_TIMEOUT: Duration = Duration::from_millis(400);
@@ -382,24 +382,6 @@ impl Controller {
             label: self.target_label(channel, target),
             scale,
         })
-    }
-
-    /// All targets of a channel that automation can change, in the order of
-    /// [`Self::automation_groups`].
-    pub fn automation_targets(&self, channel: impl Into<ChannelTarget>) -> Vec<TargetInfo> {
-        let mut targets = Vec::new();
-        for group in self.automation_groups(channel) {
-            let device = (group.part != ChannelPart::Mixer).then_some(group.name);
-            targets.extend(group.params.into_iter().map(|param| TargetInfo {
-                target: param.target,
-                label: TargetLabel {
-                    device: device.clone(),
-                    param: param.name,
-                },
-                scale: param.scale,
-            }));
-        }
-        targets
     }
 
     /// Give the value of a target without automation: the fader, the knob or

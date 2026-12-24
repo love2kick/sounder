@@ -17,6 +17,12 @@ pub const KEY_WHITE: Color32 = Color32::from_gray(215);
 /// The black keys of the piano keyboards in each theme.
 pub const KEY_BLACK: Color32 = Color32::from_gray(38);
 
+/// Give the color of a piano key that is not in the scale of the keys: nearer
+/// to the middle grey than `key`.
+pub fn key_outside(key: Color32) -> Color32 {
+    key.lerp_to_gamma(Color32::from_gray(118), 0.6)
+}
+
 /// The width of the lines in the high contrast theme, in points.
 pub const HIGH_CONTRAST_STROKE: f32 = 1.5;
 

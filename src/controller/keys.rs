@@ -10,8 +10,9 @@
 //! The engine gets the state as [`KeysInput`]. While a track records into a
 //! slot, the engine gives the live input to that track in place of the keys track.
 
+use sounder_core::midi::Scale;
 use sounder_engine::{Command, KeysInput, LaneStatus, Queued, TrackId};
-use sounder_model::SlotState;
+use sounder_model::{ProjectScale, SlotState};
 
 use super::{Controller, NoticeKind};
 
@@ -111,6 +112,28 @@ impl Controller {
             }
         }
         live
+    }
+
+    /// Give the scale that the computer keys can play: the project scale.
+    ///
+    /// # Errors
+    ///
+    /// Gives the reason if the project has no scale, or a scale with all notes.
+    pub fn keys_scale(&self) -> Result<ProjectScale, &'static str> {
+        match self.project.song().scale {
+            None => Err("The project has no scale. Choose one with Key in the transport bar."),
+            Some(scale) if scale.scale == Scale::Chromatic => {
+                Err("The chromatic scale has all notes. Choose another scale.")
+            }
+            Some(scale) => Ok(scale),
+        }
+    }
+
+    /// Tell if the keys play the pads of a drum machine now. Each note is then a
+    /// pad, also for the other tracks that the keys play.
+    pub fn keys_play_pads(&self) -> bool {
+        let live = self.live_tracks();
+        live.into_iter().any(|id| self.pad_notes(id).is_some())
     }
 
     /// The track that the window shows without a selection: the keys track or

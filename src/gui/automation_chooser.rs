@@ -13,12 +13,16 @@
 //! change of the project and draws only the visible rows: a plugin can have
 //! hundreds of parameters.
 //!
+//! The clip envelope editor uses the same window for its parameter: there a
+//! "●" marks a parameter with points in the clip, and "Usual" starts with these.
+//!
 //! [`menu_item`] is the item "Add automation" of the knob menus.
 
 use eframe::egui::{
     self, Align2, Color32, Context, Id, Rect, RichText, ScrollArea, Ui, UiBuilder, pos2,
 };
 use sounder_engine::{ChannelTarget, model_params};
+use sounder_model::automation::lane;
 use sounder_model::{AutomationOwner, AutomationTarget, LearnTarget};
 
 use super::actions::Action;
@@ -56,13 +60,24 @@ enum Row {
     },
 }
 
+/// What a choice does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    /// Add or show the lane of the channel in the Arrangement.
+    Lane,
+    /// Show the envelope of the clip in the clip editor.
+    Envelope(AutomationOwner),
+}
+
 /// The open window.
 #[derive(Debug)]
 struct Open {
+    goal: Goal,
     channel: ChannelTarget,
-    /// The track header that the window stands beside.
+    /// The track header or the button that the window stands beside.
     anchor: Option<Rect>,
     /// The parameters of the channel, and the project revision that they are from.
+    /// For a clip, `has_lane` tells if the clip has points for the parameter.
     groups: Vec<AutomationGroup>,
     revision: Option<u64>,
     /// The parameter that the user moved last before the window opened.
@@ -92,7 +107,24 @@ impl AutomationChooser {
     /// Open the window for `channel` beside `anchor` (its track header), or at
     /// the top of the program window.
     pub fn open(&mut self, controller: &Controller, channel: ChannelTarget, anchor: Option<Rect>) {
+        self.open_for(controller, Goal::Lane, channel, anchor);
+    }
+
+    /// Open the window for the clip envelopes of `owner` beside the button `anchor`.
+    pub fn open_envelope(&mut self, controller: &Controller, owner: AutomationOwner, anchor: Rect) {
+        let goal = Goal::Envelope(owner);
+        self.open_for(controller, goal, owner.channel(), Some(anchor));
+    }
+
+    fn open_for(
+        &mut self,
+        controller: &Controller,
+        goal: Goal,
+        channel: ChannelTarget,
+        anchor: Option<Rect>,
+    ) {
         self.open = Some(Open {
+            goal,
             channel,
             anchor,
             groups: Vec::new(),
@@ -119,7 +151,7 @@ impl AutomationChooser {
     pub fn take_selected(&mut self) -> Option<Action> {
         let open = self.open.take()?;
         let target = open.selected_target()?;
-        Some(Action::ShowAutomation(open.channel, target))
+        Some(open.action(target))
     }
 
     /// Tell if the window is open.
@@ -152,7 +184,11 @@ impl AutomationChooser {
         let Some(open) = &mut self.open else {
             return;
         };
-        if open.keys.escape || !controller.project().has_channel(open.channel) {
+        let gone = match open.goal {
+            Goal::Lane => !controller.project().has_channel(open.channel),
+            Goal::Envelope(owner) => controller.project().lanes(owner).is_none(),
+        };
+        if open.keys.escape || gone {
             self.open = None;
             return;
         }
@@ -161,7 +197,7 @@ impl AutomationChooser {
         let (chosen, closes) =
             chooser::window(ctx, id, open.anchor, |ui| open.contents(ui, controller));
         if let Some(target) = chosen {
-            actions.push(Action::ShowAutomation(open.channel, target));
+            actions.push(open.action(target));
         }
         if chosen.is_some() || closes {
             self.open = None;
@@ -177,6 +213,14 @@ fn rank(words: &[String], part: &str, param: &AutomationParam) -> Option<u8> {
 }
 
 impl Open {
+    /// Give the action of the choice `target`.
+    fn action(&self, target: AutomationTarget) -> Action {
+        match self.goal {
+            Goal::Lane => Action::ShowAutomation(self.channel, target),
+            Goal::Envelope(owner) => Action::ShowClipEnvelope(owner, target),
+        }
+    }
+
     /// Add typed text to the search.
     fn type_text(&mut self, text: &str) {
         self.query.push_str(text);
@@ -196,6 +240,13 @@ impl Open {
         if self.revision != Some(revision) {
             self.groups = controller.automation_groups(self.channel);
             hide_inactive(controller, self.channel, &mut self.groups);
+            if let Goal::Envelope(owner) = self.goal {
+                let lanes = controller.project().lanes(owner).unwrap_or_default();
+                for param in self.groups.iter_mut().flat_map(|group| &mut group.params) {
+                    let lane = lane(lanes, param.target);
+                    param.has_lane = lane.is_some_and(|lane| !lane.envelope.is_empty());
+                }
+            }
             self.revision = Some(revision);
             let gone = |part| self.groups.iter().all(|group| group.part != part);
             if matches!(self.page, Page::Part(part) if gone(part)) {
@@ -265,10 +316,24 @@ impl Open {
         }
     }
 
-    /// Give the rows of "Usual": the parameter that the user moved last, then
-    /// the usual parameters of each part.
+    /// Give the rows of "Usual": for a clip, the parameters with points in it. Then
+    /// the parameter that the user moved last and the usual parameters of each part.
     fn usual_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
+        if matches!(self.goal, Goal::Envelope(_)) {
+            for (group, g) in self.groups.iter().enumerate() {
+                let params = g.params.iter().enumerate();
+                let with_points = params.filter(|(_, p)| p.has_lane);
+                rows.extend(with_points.map(|(param, _)| Row::Param {
+                    group,
+                    param,
+                    path: true,
+                }));
+            }
+            if !rows.is_empty() {
+                rows.insert(0, Row::Heading("In this clip".to_owned()));
+            }
+        }
         let moved = self.moved.and_then(|target| {
             let mut groups = self.groups.iter().enumerate();
             groups.find_map(|(group, g)| {
@@ -351,14 +416,15 @@ impl Open {
     /// Show the contents in the size of `ui`. Give the parameter that the user chose.
     fn contents(&mut self, ui: &mut Ui, controller: &Controller) -> Option<AutomationTarget> {
         let warning = Palette::of_ui(ui).warning;
-        let title = format!(
-            "Add automation · {}",
-            channel_name(controller, self.channel)
-        );
-        let notes = notes(controller, self.channel);
+        let (title, enter) = match self.goal {
+            Goal::Lane => ("Add automation", "add"),
+            Goal::Envelope(_) => ("Clip envelope", "show"),
+        };
+        let title = format!("{title} · {}", channel_name(controller, self.channel));
+        let notes = notes(controller, self.goal, self.channel);
         let notes: Vec<(&str, Color32)> = notes.into_iter().map(|note| (note, warning)).collect();
-        let keys = "Up, Down: select · Enter: add · Tab: next part · Esc: close";
-        let places = chooser::frame(ui, &title, &notes, keys);
+        let keys = format!("Up, Down: select · Enter: {enter} · Tab: next part · Esc: close");
+        let places = chooser::frame(ui, &title, &notes, &keys);
         let hint = "Search, for example \"cutoff\" or \"reverb mix\"";
         if chooser::search(ui, places.search, search_id(), &mut self.query, hint) {
             self.search_changed();
@@ -478,14 +544,15 @@ impl Open {
             let at = pos2(name.right() + 8.0, rect.center().y - plain.size().y / 2.0);
             ui.painter().galley(at, plain, color);
         }
-        if let Some(now) = value_text(controller, self.channel, param) {
+        if let Some(now) = value_text(controller, self.goal, self.channel, param) {
             let look = (small_mono(ui.style()), color);
             cut_text(ui, value, &now, look, Align2::RIGHT_CENTER);
         }
+        let lane = self.goal == Goal::Lane;
         let (tag, color) = match (param.has_lane, selected || response.hovered()) {
-            (true, _) => ("Show", Palette::of_ui(ui).ok),
-            (false, true) => ("Add", strong),
-            (false, false) => ("", strong),
+            (true, _) => (if lane { "Show" } else { "●" }, Palette::of_ui(ui).ok),
+            (false, true) if lane => ("Add", strong),
+            _ => ("", strong),
         };
         cut_text(ui, state, tag, (small, color), Align2::LEFT_CENTER);
         let place = group.place.as_deref().map(|place| format!(" in {place}"));
@@ -496,10 +563,11 @@ impl Open {
             } else {
                 format!(" ({word})")
             };
-            let what = if param.has_lane {
-                "The lane exists already: click to go to it"
-            } else {
-                "Click to add a lane under the track"
+            let what = match (lane, param.has_lane) {
+                (true, true) => "The lane exists already: click to go to it",
+                (true, false) => "Click to add a lane under the track",
+                (false, true) => "The clip has points for it: click to show its envelope",
+                (false, false) => "Click to show its envelope in the clip",
             };
             format!("{}{place}: {}{word}. {what}", group.name, param.name)
         });
@@ -547,17 +615,19 @@ fn hide_inactive(controller: &Controller, channel: ChannelTarget, groups: &mut [
     }
 }
 
-/// Give the value of a parameter now as text: the value of its lane while the
-/// lane plays, else the value of the knob or the fader.
+/// Give the value of a parameter now as text: the value of the knob or the
+/// fader. For a lane, the value of the lane while it plays.
 fn value_text(
     controller: &Controller,
+    goal: Goal,
     channel: ChannelTarget,
     param: &AutomationParam,
 ) -> Option<String> {
     let owner = AutomationOwner::of_channel(channel);
-    let value = controller
-        .automated_value(owner, param.target)
-        .or_else(|| controller.value_on(channel, param.target, param.scale))?;
+    let played = (goal == Goal::Lane)
+        .then(|| controller.automated_value(owner, param.target))
+        .flatten();
+    let value = played.or_else(|| controller.value_on(channel, param.target, param.scale))?;
     Some(param.scale.format(value))
 }
 
@@ -578,7 +648,7 @@ fn channel_name(controller: &Controller, channel: ChannelTarget) -> String {
 }
 
 /// Give the notes for a channel: why a part is missing, and why a lane does not play.
-fn notes(controller: &Controller, channel: ChannelTarget) -> Vec<&'static str> {
+fn notes(controller: &Controller, goal: Goal, channel: ChannelTarget) -> Vec<&'static str> {
     let mut notes = Vec::new();
     if let ChannelTarget::Track(id) = channel {
         let track = controller.project().track(id);
@@ -593,7 +663,7 @@ fn notes(controller: &Controller, channel: ChannelTarget) -> Vec<&'static str> {
             notes.push("The effects in the chains of the drum pads have no automation.");
         }
     }
-    if controller.is_grid_playing() {
+    if goal == Goal::Lane && controller.is_grid_playing() {
         notes.push(
             "The Session plays now: lanes play only in the song. \"Back to the Arrangement\" \
              (Ctrl+B) starts them.",

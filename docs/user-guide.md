@@ -236,6 +236,22 @@ The computer keyboard item in the status bar, for example
 and the track that the keys play. Click it, or press Ctrl+Shift+K, to turn the
 computer keyboard on or off.
 
+**Keys in scale**: without a MIDI keyboard, you can play only the notes of the project scale. Choose
+the scale with "Key" in the transport bar. Then right-click the item and turn on "Keys in scale", or
+press Ctrl+Alt+K. The command list and the MIDI window have the switch too.
+
+- The row A to L plays the scale from its root. In A minor, A S D F G H J K L are A B C D E F G A B.
+- The row Q to P plays the same notes one octave higher. Z, X, C and V work as before.
+- The item shows the scale: `Keys: A minor · C3 · vel 100 → 12 Lead`. C3 is the start of the octave
+  that has the root. The piano in the device panel shows the notes of all keys. The keys that are not in
+  the scale are grey there.
+- The pads of a drum machine stay on their keys. While the keys play a drum machine, also an armed one,
+  all their tracks get the notes of the piano keys.
+- In the Session view, R is then a note. Use Ctrl+R to record into the selected cell.
+- Without a project scale, or with the chromatic scale, the switch is grey and tells the reason. The
+  keys are then the keys of a piano.
+- The switch is off at the first start. The settings keep it. The project does not.
+
 The keys follow the selection: a click on the header of a MIDI track lets the
 computer keyboard and the MIDI inputs play it. This track is the **keys
 track**. The selection does not arm the track: nothing records.
@@ -1146,7 +1162,7 @@ transport cancel the scene follow action.
 | Shift+Left, Right, Up, Down | Select a rectangle of slots. The slot before the first Shift move is a corner. See also [Select slots with the mouse](#select-slots-with-the-mouse). |
 | Enter                  | Launch the selected slot (an empty slot stops its track). In the scene column: launch the selected scene. |
 | N                      | New clip in the selected empty slot (audio track: load a file). |
-| R                      | Record into the selected empty slot. On a MIDI clip: start or end the overdub. On a recording: end it at the next bar. |
+| R                      | Record into the selected empty slot (with "Keys in scale", R is a note: use Ctrl+R). On a MIDI clip: start or end the overdub. On a recording: end it at the next bar. |
 | Ctrl+C                 | Copy the selected slots. The empty slots of the rectangle stay in the copy. |
 | Ctrl+X                 | Copy the selected slots, then empty them.            |
 | Ctrl+V                 | Paste the copy with its top left slot at the selected slot. The columns go to the next tracks. Free rows become scenes. The empty slots of the copy do not change the slots under them. |
@@ -2295,6 +2311,8 @@ The computer keyboard (on by default, see the MIDI window):
 |---------------------------------|-------------------------------------------|
 | `A S D F G H J K L`             | White keys from C. `A` plays C3 at the start. |
 | `W E T Y U O P`                 | Black keys.                               |
+| `A` to `L`, `Q` to `P`          | With "Keys in scale": the project scale from its root, and one octave higher. |
+| `Ctrl+Alt+K`                    | Turn "Keys in scale" on or off.           |
 | `Z`, `X`                        | One octave down, one octave up.           |
 | `C`, `V`                        | Velocity down, velocity up (20 to 127, start 100). |
 | `Esc`                           | Stop the wait of MIDI learn.              |
@@ -4909,9 +4927,11 @@ Arrangement lanes (Arrangement view):
 
 Clip envelopes (clip editor of a slot or of a timeline clip):
 
-- Select the parameter in the "Clip envelope" menu. A "●" marks the
-  parameters with points. Edit the points as on an arrangement lane. The value
-  next to the menu is the envelope value at the play position, or the value
+- Click the button after "Clip envelope" to find the parameter. The window is the same as for
+  "Add automation": type a part of a name, for example "cut", and press Enter. Esc changes nothing.
+  "Usual" starts with "In this clip": the parameters with points in the clip. A "●" marks them.
+- Edit the points as on an arrangement lane. The value
+  next to the button is the envelope value at the play position, or the value
   of the track. An empty envelope shows the value of the track as a dashed line.
 - The positions are from the clip start. The envelope of a slot clip repeats
   with each pass of a looped clip. The envelope of a timeline clip runs over

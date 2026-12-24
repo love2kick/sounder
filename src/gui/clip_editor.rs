@@ -65,7 +65,7 @@ use eframe::egui::{
 use sounder_core::midi::{ControlKind, Scale};
 use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TempoTimeline, TimeSignature};
 use sounder_dsp::param::note_name;
-use sounder_engine::{LaunchMode, TrackId};
+use sounder_engine::{ChannelTarget, LaunchMode, TrackId};
 use sounder_model::automation::lane;
 use sounder_model::{
     AutomationOwner, AutomationTarget, ClipLaunch, FULL_CHANCE, MIN_CLIP_TICKS,
@@ -77,7 +77,7 @@ use super::actions::Action;
 use super::control_lane::{self, ControlDrag};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::theme::{KEY_BLACK, KEY_WHITE, Palette, on_color};
-use crate::controller::{ClipRef, Controller};
+use crate::controller::{ClipRef, Controller, TargetInfo};
 use crate::gui::info::Hint;
 use edits::NoteEdit;
 use midi_tools::StepKeys;
@@ -380,6 +380,9 @@ pub struct ClipEditorUi {
     preview: Option<(TrackId, u8)>,
     /// The parameter of the clip envelope editor.
     envelope_target: AutomationTarget,
+    /// The description of this parameter for a channel, and the project revision
+    /// that it is from.
+    envelope_info: Option<(u64, ChannelTarget, TargetInfo)>,
     /// The clip of the envelope editor, to select an envelope with points for a new clip.
     envelope_clip: Option<ClipRef>,
     lanes: LaneState,
@@ -429,7 +432,7 @@ pub struct ClipEditorUi {
     focused: bool,
     /// Tells if the computer keyboard piano is on: then the editor leaves the letter keys.
     piano: bool,
-    /// The middle of the octave of the computer keyboard piano.
+    /// The middle of the first octave of the computer keyboard piano.
     keys_pitch: u8,
     /// The values of the transform tools.
     tools: midi_tools::ToolSettings,
@@ -507,6 +510,7 @@ impl Default for ClipEditorUi {
             clipboard: Vec::new(),
             preview: None,
             envelope_target: AutomationTarget::Volume,
+            envelope_info: None,
             envelope_clip: None,
             lanes: LaneState::default(),
             scale_on: false,
@@ -568,11 +572,49 @@ impl ClipEditorUi {
         self.focused = focused;
     }
 
-    /// Tell the editor if the computer keyboard piano is on, and its octave: a
-    /// new clip shows the notes of the keys.
-    pub fn set_piano(&mut self, on: bool, octave: i32) {
+    /// Show the envelope of `target` if the editor shows the clip `owner`.
+    pub fn show_envelope_of(&mut self, owner: AutomationOwner, target: AutomationTarget) {
+        let shown = match (owner, self.clip) {
+            (AutomationOwner::Slot(track, scene), Some(clip)) => {
+                clip == ClipRef::Slot(track, scene)
+            }
+            (AutomationOwner::Clip(_, id), Some(clip)) => clip == ClipRef::Timeline(id),
+            _ => false,
+        };
+        if shown {
+            self.envelope_target = target;
+        }
+    }
+
+    /// Give the description of the parameter of the clip envelope editor. A
+    /// parameter that `channel` does not have becomes the volume.
+    ///
+    /// The description of a plugin parameter reads the full parameter list: it is
+    /// made again only after a change of the project or of the parameter.
+    fn envelope_info(
+        &mut self,
+        controller: &Controller,
+        channel: ChannelTarget,
+    ) -> Option<TargetInfo> {
+        let revision = controller.project().revision();
+        let known = self.envelope_info.as_ref().filter(|(of, at, info)| {
+            (*of, *at, info.target) == (revision, channel, self.envelope_target)
+        });
+        if known.is_none() {
+            let info = controller
+                .target_info(channel, self.envelope_target)
+                .or_else(|| controller.target_info(channel, AutomationTarget::Volume))?;
+            self.envelope_target = info.target;
+            self.envelope_info = Some((revision, channel, info));
+        }
+        self.envelope_info.as_ref().map(|(_, _, info)| info.clone())
+    }
+
+    /// Tell the editor if the computer keyboard piano is on, and the note of
+    /// its A key: a new clip shows the notes of the keys.
+    pub fn set_piano(&mut self, on: bool, lowest: u8) {
         self.piano = on;
-        self.keys_pitch = ((octave + 1) * 12 + 6).clamp(0, 127) as u8;
+        self.keys_pitch = (lowest + 6).min(127);
     }
 
     /// Tell if the editor shows a clip and has the keys. Then the global
@@ -3546,7 +3588,8 @@ fn duplicate_selection(
     actions.push(Action::SetNotes(clip, notes, "Duplicate notes".into()));
 }
 
-/// Show the clip envelopes of a slot: a menu for the parameter and the lane editor.
+/// Show the clip envelopes of a slot or of a timeline clip: a button for the
+/// parameter and the lane editor.
 fn clip_envelopes(
     ui: &mut Ui,
     controller: &Controller,
@@ -3557,7 +3600,6 @@ fn clip_envelopes(
     actions: &mut Vec<Action>,
 ) {
     let track = owner.channel();
-    let targets = controller.automation_targets(track);
     let lanes = controller.project().lanes(owner).unwrap_or_default();
     if state.envelope_clip != state.clip {
         // A new clip: show its first envelope with points.
@@ -3566,9 +3608,11 @@ fn clip_envelopes(
             state.envelope_target = first.target;
         }
     }
-    if !targets.iter().any(|t| t.target == state.envelope_target) {
-        state.envelope_target = AutomationTarget::Volume;
-    }
+    let Some(info) = state.envelope_info(controller, track) else {
+        return;
+    };
+    let envelope = lane(lanes, info.target).map(|l| &l.envelope);
+    let base = controller.value_on(track, info.target, info.scale);
     let header = Rect::from_min_size(
         rect.min + Vec2::new(0.0, 2.0),
         Vec2::new(rect.width(), 22.0),
@@ -3577,52 +3621,37 @@ fn clip_envelopes(
         ui.horizontal(|ui| {
             ui.label(RichText::new("Clip envelope").strong())
                 .hint("While the clip plays, its envelopes replace the arrangement automation of the track. They repeat with the clip.");
-            let current = targets
-                .iter()
-                .find(|t| t.target == state.envelope_target)
-                .map_or_else(String::new, |t| t.name());
-            ComboBox::from_id_salt("clip envelope target")
-                .selected_text(current)
-                .width(220.0)
-                .show_ui(ui, |ui| {
-                    for info in &targets {
-                        let mark = if lane(lanes, info.target).is_some_and(|l| !l.envelope.is_empty()) {
-                            "● "
-                        } else {
-                            ""
-                        };
-                        ui.selectable_value(
-                            &mut state.envelope_target,
-                            info.target,
-                            format!("{mark}{}", info.name()),
-                        );
-                    }
+            let size = Vec2::new(220.0, ui.spacing().interact_size.y);
+            let choose = ui
+                .add_sized(size, Button::new(info.name()).truncate().right_text("⏷"))
+                .hint_with(|| {
+                    format!("{}: click to find another parameter of the track", info.name())
                 });
-            let has_points = lane(lanes, state.envelope_target).is_some_and(|l| !l.envelope.is_empty());
+            if choose.clicked() {
+                actions.push(Action::ChooseClipEnvelope(owner, choose.rect));
+            }
+            let has_points = envelope.is_some_and(|envelope| !envelope.is_empty());
             if ui
                 .add_enabled(has_points, Button::new("Clear"))
                 .why("Clear: the envelope has no points")
                 .hint("Remove the points of this envelope")
                 .clicked()
             {
-                actions.push(Action::ClearAutomation(owner, Some(state.envelope_target)));
+                actions.push(Action::ClearAutomation(owner, Some(info.target)));
             }
             // D14: the value now, at the play position or without automation.
-            if let Some(info) = targets.iter().find(|t| t.target == state.envelope_target) {
-                let envelope = lane(lanes, info.target).map(|l| &l.envelope);
-                let played = state
-                    .play
-                    .and_then(|tick| envelope?.value_at(tick, info.scale.holds()));
-                let (value, hint) = match played {
-                    Some(value) => (value, "The value of the envelope at the play position"),
-                    None => (
-                        controller.target_value(track, info.target).unwrap_or_default(),
-                        "The value of the track without this envelope",
-                    ),
-                };
-                ui.label(RichText::new(info.scale.format(value)).strong())
-                    .hint(hint);
-            }
+            let played = state
+                .play
+                .and_then(|tick| envelope?.value_at(tick, info.scale.holds()));
+            let (value, hint) = match played {
+                Some(value) => (value, "The value of the envelope at the play position"),
+                None => (
+                    base.unwrap_or_default(),
+                    "The value of the track without this envelope",
+                ),
+            };
+            ui.label(RichText::new(info.scale.format(value)).strong())
+                .hint(hint);
         });
     });
 
@@ -3630,15 +3659,12 @@ fn clip_envelopes(
         Pos2::new(rect.left() + state.margins[0], header.bottom() + 4.0),
         rect.max - Vec2::new(state.margins[1], 2.0),
     );
-    let Some(info) = controller.target_info(track, state.envelope_target) else {
-        return;
-    };
     let axis = TimeAxis {
         left: lane_rect.left(),
         scroll: state.scroll,
         points_per_tick: f64::from(state.zoom) / f64::from(TICKS_PER_QUARTER),
     };
-    let points = lane(lanes, info.target).map_or(&[][..], |l| l.envelope.points());
+    let points = envelope.map_or(&[][..], |envelope| envelope.points());
     let signature = controller.settings().time_signature;
     let edit = LaneEdit {
         owner,
@@ -3647,7 +3673,7 @@ fn clip_envelopes(
         scale: info.scale,
         overridden: false,
         color: Color32::from_rgb(255, 170, 60),
-        base: controller.target_value(track, info.target),
+        base,
         signature,
         cycle: state.snap_step(signature),
         shape_values: &|range| controller.shape_values(owner, info.target, range),

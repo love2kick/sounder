@@ -243,6 +243,18 @@ impl ProjectScale {
             self.scale.name().to_lowercase()
         )
     }
+
+    /// Give the note number of a scale degree (0 is the root of the scale) in
+    /// the octave `octave` (3 for C3). Degrees past the scale continue in the
+    /// next octaves. The number can be outside of the MIDI range.
+    pub fn degree_pitch(self, octave: i32, degree: i32) -> i32 {
+        let steps: Vec<i32> = (0..12)
+            .filter(|s| self.scale.mask() & (1 << s) != 0)
+            .collect();
+        let size = steps.len() as i32;
+        let base = (octave + 1) * 12 + i32::from(self.root);
+        base + degree.div_euclid(size) * 12 + steps[degree.rem_euclid(size) as usize]
+    }
 }
 
 impl SongModel {

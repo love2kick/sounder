@@ -52,6 +52,8 @@ pub enum Shortcut {
     DetailArea,
     /// Turn the computer keyboard piano on or off.
     KeyboardPiano,
+    /// Let the computer keys play the notes of the project scale, or a piano.
+    KeysInScale,
     /// Undo the last edit.
     Undo,
     /// Redo the last undone edit.
@@ -242,6 +244,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::KeyboardPiano,
         "Ctrl+Shift+K",
         "Computer keyboard piano on or off",
+    ),
+    bind(
+        CMD_ALT,
+        Key::K,
+        Shortcut::KeysInScale,
+        "Ctrl+Alt+K",
+        "Keys in scale: the computer keys play only the notes of the project scale, or a piano",
     ),
     bind(
         CMD_SHIFT,
@@ -905,6 +914,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Click on a ring",
         "Show the modulation card of the knob: depth, direction, on, remove",
     ),
+    (
+        "Piano",
+        "A to L, Q to P",
+        "With \"Keys in scale\" (Ctrl+Alt+K): the notes of the project scale from its root, and the same notes one octave higher",
+    ),
     ("Piano", "Z, X", "Octave down, up"),
     ("Piano", "C, V", "Velocity down, up"),
     (
@@ -1019,6 +1033,7 @@ mod tests {
             Shortcut::NextDetailTab,
             Shortcut::DetailArea,
             Shortcut::KeyboardPiano,
+            Shortcut::KeysInScale,
             Shortcut::Undo,
             Shortcut::Redo,
             Shortcut::New,

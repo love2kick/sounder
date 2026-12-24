@@ -19,7 +19,7 @@ fn synth() -> NewTrack {
 }
 
 /// Make a window of the Arrangement view with two tracks of the built-in synth.
-fn synth_window() -> (Window, [TrackId; 2]) {
+pub(super) fn synth_window() -> (Window, [TrackId; 2]) {
     let mut c = offline_controller();
     c.stop_autosave();
     let tracks = [(); 2].map(|()| c.add_track(synth(), None).unwrap());
@@ -31,12 +31,12 @@ fn synth_window() -> (Window, [TrackId; 2]) {
     (open_window(c, saved, View::Arrangement), tracks)
 }
 
-fn chooser_open(harness: &Window) -> bool {
+pub(super) fn chooser_open(harness: &Window) -> bool {
     harness.state().automation.is_open()
 }
 
 /// The window "Add automation" as the area around its title and its last line.
-fn chooser(harness: &Window) -> Rect {
+pub(super) fn chooser(harness: &Window) -> Rect {
     let id = egui::Id::unique("add automation");
     harness.ctx.memory(|m| m.area_rect(id)).expect("it is open")
 }
@@ -65,7 +65,7 @@ fn open_from_header(harness: &mut Window, track: TrackId) {
 }
 
 /// The rows of the list that start with `prefix`, only in the window.
-fn row(harness: &Window, name: &str) -> Rect {
+pub(super) fn row(harness: &Window, name: &str) -> Rect {
     let area = chooser(harness);
     let rows = rects_of(harness, name);
     let mut rows = rows.into_iter().filter(|r| area.contains(r.center()));
@@ -101,7 +101,7 @@ fn value(harness: &Window, track: TrackId, tick: f64) -> f32 {
 }
 
 /// Double-click at `at` as a person does: a click just before is not a part of it.
-fn double_click(harness: &mut Window, at: Pos2) {
+pub(super) fn double_click(harness: &mut Window, at: Pos2) {
     frames(harness, 10);
     super::space::double_click(harness, at);
 }
@@ -618,7 +618,7 @@ fn a_big_list_draws_only_its_visible_rows() {
 }
 
 /// Make a window with a track that has a plugin of 640 parameters.
-fn big_plugin_window() -> (Window, TrackId) {
+pub(super) fn big_plugin_window() -> (Window, TrackId) {
     let (mut harness, [a, _]) = synth_window();
     let params = (0..640)
         .map(|id| sounder_model::PluginParam {

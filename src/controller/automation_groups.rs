@@ -592,10 +592,17 @@ mod tests {
         let label = c.target_label(channel, AutomationTarget::Volume);
         assert_eq!((label.part(), label.name()), ("Mixer", "Volume".into()));
 
-        // The list of a menu and the single target have the same names.
-        for info in c.automation_targets(channel) {
-            let single = c.target_info(channel, info.target);
-            assert_eq!(single.map(|i| i.name()), Some(info.name()));
+        // The list of the search window and the single target have the same names.
+        for group in c.automation_groups(channel) {
+            for param in group.params {
+                let single = c.target_info(channel, param.target).unwrap();
+                let part = (group.part != ChannelPart::Mixer).then(|| group.name.clone());
+                let label = TargetLabel {
+                    device: part,
+                    param: param.name,
+                };
+                assert_eq!(single.name(), label.name());
+            }
         }
 
         let learn = LearnTarget::Device(second, cutoff);

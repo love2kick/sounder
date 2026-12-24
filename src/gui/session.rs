@@ -216,6 +216,8 @@ pub struct SessionUi {
     empty_release: Option<(Cell, f64)>,
     /// Tells if the computer keyboard piano plays notes: W is then a note, not the warp key.
     pub keyboard_piano: bool,
+    /// Tells if R is a note ("Keys in scale"), not the record key.
+    pub r_plays: bool,
     /// The newest recent projects, for the buttons of an empty project (at most [`RECENT_BUTTONS`]).
     pub recent_projects: Vec<std::path::PathBuf>,
     /// The height of a track header in the last frame: a header out of view
@@ -1079,7 +1081,7 @@ fn keys(
             duplicate: command(Key::D),
             delete: input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
             new: !modifiers.any() && input.key_pressed(Key::N),
-            record: !modifiers.any() && input.key_pressed(Key::R),
+            record: !modifiers.any() && !state.r_plays && input.key_pressed(Key::R),
         }
     });
     if let Some(step) = keys.step {

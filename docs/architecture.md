@@ -893,7 +893,7 @@ limit: a first test with `alsa:null` (a device that never waits) got
   delay of the track latency.
 - `src/controller/automation_groups.rs` gives the parameters that automation can change, in groups:
   the mixer, the instrument, each device, also in rack chains. "Add automation", the target menu of the
-  modulators and the "Clip envelope" menu use this one list. `usual_params.rs` has the main parameters of
+  modulators and the window "Clip envelope" use this one list. `usual_params.rs` has the main parameters of
   each device with a plain word: names, not indices, and a test looks for each name. `last_moved` is in memory
   only: `touch_parameter` sets it for a person or a MIDI controller, not for an agent.
 - `src/gui/automation_chooser.rs` is the window "Add automation". It belongs to `SounderApp`, not to
@@ -901,6 +901,13 @@ limit: a first test with `alsa:null` (a device that never waits) got
   modal area takes the clicks. It draws only the visible rows. `Action::ShowAutomation` adds the lane
   if it is missing, unfolds the groups around the track and calls `ArrangementUi::reveal_lane`: the next
   frame scrolls to the lane and marks it for 2 s. `menu_item` is the item of all knob menus.
+  The clip envelope editor opens the same window with `Goal::Envelope`: a choice gives
+  `Action::ShowClipEnvelope`. The editor keeps the `TargetInfo` of its one parameter and reads it again only
+  after a change of the project revision, because `target_info` reads all parameters of a plugin.
+- `src/gui/keyboard.rs` makes the notes of the computer keyboard for the live play, the try of a sound, the
+  step input and the recording. `ComputerKeyboard::scale` is set in each frame from the setting `keys_in_scale`,
+  `Controller::keys_scale` and `Controller::keys_play_pads`. A held key keeps its note number, so its
+  release ends that note after a change of the octave or of the scale.
 - `src/gui/chooser.rs` is the frame of the windows with a search and a list: the keys, the place on the
   screen, the rank of the search and the rows. `src/gui/sound_chooser.rs` is the window "Add instrument",
   which also replaces an instrument (`SoundGoal`). Its list comes from the browser catalog. A choice runs

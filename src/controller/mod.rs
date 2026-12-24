@@ -91,7 +91,7 @@ mod waves;
 mod zones;
 
 pub use arrange_lines::{ArrangeError, ArrangePlace, GridPart};
-pub use automation::{ClipRef, ValueScale};
+pub use automation::{ClipRef, TargetInfo, ValueScale};
 #[cfg(test)]
 pub use automation_groups::Usual;
 pub use automation_groups::{AutomationGroup, AutomationParam, ChannelPart, TargetLabel};

@@ -80,17 +80,6 @@ pub struct Chords {
     pub length: f64,
 }
 
-/// Give the note number of a scale degree (0 is the root of the scale) in
-/// the octave `octave`. Degrees past the scale continue in the next octaves.
-fn degree_pitch(scale: ProjectScale, octave: u8, degree: i32) -> i32 {
-    let steps: Vec<i32> = (0..12)
-        .filter(|s| scale.scale.mask() & (1 << s) != 0)
-        .collect();
-    let size = steps.len() as i32;
-    let base = (i32::from(octave) + 1) * 12 + i32::from(scale.root);
-    base + degree.div_euclid(size) * 12 + steps[degree.rem_euclid(size) as usize]
-}
-
 /// Make a chord progression from `start` ticks: one chord for each degree,
 /// built of every second note of the scale.
 pub fn chords(settings: &Chords, scale: ProjectScale, start: f64) -> Vec<Note> {
@@ -102,7 +91,7 @@ pub fn chords(settings: &Chords, scale: ProjectScale, start: f64) -> Vec<Note> {
     for (index, degree) in settings.degrees.iter().enumerate() {
         let root = i32::from(degree.max(&1) - 1);
         let mut pitches: Vec<i32> = (0..count)
-            .map(|i| degree_pitch(scale, settings.octave, root + 2 * i))
+            .map(|i| scale.degree_pitch(i32::from(settings.octave), root + 2 * i))
             .collect();
         for i in 0..usize::from(settings.inversion) {
             pitches[i % count as usize] += 12;

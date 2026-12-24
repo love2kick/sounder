@@ -5,6 +5,8 @@ Browser: turn on "Preview" and click presets to hear them in the song. "Keep" ke
 Double-click the name of a track to rename it, in all views. Enter keeps the name, Esc leaves the old one.
 Ctrl+Z and Ctrl+Shift+Z tell in the status bar what they did, and select the track that comes back.
 Hold a drag at the edge of the Arrangement or the Session to scroll: clips, tracks, slots, the time selection, the loop range and browser items.
+No MIDI keyboard: choose a scale with "Key" at the top, then right-click "Keys" in the status bar and turn on "Keys in scale" (Ctrl+Alt+K). A to L play only the notes of the scale.
+Clip envelopes: click the name of the parameter to search for another one, for example "cut". A "●" marks the parameters with points in the clip.
 A copy of a track gets its own name: "Bass" gives "Bass 2". The "Mixer row" of the Session stays on after a restart.
 A new track stays in the group of its neighbour, also with Ctrl+T and Ctrl+Shift+T. To take a track out: right-click it → Routing → "Move to group" → "No group".
 Replace an instrument: right-click its name in the track header, or click "Replace…" in the device panel. The track menu does not change an instrument now.

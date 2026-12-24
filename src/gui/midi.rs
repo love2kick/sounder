@@ -2,6 +2,7 @@
 //! keyboard, the recording grid and the MIDI learn connections.
 
 use eframe::egui::{self, Grid, RichText, Ui};
+use sounder_dsp::param::note_name;
 use sounder_io::midi::MidiPort;
 
 use super::actions::Action;
@@ -40,7 +41,7 @@ pub fn window(
     open: &mut bool,
     controller: &Controller,
     ports: &mut MidiPorts,
-    keyboard: &mut ComputerKeyboard,
+    (keyboard, in_scale): (&mut ComputerKeyboard, &mut bool),
     actions: &mut Vec<Action>,
 ) {
     egui::Window::new("MIDI")
@@ -57,9 +58,10 @@ pub fn window(
                 "Keys A to L: white keys. W E T Y U O P: black keys. Z X: octave. C V: velocity. \
                  A track gets the notes if its MIDI input is \"All ports\" or \"Computer keyboard\".",
             );
+            scale_switch(ui, controller, in_scale);
             ui.label(format!(
-                "Octave of the A key: C{} · velocity {}",
-                keyboard.octave(),
+                "Note of the A key: {} · velocity {}",
+                note_name(keyboard.lowest_note()),
                 keyboard.velocity()
             ));
             ui.separator();
@@ -70,6 +72,25 @@ pub fn window(
             ui.separator();
             learned(ui, controller, actions);
         });
+}
+
+/// Show the switch "Keys in scale". Tell if the user changed `on`.
+pub fn scale_switch(ui: &mut Ui, controller: &Controller, on: &mut bool) -> bool {
+    let scale = controller.keys_scale();
+    let text = "Keys in scale (Ctrl+Alt+K)";
+    let response = ui.add_enabled(scale.is_ok(), egui::Checkbox::new(on, text));
+    match scale {
+        Err(reason) => response.why(reason).changed(),
+        Ok(scale) => response
+            .hint_with(|| {
+                format!(
+                    "The keys play only the notes of {}: A to L from the root, Q to P one octave \
+                     higher. The pads of a drum machine stay on their keys.",
+                    scale.name()
+                )
+            })
+            .changed(),
+    }
 }
 
 fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions: &mut Vec<Action>) {

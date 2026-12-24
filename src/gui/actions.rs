@@ -620,6 +620,11 @@ pub enum Action {
     DropTry,
     /// Open the window that finds a parameter for a new automation lane of a channel.
     ChooseAutomation(ChannelTarget),
+    /// Open the window that finds the parameter for the clip envelope editor,
+    /// beside a button.
+    ChooseClipEnvelope(AutomationOwner, eframe::egui::Rect),
+    /// Show the envelope of a parameter in the clip envelope editor of the open clip.
+    ShowClipEnvelope(AutomationOwner, AutomationTarget),
     /// Open the window "Add instrument" or "Replace instrument".
     ChooseSound(SoundGoal),
     /// Go to the lane of a parameter in the Arrangement. A missing lane is added.
@@ -996,6 +1001,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenVstPresetDialog(..)
         | Action::OpenPluginParams(_)
         | Action::ChooseAutomation(_)
+        | Action::ChooseClipEnvelope(..)
+        | Action::ShowClipEnvelope(..)
         | Action::ChooseSound(_)
         | Action::ShowAutomation(..)
         | Action::OpenWavetableDialog(..)

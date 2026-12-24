@@ -924,7 +924,7 @@ impl SounderApp {
         let mut follow = self.arrangement.follow();
         let saved_lane_height = self.settings.saved().lane_height;
         let mut lane_height = saved_lane_height;
-        (self.editor).set_piano(self.keyboard.enabled, self.keyboard.octave());
+        (self.editor).set_piano(self.keyboard.enabled, self.keyboard.lowest_note());
         // A row that is too long must not make the editor wider: it would go
         // over the devices at its side.
         let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -2552,6 +2552,13 @@ impl SounderApp {
                 self.set_detail_hidden(!hidden);
             }
             Shortcut::KeyboardPiano => self.keyboard.enabled = !self.keyboard.enabled,
+            Shortcut::KeysInScale => match controller.keys_scale() {
+                Ok(_) => self.update_settings(|s| s.keys_in_scale = !s.keys_in_scale),
+                Err(reason) => self.add_notice(Notice {
+                    kind: NoticeKind::Info,
+                    text: reason.into(),
+                }),
+            },
             Shortcut::Undo => actions.push(Action::Undo),
             Shortcut::Redo => actions.push(Action::Redo),
             Shortcut::New => *file_request = Some(FileRequest::New),
@@ -2755,26 +2762,27 @@ impl SounderApp {
                 0 => format!("{} {}", t.id, t.name),
                 more => format!("{} {} + {more} armed", t.id, t.name),
             });
-        let mut text = keys_text(
-            self.keyboard.enabled,
-            self.keyboard.octave(),
-            self.keyboard.velocity(),
-            target.as_deref(),
-        );
+        let mut text = keys_text(&self.keyboard, target.as_deref());
         let mut pinned = controller.keys_pinned();
         if pinned && self.keyboard.enabled {
             text.push_str(" (pinned)");
         }
         let keys = ui.selectable_label(self.keyboard.enabled, text).hint(
             "The track that the computer keyboard and the MIDI inputs play: the selected \
-                 MIDI track. The armed tracks play too. A to K are the notes, Z and X change \
+                 MIDI track. The armed tracks play too. A to L are the notes, Z and X change \
                  the octave, C and V the velocity. Click to turn the keys on or off. \
-                 Right-click to pin the keys to their track.",
+                 Right-click for \"Keys in scale\" (A to L play the project scale) and to pin \
+                 the keys to their track.",
         );
         if keys.clicked() {
             self.keyboard.enabled = !self.keyboard.enabled;
         }
+        let mut in_scale = self.settings.saved().keys_in_scale;
         keys.context_menu(|ui| {
+            if midi::scale_switch(ui, controller, &mut in_scale) {
+                self.update_settings(|s| s.keys_in_scale = in_scale);
+                ui.close();
+            }
             if ui
                 .checkbox(&mut pinned, "Pin the keys to this track")
                 .changed()
@@ -3505,6 +3513,8 @@ impl eframe::App for SounderApp {
         }
         // The computer keyboard: notes for the keys track and the armed tracks. A text field gets
         // the keys first. Without the keys, the held notes end.
+        let in_scale = self.settings.saved().keys_in_scale && !controller.keys_play_pads();
+        self.keyboard.scale = controller.keys_scale().ok().filter(|_| in_scale);
         let focused = ctx.input(|input| input.focused);
         let notes = if let Some(keys) = self.sounds.note_keys().filter(|_| focused) {
             // The person plays the sound that the window "Add instrument" tries.
@@ -3522,6 +3532,8 @@ impl eframe::App for SounderApp {
         // The piano strip of the instrument box shows the octave and the held keys.
         let keys_state = instrument::KeysState {
             octave: self.keyboard.octave(),
+            octaves: self.keyboard.octaves(),
+            scale: self.keyboard.scale.filter(|_| self.keyboard.enabled),
             velocity: self.keyboard.velocity(),
             held: self.keyboard.held_notes(),
         };
@@ -3715,6 +3727,7 @@ impl eframe::App for SounderApp {
         let _view = egui::CentralPanel::default().show(ui, |ui| match self.shown_view() {
             Some(View::Session) => {
                 self.session.keyboard_piano = self.keyboard.enabled;
+                self.session.r_plays = self.keyboard.plays(Key::R);
                 session::show(
                     ui,
                     &controller,
@@ -3948,15 +3961,20 @@ impl eframe::App for SounderApp {
         }
         self.file_windows(&ctx, &mut controller);
         let mut show_midi = self.show_midi;
+        let saved_in_scale = self.settings.saved().keys_in_scale;
+        let mut in_scale = saved_in_scale;
         midi::window(
             &ctx,
             &mut show_midi,
             &controller,
             &mut self.midi_ports,
-            &mut self.keyboard,
+            (&mut self.keyboard, &mut in_scale),
             &mut actions,
         );
         self.show_midi = show_midi;
+        if in_scale != saved_in_scale {
+            self.update_settings(|s| s.keys_in_scale = in_scale);
+        }
         drop_overlay(&ctx);
         if let Some(shot) = &mut self.screenshot
             && shot.update(&ctx)
@@ -4050,6 +4068,14 @@ impl eframe::App for SounderApp {
                 }
                 Action::ChooseAutomation(channel) => {
                     self.choose_automation(&controller, channel);
+                    continue;
+                }
+                Action::ChooseClipEnvelope(owner, anchor) => {
+                    self.automation.open_envelope(&controller, owner, anchor);
+                    continue;
+                }
+                Action::ShowClipEnvelope(owner, target) => {
+                    self.editor.show_envelope_of(owner, target);
                     continue;
                 }
                 Action::ChooseSound(goal) => {
@@ -4607,7 +4633,6 @@ fn track_ids(controller: &Controller) -> Vec<TrackId> {
     controller.project().tracks().iter().map(|t| t.id).collect()
 }
 
-/// Give the text of the computer keyboard in the status bar, for example
 /// Show the Edit menu. Give the key presses of the chosen item: the place
 /// that has the edit keys (see the status bar) handles them in the next frame.
 fn edit_menu(ui: &mut Ui, actions: &mut Vec<Action>) -> Vec<egui::Event> {
@@ -4914,13 +4939,18 @@ fn view_name(view: View) -> &'static str {
     }
 }
 
-/// `Keys: C3 · vel 100 → 12 Lead`. `target` is the track that the keys play.
-fn keys_text(enabled: bool, octave: i32, velocity: u8, target: Option<&str>) -> String {
-    if !enabled {
+/// Give the text of the computer keyboard in the status bar, for example
+/// `Keys: C3 · vel 100 → 12 Lead`, with "Keys in scale" `Keys: A minor · C3 · …`.
+/// `target` is the track that the keys play.
+fn keys_text(keyboard: &ComputerKeyboard, target: Option<&str>) -> String {
+    if !keyboard.enabled {
         return "Keys: off".to_owned();
     }
+    let scale = keyboard.scale.map(|scale| format!("{} · ", scale.name()));
+    let scale = scale.unwrap_or_default();
     let target = target.unwrap_or("no track (click a MIDI track)");
-    format!("Keys: C{octave} · vel {velocity} → {target}")
+    let (octave, velocity) = (keyboard.octave(), keyboard.velocity());
+    format!("Keys: {scale}C{octave} · vel {velocity} → {target}")
 }
 
 /// The label of a drag over no target: what moves and where it can go, or
@@ -5281,15 +5311,25 @@ mod tests {
 
     #[test]
     fn keys_text_shows_octave_velocity_and_target() {
+        let mut keyboard = ComputerKeyboard::default();
         assert_eq!(
-            keys_text(true, 3, 100, Some("12 Lead")),
+            keys_text(&keyboard, Some("12 Lead")),
             "Keys: C3 · vel 100 → 12 Lead"
         );
         assert_eq!(
-            keys_text(true, 4, 64, None),
-            "Keys: C4 · vel 64 → no track (click a MIDI track)"
+            keys_text(&keyboard, None),
+            "Keys: C3 · vel 100 → no track (click a MIDI track)"
         );
-        assert_eq!(keys_text(false, 3, 100, Some("1 Bass")), "Keys: off");
+        keyboard.scale = Some(sounder_model::ProjectScale {
+            root: 9,
+            scale: sounder_core::midi::Scale::Minor,
+        });
+        assert_eq!(
+            keys_text(&keyboard, Some("1 Bass")),
+            "Keys: A minor · C3 · vel 100 → 1 Bass"
+        );
+        keyboard.enabled = false;
+        assert_eq!(keys_text(&keyboard, Some("1 Bass")), "Keys: off");
     }
 
     #[test]

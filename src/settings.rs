@@ -515,6 +515,8 @@ pub struct Settings {
     /// Tells if the Session view shows a volume and a pan slider under each track
     /// ("Mixer row").
     pub session_mixer_row: bool,
+    /// Tells if the computer keys play the notes of the project scale ("Keys in scale").
+    pub keys_in_scale: bool,
     /// Tells if the strips of the mixer show their routing.
     pub mixer_routing: bool,
     /// The width of a strip of the mixer in points, from [`MIN_STRIP_WIDTH`]
@@ -695,6 +697,7 @@ impl Default for Settings {
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             detail_states: Vec::new(),
             session_mixer_row: false,
+            keys_in_scale: false,
             mixer_routing: false,
             mixer_strip_width: DEFAULT_STRIP_WIDTH,
             mixer_fit_all: false,
@@ -957,6 +960,7 @@ mod tests {
             show_browser: false,
             browser_window: true,
             session_mixer_row: true,
+            keys_in_scale: true,
             mixer_routing: true,
             mixer_strip_width: 151.5,
             mixer_fit_all: true,
@@ -1009,6 +1013,7 @@ mod tests {
         assert_eq!((settings.theme, settings.threads), (Theme::Light, 2));
         assert!(!settings.mixer_routing, "the routing starts closed");
         assert!(!settings.session_mixer_row);
+        assert!(!settings.keys_in_scale, "the keys start as a piano");
         assert_eq!(settings.mixer_strip_width, DEFAULT_STRIP_WIDTH);
         assert!(!settings.mixer_fit_all);
         let text = ron::to_string(&settings).unwrap();
