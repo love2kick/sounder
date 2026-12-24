@@ -64,8 +64,8 @@ mod record;
 use std::ops::Range;
 
 use eframe::egui::{
-    self, Button, Color32, ComboBox, DragValue, Key, Label, Pos2, Rect, Response, RichText,
-    ScrollArea, Sense, Slider, Stroke, Ui, vec2,
+    self, Button, Color32, ComboBox, DragAndDrop, DragValue, Id, Key, Label, Pos2, Rect, Response,
+    RichText, ScrollArea, Sense, Slider, Stroke, Ui, Vec2b, vec2,
 };
 use sounder_core::time::TimeSignature;
 use sounder_engine::{ChannelTarget, LaneStatus, LaunchMode, Quantization, Queued, TrackId};
@@ -81,7 +81,9 @@ use cells::{
 pub use record::{RecordPress, record_press};
 
 use super::actions::Action;
+use super::edge_scroll;
 use super::groups::{self, Order, Run, Runs};
+use super::mixer::TrackDrag;
 use super::theme::{GROUP_BACK, Palette};
 use super::{View, menus, track_controls, track_name};
 use crate::controller::{ClipRef, Controller, GridPart, LearnTarget, Place};
@@ -440,53 +442,57 @@ pub fn show(
 
     // A solid scroll bar: a person sees that more tracks are to the right.
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-    ScrollArea::both()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            // The background takes the right-clicks on the empty area. The
-            // grid cells are on top of it.
-            let view = ui.clip_rect();
-            let background = menus::clickable(ui, "session background", |ui| {
-                ui.set_min_size(ui.available_size());
-                grid(ui, controller, state, selected, &mut down_now, actions);
-                if let Some(hint) = no_scenes_hint(controller.project()) {
-                    ui.add_space(4.0);
-                    ui.weak(hint);
-                }
-            });
-            if let Some(hint) = empty_hint(controller.project()) {
-                let bottom = centered_hint(ui, view, hint);
-                recent_buttons(ui, view, bottom, &state.recent_projects, actions);
-            }
-            super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
-            // A dragged track goes to the end on the area right of the last track.
-            let slots = state.slot_rects.iter().map(|(rect, ..)| rect.right());
-            let after = view.with_min_x(slots.fold(view.left(), f32::max) + SPACING);
-            groups::accept_drop_at_end(ui, &background, controller, after, actions);
-            background.context_menu(|ui| menus::add_menu(ui, actions));
-            // The free area under the grid and right of it: the scope above
-            // covers the grid only (D57).
-            let grid_rect = background.rect;
-            let free = [
-                Rect::from_min_max(Pos2::new(view.left(), grid_rect.bottom()), view.max),
-                Rect::from_min_max(
-                    Pos2::new(grid_rect.right(), view.top()),
-                    Pos2::new(view.right(), grid_rect.bottom()),
-                ),
-            ];
-            for (index, rect) in free.into_iter().enumerate() {
-                if rect.width() < 1.0 || rect.height() < 1.0 {
-                    continue;
-                }
-                let area = ui.interact(
-                    rect,
-                    egui::Id::unique(("session free area", index)),
-                    Sense::click(),
-                );
-                super::browser::accept_drop(ui, &area, controller, Place::NewTrack, actions);
-                area.context_menu(|ui| menus::add_menu(ui, actions));
+    let area = ScrollArea::both().auto_shrink([false, false]);
+    // Only the headers take a track, and only the lines take a line.
+    let axes = Vec2b::new(
+        !DragAndDrop::has_payload_of_type::<SceneDrag>(ui.ctx()),
+        !DragAndDrop::has_payload_of_type::<TrackDrag>(ui.ctx()),
+    );
+    edge_scroll::show_area(ui, Id::unique("session grid"), area, axes, |ui| {
+        // The background takes the right-clicks on the empty area. The
+        // grid cells are on top of it.
+        let view = ui.clip_rect();
+        let background = menus::clickable(ui, "session background", |ui| {
+            ui.set_min_size(ui.available_size());
+            grid(ui, controller, state, selected, &mut down_now, actions);
+            if let Some(hint) = no_scenes_hint(controller.project()) {
+                ui.add_space(4.0);
+                ui.weak(hint);
             }
         });
+        if let Some(hint) = empty_hint(controller.project()) {
+            let bottom = centered_hint(ui, view, hint);
+            recent_buttons(ui, view, bottom, &state.recent_projects, actions);
+        }
+        super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
+        // A dragged track goes to the end on the area right of the last track.
+        let slots = state.slot_rects.iter().map(|(rect, ..)| rect.right());
+        let after = view.with_min_x(slots.fold(view.left(), f32::max) + SPACING);
+        groups::accept_drop_at_end(ui, &background, controller, after, actions);
+        background.context_menu(|ui| menus::add_menu(ui, actions));
+        // The free area under the grid and right of it: the scope above
+        // covers the grid only (D57).
+        let grid_rect = background.rect;
+        let free = [
+            Rect::from_min_max(Pos2::new(view.left(), grid_rect.bottom()), view.max),
+            Rect::from_min_max(
+                Pos2::new(grid_rect.right(), view.top()),
+                Pos2::new(view.right(), grid_rect.bottom()),
+            ),
+        ];
+        for (index, rect) in free.into_iter().enumerate() {
+            if rect.width() < 1.0 || rect.height() < 1.0 {
+                continue;
+            }
+            let area = ui.interact(
+                rect,
+                egui::Id::unique(("session free area", index)),
+                Sense::click(),
+            );
+            super::browser::accept_drop(ui, &area, controller, Place::NewTrack, actions);
+            area.context_menu(|ui| menus::add_menu(ui, actions));
+        }
+    });
 
     // The release of the slot that the user held: the gate and repeat modes need it.
     if state.held != down_now

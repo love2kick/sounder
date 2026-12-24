@@ -896,6 +896,7 @@ other part only selects the slot: it makes no clip and starts nothing.
 | + file… (audio track) | Load an audio file or a MIDI file into the slot.             |
 | All of the slot       | Drop target for clips, files and browser items. Right-click: the slot menu. |
 
+Hold a dragged clip, line or browser item at an edge of the grid to scroll the grid.
 A clip that you drag onto a full slot replaces its clip. An audio clip can
 go only to an audio track, a MIDI clip only to a MIDI track.
 
@@ -1331,6 +1332,12 @@ Mouse:
 - Drop audio files on an audio track to put them there as new clips.
 - Mouse wheel: scroll the tracks. Shift and the wheel: scroll the time.
   Ctrl and the wheel: zoom. Alt and the wheel: the height of all tracks.
+- Hold a drag at an edge of the timeline: the view scrolls. It scrolls faster nearer to the
+  edge. This works for a move and a trim of a clip, the time selection, the loop range, a new
+  clip in Draw mode, a track, and an item from the browser or the Session. The scroll starts after
+  0.3 seconds. Move the pointer away from the edge to stop it.
+- During a drag on the timeline, "Follow" does not move the view. After the drop it waits until the
+  play head is in the view again, or until you stop the transport.
 
 Keys (when no text field has the focus):
 
@@ -1800,6 +1807,8 @@ or after that track, and into the same group.
 | On the first half of a group track | The track goes before the group. It is not in the group. |
 | On a track without a group | The track goes out of its group. |
 | On the free area after the last track | The track goes to the end, out of its group. |
+
+For a place that does not show, hold the drag at the edge of the view: the tracks scroll.
 
 - Before the release, the frame of the group that takes the track is bright, and a text at
   the pointer tells the result.

@@ -911,6 +911,12 @@ limit: a first test with `alsa:null` (a device that never waits) got
   the bands of the groups. The field draws over the header in its own `Ui`: it takes no room and does not
   change the IDs of the controls after it, so the click that closes it reaches them. `keep_lost` keeps the
   text of a field whose header left the window.
+- `src/gui/edge_scroll.rs` scrolls a view while a drag is at its edge. `step` gives the scroll of one
+  frame from the pointer, the view and the room that is left. The timeline calls it itself, `show_area`
+  calls it for the scroll areas of the Session and the mixer. The speed depends on the time. The scroll comes
+  before the contents and stops in the frame of the release, so the drop uses the picture that the person
+  sees. It asks for frames only while the view scrolls. The drags of the Arrangement keep ticks and rows, and
+  a dragged clip or row keeps its widget out of the view: without it, egui does not tell the release.
 - `SounderApp::step_history` runs each undo and redo of the window. It shows the text of
   `actions::step_history` in the status bar (`StatusNote`) and selects the track that the step added, or
   a neighbour of the selected track that it removed.
@@ -1889,6 +1895,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
 | `src/gui/chooser.rs` | The frame of the windows with a search and a list: keys, place, rank, rows |
 | `src/gui/sound_chooser.rs` | The window "Add instrument", also "Replace instrument" |
+| `src/gui/edge_scroll.rs` | The scroll of a view while a drag is at its edge |
 | `src/gui/track_name.rs` | The text field that renames a track in its header |
 | `src/gui/automation_chooser.rs` | The window "Add automation" with its search, and the item "Add automation" of the knob menus |
 | `src/gui/arrangement/lane_headers.rs` | The headers of the automation lanes and the strip of folded lanes |

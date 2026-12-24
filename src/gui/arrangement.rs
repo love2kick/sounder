@@ -6,7 +6,8 @@
 //!   at the left or the right edge of a clip trims it. All positions snap to
 //!   the grid, if the snap is on.
 //! - The mouse wheel scrolls the tracks. Shift and the wheel scroll the time.
-//!   Ctrl and the wheel zoom.
+//!   Ctrl and the wheel zoom. A drag at an edge scrolls too (see
+//!   [`super::edge_scroll`]).
 //! - A double-click on a MIDI clip opens it in the clip editor. A
 //!   double-click on an empty place of a MIDI track makes a new clip of one
 //!   bar (two bars with a snap of one bar or more). In Draw mode a drag there
@@ -49,8 +50,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align2, Button, Color32, CursorIcon, DragValue, FontId, Id, Key, Pos2, Rect, RichText,
-    Sense, Stroke, StrokeKind, Ui, Vec2,
+    self, Align2, Button, Color32, CursorIcon, DragAndDrop, DragValue, FontId, Id, Key, Pos2, Rect,
+    RichText, Sense, Stroke, StrokeKind, Ui, Vec2, Vec2b,
 };
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::{
@@ -70,7 +71,7 @@ use sounder_ui::widgets::level_bar;
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::groups::{self, Order};
 use super::menus;
-use super::mixer::MeterDisplay;
+use super::mixer::{MeterDisplay, TrackDrag};
 use super::theme::{Palette, on_color};
 use super::{View, track_controls, track_name};
 use crate::audio_edit::SliceMode;
@@ -329,6 +330,9 @@ pub struct ArrangementUi {
     snap: Quantization,
     /// Tells if the view scrolls with the play head.
     follow: bool,
+    /// Tells if "Follow" waits after a drag until the play head is in the view
+    /// again: the person sees the place of the drop.
+    follow_waits: bool,
     /// The play position of the last frame: a jump of a stopped transport (a
     /// stop, "go to start") scrolls to the play head too.
     pub(super) last_position: f64,
@@ -455,8 +459,10 @@ struct RowDrag {
     row: usize,
     /// The snapped tick of the press.
     tick: f64,
-    /// The press position.
-    origin: Pos2,
+    /// The tick of the press, not snapped.
+    at: f64,
+    /// The height of the press in points from the top of the rows.
+    y: f32,
     /// Tells if the drag selects the clips in a box (Ctrl) instead of a time range.
     band: bool,
 }
@@ -486,6 +492,7 @@ impl Default for ArrangementUi {
             track_scroll: 0.0,
             snap: Quantization::Quarter,
             follow: true,
+            follow_waits: false,
             last_position: 0.0,
             selected: None,
             insert: None,
@@ -550,6 +557,19 @@ impl ArrangementUi {
 
     fn tick_of(&self, x: f32) -> f64 {
         self.scroll + f64::from(x - self.timeline.left()) / self.points_per_tick()
+    }
+
+    /// Give the place in the timeline that is nearest to `pointer`: a drag past an
+    /// edge acts on what the edge shows.
+    fn in_view(&self, pointer: Pos2) -> Pos2 {
+        // The bottom line belongs to the row under the view.
+        let bottom = self.timeline.bottom() - 0.5;
+        self.timeline.with_max_y(bottom).clamp(pointer)
+    }
+
+    /// Tell if the play head at `position` is in the part of the view that "Follow" keeps.
+    fn shows_play_head(&self, position: f64) -> bool {
+        (self.scroll..=self.scroll + self.visible_ticks() * 0.95).contains(&position)
     }
 
     /// The time axis of the timeline, for the automation lanes.
@@ -1131,10 +1151,13 @@ pub fn show(
     let show_channels = state.channel_lanes.unwrap_or(channel_automation);
     let fit_tracks = toolbar(ui, controller, state, (show_tempo, show_channels), actions);
     super::line_light::separator(ui);
-    // A clip drag that left the view (a drop into the Session view after a
-    // tab change) ends without a release here.
+    // A drag that left the view (a drop into the Session view after a tab
+    // change) ends without a release here.
     if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
         state.drag = None;
+        state.row_drag = None;
+        state.clip_draw = None;
+        state.loop_drag = None;
     }
 
     let area = ui.available_rect_before_wrap();
@@ -1164,7 +1187,11 @@ pub fn show(
     // Play sees the play head.
     let jumped = settings.position != state.last_position;
     let song_moves = settings.playing && !silent(controller);
-    if state.follow && (song_moves || jumped) {
+    // A drag on the timeline holds the view, and the drop stays in the view.
+    let edges = drag_axes(ui, state, area);
+    state.follow_waits =
+        (state.follow_waits || edges.x) && song_moves && !state.shows_play_head(settings.position);
+    if state.follow && !state.follow_waits && !edges.x && (song_moves || jumped) {
         follow_play_head(state, settings.position);
     }
     state.last_position = settings.position;
@@ -1233,6 +1260,7 @@ pub fn show(
         state.scroll_to_lane([top, top, top + heights[index]]);
     }
     state.track_scroll = state.track_scroll.clamp(0.0, max_scroll);
+    scroll_at_edges(ui, state, edges, max_scroll);
     let mut top = state.timeline.top() - state.track_scroll + frames.top();
     state.rows = tracks
         .iter()
@@ -1278,19 +1306,23 @@ pub fn show(
             continue;
         }
         let rect = row_timeline_rect(state, index);
-        if !rect.intersects(state.timeline) {
+        // The row of a drag stays while the drag scrolls it out of the view.
+        let dragged = state.row_drag.is_some_and(|drag| drag.row == index)
+            || state.clip_draw.is_some_and(|(id, _)| id == track.id);
+        if !dragged && !rect.intersects(state.timeline) {
             continue;
         }
         // In Draw mode a drag on the row of a MIDI track draws a new clip.
         let draws = state.lanes.draw && track.is_midi();
         let row = ui.interact(
-            rect.intersect(state.timeline),
+            shown_part(rect, state.timeline),
             Id::unique(("arrangement row", track.id)),
             Sense::click_and_drag(),
         );
         let signature = settings.time_signature;
         let pointer_tick = row
             .interact_pointer_pos()
+            .map(|position| state.in_view(position))
             .map(|position| state.snapped(state.tick_of(position.x), signature));
         if row.clicked() {
             state.selected_track = Some(track.id);
@@ -1573,8 +1605,13 @@ fn toolbar(
         if ui.button("+").hint("Zoom in (Ctrl + wheel)").clicked() {
             state.zoom_in();
         }
-        ui.toggle_value(&mut state.follow, "Follow")
-            .hint("Scroll with the play head");
+        if ui
+            .toggle_value(&mut state.follow, "Follow")
+            .hint("Scroll with the play head")
+            .changed()
+        {
+            state.follow_waits = false;
+        }
         if ui
             .button("Fit")
             .hint("Zoom to the full arrangement (Ctrl+0). Ctrl+Shift+0 zooms to the selected clips.")
@@ -1979,9 +2016,84 @@ fn grid_notice(ui: &mut Ui, timeline: Rect, actions: &mut Vec<Action>) {
 
 /// Scroll the view one page when the play head leaves the visible range.
 fn follow_play_head(state: &mut ArrangementUi, position: f64) {
-    let visible = f64::from(state.timeline.width()) / state.points_per_tick();
-    if position < state.scroll || position > state.scroll + visible * 0.95 {
-        state.scroll = (position - visible * 0.05).max(0.0);
+    if !state.shows_play_head(position) {
+        state.scroll = (position - state.visible_ticks() * 0.05).max(0.0);
+    }
+}
+
+/// Give the axes on which the drag of this frame scrolls the view in `area` at its edges.
+///
+/// A drag that starts on the timeline scrolls also past an edge. A dragged item
+/// scrolls only over the rows, because other views and panels take it too.
+fn drag_axes(ui: &Ui, state: &ArrangementUi, area: Rect) -> Vec2b {
+    let (down, pointer, shift) = ui.input(|i| {
+        (
+            i.pointer.primary_down(),
+            i.pointer.latest_pos(),
+            i.modifiers.shift,
+        )
+    });
+    let Some(pointer) = pointer.filter(|_| down) else {
+        return Vec2b::FALSE;
+    };
+    if let Some(drag) = state.drag {
+        // Over the view the clip is on its way to a tab.
+        return Vec2b::new(true, drag.kind == DragKind::Move).and(pointer.y >= area.top());
+    }
+    if let Some(drag) = state.row_drag {
+        return Vec2b::new(true, drag.band || shift);
+    }
+    if state.loop_drag.is_some() || state.clip_draw.is_some() {
+        return Vec2b::new(true, false);
+    }
+    let ctx = ui.ctx();
+    if !DragAndDrop::has_any_payload(ctx) {
+        return Vec2b::FALSE;
+    }
+    // Only the headers take a track and a device.
+    let headers = DragAndDrop::has_payload_of_type::<TrackDrag>(ctx)
+        || DragAndDrop::has_payload_of_type::<super::devices::DeviceDrag>(ctx);
+    let rows = area.with_min_y(state.timeline.top());
+    Vec2b::new(
+        !headers && ui.rect_contains_pointer(state.timeline),
+        ui.rect_contains_pointer(rows),
+    )
+}
+
+/// Scroll the time and the tracks on `axes` while a drag is at an edge of the
+/// timeline. `max_scroll` is the end of the tracks.
+fn scroll_at_edges(ui: &Ui, state: &mut ArrangementUi, axes: Vec2b, max_scroll: f32) {
+    let pointer = ui.ctx().pointer_latest_pos().filter(|_| axes.any());
+    let Some(pointer) = pointer else { return };
+    // The time has no end at the right, as with the wheel.
+    let (left, right) = if axes.x {
+        (
+            (state.scroll * state.points_per_tick()) as f32,
+            f32::INFINITY,
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let (up, down) = if axes.y {
+        (state.track_scroll, max_scroll - state.track_scroll)
+    } else {
+        (0.0, 0.0)
+    };
+    let room = Rect::from_min_max(Pos2::new(-left, -up), Pos2::new(right, down));
+    let id = Id::unique("arrangement");
+    let way = super::edge_scroll::step(ui.ctx(), id, pointer, state.timeline, room);
+    state.scroll = (state.scroll + f64::from(way.x) / state.points_per_tick()).max(0.0);
+    state.track_scroll += way.y;
+}
+
+/// Give the part of `rect` in `view`, or an empty place out of the view: a
+/// widget there gets no clicks, but its drag goes on.
+fn shown_part(rect: Rect, view: Rect) -> Rect {
+    let part = rect.intersect(view);
+    if part.is_positive() {
+        part
+    } else {
+        Rect::from_min_size(rect.min, Vec2::ZERO)
     }
 }
 
@@ -2770,7 +2882,7 @@ fn ruler(
         Some(start) => {
             let pointer = ui
                 .input(|i| i.pointer.hover_pos())
-                .map_or(start, |p| state.tick_of(p.x));
+                .map_or(start, |p| state.tick_of(state.in_view(p).x));
             let a = (start / bar).floor() * bar;
             let b = ((pointer / bar).ceil() * bar).max(a + bar);
             (a.min(b - bar), b)
@@ -3598,11 +3710,12 @@ fn clip_block(
     let left = state.x_of(clip.start());
     let right = state.x_of(clip.end(tempo)).max(left + 3.0);
     let rect = Rect::from_x_y_ranges(left..=right, row.top() + 2.0..=row.bottom() - 2.0);
-    let visible = rect.intersect(state.timeline);
-    if !visible.is_positive() {
+    let dragging = state.drag.is_some_and(|d| d.clip == clip.id);
+    // A dragged clip stays while the drag scrolls it out of the view.
+    if !dragging && !rect.intersect(state.timeline).is_positive() {
         return;
     }
-    let dragging = state.drag.is_some_and(|d| d.clip == clip.id);
+    let visible = shown_part(rect, state.timeline);
     // A clip that a drag copies stays: only a moved or trimmed clip is dim.
     let stays = dragging && copies(ui) && state.drag.is_some_and(|d| d.kind == DragKind::Move);
     let selected = state.is_selected(clip.id);
@@ -3788,6 +3901,7 @@ fn clip_block(
         && response.dragged()
         && let (Some(drag), Some(position)) = (state.drag, response.interact_pointer_pos())
     {
+        let position = state.in_view(position);
         let delta = state.tick_of(position.x) - drag.origin;
         let base = match drag.kind {
             DragKind::Move | DragKind::TrimStart => drag.start,
@@ -4298,7 +4412,8 @@ fn row_select_drag(
         state.row_drag = Some(RowDrag {
             row: index,
             tick: state.snapped(state.tick_of(origin.x), signature),
-            origin,
+            at: state.tick_of(origin.x),
+            y: origin.y - state.timeline.top() + state.track_scroll,
             band: ui.input(|input| input.modifiers.command),
         });
     }
@@ -4308,8 +4423,11 @@ fn row_select_drag(
     if row.dragged()
         && let Some(pointer) = row.interact_pointer_pos()
     {
+        let pointer = state.in_view(pointer);
         if drag.band {
-            let band = Rect::from_two_pos(drag.origin, pointer);
+            let top = state.timeline.top() - state.track_scroll;
+            let origin = Pos2::new(state.x_of(drag.at), top + drag.y);
+            let band = Rect::from_two_pos(origin, pointer);
             let ids = clips_in_box(controller, state, band);
             state.range = None;
             state.selected = ids.first().copied();
@@ -4358,7 +4476,7 @@ fn drag_range(
         .rows
         .iter()
         .position(|(_, rect)| rect.height() > 0.0 && rect.y_range().contains(y))
-        .unwrap_or(if y < state.timeline.top() { 0 } else { last });
+        .unwrap_or(if y < state.rows[0].1.top() { 0 } else { last });
     let (first, last) = if shift {
         (drag.row.min(pointer_row), drag.row.max(pointer_row))
     } else {
@@ -4836,7 +4954,8 @@ mod tests {
         let drag = RowDrag {
             row: 0,
             tick: 1_920.0,
-            origin: Pos2::new(10.0, 120.0),
+            at: 1_920.0,
+            y: 20.0,
             band: false,
         };
         // A drag to the third row without Shift keeps the first track.

@@ -27,8 +27,7 @@ use std::collections::HashMap;
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use eframe::egui::{
     Align, Align2, Button, DragAndDrop, Id, Key, PopupCloseBehavior, Pos2, Rect, Response,
-    RichText, Role, ScrollArea, Sense, Slider, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
-    style::ScrollAnimation, vec2,
+    RichText, Role, ScrollArea, Sense, Slider, Ui, UiBuilder, Vec2, Vec2b, WidgetInfo, pos2, vec2,
 };
 use sounder_engine::{ChannelParam, ChannelTarget, ReturnId, TrackId};
 use sounder_model::{AutomationTarget, Project, ReturnModel, TrackModel};
@@ -36,6 +35,7 @@ use sounder_ui::level::{fader_to_gain, gain_to_fader};
 use sounder_ui::widgets::MeterSide;
 
 use super::actions::Action;
+use super::edge_scroll;
 use super::groups::{self, BAND, Order, Run, Runs};
 use super::routing::PortNames;
 use super::theme::{GROUP_TINT, Palette};
@@ -55,12 +55,6 @@ const WIDTH_SLIDER: f32 = 80.0;
 /// The part of the zoom of egui that a turn of the wheel with Ctrl gives: one
 /// step of a wheel changes the width by about 13 %.
 const WHEEL_ZOOM: f32 = 0.5;
-
-/// The room at the edges of the strips where a drag scrolls them in points.
-const DRAG_EDGE: f32 = 36.0;
-
-/// The fastest scroll at an edge during a drag in points for each second.
-const DRAG_SPEED: f32 = 700.0;
 
 /// The space between two strips in points.
 const GAP: f32 = 2.0;
@@ -692,30 +686,12 @@ fn side_scroll(
     if let Some(offset) = offset {
         scroll = scroll.horizontal_scroll_offset(offset);
     }
-    let output = scroll.show(&mut child, |ui| {
+    let side = Vec2b::new(true, false);
+    let output = edge_scroll::show_area(&mut child, Id::unique(id), scroll, side, |ui| {
         let view = ui.clip_rect();
         contents(ui, view);
-        scroll_at_edges(ui, view);
     });
     output.state.clamped_offset().x
-}
-
-/// Scroll the strips while the user drags a track, a device or an item of the
-/// browser near the left or the right edge of `view`.
-fn scroll_at_edges(ui: &Ui, view: Rect) {
-    if !DragAndDrop::has_any_payload(ui.ctx()) {
-        return;
-    }
-    let pointer = ui.ctx().pointer_hover_pos().filter(|p| view.contains(*p));
-    let Some(pointer) = pointer else { return };
-    let depth = |distance: f32| (1.0 - distance / DRAG_EDGE).max(0.0);
-    let speed = depth(view.right() - pointer.x) - depth(pointer.x - view.left());
-    if speed != 0.0 {
-        let time = ui.input(|i| i.stable_dt).min(0.1);
-        let way = vec2(-speed * DRAG_SPEED * time, 0.0);
-        ui.scroll_with_delta_animation(way, ScrollAnimation::none());
-        ui.ctx().request_repaint();
-    }
 }
 
 /// Show the strips and the bands of the tracks of `row` in the area `view`.

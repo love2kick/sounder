@@ -364,6 +364,12 @@ impl Controller {
         self.follow_source(&block);
     }
 
+    /// Act as the engine: the arrangement plays, and the play head is at `position`.
+    pub(crate) fn report_position_for_tests(&mut self, position: f64) {
+        self.settings.position = position;
+        self.report_source_for_tests(Source::Arrangement, true, position);
+    }
+
     /// Act as the engine: a track reports its lane state.
     pub(crate) fn report_lane_for_tests(&mut self, track: TrackId, lane: LaneStatus) {
         self.follow_cells(track, &lane);

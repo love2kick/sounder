@@ -30,6 +30,7 @@ mod detail;
 mod devices;
 mod dnd;
 mod drums;
+mod edge_scroll;
 mod engine_load;
 mod envelope;
 mod file;

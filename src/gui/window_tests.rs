@@ -27,6 +27,7 @@ mod add_instrument;
 mod automation_chooser;
 mod automation_lanes;
 mod cells;
+mod edge_scroll;
 mod grid_play;
 mod groups;
 mod line_light;
