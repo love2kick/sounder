@@ -17,8 +17,8 @@ pub const WIDTH: usize = 2;
 /// The parameters of the utility effect.
 pub static PARAMS: [ParamInfo; 3] = [
     ParamInfo::linear("Gain", -36.0, 24.0, 0.0, Unit::Decibels),
-    ParamInfo::linear("Pan", -1.0, 1.0, 0.0, Unit::None),
-    ParamInfo::linear("Width", 0.0, 2.0, 1.0, Unit::None),
+    ParamInfo::linear("Pan", -1.0, 1.0, 0.0, Unit::Percent),
+    ParamInfo::linear("Width", 0.0, 2.0, 1.0, Unit::Percent),
 ];
 
 /// The utility effect.

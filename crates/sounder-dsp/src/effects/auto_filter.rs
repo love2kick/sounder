@@ -47,7 +47,7 @@ const UPDATE_FRAMES: u32 = 8;
 pub static PARAMS: [ParamInfo; 12] = [
     ParamInfo::stepped("Type", &["Low-pass", "High-pass", "Band-pass", "Notch"], 0),
     ParamInfo::log("Cutoff", 20.0, 20_000.0, 1_000.0, Unit::Hertz),
-    ParamInfo::linear("Resonance", 0.0, 1.0, 0.3, Unit::None),
+    ParamInfo::linear("Resonance", 0.0, 1.0, 0.3, Unit::Percent),
     ParamInfo::linear("LFO amount", 0.0, 4.0, 1.0, Unit::Octaves),
     ParamInfo::stepped("Shape", &LfoShape::NAMES, 0),
     ParamInfo::log("Rate", 0.01, 20.0, 1.0, Unit::Hertz),
@@ -56,7 +56,7 @@ pub static PARAMS: [ParamInfo; 12] = [
     ParamInfo::linear("Env amount", -4.0, 4.0, 0.0, Unit::Octaves),
     ParamInfo::log("Env attack", 0.001, 0.5, 0.01, Unit::Seconds),
     ParamInfo::log("Env release", 0.01, 2.0, 0.2, Unit::Seconds),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
 /// The auto filter.

@@ -56,7 +56,7 @@ pub static PARAMS: [ParamInfo; 9] = [
     ParamInfo::log("Attack", 0.000_5, 0.1, 0.005, Unit::Seconds),
     ParamInfo::log("Release", 0.005, 1.0, 0.08, Unit::Seconds),
     ParamInfo::linear("Gain", -12.0, 36.0, 12.0, Unit::Decibels),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
 /// The lowest and the highest pitch of the "Pitch" carrier in Hz.

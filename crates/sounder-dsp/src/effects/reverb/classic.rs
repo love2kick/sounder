@@ -22,11 +22,11 @@ pub static CLASSIC_PARAMS: [ParamInfo; COUNT] = PARAM_LIST;
 
 /// The entries of [`CLASSIC_PARAMS`], for the longer list.
 pub(super) const PARAM_LIST: [ParamInfo; COUNT] = [
-    ParamInfo::linear("Size", 0.0, 1.0, 0.7, Unit::None),
-    ParamInfo::linear("Damping", 0.0, 1.0, 0.5, Unit::None),
-    ParamInfo::linear("Width", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Size", 0.0, 1.0, 0.7, Unit::Percent),
+    ParamInfo::linear("Damping", 0.0, 1.0, 0.5, Unit::Percent),
+    ParamInfo::linear("Width", 0.0, 1.0, 1.0, Unit::Percent),
     ParamInfo::linear("Pre-delay", 0.0, 0.2, 0.01, Unit::Seconds),
-    ParamInfo::linear("Mix", 0.0, 1.0, 0.3, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 0.3, Unit::Percent),
 ];
 
 /// The comb filter lengths in frames at 44.1 kHz.

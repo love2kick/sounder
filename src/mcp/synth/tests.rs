@@ -273,7 +273,7 @@ fn supernova_and_sounder_patch_states_are_read_and_written() {
         "Vowels AEIOU"
     );
     assert_eq!(text_of(&read, "Table"), "User");
-    assert_eq!(text_of(&read, "Table mix"), "1.00");
+    assert_eq!(text_of(&read, "Table mix"), "100 %");
     let error = error_of(call(
         &mut agent,
         &mut c,

@@ -22,8 +22,13 @@
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use sounder_dsp::param::{hertz_decimals, percent_scale};
+
 /// The first line of the state.
 pub const STATE_HEADER: &str = "sounder-synth 1";
+
+/// The unit of an amount.
+const PERCENT: &str = "%";
 
 /// The description of one parameter.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,6 +44,7 @@ pub struct ParamSpec {
     /// The start value.
     pub default: f64,
     /// The unit for the display, for example `Hz` or `dB`. Empty for no unit.
+    /// With `%` the value is an amount: 1 shows as `100 %`.
     pub unit: &'static str,
     /// The names of the steps of a stepped parameter (`min` = 0, step 1 for each name).
     pub steps: &'static [&'static str],
@@ -104,7 +110,12 @@ impl ParamSpec {
             let index = self.clamp(value) as usize;
             return out.write_str(self.steps.get(index).copied().unwrap_or("?"));
         }
+        if self.unit == PERCENT {
+            // The sum makes `0` from `-0`.
+            return write!(out, "{:.0} %", (value * 100.0).round_ties_even() + 0.0);
+        }
         let digits = match value.abs() {
+            _ if self.unit == "Hz" => hertz_decimals(value as f32),
             v if v >= 100.0 => 0,
             v if v >= 10.0 => 1,
             _ => 2,
@@ -117,13 +128,19 @@ impl ParamSpec {
     }
 
     /// Read a value that people typed: a step name or a number (a unit after it is allowed).
+    /// An amount has a percent (`50 %`, `50`) or a stored value (`0.5`), see [`percent_scale`].
     pub fn parse(&self, text: &str) -> Option<f64> {
         let text = text.trim();
         if let Some(index) = self.steps.iter().position(|s| s.eq_ignore_ascii_case(text)) {
             return Some(index as f64);
         }
-        let number = text.split_whitespace().next()?;
-        number.parse().ok().map(|v| self.clamp(v))
+        let word = text.split_whitespace().next()?;
+        if self.unit != PERCENT {
+            return word.parse().ok().map(|v| self.clamp(v));
+        }
+        let number: f64 = word.trim_end_matches('%').parse().ok()?;
+        let largest = self.min.abs().max(self.max.abs());
+        Some(self.clamp(number / percent_scale(number, text.ends_with('%'), largest)))
     }
 }
 
@@ -360,6 +377,32 @@ mod tests {
         assert_eq!(SPECS[1].parse("square"), Some(1.0));
         assert_eq!(SPECS[2].parse(" -6.5 dB"), Some(-6.5));
         assert_eq!(SPECS[2].parse("loud"), None);
+    }
+
+    /// RP-1 and RP-2: another host shows and reads the same texts as Sounder.
+    #[test]
+    fn rates_and_amounts_have_the_texts_of_the_devices() {
+        let text = |spec: &ParamSpec, value| {
+            let mut text = String::new();
+            spec.format(value, &mut text).expect("format");
+            text
+        };
+        let rate = ParamSpec::new(1, "Rate", 0.01, 30.0, 1.0, "Hz");
+        assert_eq!(text(&rate, 0.014), "0.014 Hz");
+        assert_eq!(text(&rate, 0.3), "0.30 Hz");
+        assert_eq!(text(&rate, 12.0), "12 Hz");
+        let mix = ParamSpec::new(2, "Mix", 0.0, 1.0, 0.5, "%");
+        assert_eq!(text(&mix, 0.7), "70 %");
+        for (typed, value) in [
+            ("50 %", 0.5),
+            ("50%", 0.5),
+            ("50", 0.5),
+            ("0.5", 0.5),
+            ("1", 1.0),
+        ] {
+            assert_eq!(mix.parse(typed), Some(value), "{typed}");
+        }
+        assert_eq!(mix.parse("%"), None);
     }
 
     #[test]

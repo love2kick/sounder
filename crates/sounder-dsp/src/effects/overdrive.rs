@@ -44,7 +44,7 @@ pub static PARAMS: [ParamInfo; 6] = [
     ParamInfo::linear("Drive", 0.0, 40.0, 18.0, Unit::Decibels),
     ParamInfo::log("Tone", 500.0, 16_000.0, 4_000.0, Unit::Hertz),
     ParamInfo::linear("Output", -36.0, 12.0, -6.0, Unit::Decibels),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
 /// The filters of one channel.

@@ -177,6 +177,11 @@ written here.
 - `project_info` gives `kind: "group"` for a group track.
 - `params_read` on a Sounder Patch gives only the knobs that the patch uses,
   with their names. `param_set` takes these names.
+- An amount (`Mix`, `Feedback`, `Sustain`, `Pan`) shows percent and is 0 to 1 as a stored value. As a
+  number, send the stored value (`0.5`). As a text, `"50 %"`, `"50"` and `"0.5"` are all 50 %, and `"1"` is
+  100 %: write `"1 %"` for one percent. Ratios, `Q` and gain factors are plain numbers.
+- `idle` in `params_read` and `param_set` tells why a parameter does nothing now, for example `Band 3 drive`
+  of a Distortion with 2 bands. The value stays for later.
 - A new EQ (`effect:eq`) has 5 flat points: low shelf 80 Hz, bells at 250 Hz, 1 kHz
   and 4 kHz, high shelf 10 kHz. It can have 8. To add a point, set `Point 6 freq`,
   `Point 6 gain`, `Point 6 Q` and `Point 6 type` (`Bell`, `Low cut 24`, `Notch`),
@@ -187,14 +192,12 @@ written here.
   old sound, set `Type` to `Classic`: there `Size` sets the length, and only `Size`, `Damping`,
   `Width`, `Pre-delay` and `Mix` act. `Balance` goes from -100 % (early reflections) to 100 % (tail).
   `Damping` and `High freq` make the high sound shorter, `Low decay` and `Low freq` the low sound.
-  `Low cut`, `High cut` and `Ducking` act on the wet sound. `Size`, `Damping`, `Width` and
-  `Mix` take 0 to 1 (`0.5`, not `50 %`). On a return track set `Mix` to 1.
+  `Low cut`, `High cut` and `Ducking` act on the wet sound. On a return track set `Mix` to `100 %`.
   `Freeze` `On` holds the tail: turn it on after the sound starts (automation). A render ends after its tail time.
 - A Delay (`effect:delay`): `Sync` and `Triplet` set the note value. With `Sync` `Off`, `Time` sets the
   time. `Right time` `150 %` with `Sync` `1/8` gives 1/8 left and 1/8 dotted right. `Character` is `Tape` or
-  `Digital`. `Drive`, `Modulation`, `Diffusion`, `Width` and `Ducking` take percent (`40 %`). `Feedback` takes
-  0 to 0.95 and `Mix` 0 to 1. `Reverse` `On` has no modulation and no diffusion. `Freeze` `On` holds the loop: turn it on
-  after the sound starts (automation). A render ends after its tail time. On a return track set `Mix` to 1.
+  `Digital`. `Feedback` goes to 95 %. `Reverse` `On` has no modulation and no diffusion. `Freeze` `On` holds the loop: turn it on
+  after the sound starts (automation). A render ends after its tail time. On a return track set `Mix` to `100 %`.
 - A new Distortion (`effect:distortion`) has 2 bands with a split at 150 Hz: band 1 is
   `Clean`, band 2 is `Soft` with a drive of 12 dB. `Bands` (1 to 4) sets the number,
   `Split 1` to `Split 3` the frequencies. Each band has `Band 2 type` (`Clean`, `Soft`,

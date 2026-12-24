@@ -80,7 +80,7 @@ pub mod steps {
     pub const FIRST: usize = 4;
 
     const fn step(name: &'static str, default: f32) -> ParamInfo {
-        ParamInfo::linear(name, -1.0, 1.0, default, Unit::None).in_group("Steps")
+        ParamInfo::linear(name, -1.0, 1.0, default, Unit::Percent).in_group("Steps")
     }
 
     /// The parameters of the step modulator.

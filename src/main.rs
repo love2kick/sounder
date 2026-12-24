@@ -28,6 +28,8 @@ mod project_io;
 mod project_views;
 mod sample_info;
 mod settings;
+#[cfg(test)]
+mod value_texts;
 mod views;
 mod warp_render;
 

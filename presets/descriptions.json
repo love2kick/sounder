@@ -88,7 +88,7 @@
     ]
   },
   "builtin.autofilter/Wah": {
-    "description": "Autofilter: Type Band-pass, Cutoff 400 Hz, Resonance 0.60, LFO amount 0.0 oct, Env amount 3.0 oct.",
+    "description": "Autofilter: Type Band-pass, Cutoff 400 Hz, Resonance 60 %, LFO amount 0.0 oct, Env amount 3.0 oct.",
     "tags": [
       "autofilter"
     ]
@@ -106,13 +106,13 @@
     ]
   },
   "builtin.autopan/Slow wide": {
-    "description": "Autopan: Amount 50 %, Rate 0 Hz.",
+    "description": "Autopan: Amount 50 %, Rate 0.25 Hz.",
     "tags": [
       "autopan"
     ]
   },
   "builtin.autopan/Tremolo": {
-    "description": "Autopan: Amount 60 %, Rate 6 Hz, Phase 0.00 °.",
+    "description": "Autopan: Amount 60 %, Rate 6.00 Hz, Phase 0.00 °.",
     "tags": [
       "autopan"
     ]
@@ -172,7 +172,7 @@
     ]
   },
   "builtin.chorus/Ensemble": {
-    "description": "Chorus: Mode Ensemble, Amount 70 %, Mix 0.60.",
+    "description": "Chorus: Mode Ensemble, Amount 70 %, Mix 60 %.",
     "tags": [
       "chorus"
     ]
@@ -184,13 +184,13 @@
     ]
   },
   "builtin.chorus/Thick": {
-    "description": "Chorus: Delay 20 ms, Feedback 40 %, Mix 0.70.",
+    "description": "Chorus: Delay 20 ms, Feedback 40 %, Mix 70 %.",
     "tags": [
       "chorus"
     ]
   },
   "builtin.chorus/Vibrato": {
-    "description": "Chorus: Mode Vibrato, Rate 5 Hz, Amount 40 %.",
+    "description": "Chorus: Mode Vibrato, Rate 5.00 Hz, Amount 40 %.",
     "tags": [
       "chorus"
     ]
@@ -250,7 +250,7 @@
     ]
   },
   "builtin.compressor/Parallel smash": {
-    "description": "Compressor: Threshold -40.0 dB, Ratio 20.00, Attack 1 ms, Makeup 12.0 dB, Mix 0.30.",
+    "description": "Compressor: Threshold -40.0 dB, Ratio 20.00, Attack 1 ms, Makeup 12.0 dB, Mix 30 %.",
     "tags": [
       "compressor"
     ]
@@ -262,7 +262,7 @@
     ]
   },
   "builtin.convolution/Big hall": {
-    "description": "Convolution: Pre-delay 30.0 ms, Wet 0.35.",
+    "description": "Convolution: Pre-delay 30.0 ms, Wet 35 %.",
     "tags": [
       "convolution"
     ]
@@ -274,13 +274,13 @@
     ]
   },
   "builtin.convolution/Send (full wet)": {
-    "description": "Convolution: Dry 0.00, Wet 1.00.",
+    "description": "Convolution: Dry 0 %, Wet 100 %.",
     "tags": [
       "convolution"
     ]
   },
   "builtin.convolution/Small room": {
-    "description": "Convolution: Space Room, Wet 0.25.",
+    "description": "Convolution: Space Room, Wet 25 %.",
     "tags": [
       "convolution"
     ]
@@ -300,7 +300,7 @@
     ]
   },
   "builtin.delay/Dark echo": {
-    "description": "Delay: Feedback 0.60, High cut 2.50 kHz, Mix 0.25.",
+    "description": "Delay: Feedback 60 %, High cut 2.50 kHz, Mix 25 %.",
     "tags": [
       "delay"
     ]
@@ -314,7 +314,7 @@
     ]
   },
   "builtin.delay/Dotted eighth": {
-    "description": "Delay: Feedback 0.45.",
+    "description": "Delay: Feedback 45 %.",
     "tags": [
       "delay"
     ]
@@ -350,7 +350,7 @@
     ]
   },
   "builtin.delay/Ping-pong quarter": {
-    "description": "Delay: Sync 1/4, Feedback 0.40, Ping-pong On.",
+    "description": "Delay: Sync 1/4, Feedback 40 %, Ping-pong On.",
     "tags": [
       "delay"
     ]
@@ -370,7 +370,7 @@
     ]
   },
   "builtin.delay/Slapback": {
-    "description": "Delay: Sync Off, Time 90 ms, Feedback 0.10, Mix 0.25.",
+    "description": "Delay: Sync Off, Time 90 ms, Feedback 10 %, Mix 25 %.",
     "tags": [
       "delay"
     ]
@@ -679,7 +679,7 @@
     ]
   },
   "builtin.filter/Band-pass radio": {
-    "description": "Filter: Type Band-pass, Cutoff 1.50 kHz, Resonance 0.50.",
+    "description": "Filter: Type Band-pass, Cutoff 1.50 kHz, Resonance 50 %.",
     "tags": [
       "filter"
     ]
@@ -697,13 +697,13 @@
     ]
   },
   "builtin.filter/Low-pass dark": {
-    "description": "Filter: Cutoff 600 Hz, Resonance 0.10.",
+    "description": "Filter: Cutoff 600 Hz, Resonance 10 %.",
     "tags": [
       "filter"
     ]
   },
   "builtin.filter/Resonant sweep": {
-    "description": "Filter: Cutoff 1.00 kHz, Resonance 0.80.",
+    "description": "Filter: Cutoff 1.00 kHz, Resonance 80 %.",
     "tags": [
       "filter"
     ]
@@ -763,7 +763,7 @@
     ]
   },
   "builtin.glue/Crush": {
-    "description": "Glue: Threshold -30.0 dB, Ratio 10:1, Attack 0.01 ms, Makeup 10.0 dB, Soft clip On, Mix 0.50.",
+    "description": "Glue: Threshold -30.0 dB, Ratio 10:1, Attack 0.01 ms, Makeup 10.0 dB, Soft clip On, Mix 50 %.",
     "tags": [
       "glue"
     ]
@@ -787,7 +787,7 @@
     ]
   },
   "builtin.graindelay/Cloud": {
-    "description": "Graindelay: Spray 200 ms, Frequency 8 Hz, Pitch -5 st, Feedback 60 %.",
+    "description": "Graindelay: Spray 200 ms, Frequency 8.00 Hz, Pitch -5 st, Feedback 60 %.",
     "tags": [
       "graindelay"
     ]
@@ -799,13 +799,13 @@
     ]
   },
   "builtin.graindelay/Octave up": {
-    "description": "Graindelay: Pitch +12 st, Mix 0.40.",
+    "description": "Graindelay: Pitch +12 st, Mix 40 %.",
     "tags": [
       "graindelay"
     ]
   },
   "builtin.graindelay/Shimmer": {
-    "description": "Graindelay: Spray 50 ms, Pitch +12 st, Feedback 70 %, Mix 0.35.",
+    "description": "Graindelay: Spray 50 ms, Pitch +12 st, Feedback 70 %, Mix 35 %.",
     "tags": [
       "graindelay"
     ]
@@ -877,7 +877,7 @@
     ]
   },
   "builtin.lfo/Slow sweep": {
-    "description": "Lfo: Shape Triangle, Rate 0 Hz.",
+    "description": "Lfo: Shape Triangle, Rate 0.10 Hz.",
     "tags": [
       "lfo"
     ]
@@ -1061,7 +1061,7 @@
     ]
   },
   "builtin.phaser/Flanger": {
-    "description": "Phaser: Mode Flanger, Center 500 Hz, Feedback 0.70.",
+    "description": "Phaser: Mode Flanger, Center 500 Hz, Feedback 70 %.",
     "tags": [
       "phaser"
     ]
@@ -1073,7 +1073,7 @@
     ]
   },
   "builtin.phaser/Slow phase": {
-    "description": "Phaser: Feedback 0.60, Stages 8.",
+    "description": "Phaser: Rate 0.10 Hz, Feedback 60 %, Stages 8.",
     "tags": [
       "phaser"
     ]
@@ -1115,7 +1115,7 @@
     ]
   },
   "builtin.randommod/Slow drift": {
-    "description": "Randommod: Rate 0 Hz, Smooth Glide.",
+    "description": "Randommod: Rate 0.30 Hz, Smooth Glide.",
     "tags": [
       "randommod"
     ]
@@ -1127,7 +1127,7 @@
     ]
   },
   "builtin.redux/Crushed": {
-    "description": "Redux: Bits 3.00, Rate 4.00 kHz, Mix 0.70.",
+    "description": "Redux: Bits 3.00, Rate 4.00 kHz, Mix 70 %.",
     "tags": [
       "redux"
     ]
@@ -1198,7 +1198,7 @@
     ]
   },
   "builtin.reverb/Large hall": {
-    "description": "Reverb (Classic): Size 0.90, Damping 0.30, Pre-delay 30 ms, Mix 0.35.",
+    "description": "Reverb (Classic): Size 90 %, Damping 30 %, Pre-delay 30 ms, Mix 35 %.",
     "tags": [
       "reverb"
     ]
@@ -1212,19 +1212,19 @@
     ]
   },
   "builtin.reverb/Plate": {
-    "description": "Reverb (Classic): Size 0.60, Damping 0.15.",
+    "description": "Reverb (Classic): Size 60 %, Damping 15 %.",
     "tags": [
       "reverb"
     ]
   },
   "builtin.reverb/Send (full wet)": {
-    "description": "Reverb (Classic): Size 0.75, Mix 1.00.",
+    "description": "Reverb (Classic): Size 75 %, Mix 100 %.",
     "tags": [
       "reverb"
     ]
   },
   "builtin.reverb/Small room": {
-    "description": "Reverb (Classic): Size 0.35, Damping 0.60, Mix 0.20.",
+    "description": "Reverb (Classic): Size 35 %, Damping 60 %, Mix 20 %.",
     "tags": [
       "reverb"
     ]
@@ -1259,13 +1259,13 @@
     ]
   },
   "builtin.sampler/One-shot": {
-    "description": "Sampler: Decay 2.00 s, Sustain 0.00, Release 2.00 s.",
+    "description": "Sampler: Decay 2.00 s, Sustain 0 %, Release 2.00 s.",
     "tags": [
       "sampler"
     ]
   },
   "builtin.sampler/Short": {
-    "description": "Sampler: Decay 150 ms, Sustain 0.00, Release 50 ms.",
+    "description": "Sampler: Decay 150 ms, Sustain 0 %, Release 50 ms.",
     "tags": [
       "sampler"
     ]
@@ -1277,7 +1277,7 @@
     ]
   },
   "builtin.saturator/Fold": {
-    "description": "Saturator: Drive 12.0 dB, Curve Fold, Output -6.0 dB, Mix 0.60.",
+    "description": "Saturator: Drive 12.0 dB, Curve Fold, Output -6.0 dB, Mix 60 %.",
     "tags": [
       "saturator"
     ]
@@ -1331,7 +1331,7 @@
     ]
   },
   "builtin.steps/Eighth gate": {
-    "description": "Steps: Sync 1/8, Length 2, Step 2 -1.00.",
+    "description": "Steps: Sync 1/8, Length 2, Step 2 -100 %.",
     "tags": [
       "steps"
     ]
@@ -2338,13 +2338,13 @@
     ]
   },
   "builtin.utility/Mono": {
-    "description": "Utility: Width 0.00.",
+    "description": "Utility: Width 0 %.",
     "tags": [
       "utility"
     ]
   },
   "builtin.utility/Wide": {
-    "description": "Utility: Width 1.60.",
+    "description": "Utility: Width 160 %.",
     "tags": [
       "utility"
     ]

@@ -45,10 +45,10 @@ pub static PARAMS: [ParamInfo; 9] = [
     ParamInfo::stepped("Sync", &SYNC_NAMES, 0),
     ParamInfo::linear("Amount", 0.0, 1.0, 0.6, Unit::Percent),
     ParamInfo::log("Center", 100.0, 8_000.0, 800.0, Unit::Hertz),
-    ParamInfo::linear("Feedback", -0.95, 0.95, 0.5, Unit::None),
+    ParamInfo::linear("Feedback", -0.95, 0.95, 0.5, Unit::Percent),
     ParamInfo::stepped("Stages", &["2", "4", "6", "8", "12"], 1),
     ParamInfo::linear("Spread", 0.0, 180.0, 90.0, Unit::Suffix("°")),
-    ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::Percent),
 ];
 
 /// The phaser and flanger.

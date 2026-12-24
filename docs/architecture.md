@@ -992,10 +992,19 @@ limit: a first test with `alsa:null` (a device that never waits) got
   the main output, the output of each pad that plays to its pad chain, and
   the pad sends. The pad sends go to the send outputs of the track, after a
   delay of the track latency.
+- `ParamInfo::format` and `ParamInfo::parse` (`sounder-dsp`) make and read the text of each value, for the
+  window, the console and MCP. `ParamSpec` of `sounder-synths` has the same rules for other hosts. An amount
+  has `Unit::Percent`: the project keeps the part (0.5), only the text is a percent. `percent_scale` is the one
+  rule for a typed number: with `%`, or over 1 and over the range, it is a percent, else the stored value. The tests in
+  `src/value_texts.rs` read the texts of all parameters back.
 - `src/controller/automation_groups.rs` gives the parameters that automation can change, in groups:
   the mixer, the instrument, each device, also in rack chains. "Add automation", the target menu of the
   modulators and the window "Clip envelope" use this one list. `usual_params.rs` has the main parameters of
-  each device with a plain word: names, not indices, and a test looks for each name. `last_moved` is in memory
+  each device with a plain word: names, not indices, and a test looks for each name. The parameters of a part
+  that a device does not have now are not in the list: `idle_param` of `sounder-engine` names them (a band or a
+  split of the Distortion over "Bands", a point that the EQ does not have) and gives the reason. A parameter
+  with a lane, a mapping, a macro or a modulator stays, and a control on the switch of the part keeps the full
+  part. MCP and the console list all parameters and show the reason. `last_moved` is in memory
   only: `touch_parameter` sets it for a person or a MIDI controller, not for an agent.
 - `src/gui/automation_chooser.rs` is the window "Add automation". It belongs to `SounderApp`, not to
   a view. `take_keys` runs before all views and takes the keys, so no letter plays a note; an invisible
@@ -1336,7 +1345,8 @@ expressions use the pitch as the note ID.
     (`PluginParam::unit` and `module`). The host reads the unit from the
     text of the default value (`440 Hz` gives `Hz`) and the section from the
     CLAP module path. `plugin_params` maps `Hz`, `s` and `dB` to the Sounder
-    units, other text to `Unit::Suffix`, and gives a log scale to a range
+    units, `%` with a range up to 2 to `Unit::Percent` (the value 0.5 is `50 %`, as in the
+    Sounder synths), other text to `Unit::Suffix`, and gives a log scale to a range
     with `max / min >= 100`. When a plugin starts with a parameter list
     that has the same IDs but other descriptions (a project of an older
     Sounder), the controller takes the new descriptions

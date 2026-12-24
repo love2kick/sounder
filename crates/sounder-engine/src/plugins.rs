@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use sounder_dsp::param::PART_MAX;
 use sounder_dsp::{Device, Instrument, ParamInfo, Unit};
 use sounder_model::{
     ChainInstrument, DeviceId, DeviceKind, DeviceModel, InstrumentModel, PluginRef, TrackId,
@@ -137,7 +138,7 @@ fn param_info(param: &sounder_model::PluginParam) -> ParamInfo {
         min: param.min,
         max: param.max,
         default: param.default.clamp(param.min, param.max),
-        unit: plugin_unit(&param.unit),
+        unit: plugin_unit(param),
         log: !param.stepped && param.min > 0.0 && param.max / param.min >= LOG_RATIO,
         steps,
         group: if param.module.is_empty() {
@@ -152,10 +153,13 @@ fn param_info(param: &sounder_model::PluginParam) -> ParamInfo {
 /// parameter: frequencies and times span 2 or more decades.
 const LOG_RATIO: f32 = 100.0;
 
-/// Give the display unit for the unit text of a plugin. `Hz`, `s` and `dB`
-/// use the Sounder formats, other text stays as the plugin wrote it.
-fn plugin_unit(text: &str) -> Unit {
-    match text {
+/// Give the display unit of a plugin parameter. `Hz`, `s` and `dB` use the
+/// Sounder formats, other text stays as the plugin wrote it. `%` with a range
+/// up to [`PART_MAX`] is an amount: the value 0.5 is `50 %`. The Sounder synths
+/// and the VST3 plugins have such values.
+fn plugin_unit(param: &sounder_model::PluginParam) -> Unit {
+    match param.unit.as_str() {
+        "%" if param.min.abs().max(param.max.abs()) <= PART_MAX => Unit::Percent,
         "" => Unit::None,
         "Hz" => Unit::Hertz,
         "s" => Unit::Seconds,

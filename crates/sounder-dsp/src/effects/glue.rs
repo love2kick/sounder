@@ -60,7 +60,7 @@ pub static PARAMS: [ParamInfo; 8] = [
     ParamInfo::linear("Makeup", 0.0, 20.0, 0.0, Unit::Decibels),
     ParamInfo::linear("Range", 1.0, 60.0, 60.0, Unit::Decibels),
     ParamInfo::stepped("Soft clip", &["Off", "On"], 0),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
 /// Give a soft clip of a sample: no change below 0.7, a smooth knee up to 1.

@@ -36,7 +36,7 @@ pub static PARAMS: [ParamInfo; 7] = [
     ParamInfo::log("Frequency", 2.0, 100.0, 20.0, Unit::Hertz),
     ParamInfo::linear("Pitch", -24.0, 24.0, 0.0, Unit::Semitones),
     ParamInfo::linear("Feedback", 0.0, 0.95, 0.3, Unit::Percent),
-    ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::Percent),
 ];
 
 /// The longest delay in seconds: a synced delay of one bar at 60 BPM.

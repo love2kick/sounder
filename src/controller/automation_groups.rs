@@ -13,7 +13,7 @@ use std::borrow::Cow;
 
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
-    ChannelTarget, DeviceId, InstrumentKind, instrument_model_params, model_params,
+    ChannelTarget, DeviceId, InstrumentKind, idle_param, instrument_model_params, model_params,
     param_changes_latency,
 };
 use sounder_model::automation::lane;
@@ -108,7 +108,10 @@ impl Controller {
     /// the mixer, the instrument, then each device. A device in a rack chain
     /// follows its rack.
     ///
-    /// The drum pad chains are not in the list: they cannot have a lane.
+    /// The drum pad chains are not in the list: they cannot have a lane. The
+    /// parameters of a part that a device does not have now are not in the list
+    /// too, for example of band 4 of a distortion with 2 bands (see
+    /// [`Self::is_idle`]).
     pub fn automation_groups(&self, channel: impl Into<ChannelTarget>) -> Vec<AutomationGroup> {
         let channel = channel.into();
         let Some(devices) = self.project.devices(channel) else {
@@ -201,6 +204,7 @@ impl Controller {
             place: place.map(str::to_owned),
             params: params
                 .filter(|(index, _)| !param_changes_latency(device.kind, *index))
+                .filter(|(index, _)| !self.is_idle(device, *index))
                 .map(|(index, info)| {
                     let target = AutomationTarget::Device(device.id, index);
                     AutomationParam {
@@ -219,6 +223,15 @@ impl Controller {
             let place = place.map_or_else(|| name.clone(), |place| format!("{place} › {name}"));
             self.chain_groups(rack, &place, has_lane, groups);
         }
+    }
+
+    /// Tell if a parameter belongs to a part that the device does not have now
+    /// ([`idle_param`]), and nothing controls the parameter or the switch of
+    /// the part. A lane on the switch can start the part while the song plays.
+    fn is_idle(&self, device: &DeviceModel, index: usize) -> bool {
+        idle_param(device.kind, &device.params, index).is_some_and(|idle| {
+            !self.is_controlled(device.id, index) && !self.is_controlled(device.id, idle.switch)
+        })
     }
 
     /// Add the groups of the devices in the chains of `rack`.
@@ -775,5 +788,89 @@ mod tests {
         let mut favorites = indices(&plugin);
         favorites.sort_unstable();
         assert_eq!(favorites, [0, 4]);
+    }
+
+    /// RP-3: the list has no parameters of bands that do not run and of points
+    /// that the EQ does not have. A parameter with a control stays, and a
+    /// control on the number of bands keeps all bands.
+    #[test]
+    fn parts_that_are_not_there_are_not_in_the_list() {
+        use sounder_dsp::effects::{distortion, eq};
+        let (mut c, track) = synth_track();
+        let channel = ChannelTarget::Track(track);
+        let id = insert(&mut c, channel, DeviceKind::Distortion);
+        let lfo = insert(&mut c, channel, DeviceKind::Lfo);
+        let shown = |c: &Controller, id: DeviceId, index: usize| {
+            param(
+                &c.automation_groups(track),
+                AutomationTarget::Device(id, index),
+            )
+            .is_some()
+        };
+        let all = distortion::PARAMS.len();
+        let count = |c: &Controller| (0..all).filter(|index| shown(c, id, *index)).count();
+        let band = distortion::BAND[0].all().len();
+        assert_eq!(count(&c), all - 2 * (band + 1));
+        assert!(shown(&c, id, distortion::BAND[1].drive));
+        assert!(shown(&c, id, distortion::COUNT));
+        assert!(!shown(&c, id, distortion::BAND[2].drive));
+        let offered = |c: &Controller, index| {
+            let groups = c.modulation_groups(lfo);
+            param(&groups, AutomationTarget::Device(id, index)).is_some()
+        };
+        assert!(offered(&c, distortion::BAND[1].drive));
+        assert!(!offered(&c, distortion::BAND[2].drive), "the modulators");
+
+        // A lane and a MIDI controller keep their parameter in the list.
+        let owner = AutomationOwner::of_channel(channel);
+        let drive = AutomationTarget::Device(id, distortion::BAND[2].drive);
+        c.add_automation_lane(owner, drive).unwrap();
+        c.learn
+            .map
+            .push(((0, 20), LearnTarget::Device(id, distortion::BAND[3].mix)));
+        assert!(shown(&c, id, distortion::BAND[2].drive));
+        assert!(shown(&c, id, distortion::BAND[3].mix));
+        assert_eq!(count(&c), all - 2 * (band + 1) + 2);
+        // The bands of the panel follow.
+        c.set_device_param(id, distortion::COUNT, 2.0).unwrap();
+        assert_eq!(count(&c), all - (band + 1) + 1);
+        c.set_device_param(id, distortion::COUNT, 0.0).unwrap();
+        assert_eq!(count(&c), all - 3 * (band + 1) + 2);
+        // A lane can add bands while the song plays.
+        let bands = AutomationTarget::Device(id, distortion::COUNT);
+        c.add_automation_lane(owner, bands).unwrap();
+        assert_eq!(count(&c), all);
+
+        c.set_eq_start_points(3);
+        let id = insert(&mut c, channel, DeviceKind::Eq);
+        assert!(shown(&c, id, eq::POINT[2].gain));
+        assert!(!shown(&c, id, eq::POINT[3].gain));
+        assert!(!shown(&c, id, eq::POINT[3].state));
+        let point = c.add_eq_point(id, 500.0, 0.0).unwrap();
+        assert!(shown(&c, id, eq::POINT[point].gain));
+    }
+
+    /// RP-3: a macro keeps its parameter in the list and still moves it.
+    #[test]
+    fn a_macro_on_a_band_that_does_not_run_stays() {
+        use sounder_dsp::effects::distortion::BAND;
+        let (mut c, track) = synth_track();
+        let rack = insert(&mut c, ChannelTarget::Track(track), DeviceKind::AudioRack);
+        let owner = RackOwner::Device(rack);
+        if c.project().rack(owner).unwrap().chains.is_empty() {
+            c.add_rack_chain(owner).unwrap();
+        }
+        let choice = DeviceChoice::Builtin(DeviceKind::Distortion);
+        let id = c
+            .insert_chain_device(ChainRef::Rack(rack, 0), None, &choice)
+            .unwrap();
+        let target = AutomationTarget::Device(id, BAND[3].shape);
+        assert!(param(&c.automation_groups(track), target).is_none());
+        let source = sounder_model::MacroTarget::Device(id, BAND[3].shape);
+        c.map_macro(owner, 0, source).unwrap();
+        assert!(param(&c.automation_groups(track), target).is_some());
+        c.set_device_param(rack, 0, 1.0).unwrap();
+        let params = &c.project().device(id).unwrap().params;
+        assert_eq!(params[BAND[3].shape], 1.0);
     }
 }

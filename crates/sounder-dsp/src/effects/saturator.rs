@@ -30,7 +30,7 @@ pub static PARAMS: [ParamInfo; 4] = [
     ParamInfo::linear("Drive", 0.0, 36.0, 6.0, Unit::Decibels),
     ParamInfo::stepped("Curve", &["Soft", "Tape", "Hard", "Fold"], 1),
     ParamInfo::linear("Output", -36.0, 12.0, 0.0, Unit::Decibels),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
 /// Give the shaped sample for a curve step.

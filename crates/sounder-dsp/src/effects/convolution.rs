@@ -53,8 +53,8 @@ pub const SPACES: [&str; 3] = ["Room", "Plate", "Hall"];
 pub static PARAMS: [ParamInfo; 4] = [
     ParamInfo::stepped("Space", &SPACES, 2),
     ParamInfo::linear("Pre-delay", 0.0, 250.0, 0.0, Unit::Suffix("ms")),
-    ParamInfo::linear("Dry", 0.0, 1.0, 1.0, Unit::None),
-    ParamInfo::linear("Wet", 0.0, 1.0, 0.3, Unit::None),
+    ParamInfo::linear("Dry", 0.0, 1.0, 1.0, Unit::Percent),
+    ParamInfo::linear("Wet", 0.0, 1.0, 0.3, Unit::Percent),
 ];
 
 /// The length of one head part and the latency in frames.

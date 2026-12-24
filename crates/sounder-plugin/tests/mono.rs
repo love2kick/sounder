@@ -78,7 +78,7 @@ fn host_reads_units_and_sections_of_the_parameters() {
         (volume.unit.as_str(), volume.module.as_str()),
         ("dB", "Output")
     );
-    assert_eq!(params[index::SAW].unit, "", "a level has no unit");
+    assert_eq!(params[index::SAW].unit, "%", "a level is an amount");
     assert_eq!(
         params[index::FILTER_MODE].unit,
         "",
@@ -86,6 +86,7 @@ fn host_reads_units_and_sections_of_the_parameters() {
     );
     let infos = sounder_engine::plugin_params(model.plugin.as_ref().unwrap());
     assert!(infos[index::CUTOFF].log);
+    assert_eq!(infos[index::SAW].format(0.7), "70 %");
     assert_eq!(infos[index::CUTOFF].group, "Filter");
 }
 

@@ -19,7 +19,7 @@ use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_core::midi::OffsetKind;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::param::{ParamInfo, note_name};
-use sounder_engine::{ChannelParam, ChannelTarget, DeviceId, ReturnId, TrackId};
+use sounder_engine::{ChannelParam, ChannelTarget, DeviceId, ReturnId, TrackId, idle_param};
 use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
 use sounder_model::transform::ArpOrder;
 use sounder_model::{
@@ -2415,9 +2415,13 @@ fn stored_params(
 fn params_read(c: &Controller, owner: ParamOwner) -> Result<Value, String> {
     let (infos, values) = params_of(c, owner)?;
     let knobs = patch_knobs(c, owner);
+    let kind = match owner {
+        ParamOwner::Device(id) => c.project().device(id).map(|device| device.kind),
+        ParamOwner::Instrument(_) => None,
+    };
     let list: Vec<Value> = infos
         .iter()
-        .zip(values)
+        .zip(values.iter().copied())
         .enumerate()
         .filter_map(|(i, (info, value))| {
             // A Sounder Patch shows only the knobs that it uses, with their names.
@@ -2425,7 +2429,7 @@ fn params_read(c: &Controller, owner: ParamOwner) -> Result<Value, String> {
                 Some((knobs, k)) => knobs.get(k)?.clone()?,
                 None => info.name.to_owned(),
             };
-            Some(json!({
+            let mut param = json!({
                 "param": i + 1,
                 "name": name,
                 "section": info.group,
@@ -2436,7 +2440,11 @@ fn params_read(c: &Controller, owner: ParamOwner) -> Result<Value, String> {
                 "default": info.default,
                 "unit": format!("{:?}", info.unit),
                 "steps": info.steps,
-            }))
+            });
+            if let Some(idle) = kind.and_then(|kind| idle_param(kind, &values, i)) {
+                param["idle"] = json!(idle.reason);
+            }
+            Some(param)
         })
         .collect();
     Ok(json!(list))
@@ -2494,7 +2502,15 @@ fn param_set(c: &mut Controller, args: ParamSetArgs) -> Result<Value, String> {
         ParamOwner::Device(id) => c.set_device_param(id, index, value)?,
         ParamOwner::Instrument(track) => c.set_instrument_param(track, index, value)?,
     };
-    Ok(json!({ "param": index + 1, "name": info.name, "value": set, "text": info.format(set) }))
+    let mut answer =
+        json!({ "param": index + 1, "name": info.name, "value": set, "text": info.format(set) });
+    if let ParamOwner::Device(id) = owner
+        && let Some(device) = c.project().device(id)
+        && let Some(idle) = idle_param(device.kind, &device.params, index)
+    {
+        answer["idle"] = json!(idle.reason);
+    }
+    Ok(answer)
 }
 
 /// Read a value of parameter `info`: a number in its unit, a text with
@@ -3014,6 +3030,88 @@ pub(super) mod tests {
         };
         let set = set.get("result").unwrap_or(&set);
         assert_eq!(set["param"], 5, "{set}");
+    }
+
+    /// RP-2: the texts of an amount. A number stays the stored value.
+    #[test]
+    fn param_set_reads_percent_and_stored_values() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        let mut ask = |tool: &str, args: Value| json_of(call(&mut agent, &mut c, tool, args));
+        ask("track_add", json!({ "kind": "midi" }));
+        ask("device_add", json!({ "key": "effect:reverb", "track": 1 }));
+        for (value, wanted, text) in [
+            (json!("50 %"), 0.5, "50 %"),
+            (json!("0.8"), 0.8, "80 %"),
+            (json!("50"), 0.5, "50 %"),
+            (json!("30%"), 0.3, "30 %"),
+            (json!("0.5"), 0.5, "50 %"),
+            (json!("1"), 1.0, "100 %"),
+            (json!("1 %"), 0.01, "1 %"),
+            (json!(0.5), 0.5, "50 %"),
+            (json!(50), 1.0, "100 %"),
+        ] {
+            let set = ask(
+                "param_set",
+                json!({ "device": 1, "param": "Mix", "value": value }),
+            );
+            assert_eq!(set["text"], text, "{value}: {set}");
+            let got = set["value"].as_f64().unwrap();
+            assert!((got - wanted).abs() < 1e-6, "{value}: {set}");
+        }
+        // The same texts are points of a lane.
+        let index = sounder_engine::device_params(sounder_engine::DeviceKind::Reverb)
+            .iter()
+            .position(|info| info.name == "Mix")
+            .unwrap();
+        let written = ask(
+            "automation_write",
+            json!({ "owner": "1", "target": format!("d1:{}", index + 1),
+                "points": [{ "beat": 0, "value": "40 %" }, { "beat": 4, "value": "0.7" }] }),
+        );
+        let points = written["points"].as_array().unwrap();
+        let values: Vec<f64> = points.iter().filter_map(|p| p["value"].as_f64()).collect();
+        assert!(
+            (values[0] - 0.4).abs() < 1e-6 && (values[1] - 0.7).abs() < 1e-6,
+            "{written}"
+        );
+    }
+
+    /// RP-3: an agent reaches each parameter, and reads why it does nothing now.
+    #[test]
+    fn a_band_that_does_not_run_tells_the_reason() {
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        let mut ask = |tool: &str, args: Value| json_of(call(&mut agent, &mut c, tool, args));
+        ask("track_add", json!({ "kind": "midi" }));
+        ask(
+            "device_add",
+            json!({ "key": "effect:distortion", "track": 1 }),
+        );
+        let mut idle = |name: &str| {
+            let read = ask("params_read", json!({ "device": 1 }));
+            let list = read.as_array().expect("a list").clone();
+            assert_eq!(list.len(), sounder_dsp::effects::distortion::PARAMS.len());
+            let param = list.into_iter().find(|p| p["name"] == name).unwrap();
+            param.get("idle").cloned()
+        };
+        assert_eq!(idle("Band 2 drive"), None);
+        let reason = json!("Band 3 does not run: `Bands` is 2. Set `Bands` to 3 or more.");
+        assert_eq!(idle("Band 3 drive"), Some(reason.clone()));
+        let set = ask(
+            "param_set",
+            json!({ "device": 1, "param": "Band 3 drive", "value": "20 dB" }),
+        );
+        assert_eq!((&set["text"], &set["idle"]), (&json!("20.0 dB"), &reason));
+        ask(
+            "param_set",
+            json!({ "device": 1, "param": "Bands", "value": "3" }),
+        );
+        let set = ask(
+            "param_set",
+            json!({ "device": 1, "param": "Band 3 drive", "value": 10 }),
+        );
+        assert_eq!(set.get("idle"), None);
     }
 
     #[test]

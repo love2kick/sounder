@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use sounder_core::level::db_to_gain;
 use sounder_core::midi::{ControlKind, NOTE_NAMES, OffsetKind, Scale};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, TICKS_PER_QUARTER, TimeSignature, bar_to_ticks};
+use sounder_dsp::{ParamInfo, Unit};
 use sounder_engine::{
     ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, MAX_FREQUENCY, MIN_FREQUENCY,
     Quantization, ReturnId, TrackId,
@@ -262,7 +263,7 @@ Effects (DEVICE is a device number such as `d3`; KIND is eq, compressor, delay, 
   pastefx <CHANNEL>   Add the copied device at the end of the chain of a channel.
   favorite <DEVICE> <N>  Add parameter N of a plugin device to its favorites, or remove it.
   bypass <DEVICE> on|off   Turn the bypass of a device on or off.
-  fxparam <DEVICE> <N> <VALUE>  Set parameter N of a device, for example `fxparam d2 1 -24`.
+  fxparam <DEVICE> <N> <VALUE>  Set parameter N of a device, for example `fxparam d2 1 -24` or `fxparam d2 5 50 %`.
   learnfx <DEVICE> <N>     Connect the next MIDI controller to parameter N of a device.
 Racks (RACK is a rack device, for example `d3`, or a track with an instrument rack, for example `4`):
   rack <RACK>         Show the chains, the zones, the devices and the macro mappings of a rack.
@@ -644,7 +645,7 @@ pub enum ConsoleCommand {
     /// Turn off all mutes and solos of the drum pads of a track.
     PadClear(TrackId),
     /// Set a device parameter (device, parameter index, value).
-    FxParam(DeviceId, usize, f32),
+    FxParam(DeviceId, usize, String),
     /// Connect the next MIDI controller to a device parameter.
     LearnFx(DeviceId, usize),
     /// Show the found plugins.
@@ -741,7 +742,7 @@ pub enum ConsoleCommand {
     /// Show the automation lanes of a track or a slot.
     Automation(AutomationOwner),
     /// Add an automation point.
-    AutoPoint(AutomationOwner, AutomationTarget, BarPosition, f32),
+    AutoPoint(AutomationOwner, AutomationTarget, BarPosition, String),
     /// Remove an automation point (index from 0).
     AutoDelete(AutomationOwner, AutomationTarget, usize),
     /// Remove the points of one lane or of all lanes.
@@ -931,7 +932,7 @@ pub enum ConsoleCommand {
     /// Show the instrument parameters of a track.
     Params(TrackId),
     /// Set an instrument parameter (track, parameter index, value).
-    Param(TrackId, usize, f32),
+    Param(TrackId, usize, String),
     /// Show or change the Mod kit routes of the instrument of a track.
     Mod(TrackId, ModCommand),
     /// Show or change the user wavetables of the Synth v2 of a track.
@@ -1591,10 +1592,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("bypass", [device, state]) => {
             ConsoleCommand::Bypass(parse_device(device)?, parse_on_off(state)?)
         }
-        ("fxparam", [device, index, value]) => ConsoleCommand::FxParam(
+        ("fxparam", [device, index, value @ ..]) if !value.is_empty() => ConsoleCommand::FxParam(
             parse_device(device)?,
             parse_param_index(index)?,
-            parse_number(value)?,
+            value.join(" "),
         ),
         ("learnfx", [device, index]) => {
             ConsoleCommand::LearnFx(parse_device(device)?, parse_param_index(index)?)
@@ -1836,11 +1837,11 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             },
         ),
         ("auto", [owner]) => ConsoleCommand::Automation(parse_owner(owner)?),
-        ("autopoint", [owner, target, position, value]) => ConsoleCommand::AutoPoint(
+        ("autopoint", [owner, target, position, value @ ..]) if !value.is_empty() => ConsoleCommand::AutoPoint(
             parse_owner(owner)?,
             parse_automation_target(target)?,
             parse_bar_position(position)?,
-            parse_automation_value(value)?,
+            value.join(" "),
         ),
         ("autodel", [owner, target, number]) => ConsoleCommand::AutoDelete(
             parse_owner(owner)?,
@@ -2056,10 +2057,10 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ),
         ("recquant", [value]) => ConsoleCommand::RecordQuantization(parse_quantization(value)?),
         ("params", [track]) => ConsoleCommand::Params(parse_track(track)?),
-        ("param", [track, index, value]) => ConsoleCommand::Param(
+        ("param", [track, index, value @ ..]) if !value.is_empty() => ConsoleCommand::Param(
             parse_track(track)?,
             parse_param_index(index)?,
-            parse_number(value)?,
+            value.join(" "),
         ),
         ("totimeline", [track, scene, bar]) => {
             ConsoleCommand::ToTimeline(parse_track(track)?, parse_scene(scene)?, parse_bar(bar)?, 1)
@@ -3564,6 +3565,22 @@ fn parse_automation_target(value: &str) -> Result<AutomationTarget, String> {
     })
 }
 
+/// Read the value of a parameter: a number in its stored unit (the step number
+/// for a parameter with steps), or a text with the unit such as `50 %`,
+/// `250 ms` or `Saw`. An amount also takes a percent without its sign (`50`).
+///
+/// # Errors
+///
+/// Gives a message if the text is not a value of the parameter.
+pub fn parse_param_value(info: &ParamInfo, text: &str) -> Result<f32, String> {
+    match text.parse::<f32>() {
+        Ok(number) if info.unit != Unit::Percent => Ok(info.clamp(number)),
+        _ => info
+            .parse(text)
+            .ok_or_else(|| format!("`{text}` is not a value of {}.", info.name)),
+    }
+}
+
 /// Read an automation value: a number, a gain in dB (`-6db`), or `on` and `off` (1 and 0).
 pub fn parse_automation_value(value: &str) -> Result<f32, String> {
     match value {
@@ -4115,7 +4132,7 @@ mod tests {
         );
         assert_eq!(
             parse("fxparam d2 1 -24"),
-            Ok(Some(ConsoleCommand::FxParam(DeviceId(2), 0, -24.0)))
+            Ok(Some(ConsoleCommand::FxParam(DeviceId(2), 0, "-24".into())))
         );
         assert_eq!(
             parse("learnfx d2 3"),
@@ -4668,7 +4685,7 @@ mod tests {
     fn reads_parameter_and_learn_commands() {
         assert_eq!(
             parse("param 3 4 800"),
-            Ok(Some(ConsoleCommand::Param(TrackId(3), 3, 800.0)))
+            Ok(Some(ConsoleCommand::Param(TrackId(3), 3, "800".into())))
         );
         assert!(parse("param 3 0 1").is_err());
         assert_eq!(
@@ -4990,7 +5007,8 @@ mod tests {
         assert_eq!(owner, AutomationOwner::Track(TrackId(2)));
         assert_eq!(target, AutomationTarget::Volume);
         assert_eq!(position.bar, 3);
-        assert!((value - 0.501).abs() < 1e-3);
+        assert_eq!(value, "-6db");
+        assert!((parse_automation_value(&value).unwrap() - 0.501).abs() < 1e-3);
         assert_eq!(
             parse("autopoint 2:1 mute 1 on"),
             Ok(Some(ConsoleCommand::AutoPoint(
@@ -5001,7 +5019,7 @@ mod tests {
                     beat: 1,
                     tick: 0
                 },
-                1.0
+                "on".into()
             )))
         );
         assert_eq!(

@@ -413,7 +413,7 @@ fn pad_params(pad: usize, voice: Voice) -> [ParamInfo; PAD_PARAMS] {
         ParamInfo::linear("Resonance", 0.0, 1.0, 0.1, Unit::Percent),
         ParamInfo::linear("Drive", 0.0, 24.0, 0.0, Unit::Decibels),
         ParamInfo::linear("Level", -48.0, 12.0, 0.0, Unit::Decibels),
-        ParamInfo::linear("Pan", -1.0, 1.0, 0.0, Unit::None),
+        ParamInfo::linear("Pan", -1.0, 1.0, 0.0, Unit::Percent),
         ParamInfo::linear("Send", 0.0, 1.0, 0.0, Unit::Percent),
         ParamInfo::stepped("Send to", &RETURN_NAMES, 0),
         ParamInfo::stepped("Output", &OUTPUT_NAMES, 0),

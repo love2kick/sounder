@@ -240,7 +240,7 @@ fn unit_text(info: &ParamInfo) -> &'static str {
         Unit::Octaves => "oct",
         Unit::Note => "MIDI note",
         Unit::Semitones => "st",
-        Unit::Percent => "0 to 1",
+        Unit::Percent => "1 is 100 %",
         Unit::Suffix(suffix) => suffix,
     }
 }

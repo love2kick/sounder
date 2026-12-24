@@ -70,8 +70,8 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `device_add` | `channel`, `key`*, `pad`, `position`, `replace_device`, `scene`, `track` | Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. | `new_devices` (list of `device`, `name`), `new_tracks`, `preset`, `note`. |
 | `device_remove` | `bypass`, `device`* | Remove a device. | a `summary` text only (`result` is empty). |
 | `device_bypass` | `bypass`, `device`* | Turn the bypass of a device on or off. | a `summary` text only (`result` is empty). |
-| `params_read` | `device`, `track` | Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps. | `items` (list of `param`, `name`, `value`, `text`). |
-| `param_set` | `device`, `param`*, `track`, `value`* | Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit. | `param`, `name`, `value`, `text`. |
+| `params_read` | `device`, `track` | Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps. `idle` tells why a parameter does nothing now (a band of a Distortion or a point of an EQ that is not there). | `items` (list of `param`, `name`, `value`, `text`, `idle`). |
+| `param_set` | `device`, `param`*, `track`, `value`* | Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit. | `param`, `name`, `value`, `text`, `idle`. |
 | `chain_instrument` | `chain`*, `instrument`*, `track`* | Set the instrument of a chain of an instrument rack: a built-in synth, the sampler, a plugin, or none. | a `summary` text only (`result` is empty). |
 | `plugin_restart` | `defaults`, `device`, `track` | Start a crashed plugin process again, with the last state or with the default values. | a `summary` text only (`result` is empty). |
 | `modulation_set` | `amount`, `device`*, `target`* | Make a parameter a target of a modulator, change its amount, or remove it. | a `summary` text only (`result` is empty). |

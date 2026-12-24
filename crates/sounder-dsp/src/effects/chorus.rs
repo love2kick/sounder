@@ -21,10 +21,10 @@ pub const MIX: usize = 4;
 /// The parameters of the chorus.
 pub static PARAMS: [ParamInfo; 5] = [
     ParamInfo::log("Rate", 0.05, 8.0, 0.6, Unit::Hertz),
-    ParamInfo::linear("Depth", 0.0, 1.0, 0.5, Unit::None),
+    ParamInfo::linear("Depth", 0.0, 1.0, 0.5, Unit::Percent),
     ParamInfo::linear("Delay", 0.005, 0.03, 0.012, Unit::Seconds),
-    ParamInfo::linear("Feedback", 0.0, 0.9, 0.0, Unit::None),
-    ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::None),
+    ParamInfo::linear("Feedback", 0.0, 0.9, 0.0, Unit::Percent),
+    ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::Percent),
 ];
 
 /// The largest swing of the delay at full depth, in seconds.

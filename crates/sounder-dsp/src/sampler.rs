@@ -51,7 +51,7 @@ pub const PARAMS: [ParamInfo; 7] = [
     ParamInfo::linear("Tune", -100.0, 100.0, 0.0, Unit::Cents),
     ParamInfo::log("Attack", 0.001, 5.0, 0.002, Unit::Seconds),
     ParamInfo::log("Decay", 0.005, 5.0, 1.0, Unit::Seconds),
-    ParamInfo::linear("Sustain", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Sustain", 0.0, 1.0, 1.0, Unit::Percent),
     ParamInfo::log("Release", 0.005, 5.0, 0.2, Unit::Seconds),
     ParamInfo::linear("Volume", -48.0, 6.0, 0.0, Unit::Decibels),
 ];

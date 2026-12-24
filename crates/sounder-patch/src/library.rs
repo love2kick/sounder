@@ -458,7 +458,7 @@ const CLIP_PARAMS: [ParamInfo; 3] = [
 
 const CURVE_PARAMS: [ParamInfo; 2] = [
     ParamInfo::stepped("Mode", &CURVE_MODES, 0),
-    ParamInfo::linear("Amount", -1.0, 1.0, 0.0, Unit::None),
+    ParamInfo::linear("Amount", -1.0, 1.0, 0.0, Unit::Percent),
 ];
 
 const COMPARE_PARAMS: [ParamInfo; 1] = [ParamInfo::stepped("Mode", &COMPARE_MODES, 0)];

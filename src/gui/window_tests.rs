@@ -53,6 +53,7 @@ mod settings_tabs;
 mod shapers;
 mod space;
 mod try_sound;
+mod value_texts;
 mod workflow;
 
 /// The window size of the tests: the size of the plan (1400 × 860 points).

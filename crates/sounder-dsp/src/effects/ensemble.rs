@@ -37,7 +37,7 @@ pub static PARAMS: [ParamInfo; 7] = [
     ParamInfo::linear("Delay", 0.002, 0.03, 0.012, Unit::Seconds),
     ParamInfo::linear("Feedback", 0.0, 0.9, 0.0, Unit::Percent),
     ParamInfo::linear("Width", 0.0, 1.0, 1.0, Unit::Percent),
-    ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::Percent),
 ];
 
 /// The largest swing of the delay at full amount, in seconds.

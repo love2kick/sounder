@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use sounder_core::level::gain_to_db;
+use sounder_dsp::ParamInfo;
 use sounder_engine::{ChannelParam, ChannelTarget, TrackId};
 use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute, SlotState};
 
@@ -542,9 +543,19 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Automation(owner) => views::print_automation(controller, owner),
         ConsoleCommand::AutoPoint(owner, target, position, value) => {
             let tick = position.ticks(controller.settings().time_signature);
-            controller
-                .add_automation_point(owner, target, tick, value)
-                .map(|_| ())
+            let info = controller.target_info(owner.channel(), target);
+            let value = match info.map(|info| info.scale) {
+                Some(controller::ValueScale::Param(info)) => {
+                    console::parse_param_value(info, &value)
+                        .or_else(|_| console::parse_automation_value(&value))
+                }
+                _ => console::parse_automation_value(&value),
+            };
+            value.and_then(|value| {
+                controller
+                    .add_automation_point(owner, target, tick, value)
+                    .map(|_| ())
+            })
         }
         ConsoleCommand::AutoDelete(owner, target, index) => {
             controller.remove_automation_point(owner, target, index)
@@ -795,18 +806,17 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 say!("Parameter {} of {id} is {state} now.", index + 1);
             }),
         ConsoleCommand::Bypass(id, bypass) => controller.set_device_bypass(id, bypass),
-        ConsoleCommand::FxParam(id, index, value) => {
-            controller.set_device_param(id, index, value).map(|value| {
-                let text = controller
-                    .project()
-                    .device(id)
-                    .and_then(|d| sounder_engine::model_params(d).get(index))
-                    .map(|info| format!("{}: {}", info.name, info.format(value)));
-                if let Some(text) = text {
-                    say!("{text}");
-                }
-            })
-        }
+        ConsoleCommand::FxParam(id, index, value) => controller
+            .project()
+            .device(id)
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))
+            .and_then(|device| param_of(sounder_engine::model_params(device), index))
+            .and_then(|info| {
+                let value = console::parse_param_value(info, &value)?;
+                let value = controller.set_device_param(id, index, value)?;
+                say!("{}: {}", info.name, info.format(value));
+                Ok(())
+            }),
         ConsoleCommand::LearnFx(id, index) => match controller.project().device(id) {
             Some(device) if index < sounder_engine::model_params(device).len() => {
                 controller.start_learn(controller::LearnTarget::Device(id, index));
@@ -899,16 +909,16 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::SynthFx(track, command) => run_synth_fx(controller, track, command),
         ConsoleCommand::Patch(owner, command) => run_patch(controller, owner, command),
         ConsoleCommand::Param(track, index, value) => controller
-            .set_instrument_param(track, index, value)
-            .map(|value| {
-                let info = controller
-                    .project()
-                    .track(track)
-                    .and_then(|t| t.instrument.as_ref())
-                    .and_then(|i| sounder_engine::instrument_model_params(i).get(index));
-                if let Some(info) = info {
-                    say!("{}: {}", info.name, info.format(value));
-                }
+            .project()
+            .track(track)
+            .and_then(|t| t.instrument.as_ref())
+            .ok_or_else(|| format!("Track {track} has no instrument."))
+            .and_then(|i| param_of(sounder_engine::instrument_model_params(i), index))
+            .and_then(|info| {
+                let value = console::parse_param_value(info, &value)?;
+                let value = controller.set_instrument_param(track, index, value)?;
+                say!("{}: {}", info.name, info.format(value));
+                Ok(())
             }),
         ConsoleCommand::Sample(track, index, path) => {
             let text = format!("Loading {} ...", path.display());
@@ -1802,6 +1812,17 @@ fn run_edit(controller: &mut Controller, edit: EditCommand) -> Result<(), String
     }
 }
 
+/// Give the description of parameter `index` (from 0) of a device or an instrument.
+fn param_of(infos: &'static [ParamInfo], index: usize) -> Result<&'static ParamInfo, String> {
+    let count = infos.len();
+    infos.get(index).ok_or_else(|| {
+        format!(
+            "There is no parameter {}. The last one is {count}.",
+            index + 1
+        )
+    })
+}
+
 /// Run a console `mod` command: show, add, change or remove the Mod kit
 /// routes of the instrument of a track. Each change shows the routes.
 fn run_mod(
@@ -2533,5 +2554,48 @@ mod tests {
         assert!(run_window_line(&mut controller, "nosuchcommand").is_err());
         assert!(run_window_line(&mut controller, "tempo 5").is_err());
         controller.shutdown();
+    }
+
+    /// RP-2: a number in the range is the stored value as before, a larger one
+    /// is a percent. A step number stays a number.
+    #[test]
+    fn parameter_lines_take_percent_and_units() {
+        let mut c = offline_controller();
+        let mut run = |line: &str| run_window_line(&mut c, line);
+        run("addfx master chorus").unwrap();
+        for (value, text) in [
+            ("0.8", "Mix: 80 %"),
+            ("50 %", "Mix: 50 %"),
+            ("50%", "Mix: 50 %"),
+            ("50", "Mix: 50 %"),
+            ("1", "Mix: 100 %"),
+        ] {
+            let answer = run(&format!("fxparam d1 7 {value}")).unwrap();
+            assert!(answer.contains(text), "{value}: {answer}");
+        }
+        let answer = run("fxparam d1 2 0.3 Hz").unwrap();
+        assert!(answer.contains("Rate: 0.30 Hz"), "{answer}");
+        assert!(run("fxparam d1 7 loud").unwrap_err().contains("`loud`"));
+        assert!(run("fxparam d1 99 1").unwrap_err().contains("99"));
+        assert!(run("fxparam d9 1 1").is_err());
+
+        run("autopoint master d1:7 1 40 %").unwrap();
+        run("autopoint master d1:7 2 0.7").unwrap();
+        let answer = run("auto master").unwrap();
+        assert!(
+            answer.contains("40 %") && answer.contains("70 %"),
+            "{answer}"
+        );
+
+        run("addfx master distortion").unwrap();
+        // Step number 2 is 3 bands, the name `2` is 2 bands.
+        let answer = run("fxparam d2 4 2").unwrap();
+        assert!(answer.contains("Bands: 3"), "{answer}");
+        let answer = run("fx master").unwrap();
+        assert!(
+            answer.contains("Band 4 does not run: `Bands` is 3."),
+            "{answer}"
+        );
+        assert!(!answer.contains("Band 3 does not run"), "{answer}");
     }
 }

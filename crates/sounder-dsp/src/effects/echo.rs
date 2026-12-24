@@ -89,11 +89,11 @@ const COUNT: usize = 18;
 const OLD: [ParamInfo; OLD_COUNT] = [
     ParamInfo::stepped("Sync", SYNC_STEPS, 3),
     ParamInfo::log("Time", 0.001, 2.0, 0.25, Unit::Seconds),
-    ParamInfo::linear("Feedback", 0.0, 0.95, 0.35, Unit::None),
+    ParamInfo::linear("Feedback", 0.0, 0.95, 0.35, Unit::Percent),
     ParamInfo::stepped("Ping-pong", OFF_ON, 0),
     ParamInfo::log("Low cut", 20.0, 2_000.0, 100.0, Unit::Hertz),
     ParamInfo::log("High cut", 1_000.0, 20_000.0, 8_000.0, Unit::Hertz),
-    ParamInfo::linear("Mix", 0.0, 1.0, 0.3, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 0.3, Unit::Percent),
 ];
 
 /// The first seven parameters: a delay of a patch has only these.
@@ -125,7 +125,7 @@ pub static PARAMS: [ParamInfo; COUNT] = [
     part("Drive", 0.0).in_group(LOOP),
     part("Modulation", 0.0).in_group(LOOP),
     // The unit Hertz has no decimals.
-    ParamInfo::log("Mod rate", 0.1, 10.0, 0.5, Unit::Suffix("Hz")).in_group(LOOP),
+    ParamInfo::log("Mod rate", 0.1, 10.0, 0.5, Unit::Hertz).in_group(LOOP),
     part("Diffusion", 0.0).in_group(LOOP),
     ParamInfo::stepped("Reverse", OFF_ON, 0).in_group(LOOP),
     ParamInfo::stepped("Freeze", OFF_ON, 0).in_group(LOOP),

@@ -21,8 +21,8 @@ const TYPE_FADE_SECONDS: f32 = 0.01;
 pub static PARAMS: [ParamInfo; 4] = [
     ParamInfo::stepped("Type", &["Low-pass", "High-pass", "Band-pass", "Notch"], 0),
     ParamInfo::log("Cutoff", 20.0, 20_000.0, 2_000.0, Unit::Hertz),
-    ParamInfo::linear("Resonance", 0.0, 1.0, 0.2, Unit::None),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Resonance", 0.0, 1.0, 0.2, Unit::Percent),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
 /// The filter effect.

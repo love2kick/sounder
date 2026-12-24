@@ -24,7 +24,7 @@ pub static PARAMS: [ParamInfo; 4] = [
     ParamInfo::linear("Bits", 1.0, 16.0, 8.0, Unit::None),
     ParamInfo::log("Rate", 200.0, 48_000.0, 11_025.0, Unit::Hertz),
     ParamInfo::linear("Jitter", 0.0, 1.0, 0.0, Unit::Percent),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
 /// The redux effect.

@@ -53,7 +53,7 @@ const fn line(
         ParamInfo::log(names[1], 0.01, MAX_SECONDS, 0.3, Unit::Seconds),
         ParamInfo::log(names[2], 50.0, 18_000.0, frequency, Unit::Hertz),
         ParamInfo::linear(names[3], 0.0, 0.95, 0.4, Unit::Percent),
-        ParamInfo::linear(names[4], -1.0, 1.0, pan, Unit::None),
+        ParamInfo::linear(names[4], -1.0, 1.0, pan, Unit::Percent),
         ParamInfo::linear(names[5], -60.0, 0.0, volume, Unit::Decibels),
     ]
 }

@@ -348,7 +348,8 @@ pub struct ParamSetArgs {
     /// The parameter name (for example `Cutoff`) or number (1 is the first).
     pub param: String,
     /// The value: a number in the unit of the parameter, or a text with the unit,
-    /// for example `800 Hz`, `-6 dB` or `Saw`.
+    /// for example `800 Hz`, `-6 dB` or `Saw`. An amount such as `Mix` is 0 to 1 as
+    /// a number (0.5). As a text, `50 %`, `50` and `0.5` are 50 %, and `1` is 100 %.
     pub value: serde_json::Value,
 }
 
@@ -1543,9 +1544,9 @@ const ANSWER_FIELDS: [(&str, &str); 53] = [
     ),
     (
         "params_read",
-        "`items` (list of `param`, `name`, `value`, `text`)",
+        "`items` (list of `param`, `name`, `value`, `text`, `idle`)",
     ),
-    ("param_set", "`param`, `name`, `value`, `text`"),
+    ("param_set", "`param`, `name`, `value`, `text`, `idle`"),
     (
         "automation_read",
         "`target`, `value`, `value_text`, `points` (list of `beat`, `value`)",
@@ -1843,7 +1844,7 @@ pub fn definitions() -> Vec<Tool> {
         tool::<DeviceArgs>("device_bypass", "Turn the bypass of a device on or off."),
         tool::<ParamsArgs>(
             "params_read",
-            "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps.",
+            "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps. `idle` tells why a parameter does nothing now (a band of a Distortion or a point of an EQ that is not there).",
         ),
         tool::<ParamSetArgs>(
             "param_set",

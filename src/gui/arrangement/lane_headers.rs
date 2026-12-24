@@ -351,4 +351,20 @@ mod tests {
         assert_eq!(value_chars(ValueScale::Pan), 4);
         assert_eq!(value_chars(ValueScale::Gain), "-52.5 dB".len());
     }
+
+    /// RP-1 and RP-2: the value cell of a lane holds each text of its parameter.
+    #[test]
+    fn the_value_cell_holds_the_longest_text() {
+        for (name, info) in crate::value_texts::all_params() {
+            use sounder_dsp::Unit;
+            if !matches!(info.unit, Unit::Hertz | Unit::Percent) {
+                continue;
+            }
+            let chars = value_chars(ValueScale::Param(info));
+            for value in crate::value_texts::values(info) {
+                let text = info.format(value);
+                assert!(text.chars().count() <= chars, "{name}: `{text}` in {chars}");
+            }
+        }
+    }
 }

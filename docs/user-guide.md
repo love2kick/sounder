@@ -4266,7 +4266,11 @@ Move and copy devices with the mouse:
 - All these changes are undo steps.
 
 - A value that you type can have a unit: `1.5k` or `1.5 kHz` is 1500 Hz,
-  `250 ms` is 0.25 s, `40` is 40 % for a percent parameter.
+  `250 ms` is 0.25 s.
+- Amounts show percent, for example a mix of `70 %`. You can type `70 %`, `70` or
+  `0.7`. A number up to 1 is a part: `1` is 100 %. For one percent, type `1 %`. For a
+  range over 100 %, for example a width up to 200 %, `2` is 200 %.
+- A rate under 10 Hz shows decimals, for example `0.30 Hz`.
 - A gray parameter has no effect with the current settings. Examples: the
   delay time while "Sync" is not "Off", an LFO rate while the LFO sync is not
   "Free", a unison detune with one unison voice, the arpeggiator parameters
@@ -4276,7 +4280,7 @@ Move and copy devices with the mouse:
   noise. A delay time change glides in 100 ms.
 - A bypass change fades in 10 ms. A device that is off continues to process
   its input, so a reverb or delay tail continues when it comes back.
-- On a return track, set the mix of a reverb or a delay to 1 (only the
+- On a return track, set the mix of a reverb or a delay to 100 % (only the
   effect signal). The dry signal comes from the tracks.
 - The compressor lookahead delays the signal. The engine compensates the
   delay on all tracks, return tracks and the master. A change of the
@@ -5152,7 +5156,8 @@ The window "Add automation" finds each parameter of the track:
   each device with a plain word, for example "Cutoff brightness". A plugin shows its favorites, or
   its first knobs if it has no favorites.
 - The other parts at the left show all parameters: the mixer, the instrument, each effect. A device in a
-  rack chain stands under its rack.
+  rack chain stands under its rack. A Distortion shows only its bands that run, and an EQ only its
+  points. Add the band or the point first. A parameter with a lane, a mapping, a macro or a modulator stays.
 - Each row shows the value of now. "Show" marks a parameter that has a lane already: a click
   goes to the lane.
 - A frozen track has only the mixer part. The effects in drum pad chains have no automation. The
@@ -5956,7 +5961,7 @@ these names:
 | `pastefx <CHANNEL>`              | Add the copied device at the end of the chain of a channel. |
 | `favorite <DEVICE> <N>`          | Add parameter N of a plugin device to its favorites, or remove it. |
 | `bypass <DEVICE> on`, `off`      | Turn the bypass of a device on or off.             |
-| `fxparam <DEVICE> <N> <VALUE>`   | Set parameter N, for example `fxparam d2 1 -24`.   |
+| `fxparam <DEVICE> <N> <VALUE>`   | Set parameter N, for example `fxparam d2 1 -24` or `fxparam d2 5 50 %`. A number is the stored value: for steps the number of the step from 0. An amount also takes a percent. |
 | `learnfx <DEVICE> <N>`           | Connect the next MIDI controller to parameter N.   |
 | `plugins`                        | Show the found plugins with their numbers and the files that did not load. |
 | `pluginfolders`                  | Show the VST3 folders and the CLAP folders with the number of plugins and the problems. |
@@ -6005,7 +6010,7 @@ MIDI:
 | `record <TRACK> <SCENE> [BARS\|open]` | The same as `recslot`. `launch <TRACK> <SCENE>` ends the recording too. |
 | `recquant <Q>`                   | Set the record quantization: `none`, `1/16`, `1/8`, `1/4`, `1`, `2` or `4`. |
 | `params <TRACK>`                 | Show the instrument parameters with their numbers and ranges. |
-| `param <TRACK> <N> <VALUE>`      | Set instrument parameter N, for example `param 10 4 800` (cutoff 800 Hz). |
+| `param <TRACK> <N> <VALUE>`      | Set instrument parameter N, for example `param 10 4 800` (cutoff 800 Hz). It takes the same values as `fxparam`. |
 | `sample <TRACK>[:<PAD>] <PATH>`  | Load a sample into the sampler of a track, or into a drum pad (1 to 16), for example `sample 11:3 snare.wav`. |
 | `newclip <TRACK>:<SCENE> [BARS]` | Put an empty MIDI clip into a slot. Without BARS it has the length of its scene. |
 | `captureslot <TRACK>:<SCENE>`    | Make a clip in an empty slot of the notes that you played on the track while the transport ran. |
@@ -6063,7 +6068,7 @@ TARGET is `volume`, `pan`, `mute`, `send:r1`, `d3:2` (device d3, parameter 2) or
 | Command                              | Function                                         |
 |--------------------------------------|--------------------------------------------------|
 | `auto <OWNER>`                       | Show the lanes and their points.                 |
-| `autopoint <OWNER> <TARGET> <POS> <VALUE>` | Add a point. A gain can be in dB (`-6db`). The mute takes `on` or `off`. |
+| `autopoint <OWNER> <TARGET> <POS> <VALUE>` | Add a point. A gain can be in dB (`-6db`). A device or instrument parameter takes the values of `fxparam`. The mute takes `on` or `off`. |
 | `autodel <OWNER> <TARGET> <N>`       | Remove point N.                                  |
 | `autoclear <OWNER> [TARGET]`         | Remove the points of one lane or of all lanes.   |
 | `autorec on`, `autorec off`          | Turn the automation recording on or off.         |
@@ -6276,7 +6281,7 @@ during the call. The description of each tool names the main fields of
 | `section_to_scene` | Make a new scene from a section of the song, with one clip for each track. |
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. `in_order: true` plays the scenes in order, from `scene` on, and `in_order: false` ends the order. A launch makes the arrangement silent on all tracks. `transport` with `play` plays the arrangement again. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |
-| `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`). For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
+| `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`, `50 %`). For an amount, the texts `50 %`, `50` and `0.5` are 50 %, and a number is the part (0.5). `idle` tells why a parameter does nothing now, for example of a Distortion band that does not run. For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
 | `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |
 | `clip_stretch` | Stretch a timeline clip with its content by `factor` (0.5 is half as long). An audio clip without warp gets warp (`warp_turned_on`). |
 | `section_move`, `section_duplicate`, `section_delete` | Move, copy or delete a section of the song (from a locator to the next one) with all tracks, automation and tempo points. `project_info` gives the `sections` with their numbers. `before` is the number of the section that comes after the place. |

@@ -38,7 +38,7 @@ pub static PARAMS: [ParamInfo; 8] = [
     ParamInfo::linear("Knee", 0.0, 12.0, 6.0, Unit::Decibels),
     ParamInfo::linear("Makeup", 0.0, 24.0, 0.0, Unit::Decibels),
     ParamInfo::linear("Lookahead", 0.0, 0.01, 0.0, Unit::Seconds),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::None),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
 /// The lowest detector level in dB, for silence.

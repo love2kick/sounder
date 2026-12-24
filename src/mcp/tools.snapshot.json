@@ -1033,7 +1033,7 @@
   },
   {
     "name": "params_read",
-    "description": "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps. Answer `result`: `items` (list of `param`, `name`, `value`, `text`).",
+    "description": "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps. `idle` tells why a parameter does nothing now (a band of a Distortion or a point of an EQ that is not there). Answer `result`: `items` (list of `param`, `name`, `value`, `text`, `idle`).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1064,7 +1064,7 @@
   },
   {
     "name": "param_set",
-    "description": "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit. Answer `result`: `param`, `name`, `value`, `text`.",
+    "description": "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit. Answer `result`: `param`, `name`, `value`, `text`, `idle`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1093,7 +1093,7 @@
           ]
         },
         "value": {
-          "description": "The value: a number in the unit of the parameter, or a text with the unit,\nfor example `800 Hz`, `-6 dB` or `Saw`."
+          "description": "The value: a number in the unit of the parameter, or a text with the unit,\nfor example `800 Hz`, `-6 dB` or `Saw`. An amount such as `Mix` is 0 to 1 as\na number (0.5). As a text, `50 %`, `50` and `0.5` are 50 %, and `1` is 100 %."
         }
       },
       "required": [

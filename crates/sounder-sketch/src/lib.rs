@@ -73,12 +73,12 @@ pub mod index {
 pub static PARAMS: [ParamSpec; 21] = [
     ParamSpec::stepped(1, "Wave", &["Saw", "Square", "Triangle", "Sine"], 0),
     ParamSpec::new(2, "Cutoff", 20.0, 20_000.0, 2_500.0, "Hz"),
-    ParamSpec::new(3, "Resonance", 0.0, 1.0, 0.2, ""),
+    ParamSpec::new(3, "Resonance", 0.0, 1.0, 0.2, "%"),
     ParamSpec::new(4, "Env amount", 0.0, 6.0, 2.0, "oct"),
-    ParamSpec::new(5, "Key track", 0.0, 1.0, 0.5, ""),
+    ParamSpec::new(5, "Key track", 0.0, 1.0, 0.5, "%"),
     ParamSpec::new(6, "Attack", 0.001, 5.0, 0.005, "s"),
     ParamSpec::new(7, "Decay", 0.001, 5.0, 0.3, "s"),
-    ParamSpec::new(8, "Sustain", 0.0, 1.0, 0.7, ""),
+    ParamSpec::new(8, "Sustain", 0.0, 1.0, 0.7, "%"),
     ParamSpec::new(9, "Release", 0.001, 5.0, 0.3, "s"),
     ParamSpec::stepped(10, "LFO shape", &LfoShape::NAMES, 0),
     ParamSpec::new(11, "LFO rate", 0.05, 20.0, 5.0, "Hz"),
@@ -90,7 +90,7 @@ pub static PARAMS: [ParamSpec; 21] = [
     ParamSpec::new(17, "Detune", 0.0, 50.0, 10.0, "ct"),
     ParamSpec::new(18, "Glide", 0.0, 2.0, 0.0, "s"),
     ParamSpec::new(19, "Bend range", 0.0, 12.0, 2.0, "st"),
-    ParamSpec::new(20, "Chorus", 0.0, 1.0, 0.0, ""),
+    ParamSpec::new(20, "Chorus", 0.0, 1.0, 0.0, "%"),
     ParamSpec::new(21, "Volume", -48.0, 6.0, -12.0, "dB"),
 ];
 

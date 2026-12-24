@@ -4,8 +4,8 @@ use sounder_core::level::gain_to_db;
 use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
-    ChannelTarget, ClipSource, EngineSettings, Source, TrackId, instrument_model_params,
-    model_params,
+    ChannelTarget, ClipSource, EngineSettings, Source, TrackId, idle_param,
+    instrument_model_params, model_params,
 };
 use sounder_model::{
     AutomationOwner, ChannelModel, FollowAction, MidiClip, PluginFormat, Project, SlotState,
@@ -558,7 +558,9 @@ pub fn print_fx(project: &Project, target: ChannelTarget) -> Result<(), String> 
             device.id,
             device.name()
         );
-        print_param_list(model_params(device), &device.params);
+        print_param_list(model_params(device), &device.params, |index| {
+            idle_param(device.kind, &device.params, index).map(|idle| idle.reason)
+        });
     }
     Ok(())
 }
@@ -619,7 +621,11 @@ pub fn print_params(project: &Project, track: TrackId) -> Result<(), String> {
         .and_then(|t| t.instrument.as_ref())
         .ok_or_else(|| format!("Track {track} has no instrument."))?;
     say!("Track {track}: {}", instrument.name());
-    print_param_list(instrument_model_params(instrument), &instrument.params);
+    print_param_list(
+        instrument_model_params(instrument),
+        &instrument.params,
+        |_| None,
+    );
     Ok(())
 }
 
@@ -670,8 +676,9 @@ pub fn print_plugins(catalog: &sounder_plugin::Catalog) {
     }
 }
 
-/// Show a parameter list with numbers, values and ranges.
-fn print_param_list(params: &[ParamInfo], values: &[f32]) {
+/// Show a parameter list with numbers, values and ranges. `note` gives the
+/// reason why a parameter does nothing now.
+fn print_param_list(params: &[ParamInfo], values: &[f32], note: impl Fn(usize) -> Option<String>) {
     for (index, info) in params.iter().enumerate() {
         let value = values.get(index).copied().unwrap_or(info.default);
         let range = if info.steps.is_empty() {
@@ -685,10 +692,11 @@ fn print_param_list(params: &[ParamInfo], values: &[f32]) {
                 .join(", ")
         };
         say!(
-            "{:>3}  {:<15} {:<12} ({range})",
+            "{:>3}  {:<15} {:<12} ({range}){}",
             index + 1,
             info.name,
-            info.format(value)
+            info.format(value),
+            note(index).map_or_else(String::new, |note| format!(" {note}"))
         );
     }
 }

@@ -341,13 +341,13 @@ const fn build_params() -> [ParamSpec; PARAM_COUNT] {
         }
         let [wave, shape, level] = WAVE_NAMES[op];
         out[index::WAVE1 + op] = ParamSpec::stepped(0, wave, &OP_WAVES, 0);
-        out[index::SHAPE1 + op] = ParamSpec::new(0, shape, 0.0, 1.0, 0.0, "");
+        out[index::SHAPE1 + op] = ParamSpec::new(0, shape, 0.0, 1.0, 0.0, "%");
         let default = if op == 0 { 1.0 } else { 0.0 };
-        out[index::OUT1 + op] = ParamSpec::new(0, level, 0.0, 1.0, default, "");
+        out[index::OUT1 + op] = ParamSpec::new(0, level, 0.0, 1.0, default, "%");
         let mut from = 0;
         while from < OPERATORS {
             let name = FM_NAMES[op][from];
-            out[index::fm(from + 1, op + 1)] = ParamSpec::new(0, name, 0.0, 1.0, 0.0, "");
+            out[index::fm(from + 1, op + 1)] = ParamSpec::new(0, name, 0.0, 1.0, 0.0, "%");
             from += 1;
         }
         op += 1;

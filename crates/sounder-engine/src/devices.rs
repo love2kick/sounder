@@ -115,6 +115,57 @@ pub fn param_changes_latency(kind: DeviceKind, index: usize) -> bool {
     }
 }
 
+/// A parameter of a part of a device that is not there now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdleParam {
+    /// The index of the parameter that turns the part on.
+    pub switch: usize,
+    /// Why the parameter does nothing and how to change this, for people and agents.
+    pub reason: String,
+}
+
+/// Tell if parameter `index` of a device with the values `params` belongs to
+/// a part that is not there: a band or a split of the distortion over the
+/// number of bands, or a point that the EQ does not have. `None` for a
+/// parameter of a part that is there, also if the part is off.
+pub fn idle_param(kind: DeviceKind, params: &[f32], index: usize) -> Option<IdleParam> {
+    let value = |index: usize| {
+        let value = params.get(index).copied();
+        value.unwrap_or_else(|| device_params(kind)[index].default)
+    };
+    match kind {
+        DeviceKind::Distortion => {
+            let split = index.checked_sub(distortion::SPLIT);
+            let split = split.filter(|n| *n + 1 < distortion::BANDS);
+            // Split 1 is between band 1 and band 2.
+            let (part, needed) = match (distortion::band_of(index), split) {
+                (Some(band), _) => (format!("Band {} does", band + 1), band + 1),
+                (None, Some(split)) => (format!("Split {} does", split + 1), split + 2),
+                (None, None) => return None,
+            };
+            let count = distortion::bands_of_value(value(distortion::COUNT));
+            (needed > count).then(|| IdleParam {
+                switch: distortion::COUNT,
+                reason: format!(
+                    "{part} not run: `Bands` is {count}. Set `Bands` to {needed} or more."
+                ),
+            })
+        }
+        DeviceKind::Eq => {
+            let point = eq::point_of(index)?;
+            let switch = eq::POINT[point].state;
+            (value(switch) == eq::STATE_NONE).then(|| IdleParam {
+                switch,
+                reason: format!(
+                    "The EQ has no point {0}. Set `Point {0} state` to `On` to add it.",
+                    point + 1
+                ),
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The impulse of a convolution reverb: the left and the right side at the engine rate.
 pub type Impulse = Arc<[Vec<f32>; 2]>;
 
@@ -1206,5 +1257,50 @@ mod tests {
         chain.restore_param(DeviceId(2), utility::GAIN);
         assert!((settle(&mut chain) - 0.5).abs() < 1e-3);
         assert!(!chain.note_param(DeviceId(3), 0, 0.0));
+    }
+
+    /// RP-3: the parameters of a band or a point that is not there tell what turns it on.
+    #[test]
+    fn parts_that_are_not_there_have_idle_params() {
+        use sounder_dsp::effects::{distortion, eq};
+        let kind = DeviceKind::Distortion;
+        let idle = |params: &[f32]| {
+            let all = 0..device_params(kind).len();
+            all.filter(|index| idle_param(kind, params, *index).is_some())
+                .count()
+        };
+        let mut params = sounder_dsp::param::defaults(device_params(kind));
+        let band = distortion::BAND[0].all().len();
+        // One split less than bands.
+        for (count, bands) in [(0.0, 3), (1.0, 2), (2.0, 1), (3.0, 0)] {
+            params[distortion::COUNT] = count;
+            assert_eq!(idle(&params), bands * (band + 1), "{count}");
+        }
+        assert_eq!(idle(&[]), 2 * (band + 1), "the default is 2 bands");
+        let reason = |params: &[f32], index| idle_param(kind, params, index).unwrap().reason;
+        assert_eq!(
+            reason(&[], distortion::BAND[2].drive),
+            "Band 3 does not run: `Bands` is 2. Set `Bands` to 3 or more."
+        );
+        assert_eq!(
+            reason(&[], distortion::SPLIT + 2),
+            "Split 3 does not run: `Bands` is 2. Set `Bands` to 4 or more."
+        );
+
+        // A point that is off is there. The points 5 to 8 are not in the default.
+        let mut params = sounder_dsp::param::defaults(device_params(DeviceKind::Eq));
+        params[eq::POINT[0].state] = eq::STATE_OFF;
+        for index in 0..params.len() {
+            let missing = eq::point_of(index).is_some_and(|point| point >= 4);
+            let idle = idle_param(DeviceKind::Eq, &params, index);
+            assert_eq!(idle.is_some(), missing, "{index}");
+        }
+        let idle = idle_param(DeviceKind::Eq, &params, eq::POINT[5].q).unwrap();
+        assert_eq!(idle.switch, eq::POINT[5].state);
+        assert_eq!(
+            idle.reason,
+            "The EQ has no point 6. Set `Point 6 state` to `On` to add it."
+        );
+        assert_eq!(idle_param(DeviceKind::Reverb, &[], 0), None);
     }
 }
