@@ -61,6 +61,7 @@ impl Controller {
         }
         self.checkpoint("Add device", None);
         let model = DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(0),
@@ -690,6 +691,8 @@ mod tests {
         assert_eq!(instrument, expected);
         let infos = sounder_engine::device_params(DeviceKind::Eq);
         let mut eq_expected = sounder_dsp::param::defaults(infos);
+        // The short list has the first value of a new EQ.
+        eq_expected[0] = sounder_dsp::effects::eq::start_values(5)[0];
         eq_expected[eq_last] = infos[eq_last].max;
         assert_eq!(device_params, eq_expected);
     }

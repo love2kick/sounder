@@ -48,6 +48,7 @@ mod drop_plan;
 mod drums;
 mod edits;
 mod engine_link;
+pub mod eq;
 mod feedback;
 mod hardware;
 mod keys;
@@ -240,6 +241,8 @@ pub struct Controller {
     /// The engine state that the user set and the last known play position.
     /// A new engine starts with these values.
     settings: EngineSettings,
+    /// The start of a new EQ and the point that the user listens to.
+    eq: eq::EqState,
     /// The mix: tracks, return tracks, master. A new render graph comes from it.
     project: Project,
     audio: Option<RunningAudio>,
@@ -358,6 +361,7 @@ impl Controller {
         let mut controller = Self {
             request,
             settings: EngineSettings::default(),
+            eq: eq::EqState::default(),
             project: Project::new(),
             audio: None,
             peak: 0.0,

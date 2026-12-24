@@ -104,6 +104,63 @@ impl SmoothedValue {
     }
 }
 
+/// The length of the fade of a [`Switch`] in seconds.
+const SWITCH_SECONDS: f32 = 0.01;
+
+/// A part of a device that goes on and off in a short linear fade (10 ms),
+/// so the change has no click.
+///
+/// A part that changes its kind (the type of a filter) fades out, changes
+/// while it is off, and fades in again.
+#[derive(Debug, Clone, Copy)]
+pub struct Switch {
+    /// The level of the part: 0 is off, 1 is on.
+    level: f32,
+    step: f32,
+    on: bool,
+}
+
+impl Switch {
+    /// Make a switch that is on or off, with no fade in progress.
+    pub fn new(on: bool, rate: f32) -> Self {
+        Self {
+            level: if on { 1.0 } else { 0.0 },
+            step: 1.0 / (SWITCH_SECONDS * rate).max(1.0),
+            on,
+        }
+    }
+
+    /// Start a fade from the current level to on or off.
+    pub fn set(&mut self, on: bool) {
+        self.on = on;
+    }
+
+    /// Move one sample along the fade and give the level.
+    pub fn next_level(&mut self) -> f32 {
+        self.level = if self.on {
+            (self.level + self.step).min(1.0)
+        } else {
+            (self.level - self.step).max(0.0)
+        };
+        self.level
+    }
+
+    /// Tell if the part is off and no fade runs: it needs no work.
+    pub fn is_off(&self) -> bool {
+        !self.on && self.level <= 0.0
+    }
+
+    /// Tell if the part is on and no fade runs: its output is the full output.
+    pub fn is_full(&self) -> bool {
+        self.on && self.level >= 1.0
+    }
+
+    /// Tell if a fade runs.
+    pub fn is_fading(&self) -> bool {
+        !self.is_off() && !self.is_full()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +237,23 @@ mod tests {
     #[test]
     fn ramp_samples_for_20_ms() {
         assert_eq!(SmoothedValue::ramp_samples_for(0.02, 48_000.0), 960);
+    }
+
+    #[test]
+    fn a_switch_fades_and_turns_back_from_its_level() {
+        let mut switch = Switch::new(false, 1_000.0);
+        assert!(switch.is_off() && !switch.is_fading());
+        switch.set(true);
+        let up: Vec<f32> = (0..5).map(|_| switch.next_level()).collect();
+        assert!(up.windows(2).all(|w| (w[1] - w[0] - 0.1).abs() < 1e-6));
+        assert!(switch.is_fading());
+        switch.set(false);
+        assert!((switch.next_level() - 0.4).abs() < 1e-6);
+        switch.set(true);
+        for _ in 0..10 {
+            switch.next_level();
+        }
+        assert!(switch.is_full());
+        assert_eq!(switch.next_level(), 1.0);
     }
 }

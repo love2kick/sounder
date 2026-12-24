@@ -13,6 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use sounder_dsp::effects::eq;
 use sounder_dsp::param::ParamInfo;
 use sounder_model::project_file::{relative_path, resolve_path};
 use sounder_model::{PRESET_EXTENSION, PluginPreset, TRACK_PRESET_EXTENSION};
@@ -180,7 +181,9 @@ pub fn decode_values_over(
             .trim()
             .parse()
             .map_err(|_| format!("The preset line `{line}` has no number."))?;
-        if let Some(index) = params.iter().position(|info| info.name == name.trim()) {
+        let name = name.trim();
+        let index = params.iter().position(|info| info.name == name);
+        if let Some(index) = index.or_else(|| eq::old_name(params, name)) {
             values[index] = params[index].clamp(value);
         }
     }
@@ -445,6 +448,20 @@ mod tests {
         assert!(decode_values(&params, b"Size = loud").is_err());
         assert_eq!(builtin_label(&builtin_id("eq")), Some("eq"));
         assert_eq!(builtin_label("org.sounder.mono"), None);
+    }
+
+    /// A preset of an EQ from before the free points loads with its old names
+    /// and gets the four points of the old bands.
+    #[test]
+    fn an_old_eq_preset_loads_with_the_old_names() {
+        let old = b"Low gain = -12\nHigh gain = 3\nMid 1 Q = 2\nHigh freq = 10000\n";
+        let values = decode_values(&eq::PARAMS, old).unwrap();
+        let mut expected = sounder_dsp::param::defaults(&eq::PARAMS);
+        expected[eq::POINT[0].gain] = -12.0;
+        expected[eq::POINT[1].q] = 2.0;
+        expected[eq::POINT[3].freq] = 10_000.0;
+        expected[eq::POINT[3].gain] = 3.0;
+        assert_eq!(values, expected);
     }
 
     #[test]

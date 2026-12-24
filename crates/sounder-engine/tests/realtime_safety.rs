@@ -13,6 +13,7 @@ use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::stream::{STREAM_CHUNK_FRAMES, StreamCache};
 use sounder_core::time::TimeSignature;
+use sounder_dsp::effects::eq;
 use sounder_dsp::effects::{compressor, echo, reverb};
 use sounder_dsp::param::defaults;
 use sounder_engine::{
@@ -747,6 +748,10 @@ fn devices_do_not_allocate() {
                 .unwrap(),
         );
     }
+    let equalizer = devices[DeviceKind::ALL
+        .iter()
+        .position(|kind| *kind == DeviceKind::Eq)
+        .unwrap()];
     let mut verb = defaults(&reverb::PARAMS);
     verb[reverb::MIX] = 1.0;
     let delay = project
@@ -820,6 +825,18 @@ fn devices_do_not_allocate() {
                 handle.send(Command::ResetLoudness(Some(*device))).unwrap();
             }
             handle.send(Command::ResetLoudness(None)).unwrap();
+        }
+        if (31..50).contains(&i) {
+            // The points of the EQ change their type and state, and the user listens.
+            for point in eq::POINT {
+                for (index, value) in [(point.kind, (i % 10) as f32), (point.state, (i % 3) as f32)]
+                {
+                    let change = Command::SetDeviceParam(equalizer, index, value);
+                    handle.send(change).unwrap();
+                }
+            }
+            let listen = Command::SetDeviceParam(equalizer, eq::LISTEN, (i % 9) as f32);
+            handle.send(listen).unwrap();
         }
         if i == 50 {
             // Chain changes: move, remove and add devices, and a new lookahead.
@@ -1274,6 +1291,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                 }
                 for kind in [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Reverb] {
                     chain.devices.push(sounder_model::DeviceModel {
+                        old_ranges: false,
                         modulation: Vec::new(),
                         sidechain: None,
                         id: next(),

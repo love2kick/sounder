@@ -1,4 +1,5 @@
 Sounder 0.5.0 (2026-12-23)
+EQ: up to 8 points on a picture. Double-click the picture to add a point, drag a point, right-click it for the type (bell, shelf, cut, notch). "Listen" plays only the range of a point, "Large" opens a large window.
 Drum machine: click a pad to see its sound as a waveform and a spectrogram. Turn its level, decay, filter or effects next to it: the picture follows.
 Drum machine: drag the handles on the picture of a pad: the start and the end of the sample, "A", "D" and "R" of the envelope, the line of the filter cutoff. New: End and a pitch envelope for each pad.
 Arrangement, Session, mixer: right-click a track → "Add instrument…" (or Ctrl+Alt+I). Type a part of a name, for example "bass" or "supernova pad", and press Enter: the new track is next to the current track, in the same group.

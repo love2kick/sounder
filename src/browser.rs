@@ -570,7 +570,7 @@ fn instrument_detail(kind: InstrumentKind) -> &'static str {
 /// A short description of a built-in effect.
 fn effect_detail(kind: DeviceKind) -> &'static str {
     match kind {
-        DeviceKind::Eq => "Four bands: low shelf, two peaks, high shelf",
+        DeviceKind::Eq => "Up to 8 points on a picture: bells, shelves, cuts, notches",
         DeviceKind::Compressor => "Makes loud parts quieter, with lookahead",
         DeviceKind::Gate => "Silences the signal below a threshold",
         DeviceKind::Delay => "Echoes with tempo sync and ping-pong",

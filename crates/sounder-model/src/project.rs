@@ -1707,6 +1707,7 @@ impl Project {
         }
         let chain = self.devices_mut(target)?;
         let device = DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id,
@@ -1983,6 +1984,7 @@ impl Project {
         list.insert(
             index,
             DeviceModel {
+                old_ranges: false,
                 modulation: Vec::new(),
                 sidechain: None,
                 id: rack_id,

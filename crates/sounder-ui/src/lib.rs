@@ -9,6 +9,7 @@
 pub mod cell;
 pub mod format;
 pub mod graphs;
+pub mod handle;
 pub mod knob;
 pub mod level;
 pub mod spectrum;

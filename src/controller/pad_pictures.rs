@@ -471,6 +471,7 @@ mod tests {
         let dry = picture(&c, track, 0);
         let mut instrument = c.project.track(track).unwrap().instrument.clone().unwrap();
         let mut device = DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(900),

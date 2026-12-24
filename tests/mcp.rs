@@ -398,6 +398,33 @@ async fn agent_makes_renders_and_hears_a_song() {
     let info = ok(&client, "project_info", json!({})).await;
     assert_eq!(info["undo"][0], json!("Agent: notes_write"));
 
+    // A new EQ has 5 points. An agent adds the next one, and the old names work.
+    let added = ok(
+        &client,
+        "device_add",
+        json!({ "key": "effect:eq", "track": synth }),
+    )
+    .await;
+    let eq = added["new_devices"][0]["device"].as_u64().unwrap();
+    for (param, value, name) in [
+        ("Point 6 freq", "2 kHz", "Point 6 freq"),
+        ("Point 6 gain", "4 dB", "Point 6 gain"),
+        ("Point 6 state", "On", "Point 6 state"),
+        ("Low gain", "-3 dB", "Point 1 gain"),
+    ] {
+        let set = json!({ "device": eq, "param": param, "value": value });
+        assert_eq!(ok(&client, "param_set", set).await["name"], json!(name));
+    }
+    let params = ok(&client, "params_read", json!({ "device": eq })).await;
+    let shown = |name: &str| {
+        let items = params.as_array().unwrap();
+        let item = items.iter().find(|item| item["name"] == json!(name));
+        item.unwrap()["text"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(shown("Point 6 state"), "On");
+    assert_eq!(shown("Point 7 state"), "None");
+    assert_eq!(shown("Point 1 gain"), "-3.0 dB");
+
     let help = client
         .read_resource(ReadResourceRequestParams::new("sounder://console-help"))
         .await

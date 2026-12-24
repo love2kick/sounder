@@ -5,7 +5,8 @@
 
 use std::path::PathBuf;
 
-use sounder_dsp::effects::{eq, glue, limiter};
+use sounder_dsp::effects::eq::{self, PointType};
+use sounder_dsp::effects::{glue, limiter};
 use sounder_dsp::param::ParamInfo;
 use sounder_engine::{device_params, instrument_params};
 use sounder_model::{
@@ -104,38 +105,157 @@ const EQ: &[Preset] = &[
     (
         "Low cut and air",
         &[
-            ("Low gain", -12.0),
-            ("High gain", 3.0),
-            ("High freq", 10_000.0),
+            ("Point 1 gain", -12.0),
+            ("Point 4 gain", 3.0),
+            ("Point 4 freq", 10_000.0),
         ],
     ),
     (
         "Warm",
         &[
-            ("Low gain", 3.0),
-            ("Mid 2 gain", -2.0),
-            ("High gain", -4.0),
-            ("High freq", 6_000.0),
+            ("Point 1 gain", 3.0),
+            ("Point 3 gain", -2.0),
+            ("Point 4 gain", -4.0),
+            ("Point 4 freq", 6_000.0),
         ],
     ),
     (
         "Vocal presence",
         &[
-            ("Low freq", 120.0),
-            ("Low gain", -6.0),
-            ("Mid 2 freq", 3_500.0),
-            ("Mid 2 gain", 3.0),
+            ("Point 1 freq", 120.0),
+            ("Point 1 gain", -6.0),
+            ("Point 3 freq", 3_500.0),
+            ("Point 3 gain", 3.0),
         ],
     ),
     (
         "Telephone",
         &[
-            ("Low freq", 400.0),
-            ("Low gain", -18.0),
-            ("High freq", 3_000.0),
-            ("High gain", -18.0),
-            ("Mid 1 freq", 1_200.0),
-            ("Mid 1 gain", 6.0),
+            ("Point 1 freq", 400.0),
+            ("Point 1 gain", -18.0),
+            ("Point 4 freq", 3_000.0),
+            ("Point 4 gain", -18.0),
+            ("Point 2 freq", 1_200.0),
+            ("Point 2 gain", 6.0),
+        ],
+    ),
+    (
+        "3 points",
+        &[
+            ("Point 1 type", PointType::LowShelf.value()),
+            ("Point 1 freq", 100.0),
+            ("Point 1 Q", 0.707),
+            ("Point 2 type", PointType::Bell.value()),
+            ("Point 2 freq", 1_000.0),
+            ("Point 2 Q", 1.0),
+            ("Point 3 type", PointType::HighShelf.value()),
+            ("Point 3 freq", 8_000.0),
+            ("Point 3 Q", 0.707),
+            ("Point 4 state", eq::STATE_NONE),
+        ],
+    ),
+    (
+        "5 points",
+        &[
+            ("Point 1 type", PointType::LowShelf.value()),
+            ("Point 1 freq", 80.0),
+            ("Point 1 Q", 0.707),
+            ("Point 2 type", PointType::Bell.value()),
+            ("Point 2 freq", 250.0),
+            ("Point 2 Q", 1.0),
+            ("Point 3 type", PointType::Bell.value()),
+            ("Point 3 freq", 1_000.0),
+            ("Point 3 Q", 1.0),
+            ("Point 4 type", PointType::Bell.value()),
+            ("Point 4 freq", 4_000.0),
+            ("Point 4 Q", 1.0),
+            ("Point 5 type", PointType::HighShelf.value()),
+            ("Point 5 freq", 10_000.0),
+            ("Point 5 Q", 0.707),
+            ("Point 5 state", eq::STATE_ON),
+        ],
+    ),
+    (
+        "Rumble cut",
+        &[
+            ("Point 1 type", PointType::LowCut24.value()),
+            ("Point 1 freq", 35.0),
+            ("Point 1 Q", 0.707),
+            ("Point 2 state", eq::STATE_NONE),
+            ("Point 3 state", eq::STATE_NONE),
+            ("Point 4 state", eq::STATE_NONE),
+        ],
+    ),
+    (
+        "Vocal clean",
+        &[
+            ("Point 1 type", PointType::LowCut12.value()),
+            ("Point 1 freq", 90.0),
+            ("Point 1 Q", 0.707),
+            ("Point 2 type", PointType::Bell.value()),
+            ("Point 2 freq", 300.0),
+            ("Point 2 gain", -3.0),
+            ("Point 2 Q", 1.4),
+            ("Point 3 type", PointType::Bell.value()),
+            ("Point 3 freq", 3_500.0),
+            ("Point 3 gain", 2.5),
+            ("Point 3 Q", 1.0),
+            ("Point 4 type", PointType::HighShelf.value()),
+            ("Point 4 freq", 11_000.0),
+            ("Point 4 gain", 2.0),
+            ("Point 4 Q", 0.707),
+        ],
+    ),
+    (
+        "Kick punch",
+        &[
+            ("Point 1 type", PointType::LowCut24.value()),
+            ("Point 1 freq", 30.0),
+            ("Point 1 Q", 0.707),
+            ("Point 2 type", PointType::Bell.value()),
+            ("Point 2 freq", 60.0),
+            ("Point 2 gain", 3.0),
+            ("Point 2 Q", 1.2),
+            ("Point 3 type", PointType::Bell.value()),
+            ("Point 3 freq", 350.0),
+            ("Point 3 gain", -4.0),
+            ("Point 3 Q", 1.5),
+            ("Point 4 type", PointType::Bell.value()),
+            ("Point 4 freq", 4_000.0),
+            ("Point 4 gain", 3.0),
+            ("Point 4 Q", 1.5),
+        ],
+    ),
+    (
+        "Hum notch 50 Hz",
+        &[
+            ("Point 1 type", PointType::Notch.value()),
+            ("Point 1 freq", 50.0),
+            ("Point 1 Q", 8.0),
+            ("Point 2 type", PointType::Notch.value()),
+            ("Point 2 freq", 100.0),
+            ("Point 2 Q", 8.0),
+            ("Point 3 type", PointType::Notch.value()),
+            ("Point 3 freq", 150.0),
+            ("Point 3 Q", 8.0),
+            ("Point 4 state", eq::STATE_NONE),
+        ],
+    ),
+    (
+        "Master air",
+        &[
+            ("Point 1 type", PointType::LowCut12.value()),
+            ("Point 1 freq", 25.0),
+            ("Point 1 Q", 0.707),
+            ("Point 2 type", PointType::Bell.value()),
+            ("Point 2 freq", 250.0),
+            ("Point 2 gain", -1.0),
+            ("Point 2 Q", 0.7),
+            ("Point 3 type", PointType::HighShelf.value()),
+            ("Point 3 freq", 12_000.0),
+            ("Point 3 gain", 1.5),
+            ("Point 3 Q", 0.707),
+            ("Point 4 state", eq::STATE_NONE),
         ],
     ),
 ];
@@ -906,6 +1026,7 @@ fn patch_presets() -> Vec<PluginPreset> {
 /// Give a device model with the default values and the changes (parameter name, value).
 fn device(id: u32, kind: DeviceKind, changes: &[(&str, f32)]) -> DeviceModel {
     DeviceModel {
+        old_ranges: false,
         modulation: Vec::new(),
         sidechain: None,
         id: DeviceId(id),
@@ -1086,7 +1207,7 @@ fn rack_presets() -> Vec<PluginPreset> {
                 ),
                 map(
                     2,
-                    MacroTarget::Device(DeviceId(1), eq::HIGH_GAIN),
+                    MacroTarget::Device(DeviceId(1), eq::POINT[3].gain),
                     -4.0,
                     4.0,
                 ),

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.eq",
+    name: "Master air",
+    state: Some("UG9pbnQgMSB0eXBlID0gNApQb2ludCAxIGZyZXEgPSAyNQpQb2ludCAxIFEgPSAwLjcwNwpQb2ludCAyIHR5cGUgPSAwClBvaW50IDIgZnJlcSA9IDI1MApQb2ludCAyIGdhaW4gPSAtMQpQb2ludCAyIFEgPSAwLjcKUG9pbnQgMyB0eXBlID0gMgpQb2ludCAzIGZyZXEgPSAxMjAwMApQb2ludCAzIGdhaW4gPSAxLjUKUG9pbnQgMyBRID0gMC43MDcKUG9pbnQgNCBzdGF0ZSA9IDAK"),
+)

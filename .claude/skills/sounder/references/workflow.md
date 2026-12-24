@@ -177,6 +177,11 @@ written here.
 - `project_info` gives `kind: "group"` for a group track.
 - `params_read` on a Sounder Patch gives only the knobs that the patch uses,
   with their names. `param_set` takes these names.
+- A new EQ (`effect:eq`) has 5 flat points: low shelf 80 Hz, bells at 250 Hz, 1 kHz
+  and 4 kHz, high shelf 10 kHz. It can have 8. To add a point, set `Point 6 freq`,
+  `Point 6 gain`, `Point 6 Q` and `Point 6 type` (`Bell`, `Low cut 24`, `Notch`),
+  then `Point 6 state` to `On`. `None` removes a point. The old names (`Low gain`,
+  `Mid 1 freq`, `High gain`) are the points 1 to 4: on a new EQ, point 4 is a bell.
 - `mod_route` `settings` takes the shape of `synth_patch_read`
   (`"mode": "Free"`, `points` as a list of objects).
 - `automation_write` takes the value texts of `param_set` (`200 Hz`, a step

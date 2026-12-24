@@ -441,7 +441,11 @@ pub fn filter(
     cutoff: f32,
     resonance: f32,
 ) -> Option<(f32, f32)> {
-    let (_, axes) = graphs::frequency_plot(ui, size, FILTER_RANGE, view.response, view.spectrum);
+    let plot = graphs::FrequencyPlot {
+        spectrum: view.spectrum,
+        ..graphs::FrequencyPlot::new(size, FILTER_RANGE)
+    };
+    let (_, axes) = plot.show(ui, view.response);
     if let Some(moved) = view.moved {
         moved_curve(ui, &axes, moved);
     }

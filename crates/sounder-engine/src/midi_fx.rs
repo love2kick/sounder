@@ -985,6 +985,7 @@ mod tests {
 
     fn device(kind: DeviceKind, params: &[f32]) -> DeviceModel {
         DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(1),

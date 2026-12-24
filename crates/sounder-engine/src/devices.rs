@@ -337,6 +337,19 @@ pub(crate) struct DeviceChain {
     side_position: usize,
 }
 
+/// Give the parameter values of a device. A built-in device of an older
+/// project has fewer values: the new ones have their defaults, so automation
+/// of a new parameter finds the value to go back to.
+fn full_params(model: &DeviceModel) -> Vec<f32> {
+    let mut params = model.params.clone();
+    if model.plugin.is_none()
+        && let Some(new) = crate::plugins::model_params(model).get(params.len()..)
+    {
+        params.extend(new.iter().map(|info| info.default));
+    }
+    params
+}
+
 impl DeviceChain {
     /// Make the chain for the devices `models` at a sample rate in Hz. Call this in the UI thread.
     ///
@@ -356,7 +369,7 @@ impl DeviceChain {
                 DeviceNode {
                     id: model.id,
                     kind: model.kind,
-                    params: model.params.clone(),
+                    params: full_params(model),
                     dry: DelayLine::new(device.device().latency() as usize),
                     device,
                     active: SmoothedValue::new(if model.bypass { 0.0 } else { 1.0 }, fade),
@@ -940,6 +953,7 @@ mod tests {
             params[*index] = *value;
         }
         DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(id),
@@ -958,6 +972,7 @@ mod tests {
         for kind in DeviceKind::ALL {
             let params = defaults(device_params(kind));
             let model = DeviceModel {
+                old_ranges: false,
                 modulation: Vec::new(),
                 sidechain: None,
                 id: DeviceId(1),

@@ -29,6 +29,7 @@ mod automation_lanes;
 mod cells;
 mod clip_envelope;
 mod edge_scroll;
+mod eq_panel;
 mod grid_play;
 mod groups;
 mod keys_scale;

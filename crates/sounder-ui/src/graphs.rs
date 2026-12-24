@@ -4,7 +4,9 @@
 //! linear dB axis. The caller gives the curve as a function of the
 //! frequency, and optionally a spectrum behind it.
 
-use egui::{Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2};
+use egui::{
+    Align2, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2,
+};
 
 /// The lowest frequency of a frequency plot in Hz.
 pub const MIN_HZ: f32 = 20.0;
@@ -12,14 +14,14 @@ pub const MIN_HZ: f32 = 20.0;
 /// The highest frequency of a frequency plot in Hz.
 pub const MAX_HZ: f32 = 20_000.0;
 
-/// The number of points of a response curve.
-const CURVE_POINTS: usize = 160;
-
 /// The dB range of the spectrum behind a curve: from this level to 0 dB.
 const SPECTRUM_FLOOR_DB: f32 = -90.0;
 
-/// The frequencies with a grid line in Hz.
-const GRID_HZ: [f32; 3] = [100.0, 1_000.0, 10_000.0];
+/// The frequencies with a grid line in Hz, and their numbers.
+const GRID_HZ: [(f32, &str); 3] = [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")];
+
+/// The levels in dB with a grid line and a number.
+const GRID_DB: [f32; 5] = [12.0, 6.0, 0.0, -6.0, -12.0];
 
 /// The axes of a frequency plot: the rectangle and the dB range.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,63 +65,159 @@ impl FrequencyAxes {
     }
 }
 
-/// Show a frequency plot of `size`: the grid, the spectrum (if any) and the curve.
+/// A plot over the frequency: the grid, a spectrum and curves.
 ///
-/// `curve` gives the level in dB at a frequency. `spectrum` gives the level
-/// of the signal in dB (0 dB at the top) at a frequency and the width of a
-/// pixel column as a frequency ratio. Give the response and the axes, for the
-/// handles of the caller.
-pub fn frequency_plot(
-    ui: &mut Ui,
-    size: Vec2,
-    range_db: (f32, f32),
-    curve: impl Fn(f32) -> f32,
-    spectrum: Option<&dyn Fn(f32, f32) -> f32>,
-) -> (Response, FrequencyAxes) {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let axes = FrequencyAxes {
-        rect,
-        top_db: range_db.0,
-        bottom_db: range_db.1,
-    };
-    let visuals = ui.visuals();
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
-    let grid = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
-    for hz in GRID_HZ {
-        let x = axes.x(hz);
-        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], grid);
-    }
-    let zero = axes.y(0.0);
-    painter.line_segment([pos2(rect.left(), zero), pos2(rect.right(), zero)], grid);
+/// Give the parts that the plot has and call [`FrequencyPlot::show`].
+pub struct FrequencyPlot<'a> {
+    /// The size in points.
+    pub size: Vec2,
+    /// The level in dB at the top and at the bottom.
+    pub range_db: (f32, f32),
+    /// The input that the plot takes.
+    pub sense: Sense,
+    /// The font of the numbers of the grid, or `None` for a grid without
+    /// numbers. The numbers bring the lines for the levels of [`GRID_DB`].
+    pub labels: Option<FontId>,
+    /// The spectrum behind the curve: the level of the signal in dB (0 dB at
+    /// the top) at a frequency and the width of a pixel column as a frequency ratio.
+    pub spectrum: Option<&'a dyn Fn(f32, f32) -> f32>,
+    /// Tells if the plot shows the spectrum before the device as a thin
+    /// line: the spectrum without the gain of the curve.
+    pub before: bool,
+    /// The curve of one part of the device, filled from the 0 dB line.
+    pub part: Option<&'a dyn Fn(f32) -> f32>,
+}
 
-    if let Some(level) = spectrum {
-        let color = visuals.selection.bg_fill.gamma_multiply(0.5);
-        let columns = rect.width().max(1.0) as usize;
-        let ratio = (MAX_HZ / MIN_HZ).powf(1.0 / columns as f32);
-        for column in 0..columns {
-            let x = rect.left() + column as f32 + 0.5;
-            let db = level(axes.hz(x), ratio);
-            let fraction = ((db - SPECTRUM_FLOOR_DB) / -SPECTRUM_FLOOR_DB).clamp(0.0, 1.0);
-            let top = rect.bottom() - rect.height() * fraction;
-            painter.line_segment(
-                [pos2(x, top), pos2(x, rect.bottom())],
-                Stroke::new(1.0, color),
-            );
+impl FrequencyPlot<'_> {
+    /// Make a plot with the grid and a curve.
+    pub fn new(size: Vec2, range_db: (f32, f32)) -> Self {
+        Self {
+            size,
+            range_db,
+            sense: Sense::hover(),
+            labels: None,
+            spectrum: None,
+            before: false,
+            part: None,
         }
     }
 
-    let points: Vec<Pos2> = (0..CURVE_POINTS)
-        .map(|n| {
-            let x = rect.left() + rect.width() * n as f32 / (CURVE_POINTS - 1) as f32;
-            pos2(x, axes.y(curve(axes.hz(x))))
-        })
-        .collect();
-    painter.add(Shape::line(
-        points,
-        Stroke::new(1.5, visuals.selection.stroke.color),
-    ));
-    (response, axes)
+    /// Show the plot. `curve` gives the level in dB at a frequency. Give the
+    /// response and the axes, for the handles of the caller.
+    pub fn show(self, ui: &mut Ui, curve: impl Fn(f32) -> f32) -> (Response, FrequencyAxes) {
+        let (rect, response) = ui.allocate_exact_size(self.size, self.sense);
+        let axes = FrequencyAxes {
+            rect,
+            top_db: self.range_db.0,
+            bottom_db: self.range_db.1,
+        };
+        if !ui.is_rect_visible(rect) {
+            return (response, axes);
+        }
+        let visuals = ui.visuals();
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
+        self.grid(ui, &painter, &axes);
+
+        let columns = rect.width().max(1.0) as usize;
+        let ratio = (MAX_HZ / MIN_HZ).powf(1.0 / columns as f32);
+        let points: Vec<(f32, f32)> = (0..columns)
+            .map(|column| axes.hz(rect.left() + column as f32 + 0.5))
+            .map(|hz| (hz, curve(hz)))
+            .collect();
+        let x = |column: usize| rect.left() + column as f32 + 0.5;
+        if let Some(level) = self.spectrum {
+            let y = |db: f32| {
+                let fraction = (db - SPECTRUM_FLOOR_DB) / -SPECTRUM_FLOOR_DB;
+                rect.bottom() - rect.height() * fraction.clamp(0.0, 1.0)
+            };
+            let levels: Vec<f32> = points.iter().map(|(hz, _)| level(*hz, ratio)).collect();
+            let color = visuals.selection.bg_fill.gamma_multiply(0.5);
+            fill_columns(&painter, rect, color, |n| (y(levels[n]), rect.bottom()));
+            if self.before {
+                // Where the curve is under the picture, almost nothing comes through:
+                // the level before the device is not known, and the line has a gap.
+                let stroke = Stroke::new(1.0, visuals.weak_text_color());
+                let before: Vec<Option<Pos2>> = (levels.iter().zip(&points).enumerate())
+                    .map(|(n, (level, (_, gain)))| {
+                        let known = *level > SPECTRUM_FLOOR_DB && *gain >= self.range_db.1;
+                        known.then(|| pos2(x(n), y(level - gain)))
+                    })
+                    .collect();
+                for run in before.split(Option::is_none).filter(|run| run.len() > 1) {
+                    let line = run.iter().copied().flatten().collect();
+                    painter.add(Shape::line(line, stroke));
+                }
+            }
+        }
+        if let Some(part) = self.part {
+            let color = visuals.selection.stroke.color.gamma_multiply(0.25);
+            let zero = axes.y(0.0);
+            fill_columns(&painter, rect, color, |n| (zero, axes.y(part(points[n].0))));
+        }
+        self.numbers(ui, &painter, &axes);
+        // A level outside the range goes out of the picture, not along its edge.
+        let height = rect.height() / (self.range_db.0 - self.range_db.1);
+        let line = (points.iter().enumerate())
+            .map(|(n, (_, db))| pos2(x(n), rect.top() + (self.range_db.0 - db) * height));
+        painter.add(Shape::line(
+            line.collect(),
+            Stroke::new(1.5, visuals.selection.stroke.color),
+        ));
+        (response, axes)
+    }
+
+    /// Paint the lines of the grid.
+    fn grid(&self, ui: &Ui, painter: &Painter, axes: &FrequencyAxes) {
+        let line = Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
+        let rect = axes.rect;
+        for (hz, _) in GRID_HZ {
+            painter.vline(axes.x(hz), rect.y_range(), line);
+        }
+        painter.hline(rect.x_range(), axes.y(0.0), line);
+        if self.labels.is_some() {
+            let faint = Stroke::new(1.0, line.color.gamma_multiply(0.5));
+            for db in GRID_DB.into_iter().filter(|db| *db != 0.0) {
+                painter.hline(rect.x_range(), axes.y(db), faint);
+            }
+        }
+    }
+
+    /// Paint the numbers of the grid, over the spectrum.
+    fn numbers(&self, ui: &Ui, painter: &Painter, axes: &FrequencyAxes) {
+        let Some(font) = &self.labels else {
+            return;
+        };
+        let (rect, color) = (axes.rect, ui.visuals().text_color().gamma_multiply(0.8));
+        for (hz, text) in GRID_HZ {
+            let at = pos2(axes.x(hz) + 3.0, rect.bottom() - 1.0);
+            painter.text(at, Align2::LEFT_BOTTOM, text, font.clone(), color);
+        }
+        for db in GRID_DB {
+            let text = if db == 0.0 {
+                "0".to_owned()
+            } else {
+                format!("{db:+.0}")
+            };
+            let at = pos2(rect.left() + 3.0, axes.y(db));
+            painter.text(at, Align2::LEFT_CENTER, text, font.clone(), color);
+        }
+    }
+}
+
+/// Fill the pixel columns of `rect` from the first to the second y position
+/// that `span` gives for a column.
+fn fill_columns(painter: &Painter, rect: Rect, color: Color32, span: impl Fn(usize) -> (f32, f32)) {
+    let mut mesh = egui::Mesh::default();
+    for column in 0..rect.width().max(1.0) as usize {
+        let left = rect.left() + column as f32;
+        let (a, b) = span(column);
+        if a != b {
+            let area = Rect::from_x_y_ranges(left..=left + 1.0, a.min(b)..=a.max(b));
+            mesh.add_colored_rect(area, color);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 /// Show the shape of an ADSR envelope in `size`.

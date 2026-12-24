@@ -1,5 +1,5 @@
 (
     plugin_id: "builtin.eq",
     name: "Telephone",
-    state: Some("TG93IGZyZXEgPSA0MDAKTG93IGdhaW4gPSAtMTgKSGlnaCBmcmVxID0gMzAwMApIaWdoIGdhaW4gPSAtMTgKTWlkIDEgZnJlcSA9IDEyMDAKTWlkIDEgZ2FpbiA9IDYK"),
+    state: Some("UG9pbnQgMSBmcmVxID0gNDAwClBvaW50IDEgZ2FpbiA9IC0xOApQb2ludCA0IGZyZXEgPSAzMDAwClBvaW50IDQgZ2FpbiA9IC0xOApQb2ludCAyIGZyZXEgPSAxMjAwClBvaW50IDIgZ2FpbiA9IDYK"),
 )

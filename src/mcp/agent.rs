@@ -2533,6 +2533,7 @@ pub(super) fn param_index(infos: &[ParamInfo], param: &str) -> Result<usize, Str
     if let Some(index) = infos
         .iter()
         .position(|i| i.name.eq_ignore_ascii_case(param))
+        .or_else(|| sounder_dsp::effects::eq::old_name(infos, param))
     {
         return Ok(index);
     }
@@ -3837,7 +3838,13 @@ pub(super) mod tests {
         // The EQ is flat now: 0 dB is the current state.
         assert!(lu(0).abs() < 0.1, "{value}");
         assert!(lu(1) > 0.5 && lu(2) > lu(1), "{value}");
-        assert!(variants[0]["label"].as_str().unwrap().contains("Low gain"));
+        // The old name in the call finds the parameter; the answer has its name.
+        assert!(
+            variants[0]["label"]
+                .as_str()
+                .unwrap()
+                .contains("Point 1 gain")
+        );
         assert!(variants[2]["track_audible_percent"].as_f64().unwrap() > 0.0);
         assert!(
             value["summary"]

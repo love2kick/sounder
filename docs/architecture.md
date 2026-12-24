@@ -824,10 +824,19 @@ limit: a first test with `alsa:null` (a device that never waits) got
   spectrum queue with `sounder_dsp::analysis::detect_pitch` (YIN) at each
   analysis. Only a tuner device that the display shows starts this work.
 - The curves come from the parameters, not from the signal:
-  `sounder_dsp::effects::eq::response_db` (the biquad formulas) and
+  `sounder_dsp::effects::eq::Response` (the coefficients of the engine) and
   `sounder_dsp::effects::filter::response_db` (the analog prototype of the
   state variable filter, exact after the bilinear transform). Tests compare
   them with the measured gain of a sine.
+- The EQ (`sounder_dsp::effects::eq`) has 8 places for points. A point with the state None or Off costs
+  nothing. While a value or a cross-fade moves (`Switch`, 10 ms), the EQ calculates each frame. Else it runs the
+  filters in groups over the block (`biquad::process_series`). The index `eq::LISTEN` is not a
+  parameter: `Controller::listen_eq_point` sends it, no project has it, and a change of all parameters
+  or a new graph ends it. The panel (`src/gui/eq_panel.rs`) and the large view (`src/gui/large_view.rs`)
+  use one function. The spectrum before the EQ is the spectrum after it minus the curve. Thus the
+  device has no second queue.
+- The graphs of the devices use the common parts of `sounder-ui`: `graphs::FrequencyPlot` and
+  `handle` (the box of a handle, its text, the drag and the wheel).
 - Loudness (`sounder_dsp::loudness::LoudnessMeter`, ITU-R BS.1770-4, EBU R 128,
   EBU Tech 3341 and 3342): the K-weighting, steps of 100 ms for the momentary
   (400 ms) and the short-term (3 s) windows, histograms of 0.1 LU bins with
@@ -1756,6 +1765,12 @@ the test program `sounder-plugin-host`.
   A rack chain cannot have a drum machine (`InstrumentKind::CHAIN`), so the tracks and the frozen
   tracks are all places. A version 30 build cannot open a version 31 file. The kit files keep their version: an older kit gets the
   defaults, and an older build ignores the new values.
+- Version 32 (phase 164) adds 30 values to `params` of an EQ: type and state of the points 1 to 4, Q of
+  the points 1 and 4, and the points 5 to 8. The first 11 values keep their index. An older file gets
+  the defaults: four points with the types of the old bands, and no points 5 to 8. The sound does not
+  change. The frequencies of the points now go from 20 Hz to 20 kHz. A modulator, a MIDI controller and
+  a mapped key move a value as a part of its range, so `migrate` sets `old_ranges` on an EQ if one of them moves a
+  frequency: `model_params` then gives the old limits. A version 31 build cannot open a version 32 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -1901,8 +1916,11 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/arrangement/section_bar.rs` | The section bar above the ruler |
 | `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
-| `src/gui/curves.rs`   | Response curves of the EQ and the filter, with handles |
+| `src/gui/curves.rs`   | Response curve of the filters with its handle, spectrum and tuner displays |
+| `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
+| `src/gui/large_view.rs` | The large window of a device panel |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot and envelope graph |
+| `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text, drag and wheel |
 | `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
 | `src/gui/knob_link.rs` | The link from a target of a modulator to its knob: the halo, and the way to the page and the place of the knob |
 | `src/gui/mod_colors.rs` | The colors of the modulation sources: the Mod kit and the chain modulators |

@@ -19,9 +19,9 @@ pub type Usual = &'static [(&'static str, &'static str)];
 pub fn device(kind: DeviceKind) -> Usual {
     match kind {
         DeviceKind::Eq => &[
-            ("Low gain", "bass"),
-            ("Mid 1 gain", "middle"),
-            ("High gain", "treble"),
+            ("Point 1 gain", "bass"),
+            ("Point 2 gain", "middle"),
+            ("Point 3 gain", ""),
         ],
         DeviceKind::Filter => &[
             ("Cutoff", "brightness"),

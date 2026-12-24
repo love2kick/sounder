@@ -1,23 +1,20 @@
-//! The response curves of the EQ and the filters, and the displays of the
+//! The response curves of the filters, and the displays of the
 //! spectrum analyzer and the tuner in the device panel.
 //!
 //! The curve comes from the parameter values (see
-//! [`sounder_dsp::effects::eq::response_db`]). The spectrum of the device
-//! output is behind it while the spectrum display shows the device. Each EQ
-//! band has a handle: drag it to change the frequency and the gain. The
-//! filter has one handle: drag it left and right for the cutoff, up and down
-//! for the resonance. A double-click on a band handle sets its gain to 0 dB.
-//! The mouse wheel on a mid band handle (or Alt and a drag up and down)
-//! changes the Q of the band.
+//! [`sounder_dsp::effects::filter::response_db`]). The spectrum of the device
+//! output is behind it while the spectrum display shows the device. The filter
+//! has one handle: drag it left and right for the cutoff, up and down for the
+//! resonance. The EQ has a panel of its own ([`super::eq_panel`]).
 //! The auto filter shows the curve at the cutoff that the LFO and the
 //! envelope move (while the device plays), else at its base cutoff. The tuner shows the note name and a cents bar.
 //! The loudness meter shows its values, a bar with the target and a reset button.
 
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Ui, vec2};
-use sounder_dsp::effects::{auto_filter, eq, filter, tools};
+use sounder_dsp::effects::{auto_filter, filter, tools};
 use sounder_engine::{DeviceId, DeviceKind, Loudness};
 use sounder_model::DeviceModel;
-use sounder_ui::graphs::{self, FrequencyAxes};
+use sounder_ui::graphs::{self, FrequencyAxes, FrequencyPlot};
 
 use super::actions::Action;
 use crate::controller::Controller;
@@ -29,8 +26,8 @@ const PLOT_SIZE: [f32; 2] = [300.0, 110.0];
 /// The radius of a handle in points.
 const HANDLE_RADIUS: f32 = 6.0;
 
-/// The dB range of the EQ plot: the gain range of the bands.
-const EQ_RANGE: (f32, f32) = (18.0, -18.0);
+/// The dB range of the spectrum display.
+const SPECTRUM_RANGE: (f32, f32) = (18.0, -18.0);
 
 /// The dB range of the filter plot.
 const FILTER_RANGE: (f32, f32) = (24.0, -36.0);
@@ -38,15 +35,8 @@ const FILTER_RANGE: (f32, f32) = (24.0, -36.0);
 /// The part of the filter plot height that the resonance handle uses, from the bottom.
 const RESONANCE_SPAN: (f32, f32) = (0.1, 0.9);
 
-/// The EQ bands: the label, the frequency and the gain parameters.
-const EQ_BANDS: [(&str, usize, usize); 4] = [
-    ("L", eq::LOW_FREQ, eq::LOW_GAIN),
-    ("1", eq::MID1_FREQ, eq::MID1_GAIN),
-    ("2", eq::MID2_FREQ, eq::MID2_GAIN),
-    ("H", eq::HIGH_FREQ, eq::HIGH_GAIN),
-];
-
-/// Tell if a device kind shows a curve or a display.
+/// Tell if a device kind shows a curve or a display. The spectrum display
+/// follows these devices.
 pub fn has_curve(kind: DeviceKind) -> bool {
     matches!(
         kind,
@@ -72,7 +62,7 @@ pub fn is_meter(kind: DeviceKind) -> bool {
     matches!(kind, DeviceKind::Spectrum | DeviceKind::Tuner)
 }
 
-/// Show the response curve of an EQ or a filter with its handles. Other devices show nothing.
+/// Show the response curve of a filter with its handle, or a display. Other devices show nothing.
 pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions: &mut Vec<Action>) {
     let rate = controller.sample_rate().unwrap_or(48_000) as f32;
     let params = &device.params;
@@ -81,24 +71,12 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
     let level = level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32);
     let size = vec2(PLOT_SIZE[0], PLOT_SIZE[1]);
     match device.kind {
-        DeviceKind::Eq => {
-            let (_, axes) = graphs::frequency_plot(
-                ui,
-                size,
-                EQ_RANGE,
-                |hz| eq::response_db(params, hz, rate),
-                level,
-            );
-            eq_handles(ui, device.id, params, &axes, actions);
-        }
         DeviceKind::Filter => {
-            let (_, axes) = graphs::frequency_plot(
-                ui,
-                size,
-                FILTER_RANGE,
-                |hz| filter::response_db(params, hz, rate),
-                level,
-            );
+            let (_, axes) = FrequencyPlot {
+                spectrum: level,
+                ..FrequencyPlot::new(size, FILTER_RANGE)
+            }
+            .show(ui, |hz| filter::response_db(params, hz, rate));
             filter_handle(ui, device.id, params, &axes, actions);
         }
         DeviceKind::AutoFilter => {
@@ -113,16 +91,18 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
             base[filter::CUTOFF] = moving.unwrap_or_else(|| value(auto_filter::CUTOFF));
             base[filter::RESONANCE] = value(auto_filter::RESONANCE);
             base[filter::MIX] = 1.0;
-            graphs::frequency_plot(
-                ui,
-                size,
-                FILTER_RANGE,
-                |hz| filter::response_db(&base, hz, rate),
-                level,
-            );
+            FrequencyPlot {
+                spectrum: level,
+                ..FrequencyPlot::new(size, FILTER_RANGE)
+            }
+            .show(ui, |hz| filter::response_db(&base, hz, rate));
         }
         DeviceKind::Spectrum => {
-            let (response, _) = graphs::frequency_plot(ui, size, EQ_RANGE, |_| EQ_RANGE.1, level);
+            let (response, _) = FrequencyPlot {
+                spectrum: level,
+                ..FrequencyPlot::new(size, SPECTRUM_RANGE)
+            }
+            .show(ui, |_| SPECTRUM_RANGE.1);
             if spectrum.is_none() {
                 response.hint("Turn on the device to see the spectrum");
             }
@@ -291,89 +271,6 @@ fn loudness(ui: &mut Ui, values: &Loudness, target: f32) -> bool {
 /// Give the value of parameter `index` of `params`, or the default of `infos`.
 fn value(infos: &[sounder_dsp::ParamInfo], params: &[f32], index: usize) -> f32 {
     params.get(index).copied().unwrap_or(infos[index].default)
-}
-
-/// Show the band handles of an EQ curve.
-fn eq_handles(
-    ui: &mut Ui,
-    id: DeviceId,
-    params: &[f32],
-    axes: &FrequencyAxes,
-    actions: &mut Vec<Action>,
-) {
-    let infos = &eq::PARAMS;
-    for (label, freq, gain) in EQ_BANDS {
-        let hz = value(infos, params, freq);
-        let db = value(infos, params, gain);
-        let center = axes.point(hz, db);
-        let response = handle(ui, Id::unique(("eq handle", id.0, freq)), center, label);
-        let q_index = band_q(freq);
-        let q_change = q_index.map_or(0.0, |_| {
-            let alt_drag = if response.dragged() && ui.input(|i| i.modifiers.alt) {
-                -response.drag_delta().y
-            } else {
-                0.0
-            };
-            let wheel = if response.hovered() {
-                ui.input(|i| i.smooth_scroll_delta.y)
-            } else {
-                0.0
-            };
-            alt_drag + wheel
-        });
-        if response.double_clicked() {
-            actions.push(Action::DeviceParam(id, gain, infos[gain].default));
-        } else if let Some(q) = q_index.filter(|_| q_change != 0.0) {
-            // One octave of Q for each 100 points of a drag or of the wheel.
-            let current = value(infos, params, q);
-            let new_q = infos[q].clamp(current * 2f32.powf(q_change / 100.0));
-            actions.push(Action::DeviceParam(id, q, new_q));
-        } else if response.dragged()
-            && !ui.input(|i| i.modifiers.alt)
-            && let Some(pointer) = response.interact_pointer_pos()
-        {
-            let new_hz = infos[freq].clamp(axes.hz(pointer.x));
-            let new_db = infos[gain].clamp(axes.db(pointer.y));
-            actions.push(Action::DeviceParams(
-                id,
-                vec![(freq, new_hz), (gain, new_db)],
-            ));
-        }
-        let q_text = q_index.map_or_else(String::new, |q| {
-            format!(", Q {}", infos[q].format(value(infos, params, q)))
-        });
-        let q_help = if q_index.is_some() {
-            " Mouse wheel or Alt and a drag: Q."
-        } else {
-            ""
-        };
-        response.hint_with(|| format!(
-            "{}: {}, {}{q_text}\nDrag to change the frequency and the gain. Double-click: 0 dB.{q_help}",
-            band_name(label),
-            infos[freq].format(hz),
-            infos[gain].format(db)
-        ));
-    }
-}
-
-/// Give the Q parameter of the EQ band with the frequency parameter `freq`,
-/// or `None` for a shelf.
-fn band_q(freq: usize) -> Option<usize> {
-    match freq {
-        eq::MID1_FREQ => Some(eq::MID1_Q),
-        eq::MID2_FREQ => Some(eq::MID2_Q),
-        _ => None,
-    }
-}
-
-/// Give the name of an EQ band for people.
-fn band_name(label: &str) -> &'static str {
-    match label {
-        "L" => "Low shelf",
-        "1" => "Peak band 1",
-        "2" => "Peak band 2",
-        _ => "High shelf",
-    }
 }
 
 /// Show the cutoff and resonance handle of a filter curve.

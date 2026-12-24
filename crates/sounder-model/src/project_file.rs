@@ -111,6 +111,12 @@
 //! 30. Folded automation lanes: the lanes of a track or a return track
 //!     (`lanes_folded`) and of the master (`master_lanes_folded`) show as
 //!     one strip. The lanes of an older file show. The new fields have defaults.
+//! 31. Drum pads: the end of the sample and the pitch envelope, after the
+//!     solos. The pads of an older file have the defaults: the same sound.
+//! 32. EQ with 8 free points: the parameters 12 to 41 of the EQ. The four
+//!     bands of an older file are the points 1 to 4, with the same sound. An
+//!     EQ whose frequency a modulator, a MIDI controller or a key moves keeps its old
+//!     frequency ranges (`old_ranges`).
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -121,10 +127,10 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sounder_core::buffer::AudioBuffer;
 
-use crate::automation::AutomationLane;
+use crate::automation::{AutomationLane, AutomationTarget};
 use crate::clip::{ClipModel, ClipParams, ClipSource};
-use crate::device::DeviceModel;
-use crate::mapping::{KeyMapping, MidiMapping};
+use crate::device::{DeviceKind, DeviceModel};
+use crate::mapping::{KeyMapping, LearnTarget, MidiMapping};
 use crate::midi::{
     InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SampleWarp, SampleZone,
     SamplerSample,
@@ -149,7 +155,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 31;
+pub const FORMAT_VERSION: u32 = 32;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1090,8 +1096,60 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
             }
         }
     }
+    if file.version < 32 {
+        keep_old_eq_ranges(file);
+    }
     file.version = FORMAT_VERSION;
     Ok(())
+}
+
+/// The frequency parameters of an EQ before version 32: the four bands.
+const EQ_FREQUENCIES_31: [usize; 4] = [0, 2, 5, 8];
+
+/// Keep the old frequency ranges of each EQ whose frequency a modulator, a
+/// MIDI controller or a mapped computer key moves. All move a value as a part
+/// of its range, so the wider range of version 32 would change the sound.
+fn keep_old_eq_ranges(file: &mut ProjectFile) {
+    let mut moved = Vec::new();
+    let controllers = file.midi_map.iter().map(|mapping| mapping.target);
+    let keys = file.key_map.iter().map(|mapping| mapping.target);
+    for target in controllers.chain(keys) {
+        if let LearnTarget::Device(id, index) = target {
+            moved.push((id, index));
+        }
+    }
+    visit_file_devices(file, &mut |device| {
+        for route in &device.modulation {
+            if let AutomationTarget::Device(id, index) = route.target {
+                moved.push((id, index));
+            }
+        }
+    });
+    moved.retain(|(_, index)| EQ_FREQUENCIES_31.contains(index));
+    visit_file_devices(file, &mut |device| {
+        device.old_ranges =
+            device.kind == DeviceKind::Eq && moved.iter().any(|(id, _)| *id == device.id);
+    });
+}
+
+/// Call `visit` for each device of a file: in the tracks, the frozen tracks,
+/// the returns, the master, the racks and the drum pads.
+fn visit_file_devices(file: &mut ProjectFile, visit: &mut impl FnMut(&mut DeviceModel)) {
+    for track in file.tracks.iter_mut().chain(&mut file.frozen) {
+        visit_devices_mut(&mut track.devices, visit);
+        if let Some(instrument) = &mut track.instrument {
+            for chain in &mut instrument.pad_chains {
+                visit_devices_mut(chain, visit);
+            }
+            for chain in instrument.rack.iter_mut().flat_map(|rack| &mut rack.chains) {
+                visit_devices_mut(&mut chain.devices, visit);
+            }
+        }
+    }
+    for list in file.returns.iter_mut().map(|r| &mut r.devices) {
+        visit_devices_mut(list, visit);
+    }
+    visit_devices_mut(&mut file.master_devices, visit);
 }
 
 /// Give the audio clips of a file before version 8 the default seam fade and
@@ -2228,6 +2286,56 @@ mod tests {
         assert_eq!(read.into_project(None).project.tracks()[0].height, None);
     }
 
+    /// Before version 32 the bands of an EQ had smaller frequency ranges. An EQ
+    /// keeps them if a modulator, a MIDI controller or a key moves a frequency.
+    #[test]
+    fn old_eq_ranges_stay_only_for_moved_frequencies_of_version_31_files() {
+        let mut project = Project::new();
+        let master = ChannelTarget::Master;
+        let ids = [(); 5].map(|()| {
+            project
+                .add_device(master, DeviceKind::Eq, vec![90.0])
+                .unwrap()
+        });
+        let lfo = project
+            .add_device(master, DeviceKind::Lfo, Vec::new())
+            .unwrap();
+        let mut modulate = |id, index| {
+            let target = AutomationTarget::Device(id, index);
+            project.set_modulation(lfo, target, Some(0.3)).unwrap();
+        };
+        modulate(ids[0], 2);
+        modulate(ids[1], 1);
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = vec![MidiMapping {
+            channel: 0,
+            controller: 20,
+            target: crate::LearnTarget::Device(ids[2], 8),
+        }];
+        file.key_map = vec![KeyMapping {
+            key: "F5".to_owned(),
+            target: crate::LearnTarget::Device(ids[4], 0),
+        }];
+        let text = file.to_text().unwrap();
+        let flags = |text: &str| {
+            let read = ProjectFile::from_text(text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            let project = read.into_project(None).project;
+            let flags = ids.map(|id| project.device(id).unwrap().old_ranges);
+            (project, flags)
+        };
+        assert!(!text.contains("old_ranges"), "{text}");
+        assert_eq!(flags(&text).1, [false; 5]);
+
+        let old = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 31");
+        let (loaded, old_flags) = flags(&old);
+        assert_eq!(old_flags, [true, false, true, false, true]);
+        assert_eq!(loaded.device(ids[0]).unwrap().params, [90.0]);
+        // The new file keeps the ranges.
+        let (file, _) = ProjectFile::new(&loaded, transport(), None);
+        assert_eq!(flags(&file.to_text().unwrap()).1, old_flags);
+    }
+
     #[test]
     fn folded_lanes_round_trip_and_version_29_files_show_their_lanes() {
         use crate::automation::AutomationLane;
@@ -3015,6 +3123,7 @@ mod tests {
                 crate::ChainRef::Channel(ChannelTarget::Track(track)),
                 None,
                 DeviceModel {
+                    old_ranges: false,
                     modulation: Vec::new(),
                     sidechain: None,
                     id: DeviceId(0),

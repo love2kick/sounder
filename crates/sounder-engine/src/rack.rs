@@ -834,6 +834,7 @@ mod tests {
         let mut params = defaults(device_params(DeviceKind::Utility));
         params[utility::GAIN] = gain_db;
         DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(id),
@@ -938,6 +939,7 @@ mod tests {
         params[compressor::LOOKAHEAD] = 0.001; // 48 frames
         params[compressor::THRESHOLD] = 0.0;
         let slow = DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(3),

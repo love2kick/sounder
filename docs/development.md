@@ -215,7 +215,7 @@ the question and loses the changes. `SOUNDER_VIEW=arrangement`
 opens these windows at the start. The window names are `mappings`, `history`,
 `help`, `whats_new`, `palette`, `settings`, `agent` (the agent panel) and
 `messages`. `settings:plugins` opens the Settings window with this tab (the tab
-names are in lower case).
+names are in lower case). `large:3` opens the large view of device 3.
 `SOUNDER_WINDOW_SIZE=1920x1080` sets the start size of the window in points
 (each side 320 to 8000), for screenshots of other sizes. It wins over the
 saved window state: the window is not maximized, and Sounder does not save the

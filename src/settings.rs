@@ -517,6 +517,8 @@ pub struct Settings {
     pub session_mixer_row: bool,
     /// Tells if the computer keys play the notes of the project scale ("Keys in scale").
     pub keys_in_scale: bool,
+    /// The number of points of a new EQ: 3 or 5.
+    pub eq_start_points: usize,
     /// Tells if the strips of the mixer show their routing.
     pub mixer_routing: bool,
     /// The width of a strip of the mixer in points, from [`MIN_STRIP_WIDTH`]
@@ -698,6 +700,7 @@ impl Default for Settings {
             detail_states: Vec::new(),
             session_mixer_row: false,
             keys_in_scale: false,
+            eq_start_points: 5,
             mixer_routing: false,
             mixer_strip_width: DEFAULT_STRIP_WIDTH,
             mixer_fit_all: false,
@@ -961,6 +964,7 @@ mod tests {
             browser_window: true,
             session_mixer_row: true,
             keys_in_scale: true,
+            eq_start_points: 3,
             mixer_routing: true,
             mixer_strip_width: 151.5,
             mixer_fit_all: true,
@@ -1002,6 +1006,7 @@ mod tests {
         assert_eq!(settings.threads, MAX_THREADS);
         assert_eq!(settings.stream_threshold, DEFAULT_STREAM_THRESHOLD);
         assert_eq!(settings.output_device, None);
+        assert_eq!(settings.eq_start_points, 5);
     }
 
     /// Phase 143: `mixer_narrow` of an old file has no use now. The file loads.

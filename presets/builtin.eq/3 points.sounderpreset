@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.eq",
+    name: "3 points",
+    state: Some("UG9pbnQgMSB0eXBlID0gMQpQb2ludCAxIGZyZXEgPSAxMDAKUG9pbnQgMSBRID0gMC43MDcKUG9pbnQgMiB0eXBlID0gMApQb2ludCAyIGZyZXEgPSAxMDAwClBvaW50IDIgUSA9IDEKUG9pbnQgMyB0eXBlID0gMgpQb2ludCAzIGZyZXEgPSA4MDAwClBvaW50IDMgUSA9IDAuNzA3ClBvaW50IDQgc3RhdGUgPSAwCg=="),
+)

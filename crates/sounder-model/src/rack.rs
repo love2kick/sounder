@@ -390,6 +390,7 @@ mod tests {
 
     fn device(id: u32, rack: Option<RackModel>) -> DeviceModel {
         DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(id),

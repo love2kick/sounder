@@ -13,14 +13,6 @@ use sounder_engine::{DeviceKind, InstrumentKind};
 /// A section with an empty name has no header.
 pub type Layout = &'static [(&'static str, &'static [&'static str])];
 
-const EQ: Layout = &[
-    ("Low", &["Low freq", "Low gain"]),
-    ("Mid 1", &["Mid 1 freq", "Mid 1 gain", "Mid 1 Q"]),
-    ("Mid 2", &["Mid 2 freq", "Mid 2 gain", "Mid 2 Q"]),
-    ("High", &["High freq", "High gain"]),
-    ("", &["Output"]),
-];
-
 const COMPRESSOR: Layout = &[
     ("Dynamics", &["Threshold", "Ratio", "Knee"]),
     ("Time", &["Attack", "Release", "Lookahead"]),
@@ -271,10 +263,10 @@ const RACK: Layout = &[
     ("Chains", &["Chain select", "Mix"]),
 ];
 
-/// Give the layout of a built-in effect, or `None` for a plugin.
+/// Give the layout of a built-in effect, or `None` for a plugin and for the
+/// EQ, which has a panel of its own ([`super::eq_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
-        DeviceKind::Eq => EQ,
         DeviceKind::Compressor => COMPRESSOR,
         DeviceKind::Gate => GATE,
         DeviceKind::Delay => DELAY,
@@ -313,7 +305,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::StepModulator => STEP_MODULATOR,
         DeviceKind::RandomModulator => RANDOM_MODULATOR,
         DeviceKind::Patch => PATCH,
-        DeviceKind::Plugin => return None,
+        DeviceKind::Eq | DeviceKind::Plugin => return None,
     })
 }
 
@@ -325,7 +317,7 @@ pub const MAIN_PARAMS: usize = 3;
 /// spectrum) lets the box take the favorites or the first parameters.
 pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
     match kind {
-        DeviceKind::Eq => &["Low gain", "Mid 1 gain", "High gain"],
+        DeviceKind::Eq => &["Point 1 gain", "Point 2 gain", "Point 3 gain"],
         DeviceKind::Compressor | DeviceKind::Glue => &["Threshold", "Ratio", "Makeup"],
         DeviceKind::Gate => &["Threshold", "Release"],
         DeviceKind::Delay => &["Time", "Feedback", "Mix"],

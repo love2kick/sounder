@@ -3146,6 +3146,7 @@ mod tests {
         let mut project = synth_project();
         // Track 1 takes the keys and adds a fifth with its chord effect.
         let chord = sounder_model::DeviceModel {
+            old_ranges: false,
             id: sounder_model::DeviceId(50),
             kind: sounder_model::DeviceKind::Chord,
             params: vec![7.0, 0.0, 0.0],

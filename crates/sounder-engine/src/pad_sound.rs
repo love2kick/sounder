@@ -153,6 +153,7 @@ mod tests {
 
     fn effect(kind: DeviceKind) -> DeviceModel {
         DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(1),

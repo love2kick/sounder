@@ -383,32 +383,79 @@
       "drums"
     ]
   },
+  "builtin.eq/3 points": {
+    "description": "Start with 3 flat points: a low shelf at 100 Hz, a bell at 1 kHz and a high shelf at 8 kHz.",
+    "tags": [
+      "eq"
+    ]
+  },
+  "builtin.eq/5 points": {
+    "description": "Start with 5 flat points: a low shelf at 80 Hz, bells at 250 Hz, 1 kHz and 4 kHz and a high shelf at 10 kHz.",
+    "tags": [
+      "eq"
+    ]
+  },
+  "builtin.eq/Hum notch 50 Hz": {
+    "description": "Removes mains hum with narrow notches at 50 Hz, 100 Hz and 150 Hz.",
+    "tags": [
+      "eq",
+      "notch"
+    ]
+  },
   "builtin.eq/Init": {
     "description": "Eq with the default values.",
     "tags": [
       "eq"
     ]
   },
+  "builtin.eq/Kick punch": {
+    "description": "For a kick: low cut at 30 Hz, more body at 60 Hz, less box sound at 350 Hz and more click at 4 kHz.",
+    "tags": [
+      "eq",
+      "kick"
+    ]
+  },
   "builtin.eq/Low cut and air": {
-    "description": "Eq: Low gain -12.0 dB, High freq 10.00 kHz, High gain 3.0 dB.",
+    "description": "Eq: Point 1 gain -12.0 dB, Point 4 freq 10.00 kHz, Point 4 gain 3.0 dB.",
     "tags": [
       "eq"
+    ]
+  },
+  "builtin.eq/Master air": {
+    "description": "For a master: low cut at 25 Hz, a little less at 250 Hz and more air from 12 kHz.",
+    "tags": [
+      "eq",
+      "master"
+    ]
+  },
+  "builtin.eq/Rumble cut": {
+    "description": "Low cut at 35 Hz, 24 dB for each octave: removes rumble below the music.",
+    "tags": [
+      "eq",
+      "low cut"
     ]
   },
   "builtin.eq/Telephone": {
-    "description": "Eq: Low freq 400 Hz, Low gain -18.0 dB, Mid 1 freq 1.20 kHz, Mid 1 gain 6.0 dB, High freq 3.00 kHz, High gain -18.0 dB.",
+    "description": "Eq: Point 1 freq 400 Hz, Point 1 gain -18.0 dB, Point 2 freq 1.20 kHz, Point 2 gain 6.0 dB, Point 4 freq 3.00 kHz, Point 4 gain -18.0 dB.",
     "tags": [
       "eq"
     ]
   },
+  "builtin.eq/Vocal clean": {
+    "description": "For a voice: low cut at 90 Hz, less mud at 300 Hz, more presence at 3.5 kHz and more air from 11 kHz.",
+    "tags": [
+      "eq",
+      "vocal"
+    ]
+  },
   "builtin.eq/Vocal presence": {
-    "description": "Eq: Low freq 120 Hz, Low gain -6.0 dB, Mid 2 freq 3.50 kHz, Mid 2 gain 3.0 dB.",
+    "description": "Eq: Point 1 freq 120 Hz, Point 1 gain -6.0 dB, Point 3 freq 3.50 kHz, Point 3 gain 3.0 dB.",
     "tags": [
       "eq"
     ]
   },
   "builtin.eq/Warm": {
-    "description": "Eq: Low gain 3.0 dB, Mid 2 gain -2.0 dB, High freq 6.00 kHz, High gain -4.0 dB.",
+    "description": "Eq: Point 1 gain 3.0 dB, Point 3 gain -2.0 dB, Point 4 freq 6.00 kHz, Point 4 gain -4.0 dB.",
     "tags": [
       "eq"
     ]

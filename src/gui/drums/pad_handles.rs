@@ -9,8 +9,8 @@
 //! handle stays under the pointer, also when the sound gets longer.
 
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Id, Painter, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Color32, CursorIcon, Id, Painter, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
+    Vec2, pos2, vec2,
 };
 use sounder_dsp::ParamInfo;
 use sounder_dsp::drums::{
@@ -19,15 +19,12 @@ use sounder_dsp::drums::{
 use sounder_dsp::envelope::AdsrCurve;
 use sounder_dsp::spectrogram::{hz_at, place_of};
 use sounder_engine::PAD_NOTE_SECONDS;
-use sounder_ui::knob;
+use sounder_ui::handle::{self, GRIP, Grip, Tag};
 
 use super::super::theme::Palette;
 use super::super::{label_font, label_mono};
 use super::pad_editor::{Plot, no_effect, paint_columns};
 use crate::gui::info::Hint;
-
-/// The size of the box of an envelope handle in points.
-const GRIP: Vec2 = vec2(13.0, 13.0);
 
 /// The width of a handle of the strip in points.
 const STRIP_GRIP: f32 = 9.0;
@@ -309,14 +306,10 @@ impl Handles<'_> {
                     Look::Letter(_) => handle.at.clamp(plot.wave.left(), plot.wave.right()),
                     _ => handle.at,
                 };
-                // The drag starts after some points: the handle comes to the pointer.
-                let origin = ui.input(|i| i.pointer.press_origin());
-                let late = (response.interact_pointer_pos().zip(origin))
-                    .map_or(Vec2::ZERO, |(now, origin)| now - origin);
                 drag = Some(Drag {
                     pad: self.pad,
                     param: handle.param,
-                    at: start + handle.along(late - response.drag_delta()),
+                    at: start + handle.along(handle::drag_lead(ui, &response)),
                     seconds: plot.seconds,
                     beyond: (plot.time(handle.at) - plot.seconds).max(0.0),
                 });
@@ -328,10 +321,9 @@ impl Handles<'_> {
             } else if response.dragged()
                 && let Some(drag) = drag.as_mut().filter(|drag| drag.param == handle.param)
             {
-                let delta = handle.along(response.drag_delta());
+                let delta = handle.along(handle::drag_step(ui, &response));
                 if delta != 0.0 || response.drag_started() {
-                    let fine = ui.input(|i| i.modifiers.shift);
-                    drag.at += if fine { delta * knob::FINE } else { delta };
+                    drag.at += delta;
                     shown = value_at(plot, self.values, info, drag);
                     if shown != value {
                         change(handle.param, shown);
@@ -345,7 +337,7 @@ impl Handles<'_> {
             }
         }
         if let Some((handle, text)) = tag {
-            handle.tag(ui, painter, plot, &palette, text);
+            handle.tag(ui, painter, plot, text);
         }
         // The release ends the drag: the next frame has the time axis of the picture.
         let held = ui.input(|i| i.pointer.any_down());
@@ -447,9 +439,12 @@ impl Handle {
                     };
                     painter.vline(self.at, top..=wave.bottom(), line);
                 }
-                painter.rect(self.grip, 3.0, fill, edge, StrokeKind::Inside);
-                let font = label_font(ui.style());
-                painter.text(self.grip.center(), Align2::CENTER_CENTER, letter, font, ink);
+                let look = Grip {
+                    filled: hot,
+                    off: false,
+                    edge: edge.width,
+                };
+                handle::grip(ui, painter, self.grip, letter, label_font(ui.style()), look);
             }
             Look::Left | Look::Right => {
                 painter.rect(self.grip, 2.0, fill, edge, StrokeKind::Inside);
@@ -474,9 +469,9 @@ impl Handle {
     }
 
     /// Paint the name and the value of the handle next to it.
-    fn tag(&self, ui: &Ui, painter: &Painter, plot: &Plot, palette: &Palette, text: String) {
-        let galley = painter.layout_no_wrap(text, label_mono(ui.style()), palette.text);
-        let size = galley.size() + vec2(8.0, 4.0);
+    fn tag(&self, ui: &Ui, painter: &Painter, plot: &Plot, text: String) {
+        let tag = Tag::new(ui, text, label_mono(ui.style()));
+        let size = tag.size();
         let room = plot.wave.union(plot.spectrogram);
         let (x, y) = match self.look {
             Look::Line => {
@@ -506,16 +501,7 @@ impl Handle {
                 (x, self.grip.center().y - size.y / 2.0)
             }
         };
-        let x = x.min(room.right() - size.x).max(room.left());
-        let rect = Rect::from_min_size(pos2(x, y), size);
-        painter.rect(
-            rect,
-            3.0,
-            palette.panel,
-            Stroke::new(1.0, ui.visuals().selection.stroke.color),
-            StrokeKind::Inside,
-        );
-        painter.galley(rect.min + vec2(4.0, 2.0), galley, palette.text);
+        tag.paint(ui, painter, room, pos2(x, y));
     }
 }
 

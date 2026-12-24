@@ -551,6 +551,14 @@ pub enum Action {
     DeviceParam(DeviceId, usize, f32),
     /// Set more than one parameter of an effect device in one undo step (parameter index, value).
     DeviceParams(DeviceId, Vec<(usize, f32)>),
+    /// Set parameters of an effect device in an undo step of its own with this label.
+    EditDevice(DeviceId, &'static str, Vec<(usize, f32)>),
+    /// Add a point to an EQ at a frequency in Hz and a gain in dB.
+    AddEqPoint(DeviceId, f32, f32),
+    /// Listen to a point of an EQ (from 0), or to the full sound.
+    ListenEqPoint(Option<(DeviceId, usize)>),
+    /// Set the number of points of a new EQ (3 or 5) in the settings.
+    EqStartPoints(usize),
     /// Show the spectrum of the output of a device, or of no device.
     Scope(Option<DeviceId>),
     /// Open a clip in the clip editor (piano roll and clip envelopes) and show the "Clip" tab.
@@ -1385,6 +1393,12 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.set_device_param(id, index, value)?;
         }
         Action::DeviceParams(id, changes) => controller.set_device_params(id, &changes)?,
+        Action::EditDevice(id, label, changes) => controller.edit_device(id, label, &changes)?,
+        Action::AddEqPoint(id, hz, gain) => {
+            controller.add_eq_point(id, hz, gain)?;
+        }
+        Action::ListenEqPoint(point) => controller.listen_eq_point(point),
+        Action::EqStartPoints(points) => controller.set_eq_start_points(points),
         Action::Scope(device) => controller.set_scope(device),
         Action::SetNotes(clip, notes, label) => controller.set_notes(clip, notes, &label)?,
         Action::LiveGroove(clip, index, amounts) => {

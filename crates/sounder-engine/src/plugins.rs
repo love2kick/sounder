@@ -14,7 +14,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use sounder_dsp::{Device, Instrument, ParamInfo, Unit};
-use sounder_model::{ChainInstrument, DeviceId, DeviceModel, InstrumentModel, PluginRef, TrackId};
+use sounder_model::{
+    ChainInstrument, DeviceId, DeviceKind, DeviceModel, InstrumentModel, PluginRef, TrackId,
+};
 
 use crate::automation::instrument_params;
 use crate::devices::device_params;
@@ -166,6 +168,9 @@ fn plugin_unit(text: &str) -> Unit {
 pub fn model_params(device: &DeviceModel) -> &'static [ParamInfo] {
     match &device.plugin {
         Some(plugin) => plugin_params(plugin),
+        None if device.old_ranges && device.kind == DeviceKind::Eq => {
+            &sounder_dsp::effects::eq::OLD_RANGE_PARAMS
+        }
         None => device_params(device.kind),
     }
 }
@@ -180,7 +185,7 @@ pub fn instrument_model_params(instrument: &InstrumentModel) -> &'static [ParamI
 
 #[cfg(test)]
 mod tests {
-    use sounder_model::{DeviceId, DeviceKind, PluginParam};
+    use sounder_model::PluginParam;
 
     use super::*;
 
@@ -257,6 +262,7 @@ mod tests {
     #[test]
     fn model_params_use_plugin_list_for_plugins() {
         let mut device = DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(1),

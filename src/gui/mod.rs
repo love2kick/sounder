@@ -33,6 +33,7 @@ mod drums;
 mod edge_scroll;
 mod engine_load;
 mod envelope;
+mod eq_panel;
 mod file;
 mod fm_routing;
 mod frame_stats;
@@ -43,6 +44,7 @@ mod info;
 mod instrument;
 mod keyboard;
 mod knob_link;
+mod large_view;
 #[cfg(test)]
 mod layout_lint;
 mod layouts;
@@ -343,6 +345,13 @@ impl View {
     }
 }
 
+/// Give the device of `large:<device>` in `SOUNDER_WINDOWS`, for example `large:3`.
+fn large_from_env() -> Option<DeviceId> {
+    let names = std::env::var("SOUNDER_WINDOWS").ok()?;
+    let number = (names.split(',')).find_map(|name| name.trim().strip_prefix("large:"))?;
+    number.parse().ok().map(DeviceId)
+}
+
 /// Tell if `SOUNDER_WINDOWS` (names with commas, for example
 /// `mappings,history` or `settings:plugins`) opens the window `name` at the start, for screenshots
 /// of the live checks.
@@ -557,6 +566,8 @@ struct SounderApp {
     /// `SOUNDER_AUTOMATION` until the headers of the Arrangement show (see
     /// [`Self::start_automation`]).
     automation_start: Option<String>,
+    /// The device whose large view `SOUNDER_WINDOWS=large:<device>` opens at the start.
+    large_start: Option<DeviceId>,
     /// Tells if the "What's new" window is open.
     show_whats_new: bool,
     /// Tells if the "What's new" window shows all lines, not only the first ones.
@@ -683,6 +694,7 @@ impl SounderApp {
             added: Vec::new(),
             sound_start: std::env::var("SOUNDER_ADD_INSTRUMENT").ok(),
             automation_start: std::env::var("SOUNDER_AUTOMATION").ok(),
+            large_start: large_from_env(),
             show_whats_new,
             whats_new_all: false,
             show_mappings: window_from_env("mappings"),
@@ -3893,6 +3905,11 @@ impl eframe::App for SounderApp {
         self.toast_area(&ctx, &controller, &mut actions);
         self.log_window(&ctx);
         self.console_window(&ctx);
+        if let Some(id) = self.large_start.take() {
+            large_view::open_device(&ctx, id);
+        }
+        large_view::show(&ctx, &controller, &mut actions);
+        eq_panel::end_listening(&ctx, &controller, &mut actions);
         self.help_window(&ctx, &controller, &mut actions, &mut file_request);
         self.palette(&ctx, &mut controller, &mut actions, &mut file_request);
         if let Some(choice) = self.automation_start.take() {
@@ -4012,6 +4029,9 @@ impl eframe::App for SounderApp {
             }
             if matches!(action, Action::ArrangementRecord(true)) {
                 self.go_to_start_marker(&mut controller);
+            }
+            if let Action::EqStartPoints(points) = action {
+                self.update_settings(|s| s.eq_start_points = points);
             }
             if let Action::CueVolume(db) = action {
                 self.update_settings(|s| s.cue_volume = db);

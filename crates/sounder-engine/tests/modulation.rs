@@ -144,6 +144,64 @@ fn an_lfo_moves_the_cutoff_of_a_synth() {
     }
 }
 
+/// The modulator of an old EQ moves the frequency in the old range: a full
+/// upward movement of the low band stops at 1 kHz, and not at 20 kHz.
+#[test]
+fn a_modulator_moves_an_old_eq_in_its_old_range() {
+    use sounder_dsp::effects::eq;
+    let song = |old: bool, (freq, amount): (f32, f32)| {
+        let mut project = synth_with_lfo(0.0);
+        let mut params = defaults(&eq::PARAMS);
+        (params[eq::POINT[0].freq], params[eq::POINT[0].gain]) = (freq, 18.0);
+        let id = project
+            .add_device(ChannelTarget::Master, DeviceKind::Eq, params)
+            .unwrap();
+        project.device_mut(id).unwrap().old_ranges = old;
+        let mut square = defaults(&lfo::PARAMS);
+        square[lfo::SHAPE] = 4.0;
+        square[lfo::RATE] = 0.01; // the first half of a cycle: +1
+        let lfo = project
+            .add_device(ChannelTarget::Master, DeviceKind::Lfo, square)
+            .unwrap();
+        let target = AutomationTarget::Device(id, eq::POINT[0].freq);
+        project.set_modulation(lfo, target, Some(amount)).unwrap();
+        render(&project)
+    };
+    let last = |samples: Vec<f32>| rms(around(&samples, 3.0));
+    let expected = last(song(false, (1_000.0, 0.0)));
+    let old = last(song(true, (100.0, 1.0)));
+    let new = last(song(false, (100.0, 1.0)));
+    assert!((old / expected - 1.0).abs() < 0.01, "{old} {expected}");
+    assert!(new > 1.05 * expected, "{new} {expected}");
+}
+
+/// The automation of a point that an old project does not have works on its
+/// short value list, and the point is silent without it.
+#[test]
+fn automation_moves_a_new_point_of_an_eq_with_an_old_value_list() {
+    use sounder_dsp::effects::eq;
+    use sounder_model::{AutomationLane, AutomationOwner, AutomationPoint};
+    let mut project = synth_with_lfo(0.0);
+    let old = defaults(&eq::PARAMS)[..11].to_vec();
+    let id = project
+        .add_device(ChannelTarget::Master, DeviceKind::Eq, old)
+        .unwrap();
+    let plain = render(&project);
+    let mut lanes = Vec::new();
+    for (index, value) in [
+        (eq::POINT[6].state, eq::STATE_ON),
+        (eq::POINT[6].gain, 12.0),
+    ] {
+        let mut lane = AutomationLane::new(AutomationTarget::Device(id, index));
+        lane.envelope.insert(AutomationPoint::new(0.0, value));
+        lanes.push(lane);
+    }
+    *project.lanes_mut(AutomationOwner::Master).unwrap() = lanes;
+    let boosted = render(&project);
+    let level = |samples: &[f32]| rms(around(samples, 2.0));
+    assert!(level(&boosted) > 1.1 * level(&plain));
+}
+
 /// A clip of one channel with the samples `samples`.
 fn audio_clip(project: &mut Project, track: TrackId, samples: Vec<f32>) {
     let buffer = Arc::new(AudioBuffer::new(RATE, vec![samples]));

@@ -32,6 +32,7 @@ pub fn device(host: &mut PluginHost, id: u32, plugin_id: &str) -> DeviceModel {
         .describe(plugin_id)
         .expect("the plugin describes itself");
     DeviceModel {
+        old_ranges: false,
         modulation: Vec::new(),
         sidechain: None,
         id: DeviceId(id),

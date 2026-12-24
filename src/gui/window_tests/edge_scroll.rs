@@ -353,7 +353,7 @@ fn only_a_drag_at_an_edge_asks_for_frames() {
     frames(&mut harness, 3);
     assert_eq!(count(&mut harness), 8, "a drag at the edge");
     release(&mut harness, right);
-    frames(&mut harness, 4);
+    wait_for(&mut harness, "a quiet window after the drop", |h| !runs(h));
     assert_eq!(count(&mut harness), 0, "after the drop");
 
     // A press on a clip in the edge zone: the first frames of the drag scroll nothing.

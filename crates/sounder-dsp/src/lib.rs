@@ -81,7 +81,7 @@ pub use oversample::Oversampler2x;
 pub use pan::constant_power_pan;
 pub use param::{ParamInfo, Unit};
 pub use sampler::{Sampler, Zone as SamplerZone};
-pub use smoothed::SmoothedValue;
+pub use smoothed::{SmoothedValue, Switch};
 pub use synth::Synth;
 pub use synth2::Synth2;
 pub use transport::TransportInfo;

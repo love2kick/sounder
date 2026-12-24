@@ -3818,7 +3818,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 
 | Device     | Parameters                                                              |
 |------------|-------------------------------------------------------------------------|
-| EQ         | Low shelf, two peak bands (frequency, gain, Q), high shelf, output gain. |
+| EQ         | Up to 8 points on a picture: frequency, gain, Q, type and state of each point, output gain (see [EQ](#eq)). |
 | Compressor | Threshold, ratio, attack, release, knee, makeup gain, lookahead, mix.   |
 | Delay      | Sync (off, 1/16 to 1 bar), free time, feedback, ping-pong, low cut and high cut in the feedback, mix. |
 | Reverb     | Size, damping, width, pre-delay, mix (an algorithmic reverb, Freeverb). |
@@ -3905,7 +3905,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 The device panel at the bottom of the window shows the devices of one
 channel as compact boxes, side by side. Each box has a title bar and knobs in
 sections. The built-in devices have fixed sections, for example "Low",
-"Mid 1", "Mid 2" and "High" for the EQ. A plugin has the sections of its
+"Mid" and "High" for the multiband dynamics. A plugin has the sections of its
 parameter groups.
 
 | Control            | Function                                                        |
@@ -3935,16 +3935,53 @@ What the boxes show:
 | Meter and % in the title bar | The output peak of the device over the last 30 ms, and its CPU load. Hold the pointer on it to see the peak in dB. |
 | GR (dynamics)      | The gain reduction of the compressor, the gate, the glue compressor, the multiband dynamics (the band with the most reduction) and the limiter, from 0 to −24 dB. |
 | Clip (clipper)     | The part of the peaks that the clip cuts, 0 to -24 dB. The bar falls slowly, so you can read short peaks. |
-| Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB, the filter curve from +24 dB to −36 dB. |
-| Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, filter or auto filter that is on. |
+| Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB (see [EQ](#eq)), the filter curve from +24 dB to −36 dB. |
+| Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, filter or auto filter that is on. An EQ with an open large window comes before them. |
 | Auto filter curve  | The response at the cutoff that the LFO and the envelope move, while the device plays. Else the response at the cutoff of the knob. |
 | Tuner display      | The nearest note, the cents (−50 to +50, with a bar) and the frequency. The text has the selection color from −5 to +5 cents. A dash means: no clear pitch (noise, a chord or silence). The tuner finds pitches from about 47 Hz. |
-| Handles on the curve | EQ: drag a band handle (L, 1, 2, H) to change its frequency and gain. A double click sets the gain to 0 dB. On the bands 1 and 2, the mouse wheel or Alt + a drag up and down changes the Q. Filter: drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
+| Handle on the filter curve | Drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
 | Envelope graph     | A section with attack, decay, sustain and release shows the shape of the envelope. The widths follow the knob positions. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. If the envelope has a curve parameter, drag up or down inside the shape. |
 | Instrument title   | The MIDI activity mark (green when a note starts), the number of voices that play, the output meter and the CPU load. For a plugin, the number is the keys that are down: a plugin does not tell its voices. |
 
 The track headers in the Session view and the Arrangement view, and the
 mixer strips of MIDI tracks, also have the MIDI activity mark.
+
+#### EQ
+
+The EQ shows the sound on a picture, with a numbered handle for each point.
+It can have 8 points. A new EQ has 5 flat points.
+
+| Action | Result |
+|--------|--------|
+| Double-click a free place of the picture, or click a "+" in the first row | Add a point. |
+| Click a handle or its number in the first row | Select the point. Its controls are below the picture. |
+| Drag a handle | Change the frequency and the gain. For a cut or a notch: the frequency and the Q. Shift: fine steps. One drag is one undo step. |
+| Turn the wheel on a handle, or Alt + drag up and down | Change the Q (the width). Shift: fine steps. |
+| Double-click a handle | Set the gain to 0 dB. For a cut or a notch: the default Q. |
+| Right-click a handle | Select the type, turn the point on or off, or remove it. |
+| Right-click a free place | Add a point, set 3 or 5 flat points, or select if a new EQ starts with 3 or 5 points. |
+| "On" | Turn the point off and on to compare. A point that is off keeps its values. |
+| "Listen" | Hold the button to hear only the range of the point. An export never has it. |
+| "Remove" | Remove the point. Its automation stays. |
+| "Large" | Open the EQ in a large window. The window stays open when you select another track. |
+
+The types are bell, low shelf, high shelf, notch, low cut and high cut. The
+cuts have a slope of 12, 24 or 48 dB for each octave.
+
+While the pointer is on the EQ, these keys change the selected point: Left
+and Right (a semitone), Up and Down (0.5 dB), Page Up and Page Down (the Q),
+Enter (on or off) and Delete (remove). Shift gives fine steps. When the
+pointer is not on the EQ, Delete removes the selected device.
+
+The filled area is the spectrum after the EQ. The thin line is the spectrum
+before the EQ. The soft area at the curve is the part of the selected point.
+
+Each value is a parameter with the number of its point, for example "Point 3
+gain". Automation, MIDI learn, macros and modulators can move all of them. In
+an older project the bands Low, Mid 1, Mid 2 and High are the points 1 to 4.
+The project has the same sound. If a modulator, a MIDI controller or a
+mapped key of an older project moves a frequency, the points 1 to 4 of this EQ keep their old
+frequency limits. The hint of the handle gives the limits.
 
 Each track header shows the instrument of the track:
 

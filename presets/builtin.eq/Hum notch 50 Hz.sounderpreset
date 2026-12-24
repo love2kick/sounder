@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.eq",
+    name: "Hum notch 50 Hz",
+    state: Some("UG9pbnQgMSB0eXBlID0gMwpQb2ludCAxIGZyZXEgPSA1MApQb2ludCAxIFEgPSA4ClBvaW50IDIgdHlwZSA9IDMKUG9pbnQgMiBmcmVxID0gMTAwClBvaW50IDIgUSA9IDgKUG9pbnQgMyB0eXBlID0gMwpQb2ludCAzIGZyZXEgPSAxNTAKUG9pbnQgMyBRID0gOApQb2ludCA0IHN0YXRlID0gMAo="),
+)

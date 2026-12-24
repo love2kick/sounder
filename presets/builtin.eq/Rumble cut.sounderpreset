@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.eq",
+    name: "Rumble cut",
+    state: Some("UG9pbnQgMSB0eXBlID0gNQpQb2ludCAxIGZyZXEgPSAzNQpQb2ludCAxIFEgPSAwLjcwNwpQb2ludCAyIHN0YXRlID0gMApQb2ludCAzIHN0YXRlID0gMApQb2ludCA0IHN0YXRlID0gMAo="),
+)

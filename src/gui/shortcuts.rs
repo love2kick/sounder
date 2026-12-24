@@ -563,6 +563,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Arrows, Page Up, Page Down, Enter, Delete (pointer on an EQ)",
+        "Frequency and gain, Q, on or off and remove the selected point (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Ctrl+D, Ctrl+C, Ctrl+V",
         "Duplicate, copy the selected device, paste the copy after it",
     ),

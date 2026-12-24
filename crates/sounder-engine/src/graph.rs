@@ -4213,6 +4213,7 @@ mod tests {
                 sounder_model::ChainRef::InstrumentRack(keys, 0),
                 None,
                 DeviceModel {
+                    old_ranges: false,
                     modulation: Vec::new(),
                     id: sounder_model::DeviceId(0),
                     kind: DeviceKind::Gate,
@@ -4901,6 +4902,7 @@ mod tests {
             plugin: None,
             rack: None,
             pad_chains: vec![vec![sounder_model::DeviceModel {
+                old_ranges: false,
                 modulation: Vec::new(),
                 sidechain: None,
                 id: DeviceId(1),

@@ -131,6 +131,7 @@ fn run() -> anyhow::Result<()> {
     controller.set_input_device(settings.input_device.clone());
     controller.set_realtime(settings.realtime);
     controller.set_warp_new_loops(settings.warp_new_loops);
+    controller.set_eq_start_points(settings.eq_start_points);
     controller.set_default_midi_track(settings.default_midi_track.clone());
     controller.set_cue(settings.cue_output.then_some(settings.cue_volume));
     if let Err(message) = controller.set_threads(settings.threads) {

@@ -141,6 +141,10 @@ impl Controller {
         choice: &DeviceChoice,
     ) -> Result<(DeviceKind, Vec<f32>, Option<PluginRef>), String> {
         match choice {
+            DeviceChoice::Builtin(DeviceKind::Eq) => {
+                let values = sounder_dsp::effects::eq::start_values(self.eq_start_points());
+                Ok((DeviceKind::Eq, values, None))
+            }
             DeviceChoice::Builtin(kind) => Ok((*kind, defaults(device_params(*kind)), None)),
             DeviceChoice::Plugin(id) => {
                 let (plugin, values) = self.plugins.describe(id).map_err(|e| e.to_string())?;
@@ -507,6 +511,29 @@ impl Controller {
         let indices: Vec<String> = changes.iter().map(|(index, _)| index.to_string()).collect();
         let key = format!("device {id} {}", indices.join(" "));
         self.checkpoint("Device parameters", Some(&key));
+        for &(index, value) in changes {
+            self.apply_device_param(id, index, value)?;
+        }
+        Ok(())
+    }
+
+    /// Change parameters of a device in an undo step of its own with the name
+    /// `label`, for example when the user removes a point of an EQ. The step
+    /// does not join the one before it.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device or a parameter does not exist.
+    pub fn edit_device(
+        &mut self,
+        id: DeviceId,
+        label: &str,
+        changes: &[(usize, f32)],
+    ) -> Result<(), String> {
+        self.project
+            .device(id)
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
+        self.checkpoint(label, None);
         for &(index, value) in changes {
             self.apply_device_param(id, index, value)?;
         }

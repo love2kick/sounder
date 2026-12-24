@@ -366,6 +366,7 @@ pub fn show(
         .find(|d| curves::is_meter(d.kind))
         .or_else(|| devices.iter().find(open))
         .map(|d| d.id);
+    let scope = super::large_view::scope(ui.ctx(), controller).or(scope);
     if scope != controller.scope() {
         actions.push(Action::Scope(scope));
     }
@@ -538,8 +539,12 @@ fn selection_keys(
     let Some(selected) = panel.selected else {
         return;
     };
-    // The keys of a patch graph under the pointer belong to the graph.
-    if ui.ctx().egui_wants_keyboard_input() || super::patch_editor::has_keys(ui.ctx()) {
+    // The keys of a patch graph or an EQ under the pointer belong to them.
+    let ctx = ui.ctx();
+    if ctx.egui_wants_keyboard_input()
+        || super::patch_editor::has_keys(ctx)
+        || super::eq_panel::has_keys(ctx)
+    {
         return;
     }
     let (delete, duplicate, copy, cut, paste, group) = ui.input_mut(|input| {
@@ -835,7 +840,7 @@ fn channels(project: &Project) -> Vec<ChannelTarget> {
 }
 
 /// Give the name of a channel for the menu, for example `3 Bass` or `FX (return)`.
-fn channel_name(project: &Project, target: ChannelTarget) -> String {
+pub(super) fn channel_name(project: &Project, target: ChannelTarget) -> String {
     match target {
         ChannelTarget::Track(id) => {
             let name = project.track(id).map_or("", |t| t.name.as_str());
@@ -1016,6 +1021,10 @@ pub(crate) fn device_box(
             let text = format!("{reduction:.1} dB");
             sounder_ui::cell::small_value_text(ui, &text, 8);
         });
+    }
+    if device.kind == sounder_engine::DeviceKind::Eq {
+        super::eq_panel::show(ui, controller, device, false, actions);
+        return;
     }
     if curves::has_curve(device.kind) {
         curves::show(ui, controller, device, actions);

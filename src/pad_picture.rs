@@ -221,6 +221,7 @@ mod tests {
             .map(|n| (n as f32 * 0.07).sin() * 0.5)
             .collect();
         let effect = |kind| DeviceModel {
+            old_ranges: false,
             modulation: Vec::new(),
             sidechain: None,
             id: DeviceId(1),

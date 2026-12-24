@@ -51,6 +51,61 @@ fn bench_device(c: &mut Criterion, name: &str, mut device: Box<dyn Device>) {
     group.finish();
 }
 
+/// Measure the EQ as the engine runs it (`process_frames`). `moves` tells if a
+/// frequency moves during each block. `part` is the number of frames of one
+/// call: the engine makes calls of 32 frames while automation runs.
+fn bench_eq(c: &mut Criterion, name: &str, params: &[f32], part: usize, moves: bool) {
+    let (left, right) = noise();
+    let input: Vec<(f32, f32)> = left.into_iter().zip(right).collect();
+    let mut device = Eq::new(RATE, params);
+    let mut group = c.benchmark_group("eq");
+    group.throughput(Throughput::Elements(BLOCK as u64));
+    group.bench_function(name, |b| {
+        let mut frames = input.clone();
+        let mut up = false;
+        b.iter(|| {
+            if moves {
+                up = !up;
+                device.set_param(2, if up { 2_000.0 } else { 500.0 });
+            }
+            frames.copy_from_slice(&input);
+            for part in frames.chunks_mut(part) {
+                device.process_frames(black_box(part));
+            }
+        });
+    });
+    group.finish();
+}
+
+fn equalizer(c: &mut Criterion) {
+    flush_denormals();
+    // The values of an EQ in a project from before the free points.
+    let old = [
+        100.0, 3.0, 500.0, -4.0, 1.0, 3_000.0, 2.0, 1.0, 8_000.0, 3.0, 0.0,
+    ];
+    bench_eq(c, "old 4 bands", &old, BLOCK, false);
+    bench_eq(c, "old 4 bands, 32 frames", &old, 32, false);
+    bench_eq(c, "ramp", &old, BLOCK, true);
+    let points = |kind: eq::PointType| {
+        let mut values = eq::start_values(5);
+        for (n, place) in eq::POINT.iter().enumerate() {
+            values[place.freq] = 60.0 * 2.0_f32.powi(n as i32);
+            values[place.gain] = 3.0;
+            values[place.kind] = kind.value();
+            values[place.state] = eq::STATE_ON;
+        }
+        values
+    };
+    bench_eq(c, "8 bells", &points(eq::PointType::Bell), BLOCK, false);
+    bench_eq(
+        c,
+        "8 cuts 48",
+        &points(eq::PointType::HighCut48),
+        BLOCK,
+        false,
+    );
+}
+
 fn devices(c: &mut Criterion) {
     // The audio threads of the program run in this mode.
     flush_denormals();
@@ -482,6 +537,6 @@ fn drum_machine(c: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20);
-    targets = devices
+    targets = equalizer, devices
 }
 criterion_main!(benches);

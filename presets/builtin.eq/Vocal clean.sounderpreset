@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.eq",
+    name: "Vocal clean",
+    state: Some("UG9pbnQgMSB0eXBlID0gNApQb2ludCAxIGZyZXEgPSA5MApQb2ludCAxIFEgPSAwLjcwNwpQb2ludCAyIHR5cGUgPSAwClBvaW50IDIgZnJlcSA9IDMwMApQb2ludCAyIGdhaW4gPSAtMwpQb2ludCAyIFEgPSAxLjQKUG9pbnQgMyB0eXBlID0gMApQb2ludCAzIGZyZXEgPSAzNTAwClBvaW50IDMgZ2FpbiA9IDIuNQpQb2ludCAzIFEgPSAxClBvaW50IDQgdHlwZSA9IDIKUG9pbnQgNCBmcmVxID0gMTEwMDAKUG9pbnQgNCBnYWluID0gMgpQb2ludCA0IFEgPSAwLjcwNwo="),
+)

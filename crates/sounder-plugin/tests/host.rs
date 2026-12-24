@@ -266,6 +266,7 @@ fn the_first_block_plays_the_values_of_the_project_not_of_an_old_state() {
 fn missing_plugin_passes_signal_and_keeps_its_state() {
     let mut host = host();
     let model = DeviceModel {
+        old_ranges: false,
         modulation: Vec::new(),
         sidechain: None,
         id: DeviceId(9),
