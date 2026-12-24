@@ -221,7 +221,8 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      an audio clip in memory (`controller::live_project`). A volume try
      also moves the points of a volume automation lane by the same dB. The
      note tells when a change cannot have an effect (a drum pad Decay with a
-     sustain of 100 %, a one-shot sample pad Release) and when no try sounds
+     sustain of 100 %, a one-shot sample pad Release, the End of a synthesized
+     pad, the time of a pitch envelope of 0 semitones) and when no try sounds
      different from the current state.
    - The render cache (`ears::render_cached`) keeps the renders of the stems
      and of the rest in `Agent/Cache` while Sounder runs. Its key is a hash of

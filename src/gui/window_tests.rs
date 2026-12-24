@@ -39,6 +39,7 @@ mod mixer_width;
 mod names;
 mod notes_editor;
 mod pad_editor;
+mod pad_handles;
 mod pad_lights;
 mod pad_mutes;
 #[cfg(target_os = "linux")]
@@ -5530,7 +5531,8 @@ fn a_synth_panel_draws_frames_only_while_its_synth_sounds() {
 
 /// Give the controls inside `area` as (role and label, rectangle), in the
 /// order of the AccessKit tree. Texts are left out: their width follows
-/// their text, but no control may move with it.
+/// their text, but no control may move with it. The handles on the pictures of
+/// a drum pad are left out too: their place is their value.
 fn control_rects(harness: &Harness<'static, SounderApp>, area: Rect) -> Vec<(String, Rect)> {
     use egui::accesskit::Role;
     harness
@@ -5544,6 +5546,7 @@ fn control_rects(harness: &Harness<'static, SounderApp>, area: Rect) -> Vec<(Str
                 node.rect(),
             )
         })
+        .filter(|(name, _)| !name.ends_with(" handle'"))
         .collect()
 }
 

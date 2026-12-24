@@ -5,9 +5,16 @@
 //! the group. A pad can play to the main output of the instrument or to its
 //! own effect chain (see [`DrumMachine::next_frame_pads`]).
 //!
-//! The parameters of pad `p` start at index `p * PAD_PARAMS`. Then the output
-//! volume of the instrument and the mute and the solo of each pad follow (see
-//! [`mute_param`] and [`solo_param`]).
+//! [`pad_param`] gives the index of a pad parameter. The list has the older
+//! parameters of all pads, the output volume of the instrument, the mute and
+//! the solo of each pad (see [`mute_param`] and [`solo_param`]), then the newer
+//! parameters of all pads. So the index of a parameter never changes.
+//!
+//! A pad plays the part of its sample between [`START`] and [`END`], whichever
+//! of the two is the lower one. Both count in the play direction: with
+//! [`REVERSE`], the start is at the last frame of the sample. If both have the
+//! same value, the pad is silent. [`START`], [`END`] and the pitch envelope act
+//! on the next hit: a hit that sounds keeps its values, so a change has no click.
 //!
 //! A pad is silent when its mute is on, or when another pad has a solo and it
 //! has none. The notes of a silent pad do nothing: they do not sound, and they
@@ -20,7 +27,7 @@ use sounder_core::level::db_to_gain;
 use sounder_core::midi::NoteOffsets;
 
 use crate::device::Device;
-use crate::envelope::{Adsr, Stage};
+use crate::envelope::{Adsr, Stage, curve_coefficient};
 use crate::filter::Svf;
 use crate::instrument::{Instrument, velocity_gain};
 use crate::pan::constant_power_pan;
@@ -88,15 +95,32 @@ pub const CHOKE: usize = 21;
 /// A one-shot pad ignores the note end: a synthesized voice releases after
 /// its decay, a sample plays at the sustain level to its end.
 pub const MODE: usize = 22;
+/// Pad parameter: the end position in the sample, from 0 to 1.
+pub const END: usize = 23;
+/// Pad parameter: the pitch at the start of a hit in semitones, added to the
+/// tune. It goes back to the tune in [`PITCH_TIME`].
+pub const PITCH_AMOUNT: usize = 24;
+/// Pad parameter: the time of the pitch envelope in seconds.
+pub const PITCH_TIME: usize = 25;
 
 /// The number of parameters of each pad.
-pub const PAD_PARAMS: usize = 23;
+pub const PAD_PARAMS: usize = 26;
+
+/// The number of the older pad parameters: they are before [`VOLUME`], the
+/// others after the mutes and the solos.
+const OLD_PAD_PARAMS: usize = 23;
+
+/// The number of the newer pad parameters.
+const NEW_PAD_PARAMS: usize = PAD_PARAMS - OLD_PAD_PARAMS;
 
 /// Parameter index: the output volume of the instrument in dB.
-pub const VOLUME: usize = PADS * PAD_PARAMS;
+pub const VOLUME: usize = PADS * OLD_PAD_PARAMS;
+
+/// The index of the first of the newer pad parameters.
+const NEW_PARAMS: usize = VOLUME + 1 + 2 * PADS;
 
 /// The number of parameters.
-pub const PARAM_COUNT: usize = VOLUME + 1 + 2 * PADS;
+pub const PARAM_COUNT: usize = NEW_PARAMS + PADS * NEW_PAD_PARAMS;
 
 /// The names of the pad voices.
 pub const VOICE_NAMES: [&str; 10] = [
@@ -156,8 +180,11 @@ const DEFAULT_TUNES: [f32; PADS] = [
     0.0, 0.0, 0.0, 0.0, 3.0, -5.0, 0.0, -2.0, 0.0, 0.0, 0.0, 2.0, 4.0, 0.0, 7.0, -3.0,
 ];
 
-/// The fade before the sample end, in seconds. A sample that does not end in silence has no click.
+/// The fade before the end of the part of the sample, in seconds. A part that does not end in silence has no click.
 const END_FADE_SECONDS: f32 = 0.002;
+
+/// The pitch envelope ends under this change in octaves (0.1 cent).
+const BEND_END: f32 = 1e-4;
 
 /// The length of the volume ramp in seconds.
 const VOLUME_RAMP_SECONDS: f32 = 0.02;
@@ -236,7 +263,30 @@ impl Voice {
 
 /// Give the index of parameter `param` (for example [`TUNE`]) of pad `pad`.
 pub const fn pad_param(pad: usize, param: usize) -> usize {
-    pad * PAD_PARAMS + param
+    if param < OLD_PAD_PARAMS {
+        pad * OLD_PAD_PARAMS + param
+    } else {
+        NEW_PARAMS + pad * NEW_PAD_PARAMS + param - OLD_PAD_PARAMS
+    }
+}
+
+/// Give the pad and the pad parameter (for example [`TUNE`]) of parameter
+/// `index`: the inverse of [`pad_param`]. `None` for [`VOLUME`], a mute and a solo.
+pub const fn split_pad_param(index: usize) -> Option<(usize, usize)> {
+    if index < VOLUME {
+        Some((index / OLD_PAD_PARAMS, index % OLD_PAD_PARAMS))
+    } else if index >= NEW_PARAMS && index < PARAM_COUNT {
+        let new = index - NEW_PARAMS;
+        Some((new / NEW_PAD_PARAMS, OLD_PAD_PARAMS + new % NEW_PAD_PARAMS))
+    } else {
+        None
+    }
+}
+
+/// Give the values of the parameters of pad `pad` in the order of the pad
+/// parameters. `values` has a value for each parameter of the drum machine.
+fn pad_values(values: &[f32; PARAM_COUNT], pad: usize) -> [f32; PAD_PARAMS] {
+    std::array::from_fn(|param| values[pad_param(pad, param)])
 }
 
 /// Give the index of the mute parameter (0 or 1) of pad `pad`.
@@ -252,14 +302,19 @@ pub const fn solo_param(pad: usize) -> usize {
     mute_param(pad) + 1
 }
 
+/// Tell if parameter `index` is the mute or the solo of a pad.
+pub const fn is_pad_mute(index: usize) -> bool {
+    index > VOLUME && index < NEW_PARAMS
+}
+
 /// Give the pad of parameter `index`, or `None` for [`VOLUME`].
 pub const fn pad_of_param(index: usize) -> Option<usize> {
-    if index < VOLUME {
-        Some(index / PAD_PARAMS)
-    } else if index > VOLUME && index < PARAM_COUNT {
-        Some((index - VOLUME - 1) / 2)
-    } else {
-        None
+    if is_pad_mute(index) {
+        return Some((index - VOLUME - 1) / 2);
+    }
+    match split_pad_param(index) {
+        Some((pad, _)) => Some(pad),
+        None => None,
     }
 }
 
@@ -303,12 +358,18 @@ impl PadMutes {
 pub fn params() -> &'static [ParamInfo] {
     static PARAMS: LazyLock<Vec<ParamInfo>> = LazyLock::new(|| {
         let mut list = Vec::with_capacity(PARAM_COUNT);
-        for (pad, voice) in DEFAULT_VOICES.into_iter().enumerate() {
-            for info in pad_params(pad, voice) {
-                let name: &'static str = Box::leak(format!("Pad {} {}", pad + 1, info.name).into());
-                list.push(ParamInfo { name, ..info });
+        let add = |list: &mut Vec<ParamInfo>, new: bool| {
+            for (pad, voice) in DEFAULT_VOICES.into_iter().enumerate() {
+                let infos = pad_params(pad, voice);
+                let (old, newer) = infos.split_at(OLD_PAD_PARAMS);
+                for info in if new { newer } else { old } {
+                    let name = format!("Pad {} {}", pad + 1, info.name);
+                    let name: &'static str = Box::leak(name.into());
+                    list.push(ParamInfo { name, ..*info });
+                }
             }
-        }
+        };
+        add(&mut list, false);
         // -6 dB: all pads together stay below full scale in most patterns.
         list.push(ParamInfo::linear(
             "Volume",
@@ -323,6 +384,7 @@ pub fn params() -> &'static [ParamInfo] {
                 list.push(ParamInfo::stepped(name, &OFF_ON, 0));
             }
         }
+        add(&mut list, true);
         list
     });
     &PARAMS
@@ -365,6 +427,9 @@ fn pad_params(pad: usize, voice: Voice) -> [ParamInfo; PAD_PARAMS] {
             if matches!(pad, 6 | 8 | 10) { 1 } else { 0 },
         ),
         ParamInfo::stepped("Mode", &MODE_NAMES, 0),
+        ParamInfo::linear("End", 0.0, 1.0, 1.0, Unit::Percent),
+        ParamInfo::linear("Pitch envelope", -48.0, 48.0, 0.0, Unit::Semitones),
+        ParamInfo::log("Pitch envelope time", 0.005, 2.0, 0.1, Unit::Seconds),
     ]
 }
 
@@ -374,7 +439,6 @@ struct Pad {
     voice: Voice,
     /// The speed factor from the tune.
     speed: f32,
-    start: f32,
     tone: f32,
     filter: u8,
     cutoff: f32,
@@ -402,7 +466,6 @@ impl Pad {
         Self {
             voice: Voice::from_value(values[VOICE]),
             speed: 2.0_f32.powf(values[TUNE] / 12.0),
-            start: values[START],
             tone: values[TONE],
             filter: step(FILTER) as u8,
             cutoff: values[CUTOFF],
@@ -470,6 +533,12 @@ struct DrumVoice {
     age: u64,
     /// The read position in the sample, in frames.
     position: f64,
+    /// The first and the last position that the hit plays, in frames.
+    part: (f64, f64),
+    /// The change of the pitch envelope now, in octaves. 0 after its end.
+    bend: f32,
+    /// The factor of `bend` for each sample.
+    bend_coefficient: f32,
     synth: SynthState,
     /// The pad filter for the left and the right channel.
     filters: [Svf; 2],
@@ -541,6 +610,9 @@ impl DrumMachine {
             held: false,
             age: 0,
             position: 0.0,
+            part: (0.0, 0.0),
+            bend: 0.0,
+            bend_coefficient: 0.0,
             synth: SynthState::default(),
             filters: [Svf::new(); 2],
             offsets: NoteOffsets::default(),
@@ -550,7 +622,7 @@ impl DrumMachine {
         let ramp = SmoothedValue::ramp_samples_for(VOLUME_RAMP_SECONDS, sample_rate);
         let mut machine = Self {
             sample_rate,
-            pads: std::array::from_fn(|pad| Pad::new(&params[pad_param(pad, 0)..][..PAD_PARAMS])),
+            pads: std::array::from_fn(|pad| Pad::new(&pad_values(&params, pad))),
             silent: PadMutes::of(&params).silent(),
             samples,
             note_map: [None; 128],
@@ -632,10 +704,11 @@ impl DrumMachine {
                 (0..VOICES).min_by_key(|&i| self.voices[i].age)
             })
             .unwrap_or(0);
-        let p = &self.params[pad_param(pad, 0)..][..PAD_PARAMS];
+        let p = &pad_values(&self.params, pad);
         let gain = velocity_gain(velocity);
         let frames = self.samples[pad].as_ref().map_or(0, |s| s.frames()) as f64;
-        let start = f64::from(settings.start) * frames;
+        let start = f64::from(p[START].min(p[END])) * frames;
+        let end = f64::from(p[START].max(p[END])) * frames;
         let voice = &mut self.voices[index];
         voice.pad = pad;
         voice.offsets = offsets;
@@ -649,11 +722,16 @@ impl DrumMachine {
             2.0_f32.powf(settings.velocity_filter * VELOCITY_FILTER_OCTAVES * (gain - 1.0));
         voice.held = true;
         voice.age = self.clock;
-        voice.position = if settings.reverse {
-            (frames - 1.0 - start).max(0.0)
+        // The limit is only at the end of the hit: a hit whose direction
+        // changes can go back to the sample start.
+        (voice.position, voice.part) = if settings.reverse {
+            let position = (frames - 1.0 - start).max(0.0);
+            (position, (frames - end, frames - 1.0))
         } else {
-            start
+            (start, (0.0, end - 1.0))
         };
+        voice.bend = p[PITCH_AMOUNT] / 12.0;
+        voice.bend_coefficient = curve_coefficient(p[PITCH_TIME], self.sample_rate);
         voice.synth = SynthState::default();
         voice.filters = [Svf::new(); 2];
         let pitch_drop_seconds = match settings.voice {
@@ -784,20 +862,26 @@ impl DrumMachine {
                 // end, so its release starts after the decay. A sample plays to its end.
                 voice.amp.gate_off();
             }
-            let speed = pad.speed * voice.speed;
+            let mut speed = pad.speed * voice.speed;
+            if voice.bend != 0.0 {
+                speed *= voice.bend.exp2();
+                voice.bend *= voice.bend_coefficient;
+                if voice.bend.abs() < BEND_END {
+                    voice.bend = 0.0;
+                }
+            }
             let (mut left, mut right) = if pad.voice == Voice::Sample {
                 let Some(sample) = &self.samples[voice.pad] else {
                     voice.amp.reset();
                     continue;
                 };
-                let frames = sample.frames() as f64;
                 let remaining = if pad.reverse {
-                    voice.position
+                    voice.position - voice.part.0
                 } else {
-                    frames - 1.0 - voice.position
+                    voice.part.1 - voice.position
                 };
                 if remaining <= 0.0 {
-                    // The sample ended. The end fade already brought the level to 0.
+                    // The part ended. The end fade already brought the level to 0.
                     voice.amp.reset();
                     continue;
                 }
@@ -928,14 +1012,13 @@ impl Device for DrumMachine {
             self.volume.set_target(db_to_gain(self.params[VOLUME]));
             return;
         }
-        if index > VOLUME {
+        let Some((pad, param)) = split_pad_param(index) else {
             self.update_silent();
             return;
-        }
-        let pad = index / PAD_PARAMS;
-        let values = &self.params[pad_param(pad, 0)..][..PAD_PARAMS];
+        };
+        let values = &pad_values(&self.params, pad);
         self.pads[pad] = Pad::new(values);
-        match index % PAD_PARAMS {
+        match param {
             NOTE => self.update_note_map(),
             ATTACK | DECAY | SUSTAIN | RELEASE => {
                 for voice in self.voices.iter_mut().filter(|v| v.pad == pad) {
@@ -1308,12 +1391,175 @@ mod tests {
         assert_eq!(VOLUME, 368, "the older indices stay");
         assert_eq!(list[mute_param(0)].name, "Pad 1 Mute");
         assert_eq!(list[solo_param(15)].name, "Pad 16 Solo");
-        assert_eq!(solo_param(15) + 1, PARAM_COUNT);
+        assert_eq!(solo_param(15), 400, "the older indices stay");
         assert_eq!(list[mute_param(3)].format(1.0), "On");
         assert_eq!(pad_of_param(pad_param(4, TUNE)), Some(4));
         assert_eq!(pad_of_param(VOLUME), None);
         assert_eq!(pad_of_param(solo_param(4)), Some(4));
         assert_eq!(pad_of_param(PARAM_COUNT), None);
+    }
+
+    /// The migration to project format 31 (`sounder-model`) uses this order.
+    #[test]
+    fn the_newer_pad_params_come_after_the_solos() {
+        let list = params();
+        assert_eq!(list.len(), PARAM_COUNT);
+        let names: Vec<&str> = list[401..405].iter().map(|info| info.name).collect();
+        let expected = [
+            "Pad 1 End",
+            "Pad 1 Pitch envelope",
+            "Pad 1 Pitch envelope time",
+            "Pad 2 End",
+        ];
+        assert_eq!(names, expected);
+        let defaults: Vec<f32> = list[401..404].iter().map(|info| info.default).collect();
+        assert_eq!(
+            defaults,
+            [1.0, 0.0, 0.1],
+            "the migration has the same values"
+        );
+        for (index, info) in list.iter().enumerate() {
+            let pad = pad_of_param(index).map(|pad| format!("Pad {} ", pad + 1));
+            assert_eq!(pad.is_none(), index == VOLUME);
+            assert!(info.name.starts_with(pad.as_deref().unwrap_or("Volume")));
+            if let Some((pad, param)) = split_pad_param(index) {
+                assert_eq!(pad_param(pad, param), index);
+            }
+        }
+        assert_eq!(split_pad_param(mute_param(2)), None);
+        assert_eq!(split_pad_param(VOLUME), None);
+        assert_eq!(split_pad_param(PARAM_COUNT), None);
+    }
+
+    /// Render a hit of pad 1 with a ramp of 48000 frames from 0.2 to 0.7 as
+    /// its sample, so a level tells the place in the sample.
+    fn ramp_hit(changes: &[(usize, f32)]) -> Vec<f32> {
+        let ramp = (0..48_000).map(|n| 0.2 + n as f32 / 96_000.0).collect();
+        let mut samples: [Option<Arc<AudioBuffer>>; PADS] = Default::default();
+        samples[0] = Some(Arc::new(AudioBuffer::new(48_000, vec![ramp])));
+        let mut values = defaults(params());
+        for (param, value) in [(VOICE, Voice::Sample.value()), (SUSTAIN, 1.0)]
+            .iter()
+            .chain(changes)
+        {
+            values[pad_param(0, *param)] = *value;
+        }
+        let mut machine = DrumMachine::new(RATE, &values, samples);
+        machine.note_on(36, 127);
+        let mut out = Vec::new();
+        while machine.active_voices() > 0 && out.len() < 100_000 {
+            out.push(machine.next_frame().0);
+        }
+        out
+    }
+
+    #[test]
+    fn a_pad_plays_the_part_between_the_start_and_the_end() {
+        let full = ramp_hit(&[]);
+        let part = ramp_hit(&[(START, 0.25), (END, 0.5)]);
+        assert!((part.len() as i32 - 12_000).abs() <= 1, "{}", part.len());
+        for at in [2_000, 6_000, 11_000] {
+            assert!((part[at] - full[12_000 + at]).abs() < 1e-5, "{at}");
+        }
+        // The start is the first sound, also in reverse.
+        let back = ramp_hit(&[(REVERSE, 1.0), (START, 0.25), (END, 0.5)]);
+        assert!((back.len() as i32 - 12_000).abs() <= 1, "{}", back.len());
+        let full_back = ramp_hit(&[(REVERSE, 1.0)]);
+        for at in [2_000, 6_000, 11_000] {
+            assert!((back[at] - full_back[12_000 + at]).abs() < 1e-5, "{at}");
+        }
+        // The order of the two does not matter, and an empty part is silent.
+        for reverse in [0.0, 1.0] {
+            let swapped = ramp_hit(&[(REVERSE, reverse), (START, 0.5), (END, 0.25)]);
+            assert_eq!(swapped, if reverse > 0.0 { &back } else { &part }.clone());
+            for place in [0.0, 0.4, 1.0] {
+                let empty = ramp_hit(&[(REVERSE, reverse), (START, place), (END, place)]);
+                assert!(empty.iter().all(|x| *x == 0.0), "{place}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_part_has_no_click() {
+        for changes in [
+            vec![(END, 0.3)],
+            vec![(END, 0.3), (REVERSE, 1.0)],
+            vec![(END, 0.3), (TUNE, 12.0)],
+            vec![(END, 0.3), (PITCH_AMOUNT, -12.0), (PITCH_TIME, 1.0)],
+        ] {
+            let out = ramp_hit(&changes);
+            let last = out[out.len() - 2_000..].windows(2);
+            let step = last.map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            // The fade of 96 frames makes the steps small.
+            assert!(step < 0.02, "{changes:?}: {step}");
+            assert!(out[out.len() - 2].abs() < 0.02, "{changes:?}");
+        }
+    }
+
+    /// A change of the start, the end or the pitch envelope acts on the next hit.
+    #[test]
+    fn a_hit_that_sounds_keeps_its_part() {
+        let play = |change: bool| {
+            let mut machine = tone_machine(1.0);
+            machine.note_on(36, 127);
+            let mut out = render(&mut machine, 4_800).0;
+            if change {
+                for (param, value) in [(START, 0.8), (END, 0.01), (PITCH_AMOUNT, 24.0)] {
+                    machine.set_param(pad_param(0, param), value);
+                }
+            }
+            out.extend(render(&mut machine, 48_000).0);
+            out
+        };
+        assert_eq!(play(false), play(true));
+    }
+
+    #[test]
+    fn the_pitch_envelope_starts_at_its_amount_and_ends_at_the_tune() {
+        for amount in [12.0, -12.0] {
+            let mut machine = tone_machine(2.0);
+            machine.set_param(pad_param(0, SUSTAIN), 1.0);
+            machine.set_param(pad_param(0, PITCH_AMOUNT), amount);
+            machine.set_param(pad_param(0, PITCH_TIME), 2.0);
+            machine.note_on(36, 127);
+            let start = render(&mut machine, 1_440).0;
+            let pitch = crate::analysis::detect_pitch(&start, RATE).unwrap();
+            let expected = 440.0 * (amount / 12.0).exp2();
+            assert!((pitch / expected).log2().abs() < 0.12, "{amount}: {pitch}");
+
+            let mut machine = tone_machine(2.0);
+            machine.set_param(pad_param(0, PITCH_AMOUNT), amount);
+            machine.set_param(pad_param(0, PITCH_TIME), 0.05);
+            machine.note_on(36, 127);
+            render(&mut machine, 4_800);
+            assert_eq!(
+                machine.voices[0].bend, 0.0,
+                "it costs nothing after its end"
+            );
+            let end = render(&mut machine, 9_600).0;
+            let pitch = crate::analysis::detect_pitch(&end, RATE).unwrap();
+            assert!((pitch / 440.0 - 1.0).abs() < 0.01, "{amount}: {pitch}");
+        }
+    }
+
+    /// The synthesized voices follow the pitch envelope, and the highest
+    /// values stay finite.
+    #[test]
+    fn each_synthesized_voice_follows_the_pitch_envelope() {
+        for voice in Voice::ALL.into_iter().skip(1) {
+            let play = |amount: f32, tune: f32| {
+                let mut machine = machine();
+                machine.set_param(pad_param(0, VOICE), voice.value());
+                machine.set_param(pad_param(0, TUNE), tune);
+                machine.set_param(pad_param(0, PITCH_AMOUNT), amount);
+                machine.note_on(36, 127);
+                render(&mut machine, 9_600).0
+            };
+            let same = play(24.0, 0.0) == play(0.0, 0.0);
+            assert_eq!(same, voice == Voice::Noise, "{voice:?}");
+            let loudest = play(48.0, 24.0).iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+            assert!(loudest.is_finite() && loudest < 4.0, "{voice:?}: {loudest}");
+        }
     }
 
     #[test]

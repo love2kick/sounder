@@ -25,6 +25,7 @@ use crate::controller::{ClipRef, Controller, LearnTarget, PadUse, Place};
 use crate::gui::info::Hint;
 
 mod pad_editor;
+mod pad_handles;
 
 /// The size of a pad button in the device panel.
 const PAD_SIZE: Vec2 = Vec2::new(72.0, 44.0);

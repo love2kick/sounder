@@ -679,15 +679,8 @@ pub(super) fn store_instrument_param(
         .get(index)
         .ok_or_else(|| format!("Parameter {} is gone. Select another parameter.", index + 1))?;
     let value = info.clamp(value);
-    if instrument.plugin.is_none() && instrument.params.len() <= index {
-        // A built-in instrument of an older project has fewer parameters:
-        // the new ones start at their default values.
-        let missing = all[instrument.params.len()..].iter().map(|i| i.default);
-        instrument.params.extend(missing);
-    }
-    if let Some(stored) = instrument.params.get_mut(index) {
-        *stored = value;
-    }
+    let all = instrument.plugin.is_none().then_some(all);
+    super::devices::store_value(&mut instrument.params, all, index, value);
     if instrument.kind == InstrumentKind::Rack {
         super::racks::apply_macro_to(
             project,

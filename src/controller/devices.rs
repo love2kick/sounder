@@ -5,6 +5,7 @@
 //! lookahead) makes a new render graph. Other parameter changes and the
 //! bypass go through the command queue.
 
+use sounder_dsp::ParamInfo;
 use sounder_dsp::param::defaults;
 use sounder_engine::{
     ChannelTarget, Command, DeviceId, DeviceKind, device_params, model_params,
@@ -558,6 +559,31 @@ impl Controller {
     }
 }
 
+/// Write `value` to parameter `index` of the list `params` of the model.
+///
+/// `all` has the parameters of a built-in device or instrument, `None` for a
+/// plugin. A built-in one of an older project has fewer values: the new ones
+/// start at their default values, so the write is not lost.
+pub(super) fn store_value(
+    params: &mut Vec<f32>,
+    all: Option<&[ParamInfo]>,
+    index: usize,
+    value: f32,
+) {
+    if let Some(all) = all.filter(|all| (params.len()..all.len()).contains(&index)) {
+        params.extend(all[params.len()..].iter().map(|i| i.default));
+    }
+    if let Some(stored) = params.get_mut(index) {
+        *stored = value;
+    }
+}
+
+/// Write `value` to parameter `index` of `device` (see [`store_value`]).
+pub(super) fn store_device_value(device: &mut DeviceModel, index: usize, value: f32) {
+    let all = device.plugin.is_none().then(|| model_params(device));
+    store_value(&mut device.params, all, index, value);
+}
+
 /// Set parameter `index` of device `id` in `project`, and the parameters
 /// that it controls as a rack macro. Give the clamped value.
 pub(super) fn store_device_param(
@@ -574,19 +600,7 @@ pub(super) fn store_device_param(
         .get(index)
         .ok_or_else(|| format!("The {} has no parameter {}.", device.name(), index + 1))?;
     let value = info.clamp(value);
-    if device.plugin.is_none() && device.params.len() <= index {
-        // A device of an older project has fewer parameters: the new ones
-        // start at their default values.
-        let all = model_params(device);
-        let missing: Vec<f32> = all[device.params.len()..]
-            .iter()
-            .map(|i| i.default)
-            .collect();
-        device.params.extend(missing);
-    }
-    if let Some(stored) = device.params.get_mut(index) {
-        *stored = value;
-    }
+    store_device_value(device, index, value);
     if kind.is_rack() {
         super::racks::apply_macro_to(project, sounder_model::RackOwner::Device(id), index, value);
     }

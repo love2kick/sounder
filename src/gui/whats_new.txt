@@ -1,5 +1,6 @@
 Sounder 0.5.0 (2026-12-23)
 Drum machine: click a pad to see its sound as a waveform and a spectrogram. Turn its level, decay, filter or effects next to it: the picture follows.
+Drum machine: drag the handles on the picture of a pad: the start and the end of the sample, "A", "D" and "R" of the envelope, the line of the filter cutoff. New: End and a pitch envelope for each pad.
 Arrangement, Session, mixer: right-click a track → "Add instrument…" (or Ctrl+Alt+I). Type a part of a name, for example "bass" or "supernova pad", and press Enter: the new track is next to the current track, in the same group.
 "Add instrument": press Space on a sound (or click "▶") to hear it in the song. Play it with the keys A to L. Enter keeps it, Esc takes it back.
 Browser: turn on "Preview" and click presets to hear them in the song. "Keep" keeps the sound in one undo step, "Back" gives the old sound back.

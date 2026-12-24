@@ -3,7 +3,8 @@
 //!
 //! The pictures show the real render of the pad (see
 //! [`Controller::pad_picture`]). A worker thread makes them: the last
-//! picture stays until the new one is ready.
+//! picture stays until the new one is ready. The handles on the pictures are
+//! in [`super::pad_handles`].
 
 use eframe::egui::{
     self, Align2, Button, Color32, ColorImage, Id, Mesh, Pos2, Rect, RichText, Sense, Stroke,
@@ -11,8 +12,9 @@ use eframe::egui::{
 };
 use sounder_dsp::ParamInfo;
 use sounder_dsp::drums::{
-    self, ATTACK, CUTOFF, DECAY, FILTER, MODE, OUTPUT, PAD_PARAMS, PadMutes, RELEASE, RESONANCE,
-    REVERSE, SEND, SEND_TO, START, SUSTAIN, TONE, TUNE, VELOCITY_FILTER, VOICE, Voice, pad_param,
+    self, ATTACK, CUTOFF, DECAY, END, FILTER, MODE, OUTPUT, PAD_PARAMS, PITCH_AMOUNT, PITCH_TIME,
+    PadMutes, RELEASE, RESONANCE, REVERSE, SEND, SEND_TO, START, SUSTAIN, TONE, TUNE,
+    VELOCITY_FILTER, VOICE, Voice, pad_param,
 };
 use sounder_dsp::spectrogram::{Spectrogram, place_of};
 use sounder_engine::TrackId;
@@ -24,6 +26,7 @@ use super::super::params::{self, Knobs, ParamTarget, Section};
 use super::super::theme::Palette;
 use super::super::track_controls::{MUTE_COLOR, SOLO_COLOR};
 use super::super::{dnd, label_font, label_mono, layouts, racks};
+use super::pad_handles::{self, Handles, STRIP_MARGIN};
 use crate::controller::{Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 use crate::pad_picture::PadPicture;
@@ -34,7 +37,7 @@ const KNOB_SCALE: f32 = 0.9;
 
 /// The knobs, the groups and the width in points of a row of controls.
 ///
-/// A wide row has Level, Sound, Drive and Sample, a narrow one has the first
+/// A wide row has Level, Sound, Drive and Pitch envelope, a narrow one has the first
 /// three. So the main controls take two rows or three rows.
 const WIDE_ROW: f32 = row_width(8.0, 4.0);
 const NARROW_ROW: f32 = row_width(6.0, 3.0);
@@ -69,7 +72,10 @@ const SWITCH_SIZE: Vec2 = Vec2::new(22.0, 0.0);
 /// The width of the frequency numbers at the left of the pictures in points.
 const AXIS_WIDTH: f32 = 24.0;
 
-/// The part of the picture height that the waveform takes.
+/// The height of the strip with the whole sample in points.
+const STRIP_HEIGHT: f32 = 22.0;
+
+/// The part of the height below the strip that the waveform takes.
 const WAVE_PART: f32 = 0.4;
 
 /// The frequencies with a line and a number.
@@ -117,13 +123,15 @@ struct Editor<'a> {
     track: TrackId,
     pad: usize,
     instrument: &'a InstrumentModel,
+    /// The pad parameters without the pad number in the names.
+    infos: &'a [ParamInfo],
     /// The values of the pad parameters, then the volume of the drum machine.
     values: Vec<f32>,
 }
 
 /// Tell why pad parameter `param` does nothing with the pad values `values`,
 /// or give `None` if it changes the sound.
-fn no_effect(values: &[f32], param: usize) -> Option<&'static str> {
+pub(super) fn no_effect(values: &[f32], param: usize) -> Option<&'static str> {
     let voice = Voice::from_value(values[VOICE]);
     let sample = voice == Voice::Sample;
     match param {
@@ -133,12 +141,20 @@ fn no_effect(values: &[f32], param: usize) -> Option<&'static str> {
         TONE if matches!(voice, Voice::Rim | Voice::Noise) => {
             Some("Tone does nothing now: this voice has no tone.")
         }
-        TUNE if voice == Voice::Noise => {
-            Some("Tune does nothing now: the voice \"Noise\" has no pitch.")
+        TUNE | PITCH_AMOUNT | PITCH_TIME if voice == Voice::Noise => {
+            Some("This does nothing now: the voice \"Noise\" has no pitch.")
         }
-        START | REVERSE if !sample => Some(
-            "This does nothing now: only a sample has a start and a direction. Select the voice \
-             \"Sample\" first.",
+        PITCH_TIME if values[PITCH_AMOUNT] == 0.0 => {
+            Some("This does nothing now: the amount of the pitch envelope is 0. Turn Amount first.")
+        }
+        START | END | REVERSE if !sample => Some(
+            "This does nothing now: only a sample has a start, an end and a direction. Select the \
+             voice \"Sample\" first.",
+        ),
+        // The pitch and the drum part of the snare and the rim follow the decay.
+        DECAY if values[SUSTAIN] >= 1.0 && !matches!(voice, Voice::Snare | Voice::Rim) => Some(
+            "Decay does nothing now: at Sustain 100 % the level does not fall. Turn down \
+             Sustain first.",
         ),
         CUTOFF | RESONANCE | VELOCITY_FILTER if values[FILTER] < 0.5 => {
             Some("This does nothing now: the filter is off. Select a filter type first.")
@@ -163,6 +179,8 @@ fn short_label(param: usize, name: &'static str) -> &'static str {
     match param {
         drums::VELOCITY_LEVEL => "Velocity",
         VELOCITY_FILTER => "To filter",
+        PITCH_AMOUNT => "Amount",
+        PITCH_TIME => "Time",
         _ => name,
     }
 }
@@ -220,6 +238,7 @@ pub(super) fn show(
         track,
         pad,
         instrument,
+        infos: &pad_infos,
         values: values.clone(),
     };
     let beside = picture_width(room.x);
@@ -360,13 +379,13 @@ fn show_group<L, A>(
                 ui.spacing_mut().item_spacing.x = CELL_GAP;
                 for &param in *line {
                     // The names of pad 1 without "Pad 1 ".
-                    let name = infos[param].name.splitn(3, ' ').nth(2);
-                    match name.filter(|_| param < PAD_PARAMS) {
-                        Some(name) => {
-                            knobs.control_labeled(ui, param, short_label(param, name), actions)
-                        }
-                        None => knobs.control(ui, param, "", actions),
-                    };
+                    if param < PAD_PARAMS {
+                        let name = infos[pad_param(0, param)].name;
+                        let name = name.splitn(3, ' ').nth(2).unwrap_or(name);
+                        knobs.control_labeled(ui, param, short_label(param, name), actions);
+                    } else {
+                        knobs.control(ui, param, "", actions);
+                    }
                 }
             });
         }
@@ -377,30 +396,54 @@ fn show_group<L, A>(
     });
 }
 
-/// The places of the two pictures. Both have the same time axis.
+/// The places of the two pictures and of the strip with the whole sample. The
+/// two pictures have the same time axis.
 #[derive(Debug, Clone, Copy)]
-struct Plot {
-    wave: Rect,
-    spectrogram: Rect,
+pub(super) struct Plot {
+    /// The whole sample, without the room for the handles at its sides.
+    pub strip: Option<Rect>,
+    pub wave: Rect,
+    pub spectrogram: Rect,
+    /// The length of the time axis in seconds.
+    pub seconds: f64,
 }
 
 impl Plot {
-    /// Divide `rect`: the numbers of the axes at the left and at the bottom.
-    fn new(rect: Rect, text_height: f32) -> Self {
-        let area = Rect::from_min_max(
+    /// Divide `rect`: the numbers of the axes at the left and at the bottom,
+    /// and the strip at the top if `strip` is `true`.
+    pub fn new(rect: Rect, text_height: f32, strip: bool) -> Self {
+        let mut area = Rect::from_min_max(
             rect.min + vec2(AXIS_WIDTH, 0.0),
             rect.max - vec2(0.0, text_height),
         );
+        let strip = strip.then(|| {
+            let strip = area.with_max_y(area.top() + STRIP_HEIGHT);
+            area.min.y = strip.bottom() + 3.0;
+            strip.shrink2(vec2(STRIP_MARGIN, 0.0))
+        });
         let split = (area.top() + area.height() * WAVE_PART).round();
         Self {
+            strip,
             wave: area.with_max_y(split - 1.0),
             spectrogram: area.with_min_y(split + 1.0),
+            seconds: 1.0,
         }
     }
 
-    /// Give the x of a part of the time axis, from 0 to 1.
-    fn x(&self, part: f64) -> f32 {
-        self.wave.left() + part as f32 * self.wave.width()
+    /// Give the x of a time in seconds.
+    pub fn x(&self, time: f64) -> f32 {
+        self.wave.left() + (time / self.seconds) as f32 * self.wave.width()
+    }
+
+    /// Give the time in seconds at `x`.
+    pub fn time(&self, x: f32) -> f64 {
+        f64::from((x - self.wave.left()) / self.wave.width()) * self.seconds
+    }
+
+    /// Give the part of `rect` that a picture of `seconds` takes. It can be
+    /// wider than `rect` while a drag keeps the time axis.
+    fn part(&self, rect: Rect, seconds: f64) -> Rect {
+        rect.with_max_x(self.x(seconds))
     }
 }
 
@@ -507,7 +550,9 @@ impl Editor<'_> {
         );
         let palette = Palette::of_ui(ui);
         let font = label_font(ui.style());
-        let plot = Plot::new(rect, font.size + 4.0);
+        let has_picture = !self.button_in_picture();
+        let strip = has_picture && pad_handles::has_strip(&self.values);
+        let mut plot = Plot::new(rect, font.size + 4.0, strip);
         let painter = ui.painter_at(rect);
         painter.rect_filled(plot.wave, 0.0, palette.lane);
         painter.rect_filled(plot.spectrogram, 0.0, palette.heat[0]);
@@ -520,20 +565,37 @@ impl Editor<'_> {
             self.no_sample(ui, rect.with_min_x(plot.wave.left()), problem, actions);
             return;
         }
+        let mut shaping = None;
         if let Some((key, picture)) = self.controller.pad_picture(track, pad) {
             let texture = spectrogram_texture(ui, track, (key, palette.theme), || {
                 spectrogram_image(&picture.spectrogram, &palette.heat)
             });
-            painter.image(
+            let handles = Handles {
+                id: Id::unique(("drum-pad-handles", track.0)),
+                pad,
+                infos: self.infos,
+                values: &self.values,
+            };
+            plot.seconds = handles.seconds(ui, picture.seconds);
+            painter.with_clip_rect(plot.spectrogram).image(
                 texture.id(),
-                plot.spectrogram,
+                plot.part(plot.spectrogram, picture.seconds),
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                 Color32::WHITE,
             );
-            let zoom = paint_wave(ui, &painter, plot.wave, &picture, palette.note);
-            self.time_axis(ui, &painter, &plot, picture.seconds);
-            self.facts(ui, &painter, &plot, &picture, zoom);
+            let zoom = wave_zoom(picture.peak);
+            paint_columns(
+                &painter.with_clip_rect(plot.wave),
+                plot.part(plot.wave, picture.seconds),
+                &picture.wave,
+                (zoom, false),
+                palette.note,
+            );
+            self.time_axis(ui, &painter, &plot);
+            handles.strip(&painter, &plot, &picture.sample, &palette);
+            self.facts(ui, &painter, &plot, &picture, handles.attack_left(&plot));
             self.play_line(ui, &painter, &plot, &picture);
+            shaping = Some((handles, picture.length));
         }
         let line = Stroke::new(palette.line_width, palette.text.gamma_multiply(0.3));
         for (hz, text) in MARKS {
@@ -546,8 +608,15 @@ impl Editor<'_> {
         response.hint(
             "The sound of one hit with the velocity 100: the waveform and the spectrogram (time \
              to the right, frequency up, bright is loud). It has the settings of the pad, its \
-             effects and the volume of the kit. Drop a sample here to load it.",
+             effects and the volume of the kit. Drag the handles to shape it. Drop a sample here \
+             to load it.",
         );
+        // The handles are over the lines and take the pointer before the pictures.
+        if let Some((handles, length)) = shaping {
+            handles.show(ui, &painter, &plot, length, |param, value| {
+                actions.push(Action::InstrumentParam(track, pad_param(pad, param), value));
+            });
+        }
     }
 
     /// Tell why the pad has no picture, with the button that loads a sample.
@@ -568,11 +637,11 @@ impl Editor<'_> {
     }
 
     /// Paint the numbers of the time axis.
-    fn time_axis(&self, ui: &Ui, painter: &egui::Painter, plot: &Plot, seconds: f64) {
+    fn time_axis(&self, ui: &Ui, painter: &egui::Painter, plot: &Plot) {
         let palette = Palette::of_ui(ui);
         let line = Stroke::new(palette.line_width, palette.text.gamma_multiply(0.2));
-        for (time, text) in time_marks(seconds) {
-            let x = plot.x(time / seconds);
+        for (time, text) in time_marks(plot.seconds) {
+            let x = plot.x(time);
             let at = Pos2::new(x, plot.spectrogram.bottom() + 2.0);
             let align = if time <= 0.0 {
                 Align2::LEFT_TOP
@@ -588,20 +657,25 @@ impl Editor<'_> {
     }
 
     /// Paint the length and the peak level, the zoom of a quiet waveform and
-    /// the plugins that the picture does not have.
+    /// the plugins that the picture does not have. The texts at the top right
+    /// go to the left of the attack handle at `attack` if it is there.
     fn facts(
         &self,
         ui: &Ui,
         painter: &egui::Painter,
         plot: &Plot,
         picture: &PadPicture,
-        zoom: f32,
+        attack: f32,
     ) {
         let palette = Palette::of_ui(ui);
         let mono = label_mono(ui.style());
         let tag = |at: Pos2, align: Align2, text: String, font, color| {
             let galley = painter.layout_no_wrap(text, font, color);
-            let place = align.anchor_size(at, galley.size());
+            let mut place = align.anchor_size(at, galley.size());
+            if align == Align2::RIGHT_TOP && attack < place.right() && attack + 20.0 > place.left()
+            {
+                place = place.translate(vec2(attack - 4.0 - place.right(), 0.0));
+            }
             painter.rect_filled(place.expand2(vec2(3.0, 1.0)), 2.0, palette.lane);
             painter.galley(place.min, galley, color);
         };
@@ -618,11 +692,6 @@ impl Editor<'_> {
             tag(corner, Align2::RIGHT_TOP, facts_text(picture), mono, color);
         }
         let font = label_font(ui.style());
-        if zoom > 1.0 {
-            let at = plot.wave.left_top() + vec2(5.0, 3.0);
-            let text = format!("× {zoom}");
-            tag(at, Align2::LEFT_TOP, text, font.clone(), palette.text);
-        }
         let plugins = self.controller.pad_plugins(self.track, self.pad);
         if !plugins.is_empty() {
             let at = plot.spectrogram.left_top() + vec2(5.0, 3.0);
@@ -638,7 +707,10 @@ impl Editor<'_> {
             return;
         };
         let palette = Palette::of_ui(ui);
-        let x = plot.x(time / picture.seconds);
+        let x = plot.x(time);
+        if x > plot.wave.right() {
+            return;
+        }
         let y = plot.wave.top()..=plot.spectrogram.bottom();
         painter.vline(x, y, Stroke::new(2.0, palette.play));
         ui.ctx().request_repaint();
@@ -679,13 +751,17 @@ impl Editor<'_> {
     }
 }
 
-/// Give the text of the length and the peak level of a picture.
+/// Give the text of the zoom, the length and the peak level of a picture.
 fn facts_text(picture: &PadPicture) -> String {
     let peak = sounder_ui::format::db_text(picture.peak);
+    let zoom = match wave_zoom(picture.peak) {
+        zoom if zoom > 1.0 => format!("× {zoom}  "),
+        _ => String::new(),
+    };
     if picture.cut {
-        format!("> {:.0} s  {peak}", picture.seconds)
+        format!("{zoom}> {:.0} s  {peak}", picture.seconds)
     } else {
-        format!("{:.2} s  {peak}", picture.length)
+        format!("{zoom}{:.2} s  {peak}", picture.length)
     }
 }
 
@@ -722,26 +798,29 @@ fn wave_zoom(peak: f32) -> f32 {
     }
 }
 
-/// Paint the waveform in `rect`. The full height is full scale, divided by
-/// the zoom. Give the zoom.
-fn paint_wave(
-    ui: &Ui,
+/// Paint the lowest and the highest samples `wave` over the width of `rect`,
+/// from the right to the left if `reverse`. The full height is full scale,
+/// divided by `zoom`.
+pub(super) fn paint_columns(
     painter: &egui::Painter,
     rect: Rect,
-    picture: &PadPicture,
+    wave: &[(f32, f32)],
+    (zoom, reverse): (f32, bool),
     color: Color32,
-) -> f32 {
-    let zoom = wave_zoom(picture.peak);
-    let pixel = 1.0 / ui.ctx().pixels_per_point();
-    let count = ((rect.width() / pixel) as usize).clamp(1, picture.wave.len());
+) {
+    if wave.is_empty() {
+        return;
+    }
+    let pixel = 1.0 / painter.ctx().pixels_per_point();
+    let count = ((rect.width() / pixel) as usize).clamp(1, wave.len());
     let width = rect.width() / count as f32;
     let middle = rect.center().y;
     let half = rect.height() / 2.0;
     let mut mesh = Mesh::default();
     for column in 0..count {
-        let from = column * picture.wave.len() / count;
-        let to = (column + 1) * picture.wave.len() / count;
-        let (low, high) = picture.wave[from..to]
+        let from = column * wave.len() / count;
+        let to = (column + 1) * wave.len() / count;
+        let (low, high) = wave[from..to]
             .iter()
             .fold((0.0_f32, 0.0_f32), |(low, high), wave| {
                 (low.min(wave.0), high.max(wave.1))
@@ -750,12 +829,12 @@ fn paint_wave(
         // A quiet place is a thin line, not a gap.
         let top = y(high).min(middle - pixel / 2.0);
         let bottom = y(low).max(middle + pixel / 2.0);
-        let left = rect.left() + column as f32 * width;
+        let place = if reverse { count - 1 - column } else { column };
+        let left = rect.left() + place as f32 * width;
         let bar = Rect::from_min_max(Pos2::new(left, top), Pos2::new(left + width, bottom));
         mesh.add_colored_rect(bar, color);
     }
     painter.add(mesh);
-    zoom
 }
 
 /// Give the color of a level in dB.
@@ -813,6 +892,13 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
+    /// Give the default values of pad 1.
+    fn defaults_of_pad() -> Vec<f32> {
+        let infos = drums::params();
+        let of = |param| infos[pad_param(0, param)].default;
+        (0..PAD_PARAMS).map(of).collect()
+    }
+
     /// Render pad 1 with the values `pad` of its parameters.
     fn render(pad: &[f32]) -> Vec<f32> {
         let mut params = defaults(drums::params());
@@ -841,20 +927,27 @@ mod tests {
                 (1.0, 0.0, 0.4),
                 (1.0, 1.0, 0.4),
                 (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
             ] {
-                let mut pad: Vec<f32> = infos[..PAD_PARAMS].iter().map(|i| i.default).collect();
+                let mut pad: Vec<f32> = defaults_of_pad();
                 pad[VOICE] = voice as f32;
                 pad[FILTER] = filter;
                 pad[CUTOFF] = 900.0;
                 pad[MODE] = mode;
                 pad[SUSTAIN] = sustain;
                 pad[DECAY] = 0.9;
+                // The amount of the pitch envelope is on in half of the cases.
+                pad[PITCH_AMOUNT] = if mode > 0.5 { -7.0 } else { 0.0 };
                 let before = render(&pad);
                 for (param, value) in [
                     (TUNE, 5.0),
                     (TONE, 0.9),
                     (START, 0.3),
+                    (END, 0.6),
                     (REVERSE, 1.0),
+                    (PITCH_AMOUNT, 12.0),
+                    (PITCH_TIME, 0.4),
+                    (DECAY, 0.2),
                     (CUTOFF, 300.0),
                     (RESONANCE, 0.7),
                     (VELOCITY_FILTER, 0.8),
@@ -865,7 +958,7 @@ mod tests {
                     changed[param] = value;
                     let same = render(&changed) == before;
                     let dim = no_effect(&pad, param).is_some();
-                    let name = infos[param].name;
+                    let name = infos[pad_param(0, param)].name;
                     let voice = drums::VOICE_NAMES[voice];
                     assert_eq!(
                         dim, same,
@@ -874,7 +967,7 @@ mod tests {
                 }
             }
         }
-        let mut pad: Vec<f32> = infos[..PAD_PARAMS].iter().map(|i| i.default).collect();
+        let mut pad: Vec<f32> = defaults_of_pad();
         assert!(no_effect(&pad, SEND_TO).is_some());
         pad[SEND] = 0.5;
         assert!(no_effect(&pad, SEND_TO).is_none());

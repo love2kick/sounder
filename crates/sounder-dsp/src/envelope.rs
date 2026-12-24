@@ -135,8 +135,49 @@ impl Adsr {
     }
 }
 
+/// The curve of an [`Adsr`] over the time, for a picture of the envelope.
+/// The times are in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AdsrCurve {
+    /// The attack time.
+    pub attack: f64,
+    /// The decay time.
+    pub decay: f64,
+    /// The sustain level, from 0 to 1.
+    pub sustain: f64,
+    /// The release time.
+    pub release: f64,
+}
+
+impl AdsrCurve {
+    /// Give the time from the start until the level stays at the sustain level.
+    pub fn sustain_start(&self) -> f64 {
+        let way = (1.0 - self.sustain) / f64::from(SILENCE);
+        self.attack + self.decay * way.max(1.0).ln() / -left_over().ln()
+    }
+
+    /// Give the level at `time` seconds after the start. The gate ends at
+    /// `gate_end` (`None`: it does not end).
+    pub fn level(&self, time: f64, gate_end: Option<f64>) -> f64 {
+        if let Some(end) = gate_end.filter(|end| time > *end) {
+            return self.level(end, None) * left_over().powf((time - end) / self.release);
+        }
+        if time < self.attack {
+            time / self.attack
+        } else {
+            let left = left_over().powf((time - self.attack) / self.decay);
+            self.sustain + (1.0 - self.sustain) * left
+        }
+    }
+}
+
+/// The part of the way that is left after the time of a curve.
+fn left_over() -> f64 {
+    1.0 - f64::from(CURVE_TARGET)
+}
+
 /// Give the multiplier for each sample of a curve that does most of its way in `seconds`.
-fn curve_coefficient(seconds: f32, sample_rate: f32) -> f32 {
+pub(crate) fn curve_coefficient(seconds: f32, sample_rate: f32) -> f32 {
     let samples = (seconds.max(1e-4) * sample_rate).max(1.0);
     (1.0 - CURVE_TARGET).powf(1.0 / samples)
 }
@@ -171,6 +212,43 @@ mod tests {
         run(&mut envelope, 48_000);
         assert!(envelope.is_idle());
         assert_eq!(envelope.level(), 0.0);
+    }
+
+    #[test]
+    fn the_curve_for_a_picture_is_the_envelope() {
+        for (attack, decay, sustain, release) in [
+            (0.01, 0.1, 0.5, 0.1),
+            (0.0005, 0.3, 0.0, 0.2),
+            (0.05, 0.02, 1.0, 0.4),
+        ] {
+            let mut envelope = Adsr::new(RATE, attack, decay, sustain, release);
+            let curve = AdsrCurve {
+                attack: attack.into(),
+                decay: decay.into(),
+                sustain: sustain.into(),
+                release: release.into(),
+            };
+            envelope.gate_on();
+            let end = 0.15;
+            for n in 1..24_000 {
+                let time = f64::from(n) / f64::from(RATE);
+                if n == 7_200 {
+                    envelope.gate_off();
+                }
+                let (level, stage) = (f64::from(envelope.next_level()), envelope.stage());
+                let expected = curve.level(time, Some(end));
+                assert!(
+                    (level - expected).abs() < 3e-3,
+                    "{time}: {level} {expected}"
+                );
+                if (time - end).abs() > 0.001 && time < end {
+                    let settled = time > curve.sustain_start() + 0.002;
+                    assert!(!settled || stage == Stage::Sustain, "{time}: {stage:?}");
+                    let moving = time < curve.sustain_start() - 0.002;
+                    assert!(!moving || stage != Stage::Sustain, "{time}: {stage:?}");
+                }
+            }
+        }
     }
 
     #[test]

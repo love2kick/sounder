@@ -15,7 +15,7 @@ use sounder_model::{
 };
 
 use super::Controller;
-use super::devices::DeviceChoice;
+use super::devices::{DeviceChoice, store_device_value, store_value};
 use super::midi::default_chain_instrument;
 use super::tracks::InstrumentChoice;
 
@@ -560,8 +560,8 @@ pub(super) fn apply_macro_to(project: &mut Project, owner: RackOwner, index: usi
     for (target, value) in changes {
         match target {
             MacroTarget::Device(id, param) => {
-                if let Some(stored) = project.device_mut(id).and_then(|d| d.params.get_mut(param)) {
-                    *stored = value;
+                if let Some(device) = project.device_mut(id) {
+                    store_device_value(device, param, value);
                 }
             }
             MacroTarget::ChainInstrument(chain, param) => {
@@ -571,21 +571,22 @@ pub(super) fn apply_macro_to(project: &mut Project, owner: RackOwner, index: usi
     }
 }
 
-/// Set a parameter of a chain instrument in the model.
-fn set_chain_param(
+/// Set a parameter of a chain instrument in the model (see [`store_value`]).
+pub(super) fn set_chain_param(
     project: &mut Project,
     owner: RackOwner,
     chain: usize,
     index: usize,
     value: f32,
 ) {
-    if let Some(stored) = project
+    if let Some(instrument) = project
         .rack_mut(owner)
         .and_then(|r| r.chains.get_mut(chain))
         .and_then(|c| c.instrument.as_mut())
-        .and_then(|i| i.params.get_mut(index))
     {
-        *stored = value;
+        let builtin = instrument.plugin.is_none();
+        let all = builtin.then(|| instrument_params(instrument.kind));
+        store_value(&mut instrument.params, all, index, value);
     }
 }
 
@@ -617,6 +618,80 @@ mod tests {
             .map(|_| controller.add_track(NewTrack::Audio, None).unwrap())
             .collect();
         (controller, tracks)
+    }
+
+    /// Review of phase 163: Synth v2 got its inserts (format 20) after the
+    /// racks (format 6). The chain of an older file, or of an older rack preset,
+    /// has a shorter list: a write to a new parameter stays in the model and in the file.
+    #[test]
+    fn a_short_list_of_an_older_file_keeps_each_new_parameter() {
+        use crate::controller::mods::ModOwner;
+        use crate::controller::project::transport_file;
+        use sounder_dsp::synth2::{INSERT_TYPE, insert_param};
+        use sounder_model::ProjectFile;
+        let (mut c, _) = controller_with_tracks(0);
+        let rack = NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Rack)));
+        let track = c.add_track(rack, None).unwrap();
+        let owner = RackOwner::Instrument(track);
+        let eq = DeviceChoice::Builtin(DeviceKind::Eq);
+        let device = c
+            .insert_chain_device(ChainRef::InstrumentRack(track, 0), None, &eq)
+            .unwrap();
+        let all = instrument_params(InstrumentKind::Synth2);
+        let (first, last) = (insert_param(0, INSERT_TYPE), all.len() - 1);
+        let eq_last = c.project().device(device).unwrap().params.len() - 1;
+        let value = |i: usize| all[i].max;
+        let shorten = |c: &mut Controller| {
+            let chain = &mut c.project.rack_mut(owner).unwrap().chains[0];
+            chain.instrument.as_mut().unwrap().params.truncate(first);
+            c.project.device_mut(device).unwrap().params.truncate(1);
+        };
+        let saved = |c: &Controller| {
+            let (mut file, _) = ProjectFile::new(c.project(), transport_file(&c.settings), None);
+            file.version = 19;
+            let text = file.to_text().unwrap();
+            let project = ProjectFile::from_text(&text).unwrap().into_project(None);
+            let project = project.project;
+            let chain = &project.rack(owner).unwrap().chains[0];
+            (
+                chain.instrument.as_ref().unwrap().params.clone(),
+                project.device(device).unwrap().params.clone(),
+            )
+        };
+        let mut expected = sounder_dsp::param::defaults(all);
+        expected[last] = value(last);
+
+        // The chain panel, then the voice route, then the wavetables.
+        shorten(&mut c);
+        assert_eq!(saved(&c).0.len(), first, "the file has the short list");
+        c.set_chain_instrument_param(track, 0, last, value(last))
+            .unwrap();
+        assert_eq!(saved(&c).0, expected);
+        let place = ModOwner::Chain(track, 0);
+        shorten(&mut c);
+        c.set_route(place, Default::default(), &[(last, value(last))])
+            .unwrap();
+        assert_eq!(saved(&c).0, expected);
+        shorten(&mut c);
+        c.set_waves(place, Default::default(), &[(last, value(last))])
+            .unwrap();
+        assert_eq!(saved(&c).0, expected);
+
+        // A macro reaches the instrument and a device of the chain.
+        shorten(&mut c);
+        for target in [
+            MacroTarget::ChainInstrument(0, last),
+            MacroTarget::Device(device, eq_last),
+        ] {
+            c.map_macro(owner, 0, target).unwrap();
+        }
+        c.set_instrument_param(track, 0, 1.0).unwrap();
+        let (instrument, device_params) = saved(&c);
+        assert_eq!(instrument, expected);
+        let infos = sounder_engine::device_params(DeviceKind::Eq);
+        let mut eq_expected = sounder_dsp::param::defaults(infos);
+        eq_expected[eq_last] = infos[eq_last].max;
+        assert_eq!(device_params, eq_expected);
     }
 
     #[test]

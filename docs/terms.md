@@ -66,6 +66,7 @@ The documentation uses these terms. Each term has one meaning.
 | Instrument | A device that makes sound from notes: the synth, the sampler or the drum machine. |
 | Pad        | One sound of the drum machine: a sample or a synthesized voice, played by one MIDI note. |
 | Pad editor | The part of the device panel with the pictures, the controls and the effects of the selected pad. |
+| Handle     | A part of a picture that you drag to change a value, for example the attack of a pad. |
 | Spectrogram | A picture of a sound: time to the right, frequency up, and the color gives the level. |
 | Step view  | The editor of a drum clip: a grid of pads and steps. It edits the notes of the clip. |
 | Arm        | The state of a track that records: a MIDI track gets the MIDI input, an audio track gets the audio input. |

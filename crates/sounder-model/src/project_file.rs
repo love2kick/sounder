@@ -149,7 +149,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 30;
+pub const FORMAT_VERSION: u32 = 31;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1076,6 +1076,20 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
             instrument.params.resize(DRUM_PARAMS_25 + mutes, 0.0);
         }
     }
+    if file.version < 31 {
+        // As in version 26: a lane needs the value of its parameter.
+        for instrument in file
+            .tracks
+            .iter_mut()
+            .chain(&mut file.frozen)
+            .filter_map(|t| t.instrument.as_mut())
+            .filter(|i| i.kind == InstrumentKind::Drums && i.params.len() == DRUM_PARAMS_30)
+        {
+            for _ in 0..crate::midi::DRUM_PADS {
+                instrument.params.extend(NEW_PAD_DEFAULTS_31);
+            }
+        }
+    }
     file.version = FORMAT_VERSION;
     Ok(())
 }
@@ -1104,12 +1118,19 @@ fn set_version_8_defaults(file: &mut ProjectFile) {
 /// The drum machine pad parameter of the output in versions 1 to 5 (see `sounder_dsp::drums`).
 const PAD_OUTPUT: usize = 17;
 
-/// The number of parameters of one drum machine pad.
+/// The number of parameters of one drum machine pad before version 31.
 const PAD_PARAMS: usize = 23;
 
 /// The number of drum machine parameters before version 26: the pads and the
 /// output volume. Then a mute and a solo for each pad follow.
 const DRUM_PARAMS_25: usize = crate::midi::DRUM_PADS * PAD_PARAMS + 1;
+
+/// The number of drum machine parameters in the versions 26 to 30.
+const DRUM_PARAMS_30: usize = DRUM_PARAMS_25 + 2 * crate::midi::DRUM_PADS;
+
+/// The defaults of the pad parameters of version 31: the end of the sample,
+/// the amount in semitones and the time in seconds of the pitch envelope.
+const NEW_PAD_DEFAULTS_31: [f32; 3] = [1.0, 0.0, 0.1];
 
 /// Change the pad outputs to return tracks (version 5) to pad chains.
 ///
@@ -2497,12 +2518,20 @@ mod tests {
         let mut values = vec![0.5; DRUM_PARAMS_25];
         let mut expected = values.clone();
         expected.extend([0.0; 32]);
+        expected.extend([1.0, 0.0, 0.1].repeat(16));
         assert_eq!(load(values.clone(), 25), expected);
-        // The new version keeps the mute of pad 1 and the solo of pad 16.
+        // Version 26 and later keep the mute of pad 1 and the solo of pad 16.
         values.extend([0.0; 32]);
         values[DRUM_PARAMS_25] = 1.0;
         values[DRUM_PARAMS_25 + 31] = 1.0;
-        assert_eq!(load(values.clone(), FORMAT_VERSION), values);
+        // Phase 163: a version 30 file plays each sample to its end, with no
+        // pitch envelope.
+        let mut expected = values.clone();
+        expected.extend([1.0, 0.0, 0.1].repeat(16));
+        assert_eq!(load(values, 30), expected);
+        // The new version keeps the end of pad 1.
+        expected[DRUM_PARAMS_30] = 0.25;
+        assert_eq!(load(expected.clone(), FORMAT_VERSION), expected);
     }
 
     /// F-2: the selection of a MIDI track armed it before phase 130.

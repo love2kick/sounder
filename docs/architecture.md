@@ -809,6 +809,9 @@ limit: a first test with `alsa:null` (a device that never waits) got
     sample, the chain, and the tempo if there is a chain. A cache keeps 64 pictures. The project
     revision tells when to calculate the key again, so a window at rest does no work.
   - `Controller::pad_play_time` gives the time since the last `Status::PadHits` of the pad for the play line.
+  - `src/gui/drums/pad_handles.rs` has the handles on the pictures. `Plot` gives the place of a time.
+    A `Drag` in the egui memory keeps the length of the time axis and the place of the handle until the
+    release. `PadPicture::sample` has the whole sample for the strip with the start and the end.
   - `sounder_dsp::spectrogram` has the log frequency rows for this picture and for the MCP hearing tools.
 - The spectrum display: `Command::SetScope(device)` gives one fixed queue
   (`rtrb`, 8192 samples) to one effect device. The device pushes the mono sum
@@ -918,10 +921,12 @@ limit: a first test with `alsa:null` (a device that never waits) got
 - `Device::instance_key` identifies a plugin instance (0 for built-in
   devices). A graph swap moves a device to the new graph only if the keys
   are the same.
-- The drum machine (`sounder_dsp::drums`) has 16 pads with 23 parameters
-  each, in one flat list (`pad_param(pad, param)`). After them come the volume
-  and the mute and the solo of each pad (`mute_param`, `solo_param`), so the older indices stay
-  the same. `PadMutes` reads them and tells which pads are silent: `trigger` does not
+- The drum machine (`sounder_dsp::drums`) has 16 pads with 26 parameters
+  each, in one flat list. `pad_param(pad, param)` gives the index and `split_pad_param` the pad and the
+  parameter: do not calculate an index with `PAD_PARAMS`. The order is the first 23 parameters of all pads,
+  the volume, the mute and the solo of each pad (`mute_param`, `solo_param`), then the end and the pitch
+  envelope of each pad. So the older indices stay the same. A hit reads the start, the end and the pitch
+  envelope when it starts. A pad with a pitch envelope of 0 has no more work for each frame. `PadMutes` reads them and tells which pads are silent: `trigger` does not
   start a voice of such a pad, and a pad that becomes silent ends its voices with the
   fast release. A mute is a parameter command, not a new graph. `next_frame_pads` gives
   the main output, the output of each pad that plays to its pad chain, and
@@ -1745,6 +1750,15 @@ the test program `sounder-plugin-host`.
   `master_lanes_folded` to the project: the automation lanes show as a thin strip. An older file
   shows all lanes. The fold does not change the sound. A version 29 build cannot open a version 30
   file.
+- Version 31 (phase 163) adds the end of the sample, the amount and the time of the pitch envelope of
+  each drum pad: 48 values after the mutes and the solos in `params` of a drum machine. `migrate`
+  adds them to an older file with the values 1 (the end of the sample), 0 semitones and 0.1 s: the sound does not change.
+  A rack chain cannot have a drum machine (`InstrumentKind::CHAIN`), so the tracks and the frozen
+  tracks are all places. A version 30 build cannot open a version 31 file. The kit files keep their version: an older kit gets the
+  defaults, and an older build ignores the new values.
+- A built-in device or instrument of an older file can have fewer values than now, also in a rack
+  chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
+  a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
 - Phase 138 repairs the parameters of the drum machine in the engine: before, a knob, MIDI
   learn or an automation lane of a drum parameter had an effect only after the next graph
   build. An old project with such a lane now plays it.
@@ -1908,6 +1922,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/controller/pad_pictures.rs`, `src/pad_picture.rs` | The pictures of the drum pads: worker, cache, waveform and spectrogram |
 | `src/gui/drums.rs`, `src/gui/drums/pad_editor.rs` | The pads and the step view, the editor of the selected pad |
+| `src/gui/drums/pad_handles.rs` | The handles on the pictures of the pad: sample part, envelope, cutoff |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/session/cells.rs` | The texts and the menus of the cells of the Session grid |
 | `src/gui/session/record.rs` | The target of the record button of the transport bar |

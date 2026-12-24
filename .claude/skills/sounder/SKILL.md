@@ -176,6 +176,9 @@ Supernova, FM6, Workstation (`plugin:org.sounder.<name>`) and Sounder Patch
   "Acoustic-ish kit" (`presets/builtin.drums/`) load these kits.
 - `device_add` with a `sample:<PATH>` key and `pad: N` puts a sample on one
   pad. `param_set` sets a pad: `Pad 1 Decay`, `Pad 1 Sustain`.
+- `Pad 1 Start` and `Pad 1 End` cut the sample (0 to 1, the part between the two
+  plays). `Pad 1 Pitch envelope` (-48 to 48 semitones) and `Pad 1 Pitch envelope time`
+  bend the pitch at the start of a hit: for example 24 semitones and 0.08 s give a kick more punch.
 - `track_set` with `pad: N` and `mute` or `solo` mutes or solos one pad.
   `project_info` lists `muted_pads` and `soloed_pads` of a track. Exports, renders,
   freezes and bounces follow them: turn them off before the final export

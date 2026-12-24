@@ -31,6 +31,7 @@ use sounder_synths::waves::{decode_waves, replace_waves};
 
 use super::Controller;
 use super::mods::ModOwner;
+use super::racks::set_chain_param;
 
 /// The step of the "Table" wave of an oscillator.
 const TABLE_WAVE: f32 = 4.0;
@@ -186,11 +187,10 @@ impl Controller {
                     .and_then(|c| c.instrument.as_mut())
                 {
                     instrument.waves = waves;
-                    for &(index, value) in changes {
-                        if let Some(slot) = instrument.params.get_mut(index) {
-                            *slot = value;
-                        }
-                    }
+                }
+                let owner = RackOwner::Instrument(track);
+                for &(index, value) in changes {
+                    set_chain_param(&mut self.project, owner, chain, index, value);
                 }
             }
         }

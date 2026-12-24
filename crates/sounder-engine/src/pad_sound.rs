@@ -22,8 +22,9 @@ pub const MAX_PAD_SECONDS: f64 = 8.0;
 /// The velocity of the note of the render.
 const VELOCITY: u8 = 100;
 
-/// The length of the note in seconds. Only a pad in the mode "Gate" hears its end.
-const NOTE_SECONDS: f64 = 0.5;
+/// The length of the note of the render in seconds. Only a pad in the mode
+/// "Gate" hears its end.
+pub const PAD_NOTE_SECONDS: f64 = 0.5;
 
 /// The note that plays the pad in the render: no other pad has it.
 const RENDER_NOTE: u8 = 127;
@@ -78,7 +79,7 @@ impl PadSound {
         let frames = |seconds: f64| (seconds * f64::from(sample_rate)) as usize;
         let latency = rack.latency() as usize;
         let longest = frames(MAX_PAD_SECONDS) + latency;
-        let note_end = frames(NOTE_SECONDS);
+        let note_end = frames(PAD_NOTE_SECONDS);
         let tail = if self.chain.is_empty() {
             0
         } else {

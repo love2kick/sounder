@@ -653,10 +653,16 @@ fn midi_instruments_and_recording_need_no_allocation() {
             }
             // Mutes and solos of drum pads while the drum clip plays, and a click on a silent pad.
             71..=79 => {
-                use sounder_dsp::drums::{mute_param, solo_param};
+                use sounder_dsp::drums::{END, PITCH_AMOUNT, mute_param, pad_param, solo_param};
                 let on = f32::from(u8::from(i % 2 == 1));
                 for param in [mute_param(12), solo_param(3)] {
                     let command = Command::SetInstrumentParam(TrackId(3), param, on);
+                    handle.send(command).unwrap();
+                }
+                // Another part of the sample and a pitch envelope for each hit.
+                for (param, value) in [(END, 1.0 - 0.6 * on), (PITCH_AMOUNT, 24.0 * on)] {
+                    let command =
+                        Command::SetInstrumentParam(TrackId(3), pad_param(12, param), value);
                     handle.send(command).unwrap();
                 }
                 handle.send(Command::PadNote(TrackId(3), 48, 100)).unwrap();

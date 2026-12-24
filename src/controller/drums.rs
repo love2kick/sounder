@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use sounder_dsp::drums::{self, NOTE, PADS, PadMutes, VOLUME, mute_param, pad_param, solo_param};
+use sounder_dsp::drums::{self, NOTE, PADS, PadMutes, mute_param, pad_param, solo_param};
 use sounder_model::{
     InstrumentKind, MidiClip, Note, SamplerSample, SlotClip, SlotModel, StepSettings,
     TimelineContent, TrackId,
@@ -219,10 +219,15 @@ impl Controller {
         else {
             return Ok(());
         };
+        // An older kit has no value for the newer parameters.
+        let value = |index: usize| {
+            let kept = !drums::is_pad_mute(index);
+            kit.params.get(index).copied().filter(|_| kept)
+        };
         instrument.params = infos
             .iter()
             .enumerate()
-            .map(|(index, info)| info.clamp(kit.params.get(index).copied().unwrap_or(info.default)))
+            .map(|(index, info)| info.clamp(value(index).unwrap_or(info.default)))
             .collect();
         let files = self.put_kit_samples(track, kit.samples);
         self.rebuild_graph();
@@ -303,7 +308,17 @@ impl Controller {
             .and_then(|t| t.instrument.as_ref())
             .ok_or_else(|| format!("Track {track} has no drum machine."))?;
         let kit = Kit {
-            params: instrument.params.iter().take(VOLUME + 1).copied().collect(),
+            // The mutes keep their places with the value 0, so the index of
+            // each value is the index of its parameter.
+            params: (instrument.params.iter().enumerate())
+                .map(|(index, value)| {
+                    if drums::is_pad_mute(index) {
+                        0.0
+                    } else {
+                        *value
+                    }
+                })
+                .collect(),
             samples: self.pad_samples(track).unwrap_or_default(),
         };
         kit::write_kit(path, &kit)?;
@@ -702,7 +717,8 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("mine.sounderkit");
         c.save_kit(track, &path).unwrap();
-        assert_eq!(kit::read_kit(&path).unwrap().params.len(), VOLUME + 1);
+        let saved = kit::read_kit(&path).unwrap().params;
+        assert!(!PadMutes::of(&saved).any(), "a kit has no mutes");
         c.load_kit(track, &path).unwrap();
         assert!(!c.pad_mutes(track).unwrap().any());
         c.undo().unwrap();
@@ -714,6 +730,62 @@ mod tests {
         assert!(state.contains("Pad 2 Tune = ") && state.contains("Volume = "));
         assert!(!state.contains("Mute") && !state.contains("Solo"));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Phase 163: a kit, a preset, a copied pad, MIDI learn, automation and
+    /// undo have the end and the pitch envelope of a pad.
+    #[test]
+    fn the_end_and_the_pitch_envelope_are_everywhere() {
+        use sounder_dsp::drums::{END, PITCH_AMOUNT, PITCH_TIME, VOLUME};
+        use sounder_model::{AutomationTarget, LearnTarget};
+        let (mut c, track) = drum_controller();
+        let new = [(END, 0.5), (PITCH_AMOUNT, -12.0), (PITCH_TIME, 0.25)];
+        let read = |c: &Controller, pad: usize| {
+            let instrument = c.project().track(track).unwrap().instrument.as_ref();
+            new.map(|(param, _)| instrument.unwrap().params[pad_param(pad, param)])
+        };
+        for (param, value) in new {
+            c.set_instrument_param(track, pad_param(2, param), value)
+                .unwrap();
+        }
+        c.copy_pad((track, 2), (track, 9)).unwrap();
+        assert_eq!(read(&c, 9), [0.5, -12.0, 0.25]);
+        c.undo().unwrap();
+        assert_eq!(read(&c, 9), [1.0, 0.0, 0.1]);
+
+        let folder = std::env::temp_dir().join(format!("sounder-ends-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("mine.sounderkit");
+        c.save_kit(track, &path).unwrap();
+        let state = c
+            .preset_state(sounder_plugin::Owner::Instrument(track))
+            .unwrap();
+        let state = String::from_utf8(state).unwrap();
+        assert!(state.contains("Pad 3 End = 0.5"), "{state}");
+        assert!(state.contains("Pad 3 Pitch envelope = -12"));
+        for (param, _) in new {
+            let default = drums::params()[pad_param(2, param)].default;
+            c.set_instrument_param(track, pad_param(2, param), default)
+                .unwrap();
+        }
+        c.load_kit(track, &path).unwrap();
+        assert_eq!(read(&c, 2), [0.5, -12.0, 0.25]);
+        // A kit of an older version has none of them.
+        let mut kit = kit::read_kit(&path).unwrap();
+        kit.params.truncate(VOLUME + 1);
+        kit::write_kit(&path, &kit).unwrap();
+        c.load_kit(track, &path).unwrap();
+        assert_eq!(read(&c, 2), [1.0, 0.0, 0.1]);
+        std::fs::remove_dir_all(folder).unwrap();
+
+        let end = pad_param(2, END);
+        c.apply_control(LearnTarget::Instrument(track, end), 0);
+        assert_eq!(read(&c, 2)[0], 0.0);
+        let info = c
+            .target_info(track, AutomationTarget::Instrument(end))
+            .unwrap();
+        assert!(info.label.param.ends_with("Pad 3 End"), "{info:?}");
+        assert_eq!(info.scale.format(1.0), "100 %");
     }
 
     /// D-4: the mutes are parameters, so MIDI learn, a computer key and

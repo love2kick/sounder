@@ -445,21 +445,21 @@ fn pad_warning(c: &Controller, args: &VariantsArgs) -> Option<String> {
 /// Give the reason why the drum machine parameter `index` has no effect
 /// with the values `params`, or `None` if it can have an effect.
 fn pad_param_without_effect(params: &[f32], index: usize) -> Option<&'static str> {
-    if index >= drums::VOLUME {
-        return None;
-    }
-    if drums::PadMutes::of(params).silent()[index / drums::PAD_PARAMS] {
+    let (pad, param) = drums::split_pad_param(index)?;
+    if drums::PadMutes::of(params).silent()[pad] {
         return Some(
             "the pad is silent through its mute or the solo of another pad. Turn them off \
              first (`track_set` with `pad`).",
         );
     }
-    let base = index - index % drums::PAD_PARAMS;
-    let value = |param: usize| params.get(base + param).copied().unwrap_or_default();
+    let value = |param: usize| {
+        let index = drums::pad_param(pad, param);
+        params.get(index).copied().unwrap_or_default()
+    };
     // Voice step 0 is the sample. Mode step 0 is one-shot.
     let sample = value(drums::VOICE).round() == 0.0;
     let one_shot = value(drums::MODE).round() == 0.0;
-    match index - base {
+    match param {
         drums::DECAY if sample && value(drums::SUSTAIN) >= 0.999 => Some(
             "the pad plays a sample with a sustain of 100 %, so the level does not fall. \
              Set a lower Sustain first.",
@@ -468,6 +468,12 @@ fn pad_param_without_effect(params: &[f32], index: usize) -> Option<&'static str
             "the pad is one-shot and plays its sample to the end, with no release. Set the \
              pad Mode to Gate first.",
         ),
+        drums::START | drums::END if !sample => {
+            Some("only a sample has a start and an end. Set the pad Voice to Sample first.")
+        }
+        drums::PITCH_TIME if value(drums::PITCH_AMOUNT) == 0.0 => {
+            Some("the pitch envelope is 0 semitones. Set the pad Pitch envelope first.")
+        }
         _ => None,
     }
 }
@@ -736,7 +742,7 @@ mod tests {
     #[test]
     fn pad_decay_and_release_without_effect_are_found() {
         let mut params = vec![0.0; drums::PARAM_COUNT];
-        let pad = 3 * drums::PAD_PARAMS;
+        let pad = drums::pad_param(3, 0);
         // Pad 4 plays a sample, one-shot, with a sustain of 100 %.
         params[pad + drums::SUSTAIN] = 1.0;
         assert!(pad_param_without_effect(&params, pad + drums::DECAY).is_some());
@@ -751,6 +757,15 @@ mod tests {
         // A synthesized voice: the decay sets when the one-shot release starts.
         params[pad + drums::VOICE] = 1.0;
         params[pad + drums::SUSTAIN] = 1.0;
+        let time = drums::pad_param(3, drums::PITCH_TIME);
+        assert!(pad_param_without_effect(&params, time).is_some());
+        params[drums::pad_param(3, drums::PITCH_AMOUNT)] = 12.0;
+        assert!(pad_param_without_effect(&params, time).is_none());
+        let end = drums::pad_param(3, drums::END);
+        assert!(pad_param_without_effect(&params, end).is_some());
+        params[pad + drums::VOICE] = 0.0;
+        assert!(pad_param_without_effect(&params, end).is_none());
+        params[pad + drums::VOICE] = 1.0;
         params[pad + drums::MODE] = 0.0;
         params[drums::mute_param(3)] = 1.0;
         assert!(pad_param_without_effect(&params, pad + drums::CUTOFF).is_some());

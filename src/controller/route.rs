@@ -13,6 +13,7 @@ use sounder_model::RackOwner;
 
 use super::Controller;
 use super::mods::ModOwner;
+use super::racks::set_chain_param;
 
 /// A ready route of the routing page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,11 +144,10 @@ impl Controller {
                     .and_then(|c| c.instrument.as_mut())
                 {
                     instrument.route = route;
-                    for &(index, value) in changes {
-                        if let Some(slot) = instrument.params.get_mut(index) {
-                            *slot = value;
-                        }
-                    }
+                }
+                let owner = RackOwner::Instrument(track);
+                for &(index, value) in changes {
+                    set_chain_param(&mut self.project, owner, chain, index, value);
                 }
             }
         }

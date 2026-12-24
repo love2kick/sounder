@@ -5,11 +5,15 @@
 //! thread does it (see [`crate::controller::Controller::pad_picture`]).
 
 use sounder_core::buffer::AudioBuffer;
+use sounder_dsp::drums::{VOICE, Voice, pad_param};
 use sounder_dsp::spectrogram::Spectrogram;
 use sounder_engine::{MAX_PAD_SECONDS, PadSound};
 
 /// The number of columns of the waveform.
 const WAVE_COLUMNS: usize = 640;
+
+/// About the most frames that a column of the whole sample reads.
+const COLUMN_FRAMES: usize = 1_024;
 
 /// The columns and the rows of the spectrogram.
 const SPECTROGRAM_SIZE: (usize, usize) = (256, 96);
@@ -50,6 +54,9 @@ pub struct PadPicture {
     pub peak: f32,
     /// The lowest and the highest sample of each column of the time axis.
     pub wave: Vec<(f32, f32)>,
+    /// The lowest and the highest sample of each column of the whole sample of
+    /// the pad, from its first frame. Empty for a synthesized voice.
+    pub sample: Vec<(f32, f32)>,
     /// The spectrogram over the time axis.
     pub spectrogram: Spectrogram,
 }
@@ -57,7 +64,10 @@ pub struct PadPicture {
 impl PadPicture {
     /// Render the pad `sound` at a sample rate in Hz and measure it.
     pub fn new(sound: &PadSound, sample_rate: u32) -> Self {
-        Self::of(&sound.render(sample_rate))
+        Self {
+            sample: sample_wave(sound),
+            ..Self::of(&sound.render(sample_rate))
+        }
     }
 
     /// Measure the render of a pad.
@@ -98,9 +108,35 @@ impl PadPicture {
             cut: length > MAX_PAD_SECONDS - 0.1,
             peak,
             wave,
+            sample: Vec::new(),
             spectrogram: Spectrogram::new((left, right), rate, shown as usize, SPECTROGRAM_SIZE),
         }
     }
+}
+
+/// Give the columns of the whole sample of a pad (see [`PadPicture::sample`]).
+fn sample_wave(sound: &PadSound) -> Vec<(f32, f32)> {
+    let voice = sound.params.get(pad_param(sound.pad, VOICE)).copied();
+    let sample = (sound.sample.as_ref())
+        .filter(|_| Voice::from_value(voice.unwrap_or_default()) == Voice::Sample)
+        .filter(|sample| sample.frames() > 0);
+    let Some(sample) = sample else {
+        return Vec::new();
+    };
+    let at = |column: usize| column * sample.frames() / WAVE_COLUMNS;
+    (0..WAVE_COLUMNS)
+        .map(|column| {
+            let (from, to) = (at(column), at(column + 1).max(at(column) + 1));
+            // A very long sample skips frames: the time of a job has a limit.
+            let step = ((to - from) / COLUMN_FRAMES).max(1);
+            (from..to)
+                .step_by(step)
+                .map(|frame| sample.stereo_frame(frame))
+                .fold((0.0_f32, 0.0_f32), |(low, high), (left, right)| {
+                    (low.min(left).min(right), high.max(left).max(right))
+                })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -141,6 +177,36 @@ mod tests {
         let long = PadPicture::of(&buffer(vec![0.5; RATE as usize * 8]));
         assert!(long.cut);
         assert_eq!(long.seconds, MAX_PAD_SECONDS);
+    }
+
+    /// Phase 163: the picture has the whole sample, also the part that the pad
+    /// does not play, and nothing for a synthesized voice.
+    #[test]
+    fn the_whole_sample_is_in_the_picture() {
+        use std::sync::Arc;
+
+        use sounder_dsp::drums::{END, START, params};
+        // Silence, then a level of 0.5 from the middle on. Then a very long sample.
+        for frames in [100, 48_000, 6_000_000] {
+            let samples = (0..frames).map(|n| if n < frames / 2 { 0.0 } else { 0.5 });
+            let sample = AudioBuffer::new(RATE, vec![samples.collect()]);
+            let mut sound = PadSound {
+                pad: 0,
+                params: sounder_dsp::param::defaults(params()),
+                sample: Some(Arc::new(sample)),
+                chain: Vec::new(),
+                tempo: 120.0,
+            };
+            assert!(sample_wave(&sound).is_empty(), "a synthesized voice");
+            for (param, value) in [(VOICE, 0.0), (START, 0.9), (END, 0.95)] {
+                sound.params[pad_param(0, param)] = value;
+            }
+            let wave = sample_wave(&sound);
+            assert_eq!(wave.len(), WAVE_COLUMNS);
+            assert_eq!(wave[WAVE_COLUMNS / 2 - 8], (0.0, 0.0), "{frames}");
+            assert_eq!(wave[WAVE_COLUMNS / 2 + 8], (0.0, 0.5), "{frames}");
+            assert_eq!(wave[WAVE_COLUMNS - 1], (0.0, 0.5), "{frames}");
+        }
     }
 
     /// Print the time of one picture. Run with

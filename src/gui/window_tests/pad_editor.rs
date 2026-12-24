@@ -7,7 +7,7 @@ use super::*;
 use crate::controller::{InstrumentChoice, NewTrack};
 
 /// Open a window of `size` with a new drum machine in the device panel.
-fn editor_window(size: Vec2, zoom: f32) -> (Harness<'static, SounderApp>, TrackId) {
+pub(super) fn editor_window(size: Vec2, zoom: f32) -> (Harness<'static, SounderApp>, TrackId) {
     let mut harness = window_with(|s| s.zoom = zoom);
     harness.set_size(size);
     let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
@@ -20,12 +20,16 @@ fn editor_window(size: Vec2, zoom: f32) -> (Harness<'static, SounderApp>, TrackI
     (harness, track)
 }
 
-fn panel(harness: &Harness<'static, SounderApp>) -> Rect {
+pub(super) fn panel(harness: &Harness<'static, SounderApp>) -> Rect {
     harness.state().layout_rects.1
 }
 
 /// Wait until the picture of the current state of a pad shows. Give its key.
-fn picture(harness: &mut Harness<'static, SounderApp>, track: TrackId, pad: usize) -> u64 {
+pub(super) fn picture(
+    harness: &mut Harness<'static, SounderApp>,
+    track: TrackId,
+    pad: usize,
+) -> u64 {
     wait_for(harness, "the picture", |h| {
         controller(h).pad_picture_ready(track, pad)
     });
@@ -33,12 +37,17 @@ fn picture(harness: &mut Harness<'static, SounderApp>, track: TrackId, pad: usiz
     controller(harness).pad_picture(track, pad).unwrap().0
 }
 
-fn value(harness: &Harness<'static, SounderApp>, track: TrackId, param: usize) -> f32 {
+pub(super) fn value(harness: &Harness<'static, SounderApp>, track: TrackId, param: usize) -> f32 {
     let track = controller(harness).project().track(track).unwrap();
     track.instrument.as_ref().unwrap().params[param]
 }
 
-fn set(harness: &mut Harness<'static, SounderApp>, track: TrackId, param: usize, value: f32) {
+pub(super) fn set(
+    harness: &mut Harness<'static, SounderApp>,
+    track: TrackId,
+    param: usize,
+    value: f32,
+) {
     controller_mut(harness)
         .set_instrument_param(track, param, value)
         .unwrap();
@@ -46,7 +55,7 @@ fn set(harness: &mut Harness<'static, SounderApp>, track: TrackId, param: usize,
 }
 
 /// The control `label` of the device panel.
-fn control(harness: &Harness<'static, SounderApp>, label: &str) -> Rect {
+pub(super) fn control(harness: &Harness<'static, SounderApp>, label: &str) -> Rect {
     let panel = panel(harness);
     rects_of(harness, label)
         .into_iter()

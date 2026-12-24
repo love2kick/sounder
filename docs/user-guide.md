@@ -3608,13 +3608,22 @@ The pad editor shows the sound of the selected pad and its controls:
 - The pictures show what you hear: all pad parameters, the effects of the pad and the volume of the drum
   machine. They follow each change after a moment. A mute, a solo and a send do not change them.
 - The numbers at the top right are the length and the peak level. A quiet waveform shows larger: "× 2",
-  "× 8" or "× 32" tells how much. A picture has at most 8 seconds.
+  "× 8" or "× 32" before them tells how much. A picture has at most 8 seconds.
 - A line moves over the pictures when the pad plays.
 - A plugin in the chain of the pad is not in the pictures. The text "Without …" names it.
 - Drop a sample on the pictures to load it. A pad with the voice "Sample" and no sample shows
   "Load sample…" there.
-- The controls are in groups: Level, Sound, Drive, Sample, Envelope, Filter, Velocity, Kit (the volume of
-  all pads), Shape (the envelope as a picture: drag its points) and Routing.
+- Drag the handles on the pictures to shape the sound:
+  - The strip at the top shows the whole sample. Its two handles are the start and the end of the part that
+    plays. The part that does not play is dim: drag the handle back to get it again. With Reverse, the strip
+    shows the sample backward, so the start is always at the left. A synthesized voice has no strip.
+  - "A" on the waveform is the attack, "D" the decay and "R" the release. The thin line is the level of
+    the envelope. Drag a handle past the right edge for a longer time: the picture follows after the release.
+  - The line on the spectrogram is the filter cutoff. It shows only while a filter is on.
+  - Hold Shift for fine steps. Double-click a handle for the default value. One drag is one undo step.
+  - A handle that does nothing now does not show, for example "R" of a one-shot sample.
+- The controls are in groups: Level, Sound, Drive, Pitch envelope, Envelope, Filter, Velocity, Kit (the volume of
+  all pads), Sample, Shape (the envelope as a picture: drag its points) and Routing.
 - A dim control has no effect now, for example Cutoff while the filter is off. Hold the pointer on it to
   read the reason. You can still set it.
 - "Effects" below the pictures has "+ Effect" and a button for each effect of the pad. Click the button
@@ -3628,7 +3637,9 @@ Pad parameters:
 | Note               | The MIDI note that plays the pad.                            |
 | Voice              | "Sample" or a synthesized voice.                             |
 | Tune               | The pitch in semitones (−24 to +24).                         |
-| Start              | The start position in the sample.                            |
+| Start, End         | The part of the sample that plays. With Reverse, they count from the end of the sample. The order does not matter: the pad plays the part between the two. With the same value the pad is silent. A change acts on the next hit. |
+| Pitch envelope     | The pitch at the start of a hit in semitones (−48 to +48), added to Tune. More than 0: the pitch falls, less than 0: it rises. 0: no pitch envelope. |
+| Pitch envelope time | The time until the pitch is at Tune (5 ms to 2 s).          |
 | Attack, Decay, Sustain, Release | The envelope of the level.                      |
 | Tone               | The sound of a synthesized voice, for example the click of the kick or the noise of the snare. |
 | Filter, Cutoff, Resonance | A low-pass, high-pass or band-pass filter.            |

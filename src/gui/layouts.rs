@@ -241,11 +241,12 @@ pub const PAD: Layout = &[
     ("Level", &["Level", "Pan", "Velocity to level"]),
     ("Sound", &["Tune", "Tone"]),
     ("Drive", &["Drive"]),
-    ("Sample", &["Start", "Reverse"]),
+    ("Pitch envelope", &["Pitch envelope", "Pitch envelope time"]),
     ("Envelope", &["Attack", "Decay", "Sustain", "Release"]),
     ("Filter", &["Filter", "Cutoff", "Resonance"]),
     ("Velocity", &["Velocity to filter"]),
     ("Kit", &["Volume"]),
+    ("Sample", &["Start", "End", "Reverse"]),
     (
         "Routing",
         &["Send", "Send to", "Output", "Choke", "Mode", "Note"],
@@ -426,11 +427,11 @@ mod tests {
             assert_complete(layout, instrument_params(kind), &format!("{kind:?}"));
         }
         let infos = sounder_dsp::drums::params();
-        let mut pad: Vec<ParamInfo> = infos[..sounder_dsp::drums::PAD_PARAMS]
-            .iter()
+        let mut pad: Vec<ParamInfo> = (0..sounder_dsp::drums::PAD_PARAMS)
+            .map(|param| infos[sounder_dsp::drums::pad_param(0, param)])
             .map(|info| ParamInfo {
                 name: info.name.strip_prefix("Pad 1 ").unwrap(),
-                ..*info
+                ..info
             })
             .collect();
         pad.push(infos[sounder_dsp::drums::VOLUME]);
