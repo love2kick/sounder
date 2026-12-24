@@ -21,6 +21,7 @@ mod arrangement;
 mod audio_panel;
 mod automation_chooser;
 mod browser;
+mod chooser;
 mod clip_editor;
 mod commands;
 mod control_lane;
@@ -69,6 +70,7 @@ mod session;
 mod settings;
 mod shapers;
 mod shortcuts;
+mod sound_chooser;
 mod source_rail;
 mod step_sequencer;
 mod synth_header;
@@ -105,7 +107,7 @@ use sounder_model::{AutomationOwner, AutomationTarget, PROJECT_EXTENSION};
 use sounder_ui::level::METER_MIN_DB;
 
 use crate::controller::{
-    ArrangeError, ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind,
+    ArrangeError, ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind, Place,
     bars_text, clips_word, percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
@@ -123,6 +125,7 @@ use mixer::{MeterDisplay, MixerUi};
 use session::SessionUi;
 use settings::SettingsUi;
 use shortcuts::Shortcut;
+use sound_chooser::SoundGoal;
 
 /// The frame time when something moves: 60 frames per second.
 const ACTIVE_FRAME: Duration = Duration::from_millis(16);
@@ -526,6 +529,13 @@ struct SounderApp {
     palette: palette::PaletteUi,
     /// The window "Add automation".
     automation: automation_chooser::AutomationChooser,
+    /// The window "Add instrument".
+    sounds: sound_chooser::SoundChooser,
+    /// The new tracks of this window with the track that was selected before.
+    /// An undo selects it again.
+    added: Vec<(TrackId, Option<TrackId>)>,
+    /// The choice of `SOUNDER_ADD_INSTRUMENT` until the views have a frame.
+    sound_start: Option<String>,
     /// `SOUNDER_AUTOMATION` until the headers of the Arrangement show (see
     /// [`Self::start_automation`]).
     automation_start: Option<String>,
@@ -650,6 +660,9 @@ impl SounderApp {
             help: help::HelpUi::with_open(window_from_env("help")),
             palette: palette::PaletteUi::from_env(window_from_env("palette")),
             automation: automation_chooser::AutomationChooser::default(),
+            sounds: sound_chooser::SoundChooser::default(),
+            added: Vec::new(),
+            sound_start: std::env::var("SOUNDER_ADD_INSTRUMENT").ok(),
             automation_start: std::env::var("SOUNDER_AUTOMATION").ok(),
             show_whats_new,
             whats_new_all: false,
@@ -1034,6 +1047,11 @@ impl SounderApp {
             && (kept || new.len() == 1)
         {
             self.select_with_keys(controller, track);
+            if self.added.iter().any(|(id, _)| *id == track) {
+                // The person goes on at the same time and in the same scene.
+                self.arrangement.follow_track(track);
+                self.session.follow_track(track);
+            }
             // The device panel of the new track: its instrument, its pads. A
             // new track with an open clip (a slice) keeps the Clip tab.
             let clip_here = self.editor.clip().is_some_and(|clip| match clip {
@@ -1048,6 +1066,66 @@ impl SounderApp {
             }
         }
         self.known_tracks = ids;
+    }
+
+    /// Remember the new track of an edit that came after the tracks `before`, and
+    /// the track `start` from which the person added it.
+    fn note_added(&mut self, controller: &Controller, before: &[TrackId], start: Option<TrackId>) {
+        let mut tracks = controller.project().tracks().iter().map(|t| t.id);
+        if let Some(new) = tracks.find(|id| !before.contains(id)) {
+            let start = start.or(self.selected_track);
+            // The ID of a track that an undo took away can come again.
+            self.added.retain(|(id, _)| *id != new);
+            self.added.push((new, start));
+        }
+    }
+
+    /// Select the track from which the person added the selected track, after an
+    /// undo took it away.
+    fn select_start(&mut self, controller: &mut Controller) {
+        let gone = |id: &TrackId| controller.project().track(*id).is_none();
+        let Some(selected) = self.selected_track.filter(gone) else {
+            return;
+        };
+        let start = self.added.iter().find(|(id, _)| *id == selected);
+        if let Some(start) = start.and_then(|(_, start)| *start).filter(|id| !gone(id)) {
+            self.select_with_keys(controller, start);
+            self.arrangement.follow_track(start);
+            self.session.follow_track(start);
+        }
+    }
+
+    /// Open the window "Add instrument" or "Replace instrument" beside the header
+    /// of its track in the Arrangement view, else at the click.
+    fn choose_sound(&mut self, ctx: &egui::Context, goal: SoundGoal) {
+        let track = match goal {
+            SoundGoal::Add(track) => track,
+            SoundGoal::Replace(track) => Some(track),
+        };
+        let header = track
+            .filter(|_| self.shown_view() == Some(View::Arrangement))
+            .and_then(|id| self.arrangement.header_rect(ChannelTarget::Track(id)));
+        let click = || {
+            ctx.input(|i| {
+                let at = i.pointer.interact_pos().filter(|_| i.pointer.any_click());
+                at.map(|at| egui::Rect::from_min_size(at, egui::Vec2::ZERO))
+            })
+        };
+        self.sounds.open(goal, header.or_else(click));
+    }
+
+    /// Open the window "Add instrument" at the start for a screenshot of the live
+    /// checks. `choice` is the place of a track, from 1, with the text for the
+    /// search after a colon: `3:pad`.
+    fn start_sounds(&mut self, ctx: &egui::Context, controller: &Controller, choice: &str) {
+        let (number, text) = choice.split_once(':').unwrap_or((choice, ""));
+        let number = number.trim().parse::<usize>().ok();
+        let tracks = controller.project().tracks();
+        let Some(track) = number.and_then(|n| tracks.get(n.checked_sub(1)?)) else {
+            return;
+        };
+        self.choose_sound(ctx, SoundGoal::Add(Some(track.id)));
+        self.sounds.search_for(text);
     }
 
     /// Select a track like a click on its header. The computer keyboard and the
@@ -2380,6 +2458,10 @@ impl SounderApp {
             Shortcut::AddSynthTrack => {
                 actions.push(Action::AddDefaultMidiTrack(self.selected_track));
             }
+            Shortcut::AddInstrument => {
+                let goal = SoundGoal::Add(self.selected_track);
+                actions.push(Action::ChooseSound(goal));
+            }
             Shortcut::AddReturn => actions.push(Action::AddReturn),
             Shortcut::AddScene => actions.push(Action::AddScene),
             Shortcut::StopAllClips => actions.push(Action::StopClips(None)),
@@ -3115,6 +3197,7 @@ impl eframe::App for SounderApp {
             ctx.input_mut(|input| input.events.append(&mut keys));
         }
         self.automation.take_keys(&ctx);
+        self.sounds.take_keys(&ctx);
         let Some(mut controller) = self.controller.take() else {
             return;
         };
@@ -3161,6 +3244,9 @@ impl eframe::App for SounderApp {
         // A jump of the song moves the start marker: Space starts there.
         if let Some(position) = controller.take_located() {
             self.arrangement.set_start_marker(position);
+        }
+        if loaded {
+            self.added.clear();
         }
         self.follow_new_tracks(&mut controller);
         // The window tools act like the mouse: an agent must not change the
@@ -3613,6 +3699,20 @@ impl eframe::App for SounderApp {
             self.start_automation(&controller, &choice, &mut actions);
         }
         self.automation.show(&ctx, &controller, &mut actions);
+        if let Some(choice) = self
+            .sound_start
+            .take_if(|_| !self.arrangement.rows_are_empty())
+        {
+            self.start_sounds(&ctx, &controller, &choice);
+        }
+        if self.sounds.is_open() {
+            // The browser can be hidden: the window needs its catalog too.
+            let saved = self.settings.saved();
+            self.browser.update_catalog(&ctx, &controller, saved);
+            let (catalog, recent) = (self.browser.catalog(), &saved.recent);
+            self.sounds
+                .show(&ctx, &controller, catalog, recent, &mut actions);
+        }
         self.whats_new_window(&ctx);
         if let Some(text) = self.editor.take_message() {
             match self.editor.clip() {
@@ -3762,6 +3862,10 @@ impl eframe::App for SounderApp {
                 }
                 Action::ChooseAutomation(channel) => {
                     self.choose_automation(&controller, channel);
+                    continue;
+                }
+                Action::ChooseSound(goal) => {
+                    self.choose_sound(&ctx, goal);
                     continue;
                 }
                 Action::ShowAutomation(channel, target) => {
@@ -4132,22 +4236,33 @@ impl eframe::App for SounderApp {
                     let key = item.key();
                     self.update_settings(move |s| s.add_recent(key.clone()));
                     let plan = controller.plan_item_drop(item, place);
+                    let before = track_ids(&controller);
                     let added = actions::add_slot_row(&mut controller, &action);
                     match controller.use_item_owner(item, place) {
                         Ok(owner) => {
                             if let Ok(plan) = plan {
                                 self.show_done(&controller, plan.done);
                             }
+                            let start = match place {
+                                Place::After(track)
+                                | Place::Track(track)
+                                | Place::Timeline(track, _)
+                                | Place::Slot(track, _) => Some(track),
+                                _ => None,
+                            };
+                            self.note_added(&controller, &before, start);
                             if let Some(sounder_plugin::Owner::Device(id)) = owner {
                                 self.select_new_device(&controller, id);
                             }
                         }
                         Err(text) => {
                             actions::remove_slot_row(&mut controller, added);
-                            self.add_notice(Notice {
-                                kind: NoticeKind::Error,
-                                text,
-                            });
+                            if !self.sounds.refuse(&text) {
+                                self.add_notice(Notice {
+                                    kind: NoticeKind::Error,
+                                    text,
+                                });
+                            }
                         }
                     }
                     continue;
@@ -4186,10 +4301,34 @@ impl eframe::App for SounderApp {
                 _ => {}
             }
             let done = actions::undo_text(controller.project(), &action);
+            let undoes = matches!(
+                action,
+                Action::Undo | Action::UndoEdit(_) | Action::StepHistory(_)
+            );
+            // The track beside a new track, and the words for its place.
+            let new = match action {
+                Action::AddTrack(_, after) | Action::AddDefaultMidiTrack(after) => {
+                    let place = controller.place_next_to(after).ok();
+                    place.map(|place| (after, controller.place_text(&place)))
+                }
+                _ => None,
+            };
+            let before = track_ids(&controller);
             match actions::apply(&mut controller, action) {
                 Ok(()) => {
                     if let Some(text) = done {
                         self.show_done(&controller, text);
+                    }
+                    if let Some((after, place)) = new {
+                        self.note_added(&controller, &before, after);
+                        let mut tracks = controller.project().tracks().iter();
+                        if let Some(track) = tracks.find(|t| !before.contains(&t.id)) {
+                            let text = format!("{} added {place}", track.name);
+                            self.show_done(&controller, text);
+                        }
+                    }
+                    if undoes {
+                        self.select_start(&mut controller);
                     }
                 }
                 Err(text) => self.add_notice(Notice {
@@ -4256,6 +4395,11 @@ impl eframe::App for SounderApp {
         }
         crate::mcp::ears::clear_cache();
     }
+}
+
+/// Give the tracks of the project in their order.
+fn track_ids(controller: &Controller) -> Vec<TrackId> {
+    controller.project().tracks().iter().map(|t| t.id).collect()
 }
 
 /// Give the text of the computer keyboard in the status bar, for example

@@ -81,6 +81,7 @@ mod song;
 mod surfaces;
 pub mod synth_edit;
 mod timeline;
+mod track_place;
 mod track_presets;
 mod tracks;
 mod usual_params;
@@ -124,6 +125,7 @@ pub use route::RoutePreset;
 pub use routing::KEYBOARD_PORT_NAME;
 pub use shapes::{AutomationShape, ScaleFrom, ShapeEdit};
 pub use surfaces::open_surface_index;
+pub use track_place::NewPlace;
 pub use tracks::{InstrumentChoice, NewTrack};
 
 /// The time between two tries to open the output again after a device loss.

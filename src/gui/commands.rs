@@ -10,6 +10,7 @@ use sounder_model::ClipId;
 use super::actions::{Action, EditAction, RoutingAction};
 use super::clip_editor::EditorCommand;
 use super::shortcuts::{self, Shortcut};
+use super::sound_chooser::SoundGoal;
 use crate::controller::{ClipRef, Controller, RenderMode};
 use crate::settings::ViewTab;
 
@@ -277,6 +278,14 @@ fn track_commands(controller: &Controller, track: Option<TrackId>, list: &mut Ve
             Run::Action(Action::RemoveTrack(id)),
         ),
     ]);
+    if model.is_midi() {
+        list.push(Command::new(
+            "Track",
+            "Replace the instrument of the selected track…",
+            "",
+            Run::Action(Action::ChooseSound(SoundGoal::Replace(id))),
+        ));
+    }
     if controller.is_frozen(id) {
         list.push(Command::new(
             "Track",

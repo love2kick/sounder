@@ -1,4 +1,9 @@
 Sounder 0.5.0 (2026-12-23)
+Arrangement, Session, mixer: right-click a track → "Add instrument…" (or Ctrl+Alt+I). Type a part of a name, for example "bass" or "supernova pad", and press Enter: the new track is next to the current track, in the same group.
+A new track stays in the group of its neighbour, also with Ctrl+T and Ctrl+Shift+T. To take a track out: right-click it → Routing → "Move to group" → "No group".
+Replace an instrument: right-click its name in the track header, or click "Replace…" in the device panel. The track menu does not change an instrument now.
+Browser: drop an instrument on a track to add a track after it. Drop it on the name of the instrument to replace it.
+The Arrangement has the button "+ Track" under the last track.
 Sounder has an icon. Linux: run scripts/install-desktop.sh to add Sounder to the application menu. Then a double-click on a .sounder file opens it.
 Automation lanes: the header names the device and the parameter with its value, for example "Filter 2" and "Cutoff". Click it to see the knob.
 Automation lanes: "▾" at the first lane folds all lanes of a track into a thin strip ("3 lanes"). Click the strip to show them again. Folded lanes play.

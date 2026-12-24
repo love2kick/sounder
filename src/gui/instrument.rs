@@ -15,7 +15,8 @@ use super::actions::Action;
 use super::devices::{plugin_status, preset_bar};
 use super::mod_kit::KitView;
 use super::params::{self, ParamTarget};
-use super::{layouts, menus, synth_header};
+use super::sound_chooser::SoundGoal;
+use super::{layouts, synth_header};
 use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -65,9 +66,13 @@ pub fn show(
     let Some(instrument) = &track.instrument else {
         ui.label(RichText::new("No instrument").strong());
         ui.weak("The notes go only to the MIDI output.");
-        ui.menu_button("+ Instrument", |ui| {
-            menus::instrument_menu(ui, controller, track, actions);
-        });
+        if ui
+            .button("Set instrument…")
+            .hint("Find an instrument, a preset or a drum kit for this track")
+            .clicked()
+        {
+            actions.push(Action::ChooseSound(SoundGoal::Replace(track.id)));
+        }
         input_controls(ui, controller, track, actions);
         return;
     };
@@ -96,6 +101,13 @@ pub fn show(
             } else if !header {
                 preset_bar(ui, controller, owner, actions);
             }
+        }
+        if ui
+            .small_button("Replace…")
+            .hint("Find another instrument, preset or drum kit for this track. The clips stay")
+            .clicked()
+        {
+            actions.push(Action::ChooseSound(SoundGoal::Replace(track.id)));
         }
         super::browser::hot_swap_button(ui, Place::Replace(owner), instrument.name(), actions);
         if ui

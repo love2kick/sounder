@@ -88,8 +88,8 @@ impl Controller {
         Ok(path)
     }
 
-    /// Add the track of the preset file `path` after track `after`, or at the
-    /// end, as one undo step. A notice names the sends and connections to
+    /// Add the track of the preset file `path` next to track `after` in its
+    /// group, or at the end, as one undo step. A notice names the sends and connections to
     /// tracks that this project does not have. Give the new track.
     ///
     /// # Errors
@@ -101,26 +101,19 @@ impl Controller {
         after: Option<TrackId>,
     ) -> Result<TrackId, String> {
         let loaded = read_track_preset(path)?;
-        let index = match after {
-            Some(after) => {
-                self.project
-                    .track_index(after)
-                    .ok_or_else(|| format!("Track {after} is gone. Select another track."))?
-                    + 1
-            }
-            None => self.project.tracks().len(),
-        };
+        let place = self.place_next_to(after)?;
         let first = loaded.project.tracks()[0].id;
         self.checkpoint("Add track preset", None);
         let (id, left_out) = self
             .project
-            .add_track_preset(index, &loaded.project)
+            .add_track_preset(place.index, place.group, &loaded.project)
             .ok_or_else(|| format!("{} is not a track preset.", path.display()))?;
         let mut midi = false;
         if let Some(track) = self.project.track_mut(id) {
             track.name = preset_name(path);
             midi = track.is_midi();
         }
+        self.settle_track(id, &place)?;
         self.rebuild_graph();
         for (track, index, file) in loaded.samples {
             if track == first
@@ -175,7 +168,7 @@ impl Controller {
         }
     }
 
-    /// Add the default MIDI track after track `after`, or at the end. A
+    /// Add the default MIDI track next to track `after`, or at the end. A
     /// default preset that does not load gives a notice and the factory default.
     ///
     /// # Errors

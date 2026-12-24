@@ -638,6 +638,62 @@ async fn a_midi_track_plays_another_track_and_new_kinds_add() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Phase 152: a track next to a member of a group is in the group, or with
+/// `in_group: false` after the group.
+#[tokio::test]
+async fn track_add_puts_the_track_into_the_group_of_its_neighbour() {
+    let home = home("group");
+    let client = start(&home).await;
+    for _ in 0..2 {
+        let added = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+        assert_eq!(added["group"], Value::Null, "{added}");
+    }
+    ok(&client, "console", json!({ "line": "grouptracks 1 2" })).await;
+    let member = ok(
+        &client,
+        "track_add",
+        json!({ "kind": "midi", "instrument": "drums", "after": 1 }),
+    )
+    .await;
+    assert_eq!(member["group"], json!(3), "{member}");
+    let outside = ok(
+        &client,
+        "track_add",
+        json!({ "kind": "audio", "after": 1, "in_group": false }),
+    )
+    .await;
+    assert_eq!(outside["group"], Value::Null, "{outside}");
+    let info = ok(&client, "project_info", json!({})).await;
+    let order: Vec<&Value> = info["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| &t["track"])
+        .collect();
+    let new = |added: &Value| added["track"].clone();
+    assert_eq!(
+        order,
+        [
+            &json!(3),
+            &json!(1),
+            &new(&member),
+            &json!(2),
+            &new(&outside)
+        ],
+        "{info}"
+    );
+    let gone = fails(
+        &client,
+        "track_add",
+        json!({ "kind": "audio", "after": 99 }),
+    )
+    .await;
+    assert!(gone.contains("99"), "{gone}");
+
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn modulators_move_parameters_of_their_track() {
     let home = home("modulation");

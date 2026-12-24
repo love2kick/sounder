@@ -227,6 +227,8 @@ the setting "Frame times".
 result is selected, as Enter in the search does.
 `SOUNDER_AUTOMATION=3:cutoff` opens "Add automation" for the third track with this text
 in the search, in the Arrangement view. `3:cutoff:add` adds the first result.
+`SOUNDER_ADD_INSTRUMENT=3:pad` opens "Add instrument" for the third track with this text
+in the search.
 `SOUNDER_PALETTE` is the text in the command
 palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
 only if `SOUNDER_WINDOWS` names it.

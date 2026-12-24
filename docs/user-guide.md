@@ -560,18 +560,17 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
 
 | Right-click on                  | Menu                                                     |
 |---------------------------------|----------------------------------------------------------|
-| A track header or a track strip | Insert an audio track or a MIDI track after this track, duplicate the track, rename it, save it as a preset, select its color, replace or remove its instrument (MIDI track), delete the track. |
-| The empty area of a view        | Add an audio track, a MIDI track or a return track at the end. In the Session view and the mixer, this is the area right of and below the tracks. In the Arrangement view, it is the area below the last track. |
+| A track header or a track strip | Add an instrument or an audio track next to this track (see [Add an instrument](#add-an-instrument)), duplicate the track, rename it, save it as a preset, select its color, move it to a group ("Routing"), show its instrument (MIDI track), delete the track. |
+| The name of the instrument (track header, mixer strip) | Show the instrument, replace it, add another instrument on a new track. |
+| The empty area of a view        | Add an instrument, an audio track or a return track at the end. In the Session view and the mixer, this is the area right of and below the tracks. In the Arrangement view, it is the area below the last track. The button "+ Track" has the same menu. |
 | The instrument box (device panel) | Replace the instrument, remove it, copy it to another MIDI track ("Copy instrument to": the copy has the same sound, samples and racks), show the plugin window. |
 | An effect box (device panel)    | Insert an effect before or after it, replace it, bypass it, move it left or right, show the plugin window, remove it. |
 | The empty part of the device chain | Add an effect at the end of the chain.                |
 
-- The MIDI track submenu has the built-in instruments (Synth, Sampler, Drum
-  machine, Instrument rack, Synth (classic)), "No instrument" and the CLAP
-  instruments.
 - A MIDI track without an instrument plays no sound. It sends its notes only
   to the MIDI output (switch "MIDI out" on in the mixer). Add an instrument
-  later with the instrument box or the track menu.
+  later with "Set instrument…" in the device panel or in the menu of the name
+  "No instrument" in the track header.
 - A duplicate track has copies of the clips, the clip slots, the devices,
   the automation and the sends. It comes directly after the original track
   and is not armed.
@@ -583,7 +582,46 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
 - A click on a track header (or a mixer strip) selects the track. The
   device panel shows the selected track. The Delete key removes the
   selected track (in the Arrangement view only when no clip is selected).
-  Ctrl+T and Ctrl+Shift+T add the new track after the selected track.
+  Ctrl+T and Ctrl+Shift+T add the new track after the selected track, in the same group.
+
+### Add an instrument
+
+While you arrange, you can add an instrument next to the track that you work on:
+
+1. Right-click the track header and click "Add instrument…", or select the track and
+   press Ctrl+Alt+I. The button "+ Track" adds at the end of the project.
+2. Type a part of a name, a sound or an instrument, for example "bass" or "supernova pad".
+3. Press Enter, or double-click a row. Esc or a click outside closes the window and adds nothing.
+
+The title of the window tells the place, for example "Add instrument · after 6 Bass · in Drum bus".
+The Up and Down keys select a sound, and Tab goes to the next part of the list:
+
+| Part | Content |
+|------|---------|
+| Usual | The default MIDI track, the last sounds that you used, each instrument with its default sound, and "No instrument". |
+| Tracks | The track presets. |
+| Drum kits | The kits for the drum machine. |
+| One part for each instrument | Its default sound and its presets. |
+| Plugins | The CLAP and VST3 instruments. |
+
+The place of a new track is the same for the menus, the shortcuts, a track preset, a file, the console
+and an AI agent:
+
+| Current track | The new track |
+|---------------|---------------|
+| A track outside a group | Directly after it. |
+| A track in a group | Directly after it, in the same group. |
+| A group track | The last track of the group. A folded group unfolds. |
+| No track | At the end. |
+
+The new track is selected, and the keys play it. In the Arrangement, a time selection moves to the new
+track with the same times: press Insert to make a clip of this length. In the Session, the same scene
+is selected on the new track. One Ctrl+Z removes the track and selects the track from before.
+To take a track out of its group, use "Routing" → "Move to group" → "No group".
+
+**Replace an instrument.** Right-click the name of the instrument in a track header and click "Replace
+instrument…", or click "Replace…" in the device panel. The same window opens, and Enter replaces the
+instrument of this track. A click on the name shows the instrument.
 
 ### Browser
 
@@ -612,21 +650,23 @@ Use an item:
 
 - Double-click: add the item. An instrument makes a new MIDI track, so a
   second instrument never replaces the first one. To replace the instrument
-  of a track, drag the instrument onto the track or use the hot-swap. An effect or a preset goes to
-  the end of the chain that the device panel shows. A kit goes to the drum
+  of a track, drag the instrument onto the name of the old instrument or use the hot-swap. An effect or a
+  preset goes to the chain that the device panel shows. A preset of another instrument makes a new track. A kit goes to the drum
   machine of the selected track, else to a new drum machine track. A sample
   goes to the sampler, to the first free pad of a drum machine, or to the
   first empty slot of an audio track. With no selected track, the item makes
   a new track.
-- Drag the item and drop it:
+- Drag the item and drop it. For an instrument the rule is: a row or a header adds a track, the
+  instrument itself is replaced.
 
   | Drop on                     | Result                                          |
   |-----------------------------|-------------------------------------------------|
-  | A track header or a mixer strip | The same as a double-click with this track. |
+  | A track header, a mixer strip or a timeline row | An instrument makes a new track after this track, in the same group. A preset of the same instrument loads. A MIDI track without an instrument gets the instrument. Other items: the same as a double-click with this track. |
+  | The name of the instrument (track header, mixer strip) | An instrument or its preset replaces the instrument. |
   | A device box (left or right half) | An effect goes before or after the box.   |
   | The instrument box          | An instrument replaces it. A preset, a kit or a sample loads into it. An effect goes into the chain at the drop line. |
   | The "+" at the end of the chain | An effect goes to the end of the chain.     |
-  | A clip slot                 | A sample loads into the slot.                   |
+  | A clip slot                 | A sample loads into the slot. An instrument: as on the track header. |
   | A drum pad                  | A sample loads into the pad. An effect goes into the chain of the pad. |
   | A rack chain or a pad chain | An effect goes into the chain (on a device: before it). An instrument or a sample goes into a chain of an instrument rack. |
   | The empty area of a view    | A new track with the item.                      |
@@ -694,7 +734,7 @@ sends and the routing. It has no clips and no automation.
 - Samples stay in their files, as in other presets: the preset has their
   paths. Do not move or delete the files.
 - Default MIDI track: right-click a preset of a MIDI track → "Use as default MIDI
-  track". Then Ctrl+Shift+T, and "Default: …" in the menu "Add MIDI track", add this
+  track". Then Ctrl+Shift+T, and "Default: …" in the window "Add instrument", add this
   track. "Back to the factory default MIDI track" in the same menus gives a
   track with Synth again.
 - Factory presets: "Hardcore kick", "Breakbeat bus" (a group track: set the
@@ -732,6 +772,8 @@ Preview:
 
 Hot-swap:
 
+- To choose from a list with a search, click "Replace…" next to "⇄" in the title bar of the
+  instrument (see [Add an instrument](#add-an-instrument)).
 - Click "⇄" in the title bar of a device or of the instrument. The browser
   shows "Hot-swap: <name>". The next double-click replaces the device, or
   loads a preset of the same device into it. "Cancel" stops the hot-swap.
@@ -769,7 +811,7 @@ button, the scene buttons and the track button.
 | Scene keys           | The keys for the scenes, and MIDI learn for the buttons "launch the selected scene", "scene up" and "scene down". |
 | ▶ In order (over the scenes) | Play the lines in order (see [Lines make the song](#lines-make-the-song)). |
 | Make song (over the scenes) | Copy all lines into the arrangement (see [Lines make the song](#lines-make-the-song)). |
-| + Track              | Add an audio track, a MIDI track or a return track (the same menu as a right-click on the empty area). |
+| + Track              | Add an instrument, an audio track or a return track at the end (the same menu as a right-click on the empty area). |
 | Mixer row            | Show a row under the grid with a small volume slider and a pan slider for each track column. Right-click a slider for MIDI learn. Double-click: 0 dB for the volume, the center for the pan. |
 | Track header         | Click: select the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
 | Level meter (track header) | The narrow bar at the right edge: the peak level of the track, on the scale of the mixer meters. It shows from a height of 48 points. |
@@ -1683,6 +1725,7 @@ Right-click a track header or a mixer strip, then open **Routing**:
 | Item | What it does |
 |------|--------------|
 | Group track | Put the track into a new group track. The group track goes before it. |
+| Move to group | Make the track the last track of a group, take it out of its group ("No group"), or put it into a new group. A group that cannot take the track is gray, and its hint tells why. |
 | Fold group, Unfold group | Hide or show the tracks of the group in all views. The ▾ and ▸ buttons do the same: they are in the band of the group, and in the Arrangement at the name of the group track. |
 | Arm all MIDI tracks | Arm the MIDI tracks inside the group. |
 | Ungroup | Remove the group track. Its tracks send their output to the output of the group. |
@@ -2154,7 +2197,7 @@ connections.
 
 | Control (window)        | Function                                                   |
 |-------------------------|------------------------------------------------------------|
-| + Track → Add MIDI track | Add a MIDI track with an instrument or without one. The keys play the new track. It is not armed. A right-click on a track header inserts it after that track. |
+| + Track → Add instrument… | Add a MIDI track with an instrument or without one. The keys play the new track. It is not armed. A right-click on a track header adds it after that track, in the same group. |
 | ● (track header, mixer) | Arm the track. A click arms only this MIDI track, Ctrl+click arms more tracks. |
 | In / Auto / Off, In, Out ("Routing" in the mixer) | The monitor setting and the MIDI routes of the track. |
 | ● (transport bar)       | Record into the selected cell (Session view), or into the arrangement (other views). Ctrl+R does the same. See [The record button](#the-record-button). |
@@ -3127,7 +3170,7 @@ fits the bars. Each key still changes the pitch of the render, as without warp.
 
 Sounder Patch is a modular device. You build an instrument or an effect from
 modules and cables, save it, and use it like a built-in device. Add the
-instrument with `miditrack patch` (or the instrument menu). Add the effect
+instrument with `miditrack patch` (or "Add instrument…"). Add the effect
 with `addfx <CHANNEL> patchfx` (or the effect menu). A new instrument plays
 the "Init" patch: a saw through a low pass with an envelope. A new effect
 lets its input through.
@@ -3451,8 +3494,8 @@ the source. Two tracks with one input play two instruments from one keyboard
 ### Drum machine
 
 The drum machine is a built-in instrument with 16 pads. Add it with
-"+ Track" → "Add MIDI track" → "Drum machine", or replace the instrument of
-a MIDI track with it (right-click the instrument box). The demo project has
+"+ Track" → "Add instrument…" → "Drum machine", or replace the instrument of
+a MIDI track with it ("Replace…" in the instrument box). The demo project has
 a drum machine track ("Drum machine") with clips in the scenes "Groove" and
 "Full".
 
@@ -4165,7 +4208,7 @@ In the window:
 | Control                      | Function                                              |
 |------------------------------|-------------------------------------------------------|
 | + Add effect → Plugins       | Add a plugin effect at the end of the chain.          |
-| + Track → Add MIDI track → Plugins | Add a MIDI track with a plugin instrument. The keys play the new track. |
+| + Track → Add instrument… → Plugins | Add a MIDI track with a plugin instrument. The keys play the new track. |
 | Rescan plugins               | Search the plugin folders again (in both menus).      |
 | Open window                  | Open the window of the plugin with its own controls (only for plugins with a window). The button is lit while the window is open. A click then brings the window to the front. See [The window of a plugin](#the-window-of-a-plugin). |
 | Presets menu                 | Load a preset. The menu shows the factory presets, then your presets. |
@@ -5309,8 +5352,9 @@ the focus.
 | Ctrl+S, Ctrl+Shift+S | Save, save as.                             |
 | Ctrl+I         | Load audio files into new tracks.                |
 | Ctrl+Shift+R   | Export the mix or the stems.                     |
-| Ctrl+T         | Add an audio track after the selected track.     |
-| Ctrl+Shift+T   | Add a MIDI track with the synth after the selected track. |
+| Ctrl+Alt+I     | Add an instrument after the selected track, in the same group. |
+| Ctrl+T         | Add an audio track after the selected track, in the same group. |
+| Ctrl+Shift+T   | Add the default MIDI track after the selected track, in the same group. |
 | Ctrl+Alt+T     | Add a return track.                              |
 | Ctrl+Shift+I   | Add a scene.                                     |
 | Ctrl+.         | Stop all session clips.                          |
@@ -5421,7 +5465,7 @@ Tracks:
 |---------------------------|-----------------------------------------------------------|
 | `load <PATH>`             | Load an audio file into a new track. The clip starts at bar 1. The path can have spaces. |
 | `tracks`                  | Show the tracks: number, kind, arm state and number of clips. |
-| `audiotrack`              | Add an empty audio track.                                 |
+| `audiotrack [after <TRACK>]` | Add an empty audio track at the end, or after a track in its group. |
 | `duptrack <TRACK>`        | Put a copy of a track with its clips and devices after it. |
 | `grouptracks <TRACK>...`  | Put tracks into a new group track. |
 | `ungroup <GROUP>`         | Remove a group track. Its tracks go to the output of the group. |
@@ -5568,7 +5612,7 @@ these names:
 | `pluginfolders`                  | Show the VST3 folders and the CLAP folders with the number of plugins and the problems. |
 | `rescan`                         | Search the plugin folders again.                   |
 | `addplugin <CHANNEL> <PLUGIN>`   | Add a plugin effect. PLUGIN is a number from `plugins` or a plugin ID. |
-| `plugintrack <PLUGIN>`           | Add a MIDI track with a plugin instrument. The keys play it. |
+| `plugintrack <PLUGIN> [after <TRACK>]` | Add a MIDI track with a plugin instrument, at the end or after a track in its group. The keys play it. |
 | `window <DEVICE>`, `window <TRACK>` | Open the window of a plugin effect or of a plugin instrument. |
 | `isolate <DEVICE> on\|off`, `isolate <TRACK> on\|off` | Run a plugin in its own process, or in the Sounder process. |
 | `restartplugin <DEVICE>`, `restartplugin <TRACK>` | Start a crashed plugin process again with the last state. Add `defaults` to start it with the default values and without the state. |
@@ -5577,7 +5621,7 @@ these names:
 | `preset <DEVICE> <N>`, `preset <TRACK> <N>` | Load preset N of the list. |
 | `savepreset <DEVICE> <NAME>`, `savepreset <TRACK> <NAME>` | Save the state of the device as your preset NAME. |
 | `browse [WORDS]`                 | Show the browser entries that contain the words, with numbers. |
-| `additem <N> <TRACK>`, `additem <N> new` | Put browser entry N on a track or on a new track (the same as a double-click). |
+| `additem <N> <TRACK>`, `additem <N> new` | Put browser entry N on a track or on a new track. On a track, an instrument replaces the old one. |
 | `previewitem <N>`                | Play a sample or the first sample of a kit once.  |
 | `stoppreview`                    | Stop the preview.                                  |
 | `importsyx <TRACK> <FILE>` | Import a SysEx voice or a bank of 32 voices as FM6 presets. Load the first voice. |
@@ -5587,7 +5631,7 @@ MIDI:
 
 | Command                          | Function                                                  |
 |----------------------------------|-----------------------------------------------------------|
-| `miditrack synth\|classic\|patch\|sampler\|drums\|rack\|none` | Add a MIDI track with an instrument (or none). The keys (`note`, the MIDI inputs) play it. `classic` is the classic synth, `patch` a Sounder Patch. |
+| `miditrack synth\|classic\|patch\|sampler\|drums\|rack\|none [after <TRACK>]` | Add a MIDI track with an instrument (or none), at the end or after a track in its group. The keys (`note`, the MIDI inputs) play it. `classic` is the classic synth, `patch` a Sounder Patch. |
 | `instrument <TRACK> synth\|classic\|patch\|sampler\|drums\|rack\|none` | Replace or remove the instrument of a MIDI track. |
 | `patch <TRACK>\|<DEVICE> [COMMAND]` | Show or change the patch of a Sounder Patch instrument or effect: `kinds`, `add`, `remove`, `connect`, `disconnect`, `set`, `code`, `name`, `voicing`, `voices`, `knob`, `load`, `save`, `clear`, `arrange`, `panel`, `sample` (see "Sounder Patch"). |
 | `convertsynth <TRACK>` | Change the classic synth of a track into the synth with the same settings. |
@@ -5864,7 +5908,7 @@ during the call. The description of each tool names the main fields of
 | `project_new`, `project_open`, `project_save` | Make, open and save projects. |
 | `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |
-| `track_add`, `track_remove`, `track_set` | Add and remove tracks. Name, mute, solo, arm, volume, pan. With `pad`: the mute and the solo of a drum pad. |
+| `track_add`, `track_remove`, `track_set` | Add and remove tracks. With `after`, the new track goes next to a track, in the same group (`in_group: false`: after the group). The answer has its `group`. Name, mute, solo, arm, volume, pan. With `pad`: the mute and the solo of a drum pad. |
 | `track_preset_save`, `track_preset_load` | Save a track without its clips as a preset, and add the track of a preset (the key comes from `browser_search` with the category `tracks`). `messages` names the sends and connections that the project does not have. |
 | `bounce_range` | Render a range (`5-8`, `loop`) of `tracks` to audio tracks below them. `in_place` removes the clips of the range, else the new track is muted. `tail` keeps the sound after the range. It runs in the background: read `rendering` in `project_info`. |
 | `clip_create`, `notes_read`, `notes_write` | Make MIDI clips (in a slot, the default length is the length of the scene), and read and write their notes (times in beats). A note of a drum machine can have `pitch_offset`, `pan_offset` and `decay_offset`. |

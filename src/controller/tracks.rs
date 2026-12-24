@@ -5,9 +5,9 @@ use sounder_dsp::synth2;
 use sounder_engine::{InstrumentKind, TrackId};
 use sounder_model::{AutomationLane, AutomationTarget, InstrumentModel};
 
-use super::Controller;
 use super::devices::same_device;
 use super::midi::default_instrument;
+use super::{Controller, NewPlace};
 use crate::controller::LearnTarget;
 
 /// Give the automation lanes of classic synth parameters the parameter of the
@@ -40,7 +40,8 @@ pub enum NewTrack {
 }
 
 impl Controller {
-    /// Add a track at the end, or directly after the track `after`. Give its ID.
+    /// Add a track at the end, or next to the track `after` in its group (see
+    /// [`Controller::place_next_to`]). Give its ID.
     ///
     /// A new MIDI track gets the keys (see [`Controller::set_keys_track`]). It is not armed.
     ///
@@ -48,14 +49,16 @@ impl Controller {
     ///
     /// Gives a message if `after` does not exist or a plugin does not load.
     pub fn add_track(&mut self, new: NewTrack, after: Option<TrackId>) -> Result<TrackId, String> {
-        let position = after
-            .map(|after| {
-                self.project
-                    .track_index(after)
-                    .map(|index| index + 1)
-                    .ok_or_else(|| format!("Track {after} is gone. Select another track."))
-            })
-            .transpose()?;
+        let place = self.place_next_to(after)?;
+        self.add_track_at(new, &place)
+    }
+
+    /// Add a track at `place`. Give its ID (see [`Controller::add_track`]).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if a plugin does not load.
+    pub fn add_track_at(&mut self, new: NewTrack, place: &NewPlace) -> Result<TrackId, String> {
         let (midi, instrument) = match &new {
             NewTrack::Audio => (false, None),
             NewTrack::Midi(choice) => (
@@ -80,9 +83,8 @@ impl Controller {
         } else {
             self.project.add_track(name)
         };
-        if let Some(position) = position {
-            self.project.move_track(id, position);
-        }
+        self.project.move_track(id, place.index);
+        self.settle_track(id, place)?;
         self.rebuild_graph();
         if midi {
             // A new MIDI track is ready to play the MIDI input.
@@ -91,7 +93,8 @@ impl Controller {
         Ok(id)
     }
 
-    /// Put a copy of a track with its clips, devices and automation directly after it. Give its ID.
+    /// Put a copy of a track with its clips, devices and automation directly
+    /// after it (a group track: after its tracks). Give its ID.
     ///
     /// # Errors
     ///

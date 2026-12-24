@@ -901,6 +901,11 @@ limit: a first test with `alsa:null` (a device that never waits) got
   modal area takes the clicks. It draws only the visible rows. `Action::ShowAutomation` adds the lane
   if it is missing, unfolds the groups around the track and calls `ArrangementUi::reveal_lane`: the next
   frame scrolls to the lane and marks it for 2 s. `menu_item` is the item of all knob menus.
+- `src/gui/chooser.rs` is the frame of the windows with a search and a list: the keys, the place on the
+  screen, the rank of the search and the rows. `src/gui/sound_chooser.rs` is the window "Add instrument",
+  which also replaces an instrument (`SoundGoal`). Its list comes from the browser catalog. A choice runs
+  `Controller::use_item` with `Place::After` or `Place::Replace`. A sound that does not load keeps the
+  window open with the message.
 - `src/gui/arrangement/lane_headers.rs` draws the headers of the automation lanes and the strip of
   folded lanes. The names come from `Controller::target_label` (`TargetLabel`: the device and the
   parameter). It also names a lane of a frozen track or of a removed device, and never gives a device
@@ -1047,8 +1052,16 @@ limit: a first test with `alsa:null` (a device that never waits) got
   the project. The window (double-click, drag and drop) and the console
   (`additem`) use it. Each item kind chooses the action from the place: a new
   instrument or track, `insert_device`, `replace_device`, `load_preset`,
-  `load_kit`, `load_sample` or `load_into_slot`. A preset on a new device is
-  two undo steps (the add and the load).
+  `load_kit`, `load_sample` or `load_into_slot`. Each item is one undo step
+  (`in_one_step`), and an item that fails leaves no track. An instrument on
+  `Place::Track`, `Timeline` or `Slot` adds a track after that track. On
+  `Place::Chain` (the console, the MCP tool `device_add`) and on
+  `Place::Replace(Instrument)` it replaces the instrument.
+- `src/controller/track_place.rs` has the one rule for the place of a new
+  track: `place_next_to` gives the index and the group. A new track after a
+  member goes into its group, and a new track on a group track is its last
+  member. All ways to add a track use it, so no new track splits the frame of
+  a group.
 - The preview: the importer loads the file off the audio thread
   (`ImportKind::Preview`). The controller sends the buffer with
   `Command::Preview` and keeps its own `Arc`, so the audio thread only
@@ -1808,6 +1821,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
 | `src/controller/mixing/bounce.rs` | Bounce of a time range to a new track or in place |
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
+| `src/controller/track_place.rs` | The place and the group of a new track |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
 | `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |
@@ -1845,6 +1859,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/settings.rs`, `src/gui/settings/` | Settings window: the tabs, the plugin folders, the appearance |
 | `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
 | `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
+| `src/gui/chooser.rs` | The frame of the windows with a search and a list: keys, place, rank, rows |
+| `src/gui/sound_chooser.rs` | The window "Add instrument", also "Replace instrument" |
 | `src/gui/automation_chooser.rs` | The window "Add automation" with its search, and the item "Add automation" of the knob menus |
 | `src/gui/arrangement/lane_headers.rs` | The headers of the automation lanes and the strip of folded lanes |
 | `src/gui/groups.rs`, `src/gui/arrangement/group_frames.rs` | The groups in the three views: bands, frames, the drag of a track into a group |

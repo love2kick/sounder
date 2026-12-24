@@ -116,13 +116,15 @@ impl Project {
         ))
     }
 
-    /// Add the track of the preset `preset` at `index` with new IDs. Give the
+    /// Add the track of the preset `preset` at `index` with new IDs, in `group`
+    /// or with the output that the preset names. Give the
     /// new track and the names of the sends and connections that this project
     /// cannot make: it has no track with the name, or the routing would make
     /// a cycle. Gives `None` if the preset has no track.
     pub fn add_track_preset(
         &mut self,
         index: usize,
+        group: Option<TrackId>,
         preset: &Project,
     ) -> Option<(TrackId, Vec<String>)> {
         let mut track = preset.tracks().first()?.clone();
@@ -150,6 +152,12 @@ impl Project {
         });
         track.slots = vec![None; self.scenes().len()];
         let (id, new_ids) = self.adopt_track(index, track);
+
+        // The group first: a connection that does not go with it stays out.
+        let output = match group {
+            Some(group) if self.set_output(id, Some(group)).is_ok() => None,
+            _ => output,
+        };
 
         // Find the track with the same name, and make the connection to it.
         let mut connect =
@@ -268,7 +276,7 @@ mod tests {
         assert_eq!(preset.tracks().len(), 3, "the track and two names");
         assert!(preset.tracks()[0].clips.is_empty());
 
-        let (id, left_out) = project.add_track_preset(1, &preset).unwrap();
+        let (id, left_out) = project.add_track_preset(1, None, &preset).unwrap();
         assert_eq!(left_out, Vec::<String>::new());
         assert_eq!(project.track_index(id), Some(1));
         let source = project.track(bass).unwrap();
@@ -291,7 +299,7 @@ mod tests {
         let (project, bass) = song();
         let preset = project.track_preset(bass).unwrap();
         let mut empty = Project::new();
-        let (id, left_out) = empty.add_track_preset(9, &preset).unwrap();
+        let (id, left_out) = empty.add_track_preset(9, None, &preset).unwrap();
         assert_eq!(
             left_out,
             ["send to Echo", "output to Bus", "side-chain from Kick"]
@@ -300,7 +308,7 @@ mod tests {
         assert!(track.sends.is_empty());
         assert_eq!(track.routing.output, None);
         assert_eq!(track.devices[0].sidechain, None);
-        assert!(empty.add_track_preset(0, &Project::new()).is_none());
+        assert!(empty.add_track_preset(0, None, &Project::new()).is_none());
     }
 
     /// A connection that would make a cycle is left out.
@@ -314,7 +322,7 @@ mod tests {
         preset.track_mut(output).unwrap().name = name;
         let mut other = Project::new();
         other.add_track("Kick");
-        let (_, left_out) = other.add_track_preset(1, &preset).unwrap();
+        let (_, left_out) = other.add_track_preset(1, None, &preset).unwrap();
         assert_eq!(left_out.len(), 2, "{left_out:?}");
         assert!(left_out[1].starts_with("side-chain from"));
     }

@@ -281,6 +281,13 @@ impl SessionUi {
         self.anchor = None;
     }
 
+    /// Move the selection to the slot of the same scene of `track`, if a slot is selected.
+    pub fn follow_track(&mut self, track: TrackId) {
+        if let Some((_, scene)) = self.selected_slot {
+            self.select((track, scene));
+        }
+    }
+
     /// Select no slot: the keys act on the selected scene.
     fn select_none(&mut self) {
         self.selected_slot = None;
@@ -457,7 +464,7 @@ pub fn show(
             let slots = state.slot_rects.iter().map(|(rect, ..)| rect.right());
             let after = view.with_min_x(slots.fold(view.left(), f32::max) + SPACING);
             groups::accept_drop_at_end(ui, &background, controller, after, actions);
-            background.context_menu(|ui| menus::add_menu(ui, controller, actions));
+            background.context_menu(|ui| menus::add_menu(ui, actions));
             // The free area under the grid and right of it: the scope above
             // covers the grid only (D57).
             let grid_rect = background.rect;
@@ -478,7 +485,7 @@ pub fn show(
                     Sense::click(),
                 );
                 super::browser::accept_drop(ui, &area, controller, Place::NewTrack, actions);
-                area.context_menu(|ui| menus::add_menu(ui, controller, actions));
+                area.context_menu(|ui| menus::add_menu(ui, actions));
             }
         });
 
@@ -960,9 +967,9 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
             .response
             .hint("The keys and the MIDI buttons for the scene launch and the scene selection");
         super::line_light::separator(ui);
-        ui.menu_button("+ Track", |ui| menus::add_menu(ui, controller, actions))
+        ui.menu_button("+ Track", |ui| menus::add_menu(ui, actions))
             .response
-            .hint("Add an audio track, a MIDI track or a return track. Right-click the empty area for the same menu.");
+            .hint("Add a track with an instrument, an audio track or a return track at the end. Right-click the empty area for the same menu.");
         super::line_light::separator(ui);
         ui.checkbox(&mut state.mixer_row, "Mixer row")
             .hint("Show a volume and a pan slider under each track column");
@@ -1690,7 +1697,7 @@ fn track_header(
                     .inner;
                 ui.horizontal(|ui| {
                     ui.add_space((name_left - ui.cursor().left()).max(0.0));
-                    header_contents(ui, controller, track);
+                    header_contents(ui, controller, track, actions);
                 });
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
@@ -1719,7 +1726,12 @@ fn track_header(
 
 /// Show the instrument of a track with its badge, then the MIDI activity of
 /// a MIDI track at the right end.
-fn header_contents(ui: &mut Ui, controller: &Controller, track: &TrackModel) {
+fn header_contents(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
     // The activity dot takes this width at the right end.
     let tail = if track.is_midi() { 12.0 } else { 0.0 };
     let badge = super::synth_skin::badge_size(ui, track).x + 4.0;
@@ -1742,6 +1754,8 @@ fn header_contents(ui: &mut Ui, controller: &Controller, track: &TrackModel) {
         track,
         super::synth_skin::BADGE_FONT,
     );
+    let spot = ("session instrument", label.rect.union(badge_rect));
+    menus::instrument_spot(ui, controller, track, spot, actions);
     if track.is_midi() {
         sounder_ui::widgets::activity_dot(ui, controller.midi_activity(track.id))
             .hint("MIDI activity: lights up when a note starts");

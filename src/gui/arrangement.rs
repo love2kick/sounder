@@ -126,6 +126,9 @@ const METER_WIDTH: f32 = 4.0;
 /// takes as a change of the track height, in points.
 const EDGE_HEIGHT: f32 = 5.0;
 
+/// The height of the place of the button "+ Track" under the last header in points.
+const ADD_TRACK_HEIGHT: f32 = 30.0;
+
 /// The width of the trim zone at each clip edge in points.
 const EDGE_WIDTH: f32 = 6.0;
 
@@ -393,6 +396,8 @@ pub struct ArrangementUi {
     clip_draw: Option<(TrackId, f64)>,
     /// The time selection: a drag on an empty place of a row.
     range: Option<TimeRange>,
+    /// The track that the view scrolls to in the next frame.
+    reveal_track: Option<TrackId>,
     /// A drag on an empty place of a row that selects a time range or clips.
     row_drag: Option<RowDrag>,
     /// Tells if the overview strip of the full song shows above the ruler.
@@ -500,6 +505,7 @@ impl Default for ArrangementUi {
             rows: Vec::new(),
             lanes: LaneState::default(),
             reveal: None,
+            reveal_track: None,
             marked: None,
             timeline: Rect::NOTHING,
             ruler_top: 0.0,
@@ -811,6 +817,27 @@ impl ArrangementUi {
     /// Follow the track selection of the window: a paste goes to this track.
     pub fn select_track(&mut self, track: Option<TrackId>) {
         self.selected_track = track;
+    }
+
+    /// The time selection (tracks, start and end in ticks), for the window tests.
+    #[cfg(test)]
+    pub fn time_selection(&self) -> Option<(Vec<TrackId>, f64, f64)> {
+        let range = self.range.as_ref()?;
+        Some((range.tracks.clone(), range.start, range.end))
+    }
+
+    /// Tell if the view had no frame with tracks yet.
+    pub fn rows_are_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Go to `track` from the track before it: the time selection keeps its
+    /// times and moves to the track, and the view scrolls to the track.
+    pub fn follow_track(&mut self, track: TrackId) {
+        if let Some(range) = &mut self.range {
+            range.tracks = vec![track];
+        }
+        self.reveal_track = Some(track);
     }
 
     /// Forget the selection and the markers of the project before.
@@ -1126,7 +1153,7 @@ pub fn show(
     state.fit_song_now(controller);
     let height_scale = handle_wheel(ui, &response, state);
     // The area is below all rows: a right-click on the empty part adds a track.
-    response.context_menu(|ui| menus::add_menu(ui, controller, actions));
+    response.context_menu(|ui| menus::add_menu(ui, actions));
     // With Follow on, the play head stays in view while it plays, and after a
     // stop or a jump of the stopped transport: a person who stops and presses
     // Play sees the play head.
@@ -1175,7 +1202,11 @@ pub fn show(
                 .collect(),
         ));
     }
-    let rows_height = frames.top() + heights.iter().sum::<f32>() + channels_height;
+    let mut rows_height = frames.top() + heights.iter().sum::<f32>() + channels_height;
+    if !tracks.is_empty() {
+        // The button "+ Track" under the last header scrolls into the view.
+        rows_height += ADD_TRACK_HEIGHT;
+    }
     // The notice of a play of the grid covers the last points of the rows.
     let notice = if silent(controller) {
         GRID_NOTICE_HEIGHT
@@ -1189,6 +1220,12 @@ pub fn show(
         let lane = lane.map(|y| y + frames.top());
         state.scroll_to_lane(lane);
         state.marked = Some((owner, target, ui.input(|i| i.time) + LANE_MARK));
+    }
+    if let Some(track) = state.reveal_track.take()
+        && let Some(index) = tracks.iter().position(|t| t.id == track)
+    {
+        let top = frames.top() + heights[..index].iter().sum::<f32>();
+        state.scroll_to_lane([top, top, top + heights[index]]);
     }
     state.track_scroll = state.track_scroll.clamp(0.0, max_scroll);
     let mut top = state.timeline.top() - state.track_scroll + frames.top();
@@ -3315,13 +3352,6 @@ fn track_headers(
             menus::track_menu(ui, controller, track, View::Arrangement, actions);
         });
         ui.painter().rect_filled(visible, 0.0, fill);
-        super::devices::accept_device_drop(
-            ui,
-            &header,
-            controller,
-            ChannelTarget::Track(track.id),
-            actions,
-        );
         target =
             groups::accept_drop(ui, &header, controller, (index, Order::Down), actions).or(target);
         height_edge(ui, state, track.id, row, column, actions);
@@ -3395,8 +3425,10 @@ fn track_headers(
             let left = name.right() + 6.0;
             if !busy && left + galley.size().x <= row.right() - 44.0 {
                 let top = name.bottom() - galley.size().y;
-                ui.painter()
-                    .galley(Pos2::new(left, top), galley, Color32::PLACEHOLDER);
+                let place = Rect::from_min_size(Pos2::new(left, top), galley.size());
+                ui.painter().galley(place.min, galley, Color32::PLACEHOLDER);
+                let spot = ("arrangement instrument", place.expand(2.0));
+                menus::instrument_spot(ui, controller, track, spot, actions);
             }
             if controller.is_track_rendering(track.id) {
                 // The render of this track runs or waits: the header says so.
@@ -3419,8 +3451,27 @@ fn track_headers(
         }
         // A low track shows only its name.
         let buttons_y = row.top() + BUTTONS_TOP;
-        if height < BUTTONS_HEIGHT || buttons_y < column.top() || buttons_y + 20.0 > column.bottom()
-        {
+        let buttons = height >= BUTTONS_HEIGHT
+            && buttons_y >= column.top()
+            && buttons_y + 20.0 <= column.bottom();
+        // The badge of the instrument after the buttons, in a small font:
+        // the header is narrow. It is there also when the name has no room.
+        let badge = Pos2::new(controls + 131.0, buttons_y + 10.0);
+        if buttons {
+            let size = super::synth_skin::badge_size(ui, track);
+            let place = Rect::from_center_size(badge + Vec2::new(size.x / 2.0, 0.0), size);
+            let spot = ("arrangement badge", place.expand(2.0));
+            menus::instrument_spot(ui, controller, track, spot, actions);
+        }
+        // After the instrument in the header: the inner target of a drop comes first.
+        super::devices::accept_device_drop(
+            ui,
+            &header,
+            controller,
+            ChannelTarget::Track(track.id),
+            actions,
+        );
+        if !buttons {
             continue;
         }
         let button =
@@ -3436,10 +3487,7 @@ fn track_headers(
         ui.put(button(101.0), |ui: &mut Ui| {
             automation_button(ui, ChannelTarget::Track(track.id), actions)
         });
-        // The badge of the instrument after the buttons, in a small font:
-        // the header is narrow.
-        let place = Pos2::new(controls + 131.0, buttons_y + 10.0);
-        super::synth_skin::paint_badge(ui, place, track, 8.0);
+        super::synth_skin::paint_badge(ui, badge, track, 8.0);
         let load = Rect::from_min_max(
             Pos2::new(controls + 10.0, buttons_y + 20.0),
             Pos2::new(controls + 74.0, row.bottom()),
@@ -3448,8 +3496,28 @@ fn track_headers(
             super::engine_load::track_cell(ui, controller, track.id, load, actions);
         }
     }
+    let bottom = state.channel_rows.last().map(|(_, row)| row.bottom());
+    let bottom = bottom.or_else(|| state.rows.last().map(|(_, row)| row.bottom()));
+    add_track_button(ui, column, bottom.unwrap_or(column.top()), actions);
     ui.painter().with_clip_rect(column).add(levels);
     frames.show_headers(ui, controller, state, (column, target), actions);
+}
+
+/// Show the button "+ Track" under the last header, `top` points from the top
+/// of the window. It scrolls with the headers.
+fn add_track_button(ui: &mut Ui, column: Rect, top: f32, actions: &mut Vec<Action>) {
+    let place = Rect::from_min_size(
+        Pos2::new(column.left() + 8.0, top + 4.0),
+        Vec2::new(column.width() - 16.0, ADD_TRACK_HEIGHT - 8.0),
+    );
+    if !column.contains_rect(place) {
+        return;
+    }
+    ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+        ui.menu_button("+ Track", |ui| menus::add_menu(ui, actions))
+            .response
+            .hint("Add a track with an instrument, an audio track or a return track at the end");
+    });
 }
 
 /// Make the bottom edge of a track header (`row`, the header of the clip
@@ -4567,11 +4635,14 @@ fn keyboard(
             .track(track)
             .is_some_and(|t| t.is_midi())
     {
-        actions.push(Action::InsertTimelineMidiClip(
-            track,
-            at,
-            state.new_clip_length(signature),
-        ));
+        // A clip in the time selection, else a new clip at the insert marker.
+        let range = state.range.as_ref();
+        let range = range.filter(|range| range.tracks.contains(&track));
+        let (at, length) = range.map_or_else(
+            || (at, state.new_clip_length(signature)),
+            |range| (range.start, range.end - range.start),
+        );
+        actions.push(Action::InsertTimelineMidiClip(track, at, length));
     }
     if let Some(range) = &state.range {
         let edit = if delete {

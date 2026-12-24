@@ -16,30 +16,18 @@
 //! [`menu_item`] is the item "Add automation" of the knob menus.
 
 use eframe::egui::{
-    self, Align2, Color32, Context, Event, Id, Key, Modifiers, Order, Rect, Response, RichText,
-    Role, ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    self, Align2, Color32, Context, Id, Rect, RichText, ScrollArea, Ui, UiBuilder, pos2,
 };
 use sounder_engine::{ChannelTarget, model_params};
 use sounder_model::{AutomationOwner, AutomationTarget, LearnTarget};
 
 use super::actions::Action;
+use super::chooser::{self, Keys};
 use super::info::Hint;
 use super::mixer::cut_text;
 use super::theme::Palette;
 use super::{label_font, params, small_mono};
 use crate::controller::{AutomationGroup, AutomationParam, ChannelPart, Controller};
-
-/// The size of the window with its frame, in points.
-const SIZE: Vec2 = vec2(460.0, 360.0);
-
-/// The smallest distance of the window from the edges of the program window.
-const EDGE: f32 = 8.0;
-
-/// The height of a row in points.
-const ROW: f32 = 22.0;
-
-/// The width of the list of the parts in points.
-const PARTS: f32 = 124.0;
 
 /// The width of the value cell of a parameter in points.
 const VALUE: f32 = 78.0;
@@ -66,17 +54,6 @@ enum Row {
         param: usize,
         path: bool,
     },
-}
-
-/// The keys of one frame that the window took.
-#[derive(Debug, Clone, Copy, Default)]
-struct Keys {
-    /// The rows to go down, negative to go up.
-    step: isize,
-    /// The parts to go down, negative to go up.
-    page: isize,
-    enter: bool,
-    escape: bool,
 }
 
 /// The open window.
@@ -163,32 +140,10 @@ impl AutomationChooser {
         let Some(open) = &mut self.open else {
             return;
         };
-        open.keys = ctx.input_mut(|input| {
-            let mut count = |key| input.count_and_consume_key(Modifiers::NONE, key) as isize;
-            let step = count(Key::ArrowDown) - count(Key::ArrowUp);
-            let (enter, escape) = (count(Key::Enter) > 0, count(Key::Escape) > 0);
-            let back = input.count_and_consume_key(Modifiers::SHIFT, Key::Tab) as isize;
-            let next = input.count_and_consume_key(Modifiers::NONE, Key::Tab) as isize;
-            Keys {
-                step,
-                page: next - back,
-                enter,
-                escape,
-            }
-        });
-        if !ctx.memory(|memory| memory.has_focus(search_id())) {
-            // The search field shows for the first time in this frame, or a click took
-            // its focus: its text comes from here, and no view gets a key.
-            ctx.input_mut(|input| {
-                input.events.retain(|event| match event {
-                    Event::Text(text) => {
-                        open.type_text(text);
-                        false
-                    }
-                    Event::Key { pressed, .. } => !pressed,
-                    _ => true,
-                });
-            });
+        let (keys, typed) = Keys::take(ctx, search_id());
+        open.keys = keys;
+        if !typed.is_empty() {
+            open.type_text(&typed);
         }
     }
 
@@ -202,80 +157,23 @@ impl AutomationChooser {
             return;
         }
         open.update(controller);
-        let window = ctx.content_rect().shrink(EDGE);
-        let rect = place(open.anchor, window);
-        let area = egui::Area::new(Id::unique("add automation"))
-            .order(Order::Foreground)
-            .kind(egui::UiKind::Modal)
-            .fixed_pos(rect.min);
-        let shown = egui::Modal::new(Id::unique("add automation"))
-            .area(area)
-            .backdrop_color(Color32::TRANSPARENT)
-            .show(ctx, |ui| {
-                let frame = egui::Frame::popup(ui.style()).total_margin().sum();
-                ui.set_min_size(rect.size() - frame);
-                ui.set_max_size(rect.size() - frame);
-                open.contents(ui, controller)
-            });
-        let outside = &shown.backdrop_response;
-        let chosen = shown.inner;
+        let id = Id::unique("add automation");
+        let (chosen, closes) =
+            chooser::window(ctx, id, open.anchor, |ui| open.contents(ui, controller));
         if let Some(target) = chosen {
             actions.push(Action::ShowAutomation(open.channel, target));
         }
-        if chosen.is_some()
-            || outside.clicked()
-            || outside.secondary_clicked()
-            || outside.drag_stopped()
-        {
+        if chosen.is_some() || closes {
             self.open = None;
         }
     }
 }
 
-/// Give the rectangle of the window in `window`: right of `anchor` with the same
-/// top if it has room, else moved into the window. A small window makes it smaller.
-fn place(anchor: Option<Rect>, window: Rect) -> Rect {
-    let size = SIZE.min(window.size());
-    let min = match anchor {
-        Some(anchor) => pos2(anchor.right() + 4.0, anchor.top()),
-        None => pos2(window.center().x - size.x / 2.0, window.top() + 52.0),
-    };
-    Rect::from_min_size(min.clamp(window.min, window.max - size), size)
-}
-
-/// Give the rank of `param` of the part `part` for the lower-case search
-/// `words`, or `None` if a word is not in it. A low rank comes first: the
-/// full name of a parameter or of its part, then a start of a word of the name,
-/// then a start of a word of the part, the section or the plain word, then the
-/// middle of a word.
+/// Give the rank of `param` of the part `part` for the search `words` (see
+/// [`chooser::rank`]). The section and the plain word count like the part.
 fn rank(words: &[String], part: &str, param: &AutomationParam) -> Option<u8> {
-    let name = param.name.to_lowercase();
-    let part = part.to_lowercase();
-    let section = param.section.to_lowercase();
     let plain = param.usual.map_or("", |usual| usual.word);
-    let starts = |text: &str, word: &str| {
-        text.match_indices(word)
-            .any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric))
-    };
-    let others = [part.as_str(), section.as_str(), plain];
-    let of_word = |word: &String| {
-        let word = word.as_str();
-        if name == word {
-            Some(0)
-        } else if starts(&name, word) || part == word {
-            Some(1)
-        } else if others.iter().any(|text| starts(text, word)) {
-            Some(2)
-        } else if name.contains(word) || others.iter().any(|text| text.contains(word)) {
-            Some(3)
-        } else {
-            None
-        }
-    };
-    words
-        .iter()
-        .map(of_word)
-        .try_fold(0, |worst, rank| Some(worst.max(rank?)))
+    chooser::rank(words, &param.name, part, &[param.section, plain])
 }
 
 impl Open {
@@ -351,11 +249,7 @@ impl Open {
 
     /// Make the rows of the search or of the page. The selection stays on a parameter.
     fn make_rows(&mut self) {
-        let words: Vec<String> = self
-            .query
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect();
+        let words = chooser::words(&self.query);
         self.rows = if words.is_empty() {
             match self.page {
                 Page::Usual => self.usual_rows(),
@@ -456,86 +350,21 @@ impl Open {
 
     /// Show the contents in the size of `ui`. Give the parameter that the user chose.
     fn contents(&mut self, ui: &mut Ui, controller: &Controller) -> Option<AutomationTarget> {
-        let palette = Palette::of_ui(ui);
-        let area = ui.max_rect();
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let title = Rect::from_min_size(area.min, vec2(area.width(), 20.0));
-        let look = (
-            egui::TextStyle::Body.resolve(ui.style()),
-            ui.visuals().strong_text_color(),
-        );
-        let text = format!(
+        let warning = Palette::of_ui(ui).warning;
+        let title = format!(
             "Add automation · {}",
             channel_name(controller, self.channel)
         );
-        cut_text(ui, title, &text, look, Align2::LEFT_CENTER);
-
-        let field = Rect::from_min_size(
-            title.left_bottom() + vec2(0.0, 4.0),
-            vec2(area.width(), 26.0),
-        );
-        self.search(ui, field);
-
         let notes = notes(controller, self.channel);
-        let font = label_font(ui.style());
-        let keys = Rect::from_min_max(pos2(area.left(), area.bottom() - 18.0), area.max);
-        cut_text(
-            ui,
-            keys,
-            "Up, Down: select · Enter: add · Tab: next part · Esc: close",
-            (font.clone(), ui.visuals().text_color()),
-            Align2::LEFT_CENTER,
-        );
-        let mut bottom = keys.top() - 4.0;
-        for note in notes.iter().rev() {
-            let galley = ui.painter().layout(
-                (*note).to_owned(),
-                font.clone(),
-                palette.warning,
-                area.width(),
-            );
-            bottom -= galley.size().y + 4.0;
-            let place = Rect::from_min_size(pos2(area.left(), bottom), galley.size());
-            let response = ui.interact(place, ui.scope_id().with(note), Sense::hover());
-            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, *note));
-            ui.painter().galley(place.min, galley, palette.warning);
-        }
-
-        let line = ui.visuals().widgets.noninteractive.bg_stroke;
-        let body = Rect::from_min_max(
-            pos2(area.left(), field.bottom() + 6.0),
-            pos2(area.right(), bottom),
-        );
-        ui.painter().hline(area.x_range(), body.top() - 2.0, line);
-        ui.painter()
-            .hline(area.x_range(), body.bottom() + 1.0, line);
-        ui.painter()
-            .vline(body.left() + PARTS + 3.0, body.y_range(), line);
-        self.parts(ui, body.with_max_x(body.left() + PARTS));
-        self.params(ui, controller, body.with_min_x(body.left() + PARTS + 7.0))
-    }
-
-    /// Show the search field in `rect`. It always has the keyboard.
-    fn search(&mut self, ui: &mut Ui, rect: Rect) {
-        let field = TextEdit::singleline(&mut self.query)
-            .id(search_id())
-            .hint_text("Search, for example \"cutoff\" or \"reverb mix\"")
-            .lock_focus(true)
-            .align(egui::Align2::LEFT_CENTER);
-        let response = ui.put(rect, field);
-        if response.changed() {
+        let notes: Vec<(&str, Color32)> = notes.into_iter().map(|note| (note, warning)).collect();
+        let keys = "Up, Down: select · Enter: add · Tab: next part · Esc: close";
+        let places = chooser::frame(ui, &title, &notes, keys);
+        let hint = "Search, for example \"cutoff\" or \"reverb mix\"";
+        if chooser::search(ui, places.search, search_id(), &mut self.query, hint) {
             self.search_changed();
         }
-        if !response.has_focus() {
-            response.request_focus();
-            // The text of the frame before is in the field: go on after it.
-            if let Some(mut state) = TextEdit::load_state(ui.ctx(), response.id) {
-                let end = egui::text::CCursor::new(self.query.chars().count());
-                let range = egui::text::CCursorRange::one(end);
-                state.cursor.set_char_range(Some(range));
-                state.store(ui.ctx(), response.id);
-            }
-        }
+        self.parts(ui, places.parts);
+        self.params(ui, controller, places.list)
     }
 
     /// Show the list of the parts in `rect`.
@@ -555,17 +384,9 @@ impl Open {
                         let name = group.map_or("Usual", |g| g.name.as_str());
                         let place = group.and_then(|g| g.place.as_deref());
                         let selected = !searches && page == self.page;
-                        let (row, response) = row_base(ui, name, selected);
                         // A device in a rack chain stands under its rack.
                         let indent = if place.is_some() { 12.0 } else { 4.0 };
-                        let place_of_text = row.with_min_x(row.left() + indent);
-                        let color = if selected {
-                            ui.visuals().strong_text_color()
-                        } else {
-                            ui.visuals().widgets.inactive.text_color()
-                        };
-                        let look = (egui::TextStyle::Body.resolve(ui.style()), color);
-                        cut_text(ui, place_of_text, name, look, Align2::LEFT_CENTER);
+                        let response = chooser::part_row(ui, name, selected, indent);
                         let hint = match (group, place) {
                             (None, _) => "The parameters that people automate most".to_owned(),
                             (_, Some(place)) => format!("{name} in {place}"),
@@ -591,41 +412,29 @@ impl Open {
     ) -> Option<AutomationTarget> {
         let follow = std::mem::take(&mut self.follow);
         let mut chosen = None;
-        let body = UiBuilder::new().id_salt("automation list").max_rect(rect);
-        ui.scope_builder(body, |ui| {
-            if self.rows.is_empty() {
-                let text =
-                    RichText::new("No parameter has these words.").font(label_font(ui.style()));
-                ui.label(text);
-                return;
-            }
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show_rows(ui, ROW, self.rows.len(), |ui, range| {
-                    let top = ui.max_rect().top();
-                    if follow {
-                        // With the heading above the first parameter of a part.
-                        let above = self.selected.checked_sub(1);
-                        let above = above.filter(|i| matches!(self.rows[*i], Row::Heading(_)));
-                        let first = above.unwrap_or(self.selected);
-                        let y = |index: usize| top + (index as f32 - range.start as f32) * ROW;
-                        let place = Rect::from_x_y_ranges(
-                            ui.max_rect().x_range(),
-                            y(first)..=y(self.selected + 1),
-                        );
-                        ui.scroll_to_rect_animation(
-                            place,
-                            None,
-                            egui::style::ScrollAnimation::none(),
-                        );
-                    }
-                    for index in range {
-                        if let Some(target) = self.row(ui, controller, index) {
-                            chosen = Some(target);
-                        }
-                    }
-                });
-        });
+        if self.rows.is_empty() {
+            let text = RichText::new("No parameter has these words.").font(label_font(ui.style()));
+            ui.put(
+                rect.with_max_y(rect.top() + chooser::ROW),
+                egui::Label::new(text),
+            );
+        }
+        // With the heading above the first parameter of a part.
+        let above = self.selected.checked_sub(1);
+        let above = above.filter(|i| matches!(self.rows.get(*i), Some(Row::Heading(_))));
+        let follow = follow.then(|| (above.unwrap_or(self.selected), self.selected));
+        chooser::list(
+            ui,
+            rect,
+            "automation list",
+            self.rows.len(),
+            follow,
+            |ui, index| {
+                if let Some(target) = self.row(ui, controller, index) {
+                    chosen = Some(target);
+                }
+            },
+        );
         if self.keys.enter {
             chosen = self.selected_target();
         }
@@ -636,12 +445,7 @@ impl Open {
     fn row(&self, ui: &mut Ui, controller: &Controller, index: usize) -> Option<AutomationTarget> {
         let (group, param, path) = match &self.rows[index] {
             Row::Heading(text) => {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-                response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
-                let look = (label_font(ui.style()), ui.visuals().text_color());
-                let place = rect.with_max_y(rect.bottom() - 2.0);
-                cut_text(ui, place, text, look, Align2::LEFT_BOTTOM);
+                chooser::heading_row(ui, text);
                 return None;
             }
             Row::Param { group, param, path } => (&self.groups[*group], *param, *path),
@@ -653,7 +457,7 @@ impl Open {
             param.name.to_string()
         };
         let selected = index == self.selected;
-        let (rect, response) = row_base(ui, &name, selected);
+        let (rect, response) = chooser::row_base(ui, &name, selected);
         let (body, strong) = (
             egui::TextStyle::Body.resolve(ui.style()),
             ui.visuals().strong_text_color(),
@@ -701,22 +505,6 @@ impl Open {
         });
         response.clicked().then_some(param.target)
     }
-}
-
-/// Take a row of the full width, and paint its background. Give its rectangle
-/// and its response.
-fn row_base(ui: &mut Ui, name: &str, selected: bool) -> (Rect, Response) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
-    let fill = if selected {
-        ui.visuals().selection.bg_fill.gamma_multiply(0.5)
-    } else if response.hovered() {
-        Palette::of_ui(ui).ink(20)
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(rect, 3.0, fill);
-    (rect, response)
 }
 
 /// Give the heading of a group: its name, and its rack chains.
@@ -864,26 +652,6 @@ pub fn menu_item(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The window stands beside the header, stays in the program window and
-    /// gets smaller only in a window that is smaller.
-    #[test]
-    fn the_place_is_always_in_the_window() {
-        let window = Rect::from_min_max(pos2(8.0, 8.0), pos2(1392.0, 852.0));
-        let header = Rect::from_min_size(pos2(200.0, 300.0), vec2(150.0, 56.0));
-        assert_eq!(
-            place(Some(header), window),
-            Rect::from_min_size(pos2(354.0, 300.0), SIZE)
-        );
-        let low = header.translate(vec2(1100.0, 540.0));
-        for anchor in [None, Some(header), Some(low)] {
-            let rect = place(anchor, window);
-            assert_eq!(rect.size(), SIZE);
-            assert!(window.contains_rect(rect), "{anchor:?}");
-        }
-        let small = Rect::from_min_max(pos2(8.0, 8.0), pos2(400.0, 300.0));
-        assert_eq!(place(Some(low), small), small);
-    }
 
     /// AU-2: the full name first, then a start of a word, then the part, then the rest.
     #[test]

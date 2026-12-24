@@ -209,11 +209,7 @@ fn actions_that_need_the_detail_area_open_it() {
     );
     play(&mut harness, events);
     let count = controller(&harness).project().tracks().len();
-    click_label(&mut harness, "Add MIDI track");
-    frames(&mut harness, 2);
-    // The strips have this text too: the menu is on top.
-    let item = nearest_rect(&harness, "No instrument", Pos2::new(1100.0, 640.0));
-    click_at(&mut harness, item.center(), Modifiers::NONE);
+    click_label(&mut harness, "Add audio track");
     frames(&mut harness, 4);
     assert_eq!(controller(&harness).project().tracks().len(), count + 1);
     assert!(!hidden(&harness), "a new track");

@@ -7,7 +7,8 @@
 
 use crate::mcp::companion::AskTarget;
 use eframe::egui::{
-    AsIdSalt, Button, Color32, Id, Response, RichText, Sense, TextEdit, Ui, UiBuilder, vec2,
+    AsIdSalt, Button, Color32, Id, Rect, Response, RichText, Role, Sense, TextEdit, Ui, UiBuilder,
+    WidgetInfo, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceKind, InstrumentKind, TrackId};
 use sounder_model::{DeviceModel, TrackModel};
@@ -16,9 +17,8 @@ use sounder_plugin::Owner;
 use super::View;
 use super::actions::{Action, RoutingAction};
 use super::devices::plugin_menu;
-use crate::controller::{
-    Controller, DeviceChoice, InstrumentChoice, NewTrack, RangeBounce, RenderMode,
-};
+use super::sound_chooser::SoundGoal;
+use crate::controller::{Controller, DeviceChoice, NewTrack, RangeBounce, RenderMode};
 use crate::gui::info::Hint;
 use crate::settings::ViewTab;
 
@@ -63,7 +63,7 @@ pub fn instrument_hover(controller: &Controller, track: &TrackModel) -> String {
     if let Some(preset) = controller.preset_name(Owner::Instrument(track.id)) {
         text.push_str(&format!(". Preset: {preset}"));
     }
-    text.push_str(". Click the header to show it in the device panel.");
+    text.push_str(". Click: show it in the device panel. Right-click: replace it.");
     text
 }
 
@@ -77,7 +77,7 @@ pub fn clickable(ui: &mut Ui, id_salt: impl AsIdSalt, contents: impl FnOnce(&mut
     .response
 }
 
-/// Show the menu of a track: insert tracks, duplicate, delete, rename and color.
+/// Show the menu of a track: add a track next to it, duplicate, delete, rename and color.
 ///
 /// `view` is the view with the menu. Only the Arrangement has "Add automation…".
 pub fn track_menu(
@@ -93,12 +93,12 @@ pub fn track_menu(
         fold_lanes_item(ui, controller, ChannelTarget::Track(track.id), actions);
         ui.separator();
     }
-    new_track_items(ui, controller, Some(track.id), "Insert", actions);
-    ui.separator();
+    new_track_items(ui, Some(track.id), actions);
     if ui.button("Duplicate track").clicked() {
         actions.push(Action::DuplicateTrack(track.id));
         ui.close();
     }
+    ui.separator();
     if ui.button("Rename…").clicked() {
         actions.push(Action::OpenRename(track.id));
         ui.close();
@@ -127,15 +127,7 @@ pub fn track_menu(
         routing_items(ui, controller, track, actions)
     });
     if track.is_midi() {
-        ui.menu_button("Instrument", |ui| {
-            instrument_items(
-                ui,
-                controller,
-                track.instrument.is_some(),
-                |choice| Action::SetInstrument(track.id, choice),
-                actions,
-            );
-        });
+        show_instrument_item(ui, track.id, actions);
     }
     freeze_items(ui, controller, track.id, actions);
     open_tab_item(
@@ -432,48 +424,134 @@ pub fn bus_menu(
 }
 
 /// Show the menu of an empty area: add a track or a return track at the end.
-pub fn add_menu(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
-    new_track_items(ui, controller, None, "Add", actions);
+pub fn add_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
+    new_track_items(ui, None, actions);
     if ui.button("Add return track").clicked() {
         actions.push(Action::AddReturn);
         ui.close();
     }
 }
 
-/// Show the items for a new audio track and a new MIDI track, at the end or after `after`.
-pub fn new_track_items(
-    ui: &mut Ui,
-    controller: &Controller,
-    after: Option<TrackId>,
-    verb: &str,
-    actions: &mut Vec<Action>,
-) {
-    if ui.button(format!("{verb} audio track")).clicked() {
+/// Show the items for a new track with an instrument and a new audio track:
+/// next to the track `after` in its group, or at the end.
+fn new_track_items(ui: &mut Ui, after: Option<TrackId>, actions: &mut Vec<Action>) {
+    // The shortcuts add next to the selected track.
+    let button = |text: &str, keys: &str| {
+        let button = Button::new(text.to_owned());
+        if after.is_some() {
+            button.shortcut_text(keys)
+        } else {
+            button
+        }
+    };
+    let place = if after.is_some() {
+        "The new track goes next to this track, into the same group"
+    } else {
+        "The new track goes to the end"
+    };
+    if ui
+        .add(button("Add instrument…", "Ctrl+Alt+I"))
+        .hint(format!(
+            "Find an instrument, a preset, a track preset or a drum kit. {place}"
+        ))
+        .clicked()
+    {
+        actions.push(Action::ChooseSound(SoundGoal::Add(after)));
+        ui.close();
+    }
+    if ui
+        .add(button("Add audio track", "Ctrl+T"))
+        .hint(place)
+        .clicked()
+    {
         actions.push(Action::AddTrack(NewTrack::Audio, after));
         ui.close();
     }
-    ui.menu_button(format!("{verb} MIDI track"), |ui| {
-        if let Some(path) = controller.default_midi_track() {
-            let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            if ui
-                .add(Button::new(format!("Default: {name}")).shortcut_text("Ctrl+Shift+T"))
-                .hint("Your default MIDI track, a track preset")
-                .clicked()
-            {
-                actions.push(Action::AddDefaultMidiTrack(after));
-                ui.close();
-            }
-            factory_midi_track_item(ui, actions);
-            ui.separator();
-        }
-        instrument_items(
-            ui,
-            controller,
-            true,
-            |choice| Action::AddTrack(NewTrack::Midi(choice), after),
-            actions,
-        );
-    });
+}
+
+/// Show the item that selects the track `id` and shows its instrument in the device panel.
+fn show_instrument_item(ui: &mut Ui, id: TrackId, actions: &mut Vec<Action>) {
+    if ui
+        .button("Show instrument")
+        .hint("Show the instrument in the device panel. \"Replace…\" is there too")
+        .clicked()
+    {
+        actions.push(Action::OpenInstrument(id));
+        ui.close();
+    }
+}
+
+/// Show the item that opens the window "Replace instrument" for a MIDI track.
+fn replace_instrument_item(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
+    let text = if track.instrument.is_some() {
+        "Replace instrument…"
+    } else {
+        "Set instrument…"
+    };
+    if ui
+        .button(text)
+        .hint("Find another instrument, preset or drum kit for this track. The clips stay")
+        .clicked()
+    {
+        actions.push(Action::ChooseSound(SoundGoal::Replace(track.id)));
+        ui.close();
+    }
+}
+
+/// Show the menu of the instrument name in a track header.
+fn instrument_name_menu(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    if controller.is_frozen(track.id) {
+        unfreeze_item(ui, track.id, actions);
+    } else {
+        show_instrument_item(ui, track.id, actions);
+        replace_instrument_item(ui, track, actions);
+    }
+    if ui
+        .button("Add another instrument…")
+        .hint("Add a new track with an instrument next to this track, in the same group")
+        .clicked()
+    {
+        actions.push(Action::ChooseSound(SoundGoal::Add(Some(track.id))));
+        ui.close();
+    }
+}
+
+/// Make `rect` the instrument of `track` in a track header: a click shows the
+/// instrument, a right-click has its menu, and a browser item replaces it. A
+/// track without an instrument has only the hover text. Call it before the
+/// drop target of the header: the inner target comes first.
+pub fn instrument_spot(
+    ui: &Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    (id_salt, rect): (&str, Rect),
+    actions: &mut Vec<Action>,
+) {
+    let frozen = controller.is_frozen(track.id);
+    if !track.is_midi() && !frozen {
+        return;
+    }
+    let response = ui
+        .interact(rect, Id::unique((id_salt, track.id)), Sense::click())
+        .hint_with(|| instrument_hover(controller, track));
+    let name = instrument_label(track);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    if response.clicked() {
+        actions.push(if frozen {
+            Action::SelectTrack(track.id)
+        } else {
+            Action::OpenInstrument(track.id)
+        });
+    }
+    if !frozen {
+        super::browser::accept_instrument_drop(ui, &response, controller, track.id, actions);
+    }
+    response.context_menu(|ui| instrument_name_menu(ui, controller, track, actions));
 }
 
 /// Show the item that takes the track preset for new MIDI tracks away.
@@ -486,47 +564,6 @@ pub fn factory_midi_track_item(ui: &mut Ui, actions: &mut Vec<Action>) {
         actions.push(Action::DefaultMidiTrack(None));
         ui.close();
     }
-}
-
-/// Show the instruments as items: the built-in ones, "No instrument" (if
-/// `with_none`) and the CLAP instruments. A click adds the action of `action`.
-fn instrument_items(
-    ui: &mut Ui,
-    controller: &Controller,
-    with_none: bool,
-    action: impl Fn(Option<InstrumentChoice>) -> Action,
-    actions: &mut Vec<Action>,
-) {
-    let filter = filter_field(ui);
-    for kind in InstrumentKind::ALL {
-        if kind == InstrumentKind::Plugin {
-            continue;
-        }
-        let name = crate::browser::instrument_name(kind);
-        if matches(&filter, name) && ui.button(name).clicked() {
-            actions.push(action(Some(InstrumentChoice::Builtin(kind))));
-            ui.close();
-        }
-    }
-    if with_none
-        && filter.is_empty()
-        && ui
-            .button("No instrument")
-            .hint("The notes go only to the MIDI output")
-            .clicked()
-    {
-        actions.push(action(None));
-        ui.close();
-    }
-    ui.separator();
-    plugin_menu(
-        ui,
-        controller,
-        true,
-        &filter,
-        |id| action(Some(InstrumentChoice::Plugin(id))),
-        actions,
-    );
 }
 
 /// Show the effects as items: the MIDI effects (with `midi`), the built-in
@@ -657,20 +694,7 @@ pub fn instrument_menu(
 ) {
     let id = track.id;
     let has_instrument = track.instrument.is_some();
-    let title = if has_instrument {
-        "Replace instrument"
-    } else {
-        "Add instrument"
-    };
-    ui.menu_button(title, |ui| {
-        instrument_items(
-            ui,
-            controller,
-            false,
-            |choice| Action::SetInstrument(id, choice),
-            actions,
-        );
-    });
+    replace_instrument_item(ui, track, actions);
     if has_instrument && ui.button("Remove instrument").clicked() {
         actions.push(Action::SetInstrument(id, None));
         ui.close();
@@ -858,6 +882,15 @@ fn routing_items(
     {
         push(ui, RoutingAction::Group(id));
     }
+    ui.menu_button("Move to group", |ui| {
+        move_to_group_items(ui, controller, track, actions);
+    })
+    .response
+    .hint("Put the track into a group, after its last track, or out of its group");
+    let mut push = |ui: &mut Ui, action: RoutingAction| {
+        actions.push(Action::Routing(action));
+        ui.close();
+    };
     if track.routing.group {
         let fold = if track.routing.folded {
             "Unfold group"
@@ -919,6 +952,49 @@ fn routing_items(
             }
         }
     });
+}
+
+/// Show the groups that a track can move into: "No group", each group track, and
+/// a new group. A group that cannot take the track is grey with the reason.
+fn move_to_group_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    actions: &mut Vec<Action>,
+) {
+    let id = track.id;
+    let project = controller.project();
+    let now = project.group_of(id);
+    let others = project.tracks().iter();
+    let groups = others.filter(|t| t.routing.group && t.id != id);
+    let groups = groups.map(|t| (Some(t.id), format!("{} {}", t.id, t.name)));
+    for (group, name) in std::iter::once((None, "No group".to_owned())).chain(groups) {
+        let drop = controller.group_drop(id, group);
+        let plan = controller.plan_track_drop(id, drop);
+        let free = plan.is_ok() && group != now;
+        let button = ui
+            .add_enabled(free, Button::new(name).selected(group == now))
+            .why(match &plan {
+                Err(reason) => reason.clone(),
+                Ok(_) => "The track is there now".to_owned(),
+            });
+        if button
+            .hint_with(|| plan.map_or_else(|e| e, |plan| plan.doing))
+            .clicked()
+        {
+            actions.push(Action::DropTrack(id, drop));
+            ui.close();
+        }
+    }
+    ui.separator();
+    if ui
+        .button("New group")
+        .hint("Put the track into a new group track")
+        .clicked()
+    {
+        actions.push(Action::Routing(RoutingAction::Group(id)));
+        ui.close();
+    }
 }
 
 /// Show the choices for the output of a track: the master and the audio tracks.

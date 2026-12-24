@@ -13,14 +13,14 @@ pub(super) type Window = Harness<'static, SounderApp>;
 
 /// The names of the menu of a track strip.
 const TRACK_MENU: [&str; 14] = [
-    "Insert audio track",
-    "Insert MIDI track",
+    "Add instrument…",
+    "Add audio track",
     "Duplicate track",
     "Rename…",
     "Save track as preset…",
     "Color",
     "Routing",
-    "Instrument",
+    "Show instrument",
     "Freeze to audio",
     "Bounce to new track",
     "Freeze all MIDI tracks",
@@ -597,14 +597,22 @@ fn each_menu_entry_of_the_strips_is_there() {
         }
     };
     let track = ChannelTarget::Track(snare);
-    // The name, the instrument and the grip open one menu.
+    // The name and the grip open one menu, the instrument has its own.
     let name = name_rect(&harness, track);
     let instrument = control(&harness, track, "Synth").center();
     let grip = name.left_center() - egui::vec2(6.0, 0.0);
-    for at in [name.center(), instrument, grip] {
+    for at in [name.center(), grip] {
         open(&mut harness, at);
         check(&harness, &TRACK_MENU);
     }
+    open(&mut harness, instrument);
+    let items = [
+        "Show instrument",
+        "Replace instrument…",
+        "Add another instrument…",
+    ];
+    check(&harness, &items);
+    open(&mut harness, name.center());
     // "Routing" of the menu is under "Color". The tab bar has a button "Routing" too.
     let open_routing = |h: &mut Window| {
         let texts = texts_in(h, h.ctx.content_rect());
@@ -616,7 +624,10 @@ fn each_menu_entry_of_the_strips_is_there() {
         frames(h, 3);
     };
     open_routing(&mut harness);
-    check(&harness, &["Group track", "Output", "Crossfader"]);
+    check(
+        &harness,
+        &["Group track", "Move to group", "Output", "Crossfader"],
+    );
     let at = name_rect(&harness, ChannelTarget::Track(group)).center();
     open(&mut harness, at);
     open_routing(&mut harness);
@@ -644,7 +655,7 @@ fn each_menu_entry_of_the_strips_is_there() {
     open(&mut harness, Pos2::new(edge - 60.0, 400.0));
     check(
         &harness,
-        &["Add audio track", "Add MIDI track", "Add return track"],
+        &["Add instrument…", "Add audio track", "Add return track"],
     );
     // Each learn target of a strip: the pan, M and S.
     for label in ["Pan", "M", "S"] {

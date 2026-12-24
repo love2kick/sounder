@@ -894,6 +894,17 @@ impl Project {
         None
     }
 
+    /// Give the index after track `id`. For a group track it is the index after
+    /// the tracks of the group that follow it. Gives `None` if the track does
+    /// not exist.
+    pub fn block_end(&self, id: TrackId) -> Option<usize> {
+        let index = self.track_index(id)?;
+        let members = self.tracks[index + 1..].iter();
+        let members = members.take_while(|t| self.is_inside(t.id, id)).count();
+        let group = self.tracks[index].routing.group;
+        Some(index + 1 + if group { members } else { 0 })
+    }
+
     /// Tell if track `id` takes a signal from `output`, directly or through
     /// other tracks (outputs, audio inputs, side-chains): then `id` cannot send
     /// its output to `output`.
@@ -1269,7 +1280,8 @@ impl Project {
         self.tracks = tracks;
     }
 
-    /// Put a copy of a track directly after it. Give the ID of the copy.
+    /// Put a copy of a track directly after it, and a copy of a group track
+    /// after the tracks of the group. Give the ID of the copy.
     ///
     /// The copy gets new IDs for itself, its timeline clips and its devices.
     /// The automation lanes and clip envelopes of the devices follow the new
@@ -1279,7 +1291,8 @@ impl Project {
         let index = self.track_index(id)?;
         let mut copy = self.tracks[index].clone();
         copy.armed = false;
-        Some(self.adopt_track(index + 1, copy).0)
+        let place = self.block_end(id)?;
+        Some(self.adopt_track(place, copy).0)
     }
 
     /// Put `copy` at `index` in the track list with new IDs for the track, its
@@ -2714,6 +2727,11 @@ mod tests {
         for (id, output) in [(inner, outer), (bus, inner), (member, bus)] {
             project.set_output(id, Some(output)).unwrap();
         }
+        // The block of a group ends after its tracks, the block of another track after it.
+        assert_eq!(project.block_end(outer), Some(4));
+        assert_eq!(project.block_end(member), Some(4));
+        assert_eq!(project.block_end(bus), Some(3));
+        assert_eq!(project.block_end(TrackId(99)), None);
         // The bus is no group: the group around it holds its tracks.
         assert_eq!(project.group_of(member), Some(inner));
         assert_eq!(project.group_of(inner), Some(outer));

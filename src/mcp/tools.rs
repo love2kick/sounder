@@ -96,6 +96,11 @@ pub struct TrackAddArgs {
     pub instrument: Option<String>,
     /// The name of the track.
     pub name: Option<String>,
+    /// The track number that the new track goes next to, in the same group. On a group
+    /// track it becomes the last track of the group. Without it, the track goes to the end.
+    pub after: Option<u32>,
+    /// With `after`: `false` puts the track after the group, in no group. The default is `true`.
+    pub in_group: Option<bool>,
 }
 
 /// A track.
@@ -122,8 +127,8 @@ pub struct TrackPresetSaveArgs {
 pub struct TrackPresetLoadArgs {
     /// The key of the track preset from `browser_search` (category `tracks`).
     pub key: String,
-    /// The track number that the new track comes after. Without it, the track
-    /// goes to the end.
+    /// The track number that the new track goes next to, in the same group. On a group
+    /// track it becomes the last track of the group. Without it, the track goes to the end.
     pub after: Option<u32>,
 }
 
@@ -1510,9 +1515,15 @@ const ANSWER_FIELDS: [(&str, &str); 53] = [
     ),
     ("project_open", "the fields of `project_info`"),
     ("project_save", "`saved` (the path)"),
-    ("track_add", "`track` (the number)"),
+    (
+        "track_add",
+        "`track` (the number), `group` (the number of its group track, or null)",
+    ),
     ("track_preset_save", "`key` (the browser key)"),
-    ("track_preset_load", "`track` (the number)"),
+    (
+        "track_preset_load",
+        "`track` (the number), `group` (the number of its group track, or null)",
+    ),
     (
         "clip_create",
         "`clip` (a timeline clip), or `track` and `scene` (a slot)",
@@ -1747,7 +1758,8 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<TrackAddArgs>(
             "track_add",
-            "Add an audio or MIDI track. Gives the track number.",
+            "Add an audio or MIDI track at the end, or next to the track `after` in its group. \
+             Gives the track number and its group.",
         ),
         tool::<TrackArgs>("track_remove", "Remove a track with its clips and devices."),
         tool::<TrackArgs>(

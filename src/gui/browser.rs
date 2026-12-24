@@ -282,8 +282,18 @@ impl BrowserUi {
         self.rect
     }
 
+    /// Give the catalog and its number: the number is 0 before the first scan ends.
+    pub fn catalog(&self) -> (&Catalog, u64) {
+        (&self.catalog, self.generation)
+    }
+
     /// Start a new scan if the folders or the plugins changed, and take a finished scan.
-    fn update_catalog(&mut self, ui: &Ui, controller: &Controller, settings: &Settings) {
+    pub fn update_catalog(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &Controller,
+        settings: &Settings,
+    ) {
         if let Some(catalog) = self.scan.as_ref().and_then(|r| r.try_recv().ok()) {
             self.catalog = catalog;
             self.generation += 1;
@@ -313,7 +323,7 @@ impl BrowserUi {
             folders: settings.user_folders.clone(),
         };
         let (sender, receiver) = mpsc::channel();
-        let ctx = ui.ctx().clone();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             // The receiver is gone if the window closed: nothing to do then.
             let _ = sender.send(browser::scan(&input));
@@ -344,7 +354,7 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     state.rect = Some(ui.max_rect());
-    state.update_catalog(ui, controller, settings);
+    state.update_catalog(ui.ctx(), controller, settings);
     end_preview_notes(ui, state, actions);
     let preset_target = track.and_then(|track| {
         controller
@@ -1073,6 +1083,7 @@ fn add_text(place: Place) -> String {
         Place::Slot(track, scene) => format!("Load into slot {} of track {track}", scene + 1),
         Place::RackChain(..) => "Add to the chain".to_owned(),
         Place::NewTrack => "Add to a new track".to_owned(),
+        Place::After(track) => format!("Add to a new track after track {track}"),
     }
 }
 
@@ -1111,6 +1122,22 @@ pub fn accept_drop(
     actions: &mut Vec<Action>,
 ) -> bool {
     super::dnd::item_target(ui, response, controller, place, actions)
+}
+
+/// Make `response` the instrument of `track` as a target: a browser item
+/// replaces the instrument or loads into it. An effect goes to the target around
+/// it. Give `true` if an item was dropped.
+pub fn accept_instrument_drop(
+    ui: &Ui,
+    response: &Response,
+    controller: &Controller,
+    track: TrackId,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let fits = egui::DragAndDrop::payload::<BrowserDrag>(ui.ctx())
+        .is_some_and(|drag| !matches!(drag.0, BrowserItem::Effect(_)));
+    let place = Place::Replace(sounder_plugin::Owner::Instrument(track));
+    fits && accept_drop(ui, response, controller, place, actions)
 }
 
 /// Show the hot-swap button of a device: it selects the device as the target

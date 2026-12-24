@@ -59,7 +59,7 @@ use the PID that you started. Do not use `pkill` or `killall` with a name.
 Each tool answers with one JSON envelope in the text content:
 
 ```json
-{"summary": "track_add: track 3", "result": {"track": 3}, "messages": []}
+{"summary": "track_add: track 3", "result": {"track": 3, "group": null}, "messages": []}
 ```
 
 - `summary`: one line. It is always there.
@@ -93,6 +93,8 @@ Each call that changes the project is one undo step "Agent: <tool>".
 2. **Tracks and instruments**: `track_add` (`kind: "midi"`, `name`,
    `instrument`: `synth` (Synth v2), `classic`, `patch`, `sampler`, `drums`,
    `rack`, `external`, or a browser key such as `plugin:org.sounder.supernova`).
+   With `after` the track goes next to that track, in the same group (`in_group: false`:
+   after the group). Without it, the track goes to the end. The answer has its `group`.
    `browser_search` finds instruments, effects, presets, kits and samples and
    gives their keys. `device_add` with a `preset:...` key loads a preset.
    `preset_info` and `preset_preview` describe a preset before you use it.

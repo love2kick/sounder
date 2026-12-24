@@ -19,6 +19,7 @@ use sounder_model::{
 };
 use sounder_plugin::Owner;
 
+use super::sound_chooser::SoundGoal;
 use crate::audio_edit::SliceMode;
 use crate::browser::BrowserItem;
 use crate::controller::mods::ModOwner;
@@ -615,6 +616,8 @@ pub enum Action {
     ExplainPreset(String, String),
     /// Open the window that finds a parameter for a new automation lane of a channel.
     ChooseAutomation(ChannelTarget),
+    /// Open the window "Add instrument" or "Replace instrument".
+    ChooseSound(SoundGoal),
     /// Go to the lane of a parameter in the Arrangement. A missing lane is added.
     ShowAutomation(ChannelTarget, AutomationTarget),
     /// Show the automation lanes of a channel as one thin strip (`true`) or all of them.
@@ -952,6 +955,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::OpenVstPresetDialog(..)
         | Action::OpenPluginParams(_)
         | Action::ChooseAutomation(_)
+        | Action::ChooseSound(_)
         | Action::ShowAutomation(..)
         | Action::OpenWavetableDialog(..)
         | Action::OpenZoneDialog(..)

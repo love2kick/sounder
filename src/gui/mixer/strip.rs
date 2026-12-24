@@ -414,15 +414,9 @@ fn instrument_row(
     match channel.kind {
         Kind::Track(track) => {
             let id = Id::unique(("mixer instrument", track.id));
-            let clicks = track.instrument.is_some();
-            let sense = if clicks {
-                Sense::click()
-            } else {
-                Sense::hover()
-            };
-            let response = ui.interact(rect, id, sense);
+            let response = ui.interact(rect, id, Sense::hover());
             let mut text = rect;
-            if track.is_midi() || clicks {
+            if track.is_midi() {
                 let dot = rect.with_max_x(rect.left() + 10.0);
                 part(ui, (channel.target, "activity"), dot, |ui| {
                     let on = controller.midi_activity(track.id);
@@ -451,12 +445,10 @@ fn instrument_row(
                     hover
                 }
             });
-            if clicks {
-                if response.clicked() {
-                    actions.push(Action::OpenInstrument(track.id));
-                }
-                response.context_menu(|ui| channel.menu(ui, controller, actions));
-            }
+            drop(response);
+            // On top of the strip: its clicks and drops act on the instrument.
+            let spot = ("mixer instrument name", text);
+            menus::instrument_spot(ui, controller, track, spot, actions);
         }
         Kind::Return(_) => label(ui, rect, "Return"),
         Kind::Master => {

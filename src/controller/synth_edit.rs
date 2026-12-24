@@ -76,7 +76,8 @@ impl Controller {
         self.in_one_step(label, |c| c.apply_synth_parts(owner, edit))
     }
 
-    /// Run `change` as one undo step `label`. If it fails, its edits are undone.
+    /// Run `change` as one undo step `label`. If it fails, its edits are undone
+    /// and leave no redo step.
     ///
     /// # Errors
     ///
@@ -86,19 +87,19 @@ impl Controller {
         label: &str,
         change: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
-        let depth = self.history_depth();
+        // A mark: a full history keeps its length while it gets new steps.
+        let mark = self.history_mark();
         let result = change(self);
-        let steps = self.history_depth().saturating_sub(depth);
-        match result {
-            Ok(value) => {
-                self.squash_history(depth, label);
-                Ok(value)
-            }
-            Err(message) => {
+        let steps = self.history_steps_to(mark).unwrap_or(0);
+        if steps > 0 {
+            if result.is_ok() {
+                self.squash_history(self.history_depth() - steps, label);
+            } else {
                 self.step_history(-(steps as i32));
-                Err(message)
+                self.history.clear_redo();
             }
         }
+        result
     }
 
     /// Apply each part of `edit` with its own setter.

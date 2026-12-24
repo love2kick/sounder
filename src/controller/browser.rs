@@ -36,10 +36,23 @@ pub enum Place {
     Slot(TrackId, usize),
     /// A drum pad (track, pad).
     Pad(TrackId, usize),
-    /// The empty area of a view: a new track.
+    /// The empty area of a view: a new track at the end.
     NewTrack,
+    /// A new track next to a track, in its group (see [`Controller::place_next_to`]).
+    After(TrackId),
     /// The device that the item replaces (hot-swap).
     Replace(Owner),
+}
+
+/// What an instrument does at a place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum InstrumentPlace {
+    /// It becomes the instrument of a MIDI track.
+    Set(TrackId),
+    /// It goes into a chain of the instrument rack of a track.
+    Chain(TrackId, usize),
+    /// It gets a new MIDI track next to a track, or at the end.
+    New(Option<TrackId>),
 }
 
 /// The state of the preview.
@@ -75,6 +88,7 @@ pub(super) fn place_track(place: Place) -> Option<TrackId> {
         | Place::Slot(track, _)
         | Place::Pad(track, _)
         | Place::Chain(ChannelTarget::Track(track), _)
+        | Place::After(track)
         | Place::Replace(Owner::Instrument(track)) => Some(track),
         _ => None,
     }
@@ -95,6 +109,7 @@ impl Controller {
 
     /// Put a browser item at a place like [`Self::use_item`]. Give the owner of
     /// the new instrument or device, or `None` for a preset, a kit or a sample.
+    /// The change is one undo step. An item that fails changes nothing.
     ///
     /// # Errors
     ///
@@ -104,6 +119,14 @@ impl Controller {
         item: &BrowserItem,
         place: Place,
     ) -> Result<Option<Owner>, String> {
+        let label = self
+            .plan_item_drop(item, place)
+            .map_or_else(|_| self.item_name(item), |plan| plan.doing);
+        self.in_one_step(&label, |c| c.put_item(item, place))
+    }
+
+    /// Put a browser item at a place. A preset or a kit on a new track makes two undo steps.
+    fn put_item(&mut self, item: &BrowserItem, place: Place) -> Result<Option<Owner>, String> {
         match item {
             BrowserItem::Instrument(choice) => self.use_instrument(choice, place).map(Some),
             BrowserItem::Effect(choice) => self.use_effect(choice, place).map(Some),
@@ -123,27 +146,19 @@ impl Controller {
         }
     }
 
-    /// Put an instrument at a place. Give the owner of the new instrument.
-    fn use_instrument(&mut self, choice: &InstrumentChoice, place: Place) -> Result<Owner, String> {
-        let midi = |c: &Self, track: TrackId| c.project.track(track).is_some_and(|t| t.is_midi());
-        let track = match place {
-            Place::Replace(Owner::Instrument(track)) => Some(track),
+    /// Tell what an instrument does at `place`. A track with an instrument keeps
+    /// it: the new instrument gets a track next to it. Only the instrument
+    /// itself, its device chain and its pads replace it.
+    pub(super) fn instrument_place(&self, place: Place) -> Result<InstrumentPlace, String> {
+        let model = |track| self.project.track(track);
+        let midi = |track| model(track).is_some_and(|t| t.is_midi());
+        let empty = |track| model(track).is_some_and(|t| t.is_midi() && t.instrument.is_none());
+        Ok(match place {
             Place::Replace(Owner::Device(_) | Owner::Chain(_)) => {
                 return Err("Drop an instrument on an instrument or a track.".into());
             }
-            Place::Track(track)
-            | Place::Timeline(track, _)
-            | Place::Chain(ChannelTarget::Track(track), _)
-            | Place::Slot(track, _)
-            | Place::Pad(track, _) => Some(track),
             Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
-                match choice {
-                    InstrumentChoice::Builtin(kind) => {
-                        self.set_chain_instrument(track, chain, Some(*kind))?;
-                    }
-                    InstrumentChoice::Plugin(id) => self.set_chain_plugin(track, chain, id)?,
-                }
-                return Ok(Owner::Instrument(track));
+                InstrumentPlace::Chain(track, chain)
             }
             Place::RackChain(..) => {
                 return Err(
@@ -151,19 +166,76 @@ impl Controller {
                         .into(),
                 );
             }
-            Place::Chain(..) | Place::NewTrack => None,
-        };
-        match track {
-            Some(track) if midi(self, track) => {
-                self.set_instrument(track, Some(choice.clone()))?;
-                Ok(Owner::Instrument(track))
+            Place::Replace(Owner::Instrument(track))
+            | Place::Chain(ChannelTarget::Track(track), _)
+            | Place::Pad(track, _)
+                if midi(track) =>
+            {
+                InstrumentPlace::Set(track)
             }
-            // An audio track gets a new MIDI track after it.
-            after => {
-                let id = self.add_track(NewTrack::Midi(Some(choice.clone())), after)?;
-                Ok(Owner::Instrument(id))
+            Place::Track(track) | Place::Timeline(track, _) | Place::Slot(track, _)
+                if empty(track) =>
+            {
+                InstrumentPlace::Set(track)
             }
+            _ => InstrumentPlace::New(place_track(place)),
+        })
+    }
+
+    /// Give the place of a preset or a kit of an instrument: in a device
+    /// chain it does not replace another instrument.
+    pub(super) fn preset_place(place: Place) -> Place {
+        match place {
+            Place::Chain(ChannelTarget::Track(track), _) => Place::Track(track),
+            place => place,
         }
+    }
+
+    /// Give the device at `place` that takes a preset of `device`: the device
+    /// of a hot-swap, or the instrument of the track.
+    pub(super) fn preset_owner(&self, device: &str, place: Place) -> Option<Owner> {
+        let owner = match place {
+            Place::Replace(owner) => owner,
+            Place::Track(track)
+            | Place::Timeline(track, _)
+            | Place::Slot(track, _)
+            | Place::Chain(ChannelTarget::Track(track), _) => Owner::Instrument(track),
+            _ => return None,
+        };
+        (self.preset_id(owner).as_deref() == Some(device)).then_some(owner)
+    }
+
+    /// Give the track with a drum machine that takes a kit at `place`.
+    pub(super) fn kit_track(&self, place: Place) -> Option<TrackId> {
+        let track = match place {
+            Place::After(_) => None,
+            Place::RackChain(ChainRef::Pad(track, _), _) => Some(track),
+            place => place_track(place),
+        };
+        track.filter(|t| self.pad_notes(*t).is_some())
+    }
+
+    /// Put an instrument at a place. Give the owner of the new instrument.
+    fn use_instrument(&mut self, choice: &InstrumentChoice, place: Place) -> Result<Owner, String> {
+        let track = match self.instrument_place(place)? {
+            InstrumentPlace::Set(track) => {
+                self.set_instrument(track, Some(choice.clone()))?;
+                track
+            }
+            InstrumentPlace::Chain(track, chain) => {
+                match choice {
+                    InstrumentChoice::Builtin(kind) => {
+                        self.set_chain_instrument(track, chain, Some(*kind))?;
+                    }
+                    InstrumentChoice::Plugin(id) => self.set_chain_plugin(track, chain, id)?,
+                }
+                track
+            }
+            InstrumentPlace::New(after) => {
+                self.add_track(NewTrack::Midi(Some(choice.clone())), after)?
+            }
+        };
+        Ok(Owner::Instrument(track))
     }
 
     /// Put an effect at a place. Give the owner of the new device.
@@ -190,14 +262,17 @@ impl Controller {
             Place::Track(track) | Place::Timeline(track, _) | Place::Slot(track, _) => {
                 (ChannelTarget::Track(track), None)
             }
-            Place::NewTrack => {
+            Place::NewTrack | Place::After(_) => {
                 let midi_effect = matches!(choice, DeviceChoice::Builtin(kind) if kind.is_midi());
                 let new = if midi_effect {
                     NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2)))
                 } else {
                     NewTrack::Audio
                 };
-                (ChannelTarget::Track(self.add_track(new, None)?), None)
+                (
+                    ChannelTarget::Track(self.add_track(new, place_track(place))?),
+                    None,
+                )
             }
         };
         self.insert_device(target, position, choice)
@@ -216,32 +291,14 @@ impl Controller {
         );
     }
 
-    /// Load a preset: into the device of a hot-swap of the same kind, else into a new device.
+    /// Load a preset: into a device of the same kind at the place, else into a new device.
     fn use_preset(&mut self, device: &str, path: &Path, place: Place) -> Result<(), String> {
-        if let Place::Replace(owner) = place
-            && self.preset_id(owner).as_deref() == Some(device)
-        {
+        if let Some(owner) = self.preset_owner(device, place) {
             return self.load_preset(owner, path);
         }
         let owner = match self.preset_item(device)? {
             BrowserItem::Instrument(choice) => {
-                // A preset of another instrument does not replace the instrument
-                // of a track: it gets a new track after it.
-                let other = |track| {
-                    self.preset_id(Owner::Instrument(track))
-                        .is_some_and(|id| id != device)
-                };
-                let place = match place {
-                    Place::Track(track) | Place::Chain(ChannelTarget::Track(track), _)
-                        if other(track) =>
-                    {
-                        let id =
-                            self.add_track(NewTrack::Midi(Some(choice.clone())), Some(track))?;
-                        return self.load_preset(Owner::Instrument(id), path);
-                    }
-                    place => place,
-                };
-                self.use_instrument(&choice, place)?
+                self.use_instrument(&choice, Self::preset_place(place))?
             }
             BrowserItem::Effect(choice) => self.use_effect(&choice, place)?,
             _ => return Err("The preset has no device.".into()),
@@ -270,24 +327,17 @@ impl Controller {
         })
     }
 
-    /// Load a kit into the drum machine of the place, or into a new drum machine track.
+    /// Load a kit into the drum machine of the place, or into a new drum machine.
     fn use_kit(&mut self, path: &Path, place: Place) -> Result<(), String> {
-        let track = match place {
-            Place::Track(track)
-            | Place::Timeline(track, _)
-            | Place::Chain(ChannelTarget::Track(track), _)
-            | Place::Slot(track, _)
-            | Place::Pad(track, _)
-            | Place::RackChain(ChainRef::Pad(track, _), _)
-            | Place::Replace(Owner::Instrument(track)) => Some(track),
-            _ => None,
-        };
-        let track = match track {
-            Some(track) if self.pad_notes(track).is_some() => track,
-            after => self.add_track(
-                NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Drums))),
-                after,
-            )?,
+        let track = match self.kit_track(place) {
+            Some(track) => track,
+            None => {
+                let drums = InstrumentChoice::Builtin(InstrumentKind::Drums);
+                match self.use_instrument(&drums, Self::preset_place(place))? {
+                    Owner::Instrument(track) => track,
+                    _ => return Err("Drop a kit on a track.".into()),
+                }
+            }
         };
         self.load_kit(track, path)
     }
@@ -305,7 +355,7 @@ impl Controller {
         let track = match place {
             Place::Slot(track, scene) => return self.load_into_slot(path, track, scene, true),
             Place::Pad(track, pad) => return self.load_sample(track, pad, path),
-            Place::NewTrack => return self.load(path),
+            Place::NewTrack | Place::After(_) => return self.load(path),
             Place::Track(track)
             | Place::Timeline(track, _)
             | Place::Chain(ChannelTarget::Track(track), _)
@@ -480,8 +530,9 @@ mod tests {
         assert_eq!(tracks.len(), 2);
         let midi = tracks[1].id;
         assert!(tracks[1].is_midi());
-        // A MIDI track gets the new instrument.
-        c.use_item(&sampler, Place::Track(midi)).unwrap();
+        // The instrument itself takes the new one.
+        c.use_item(&sampler, Place::Replace(Owner::Instrument(midi)))
+            .unwrap();
         let kind = c
             .project()
             .track(midi)
@@ -494,6 +545,35 @@ mod tests {
         assert_eq!(c.project().tracks().len(), 2);
         assert!(c.use_item(&sampler, Place::NewTrack).is_ok());
         assert_eq!(c.project().tracks().len(), 3);
+        // A header, a row or a slot keeps the instrument and adds a track.
+        let drums = BrowserItem::Instrument(InstrumentChoice::Builtin(InstrumentKind::Drums));
+        for place in [
+            Place::Track(midi),
+            Place::Timeline(midi, 0.0),
+            Place::Slot(midi, 0),
+        ] {
+            c.use_item(&drums, place).unwrap();
+            let tracks = c.project().tracks();
+            let kind = |track: usize| tracks[track].instrument.as_ref().unwrap().kind;
+            assert_eq!(kind(1), InstrumentKind::Sampler);
+            assert_eq!(kind(2), InstrumentKind::Drums);
+        }
+        // A MIDI track without an instrument gets it.
+        let empty = c.add_track(NewTrack::Midi(None), None).unwrap();
+        let count = c.project().tracks().len();
+        c.use_item(&drums, Place::Track(empty)).unwrap();
+        assert_eq!(c.project().tracks().len(), count);
+        // A kit replaces another instrument only on the instrument.
+        let kit = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let kit = BrowserItem::Kit(kit.join("demo/kits/electro.sounderkit"));
+        let instrument = Place::Replace(Owner::Instrument(midi));
+        c.use_item(&kit, instrument).unwrap();
+        assert_eq!(c.project().tracks().len(), count);
+        let track = c.project().track(midi).unwrap();
+        assert_eq!(
+            track.instrument.as_ref().unwrap().kind,
+            InstrumentKind::Drums
+        );
     }
 
     #[test]

@@ -769,14 +769,14 @@ fn tracks_area(
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
         let text = RichText::new("+ Track").color(context.palette.text);
         child
-            .menu_button(text, |ui| menus::add_menu(ui, controller, actions))
+            .menu_button(text, |ui| menus::add_menu(ui, actions))
             .response
-            .hint("Add a MIDI track, an audio track or a return track");
+            .hint("Add a track with an instrument, an audio track or a return track at the end");
     }
     super::browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
     let free = view.with_min_x(left);
     groups::accept_drop_at_end(ui, &background, controller, free, actions);
-    background.context_menu(|ui| menus::add_menu(ui, controller, actions));
+    background.context_menu(|ui| menus::add_menu(ui, actions));
 }
 
 /// Show the strip of `channel` in `rect` with its clicks, drops and menu, and

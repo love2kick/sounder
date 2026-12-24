@@ -12,7 +12,7 @@ use sounder_engine::{ChannelTarget, DeviceId, DeviceKind, InstrumentKind, TrackI
 use sounder_model::ChainRef;
 use sounder_plugin::Owner;
 
-use super::browser::Place;
+use super::browser::{InstrumentPlace, Place, place_track};
 use super::mods::ModOwner;
 use super::{Controller, DeviceChoice, InstrumentChoice};
 use crate::browser::{BrowserItem, instrument_name};
@@ -48,18 +48,15 @@ impl Controller {
             BrowserItem::Preset { device, path } => self.plan_preset(device, path, place),
             BrowserItem::Track(path) => {
                 let name = file_name(path);
-                Ok(match super::browser::place_track(place) {
-                    Some(track) => DropPlan::new(
-                        format!("Add the track {name} after {}", self.track_name(track)),
-                        format!("Track {name} added after {}", self.track_name(track)),
-                    ),
+                Ok(match place_track(place) {
+                    Some(track) => self.plan_new_track(&format!("the track {name}"), track)?,
                     None => DropPlan::new(
                         format!("Add the track {name}"),
                         format!("Track {name} added"),
                     ),
                 })
             }
-            BrowserItem::Kit(path) => Ok(self.plan_kit(&file_name(path), place)),
+            BrowserItem::Kit(path) => self.plan_kit(&file_name(path), place),
             BrowserItem::Sample(path) => self.plan_sample(path, place),
             BrowserItem::Wavetable(name) => {
                 let track = super::browser::wavetable_track(place)?;
@@ -133,53 +130,47 @@ impl Controller {
         }
     }
 
+    /// The plan for a new track with `what` next to `track`.
+    fn plan_new_track(&self, what: &str, track: TrackId) -> Result<DropPlan, String> {
+        let place = self.place_text(&self.place_next_to(Some(track))?);
+        let mut done = format!("{what} added {place}");
+        if let Some(first) = done.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        Ok(DropPlan::new(format!("Add {what} {place}"), done))
+    }
+
     /// The plan for an instrument with the name `name` (also the device of a preset).
     fn plan_instrument(&self, name: &str, place: Place) -> Result<DropPlan, String> {
-        let track = match place {
-            Place::Replace(Owner::Instrument(track)) => Some(track),
-            Place::Replace(_) => {
-                return Err("Drop an instrument on an instrument or a track.".into());
-            }
-            Place::Track(track)
-            | Place::Timeline(track, _)
-            | Place::Chain(ChannelTarget::Track(track), _)
-            | Place::Slot(track, _)
-            | Place::Pad(track, _) => Some(track),
-            Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
-                let into = self.chain_name(ChainRef::InstrumentRack(track, chain));
-                return Ok(DropPlan::new(
-                    format!("Put {name} into {into}"),
-                    format!("{name} put into {into}"),
-                ));
-            }
-            Place::RackChain(..) => {
-                return Err(
-                    "Drop an instrument on an instrument, a track or an instrument rack chain."
-                        .into(),
-                );
-            }
-            Place::Chain(..) | Place::NewTrack => None,
-        };
-        let model = track.and_then(|t| self.project.track(t));
-        match model {
-            Some(model) if model.is_midi() => {
-                let track = self.track_name(model.id);
-                Ok(match model.instrument.as_ref() {
+        Ok(match self.instrument_place(place)? {
+            InstrumentPlace::Set(track) => {
+                let old = self.project.track(track);
+                let old = old.and_then(|t| t.instrument.as_ref()).map(|i| i.name());
+                let track = self.track_name(track);
+                match old {
                     Some(old) => DropPlan::new(
-                        format!("Replace {} with {name} on {track}", old.name()),
-                        format!("{name} replaces {} on {track}", old.name()),
+                        format!("Replace {old} with {name} on {track}"),
+                        format!("{name} replaces {old} on {track}"),
                     ),
                     None => DropPlan::new(
                         format!("Add {name} to {track}"),
                         format!("{name} added to {track}"),
                     ),
-                })
+                }
             }
-            _ => Ok(DropPlan::new(
+            InstrumentPlace::Chain(track, chain) => {
+                let into = self.chain_name(ChainRef::InstrumentRack(track, chain));
+                DropPlan::new(
+                    format!("Put {name} into {into}"),
+                    format!("{name} put into {into}"),
+                )
+            }
+            InstrumentPlace::New(Some(track)) => self.plan_new_track(name, track)?,
+            InstrumentPlace::New(None) => DropPlan::new(
                 format!("Make a new MIDI track with {name}"),
                 format!("New MIDI track with {name}"),
-            )),
-        }
+            ),
+        })
     }
 
     /// The plan for an effect.
@@ -212,6 +203,9 @@ impl Controller {
             Place::Track(track) | Place::Timeline(track, _) | Place::Slot(track, _) => {
                 (ChainRef::Channel(ChannelTarget::Track(track)), None)
             }
+            Place::After(track) => {
+                return self.plan_new_track(&format!("a track with {name}"), track);
+            }
             Place::NewTrack => {
                 let what = if kind.is_midi() {
                     "MIDI track"
@@ -237,17 +231,22 @@ impl Controller {
     /// The plan for a preset: a load into the device of a hot-swap, or a new device.
     fn plan_preset(&self, device: &str, path: &Path, place: Place) -> Result<DropPlan, String> {
         let preset = file_name(path);
-        if let Place::Replace(owner) = place
-            && self.preset_id(owner).as_deref() == Some(device)
-        {
+        if let Some(owner) = self.preset_owner(device, place) {
+            let into = match (place, owner) {
+                (Place::Replace(_), _) => String::new(),
+                (_, Owner::Instrument(track)) => format!(" into {}", self.track_name(track)),
+                _ => String::new(),
+            };
             return Ok(DropPlan::new(
-                format!("Load preset {preset}"),
-                format!("Preset {preset} loaded"),
+                format!("Load preset {preset}{into}"),
+                format!("Preset {preset} loaded{into}"),
             ));
         }
         let plan = if let Some(label) = presets::builtin_label(device) {
             match InstrumentKind::parse(label) {
-                Some(kind) => self.plan_instrument(instrument_name(kind), place)?,
+                Some(kind) => {
+                    self.plan_instrument(instrument_name(kind), Self::preset_place(place))?
+                }
                 None => {
                     let kind = DeviceKind::parse(label)
                         .ok_or_else(|| format!("Sounder has no device {label}."))?;
@@ -260,7 +259,7 @@ impl Controller {
                 .find(device)
                 .ok_or_else(|| format!("The plugin {device} is not installed."))?;
             if plugin.is_instrument() {
-                self.plan_instrument(&plugin.name, place)?
+                self.plan_instrument(&plugin.name, Self::preset_place(place))?
             } else {
                 self.plan_effect(&DeviceChoice::Plugin(device.to_owned()), place)?
             }
@@ -271,31 +270,27 @@ impl Controller {
         ))
     }
 
-    /// The plan for a drum kit: the drum machine of the place, or a new drum track.
-    fn plan_kit(&self, kit: &str, place: Place) -> DropPlan {
-        let track = match place {
-            Place::Track(track)
-            | Place::Timeline(track, _)
-            | Place::Chain(ChannelTarget::Track(track), _)
-            | Place::Slot(track, _)
-            | Place::Pad(track, _)
-            | Place::RackChain(ChainRef::Pad(track, _), _)
-            | Place::Replace(Owner::Instrument(track)) => Some(track),
-            _ => None,
-        };
-        match track.filter(|&t| self.pad_notes(t).is_some()) {
-            Some(track) => {
-                let track = self.track_name(track);
-                DropPlan::new(
-                    format!("Load kit {kit} into {track}"),
-                    format!("Kit {kit} loaded into {track}"),
-                )
-            }
-            None => DropPlan::new(
+    /// The plan for a drum kit: the drum machine of the place, or a new drum machine.
+    fn plan_kit(&self, kit: &str, place: Place) -> Result<DropPlan, String> {
+        if let Some(track) = self.kit_track(place) {
+            let track = self.track_name(track);
+            return Ok(DropPlan::new(
+                format!("Load kit {kit} into {track}"),
+                format!("Kit {kit} loaded into {track}"),
+            ));
+        }
+        let place = Self::preset_place(place);
+        if self.instrument_place(place)? == InstrumentPlace::New(None) {
+            return Ok(DropPlan::new(
                 format!("Make a new drum track with kit {kit}"),
                 format!("New drum track with kit {kit}"),
-            ),
+            ));
         }
+        let plan = self.plan_instrument(instrument_name(InstrumentKind::Drums), place)?;
+        Ok(DropPlan::new(
+            format!("{} · kit {kit}", plan.doing),
+            format!("{} · kit {kit}", plan.done),
+        ))
     }
 
     /// The plan for an audio file or a MIDI file.
@@ -325,7 +320,7 @@ impl Controller {
             }
             Place::Slot(track, scene) => return Ok(load(self.slot_name(track, scene))),
             Place::Pad(track, pad) => return Ok(load(self.chain_name(ChainRef::Pad(track, pad)))),
-            Place::NewTrack => {
+            Place::NewTrack | Place::After(_) => {
                 return Ok(DropPlan::new(
                     format!("Make a new track with {file}"),
                     format!("New track with {file}"),
@@ -534,14 +529,18 @@ mod tests {
         let audio = c.add_track(NewTrack::Audio, None).unwrap();
         let synth = BrowserItem::Instrument(InstrumentChoice::Builtin(InstrumentKind::Sampler));
         let plan = c.plan_item_drop(&synth, Place::Track(audio)).unwrap();
-        assert_eq!(plan.doing, "Make a new MIDI track with Sampler");
+        assert_eq!(plan.doing, "Add Sampler after 1 Audio 1");
         let midi = c
             .add_track(
                 NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth2))),
                 None,
             )
             .unwrap();
+        // A row or a header adds, the instrument replaces.
         let plan = c.plan_item_drop(&synth, Place::Track(midi)).unwrap();
+        assert_eq!(plan.doing, "Add Sampler after 2 Synth 1");
+        let instrument = Place::Replace(Owner::Instrument(midi));
+        let plan = c.plan_item_drop(&synth, instrument).unwrap();
         assert!(
             plan.doing.starts_with("Replace Synth with Sampler on 2 "),
             "{}",

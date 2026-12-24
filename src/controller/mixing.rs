@@ -1243,7 +1243,9 @@ impl Controller {
         }
         match mode {
             RenderMode::Bounce | RenderMode::Range(_) => {
-                self.project.move_track(id, index + 1);
+                // The copy of a group goes after its tracks.
+                let place = self.project.block_end(source.id).unwrap_or(index + 1);
+                self.project.move_track(id, place);
                 if let Some(channel) = self.project.channel_mut(ChannelTarget::Track(source.id)) {
                     channel.mute = true;
                 }

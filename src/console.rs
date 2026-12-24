@@ -44,7 +44,8 @@ Transport:
 Tracks:
   load <PATH>         Load an audio file into a new track. The clip starts at bar 1.
   tracks              Show the tracks.
-  audiotrack          Add an empty audio track.
+  audiotrack [after <TRACK>]
+                      Add an empty audio track at the end, or next to a track in its group.
   duptrack <TRACK>    Put a copy of a track with its clips and devices after it.
   rename <TRACK> <NAME>    Give a track a new name.
   remove <TRACK>      Remove a track.
@@ -288,7 +289,8 @@ CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
   pluginfolders       Show the VST3 folders and the CLAP folders with the number of plugins. Settings → Plugins changes them.
   rescan              Search the plugin folders again (see `pluginfolders`).
   addplugin <CHANNEL> <PLUGIN>  Add a plugin effect at the end of the chain of a channel.
-  plugintrack <PLUGIN>     Add a MIDI track with a plugin instrument. The keys play it.
+  plugintrack <PLUGIN> [after <TRACK>]
+                      Add a MIDI track with a plugin instrument. The keys play it.
   window <DEVICE>|<TRACK>  Open the window of a plugin effect or of a plugin instrument.
   presets <DEVICE>|<TRACK>  Show the presets of an effect or of an instrument.
   isolate <DEVICE>|<TRACK> on|off  Run a plugin in its own process (a crash does not stop Sounder).
@@ -302,8 +304,9 @@ CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
 MIDI (a MIDI track plays its MIDI input when the keys play it or when it is armed, or always
 with `monitor in`):
   keystrack <TRACK>   Let the keys (`note`, the MIDI inputs) play a MIDI track. It is not armed.
-  miditrack synth|classic|patch|sampler|drums|rack|none
+  miditrack synth|classic|patch|sampler|drums|rack|none [after <TRACK>]
                       Add a MIDI track with an instrument (or none). The keys play it.
+                      With `after` it goes next to the track, into the same group.
                       `classic` is the first synth of Sounder.
   instrument <TRACK> synth|classic|patch|sampler|drums|rack|none
                       Replace or remove the instrument of a MIDI track.
@@ -531,7 +534,7 @@ pub enum ConsoleCommand {
     /// Show the tracks.
     Tracks,
     /// Add an empty audio track.
-    AudioTrack,
+    AudioTrack(Option<TrackId>),
     /// Put a copy of a track after it.
     DuplicateTrack(TrackId),
     /// Give a track a new name.
@@ -653,7 +656,7 @@ pub enum ConsoleCommand {
     /// Add a plugin effect to a channel (plugin number or ID).
     AddPlugin(ChannelTarget, String),
     /// Add a MIDI track with a plugin instrument (plugin number or ID).
-    PluginTrack(String),
+    PluginTrack(String, Option<TrackId>),
     /// Open the window of the plugin of a device.
     DeviceWindow(DeviceId),
     /// Open the window of the plugin instrument of a track.
@@ -835,7 +838,7 @@ pub enum ConsoleCommand {
     /// Set if a slot clip repeats (track, scene index).
     SlotLoop(TrackId, usize, bool),
     /// Add a MIDI track with an instrument, or without one (`None`).
-    MidiTrack(Option<InstrumentKind>),
+    MidiTrack(Option<InstrumentKind>, Option<TrackId>),
     /// Replace the instrument of a MIDI track, or remove it (`None`).
     Instrument(TrackId, Option<InstrumentKind>),
     /// Change the classic synth of a track into the synth version 2.
@@ -1397,7 +1400,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("metro", [state]) => ConsoleCommand::Metronome(parse_on_off(state)?),
         ("tracks", []) => ConsoleCommand::Tracks,
         ("remove", [track]) => ConsoleCommand::Remove(parse_track(track)?),
-        ("audiotrack", []) => ConsoleCommand::AudioTrack,
+        ("audiotrack", after) => ConsoleCommand::AudioTrack(parse_after(after)?),
         ("duptrack", [track]) => ConsoleCommand::DuplicateTrack(parse_track(track)?),
         ("grouptracks", tracks) if !tracks.is_empty() => ConsoleCommand::GroupTracks(
             tracks
@@ -1609,7 +1612,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("addplugin", [target, plugin]) => {
             ConsoleCommand::AddPlugin(parse_target(target)?, (*plugin).to_owned())
         }
-        ("plugintrack", [plugin]) => ConsoleCommand::PluginTrack((*plugin).to_owned()),
+        ("plugintrack", [plugin, after @ ..]) => {
+            ConsoleCommand::PluginTrack((*plugin).to_owned(), parse_after(after)?)
+        }
         ("window", [owner]) if owner.starts_with('d') => {
             ConsoleCommand::DeviceWindow(parse_device(owner)?)
         }
@@ -1971,7 +1976,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             parse_scene(scene)?,
             parse_on_off(state)?,
         ),
-        ("miditrack", [kind]) => ConsoleCommand::MidiTrack(parse_instrument(kind)?),
+        ("miditrack", [kind, after @ ..]) => {
+            ConsoleCommand::MidiTrack(parse_instrument(kind)?, parse_after(after)?)
+        }
         ("instrument", [track, kind]) => {
             ConsoleCommand::Instrument(parse_track(track)?, parse_instrument(kind)?)
         }
@@ -2112,7 +2119,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("quit" | "exit", []) => ConsoleCommand::Quit,
         (
             "play" | "stop" | "goto" | "pos" | "tempo" | "sig" | "loop" | "metro" | "tracks"
-            | "remove" | "audiotrack" | "duptrack" | "rename" | "grouptracks" | "ungroup"
+            | "remove" | "duptrack" | "rename" | "grouptracks" | "ungroup"
             | "fold" | "output" | "input" | "sidechain" | "trackdelay" | "xfade"
             | "crossfader" | "movetrack" | "bounce" | "bouncerange" | "freeze" | "flatten" | "unfreeze"
             | "routing" | "instrument" | "convertsynth" | "gain" | "pan" | "mute" | "solo" | "removereturn" | "send" | "fx"
@@ -3275,6 +3282,15 @@ fn parse_track(value: &str) -> Result<TrackId, String> {
     Ok(TrackId(id))
 }
 
+/// Read the end of a command that adds a track: nothing, or `after <TRACK>`.
+fn parse_after(words: &[&str]) -> Result<Option<TrackId>, String> {
+    match words {
+        [] => Ok(None),
+        ["after", track] => parse_track(track).map(Some),
+        _ => Err("Type `after <TRACK>` to put the new track next to a track.".into()),
+    }
+}
+
 /// Read a mixer channel: a track number, a return track (`r1`) or `master`.
 fn parse_target(value: &str) -> Result<ChannelTarget, String> {
     match value {
@@ -4268,7 +4284,7 @@ mod tests {
         );
         assert_eq!(
             parse("plugintrack 1"),
-            Ok(Some(ConsoleCommand::PluginTrack("1".into())))
+            Ok(Some(ConsoleCommand::PluginTrack("1".into(), None)))
         );
         assert_eq!(
             parse("window d4"),
@@ -4378,7 +4394,27 @@ mod tests {
 
     #[test]
     fn reads_track_edit_commands() {
-        assert_eq!(parse("audiotrack"), Ok(Some(ConsoleCommand::AudioTrack)));
+        assert_eq!(
+            parse("audiotrack"),
+            Ok(Some(ConsoleCommand::AudioTrack(None)))
+        );
+        assert_eq!(
+            parse("audiotrack after 3"),
+            Ok(Some(ConsoleCommand::AudioTrack(Some(TrackId(3)))))
+        );
+        assert_eq!(
+            parse("miditrack none after 3"),
+            Ok(Some(ConsoleCommand::MidiTrack(None, Some(TrackId(3)))))
+        );
+        assert_eq!(
+            parse("plugintrack 1 after 3"),
+            Ok(Some(ConsoleCommand::PluginTrack(
+                "1".into(),
+                Some(TrackId(3))
+            )))
+        );
+        assert!(parse("audiotrack 3").is_err());
+        assert!(parse("miditrack synth before 3").is_err());
         assert_eq!(
             parse("duptrack 2"),
             Ok(Some(ConsoleCommand::DuplicateTrack(TrackId(2))))
@@ -4403,13 +4439,17 @@ mod tests {
     fn reads_midi_commands() {
         assert_eq!(
             parse("miditrack synth"),
-            Ok(Some(ConsoleCommand::MidiTrack(Some(
-                InstrumentKind::Synth2
-            ))))
+            Ok(Some(ConsoleCommand::MidiTrack(
+                Some(InstrumentKind::Synth2),
+                None
+            )))
         );
         assert_eq!(
             parse("miditrack classic"),
-            Ok(Some(ConsoleCommand::MidiTrack(Some(InstrumentKind::Synth))))
+            Ok(Some(ConsoleCommand::MidiTrack(
+                Some(InstrumentKind::Synth),
+                None
+            )))
         );
         assert_eq!(
             parse("convertsynth 2"),
@@ -4418,7 +4458,7 @@ mod tests {
         assert!(parse("miditrack organ").is_err());
         assert_eq!(
             parse("miditrack none"),
-            Ok(Some(ConsoleCommand::MidiTrack(None)))
+            Ok(Some(ConsoleCommand::MidiTrack(None, None)))
         );
         assert_eq!(
             parse("instrument 4 sampler"),

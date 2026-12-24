@@ -616,13 +616,7 @@ fn instrument_box(
         .dnd_hover_payload::<BrowserDrag>()
         .is_some_and(|drag| !matches!(drag.0, BrowserItem::Effect(_)));
     if item_on_instrument {
-        browser::accept_drop(
-            ui,
-            &response,
-            controller,
-            Place::Replace(Owner::Instrument(id)),
-            actions,
-        );
+        browser::accept_instrument_drop(ui, &response, controller, id, actions);
     } else {
         drop_target(ui, &response, controller, panel, target, position, actions);
     }

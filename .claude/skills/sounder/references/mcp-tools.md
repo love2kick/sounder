@@ -29,7 +29,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
-| `track_add` | `instrument`, `kind`*, `name` | Add an audio or MIDI track. Gives the track number. | `track` (the number). |
+| `track_add` | `after`, `in_group`, `instrument`, `kind`*, `name` | Add an audio or MIDI track at the end, or next to the track `after` in its group. Gives the track number and its group. | `track` (the number), `group` (the number of its group track, or null). |
 | `track_remove` | `track`* | Remove a track with its clips and devices. | a `summary` text only (`result` is empty). |
 | `track_set` | `arm`, `mute`, `name`, `pad`, `pan`, `solo`, `track`*, `volume_db` | Change the name, mute, solo, arm, volume or pan of a track, or the mute and solo of a drum pad (`pad`). | a `summary` text only (`result` is empty). |
 | `track_input` | `midi_from_track`, `monitor`, `resample_master`, `track`* | Set when a track plays its input (monitor), let an armed audio track record the master output (resampling), or let a MIDI track play the notes of another MIDI track. | a `summary` text only (`result` is empty). |
@@ -40,7 +40,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `track_bounce` | `track`* | Render a track after its effects to a new audio track after it and mute the track. | a `summary` text only (`result` is empty). |
 | `bounce_range` | `in_place`, `range`*, `tail`, `tracks`* | Render a range of tracks after their effects, before the fader, to an audio track below each track with the same fader, pan and sends, as one undo step. `in_place` removes the clips of the range from the source, so the song sounds the same. | a `summary` text only (`result` is empty). |
 | `track_preset_save` | `name`*, `track`* | Save a track as a preset for other projects: the instrument, the devices, the color, the volume, the pan, the sends and the routing, without clips and automation. | `key` (the browser key). |
-| `track_preset_load` | `after`, `key`* | Add the track of a track preset, factory or user. Sends and routing go to the tracks with the same names. `messages` tells what this project does not have. | `track` (the number). |
+| `track_preset_load` | `after`, `key`* | Add the track of a track preset, factory or user. Sends and routing go to the tracks with the same names. `messages` tells what this project does not have. | `track` (the number), `group` (the number of its group track, or null). |
 
 ## Clips and notes
 

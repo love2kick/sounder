@@ -23,6 +23,7 @@ use crate::controller::offline_controller;
 use crate::mcp::{Answer, Call};
 use crate::settings::Theme;
 
+mod add_instrument;
 mod automation_chooser;
 mod automation_lanes;
 mod cells;
@@ -3755,19 +3756,24 @@ fn supernova_shows_the_shared_synth_pages() {
     assert_eq!(overlaps(&texts_in(&harness, panel)), []);
 }
 
+/// Give `controller` the plugin catalog with the Sounder synths only.
+fn add_synth_plugins(controller: &mut Controller) {
+    crate::controller::register_builtin_synths();
+    let empty = std::env::temp_dir().join(format!("sounder-w044-{}", std::process::id()));
+    controller.set_plugin_catalog(sounder_plugin::catalog::scan(
+        &[empty],
+        &sounder_plugin::Scanner::InProcess,
+        None,
+        false,
+    ));
+}
+
 /// Add a MIDI track with the Sounder synth plugin `id` and show its devices.
 fn plugin_track(harness: &mut Harness<'static, SounderApp>, id: &str) -> TrackId {
-    use crate::controller::{InstrumentChoice, NewTrack, register_builtin_synths};
-    register_builtin_synths();
+    use crate::controller::{InstrumentChoice, NewTrack};
     let track = {
         let controller = controller_mut(harness);
-        let empty = std::env::temp_dir().join(format!("sounder-w044-{}", std::process::id()));
-        controller.set_plugin_catalog(sounder_plugin::catalog::scan(
-            &[empty],
-            &sounder_plugin::Scanner::InProcess,
-            None,
-            false,
-        ));
+        add_synth_plugins(controller);
         controller
             .add_track(
                 NewTrack::Midi(Some(InstrumentChoice::Plugin(id.to_owned()))),

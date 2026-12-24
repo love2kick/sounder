@@ -176,8 +176,8 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             Ok(())
         }
         ConsoleCommand::Remove(id) => controller.remove_track(id),
-        ConsoleCommand::AudioTrack => controller
-            .add_track(NewTrack::Audio, None)
+        ConsoleCommand::AudioTrack(after) => controller
+            .add_track(NewTrack::Audio, after)
             .map(|id| say!("Track {id}: audio.")),
         ConsoleCommand::DuplicateTrack(id) => controller
             .duplicate_track(id)
@@ -665,7 +665,10 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         }
         ConsoleCommand::AddItem(number, track) => {
             browse_item(controller, number).and_then(|item| {
-                let place = track.map_or(Place::NewTrack, Place::Track);
+                // The chain of the track: an instrument replaces the old one.
+                let place = track.map_or(Place::NewTrack, |id| {
+                    Place::Chain(ChannelTarget::Track(id), None)
+                });
                 controller
                     .use_item(&item, place)
                     .map(|()| say!("Done: {}.", item.key()))
@@ -698,14 +701,16 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                     .map(|device| say!("Device {device}: {id} on {target}."))
             })
         }
-        ConsoleCommand::PluginTrack(plugin) => plugin_id(controller, &plugin).and_then(|id| {
-            controller
-                .add_track(
-                    NewTrack::Midi(Some(InstrumentChoice::Plugin(id.clone()))),
-                    None,
-                )
-                .map(|track| say!("Track {track}: {id}. The keys play it."))
-        }),
+        ConsoleCommand::PluginTrack(plugin, after) => {
+            plugin_id(controller, &plugin).and_then(|id| {
+                controller
+                    .add_track(
+                        NewTrack::Midi(Some(InstrumentChoice::Plugin(id.clone()))),
+                        after,
+                    )
+                    .map(|track| say!("Track {track}: {id}. The keys play it."))
+            })
+        }
         ConsoleCommand::DeviceWindow(id) => {
             open_window(controller, sounder_plugin::Owner::Device(id))
         }
@@ -819,8 +824,8 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             controller.clear_meter_hold();
             Ok(())
         }
-        ConsoleCommand::MidiTrack(kind) => controller
-            .add_track(NewTrack::Midi(kind.map(InstrumentChoice::Builtin)), None)
+        ConsoleCommand::MidiTrack(kind, after) => controller
+            .add_track(NewTrack::Midi(kind.map(InstrumentChoice::Builtin)), after)
             .map(|id| {
                 let (label, hint) = match kind {
                     Some(InstrumentKind::Sampler) => {

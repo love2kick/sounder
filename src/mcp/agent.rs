@@ -441,7 +441,7 @@ impl Agent {
                     }
                 };
                 let id = c.add_track_preset(&path, args.after.map(TrackId))?;
-                Ok(json!({ "track": id.0 }))
+                Ok(new_track_answer(c, id))
             }
             "track_remove" => {
                 c.remove_track(TrackId(input::<TrackArgs>(args)?.track))?;
@@ -1260,6 +1260,11 @@ fn transport(c: &mut Controller, args: TransportArgs) -> Result<Value, String> {
     Ok(json!("Done."))
 }
 
+/// Give the answer for a new track: its number and its group.
+fn new_track_answer(c: &Controller, id: TrackId) -> Value {
+    json!({ "track": id.0, "group": c.project().group_of(id).map(|g| g.0) })
+}
+
 fn track_add(c: &mut Controller, args: TrackAddArgs) -> Result<Value, String> {
     let new = match args.kind {
         TrackKind::Audio if args.instrument.is_some() => {
@@ -1268,11 +1273,16 @@ fn track_add(c: &mut Controller, args: TrackAddArgs) -> Result<Value, String> {
         TrackKind::Audio => NewTrack::Audio,
         TrackKind::Midi => NewTrack::Midi(Some(instrument_choice(args.instrument.as_deref())?)),
     };
-    let id = c.add_track(new, None)?;
+    let after = args.after.map(TrackId);
+    let place = match (after, args.in_group) {
+        (Some(after), Some(false)) => c.place_outside_groups(after)?,
+        _ => c.place_next_to(after)?,
+    };
+    let id = c.add_track_at(new, &place)?;
     if let Some(name) = &args.name {
         c.rename_track(id, name)?;
     }
-    Ok(json!({ "track": id.0 }))
+    Ok(new_track_answer(c, id))
 }
 
 /// Read an instrument: a console name (`synth`, `drums`) or a browser key.

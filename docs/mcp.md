@@ -44,6 +44,9 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    envelope on the answers of the window and of `task_next` too, and writes
    the keys in this order (`mcp::envelope_text`). The tool descriptions name
    the main fields of `result` (`tools::ANSWER_FIELDS`).
+   `track_add` and `track_preset_load` take the place of a new track from
+   `Controller::place_next_to`, as the window does: with `after`, the track is
+   in the group of that track, and the answer names the `group`.
 3. `render` takes `Controller::export_task_of` (the same export as the window,
    on a copy of the project) and runs it with the analysis (`mcp::analysis`)
    in a worker thread, so the window does not wait. The loudness is

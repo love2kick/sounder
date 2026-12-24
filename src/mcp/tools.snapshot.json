@@ -182,7 +182,7 @@
   },
   {
     "name": "track_add",
-    "description": "Add an audio or MIDI track. Gives the track number. Answer `result`: `track` (the number).",
+    "description": "Add an audio or MIDI track at the end, or next to the track `after` in its group. Gives the track number and its group. Answer `result`: `track` (the number), `group` (the number of its group track, or null).",
     "inputSchema": {
       "$defs": {
         "TrackKind": {
@@ -205,6 +205,22 @@
       "additionalProperties": false,
       "description": "The input of `track_add`.",
       "properties": {
+        "after": {
+          "description": "The track number that the new track goes next to, in the same group. On a group\ntrack it becomes the last track of the group. Without it, the track goes to the end.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "in_group": {
+          "description": "With `after`: `false` puts the track after the group, in no group. The default is `true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "instrument": {
           "description": "The instrument of a MIDI track: `synth` (the default), `classic`, `sampler`, `drums`,\n`rack`, `external` (a hardware synth on a MIDI port and an audio input), or a browser\nkey such as `plugin:org.sounder.mono`.",
           "type": [
@@ -381,14 +397,14 @@
   },
   {
     "name": "track_preset_load",
-    "description": "Add the track of a track preset, factory or user. Sends and routing go to the tracks with the same names. `messages` tells what this project does not have. Answer `result`: `track` (the number).",
+    "description": "Add the track of a track preset, factory or user. Sends and routing go to the tracks with the same names. `messages` tells what this project does not have. Answer `result`: `track` (the number), `group` (the number of its group track, or null).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "description": "The input of `track_preset_load`.",
       "properties": {
         "after": {
-          "description": "The track number that the new track comes after. Without it, the track\ngoes to the end.",
+          "description": "The track number that the new track goes next to, in the same group. On a group\ntrack it becomes the last track of the group. Without it, the track goes to the end.",
           "format": "uint32",
           "minimum": 0,
           "type": [

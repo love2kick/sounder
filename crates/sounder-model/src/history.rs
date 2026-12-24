@@ -177,6 +177,11 @@ impl History {
         self.last = None;
     }
 
+    /// Remove the redo steps.
+    pub fn clear_redo(&mut self) {
+        self.redo.clear();
+    }
+
     /// Remove all steps.
     pub fn clear(&mut self) {
         // One more than the steps: a mark of the current state is gone too.
@@ -249,6 +254,17 @@ mod tests {
         assert_ne!(history.last_edit(), second);
         history.clear();
         assert_eq!(history.last_edit(), None);
+    }
+
+    #[test]
+    fn clear_redo_keeps_the_undo_steps() {
+        let mut history = History::new();
+        let mut project = Project::new();
+        history.record("a", None, &project);
+        history.record("b", None, &project);
+        history.undo(&mut project);
+        history.clear_redo();
+        assert_eq!((history.len(), history.redo_label()), (1, None));
     }
 
     #[test]
