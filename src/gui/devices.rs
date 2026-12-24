@@ -959,7 +959,7 @@ pub(crate) fn device_box(
             browser::hot_swap_button(
                 ui,
                 Place::Replace(Owner::Device(device.id)),
-                device.name(),
+                &device.name(),
                 actions,
             );
             output_meter(ui, peak, status.map_or(0.0, |s| s.load));

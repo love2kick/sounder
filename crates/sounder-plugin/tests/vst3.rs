@@ -65,6 +65,7 @@ fn device(host: &mut PluginHost, id: u32, isolated: bool) -> DeviceModel {
     DeviceModel {
         old_ranges: false,
         modulation: Vec::new(),
+        modulator: None,
         sidechain: None,
         id: DeviceId(id),
         kind: DeviceKind::Plugin,

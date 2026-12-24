@@ -4227,6 +4227,7 @@ mod tests {
                 DeviceModel {
                     old_ranges: false,
                     modulation: Vec::new(),
+                    modulator: None,
                     id: sounder_model::DeviceId(0),
                     kind: DeviceKind::Gate,
                     params: sounder_dsp::param::defaults(&sounder_dsp::effects::gate::PARAMS),
@@ -4916,6 +4917,7 @@ mod tests {
             pad_chains: vec![vec![sounder_model::DeviceModel {
                 old_ranges: false,
                 modulation: Vec::new(),
+                modulator: None,
                 sidechain: None,
                 id: DeviceId(1),
                 kind: sounder_model::DeviceKind::Utility,

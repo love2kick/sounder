@@ -51,8 +51,10 @@ pub fn is_bipolar(device: &DeviceModel) -> bool {
 impl Controller {
     /// Give the name of a device for people: the name of its kind or its plugin.
     /// From the second device with the same name on the channel, a number
-    /// follows: `LFO`, `LFO 2`. The devices of the chain come first, then the
+    /// follows: `Filter`, `Filter 2`. The devices of the chain come first, then the
     /// devices in its rack chains. A device in a pad chain has no number.
+    /// A modulator always has its own number, which stays: `LFO 1`
+    /// (see [`sounder_model::ModulatorMark`]).
     pub fn device_label(&self, device: DeviceId) -> String {
         let Some(model) = self.project.device(device) else {
             return "Device".to_owned();
@@ -65,7 +67,7 @@ impl Controller {
         let position = list.iter().position(|d| d.id == device).unwrap_or(0);
         let before = list[..position].iter().filter(|d| d.name() == name).count();
         match before {
-            0 => name.to_owned(),
+            0 => name.into_owned(),
             n => format!("{name} {}", n + 1),
         }
     }
@@ -78,13 +80,6 @@ impl Controller {
             .iter()
             .filter(|d| d.kind.is_modulator())
             .map(|d| d.id)
-    }
-
-    /// Give the position (from 0) of a modulator among the modulators of its
-    /// channel, or `None` for a device that is not one of them.
-    pub fn modulator_position(&self, device: DeviceId) -> Option<usize> {
-        let (channel, _) = self.project.device_location(device)?;
-        self.modulators(channel).position(|id| id == device)
     }
 
     /// Give the channel and the target of a control that a modulator can move.
@@ -108,7 +103,7 @@ impl Controller {
     ///
     /// The LFO goes after the device of the parameter or after the instrument,
     /// so the knob keeps its place in the window. It also goes after the other
-    /// modulators, so they keep their names and colors.
+    /// modulators.
     ///
     /// # Errors
     ///
@@ -520,7 +515,7 @@ mod tests {
 
         let second = c.add_lfo_on(LearnTarget::Instrument(track, 0)).unwrap();
         assert_eq!(chain(&c), [arp, filter, lfo, second, eq]);
-        assert_eq!(c.device_label(lfo), "LFO");
+        assert_eq!(c.device_label(lfo), "LFO 1");
         assert_eq!(c.device_label(second), "LFO 2");
         let third = c.add_lfo_on(LearnTarget::Device(arp, 0)).unwrap();
         assert_eq!(chain(&c), [arp, filter, lfo, second, third, eq]);
@@ -534,16 +529,9 @@ mod tests {
     #[test]
     fn equal_devices_have_numbers_in_their_names() {
         let (mut c, track, filter, lfo) = with_lfo();
-        let second = device(&mut c, track, DeviceKind::Lfo);
-        let steps = device(&mut c, track, DeviceKind::StepModulator);
-        assert_eq!(c.device_label(filter), "Filter");
-        assert_eq!(c.device_label(lfo), "LFO");
-        assert_eq!(c.device_label(second), "LFO 2");
-        assert_eq!(
-            [filter, lfo, second, steps].map(|id| c.modulator_position(id)),
-            [None, Some(0), Some(1), Some(2)]
-        );
         let other = device(&mut c, track, DeviceKind::Filter);
+        assert_eq!(c.device_label(filter), "Filter");
+        assert_eq!(c.device_label(other), "Filter 2");
         assert_eq!(
             c.modulation_target_name(lfo, AutomationTarget::Device(other, 0)),
             Some(format!(
@@ -551,8 +539,80 @@ mod tests {
                 device_params(DeviceKind::Filter)[0].name
             ))
         );
-        c.remove_device(lfo).unwrap();
-        assert_eq!(c.device_label(second), "LFO");
+    }
+
+    /// RP-9: the number of a modulator stays when another one moves or goes away.
+    #[test]
+    fn modulators_keep_their_names() {
+        let (mut c, track, _, first) = with_lfo();
+        let channel = ChannelTarget::Track(track);
+        assert_eq!(c.device_label(first), "LFO 1", "alone in the chain");
+        let second = device(&mut c, track, DeviceKind::Lfo);
+        let steps = device(&mut c, track, DeviceKind::StepModulator);
+        let names = |c: &Controller, ids: &[DeviceId]| -> Vec<String> {
+            ids.iter().map(|id| c.device_label(*id)).collect()
+        };
+        let all = [first, second, steps];
+        let expected = ["LFO 1", "LFO 2", "Step modulator 1"];
+        assert_eq!(names(&c, &all), expected);
+        c.move_device(second, 0).unwrap();
+        assert_eq!(names(&c, &all), expected, "after a move");
+        c.remove_device(first).unwrap();
+        assert_eq!(names(&c, &all[1..]), expected[1..], "after a removal");
+        let place = AutomationTarget::Device(second, 0);
+        assert!(
+            c.target_label(channel, place).name().starts_with("LFO 2: "),
+            "the lane"
+        );
+
+        // The next LFO takes the free number, and an undo gives the names back.
+        let next = device(&mut c, track, DeviceKind::Lfo);
+        assert_eq!(c.device_label(next), "LFO 1");
+        c.undo().unwrap();
+        c.undo().unwrap();
+        assert_eq!(names(&c, &all), expected, "after the undo of the removal");
+
+        // A copy gets a new name in its channel. In another channel it keeps its name.
+        let copy = c.duplicate_device(second).unwrap();
+        assert_eq!(c.device_label(copy), "LFO 3");
+        assert_eq!(names(&c, &all), expected);
+        let twin = c.duplicate_track(track).unwrap();
+        let labels = |c: &Controller, track| -> Vec<String> {
+            let ids: Vec<DeviceId> = c.modulators(ChannelTarget::Track(track)).collect();
+            names(c, &ids)
+        };
+        assert_eq!(labels(&c, twin), labels(&c, track));
+        let other = c.add_track(NewTrack::Audio, None).unwrap();
+        device(&mut c, other, DeviceKind::RandomModulator);
+        let away = c
+            .move_device_to(copy, ChannelTarget::Track(other), None, true)
+            .unwrap();
+        assert_eq!(c.device_label(away), "LFO 3", "its number is free there");
+        let away = c
+            .move_device_to(first, ChannelTarget::Track(other), None, true)
+            .unwrap();
+        assert_eq!(c.device_label(away), "LFO 1", "only its color is taken");
+
+        // A cut and a paste, and a move into a rack chain and out of it, keep the name.
+        c.cut_device(second).unwrap();
+        let second = c.paste_device(channel, None).unwrap();
+        assert_eq!(c.device_label(second), "LFO 2");
+        let rack = c.group_into_rack(second).unwrap();
+        assert_eq!(c.device_label(second), "LFO 2", "in a rack");
+        let chain = sounder_model::ChainRef::Rack(rack, 0);
+        let nested = c
+            .insert_chain_device(chain, None, &DeviceChoice::Builtin(DeviceKind::Lfo))
+            .unwrap();
+        assert_eq!(c.device_label(nested), "LFO 4", "one count for the channel");
+        let out = c
+            .move_device_to_chain(
+                second,
+                sounder_model::ChainRef::Channel(channel),
+                Some(0),
+                false,
+            )
+            .unwrap();
+        assert_eq!(c.device_label(out), "LFO 2");
     }
 
     /// M-6: the targets are in groups, and a group names its device.
@@ -574,7 +634,7 @@ mod tests {
                 instrument.unwrap().name(),
                 "Filter",
                 "Filter 2",
-                "LFO"
+                "LFO 1"
             ]
         );
         let first = |group: usize| {

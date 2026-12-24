@@ -47,6 +47,12 @@ const CARD_WIDTH: f32 = 236.0;
 /// The width of the ring of the route that the depth mode edits, in points.
 const DEPTH_RING: f32 = 4.0;
 
+/// The length of a dash of a ring with the second mark 1, as a part of the dial.
+const DASH: f32 = 0.09;
+
+/// The gap between two dashes of a ring, as a part of the dial.
+const DASH_GAP: f32 = 0.04;
+
 /// The space between the knob and the card in points.
 const CARD_GAP: f32 = 6.0;
 
@@ -76,6 +82,9 @@ pub struct CardRoute {
     pub source: Cow<'static, str>,
     /// The color of the source.
     pub color: Color32,
+    /// The second mark: the number of other sources on the knob before this one with
+    /// the same color. The ring of a route with a mark has gaps.
+    pub mark: usize,
     /// The depth from -1 to 1.
     pub amount: f32,
     /// Tells if the route moves the knob to both sides of its value.
@@ -143,6 +152,7 @@ pub fn routes(
                 },
                 source: Cow::Borrowed(view.name(route.source)),
                 color: mod_colors::kit(ui.visuals(), route.source),
+                mark: 0,
                 amount: route.amount,
                 both_sides: route.bipolar || fixed,
                 bipolar: (!fixed).then_some(route.bipolar),
@@ -156,15 +166,55 @@ pub fn routes(
         .flat_map(|learn| controller.modulations_on(learn))
         .map(|view| CardRoute {
             id: RouteId::Chain(view.source, view.target),
-            source: Cow::Owned(controller.device_label(view.source)),
+            source: chain_name(controller.device_label(view.source), kit.is_some()),
             color: mod_colors::chain(ui.visuals(), controller, view.source),
+            mark: 0,
             amount: view.amount,
             both_sides: view.bipolar,
             bipolar: None,
             on: None,
             now: Some(view.amount * view.output),
         });
-    kit_routes.chain(chain).collect()
+    let mut routes: Vec<CardRoute> = kit_routes.chain(chain).collect();
+    set_marks(&mut routes);
+    routes
+}
+
+/// Give the name of a chain modulator on a knob. The kit of a synth has an
+/// "LFO 1" too, so on its knobs (`kit`) the name tells the place.
+fn chain_name(name: String, kit: bool) -> Cow<'static, str> {
+    if kit {
+        format!("{name} (chain)").into()
+    } else {
+        name.into()
+    }
+}
+
+/// Give each source on a knob its second mark: two sources with the same
+/// color have different marks, and the routes of one source have the same.
+fn set_marks(routes: &mut [CardRoute]) {
+    for n in 1..routes.len() {
+        let (before, rest) = routes.split_at_mut(n);
+        let route = &mut rest[0];
+        let alike = || before.iter().filter(|r| r.color == route.color);
+        let known = alike().find(|r| r.source == route.source).map(|r| r.mark);
+        route.mark = known.unwrap_or_else(|| alike().map(|r| r.mark + 1).max().unwrap_or(0));
+    }
+}
+
+/// Give the parts (start, length) of a ring over `range` (low, high) with the
+/// second mark `mark`: one part without a mark, else dashes, shorter for each
+/// higher mark.
+fn ring_parts((low, high): (f32, f32), mark: usize) -> Vec<(f32, f32)> {
+    if mark == 0 {
+        return vec![(low, high - low)];
+    }
+    let dash = DASH / mark as f32;
+    let count = ((high - low) / (dash + DASH_GAP)).ceil().max(1.0) as usize;
+    (0..count)
+        .map(|n| low + n as f32 * (dash + DASH_GAP))
+        .map(|start| (start, dash.min(high - start)))
+        .collect()
 }
 
 /// Give the lines of the knob tooltip that list `routes`: `LFO 1 +50 %`.
@@ -468,11 +518,14 @@ fn paint_rings(ui: &Ui, spot: &Spot<'_>, routes: &[CardRoute], open: Option<&Ope
             // The range stays inside the dial: each side is cut at its end.
             let low = (spot.position - route.amount.abs()).max(0.0);
             let high = (spot.position + route.amount.abs()).min(1.0);
-            (low, high - low)
+            (low, high)
         } else {
-            (spot.position, route.amount)
+            let end = (spot.position + route.amount).clamp(0.0, 1.0);
+            (spot.position.min(end), spot.position.max(end))
         };
-        knob::modulation_ring(ui, rect, range, color, ring, width);
+        for part in ring_parts(range, route.mark) {
+            knob::modulation_ring(ui, rect, part, color, ring, width);
+        }
         if let Some(now) = route.now {
             let at = (spot.position + now).clamp(0.0, 1.0);
             knob::modulation_dot(ui, rect, at, color, ring);
@@ -608,6 +661,12 @@ fn card_body(
     ui.horizontal(|ui| {
         let (swatch, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
         ui.painter().rect_filled(swatch, 2.0, route.color);
+        // The gaps of the ring, for a source with the second mark.
+        for n in 0..route.mark {
+            let x = swatch.left() + swatch.width() * (n + 1) as f32 / (route.mark + 1) as f32;
+            let gap = egui::Stroke::new(2.0, ui.visuals().window_fill);
+            ui.painter().vline(x, swatch.y_range(), gap);
+        }
         let title = RichText::new(format!("{} → {name}", route.source)).strong();
         ui.add(egui::Label::new(title).truncate());
     });
@@ -787,22 +846,28 @@ fn test_state(ctx: &Context) -> Option<Open> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_tooltip_lists_the_routes() {
-        let route = CardRoute {
+    /// Give a route of `source` with `color`.
+    fn route(source: &'static str, color: Color32) -> CardRoute {
+        CardRoute {
             id: RouteId::Kit {
                 owner: ModOwner::Track(sounder_engine::TrackId(1)),
                 index: 0,
                 source: Source::Lfo(0),
             },
-            source: Cow::Borrowed("LFO 1"),
-            color: Color32::WHITE,
+            source: Cow::Borrowed(source),
+            color,
+            mark: 0,
             amount: 0.5,
             both_sides: true,
             bipolar: None,
             on: Some(true),
             now: None,
-        };
+        }
+    }
+
+    #[test]
+    fn the_tooltip_lists_the_routes() {
+        let route = route("LFO 1", Color32::WHITE);
         let off = CardRoute {
             amount: -0.25,
             on: Some(false),
@@ -814,5 +879,38 @@ mod tests {
             text.starts_with("LFO 1 +50 %\nLFO 1 -25 % (off)\n"),
             "{text}"
         );
+    }
+
+    /// RP-10: sources with one color have different marks, one source has one mark.
+    #[test]
+    fn sources_of_one_color_have_different_marks() {
+        let (white, red) = (Color32::WHITE, Color32::RED);
+        let mut routes = [
+            route("LFO 1", white),
+            route("Env 1", red),
+            route("LFO 5", red),
+            route("LFO 1", white),
+            route("LFO 1 (chain)", red),
+            route("LFO 5", red),
+        ];
+        set_marks(&mut routes);
+        assert_eq!(routes.map(|r| r.mark), [0, 0, 1, 0, 2, 1]);
+        assert_eq!(chain_name("LFO 1".into(), true), "LFO 1 (chain)");
+        assert_eq!(chain_name("LFO 1".into(), false), "LFO 1");
+    }
+
+    #[test]
+    fn a_mark_cuts_the_ring_into_parts_inside_its_range() {
+        assert_eq!(ring_parts((0.25, 0.75), 0), [(0.25, 0.5)]);
+        let counts = [1, 2].map(|mark| {
+            let parts = ring_parts((0.25, 0.75), mark);
+            assert_eq!(parts[0].0, 0.25);
+            for (start, length) in &parts {
+                assert!(*length > 0.0 && start + length <= 0.75 + 1e-6, "{parts:?}");
+            }
+            parts.len()
+        });
+        assert!(counts[0] > 1 && counts[1] > counts[0], "{counts:?}");
+        assert_eq!(ring_parts((0.5, 0.5), 1).len(), 1, "a depth of 0");
     }
 }

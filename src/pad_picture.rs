@@ -223,6 +223,7 @@ mod tests {
         let effect = |kind| DeviceModel {
             old_ranges: false,
             modulation: Vec::new(),
+            modulator: None,
             sidechain: None,
             id: DeviceId(1),
             kind,

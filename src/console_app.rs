@@ -602,7 +602,7 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::Fx(target) => views::print_fx(controller.project(), target),
         ConsoleCommand::AddFx(target, kind) => controller
             .insert_device(target, None, &DeviceChoice::Builtin(kind))
-            .map(|id| say!("Device {id}: {} on {target}.", kind.name())),
+            .map(|id| say!("Device {id}: {} on {target}.", controller.device_label(id))),
         ConsoleCommand::RemoveFx(id) => controller.remove_device(id),
         ConsoleCommand::Rack(owner) => views::print_rack(controller.project(), owner),
         ConsoleCommand::AddChain(owner) => controller
@@ -615,7 +615,13 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 None,
                 &DeviceChoice::Builtin(kind),
             )
-            .map(|id| say!("Device {id}: {} in chain {}.", kind.name(), chain + 1)),
+            .map(|id| {
+                say!(
+                    "Device {id}: {} in chain {}.",
+                    controller.device_label(id),
+                    chain + 1
+                )
+            }),
         ConsoleCommand::ChainSet(owner, chain, change) => {
             controller.change_rack_chain(owner, chain, change)
         }
@@ -653,7 +659,13 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
                 None,
                 &DeviceChoice::Builtin(kind),
             )
-            .map(|id| say!("Device {id}: {} on pad {}.", kind.name(), pad + 1)),
+            .map(|id| {
+                say!(
+                    "Device {id}: {} on pad {}.",
+                    controller.device_label(id),
+                    pad + 1
+                )
+            }),
         ConsoleCommand::Browse(query) => {
             let catalog = browse_catalog(controller);
             let mut found = 0;

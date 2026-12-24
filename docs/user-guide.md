@@ -4376,18 +4376,23 @@ no change. Four kinds, in the browser under "Audio effects":
 A rate with a note value follows the tempo. While the transport plays, the
 modulator follows the song position.
 
-Two or more devices of one kind in a chain have numbers in their names: "LFO",
-"LFO 2". Each modulator of a channel has its own color: the first eight have
-different colors. The box, the rings and the modulation card show the same
-name and the same color. The number and the color follow the order in the
-chain.
+Each modulator has a number in its name: "LFO 1", "LFO 2", "Step modulator 1".
+The name and the color stay when you move or remove another modulator, and
+the project keeps them. A new modulator or a copy gets the lowest free number.
+A copy of a track keeps the names. All views, the console and the MCP server
+show the same name. Eight modulators of a channel have different colors.
+
+A synth has its own LFOs. On a knob of a synth, the modulation card and the
+tooltip show a modulator of the device chain as "LFO 1 (chain)". If two
+sources on one knob have the same color, the ring of the second one has gaps.
+The small square in its card has a gap too.
 
 Start from the knob:
 
 - Right-click the knob → "New LFO on this knob". Sounder adds an LFO to the
   device chain, connects it to the knob with the depth 50 % and opens the
   modulation card. Drag the knob up or down to set the depth. The LFO and the
-  connection are one undo step. "Edit LFO" in the card goes to the LFO.
+  connection are one undo step. "Edit LFO 1" in the card goes to the LFO.
 - Or right-click the knob → "Modulate with" → a modulator of the same
   channel. A modulator that moves the knob already has a mark: a click shows
   its depth.

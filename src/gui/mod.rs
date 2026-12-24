@@ -4997,7 +4997,7 @@ fn drag_name(ctx: &egui::Context, controller: &Controller) -> Option<String> {
         controller.item_name(&drag.0)
     } else {
         let drag = egui::DragAndDrop::payload::<devices::DeviceDrag>(ctx)?;
-        controller.project().device(drag.0)?.name().to_owned()
+        controller.project().device(drag.0)?.name().into_owned()
     };
     Some(format!(
         "{name} · drop it on a track, a device chain, a slot or a pad"

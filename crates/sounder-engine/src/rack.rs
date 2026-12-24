@@ -844,6 +844,7 @@ mod tests {
         DeviceModel {
             old_ranges: false,
             modulation: Vec::new(),
+            modulator: None,
             sidechain: None,
             id: DeviceId(id),
             kind: DeviceKind::Utility,
@@ -949,6 +950,7 @@ mod tests {
         let slow = DeviceModel {
             old_ranges: false,
             modulation: Vec::new(),
+            modulator: None,
             sidechain: None,
             id: DeviceId(3),
             kind: DeviceKind::Compressor,

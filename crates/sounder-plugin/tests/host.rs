@@ -268,6 +268,7 @@ fn missing_plugin_passes_signal_and_keeps_its_state() {
     let model = DeviceModel {
         old_ranges: false,
         modulation: Vec::new(),
+        modulator: None,
         sidechain: None,
         id: DeviceId(9),
         kind: DeviceKind::Plugin,

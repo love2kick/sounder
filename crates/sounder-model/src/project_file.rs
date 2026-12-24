@@ -165,7 +165,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 36;
+pub const FORMAT_VERSION: u32 = 37;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2947,6 +2947,68 @@ mod tests {
         assert!(devices[0].modulation.is_empty());
     }
 
+    /// RP-9: the marks of the modulators are in the file. A version 36 file gets
+    /// them in the order of the chain, also in racks, returns and the master.
+    #[test]
+    fn modulator_marks_round_trip_and_version_36_files_get_them_in_order() {
+        let mut project = Project::new();
+        let track = ChannelTarget::Track(project.add_track("t"));
+        let ret = ChannelTarget::Return(project.add_return("r"));
+        let mut ids = Vec::new();
+        for kind in [DeviceKind::Lfo, DeviceKind::Lfo, DeviceKind::StepModulator] {
+            ids.push(project.add_device(track, kind, vec![0.0; 4]).unwrap());
+        }
+        project
+            .group_device(ids[0], DeviceKind::AudioRack, Vec::new())
+            .unwrap();
+        for channel in [ret, ChannelTarget::Master] {
+            ids.push(
+                project
+                    .add_device(channel, DeviceKind::Lfo, Vec::new())
+                    .unwrap(),
+            );
+        }
+        let names = |project: &Project, ids: &[crate::DeviceId]| -> Vec<String> {
+            let name = |id: &crate::DeviceId| project.device(*id).unwrap().name().into_owned();
+            ids.iter().map(name).collect()
+        };
+        let load = |text: &str| {
+            let read = ProjectFile::from_text(text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            read.into_project(None).project
+        };
+        project.remove_device(ids[2]);
+        ids.remove(2);
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let read = load(&file.to_text().unwrap());
+        assert_eq!(names(&read, &ids), ["LFO 1", "LFO 2", "LFO 1", "LFO 1"]);
+        for id in &ids {
+            assert_eq!(read.device(*id), project.device(*id));
+        }
+
+        // The old file has no marks. The chain comes before the racks, as the old names did.
+        let mut old = file;
+        visit_file_devices(&mut old, &mut |device| device.modulator = None);
+        let text = old
+            .to_text()
+            .unwrap()
+            .replace(&format!("version: {FORMAT_VERSION}"), "version: 36");
+        assert!(!text.contains("modulator:"), "{text}");
+        let read = load(&text);
+        assert_eq!(names(&read, &ids), ["LFO 2", "LFO 1", "LFO 1", "LFO 1"]);
+        let colors = [ids[0], ids[1]].map(|id| read.device(id).unwrap().modulator.unwrap().color);
+        assert_eq!(colors, [1, 0]);
+
+        // Two equal marks in a damaged file: the older device keeps its mark.
+        let mut twins = ProjectFile::new(&project, transport(), None).0;
+        let mark = project.device(ids[0]).unwrap().modulator;
+        visit_file_devices(&mut twins, &mut |device| {
+            device.modulator = device.modulator.and(mark);
+        });
+        let read = load(&twins.to_text().unwrap());
+        assert_eq!(names(&read, &ids[..2]), ["LFO 1", "LFO 2"]);
+    }
+
     #[test]
     fn version_7_audio_clips_get_seam_fade_and_tones() {
         let mut project = Project::new();
@@ -3280,6 +3342,7 @@ mod tests {
                 DeviceModel {
                     old_ranges: false,
                     modulation: Vec::new(),
+                    modulator: None,
                     sidechain: None,
                     id: DeviceId(0),
                     kind: DeviceKind::Eq,

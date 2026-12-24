@@ -178,6 +178,7 @@ fn rack_project(chains: usize) -> Project {
                     chain.devices.push(sounder_model::DeviceModel {
                         old_ranges: false,
                         modulation: Vec::new(),
+                        modulator: None,
                         sidechain: None,
                         id: sounder_engine::DeviceId(id),
                         kind,

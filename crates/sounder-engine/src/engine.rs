@@ -3155,6 +3155,7 @@ mod tests {
             rack: None,
             sidechain: None,
             modulation: Vec::new(),
+            modulator: None,
             impulse: None,
             patch: None,
         };

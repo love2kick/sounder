@@ -708,7 +708,7 @@ fn save_preset_target(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Ac
     let Some(name) = controller
         .project()
         .device(drag.0)
-        .map(|d| d.name().to_owned())
+        .map(|d| d.name().into_owned())
     else {
         return;
     };

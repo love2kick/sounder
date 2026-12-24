@@ -31,7 +31,7 @@ pub use automation::{
     POINT_EPSILON,
 };
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
-pub use device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget};
+pub use device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget, ModulatorMark};
 pub use history::{History, HistoryMark, MAX_STEPS as MAX_UNDO_STEPS};
 pub use lines::{LINE_NAMES, LinePlace, free_name};
 pub use mapping::{KeyMapping, LearnTarget, MidiMapping};

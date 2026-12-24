@@ -1,6 +1,6 @@
 (
   format: "sounder-project",
-  version: 36,
+  version: 37,
   saved_by: Some("Sounder 0.5.0"),
   transport: (
     tempo: 120.0,

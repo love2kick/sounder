@@ -2288,7 +2288,7 @@ fn all_devices(c: &Controller) -> Vec<(DeviceId, String, String)> {
         list.extend(
             devices
                 .iter()
-                .map(|d| (d.id, channel.clone(), d.name().to_owned())),
+                .map(|d| (d.id, channel.clone(), d.name().into_owned())),
         );
     };
     for track in project.tracks() {
@@ -2367,7 +2367,7 @@ fn preset_answer(
         }
         ParamOwner::Device(id) => {
             answer["device_id"] = json!(id.0);
-            answer["device"] = json!(c.project().device(id).map_or("", |d| d.kind.name()));
+            answer["device"] = json!(c.project().device(id).map(|d| d.name()));
         }
     }
     answer
@@ -2589,9 +2589,10 @@ fn modulation_set(c: &mut Controller, args: ModulationArgs) -> Result<Value, Str
     let name = c
         .modulation_target_name(device, target)
         .unwrap_or_else(|| target.to_string());
+    let modulator = c.device_label(device);
     Ok(json!(match amount {
-        Some(amount) => format!("The modulator moves {name} by {:.0} %.", amount * 100.0),
-        None => format!("The modulator does not move {name} now."),
+        Some(amount) => format!("{modulator} moves {name} by {:.0} %.", amount * 100.0),
+        None => format!("{modulator} does not move {name} now."),
     }))
 }
 
@@ -3225,6 +3226,38 @@ pub(super) mod tests {
             .routes;
         assert_eq!(routes.len(), 1);
         assert!(routes[0].bipolar);
+    }
+
+    /// RP-9: the tools and the console give each modulator its own name, which stays.
+    #[test]
+    fn the_modulators_have_the_same_names_in_the_tools_and_the_console() {
+        let mut c = crate::controller::offline_controller();
+        let track = c.add_track(crate::controller::NewTrack::Audio, None);
+        let track = track.unwrap();
+        let mut agent = Agent::new(Roots::default());
+        let mut console = |c: &mut Controller, line: &str| -> String {
+            match call(&mut agent, c, "console", json!({ "line": line })) {
+                Answer::Json(Value::String(text)) => text,
+                other => panic!("a text: {other:?}"),
+            }
+        };
+        let first = c.project().next_device_id();
+        assert!(console(&mut c, &format!("addfx {track} lfo")).contains("LFO 1 on"));
+        let second = c.project().next_device_id();
+        assert!(console(&mut c, &format!("addfx {track} lfo")).contains("LFO 2 on"));
+        console(&mut c, &format!("removefx {first}"));
+        let list = console(&mut c, &format!("fx {track}"));
+        assert!(list.contains(&format!("1. {second} LFO 2")), "{list}");
+        assert!(console(&mut c, "mixer").contains(&format!("{second} LFO 2")));
+
+        let info = project_info(&c);
+        assert_eq!(info["tracks"][0]["devices"][0]["name"], "LFO 2");
+        let args = json!({ "device": second.0, "target": "volume", "amount": 0.4 });
+        let mut agent = Agent::new(Roots::default());
+        let answer = call(&mut agent, &mut c, "modulation_set", args);
+        assert!(format!("{answer:?}").contains("LFO 2 moves"), "{answer:?}");
+        let groups = c.automation_groups(ChannelTarget::Track(track));
+        assert!(groups.iter().any(|g| g.name == "LFO 2"));
     }
 
     /// Run one tool call and give its answer.

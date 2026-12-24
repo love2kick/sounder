@@ -314,7 +314,7 @@ impl Controller {
         {
             each_device(instrument.pad_chain(pad), &mut |device| {
                 if device.kind == DeviceKind::Plugin && !device.bypass {
-                    names.push(device.name().to_owned());
+                    names.push(device.name().into_owned());
                 }
             });
         }
@@ -473,6 +473,7 @@ mod tests {
         let mut device = DeviceModel {
             old_ranges: false,
             modulation: Vec::new(),
+            modulator: None,
             sidechain: None,
             id: DeviceId(900),
             kind: DeviceKind::Plugin,

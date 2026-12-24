@@ -1344,6 +1344,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                     chain.devices.push(sounder_model::DeviceModel {
                         old_ranges: false,
                         modulation: Vec::new(),
+                        modulator: None,
                         sidechain: None,
                         id: next(),
                         kind,

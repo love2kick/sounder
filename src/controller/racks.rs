@@ -63,6 +63,7 @@ impl Controller {
         let model = DeviceModel {
             old_ranges: false,
             modulation: Vec::new(),
+            modulator: None,
             sidechain: None,
             id: DeviceId(0),
             kind,

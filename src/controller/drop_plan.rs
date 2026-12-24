@@ -86,7 +86,7 @@ impl Controller {
             .project
             .device(id)
             .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
-        let name = device.name().to_owned();
+        let name = device.name().into_owned();
         if matches!(chain, ChainRef::Rack(rack, _) if rack == id) {
             return Err(format!("{name} cannot go into its own chain."));
         }
@@ -185,7 +185,7 @@ impl Controller {
                 let old = self
                     .project
                     .device(id)
-                    .map_or_else(|| "the device".to_owned(), |d| d.name().to_owned());
+                    .map_or_else(|| "the device".to_owned(), |d| d.name().into_owned());
                 return Ok(DropPlan::new(
                     format!("Replace {old} with {name}"),
                     format!("{name} replaces {old}"),
@@ -424,7 +424,10 @@ impl Controller {
                 .map_or_else(|| "the return track".to_owned(), |r| r.name.clone()),
             ChainRef::Channel(ChannelTarget::Master) => "Master".to_owned(),
             ChainRef::Rack(rack, index) => {
-                let rack = self.project.device(rack).map_or("the rack", |d| d.name());
+                let rack = self
+                    .project
+                    .device(rack)
+                    .map_or("the rack".into(), |d| d.name());
                 format!("chain {} of {rack}", index + 1)
             }
             ChainRef::InstrumentRack(track, index) => {

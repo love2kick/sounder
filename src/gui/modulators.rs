@@ -212,6 +212,7 @@ fn target_row(
                 id: RouteId::Chain(id, route.target),
                 source: controller.device_label(id).into(),
                 color: mod_colors::chain(ui.visuals(), controller, id),
+                mark: 0,
                 amount: route.amount,
                 both_sides: is_bipolar(device),
                 bipolar: None,

@@ -683,7 +683,7 @@ impl Controller {
         let (channel, name) = match owner {
             Owner::Device(id) => (
                 project.device_channel(id),
-                project.device(id).map(|d| d.name().to_owned()),
+                project.device(id).map(|d| d.name().into_owned()),
             ),
             Owner::Chain(id) => (
                 project

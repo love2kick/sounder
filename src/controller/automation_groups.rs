@@ -279,7 +279,7 @@ impl Controller {
                 let model = live.or_else(|| original?.automation_device(id));
                 let name = match (live, model) {
                     (Some(_), _) => self.device_label(id),
-                    (None, Some(model)) => model.name().to_owned(),
+                    (None, Some(model)) => model.name().into_owned(),
                     (None, None) => "Removed device".to_owned(),
                 };
                 (name, model.and_then(|m| device_param_name(m, index)), index)

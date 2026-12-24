@@ -509,7 +509,7 @@ fn browser_drag_of_an_effect_to_a_track_header_adds_it() {
     drag(&mut harness, from, to);
     assert_eq!(count(&harness), before + 1);
     let devices = &controller(&harness).project().track(track).unwrap().devices;
-    assert_eq!(devices.last().map(|d| d.name()), Some("EQ"));
+    assert_eq!(devices.last().map(|d| d.name()).as_deref(), Some("EQ"));
 }
 
 /// W-003 step 14: the search shows the number of results, or tags to try.
@@ -1939,7 +1939,7 @@ fn a_long_device_chain_scrolls_to_the_clicked_device_and_folds() {
     // A click on the title folds the box: its knobs go away.
     let lfo_title = texts_in(&harness, detail)
         .into_iter()
-        .find(|(text, _)| text == "LFO")
+        .find(|(text, _)| text == "LFO 1")
         .expect("the LFO box has its title");
     click_at(&mut harness, lfo_title.1.center(), Modifiers::NONE);
     frames(&mut harness, 2);
@@ -5910,12 +5910,6 @@ fn a_click_on_a_ring_opens_the_card_that_edits_the_route() {
     assert!(!mod_card::depth_mode(&harness.ctx));
     // The button of the other source shows its route.
     let card = mod_card::card_rect(&harness.ctx).unwrap();
-    let in_card = |harness: &Harness<'static, SounderApp>, label: &str| {
-        rects_of(harness, label)
-            .into_iter()
-            .find(|rect| card.expand(4.0).contains_rect(*rect))
-            .unwrap_or_else(|| panic!("no {label} in the card"))
-    };
     let both = in_card(&harness, "± Both directions");
     click_at(&mut harness, both.center(), Modifiers::NONE);
     let on = in_card(&harness, "On");
@@ -6091,7 +6085,7 @@ fn a_chain_modulator_uses_the_same_card() {
     };
     assert_eq!(amount(&harness), Some(0.5));
     assert!(mod_card::depth_mode(&harness.ctx));
-    assert!(card_title(&harness, "LFO → Cutoff"));
+    assert!(card_title(&harness, "LFO 1 → Cutoff"));
     let value = controller(&harness)
         .project()
         .device(filter)
@@ -6103,10 +6097,10 @@ fn a_chain_modulator_uses_the_same_card() {
     let device = controller(&harness).project().device(filter).unwrap();
     assert_eq!(device.params[0], value);
     assert!(
-        card_title(&harness, "LFO → Cutoff"),
+        card_title(&harness, "LFO 1 → Cutoff"),
         "depth 0 keeps the card"
     );
-    let edit = rects_of(&harness, "Edit LFO")[0];
+    let edit = rects_of(&harness, "Edit LFO 1")[0];
     click_at(&mut harness, edit.center(), Modifiers::NONE);
     frames(&mut harness, 2);
     assert_eq!(
@@ -6218,7 +6212,7 @@ fn the_knob_menu_makes_an_lfo_and_uses_the_modulators_of_the_track() {
     let target = AutomationTarget::Device(filter, sounder_dsp::effects::filter::CUTOFF);
     assert_eq!(targets_of(&harness, lfo), [(target, 0.5)]);
     assert!(mod_card::depth_mode(&harness.ctx));
-    assert!(card_title(&harness, "LFO → Cutoff"));
+    assert!(card_title(&harness, "LFO 1 → Cutoff"));
     // The map of the chain shows above the second device: only then the knob moves down.
     let moved = rects_of(&harness, "Cutoff")[0];
     assert_eq!(
@@ -6249,7 +6243,7 @@ fn the_knob_menu_makes_an_lfo_and_uses_the_modulators_of_the_track() {
     click_exact(&mut harness, "Modulate with");
     frames(&mut harness, 3);
     let panel = harness.state().layout_rects.1;
-    let item = labels_and_rects(&harness, "LFO")
+    let item = labels_and_rects(&harness, "LFO 1")
         .into_iter()
         .find(|rect| !panel.contains_rect(*rect) || rect.left() > resonance.left() + 60.0)
         .expect("the submenu lists the LFO");
@@ -6257,7 +6251,7 @@ fn the_knob_menu_makes_an_lfo_and_uses_the_modulators_of_the_track() {
     frames(&mut harness, 3);
     assert_eq!(targets_of(&harness, lfo).len(), 2);
     assert!(mod_card::depth_mode(&harness.ctx));
-    assert!(card_title(&harness, "LFO → Resonance"));
+    assert!(card_title(&harness, "LFO 1 → Resonance"));
     press_key(&mut harness, Key::Escape, Modifiers::NONE);
     frames(&mut harness, 2);
 
@@ -6270,6 +6264,141 @@ fn the_knob_menu_makes_an_lfo_and_uses_the_modulators_of_the_track() {
     assert_ne!(new, lfo);
     assert_eq!(targets_of(&harness, new).len(), 1);
     assert!(card_title(&harness, "LFO 2 → Resonance"));
+}
+
+/// RP-9, RP-10: three LFOs on one knob have their names and colors in the
+/// tooltip, the card, the boxes, the map strip and the lanes. They stay when
+/// the first LFO goes away, in all themes and with a larger interface.
+#[test]
+fn modulators_keep_their_names_and_colors_in_the_window() {
+    use sounder_model::{AutomationOwner, AutomationTarget};
+    let mut harness = window();
+    let (track, filter, lfos) = filter_with_lfos(&mut harness, 3);
+    let index = sounder_dsp::effects::filter::CUTOFF;
+    let cutoff = AutomationTarget::Device(filter, index);
+    for (n, lfo) in lfos.iter().enumerate() {
+        let c = controller_mut(&mut harness);
+        c.set_modulation(*lfo, cutoff, Some(0.3 + 0.1 * n as f32))
+            .unwrap();
+    }
+    frames(&mut harness, 3);
+    let colors = |harness: &Harness<'static, SounderApp>| -> Vec<Color32> {
+        let style = harness.ctx.global_style();
+        lfos.iter()
+            .map(|id| mod_colors::chain(&style.visuals, controller(harness), *id))
+            .collect()
+    };
+    for theme in [Theme::Light, Theme::HighContrast, Theme::Dark] {
+        settings::apply_theme(&harness.ctx, theme);
+        frames(&mut harness, 2);
+        let colors = colors(&harness);
+        assert!(colors[0] != colors[1] && colors[1] != colors[2] && colors[0] != colors[2]);
+    }
+    let before = colors(&harness);
+
+    // Click the outer ring: the card has a button for each source.
+    let knob = rects_of(&harness, "Cutoff")[0];
+    harness.hover_at(knob.center());
+    frames(&mut harness, 90);
+    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let texts = texts_in(&harness, all);
+    let tip = "LFO 1 +30 %\nLFO 2 +40 %\nLFO 3 +50 %\n";
+    assert!(
+        texts.iter().any(|(text, _)| text.contains(tip)),
+        "{texts:?}"
+    );
+    right_click(&mut harness, knob.center());
+    click_exact(&mut harness, "Modulate with");
+    frames(&mut harness, 3);
+    let item = labels_and_rects(&harness, "LFO 2")
+        .into_iter()
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    click_at(&mut harness, item.center(), Modifiers::NONE);
+    frames(&mut harness, 3);
+    assert!(card_title(&harness, "LFO 2 → Cutoff"));
+    let button = in_card(&harness, "LFO 3");
+    click_at(&mut harness, button.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(card_title(&harness, "LFO 3 → Cutoff"));
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+
+    // The first LFO goes away with its lane: the others keep names, colors and lanes.
+    let ChannelTarget::Track(id) = track else {
+        unreachable!("filter_with_lfos makes a track")
+    };
+    let c = controller_mut(&mut harness);
+    let rate = AutomationTarget::Device(lfos[1], sounder_dsp::modulator::lfo::RATE);
+    c.add_automation_lane(AutomationOwner::Track(id), rate)
+        .unwrap();
+    c.remove_device(lfos[0]).unwrap();
+    c.move_device(lfos[2], 0).unwrap();
+    // The first track: its lane is in the view.
+    c.move_track(id, 0).unwrap();
+    frames(&mut harness, 3);
+    assert_eq!(colors(&harness)[1..], before[1..]);
+    let panel = harness.state().layout_rects.1;
+    let shown = |harness: &Harness<'static, SounderApp>, name: &str| {
+        texts_in(harness, panel)
+            .iter()
+            .any(|(text, _)| text == name)
+    };
+    assert!(shown(&harness, "LFO 2") && shown(&harness, "LFO 3"));
+    assert!(!shown(&harness, "LFO 1"));
+    harness.state_mut().view = View::Arrangement;
+    frames(&mut harness, 5);
+    let lanes = texts_in(
+        &harness,
+        all.with_max_y(harness.state().layout_rects.1.top()),
+    );
+    for text in ["LFO 2", "Rate"] {
+        assert!(lanes.iter().any(|(t, _)| t == text), "the lane: {lanes:?}");
+    }
+
+    // An interface of 125 %: the names have room.
+    harness.ctx.set_zoom_factor(1.25);
+    frames(&mut harness, 5);
+    let panel = harness.state().layout_rects.1;
+    assert_eq!(overlaps(&texts_in(&harness, panel)), []);
+}
+
+/// RP-10: LFO 1 of a synth and LFO 1 of the chain on one knob have different
+/// names and colors in the card.
+#[test]
+fn a_synth_source_and_a_chain_modulator_differ_on_one_knob() {
+    use crate::controller::DeviceChoice;
+    use sounder_model::{AutomationTarget, DeviceKind};
+    let mut harness = window();
+    let (track, cutoff, source) = supernova_filter_page(&mut harness);
+    drag(&mut harness, source.center(), cutoff.center());
+    frames(&mut harness, 2);
+    let channel = ChannelTarget::Track(track);
+    let c = controller_mut(&mut harness);
+    let lfo = c
+        .insert_device(channel, None, &DeviceChoice::Builtin(DeviceKind::Lfo))
+        .unwrap();
+    let target = AutomationTarget::Instrument(sounder_supernova::index::CUTOFF);
+    c.set_modulation(lfo, target, Some(0.5)).unwrap();
+    frames(&mut harness, 3);
+    assert!(card_title(&harness, "LFO 1 → Cutoff"));
+    let button = in_card(&harness, "LFO 1 (chain)");
+    click_at(&mut harness, button.center(), Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert!(card_title(&harness, "LFO 1 (chain) → Cutoff"));
+    let visuals = harness.ctx.global_style().visuals.clone();
+    assert_ne!(
+        mod_colors::kit(&visuals, Source::Lfo(0)),
+        mod_colors::chain(&visuals, controller(&harness), lfo)
+    );
+}
+
+/// Give the rectangle of the text `label` in the open modulation card.
+fn in_card(harness: &Harness<'static, SounderApp>, label: &str) -> Rect {
+    let card = mod_card::card_rect(&harness.ctx).expect("a card is open");
+    rects_of(harness, label)
+        .into_iter()
+        .find(|rect| card.expand(4.0).contains_rect(*rect))
+        .unwrap_or_else(|| panic!("no {label} in the card"))
 }
 
 /// Give the rectangles of the buttons with the label `label`.
@@ -6422,7 +6551,7 @@ fn the_target_menu_has_groups_and_a_search() {
     let (_, filter, lfos) = filter_with_lfos(&mut harness, 1);
     click_exact(&mut harness, "+ Target");
     frames(&mut harness, 3);
-    for group in ["Mixer", "Filter", "LFO"] {
+    for group in ["Mixer", "Filter", "LFO 1"] {
         assert!(shows_text(&harness, group), "no group {group}");
     }
     click_exact(&mut harness, "Pan");

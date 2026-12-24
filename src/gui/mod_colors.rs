@@ -12,9 +12,10 @@ use sounder_modkit::Source;
 use super::theme::Palette;
 use crate::controller::Controller;
 
-/// The place of the first chain modulator in the palette: the first modulators
-/// of a chain and the first LFOs of a kit have different colors on one knob.
-const CHAIN_FIRST: usize = 4;
+/// The places of the chain modulators in the palette. The colors of LFO 4 and
+/// Env 4 of a kit come first and those of LFO 1 and Env 1 last: the first modulators
+/// of a chain differ from the usual sources of a kit on one knob.
+const CHAIN_ORDER: [usize; 8] = [7, 3, 6, 2, 5, 1, 4, 0];
 
 /// Give the color of a source of the Mod kit.
 ///
@@ -45,11 +46,13 @@ pub fn kit(visuals: &Visuals, source: Source) -> Color32 {
     at(visuals, place)
 }
 
-/// Give the color of a modulator in a device chain, by its position among the
-/// modulators of its channel: the first eight have different colors.
+/// Give the color of a modulator in a device chain, from its place that the
+/// project keeps ([`sounder_model::ModulatorMark`]): eight modulators of a
+/// channel have different colors, and a move of another one changes none.
 pub fn chain(visuals: &Visuals, controller: &Controller, device: DeviceId) -> Color32 {
-    let position = controller.modulator_position(device).unwrap_or(0);
-    at(visuals, CHAIN_FIRST + position)
+    let model = controller.project().device(device);
+    let place = model.and_then(|d| d.modulator).map_or(0, |mark| mark.color);
+    at(visuals, CHAIN_ORDER[place as usize % CHAIN_ORDER.len()])
 }
 
 /// Give the color at `place` of the palette, from the start again after its end.
@@ -91,8 +94,7 @@ mod tests {
         }
     }
 
-    /// M-7: the colors follow the position among the modulators, not the device
-    /// ID. Other devices between them do not count.
+    /// M-7: eight modulators have eight colors. Other devices between them do not count.
     #[test]
     fn the_modulators_of_a_track_have_different_colors() {
         let mut c = offline_controller();
@@ -116,5 +118,44 @@ mod tests {
             assert_different(&colors, "chain modulators");
             assert_ne!(colors[0], kit(&visuals, Source::Lfo(0)));
         }
+    }
+
+    /// RP-10: the color of a modulator stays when another one moves or goes
+    /// away, and the first ones differ from the usual sources of a kit.
+    #[test]
+    fn a_modulator_keeps_its_color() {
+        let mut c = offline_controller();
+        c.new_project();
+        let track = c.add_track(NewTrack::Audio, None).unwrap();
+        let target = ChannelTarget::Track(track);
+        let add = |c: &mut Controller, kind| {
+            c.insert_device(target, None, &DeviceChoice::Builtin(kind))
+                .unwrap()
+        };
+        let ids = [
+            DeviceKind::Lfo,
+            DeviceKind::Lfo,
+            DeviceKind::EnvelopeFollower,
+        ]
+        .map(|kind| add(&mut c, kind));
+        let visuals = super::super::theme::visuals(Theme::Dark, Default::default());
+        let colors = |c: &Controller, ids: &[DeviceId]| -> Vec<Color32> {
+            ids.iter().map(|id| chain(&visuals, c, *id)).collect()
+        };
+        let before = colors(&c, &ids);
+        assert_different(&before, "chain modulators");
+        for source in [0, 1, 2]
+            .map(Source::Env)
+            .into_iter()
+            .chain([0, 1, 2].map(Source::Lfo))
+        {
+            assert!(!before[..2].contains(&kit(&visuals, source)), "{source:?}");
+        }
+        c.move_device(ids[2], 0).unwrap();
+        assert_eq!(colors(&c, &ids), before, "after a move");
+        c.remove_device(ids[0]).unwrap();
+        assert_eq!(colors(&c, &ids[1..]), before[1..], "after a removal");
+        let next = add(&mut c, DeviceKind::StepModulator);
+        assert_eq!(colors(&c, &[next]), before[..1], "the free color");
     }
 }

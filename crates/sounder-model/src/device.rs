@@ -8,6 +8,8 @@
 //! track before its instrument. In the device list of a track, the MIDI
 //! effects come first.
 
+use std::borrow::Cow;
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -334,6 +336,10 @@ pub struct DeviceModel {
     /// The targets of a modulator (see [`DeviceKind::is_modulator`]). Empty for other kinds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modulation: Vec<ModulationTarget>,
+    /// The number and the color place of a modulator (version 37 and later),
+    /// or `None` for other kinds. The project sets it (see [`ModulatorMark`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modulator: Option<ModulatorMark>,
     /// The impulse response file of a convolution reverb (version 14 and
     /// later), or `None` for the factory space of its "Space" parameter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -348,6 +354,18 @@ pub struct DeviceModel {
     /// MIDI controller or a computer key moves: all move a value as a part of its range.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub old_ranges: bool,
+}
+
+/// What tells a modulator from the others of its channel. Both values stay
+/// when another modulator moves or goes away: they do not follow the order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModulatorMark {
+    /// The number in the name, from 1: "LFO 2". No two modulators of one kind
+    /// in a channel share it.
+    pub number: u32,
+    /// The place in the color order, from 0. No two modulators of a channel
+    /// share it.
+    pub color: u32,
 }
 
 /// One target of a modulator: a parameter of the same channel and an amount.
@@ -378,11 +396,14 @@ impl ModulationTarget {
 }
 
 impl DeviceModel {
-    /// The name for people: the plugin name or the kind name.
-    pub fn name(&self) -> &str {
-        self.plugin
-            .as_ref()
-            .map_or(self.kind.name(), |p| p.name.as_str())
+    /// The name for people: the plugin name or the kind name. A modulator has
+    /// its number too: "LFO 2".
+    pub fn name(&self) -> Cow<'_, str> {
+        match (&self.plugin, self.modulator) {
+            (Some(plugin), _) => Cow::Borrowed(&plugin.name),
+            (None, Some(mark)) => format!("{} {}", self.kind.name(), mark.number).into(),
+            (None, None) => Cow::Borrowed(self.kind.name()),
+        }
     }
 }
 

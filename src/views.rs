@@ -531,7 +531,7 @@ fn device_names(devices: &[sounder_model::DeviceModel]) -> String {
         .iter()
         .map(|d| {
             let off = if d.bypass { " (bypass)" } else { "" };
-            format!("{} {}{off}", d.id, d.kind.name())
+            format!("{} {}{off}", d.id, d.name())
         })
         .collect();
     format!(", devices: {}", names.join(", "))

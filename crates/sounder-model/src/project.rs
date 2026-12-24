@@ -9,7 +9,7 @@ use sounder_core::time::{TempoTimeline, TimeSignature};
 
 use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
-use crate::device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget};
+use crate::device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget, ModulatorMark};
 use crate::lines::free_name;
 use crate::midi::{DRUM_PADS as PADS, InstrumentKind, InstrumentModel};
 use crate::plugin::PluginRef;
@@ -411,6 +411,68 @@ fn plugin_device_ids(list: &[DeviceModel], out: &mut Vec<DeviceId>) {
     }
 }
 
+/// Give each modulator of a channel its [`ModulatorMark`]: `devices` is the
+/// chain and `instrument` the instrument of the channel.
+///
+/// A mark stays. A modulator without a mark, or a newer one (a higher ID) with
+/// the number or the color of another one (a copy), gets the lowest free one.
+/// The order without marks is: the chain, the chains of the instrument, the
+/// chains in racks.
+fn mark_modulators(devices: &mut [DeviceModel], mut instrument: Option<&mut InstrumentModel>) {
+    let mut found: Vec<(DeviceId, DeviceKind, Option<ModulatorMark>)> = Vec::new();
+    let mut add = |device: &mut DeviceModel| {
+        if device.kind.is_modulator() {
+            found.push((device.id, device.kind, device.modulator));
+        }
+    };
+    devices.iter_mut().for_each(&mut add);
+    for list in instrument.iter_mut().flat_map(|i| i.device_lists_mut()) {
+        visit_devices_mut(list, &mut add);
+    }
+    for rack in devices.iter_mut().filter_map(|d| d.rack.as_mut()) {
+        for chain in &mut rack.chains {
+            visit_devices_mut(&mut chain.devices, &mut add);
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+
+    // The older marks first, then the modulators without a mark (a stable sort).
+    found.sort_by_key(|&(id, _, mark)| (mark.is_none(), mark.map(|_| id)));
+    let mut taken: Vec<(DeviceId, DeviceKind, ModulatorMark)> = Vec::new();
+    for (id, kind, mark) in found {
+        let number = |n: &u32| *n > 0 && !taken.iter().any(|t| t.1 == kind && t.2.number == *n);
+        let color = |n: &u32| !taken.iter().any(|t| t.2.color == *n);
+        let free = ModulatorMark {
+            number: mark
+                .map(|m| m.number)
+                .into_iter()
+                .chain(1..)
+                .find(number)
+                .unwrap_or(1),
+            color: mark
+                .map(|m| m.color)
+                .into_iter()
+                .chain(0..)
+                .find(color)
+                .unwrap_or(0),
+        };
+        taken.push((id, kind, free));
+    }
+
+    let mut set = |device: &mut DeviceModel| {
+        device.modulator = taken
+            .iter()
+            .find(|(id, ..)| *id == device.id)
+            .map(|(_, _, mark)| *mark);
+    };
+    visit_devices_mut(devices, &mut set);
+    for list in instrument.iter_mut().flat_map(|i| i.device_lists_mut()) {
+        visit_devices_mut(list, &mut set);
+    }
+}
+
 /// Change the device IDs in the modulation targets of the devices in `list`
 /// (and in their racks) from old to new.
 fn follow_modulation(list: &mut [DeviceModel], new_ids: &[(DeviceId, DeviceId)]) {
@@ -501,15 +563,20 @@ impl Project {
     pub fn from_parts_with_frozen(
         mut tracks: Vec<TrackModel>,
         mut frozen: Vec<TrackModel>,
-        returns: Vec<ReturnModel>,
+        mut returns: Vec<ReturnModel>,
         scenes: Vec<SceneModel>,
         master: ChannelModel,
-        master_devices: Vec<DeviceModel>,
+        mut master_devices: Vec<DeviceModel>,
     ) -> Self {
         for track in tracks.iter_mut().chain(frozen.iter_mut()) {
             track.slots.resize(scenes.len(), None);
             track.sort_clips();
+            mark_modulators(&mut track.devices, track.instrument.as_mut());
         }
+        for ret in &mut returns {
+            mark_modulators(&mut ret.devices, None);
+        }
+        mark_modulators(&mut master_devices, None);
         // An original without its frozen track has nothing to unfreeze.
         frozen.retain(|original| tracks.iter().any(|t| t.id == original.id));
         let mut ids = Vec::new();
@@ -1383,6 +1450,7 @@ impl Project {
     ) -> Option<Option<InstrumentModel>> {
         let track = self.track_mut(id).filter(|t| t.midi)?;
         let old = std::mem::replace(&mut track.instrument, instrument);
+        mark_modulators(&mut track.devices, track.instrument.as_mut());
         let keep = |lane: &AutomationLane| !matches!(lane.target, AutomationTarget::Instrument(_));
         track.automation.retain(keep);
         for slot in track.slots.iter_mut().flatten() {
@@ -1622,6 +1690,22 @@ impl Project {
         }
     }
 
+    /// Give the modulators of a channel their marks (see [`mark_modulators`]).
+    fn mark_modulators(&mut self, target: ChannelTarget) {
+        match target {
+            ChannelTarget::Track(id) => {
+                if let Some(track) = self.track_mut(id) {
+                    mark_modulators(&mut track.devices, track.instrument.as_mut());
+                }
+            }
+            _ => {
+                if let Some(devices) = self.devices_mut(target) {
+                    mark_modulators(devices, None);
+                }
+            }
+        }
+    }
+
     /// All device lists with their channels: the chains of the channels, and
     /// the rack chains and the pad chains of the track instruments. The lists
     /// in rack devices are not in it: see [`crate::rack::find_list_mut`].
@@ -1709,6 +1793,7 @@ impl Project {
         let device = DeviceModel {
             old_ranges: false,
             modulation: Vec::new(),
+            modulator: None,
             sidechain: None,
             id,
             kind,
@@ -1726,6 +1811,7 @@ impl Project {
         };
         chain.insert(position, device);
         self.next_device += 1;
+        self.mark_modulators(target);
         Some(id)
     }
 
@@ -1959,6 +2045,9 @@ impl Project {
             }
         });
         list.insert(position, model);
+        if let Some(channel) = self.device_channel(id) {
+            self.mark_modulators(channel);
+        }
         Some(id)
     }
 
@@ -1986,6 +2075,7 @@ impl Project {
             DeviceModel {
                 old_ranges: false,
                 modulation: Vec::new(),
+                modulator: None,
                 sidechain: None,
                 id: rack_id,
                 kind,
@@ -2075,6 +2165,13 @@ impl Project {
         self.renumber_chain_plugins(&mut rack);
         if let Some(place) = self.rack_mut(owner) {
             *place = rack;
+        }
+        let channel = match owner {
+            RackOwner::Device(id) => self.device_channel(id),
+            RackOwner::Instrument(track) => Some(ChannelTarget::Track(track)),
+        };
+        if let Some(channel) = channel {
+            self.mark_modulators(channel);
         }
         self.retain_lanes(
             |target| !matches!(target, AutomationTarget::Device(d, _) if gone.contains(&d)),

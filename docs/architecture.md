@@ -1573,6 +1573,11 @@ the test program `sounder-plugin-host`.
   plays, else the value of the model (`DeviceChain::param`, the strip and the
   send targets): a knob change by the user moves the base at once. Return
   tracks and the master do the same in `read_channel_automation`.
+- The name and the color of a modulator come from its `ModulatorMark`. `mark_modulators` in
+  `crates/sounder-model/src/project.rs` gives the lowest free number of the kind and the lowest free color place of
+  the channel (with its racks and pad chains) when a device, a rack or an instrument goes in and when a file opens.
+  It never changes a mark that no older modulator has. `DeviceModel::name` gives "LFO 2" to all views.
+  `mod_colors::chain` gives the color. `mod_card::set_marks` gives sources with one color on a knob different rings.
 - A bypassed modulator gives 0. The model never changes: no undo step and no
   unsaved mark come from the modulation. The device meter of a modulator
   carries its output to the window (`DeviceStatus::display`) for the rings
@@ -1845,6 +1850,10 @@ the test program `sounder-plugin-host`.
 - Version 36 (phase 167) adds 11 values to the `params` of a `Delay`, after the 7 old ones, which keep their index and their
   range. A Delay of an older file gets the defaults: all new functions are off, with the same samples.
   A version 35 build cannot open a version 36 file.
+- Version 37 (phase 184) adds `modulator` to the devices: the number and the color place of a modulator
+  (`ModulatorMark`). A modulator of an older file gets them in the order of the chain, so "LFO 2" keeps its name and
+  "LFO" becomes "LFO 1". The first color of a chain is another one than before. The sound does not change. A version 36
+  build cannot open a version 37 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).

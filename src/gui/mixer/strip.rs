@@ -582,7 +582,7 @@ fn effect_line(
 ) {
     let (dot, mut name) = rect.split_left_right_at_x(rect.left() + DOT);
     let palette = &context.palette;
-    let text = device.name();
+    let text = &*device.name();
     let on = !device.bypass;
 
     let response = ui.interact(
