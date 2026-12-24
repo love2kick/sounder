@@ -71,7 +71,7 @@ impl Controller {
 
     /// Tell if automation, a MIDI controller, a key, a macro or a modulator
     /// controls a device parameter.
-    fn is_controlled(&self, id: DeviceId, index: usize) -> bool {
+    pub(super) fn is_controlled(&self, id: DeviceId, index: usize) -> bool {
         let target = AutomationTarget::Device(id, index);
         let learn = LearnTarget::Device(id, index);
         let source = MacroTarget::Device(id, index);

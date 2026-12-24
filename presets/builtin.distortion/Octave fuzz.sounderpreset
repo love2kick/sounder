@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Octave fuzz",
+    state: Some("QmFuZHMgPSAwCkJhbmQgMSB0eXBlID0gNgpCYW5kIDEgZHJpdmUgPSAxOApCYW5kIDEgc2hhcGUgPSAxCkJhbmQgMSBmaWx0ZXIgPSAxCkJhbmQgMSBjdXRvZmYgPSA2MDAwCg=="),
+)

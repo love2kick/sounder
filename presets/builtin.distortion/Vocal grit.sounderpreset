@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Vocal grit",
+    state: Some("QmFuZHMgPSAyClNwbGl0IDEgPSAyNTAKU3BsaXQgMiA9IDQwMDAKQmFuZCAxIHR5cGUgPSAwCkJhbmQgMiB0eXBlID0gMgpCYW5kIDIgZHJpdmUgPSAxMApCYW5kIDIgbWl4ID0gMC41CkJhbmQgMyB0eXBlID0gMAo="),
+)

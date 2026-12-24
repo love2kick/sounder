@@ -124,6 +124,7 @@ fn song(host: &mut PluginHost, id: &str, changes: Changes<'_>) -> (Project, Trac
         DeviceKind::Filter,
         DeviceKind::Eq,
         DeviceKind::Overdrive,
+        DeviceKind::Distortion,
         DeviceKind::Compressor,
         DeviceKind::Glue,
         DeviceKind::Redux,

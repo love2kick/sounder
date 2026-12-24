@@ -111,7 +111,7 @@ Each call that changes the project is one undo step "Agent: <tool>".
    (section 5).
 5. **Mix**: `track_set` (`volume_db`, `pan`, `mute`, `solo`), `device_add`
    with `effect:<kind>` (`eq`, `compressor`, `glue`, `limiter`, `reverb`,
-   `delay`, `filter`, `clipper`, `saturator`, `overdrive`, `timeshaper`, `utility` and others. The
+   `delay`, `filter`, `clipper`, `saturator`, `overdrive`, `distortion`, `timeshaper`, `utility` and others. The
    keys come from `browser_search`.). Return tracks, sends, side-chains,
    groups and locators are console commands (`console` tool, see
    [references/workflow.md](references/workflow.md#console-commands-for-agents)).

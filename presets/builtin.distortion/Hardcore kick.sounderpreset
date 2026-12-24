@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Hardcore kick",
+    state: Some("U3BsaXQgMSA9IDkwCkJhbmQgMSB0eXBlID0gMQpCYW5kIDEgZHJpdmUgPSA2CkJhbmQgMiB0eXBlID0gMwpCYW5kIDIgZHJpdmUgPSAzMApCYW5kIDIgc2hhcGUgPSAwLjEKQmFuZCAyIGJpYXMgPSAwLjE1CkJhbmQgMiBmaWx0ZXIgPSAxCkJhbmQgMiBjdXRvZmYgPSA2MDAwCkJhbmQgMiBsZXZlbCA9IC0zCk91dHB1dCA9IC0zCg=="),
+)

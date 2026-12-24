@@ -3831,6 +3831,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with the level of the input and a clip meter: the part of the peaks that the clip cuts. See "Clipper" below. |
 | Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. Below 100 % mix, the dry part has the same delay as the wet part. |
 | Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. The dry part has the same delay as the wet part. |
+| Distortion | Up to 4 bands on a picture. Each band has a type, drive, shape, bias, filter, level, pan and mix. Input, output and mix for the device. Latency 15 frames (see [Distortion](#distortion)). For one simple drive, use the Overdrive. |
 | Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, mix.            |
 | Chorus-ensemble | Mode (chorus, ensemble, vibrato), rate, amount, delay, feedback, width, mix. |
 | Phaser-flanger | Mode (phaser, flanger), rate or sync, amount, center, feedback, stages (2 to 12), spread of the right side, mix. |
@@ -3936,7 +3937,7 @@ What the boxes show:
 | GR (dynamics)      | The gain reduction of the compressor, the gate, the glue compressor, the multiband dynamics (the band with the most reduction) and the limiter, from 0 to −24 dB. |
 | Clip (clipper)     | The part of the peaks that the clip cuts, 0 to -24 dB. The bar falls slowly, so you can read short peaks. |
 | Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB (see [EQ](#eq)), the filter curve from +24 dB to −36 dB. |
-| Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, filter or auto filter that is on. An EQ with an open large window comes before them. |
+| Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, distortion, filter or auto filter that is on. An EQ or a distortion with an open large window comes before them. |
 | Auto filter curve  | The response at the cutoff that the LFO and the envelope move, while the device plays. Else the response at the cutoff of the knob. |
 | Tuner display      | The nearest note, the cents (−50 to +50, with a bar) and the frequency. The text has the selection color from −5 to +5 cents. A dash means: no clear pitch (noise, a chord or silence). The tuner finds pitches from about 47 Hz. |
 | Handle on the filter curve | Drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
@@ -3982,6 +3983,68 @@ an older project the bands Low, Mid 1, Mid 2 and High are the points 1 to 4.
 The project has the same sound. If a modulator, a MIDI controller or a
 mapped key of an older project moves a frequency, the points 1 to 4 of this EQ keep their old
 frequency limits. The hint of the handle gives the limits.
+
+#### Distortion
+
+The Distortion divides the sound into 1 to 4 bands and gives each band its
+own distortion. A new Distortion has 2 bands with a split at 150 Hz: the low
+band is clean, the high band has a soft drive.
+
+| Action | Result |
+|--------|--------|
+| Double-click a band, or click "+" in the first row | Split the band into two bands with the same values. |
+| Click a band, its handle or its number in the first row | Select the band. Its controls are below the picture. |
+| Drag the handle of a band up and down | Change its level. Shift: fine steps. One drag is one undo step. |
+| Turn the wheel on a band, or Alt + drag its handle | Change its drive. Shift: fine steps. |
+| Double-click a handle | Set the level to 0 dB. |
+| Drag a split line | Change the frequency between two bands. Two lines stay 1/3 octave apart. |
+| Right-click a band | Select the type, set On or Mute, split the band here, copy it to all bands, or remove it. |
+| Right-click a split line | Remove the line: the band above it joins the band below it. |
+| Drag on the transfer curve | Up and down: the drive. Left and right: the bias. |
+| Turn the wheel on the transfer curve | Change the shape. |
+| Double-click the transfer curve | Set drive, shape and bias to their defaults. |
+| "On" | Let the band through without a change (bypass), and turn it on again. |
+| "Mute" | Silence the band. |
+| "Solo" | Hold the button to hear only the band. An export never has it. |
+| "Remove" | Remove the band. Its neighbor takes its range. |
+| "Large" | Open the Distortion in a large window. |
+
+While the pointer is on the Distortion, these keys change the selected band:
+Left and Right (select a band), Up and Down (the level, 0.5 dB), Page Up and
+Page Down (the drive, 1 dB), Enter (On or bypass) and Delete (remove). Shift
+gives fine steps.
+
+| Type | Sound | Shape |
+|------|-------|-------|
+| Clean | No distortion | No effect |
+| Soft | Warm and round | The lower half clips earlier |
+| Tube | Warm, with even harmonics | The offset of the tube |
+| Hard | Hard and bright | The width of the knee: 0 % is a hard clip |
+| Fuzz | Dense. The end of a note breaks up | The dead zone around zero |
+| Fold | Metallic: loud parts fold back | From a round fold to a sharp fold |
+| Rectify | Fuzzy, up to one octave higher | How far the lower half turns up |
+| Crush | Digital steps | Fewer steps |
+| Cross | Thin and buzzy | The gap around zero |
+| Slew | Dull and soft: fast changes become slow | Slower changes |
+
+The bias moves the sound to one side of the curve and adds even harmonics.
+The Distortion keeps the level of a band almost the same when you change the
+drive. The filter of a band comes after its distortion.
+
+On the picture, the area of a band shows its range, its filter and its
+level. The bar at its bottom is the drive. The area at the back is the
+spectrum after the device. The transfer curve shows the output for each
+input level. Its thick part is the level now.
+
+"Mix" is the mix of the band, "Mix all" the mix of the device. The dry sound
+has the same delay and the same phase as the bands, so the low end stays full
+at each mix. With one clean band and "Mix all" at 100 %, the output is the
+input, 15 frames later.
+
+Each value is a parameter with the number of its band, for example "Band 2
+drive". A split or a removed band moves the values of the bands above it to
+another number. Automation, controllers and modulators stay with the number:
+a message tells it.
 
 Each track header shows the instrument of the track:
 
@@ -5708,7 +5771,7 @@ Effects. `<DEVICE>` is a device number such as `d3`. `<KIND>` is one of
 these names:
 
 - Audio effects: `eq`, `filter`, `autofilter`, `compressor`, `glue`,
-  `multiband`, `limiter`, `gate`, `clipper`, `saturator`, `overdrive`, `redux`, `chorus`,
+  `multiband`, `limiter`, `gate`, `clipper`, `saturator`, `overdrive`, `distortion`, `redux`, `chorus`,
   `phaser`, `autopan`, `delay`, `filterdelay`, `graindelay`, `beatrepeat`,
   `timeshaper`,
   `reverb`, `vocoder`, `utility`, `spectrum`, `tuner`.

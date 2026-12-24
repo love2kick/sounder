@@ -3,20 +3,48 @@
 //! A device panel with a picture opens it with the button "Large" ([`button`]).
 //! The window shows the same panel with a larger picture. The list of the open
 //! windows is in the egui memory: it is not a part of the project.
+//!
+//! The keys of such a panel work while the pointer is on it ([`takes_keys`]).
 
 use eframe::egui::{self, Context, Id, Ui, Window};
 use sounder_engine::{DeviceId, DeviceKind};
 
 use super::actions::Action;
-use super::eq_panel;
 use super::info::Hint;
+use super::{distortion_panel, eq_panel};
 use crate::controller::Controller;
 
-/// The size of a new window in points.
-const START_SIZE: [f32; 2] = [900.0, 420.0];
+/// Give the size of a new window and its smallest size in points.
+fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
+    match kind {
+        DeviceKind::Distortion => ([900.0, 520.0], [distortion_panel::WIDTH + 10.0, 360.0]),
+        _ => ([900.0, 420.0], [eq_panel::WIDTH + 10.0, 300.0]),
+    }
+}
 
-/// The smallest size of the window in points.
-const MIN_SIZE: [f32; 2] = [eq_panel::WIDTH + 10.0, 300.0];
+/// The ID of the pass in which the pointer was on a panel with keys.
+fn hover_id() -> Id {
+    Id::unique("device panel keys")
+}
+
+/// Tell if the keys belong to the panel in `rect`: the pointer is on it and
+/// the user does not type a text.
+pub fn takes_keys(ui: &Ui, rect: egui::Rect) -> bool {
+    if !ui.rect_contains_pointer(rect) {
+        return false;
+    }
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|d| d.insert_temp(hover_id(), pass));
+    !ui.ctx().egui_wants_keyboard_input()
+}
+
+/// Tell if the pointer was on a panel with keys in the last frame: then Delete
+/// and the arrow keys belong to its selection, not to the device or the view.
+pub fn has_keys(ctx: &Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(hover_id()))
+        .is_some_and(|last| last + 1 >= pass)
+}
 
 /// The ID of the list of the open windows in the egui memory.
 fn list_id() -> Id {
@@ -80,17 +108,20 @@ pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
             .map_or_else(String::new, |channel| {
                 super::devices::channel_name(project, channel)
             });
+        let (start, min) = sizes(device.kind);
         let mut open = true;
         Window::new(format!("{} · {place}", controller.device_label(*id)))
             .id(Id::unique(("large device view", id.0)))
             .open(&mut open)
             .collapsible(false)
-            .default_size(START_SIZE)
-            .min_size(MIN_SIZE)
-            .show(ctx, |ui| {
-                if device.kind == DeviceKind::Eq {
-                    eq_panel::show(ui, controller, device, true, actions);
+            .default_size(start)
+            .min_size(min)
+            .show(ctx, |ui| match device.kind {
+                DeviceKind::Eq => eq_panel::show(ui, controller, device, true, actions),
+                DeviceKind::Distortion => {
+                    distortion_panel::show(ui, controller, device, true, actions);
                 }
+                _ => {}
             });
         open
     });

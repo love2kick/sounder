@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Soft warmth",
+    state: Some("QmFuZHMgPSAwCkJhbmQgMSB0eXBlID0gMQpCYW5kIDEgZHJpdmUgPSA2CkJhbmQgMSBzaGFwZSA9IDAuMgpCYW5kIDEgZmlsdGVyID0gMQpCYW5kIDEgY3V0b2ZmID0gMTQwMDAKTWl4ID0gMC41Cg=="),
+)

@@ -321,6 +321,88 @@
       "delay"
     ]
   },
+  "builtin.distortion/Acid bite": {
+    "description": "For an acid line: a clean low end and a tube drive with a peak at 1.2 kHz.",
+    "tags": [
+      "distortion",
+      "acid",
+      "bass"
+    ]
+  },
+  "builtin.distortion/Bass growl": {
+    "description": "For a bass: a clean low end, a folded middle and a fuzzy top.",
+    "tags": [
+      "distortion",
+      "bass"
+    ]
+  },
+  "builtin.distortion/Bit hats": {
+    "description": "For hi-hats and percussion: coarse steps above 2 kHz.",
+    "tags": [
+      "distortion",
+      "hats",
+      "lo-fi"
+    ]
+  },
+  "builtin.distortion/Broken speaker": {
+    "description": "A thin, buzzy sound around 1 kHz, as from a small broken speaker.",
+    "tags": [
+      "distortion",
+      "lo-fi",
+      "effect"
+    ]
+  },
+  "builtin.distortion/Drum crunch": {
+    "description": "For a drum bus: the kick stays clean, the middle crunches, the cymbals stay soft.",
+    "tags": [
+      "distortion",
+      "drums"
+    ]
+  },
+  "builtin.distortion/Hardcore kick": {
+    "description": "For a kick: a firm low end and a hard clipped body with the top cut at 6 kHz.",
+    "tags": [
+      "distortion",
+      "kick",
+      "hard"
+    ]
+  },
+  "builtin.distortion/Init": {
+    "description": "Distortion with 2 bands at 150 Hz: the low band is clean, the high band has a soft drive.",
+    "tags": [
+      "distortion"
+    ]
+  },
+  "builtin.distortion/Lead scream": {
+    "description": "For a lead: a loud, dense sound above 300 Hz with the top cut at 8 kHz.",
+    "tags": [
+      "distortion",
+      "lead"
+    ]
+  },
+  "builtin.distortion/Octave fuzz": {
+    "description": "For a lead: one octave higher with a fuzzy edge.",
+    "tags": [
+      "distortion",
+      "lead",
+      "fuzz"
+    ]
+  },
+  "builtin.distortion/Soft warmth": {
+    "description": "A little warmth for a master, pads or keys: one soft band, half of it dry.",
+    "tags": [
+      "distortion",
+      "warm",
+      "master"
+    ]
+  },
+  "builtin.distortion/Vocal grit": {
+    "description": "For a voice: grit in the middle only. The low end and the air stay clean.",
+    "tags": [
+      "distortion",
+      "vocal"
+    ]
+  },
   "builtin.drums/Acoustic-ish kit": {
     "description": "Drum kit with an acoustic feel: 909 kick, rim and fat snares, a tight clap, toms, hats, shaker, crash and ride.",
     "tags": [

@@ -4,7 +4,7 @@
 //! The engine sends the meter values of each device and instrument about
 //! every 30 ms. One device at a time sends its output samples for the
 //! spectrum display: the device panel tells which one (the first open tuner
-//! or spectrum, else the first open EQ or filter of the channel that it
+//! or spectrum, else the first open EQ, distortion or filter of the channel that it
 //! shows). For a tuner, the controller also finds the pitch of the samples.
 //!
 //! One instrument at a time sends its output samples too: the synth panel
@@ -274,6 +274,13 @@ impl Controller {
     /// The last meter values of the instrument of a MIDI track, or `None` before the first report.
     pub fn instrument_status(&self, track: TrackId) -> Option<InstrumentStatus> {
         self.feedback.instruments.get(&track).copied()
+    }
+
+    /// Keep `status` as a report of the engine for the device `id`, for window
+    /// tests without an audio device.
+    #[cfg(test)]
+    pub(crate) fn report_device(&mut self, id: DeviceId, status: DeviceStatus) {
+        self.feedback.device(id, status);
     }
 
     /// Keep `status` as a report of the engine for the instrument of `track`,

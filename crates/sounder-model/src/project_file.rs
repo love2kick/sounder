@@ -117,6 +117,7 @@
 //!     bands of an older file are the points 1 to 4, with the same sound. An
 //!     EQ whose frequency a modulator, a MIDI controller or a key moves keeps its old
 //!     frequency ranges (`old_ranges`).
+//! 33. The device kind Distortion. An older file does not change.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -155,7 +156,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 32;
+pub const FORMAT_VERSION: u32 = 33;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2334,6 +2335,38 @@ mod tests {
         // The new file keeps the ranges.
         let (file, _) = ProjectFile::new(&loaded, transport(), None);
         assert_eq!(flags(&file.to_text().unwrap()).1, old_flags);
+    }
+
+    /// Version 33 adds the device kind Distortion: a file of version 32 with
+    /// an Overdrive opens with no change.
+    #[test]
+    fn a_distortion_round_trips_and_a_version_32_file_does_not_change() {
+        let kinds = |kinds: &[DeviceKind]| {
+            let mut project = Project::new();
+            for kind in kinds {
+                (project.add_device(ChannelTarget::Master, *kind, vec![3.0, 0.5])).unwrap();
+            }
+            let (file, _) = ProjectFile::new(&project, transport(), None);
+            (project, file.to_text().unwrap())
+        };
+        let read = |text: &str| {
+            let file = ProjectFile::from_text(text).unwrap();
+            assert_eq!(file.version, FORMAT_VERSION);
+            file.into_project(None).project
+        };
+        let (project, text) = kinds(&[DeviceKind::Overdrive, DeviceKind::Distortion]);
+        assert_eq!(
+            read(&text).devices(ChannelTarget::Master),
+            project.devices(ChannelTarget::Master)
+        );
+
+        let (project, text) = kinds(&[DeviceKind::Overdrive, DeviceKind::Eq]);
+        let old = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 32");
+        assert_ne!(old, text);
+        assert_eq!(
+            read(&old).devices(ChannelTarget::Master),
+            project.devices(ChannelTarget::Master)
+        );
     }
 
     #[test]

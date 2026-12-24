@@ -425,6 +425,41 @@ async fn agent_makes_renders_and_hears_a_song() {
     assert_eq!(shown("Point 7 state"), "None");
     assert_eq!(shown("Point 1 gain"), "-3.0 dB");
 
+    // A distortion with 3 bands. One call is one undo step.
+    let added = ok(
+        &client,
+        "device_add",
+        json!({ "key": "effect:distortion", "track": synth }),
+    )
+    .await;
+    let distortion = added["new_devices"][0]["device"].as_u64().unwrap();
+    for (param, value) in [
+        ("Bands", "3"),
+        ("Split 2", "2 kHz"),
+        ("Band 2 type", "Tube"),
+        ("Band 3 type", "Crush"),
+        ("Band 3 drive", "9 dB"),
+    ] {
+        let set = json!({ "device": distortion, "param": param, "value": value });
+        assert_eq!(ok(&client, "param_set", set).await["name"], json!(param));
+    }
+    ok(&client, "undo", json!({})).await;
+    let params = ok(&client, "params_read", json!({ "device": distortion })).await;
+    let shown = |name: &str| {
+        let items = params.as_array().unwrap();
+        let item = items.iter().find(|item| item["name"] == json!(name));
+        item.unwrap()["text"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(shown("Bands"), "3");
+    assert_eq!(shown("Split 2"), "2.00 kHz");
+    assert_eq!(shown("Band 2 type"), "Tube");
+    assert_eq!(shown("Band 3 type"), "Crush");
+    assert_eq!(
+        shown("Band 3 drive"),
+        "12.0 dB",
+        "the undo took back one call"
+    );
+
     let help = client
         .read_resource(ReadResourceRequestParams::new("sounder://console-help"))
         .await

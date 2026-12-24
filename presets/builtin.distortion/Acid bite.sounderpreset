@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Acid bite",
+    state: Some("U3BsaXQgMSA9IDIwMApCYW5kIDEgdHlwZSA9IDAKQmFuZCAyIHR5cGUgPSAyCkJhbmQgMiBkcml2ZSA9IDI0CkJhbmQgMiBiaWFzID0gMC4yCkJhbmQgMiBmaWx0ZXIgPSAzCkJhbmQgMiBjdXRvZmYgPSAxMjAwCkJhbmQgMiByZXNvbmFuY2UgPSAyCk1peCA9IDAuOAo="),
+)

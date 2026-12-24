@@ -13,8 +13,7 @@ use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::stream::{STREAM_CHUNK_FRAMES, StreamCache};
 use sounder_core::time::TimeSignature;
-use sounder_dsp::effects::eq;
-use sounder_dsp::effects::{compressor, echo, reverb};
+use sounder_dsp::effects::{compressor, distortion, echo, eq, reverb};
 use sounder_dsp::param::defaults;
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, DeviceKind, Engine,
@@ -748,10 +747,12 @@ fn devices_do_not_allocate() {
                 .unwrap(),
         );
     }
-    let equalizer = devices[DeviceKind::ALL
-        .iter()
-        .position(|kind| *kind == DeviceKind::Eq)
-        .unwrap()];
+    let device_of = |wanted: DeviceKind| {
+        let place = DeviceKind::ALL.iter().position(|kind| *kind == wanted);
+        devices[place.unwrap()]
+    };
+    let equalizer = device_of(DeviceKind::Eq);
+    let distortion = device_of(DeviceKind::Distortion);
     let mut verb = defaults(&reverb::PARAMS);
     verb[reverb::MIX] = 1.0;
     let delay = project
@@ -837,6 +838,23 @@ fn devices_do_not_allocate() {
             }
             let listen = Command::SetDeviceParam(equalizer, eq::LISTEN, (i % 9) as f32);
             handle.send(listen).unwrap();
+            // The bands of the distortion change in the same way.
+            let mut changes = vec![
+                (distortion::COUNT, (i / 4 % 4) as f32),
+                (distortion::SPLIT, 100.0 * i as f32),
+                (distortion::SOLO, (i % 5) as f32),
+                (distortion::WATCH, (i % 5) as f32),
+            ];
+            for band in distortion::BAND {
+                changes.push((band.kind, (i % 10) as f32));
+                changes.push((band.state, (i % 3) as f32));
+                changes.push((band.filter, (i % 4) as f32));
+                changes.push((band.drive, i as f32));
+            }
+            for (index, value) in changes {
+                let change = Command::SetDeviceParam(distortion, index, value);
+                handle.send(change).unwrap();
+            }
         }
         if i == 50 {
             // Chain changes: move, remove and add devices, and a new lookahead.

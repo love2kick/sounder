@@ -145,6 +145,18 @@ impl Switch {
         self.level
     }
 
+    /// Move `frames` samples along the fade and give the level at the end, like
+    /// as many calls of [`Switch::next_level`].
+    pub fn skip(&mut self, frames: usize) -> f32 {
+        for _ in 0..frames {
+            if !self.is_fading() {
+                break;
+            }
+            self.next_level();
+        }
+        self.level
+    }
+
     /// Tell if the part is off and no fade runs: it needs no work.
     pub fn is_off(&self) -> bool {
         !self.on && self.level <= 0.0
@@ -250,6 +262,7 @@ mod tests {
         switch.set(false);
         assert!((switch.next_level() - 0.4).abs() < 1e-6);
         switch.set(true);
+        assert!((switch.skip(2) - 0.6).abs() < 1e-6);
         for _ in 0..10 {
             switch.next_level();
         }

@@ -13,19 +13,19 @@
 //! meters. One device can also send its output to the spectrum display.
 
 use sounder_dsp::effects::{
-    auto_filter, auto_pan, beat_repeat, clipper, compressor, convolution, echo, ensemble, eq,
-    filter, filter_delay, gate, glue, grain_delay, limiter, multiband, overdrive, phaser, redux,
-    reverb, saturator, time_shaper, tools, utility, vocoder,
+    auto_filter, auto_pan, beat_repeat, clipper, compressor, convolution, distortion, echo,
+    ensemble, eq, filter, filter_delay, gate, glue, grain_delay, limiter, multiband, overdrive,
+    phaser, redux, reverb, saturator, time_shaper, tools, utility, vocoder,
 };
 use sounder_dsp::loudness::Loudness;
 use sounder_dsp::modulator;
 use sounder_dsp::silence;
 use sounder_dsp::{
-    AutoFilter, AutoPan, BeatRepeat, Clipper, Compressor, Convolution, DelayLine, Device, Echo,
-    Ensemble, EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue, GrainDelay,
-    LfoModulator, LimiterEffect, LoudnessDevice, Multiband, Overdrive, ParamInfo, PassThrough,
-    Phaser, RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator, TimeShaper,
-    TransportInfo, Utility, Vocoder,
+    AutoFilter, AutoPan, BeatRepeat, Clipper, Compressor, Convolution, DelayLine, Device,
+    Distortion, Echo, Ensemble, EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue,
+    GrainDelay, LfoModulator, LimiterEffect, LoudnessDevice, Multiband, Overdrive, ParamInfo,
+    PassThrough, Phaser, RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator,
+    TimeShaper, TransportInfo, Utility, Vocoder,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -61,6 +61,7 @@ pub fn device_params(kind: DeviceKind) -> &'static [ParamInfo] {
         DeviceKind::Saturator => &saturator::PARAMS,
         DeviceKind::Clipper => &clipper::PARAMS,
         DeviceKind::Overdrive => &overdrive::PARAMS,
+        DeviceKind::Distortion => &distortion::PARAMS,
         DeviceKind::Redux => &redux::PARAMS,
         DeviceKind::AutoFilter => &auto_filter::PARAMS,
         DeviceKind::AutoPan => &auto_pan::PARAMS,
@@ -95,6 +96,7 @@ pub fn device_latency(kind: DeviceKind, params: &[f32], sample_rate: u32) -> u32
         DeviceKind::Saturator => saturator::LATENCY,
         DeviceKind::Clipper => clipper::latency(params),
         DeviceKind::Overdrive => overdrive::LATENCY,
+        DeviceKind::Distortion => distortion::LATENCY,
         DeviceKind::Convolution => convolution::BLOCK as u32,
         _ => 0,
     }
@@ -220,6 +222,7 @@ fn create_device(
         DeviceKind::Saturator => Box::new(Saturator::new(rate, params)),
         DeviceKind::Clipper => Box::new(Clipper::new(rate, params)),
         DeviceKind::Overdrive => Box::new(Overdrive::new(rate, params)),
+        DeviceKind::Distortion => Box::new(Distortion::new(rate, params)),
         DeviceKind::Redux => Box::new(Redux::new(rate, params)),
         DeviceKind::AutoFilter => Box::new(AutoFilter::new(rate, params)),
         DeviceKind::AutoPan => Box::new(AutoPan::new(rate, params)),

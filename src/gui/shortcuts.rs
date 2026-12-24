@@ -568,6 +568,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter, Delete (pointer on a Distortion)",
+        "Select a band, then its level, drive, on or bypass, and remove it (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Ctrl+D, Ctrl+C, Ctrl+V",
         "Duplicate, copy the selected device, paste the copy after it",
     ),

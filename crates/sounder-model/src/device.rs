@@ -114,11 +114,13 @@ pub enum DeviceKind {
     /// Plays the last bars with a position curve: tape stop, half-time,
     /// stutter, reverse (version 24 and later).
     TimeShaper,
+    /// A distortion with up to four bands (version 33 and later).
+    Distortion,
 }
 
 impl DeviceKind {
     /// All built-in audio effects and the modulators, in the order of the menu.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Eq,
         Self::Filter,
         Self::AutoFilter,
@@ -130,6 +132,7 @@ impl DeviceKind {
         Self::Clipper,
         Self::Saturator,
         Self::Overdrive,
+        Self::Distortion,
         Self::Redux,
         Self::Chorus,
         Self::Phaser,
@@ -216,6 +219,7 @@ impl DeviceKind {
             Self::Clipper => "clipper",
             Self::Saturator => "saturator",
             Self::Overdrive => "overdrive",
+            Self::Distortion => "distortion",
             Self::Redux => "redux",
             Self::AutoFilter => "autofilter",
             Self::AutoPan => "autopan",
@@ -265,6 +269,7 @@ impl DeviceKind {
             Self::Clipper => "Clipper",
             Self::Saturator => "Saturator",
             Self::Overdrive => "Overdrive",
+            Self::Distortion => "Distortion",
             Self::Redux => "Redux",
             Self::AutoFilter => "Auto filter",
             Self::AutoPan => "Auto pan",

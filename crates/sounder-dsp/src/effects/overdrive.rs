@@ -117,7 +117,7 @@ impl Overdrive {
 }
 
 /// Give the asymmetric curve of a sample. Silence gives 0.
-fn curve(x: f32) -> f32 {
+pub(super) fn curve(x: f32) -> f32 {
     // The same approximation for the offset, so silence stays exact silence.
     approx::tanh_fine(x + BIAS) - approx::tanh_fine(BIAS)
 }

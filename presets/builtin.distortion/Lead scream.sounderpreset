@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Lead scream",
+    state: Some("U3BsaXQgMSA9IDMwMApCYW5kIDEgdHlwZSA9IDEKQmFuZCAxIGRyaXZlID0gNgpCYW5kIDIgdHlwZSA9IDMKQmFuZCAyIGRyaXZlID0gMjQKQmFuZCAyIHNoYXBlID0gMC41CkJhbmQgMiBmaWx0ZXIgPSAxCkJhbmQgMiBjdXRvZmYgPSA4MDAwCg=="),
+)

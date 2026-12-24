@@ -7,16 +7,16 @@ use std::hint::black_box;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use sounder_core::denormal::flush_denormals;
 use sounder_dsp::effects::{
-    auto_filter, auto_pan, beat_repeat, clipper, compressor, echo, ensemble, eq, filter,
-    filter_delay, glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb,
+    auto_filter, auto_pan, beat_repeat, clipper, compressor, distortion, echo, ensemble, eq,
+    filter, filter_delay, glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb,
     saturator, time_shaper, utility, vocoder,
 };
 use sounder_dsp::param::defaults;
 use sounder_dsp::{
-    AutoFilter, AutoPan, BeatRepeat, Clipper, Compressor, Device, DrumMachine, Echo, Ensemble, Eq,
-    FilterDelay, FilterEffect, Glue, GrainDelay, Instrument, LimiterEffect, Multiband, Overdrive,
-    Phaser, Redux, Reverb, Saturator, Synth, Synth2, TimeShaper, TransportInfo, Utility, Vocoder,
-    drums, synth, synth2,
+    AutoFilter, AutoPan, BeatRepeat, Clipper, Compressor, Device, Distortion, DrumMachine, Echo,
+    Ensemble, Eq, FilterDelay, FilterEffect, Glue, GrainDelay, Instrument, LimiterEffect,
+    Multiband, Overdrive, Phaser, Redux, Reverb, Saturator, Synth, Synth2, TimeShaper,
+    TransportInfo, Utility, Vocoder, drums, synth, synth2,
 };
 
 const RATE: f32 = 48_000.0;
@@ -104,6 +104,83 @@ fn equalizer(c: &mut Criterion) {
         BLOCK,
         false,
     );
+}
+
+/// Measure the distortion as the engine runs it. The values are for bands with
+/// the type `Soft`, without a filter. `moves` changes the drive in each block.
+fn bench_distortion(
+    c: &mut Criterion,
+    name: &str,
+    changes: &[(usize, f32)],
+    mono: bool,
+    moves: bool,
+) {
+    use distortion::{BAND, COUNT, Kind};
+    let (left, right) = noise();
+    let right = if mono { left.clone() } else { right };
+    let input: Vec<(f32, f32)> = left.into_iter().zip(right).collect();
+    let mut params = defaults(&distortion::PARAMS);
+    params[COUNT] = 3.0;
+    params[BAND[0].kind] = Kind::Soft.value();
+    for (index, value) in changes {
+        params[*index] = *value;
+    }
+    let mut device = Distortion::new(RATE, &params);
+    let mut group = c.benchmark_group("distortion");
+    group.throughput(Throughput::Elements(BLOCK as u64));
+    group.bench_function(name, |b| {
+        let mut frames = input.clone();
+        let mut up = false;
+        b.iter(|| {
+            if moves {
+                up = !up;
+                for band in BAND {
+                    device.set_param(band.drive, if up { 20.0 } else { 10.0 });
+                }
+            }
+            frames.copy_from_slice(&input);
+            device.process_frames(black_box(&mut frames));
+        });
+    });
+    group.finish();
+}
+
+fn distortions(c: &mut Criterion) {
+    use distortion::{BAND, COUNT, Kind, MIX, STATE_BYPASS, STATE_MUTE};
+    flush_denormals();
+    let clean = Kind::Clean.value();
+    let one = (COUNT, 0.0);
+    bench_distortion(c, "1 band", &[one], false, false);
+    // The three other bands have values, but do not run.
+    let others = [one, (BAND[1].kind, 4.0), (BAND[2].filter, 1.0)];
+    bench_distortion(c, "1 band of 4", &others, false, false);
+    bench_distortion(
+        c,
+        "1 band clean",
+        &[one, (BAND[0].kind, clean)],
+        false,
+        false,
+    );
+    let two = [(COUNT, 1.0), (BAND[0].kind, clean)];
+    bench_distortion(c, "2 bands, 1 clean", &two, false, false);
+    bench_distortion(c, "4 bands", &[], false, false);
+    bench_distortion(c, "4 bands 50 % mix", &[(MIX, 0.5)], false, false);
+    let filters = BAND.map(|band| (band.filter, 1.0));
+    bench_distortion(c, "4 bands and filters", &filters, false, false);
+    bench_distortion(c, "mono 4 bands", &[], true, false);
+    bench_distortion(c, "4 bands, drive moves", &[], false, true);
+    let quiet = [(BAND[1].state, STATE_BYPASS), (BAND[2].state, STATE_MUTE)];
+    bench_distortion(c, "4 bands, 2 off", &quiet, false, false);
+    for kind in Kind::ALL.into_iter().skip(1) {
+        let changes = BAND.map(|band| (band.kind, kind.value()));
+        bench_distortion(
+            c,
+            &format!("4 bands {}", kind.name()),
+            &changes,
+            false,
+            false,
+        );
+    }
 }
 
 fn devices(c: &mut Criterion) {
@@ -537,6 +614,6 @@ fn drum_machine(c: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20);
-    targets = equalizer, devices
+    targets = equalizer, distortions, devices
 }
 criterion_main!(benches);

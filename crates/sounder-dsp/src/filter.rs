@@ -135,6 +135,20 @@ impl SvfCoefficients {
         Self::from_g(approx::tan_pi(cutoff / sample_rate), k)
     }
 
+    /// Give the gains of the low-pass, band-pass and high-pass outputs as power
+    /// factors at a frequency in Hz, from the coefficients. A curve on the
+    /// window uses it. The band-pass output has the gain 1 / `k` at the cutoff.
+    pub fn powers(&self, hz: f32, sample_rate: f32) -> [f64; 3] {
+        let hz = f64::from(hz.clamp(0.0, 0.499 * sample_rate));
+        let warped = (std::f64::consts::PI * hz / f64::from(sample_rate)).tan();
+        let g = f64::from(self.a2) / f64::from(self.a1);
+        // The analog filter 1 / (s^2 + k s + 1) at s = j w.
+        let w2 = (warped / g).powi(2);
+        let k2 = f64::from(self.k).powi(2);
+        let whole = (1.0 - w2).powi(2) + k2 * w2;
+        [1.0 / whole, w2 / whole, w2 * w2 / whole]
+    }
+
     /// Make the coefficients for the warped cutoff `g` and the damping `k`.
     fn from_g(g: f32, k: f32) -> Self {
         let a1 = 1.0 / (1.0 + g * (g + k));

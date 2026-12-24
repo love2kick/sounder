@@ -5,7 +5,8 @@
 //! [`sounder_dsp::effects::filter::response_db`]). The spectrum of the device
 //! output is behind it while the spectrum display shows the device. The filter
 //! has one handle: drag it left and right for the cutoff, up and down for the
-//! resonance. The EQ has a panel of its own ([`super::eq_panel`]).
+//! resonance. The EQ and the distortion have panels of their own
+//! ([`super::eq_panel`], [`super::distortion_panel`]).
 //! The auto filter shows the curve at the cutoff that the LFO and the
 //! envelope move (while the device plays), else at its base cutoff. The tuner shows the note name and a cents bar.
 //! The loudness meter shows its values, a bar with the target and a reset button.
@@ -41,6 +42,7 @@ pub fn has_curve(kind: DeviceKind) -> bool {
     matches!(
         kind,
         DeviceKind::Eq
+            | DeviceKind::Distortion
             | DeviceKind::Filter
             | DeviceKind::AutoFilter
             | DeviceKind::Spectrum

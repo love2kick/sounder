@@ -54,7 +54,8 @@ pub fn process_or_skip(effect: &mut impl Device, left: &mut [f32], right: &mut [
 mod tests {
     use super::*;
     use crate::effects::{
-        chorus, compressor, echo, eq, filter, glue, overdrive, redux, saturator, utility,
+        chorus, compressor, distortion, echo, eq, filter, glue, overdrive, redux, saturator,
+        utility,
     };
     use crate::param::defaults;
 
@@ -123,6 +124,20 @@ mod tests {
             Box::new(overdrive::Overdrive::new(
                 RATE,
                 &with(&overdrive::PARAMS, &[]),
+            ))
+        });
+        check("distortion", || {
+            let changes = [
+                (distortion::COUNT, 3.0),
+                (distortion::MIX, 0.6),
+                (distortion::BAND[1].kind, distortion::Kind::Slew.value()),
+                (distortion::BAND[2].filter, 1.0),
+                (distortion::BAND[2].bias, 0.5),
+                (distortion::BAND[3].state, distortion::STATE_BYPASS),
+            ];
+            Box::new(distortion::Distortion::new(
+                RATE,
+                &with(&distortion::PARAMS, &changes),
             ))
         });
         check("utility", || {

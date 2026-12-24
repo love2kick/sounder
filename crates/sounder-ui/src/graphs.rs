@@ -76,8 +76,13 @@ pub struct FrequencyPlot<'a> {
     /// The input that the plot takes.
     pub sense: Sense,
     /// The font of the numbers of the grid, or `None` for a grid without
-    /// numbers. The numbers bring the lines for the levels of [`GRID_DB`].
+    /// numbers. The numbers bring the lines for the levels of `levels`.
     pub labels: Option<FontId>,
+    /// The levels in dB with a line and a number.
+    pub levels: &'a [f32],
+    /// The space under the numbers of the frequencies in points, for a
+    /// picture that paints at its bottom.
+    pub foot: f32,
     /// The spectrum behind the curve: the level of the signal in dB (0 dB at
     /// the top) at a frequency and the width of a pixel column as a frequency ratio.
     pub spectrum: Option<&'a dyn Fn(f32, f32) -> f32>,
@@ -96,6 +101,8 @@ impl FrequencyPlot<'_> {
             range_db,
             sense: Sense::hover(),
             labels: None,
+            levels: &GRID_DB,
+            foot: 0.0,
             spectrum: None,
             before: false,
             part: None,
@@ -177,8 +184,8 @@ impl FrequencyPlot<'_> {
         painter.hline(rect.x_range(), axes.y(0.0), line);
         if self.labels.is_some() {
             let faint = Stroke::new(1.0, line.color.gamma_multiply(0.5));
-            for db in GRID_DB.into_iter().filter(|db| *db != 0.0) {
-                painter.hline(rect.x_range(), axes.y(db), faint);
+            for db in self.levels.iter().filter(|db| **db != 0.0) {
+                painter.hline(rect.x_range(), axes.y(*db), faint);
             }
         }
     }
@@ -190,10 +197,10 @@ impl FrequencyPlot<'_> {
         };
         let (rect, color) = (axes.rect, ui.visuals().text_color().gamma_multiply(0.8));
         for (hz, text) in GRID_HZ {
-            let at = pos2(axes.x(hz) + 3.0, rect.bottom() - 1.0);
+            let at = pos2(axes.x(hz) + 3.0, rect.bottom() - 1.0 - self.foot);
             painter.text(at, Align2::LEFT_BOTTOM, text, font.clone(), color);
         }
-        for db in GRID_DB {
+        for &db in self.levels {
             let text = if db == 0.0 {
                 "0".to_owned()
             } else {
@@ -203,6 +210,22 @@ impl FrequencyPlot<'_> {
             painter.text(at, Align2::LEFT_CENTER, text, font.clone(), color);
         }
     }
+}
+
+/// Fill the area between a line and the bottom of `rect`. The points of the
+/// line go from left to right.
+pub fn fill_below(painter: &Painter, rect: Rect, line: &[Pos2], color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    for (n, point) in line.iter().enumerate() {
+        mesh.colored_vertex(point.min(rect.max), color);
+        mesh.colored_vertex(pos2(point.x, rect.bottom()), color);
+        if n > 0 {
+            let first = 2 * n as u32 - 2;
+            mesh.add_triangle(first, first + 1, first + 2);
+            mesh.add_triangle(first + 1, first + 2, first + 3);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 /// Fill the pixel columns of `rect` from the first to the second y position

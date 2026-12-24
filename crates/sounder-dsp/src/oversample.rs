@@ -75,6 +75,30 @@ fn even_sum(even: &[f32; EVEN], newest: f32, newest_first: &[f32]) -> f32 {
     (sums[0] + sums[1]) + (sums[2] + sums[3])
 }
 
+/// Give the taps of the half-band filter: the ones with an even index and the center tap.
+fn half_band_taps() -> ([f32; EVEN], f32) {
+    let center = (TAPS / 2) as f32;
+    let mut taps = [0.0; TAPS];
+    for (i, tap) in taps.iter_mut().enumerate() {
+        let x = i as f32 - center;
+        // A half-band sinc (cutoff at a quarter of the doubled rate) with a Blackman window.
+        let sinc = if x == 0.0 {
+            0.5
+        } else {
+            (PI * x * 0.5).sin() / (PI * x)
+        };
+        let w = 2.0 * PI * i as f32 / (TAPS - 1) as f32;
+        let window = 0.42 - 0.5 * w.cos() + 0.08 * (2.0 * w).cos();
+        *tap = sinc * window;
+    }
+    let sum: f32 = taps.iter().sum();
+    let mut even = [0.0; EVEN];
+    for (j, tap) in even.iter_mut().enumerate() {
+        *tap = taps[2 * j] / sum;
+    }
+    (even, taps[TAPS / 2] / sum)
+}
+
 /// A two times oversampler for one channel.
 ///
 /// The filter is a half-band filter: each second tap is zero, except the
@@ -103,28 +127,10 @@ impl Default for Oversampler2x {
 impl Oversampler2x {
     /// Make an oversampler with an empty history.
     pub fn new() -> Self {
-        let center = (TAPS / 2) as f32;
-        let mut taps = [0.0; TAPS];
-        for (i, tap) in taps.iter_mut().enumerate() {
-            let x = i as f32 - center;
-            // A half-band sinc (cutoff at a quarter of the doubled rate) with a Blackman window.
-            let sinc = if x == 0.0 {
-                0.5
-            } else {
-                (PI * x * 0.5).sin() / (PI * x)
-            };
-            let w = 2.0 * PI * i as f32 / (TAPS - 1) as f32;
-            let window = 0.42 - 0.5 * w.cos() + 0.08 * (2.0 * w).cos();
-            *tap = sinc * window;
-        }
-        let sum: f32 = taps.iter().sum();
-        let mut even = [0.0; EVEN];
-        for (j, tap) in even.iter_mut().enumerate() {
-            *tap = taps[2 * j] / sum;
-        }
+        let (even, center) = half_band_taps();
         Self {
             even,
-            center: taps[TAPS / 2] / sum,
+            center,
             input: History::EMPTY,
             first: History::EMPTY,
             second: History::EMPTY,
@@ -159,6 +165,153 @@ impl Oversampler2x {
         self.input = History::EMPTY;
         self.first = History::EMPTY;
         self.second = History::EMPTY;
+    }
+}
+
+/// The most frames of one call of [`BlockOversampler2x`] and [`FrameDelay`].
+pub const PART: usize = 32;
+
+/// The number of samples that a part needs from before it: the filter less one tap.
+const PAST: usize = EVEN - 1;
+
+/// A two times oversampler for one channel that works on parts of a block.
+///
+/// It has the filter of [`Oversampler2x`] and is about three times as fast:
+/// it calculates one tap for all frames of the part at a time. The output is
+/// the other sample of each pair at the doubled rate, so the delay is
+/// exactly [`LATENCY`] frames, not half a frame less: a [`FrameDelay`] is in
+/// phase with it. The size of the parts does not change the samples.
+#[derive(Debug, Clone, Copy)]
+pub struct BlockOversampler2x {
+    /// The first half of the taps with an even index: the other half is the same.
+    half: [f32; EVEN / 2],
+    center: f32,
+    /// The inputs at the base rate, times 2 for the zero stuffing.
+    input: [f32; PAST + PART],
+    /// The results of the curve for the even samples at the doubled rate.
+    first: [f32; PAST + PART],
+    /// The results of the curve for the odd samples at the doubled rate.
+    second: [f32; PAST + PART],
+}
+
+impl Default for BlockOversampler2x {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BlockOversampler2x {
+    /// Make an oversampler with an empty history.
+    pub fn new() -> Self {
+        let (even, center) = half_band_taps();
+        Self {
+            half: std::array::from_fn(|k| even[k]),
+            center,
+            input: [0.0; PAST + PART],
+            first: [0.0; PAST + PART],
+            second: [0.0; PAST + PART],
+        }
+    }
+
+    /// Run `curve` on a part of at most [`PART`] frames in place. `curve` gets
+    /// the first and the second sample of each pair at the doubled rate and
+    /// changes them in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the part has more than [`PART`] frames.
+    pub fn process(&mut self, part: &mut [f32], curve: impl FnOnce(&mut [f32], &mut [f32])) {
+        let frames = part.len();
+        let new = PAST..PAST + frames;
+        for (x, sample) in self.input[new.clone()].iter_mut().zip(&*part) {
+            *x = 2.0 * sample;
+        }
+        let first = &mut self.first[new.clone()];
+        even_sums(&self.half, &self.input, first);
+        let second = &mut self.second[new];
+        for (y, x) in second.iter_mut().zip(&self.input[PAST - CENTER_DELAY..]) {
+            *y = self.center * x;
+        }
+        curve(first, second);
+        even_sums(&self.half, &self.first, part);
+        for (out, y) in part.iter_mut().zip(&self.second[PAST - CENTER_DELAY - 1..]) {
+            *out += self.center * y;
+        }
+        for history in [&mut self.input, &mut self.first, &mut self.second] {
+            history.copy_within(frames..frames + PAST, 0);
+        }
+    }
+
+    /// Tell if the history holds only silence.
+    pub fn is_clear(&self) -> bool {
+        [&self.input, &self.first, &self.second]
+            .iter()
+            .all(|history| history[..PAST].iter().all(|&x| is_silent(x)))
+    }
+
+    /// Clear the history.
+    pub fn reset(&mut self) {
+        for history in [&mut self.input, &mut self.first, &mut self.second] {
+            history.fill(0.0);
+        }
+    }
+}
+
+/// Give the sum of the even taps with the samples up to each new sample of `history`.
+fn even_sums(half: &[f32; EVEN / 2], history: &[f32; PAST + PART], out: &mut [f32]) {
+    let frames = out.len();
+    out.fill(0.0);
+    for (k, tap) in half.iter().enumerate() {
+        // The taps are symmetric: one product for two samples.
+        let newer = &history[PAST - k..][..frames];
+        let older = &history[k..][..frames];
+        for ((sum, a), b) in out.iter_mut().zip(newer).zip(older) {
+            *sum += tap * (a + b);
+        }
+    }
+}
+
+/// A delay of exactly [`LATENCY`] frames for one channel: the dry path next
+/// to a [`BlockOversampler2x`]. It does not change the samples.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameDelay {
+    samples: [f32; LATENCY + PART],
+}
+
+impl Default for FrameDelay {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FrameDelay {
+    /// Make a delay with an empty history.
+    pub fn new() -> Self {
+        Self {
+            samples: [0.0; LATENCY + PART],
+        }
+    }
+
+    /// Put a part of at most [`PART`] frames in and give the frames that come out.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the part has more than [`PART`] frames.
+    pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
+        let frames = input.len();
+        self.samples[LATENCY..LATENCY + frames].copy_from_slice(input);
+        output.copy_from_slice(&self.samples[..frames]);
+        self.samples.copy_within(frames..frames + LATENCY, 0);
+    }
+
+    /// Tell if the history holds only silence.
+    pub fn is_clear(&self) -> bool {
+        self.samples[..LATENCY].iter().all(|&x| is_silent(x))
+    }
+
+    /// Clear the history.
+    pub fn reset(&mut self) {
+        self.samples.fill(0.0);
     }
 }
 
@@ -270,6 +423,11 @@ mod tests {
 
     /// The direct form of the filter with all taps: the reference for the polyphase form.
     fn direct(input: &[f32], part: impl Fn(f32) -> f32) -> Vec<f32> {
+        direct_at(input, part, 1)
+    }
+
+    /// The direct form that gives sample 0 or 1 of each pair at the doubled rate.
+    fn direct_at(input: &[f32], part: impl Fn(f32) -> f32, sample: usize) -> Vec<f32> {
         let center = (TAPS / 2) as f32;
         let mut taps = [0.0_f64; TAPS];
         for (i, tap) in taps.iter_mut().enumerate() {
@@ -297,7 +455,7 @@ mod tests {
             .map(|m| f64::from(part(fir(&up, m) as f32)))
             .collect();
         (0..input.len())
-            .map(|n| fir(&shaped, 2 * n + 1) as f32)
+            .map(|n| fir(&shaped, 2 * n + sample) as f32)
             .collect()
     }
 
@@ -315,6 +473,60 @@ mod tests {
             .zip(&slow)
             .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
         assert!(error < 2e-6, "{error}");
+    }
+
+    /// The part form has the filter of the direct form, half a frame later,
+    /// for each size of the parts.
+    #[test]
+    fn block_form_gives_the_direct_filter() {
+        let input: Vec<f32> = (0..2_000)
+            .map(|i| 0.8 * (2.0 * PI * 3_100.0 * i as f32 / RATE).sin())
+            .collect();
+        let clip = |x: f32| (4.0 * x).tanh();
+        let run = |size: usize| {
+            let mut over = BlockOversampler2x::new();
+            let mut out = input.clone();
+            for part in out.chunks_mut(size) {
+                over.process(part, |a, b| {
+                    a.iter_mut().chain(b).for_each(|x| *x = clip(*x));
+                });
+            }
+            out
+        };
+        let slow = direct_at(&input, clip, 0);
+        let fast = run(PART);
+        let error = (fast.iter().zip(&slow)).fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(error < 2e-6, "{error}");
+        for size in [1, 7, 31] {
+            assert_eq!(run(size), fast, "{size}");
+        }
+    }
+
+    /// The dry path is the input, and it is in phase with the oversampler: at
+    /// each frequency the two paths differ only in level.
+    #[test]
+    fn frame_delay_is_in_phase_with_the_block_form() {
+        for hz in [100.0, 5_000.0, 15_000.0] {
+            let input: Vec<f32> = (0..9_600)
+                .map(|i| (2.0 * PI * hz * i as f32 / RATE).sin())
+                .collect();
+            let (mut over, mut delay) = (BlockOversampler2x::new(), FrameDelay::new());
+            let mut wet = input.clone();
+            let mut dry = vec![0.0; input.len()];
+            for (wet, out) in wet.chunks_mut(7).zip(dry.chunks_mut(7)) {
+                delay.process(wet, out);
+                over.process(wet, |_, _| {});
+            }
+            assert_eq!(dry[LATENCY..], input[..input.len() - LATENCY]);
+            let level = crate::analysis::rms(&wet[96..]) / crate::analysis::rms(&dry[96..]);
+            for (wet, dry) in wet[96..].iter().zip(&dry[96..]) {
+                assert!((wet - level * dry).abs() < 1e-3, "{hz} Hz: {wet} {dry}");
+            }
+            assert!(!over.is_clear() && !delay.is_clear());
+            over.reset();
+            delay.reset();
+            assert!(over.is_clear() && delay.is_clear());
+        }
     }
 
     #[test]

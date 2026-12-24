@@ -264,7 +264,8 @@ const RACK: Layout = &[
 ];
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
-/// EQ, which has a panel of its own ([`super::eq_panel`]).
+/// EQ and the distortion, which have a panel of their own ([`super::eq_panel`],
+/// [`super::distortion_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Compressor => COMPRESSOR,
@@ -305,7 +306,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::StepModulator => STEP_MODULATOR,
         DeviceKind::RandomModulator => RANDOM_MODULATOR,
         DeviceKind::Patch => PATCH,
-        DeviceKind::Eq | DeviceKind::Plugin => return None,
+        DeviceKind::Eq | DeviceKind::Distortion | DeviceKind::Plugin => return None,
     })
 }
 
@@ -329,6 +330,7 @@ pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
         DeviceKind::TimeShaper => &["Pattern", "Gate", "Mix"],
         DeviceKind::Multiband => &["Low gain", "Mid gain", "High gain"],
         DeviceKind::Saturator | DeviceKind::Overdrive => &["Drive", "Output", "Mix"],
+        DeviceKind::Distortion => &["Band 2 drive", "Output", "Mix"],
         DeviceKind::Redux => &["Bits", "Rate", "Mix"],
         DeviceKind::AutoPan => &["Amount", "Rate"],
         DeviceKind::Chorus | DeviceKind::Phaser => &["Rate", "Amount", "Mix"],

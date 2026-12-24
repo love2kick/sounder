@@ -584,7 +584,12 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Multiband => "Three bands, each with its own compressor",
         DeviceKind::Clipper => "Cuts the peaks at a ceiling, with a hard or a soft knee",
         DeviceKind::Saturator => "Warm or hard drive with four curves",
-        DeviceKind::Overdrive => "Tube-like drive on a frequency band",
+        DeviceKind::Overdrive => {
+            "Simple tube-like drive on one frequency band. For more bands and types: Distortion"
+        }
+        DeviceKind::Distortion => {
+            "Up to 4 bands, each with its own drive, filter, level and pan. For a simple drive: Overdrive"
+        }
         DeviceKind::Redux => "Bit depth and sample rate reduction",
         DeviceKind::AutoFilter => "A filter that an LFO and the input level move",
         DeviceKind::AutoPan => "Moves the sound between the sides, or a tremolo",

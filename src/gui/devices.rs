@@ -539,11 +539,11 @@ fn selection_keys(
     let Some(selected) = panel.selected else {
         return;
     };
-    // The keys of a patch graph or an EQ under the pointer belong to them.
+    // The keys of a patch graph or a picture under the pointer belong to them.
     let ctx = ui.ctx();
     if ctx.egui_wants_keyboard_input()
         || super::patch_editor::has_keys(ctx)
-        || super::eq_panel::has_keys(ctx)
+        || super::large_view::has_keys(ctx)
     {
         return;
     }
@@ -1024,6 +1024,10 @@ pub(crate) fn device_box(
     }
     if device.kind == sounder_engine::DeviceKind::Eq {
         super::eq_panel::show(ui, controller, device, false, actions);
+        return;
+    }
+    if device.kind == sounder_engine::DeviceKind::Distortion {
+        super::distortion_panel::show(ui, controller, device, false, actions);
         return;
     }
     if curves::has_curve(device.kind) {

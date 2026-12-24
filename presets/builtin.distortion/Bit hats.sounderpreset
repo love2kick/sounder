@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Bit hats",
+    state: Some("U3BsaXQgMSA9IDIwMDAKQmFuZCAxIHR5cGUgPSAwCkJhbmQgMiB0eXBlID0gNwpCYW5kIDIgZHJpdmUgPSA2CkJhbmQgMiBzaGFwZSA9IDAuNgo="),
+)

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Drum crunch",
+    state: Some("QmFuZHMgPSAyClNwbGl0IDEgPSAxMjAKU3BsaXQgMiA9IDMwMDAKQmFuZCAxIHR5cGUgPSAwCkJhbmQgMiB0eXBlID0gMgpCYW5kIDIgZHJpdmUgPSAxNApCYW5kIDMgdHlwZSA9IDEKQmFuZCAzIGRyaXZlID0gOApCYW5kIDMgZmlsdGVyID0gMQpCYW5kIDMgY3V0b2ZmID0gOTAwMApCYW5kIDMgbGV2ZWwgPSAtMgo="),
+)

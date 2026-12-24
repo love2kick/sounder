@@ -715,7 +715,7 @@ machine, the Sounder synths and automation (`sounder_dsp::silence`):
   and without the skip. "Silence" is a level under 1e-30 (-600 dB): some
   filters end in a cycle of the smallest numbers and never reach 0.
 - **Devices** (`Device::skip_silence`): EQ, Filter, Saturator, Overdrive,
-  Compressor, Glue, Redux, Chorus, Delay and Utility. The device chain skips
+  Distortion, Compressor, Glue, Redux, Chorus, Delay and Utility. The device chain skips
   a device if its input is silence, its bypass does not move, it has no
   side-chain and the device agrees. This works in tracks, returns, the master
   and racks. All other devices run in silence.
@@ -835,6 +835,19 @@ limit: a first test with `alsa:null` (a device that never waits) got
   or a new graph ends it. The panel (`src/gui/eq_panel.rs`) and the large view (`src/gui/large_view.rs`)
   use one function. The spectrum before the EQ is the spectrum after it minus the curve. Thus the
   device has no second queue.
+- The Distortion (`sounder_dsp::effects::distortion`) divides the signal with Linkwitz-Riley filters of
+  the 4th order (`effects::crossover`). A band that a split does not touch goes through the all-pass
+  filter of this split. Thus the bands and the dry signal have the same phase. A band runs its curve at the
+  double rate (`BlockOversampler2x`: exactly 15 whole frames of delay), its filter, its level and its
+  pan. Dry paths are exact copies (`FrameDelay`). A band that is clean, off or not in use does not run the
+  oversampler. Values move in lines of 32 frames, and a change of a type, a filter, a state or the number
+  of bands is a cross-fade. The gain that keeps the level comes from the RMS of a sine through the curve.
+  `distortion::Response` gives the picture from the same coefficients and curves.
+- `distortion::SOLO` and `distortion::WATCH` are not parameters. `Controller::solo_distortion_band` and
+  `watch_distortion_band` send them, and no project has them. The watched band gives its level in
+  `Device::display_value`. A new graph can have a new instance, so the controller sends the band again
+  if no level comes. `split_distortion_band` and `remove_distortion_band` move the values of
+  the bands above to their new number in one undo step (`src/controller/distortion.rs`).
 - The graphs of the devices use the common parts of `sounder-ui`: `graphs::FrequencyPlot` and
   `handle` (the box of a handle, its text, the drag and the wheel).
 - Loudness (`sounder_dsp::loudness::LoudnessMeter`, ITU-R BS.1770-4, EBU R 128,
@@ -1771,6 +1784,8 @@ the test program `sounder-plugin-host`.
   change. The frequencies of the points now go from 20 Hz to 20 kHz. A modulator, a MIDI controller and
   a mapped key move a value as a part of its range, so `migrate` sets `old_ranges` on an EQ if one of them moves a
   frequency: `model_params` then gives the old limits. A version 31 build cannot open a version 32 file.
+- Version 33 (phase 165) adds the device `Distortion`. An older file does not change. A version 32
+  build cannot open a version 33 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -1918,6 +1933,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/gui/curves.rs`   | Response curve of the filters with its handle, spectrum and tuner displays |
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
+| `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy, solo and watch a band |
 | `src/gui/large_view.rs` | The large window of a device panel |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot and envelope graph |
 | `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text, drag and wheel |
@@ -1996,6 +2012,8 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |
 | `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: four curves, 2x oversampling |
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
+| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs` | Distortion with up to 4 bands: the bands, and the curves of its 10 types |
+| `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
 | `crates/sounder-dsp/src/effects/redux.rs` | Bit depth and sample rate reduction |
 | `crates/sounder-dsp/src/effects/auto_filter.rs` | Filter with LFO and envelope follower, tempo sync |
 | `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan and tremolo, tempo sync |

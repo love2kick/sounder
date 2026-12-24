@@ -57,6 +57,11 @@ pub fn device(kind: DeviceKind) -> Usual {
             ("Mix", "amount"),
         ],
         DeviceKind::Overdrive => &[("Drive", "dirt"), ("Tone", "brightness"), ("Mix", "amount")],
+        DeviceKind::Distortion => &[
+            ("Band 2 drive", "dirt"),
+            ("Mix", "amount"),
+            ("Output", "loudness"),
+        ],
         DeviceKind::Redux => &[("Mix", "amount"), ("Rate", "roughness"), ("Bits", "noise")],
         DeviceKind::Chorus => &[("Mix", "amount"), ("Amount", "depth"), ("Rate", "speed")],
         DeviceKind::Phaser => &[("Mix", "amount"), ("Amount", "depth"), ("Rate", "speed")],

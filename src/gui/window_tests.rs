@@ -28,6 +28,7 @@ mod automation_chooser;
 mod automation_lanes;
 mod cells;
 mod clip_envelope;
+mod distortion_panel;
 mod edge_scroll;
 mod eq_panel;
 mod grid_play;

@@ -28,6 +28,7 @@ mod control_lane;
 mod curves;
 mod detail;
 mod devices;
+mod distortion_panel;
 mod dnd;
 mod drums;
 mod edge_scroll;
@@ -3910,6 +3911,7 @@ impl eframe::App for SounderApp {
         }
         large_view::show(&ctx, &controller, &mut actions);
         eq_panel::end_listening(&ctx, &controller, &mut actions);
+        distortion_panel::end_solo(&ctx, &controller, &mut actions);
         self.help_window(&ctx, &controller, &mut actions, &mut file_request);
         self.palette(&ctx, &mut controller, &mut actions, &mut file_request);
         if let Some(choice) = self.automation_start.take() {

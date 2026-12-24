@@ -44,6 +44,7 @@ mod clips;
 pub mod compare;
 mod control;
 mod devices;
+pub mod distortion;
 mod drop_plan;
 mod drums;
 mod edits;
@@ -243,6 +244,8 @@ pub struct Controller {
     settings: EngineSettings,
     /// The start of a new EQ and the point that the user listens to.
     eq: eq::EqState,
+    /// The band of a distortion that sounds alone and the one whose level the window shows.
+    distortion: distortion::DistortionState,
     /// The mix: tracks, return tracks, master. A new render graph comes from it.
     project: Project,
     audio: Option<RunningAudio>,
@@ -362,6 +365,7 @@ impl Controller {
             request,
             settings: EngineSettings::default(),
             eq: eq::EqState::default(),
+            distortion: distortion::DistortionState::default(),
             project: Project::new(),
             audio: None,
             peak: 0.0,

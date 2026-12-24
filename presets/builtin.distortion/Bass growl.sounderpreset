@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Bass growl",
+    state: Some("QmFuZHMgPSAyClNwbGl0IDEgPSAxMTAKU3BsaXQgMiA9IDkwMApCYW5kIDEgdHlwZSA9IDAKQmFuZCAyIHR5cGUgPSA1CkJhbmQgMiBkcml2ZSA9IDE4CkJhbmQgMiBzaGFwZSA9IDAuMwpCYW5kIDMgdHlwZSA9IDQKQmFuZCAzIGRyaXZlID0gMjAKQmFuZCAzIGZpbHRlciA9IDEKQmFuZCAzIGN1dG9mZiA9IDUwMDAKQmFuZCAzIGxldmVsID0gLTYK"),
+)

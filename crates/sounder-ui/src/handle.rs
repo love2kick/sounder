@@ -64,6 +64,31 @@ pub fn drag_step(ui: &Ui, response: &Response) -> Vec2 {
     response.drag_delta() * if fine { FINE } else { 1.0 }
 }
 
+/// The ID of the place of a handle during its drag in the egui memory.
+fn place_id(response: &Response) -> egui::Id {
+    response.id.with("drag place")
+}
+
+/// Give the new place of a handle at `at` that the user drags, or `None` if
+/// the pointer does not move. The place has no limits: a handle that waits at
+/// the edge of its picture moves again when the pointer comes back to it.
+pub fn drag_place(ui: &Ui, response: &Response, at: Pos2) -> Option<Pos2> {
+    let id = place_id(response);
+    let stored = ui.data(|d| d.get_temp::<Pos2>(id));
+    let starts = response.drag_started();
+    let from = (stored.filter(|_| !starts)).unwrap_or_else(|| at + drag_lead(ui, response));
+    let step = drag_step(ui, response);
+    let place = from + step;
+    ui.data_mut(|d| d.insert_temp(id, place));
+    (starts || step != Vec2::ZERO).then_some(place)
+}
+
+/// Set the place of a dragged handle that stays at `at`, for example while
+/// the drag changes another value.
+pub fn keep_place(ui: &Ui, response: &Response, at: Pos2) {
+    ui.data_mut(|d| d.insert_temp(place_id(response), at));
+}
+
 /// Take the movement of the mouse wheel over `response` in points, up is more
 /// than 0. Shift gives fine steps. The panel around it does not scroll.
 pub fn take_wheel(ui: &Ui, response: &Response) -> f32 {

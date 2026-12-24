@@ -58,6 +58,10 @@ The documentation uses these terms. Each term has one meaning.
 | Pre-fader  | Before the volume, pan, mute and solo of a channel.                     |
 | Post-fader | After the volume, pan, mute and solo of a channel.                      |
 | Latency    | The delay of a device in frames.                                        |
+| Band       | A part of the frequency range that a device processes on its own. The bands of the Distortion have numbers, from the low to the high frequencies. |
+| Split      | The frequency between two bands next to each other. |
+| Type (distortion) | The curve that a band of the Distortion uses, for example Soft, Hard or Fold. |
+| Transfer curve | The output level for each input level of a device. |
 | Device chain | The devices of a channel, in signal order.                            |
 | Effect     | A device that changes or shows a signal, for example an EQ, a compressor, a delay or a tuner. |
 | Bypass     | The state of a device that is off: the signal goes around it.           |

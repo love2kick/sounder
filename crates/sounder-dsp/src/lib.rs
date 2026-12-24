@@ -50,6 +50,7 @@ pub use effects::chorus::Chorus;
 pub use effects::clipper::Clipper;
 pub use effects::compressor::Compressor;
 pub use effects::convolution::Convolution;
+pub use effects::distortion::Distortion;
 pub use effects::echo::Echo;
 pub use effects::ensemble::Ensemble;
 pub use effects::eq::Eq;

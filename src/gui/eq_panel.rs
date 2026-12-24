@@ -61,27 +61,6 @@ const NO_POINT: &str = "There is no point here. Click Add, or double-click the p
 /// The reason why the gain of a cut or a notch is dim.
 const NO_GAIN: &str = "This type has no gain. Drag the handle up for more Q.";
 
-/// A drag of a handle. It lives in the egui memory until the release.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Drag {
-    point: usize,
-    /// The place of the handle without the limits of the picture.
-    at: Pos2,
-}
-
-/// The ID of the pass in which the pointer was on a panel.
-fn hover_id() -> Id {
-    Id::unique("eq panel hover")
-}
-
-/// Tell if the pointer was on an EQ panel in the last frame: then Delete and
-/// the arrow keys belong to the point, not to the device or the view.
-pub fn has_keys(ctx: &Context) -> bool {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data(|d| d.get_temp::<u64>(hover_id()))
-        .is_some_and(|last| last + 1 >= pass)
-}
-
 /// End the listening when no mouse button is down. The window calls it in each
 /// frame: the button to listen can go away while the user holds it.
 pub fn end_listening(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
@@ -121,12 +100,8 @@ pub fn show(
         panel.picture(ui, vec2(width, height), actions);
         panel.controls(ui, actions);
     });
-    if ui.rect_contains_pointer(shown.response.rect) {
-        let pass = ui.ctx().cumulative_pass_nr();
-        ui.data_mut(|d| d.insert_temp(hover_id(), pass));
-        if !ui.ctx().egui_wants_keyboard_input() {
-            panel.keys(ui, actions);
-        }
+    if large_view::takes_keys(ui, shown.response.rect) {
+        panel.keys(ui, actions);
     }
 }
 
@@ -487,36 +462,25 @@ impl Panel<'_> {
         (n, at): (usize, Pos2),
         actions: &mut Vec<Action>,
     ) {
-        let id = self.part_id("drag", 0);
-        let stored = ui.data(|d| d.get_temp::<Drag>(id));
-        let mut drag = match stored.filter(|d| d.point == n && !response.drag_started()) {
-            Some(drag) => drag,
-            None => Drag {
-                point: n,
-                at: at + handle::drag_lead(ui, response),
-            },
-        };
-        let step = handle::drag_step(ui, response);
         if ui.input(|i| i.modifiers.alt) {
             // The handle stays: only the quality changes.
+            let step = handle::drag_step(ui, response);
             if step.y != 0.0 {
                 actions.push(self.turn_q(n, -step.y));
             }
-            drag.at = at;
-        } else if step != Vec2::ZERO || response.drag_started() {
-            drag.at += step;
+            handle::keep_place(ui, response, at);
+        } else if let Some(at) = handle::drag_place(ui, response, at) {
             let (place, kind) = (POINT[n], self.kind(n));
-            let level = axes.db(drag.at.y);
+            let level = axes.db(at.y);
             let second = if kind.has_gain() {
                 (place.gain, level)
             } else {
                 (place.q, kind.q_at_level(level))
             };
-            let changes = [(place.freq, axes.hz(drag.at.x)), second]
+            let changes = [(place.freq, axes.hz(at.x)), second]
                 .map(|(index, value)| (index, self.infos[index].clamp(value)));
             actions.push(Action::DeviceParams(self.id(), changes.to_vec()));
         }
-        ui.data_mut(|d| d.insert_temp(id, drag));
     }
 
     fn handle_hint(&self, n: usize) -> String {

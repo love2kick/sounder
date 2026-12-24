@@ -557,6 +557,16 @@ pub enum Action {
     AddEqPoint(DeviceId, f32, f32),
     /// Listen to a point of an EQ (from 0), or to the full sound.
     ListenEqPoint(Option<(DeviceId, usize)>),
+    /// Split the band of a distortion at a frequency in Hz.
+    SplitBand(DeviceId, f32),
+    /// Remove a band (from 0) of a distortion.
+    RemoveBand(DeviceId, usize),
+    /// Copy the values of a band (from 0) of a distortion to its other bands.
+    CopyBand(DeviceId, usize),
+    /// Let a band of a distortion (from 0) sound alone, or all bands.
+    SoloBand(Option<(DeviceId, usize)>),
+    /// Show the level of a band of a distortion (from 0).
+    WatchBand(DeviceId, usize),
     /// Set the number of points of a new EQ (3 or 5) in the settings.
     EqStartPoints(usize),
     /// Show the spectrum of the output of a device, or of no device.
@@ -1398,6 +1408,13 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.add_eq_point(id, hz, gain)?;
         }
         Action::ListenEqPoint(point) => controller.listen_eq_point(point),
+        Action::SplitBand(id, hz) => {
+            controller.split_distortion_band(id, hz)?;
+        }
+        Action::RemoveBand(id, band) => controller.remove_distortion_band(id, band)?,
+        Action::CopyBand(id, band) => controller.copy_distortion_band(id, band)?,
+        Action::SoloBand(band) => controller.solo_distortion_band(band),
+        Action::WatchBand(id, band) => controller.watch_distortion_band((id, band)),
         Action::EqStartPoints(points) => controller.set_eq_start_points(points),
         Action::Scope(device) => controller.set_scope(device),
         Action::SetNotes(clip, notes, label) => controller.set_notes(clip, notes, &label)?,

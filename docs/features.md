@@ -34,7 +34,8 @@ works inside.
   Mod kit. Sounder Patch is a modular patch system for instruments and
   effects.
 - **Effects**: EQ with up to 8 points on a picture, compressor, glue compressor, multiband compressor,
-  limiter, gate, clipper, saturator, overdrive, redux, filters, auto filter, auto pan,
+  limiter, gate, clipper, saturator, overdrive,
+  distortion with up to 4 bands on a picture, redux, filters, auto filter, auto pan,
   chorus and ensemble, phaser and flanger, delays, grain delay, filter delay,
   beat repeat, time shaper, reverb, convolution reverb, vocoder, spectrum analyzer, tuner
   and utility. MIDI effects and modulators (LFO, envelope follower, steps,

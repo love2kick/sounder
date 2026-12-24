@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Broken speaker",
+    state: Some("QmFuZHMgPSAwCkJhbmQgMSB0eXBlID0gOApCYW5kIDEgZHJpdmUgPSAyMApCYW5kIDEgc2hhcGUgPSAwLjQKQmFuZCAxIGZpbHRlciA9IDMKQmFuZCAxIGN1dG9mZiA9IDEwMDAKQmFuZCAxIHJlc29uYW5jZSA9IDAuNwo="),
+)

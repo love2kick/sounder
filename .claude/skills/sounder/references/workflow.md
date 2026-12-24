@@ -182,6 +182,13 @@ written here.
   `Point 6 gain`, `Point 6 Q` and `Point 6 type` (`Bell`, `Low cut 24`, `Notch`),
   then `Point 6 state` to `On`. `None` removes a point. The old names (`Low gain`,
   `Mid 1 freq`, `High gain`) are the points 1 to 4: on a new EQ, point 4 is a bell.
+- A new Distortion (`effect:distortion`) has 2 bands with a split at 150 Hz: band 1 is
+  `Clean`, band 2 is `Soft` with a drive of 12 dB. `Bands` (1 to 4) sets the number,
+  `Split 1` to `Split 3` the frequencies. Each band has `Band 2 type` (`Clean`, `Soft`,
+  `Tube`, `Hard`, `Fuzz`, `Fold`, `Rectify`, `Crush`, `Cross`, `Slew`), `drive`, `shape`,
+  `bias`, `filter`, `cutoff`, `resonance`, `level`, `pan`, `mix` and `state`. The level stays
+  almost the same when the drive changes, so set the sound with the drive and the
+  loudness with the level. Keep the low band `Clean` for a firm low end.
 - `mod_route` `settings` takes the shape of `synth_patch_read`
   (`"mode": "Free"`, `points` as a list of objects).
 - `automation_write` takes the value texts of `param_set` (`200 Hz`, a step
