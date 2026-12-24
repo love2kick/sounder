@@ -1,0 +1,164 @@
+//! The skip of silence: silent tracks do nearly no work while the song plays.
+//!
+//! A device or an instrument without a voice and without a tail does not run
+//! its frame loop: [`Device::skip_silence`](crate::Device::skip_silence) and
+//! [`Instrument::skip_silence_frames`](crate::Instrument::skip_silence_frames)
+//! move only the parts that run on (LFO phases, envelopes, ramps). The sound
+//! is the same, bit for bit, as with the loop. [`set_skips`] turns the skip
+//! off, so a test can compare both.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::Device;
+
+/// Tells if the program skips silence.
+static SKIPS: AtomicBool = AtomicBool::new(true);
+
+/// The level below which a sample and a filter state count as silence
+/// (-600 dB): it cannot change a sample of a sound. With flush-to-zero, some
+/// filters never reach 0. They end in a cycle of the smallest numbers (1e-38).
+const TINY: f32 = 1e-30;
+
+/// Tell if a sample or a state is silence (below -600 dB).
+#[inline]
+pub fn is_silent(x: f32) -> bool {
+    x.abs() < TINY
+}
+
+/// Tell if silent devices and instruments skip their frame loop.
+pub fn skips() -> bool {
+    SKIPS.load(Ordering::Relaxed)
+}
+
+/// Turn the skip of silence on or off for the whole process. It is on at the
+/// start. Only tests and measurements turn it off: the sound is the same.
+pub fn set_skips(on: bool) {
+    SKIPS.store(on, Ordering::Relaxed);
+}
+
+/// Tell if all frames are silence. A sound ends the test at its first frame.
+pub fn is_silence(frames: &[(f32, f32)]) -> bool {
+    frames.iter().all(|f| is_silent(f.0) && is_silent(f.1))
+}
+
+/// Process a block of an effect in place, or skip it if the block is
+/// silence and the effect has no tail. The result is the same.
+pub fn process_or_skip(effect: &mut impl Device, left: &mut [f32], right: &mut [f32]) {
+    let silent = skips() && left.iter().chain(right.iter()).all(|&x| is_silent(x));
+    if !silent || !effect.skip_silence(left.len()) {
+        effect.process_block(left, right);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effects::{
+        chorus, compressor, echo, eq, filter, glue, overdrive, redux, saturator, utility,
+    };
+    use crate::param::defaults;
+
+    const RATE: f32 = 48_000.0;
+    const BLOCK: usize = 256;
+
+    /// Run a burst, a long silence and a burst through two copies of a
+    /// device: one skips the silence that it can. The samples must be the
+    /// same, and the device must skip a part of the silence.
+    fn check(name: &str, make: impl Fn() -> Box<dyn Device>) {
+        sounder_core::denormal::flush_denormals();
+        let (mut full, mut skipping) = (make(), make());
+        let mut skipped = 0;
+        let blocks = 48_000 * 12 / BLOCK;
+        for block in 0..blocks {
+            let sounds = block < 40 || block > blocks - 40;
+            let mut a = [(0.0, 0.0); BLOCK];
+            if sounds {
+                for (n, frame) in a.iter_mut().enumerate() {
+                    let x = ((block * BLOCK + n) as f32 * 0.031).sin();
+                    *frame = (0.8 * x, 0.5 * x * x);
+                }
+            }
+            if block == blocks / 2 {
+                // A change in the silence.
+                full.set_param(1, 0.4);
+                skipping.set_param(1, 0.4);
+            }
+            let mut b = a;
+            full.process_frames(&mut a);
+            if is_silence(&b) && skipping.skip_silence(BLOCK) {
+                skipped += 1;
+            } else {
+                skipping.process_frames(&mut b);
+            }
+            for (n, (a, b)) in a.iter().zip(&b).enumerate() {
+                let same = |a: f32, b: f32| a == b || is_silent(a) && is_silent(b);
+                assert!(
+                    same(a.0, b.0) && same(a.1, b.1),
+                    "{name}, block {block}, frame {n}: {a:?} {b:?}"
+                );
+            }
+        }
+        assert!(skipped > blocks / 3, "{name} skipped only {skipped} blocks");
+    }
+
+    #[test]
+    fn a_skip_of_silence_keeps_the_samples_of_each_effect() {
+        let with = |list: &[crate::ParamInfo], changes: &[(usize, f32)]| {
+            let mut params = defaults(list);
+            for (index, value) in changes {
+                params[*index] = *value;
+            }
+            params
+        };
+        check("eq", || {
+            Box::new(eq::Eq::new(RATE, &with(&eq::PARAMS, &[(1, 6.0)])))
+        });
+        check("saturator", || {
+            Box::new(saturator::Saturator::new(
+                RATE,
+                &with(&saturator::PARAMS, &[(3, 0.5)]),
+            ))
+        });
+        check("overdrive", || {
+            Box::new(overdrive::Overdrive::new(
+                RATE,
+                &with(&overdrive::PARAMS, &[]),
+            ))
+        });
+        check("utility", || {
+            Box::new(utility::Utility::new(RATE, &with(&utility::PARAMS, &[])))
+        });
+        check("filter", || {
+            Box::new(filter::FilterEffect::new(RATE, &with(&filter::PARAMS, &[])))
+        });
+        check("compressor", || {
+            let changes = [
+                (compressor::THRESHOLD, -30.0),
+                (compressor::LOOKAHEAD, 0.004),
+            ];
+            Box::new(compressor::Compressor::new(
+                RATE,
+                &with(&compressor::PARAMS, &changes),
+            ))
+        });
+        check("glue", || {
+            Box::new(glue::Glue::new(RATE, &with(&glue::PARAMS, &[(0, -30.0)])))
+        });
+        check("redux", || {
+            Box::new(redux::Redux::new(
+                RATE,
+                &with(&redux::PARAMS, &[(1, 9_000.0), (2, 0.7)]),
+            ))
+        });
+        check("chorus", || {
+            Box::new(chorus::Chorus::new(
+                RATE,
+                &with(&chorus::PARAMS, &[(chorus::FEEDBACK, 0.4)]),
+            ))
+        });
+        check("echo", || {
+            let changes = [(echo::SYNC, 0.0), (echo::TIME, 0.05), (echo::FEEDBACK, 0.2)];
+            Box::new(echo::Echo::new(RATE, &with(&echo::PARAMS, &changes)))
+        });
+    }
+}

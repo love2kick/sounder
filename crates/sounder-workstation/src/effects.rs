@@ -197,6 +197,18 @@ impl EffectSlot {
         }
     }
 
+    /// Skip `frames` frames of silence if the effect has no tail (see
+    /// [`Device::skip_silence`]).
+    fn skip_silence(&mut self, frames: usize) -> bool {
+        match self.kind {
+            Kind::Off => true,
+            Kind::Delay => self.echo.skip_silence(frames),
+            Kind::Chorus | Kind::Flanger => self.chorus[0].skip_silence(frames),
+            // Long tails and filters without a test for silence.
+            _ => false,
+        }
+    }
+
     /// Clear the tails and the filter memory.
     pub fn reset(&mut self) {
         self.reverb.reset();
@@ -226,6 +238,36 @@ pub fn process_pair(
     } else {
         let one = slots[0].process(left, right);
         slots[1].process(one.0, one.1)
+    }
+}
+
+/// Process blocks of silence through two effect slots, with the result of
+/// [`process_pair`] for each frame. `left` and `right` hold silence.
+pub fn process_pair_silence(
+    slots: &mut [EffectSlot; 2],
+    parallel: bool,
+    left: &mut [f32],
+    right: &mut [f32],
+) {
+    let frames = left.len();
+    let [one, two] = slots;
+    // Only the first slots without a tail skip: a tail goes through the next slot.
+    let first = one.skip_silence(frames);
+    let second = (first || parallel) && two.skip_silence(frames);
+    if first && second {
+        return;
+    }
+    for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+        let input = (*l, *r);
+        let wet = if first { input } else { one.process(*l, *r) };
+        (*l, *r) = match (parallel, second) {
+            (_, true) => wet,
+            (false, false) => two.process(wet.0, wet.1),
+            (true, false) => {
+                let two = two.process(input.0, input.1);
+                (wet.0 + two.0 - input.0, wet.1 + two.1 - input.1)
+            }
+        };
     }
 }
 

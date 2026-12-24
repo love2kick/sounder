@@ -50,6 +50,7 @@ use std::time::Instant;
 use rtrb::Producer;
 use sounder_core::midi::{BEND_CENTER, ControlKind, MidiEvent, NoteOffsets};
 use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TempoTimeline, TimeSignature};
+use sounder_dsp::silence::{self, is_silence};
 use sounder_dsp::{
     DelayLine, DrumMachine, ExternalInstrument, Instrument, Sampler, SamplerZone, SmoothedValue,
     Synth, Synth2, TransportInfo,
@@ -2704,6 +2705,11 @@ impl TrackNode {
                     end += 1;
                 }
                 self.clip_frames(start + 1..end, context);
+            } else if self.part_is_empty(start, automated, context) {
+                while end < frames && !self.part_ends_at(end, automated, context) {
+                    end += 1;
+                }
+                self.empty_frames(start + 1..end, context);
             } else {
                 while end < frames && !self.part_ends_at(end, automated, context) {
                     self.source_frame(end, &mut next_input, context);
@@ -2743,7 +2749,9 @@ impl TrackNode {
             if let Some(tap) = self.taps[1].get_mut(start..end) {
                 tap.copy_from_slice(&self.chain[start..end]);
             }
-            if self.channel_settled() {
+            if self.channel_is_silent(start..end) {
+                self.silent_part(start..end, context);
+            } else if self.channel_settled() {
                 self.channel_part(start..end, context);
             } else {
                 for frame in start..end {
@@ -2901,6 +2909,90 @@ impl TrackNode {
         if let Some(ahead) = last {
             self.session
                 .advance(&ahead, (input.grid, input.bar_origin), input.signature);
+        }
+    }
+
+    /// Tell if no clip, note or input reaches the frames after frame `start`
+    /// up to the end of its part: only the instrument can still sound there.
+    ///
+    /// Frame `start` itself went through [`TrackNode::source_frame`], so the
+    /// clips that ended before it gave their note ends.
+    fn part_is_empty(&self, start: usize, automated: bool, context: &TrackContext<'_>) -> bool {
+        let transports = &context.input.transports[start..];
+        let first = &transports[0];
+        if !(silence::skips()
+            && self.players.is_empty()
+            && self.midi_fx.is_empty()
+            && self.repeat.is_idle()
+            && self.pad_len == 0
+            && self.notes.events().is_empty()
+            && self.track_midi.is_empty()
+            && context.input.midi_in.is_empty()
+            && self.ext_in.is_empty()
+            && self.source_delay.frames() == 0
+            && self.device_input.is_none()
+            && !self.instrument_input
+            && self.session.is_idle())
+        {
+            return false;
+        }
+        let from = context.ahead(first).position;
+        // The quick test for a track that plays: it does not look at each frame.
+        if !(self.midi_players.iter())
+            .all(|(_, p)| p.is_quiet() && (!first.playing || !p.reaches(from, from)))
+        {
+            return false;
+        }
+        let len = (1..transports.len().min(MAX_BLOCK - start))
+            .find(|n| self.part_ends_at(start + n, automated, context))
+            .unwrap_or(transports.len().min(MAX_BLOCK - start));
+        let rest = &transports[..len];
+        if rest.iter().any(|t| t.playing != first.playing) {
+            return false;
+        }
+        let last = context.ahead(&rest[len - 1]);
+        // One frame of ticks after the last frame, for the rounding.
+        let to = last.position + 1.0 / last.samples_per_tick;
+        !first.playing
+            || to >= from && !(self.midi_players.iter()).any(|(_, player)| player.reaches(from, to))
+    }
+
+    /// Make the input of the device chain for `frames` of a part without
+    /// clips, notes and inputs (see [`TrackNode::part_is_empty`]), with the same
+    /// result as [`TrackNode::source_frame`] for each frame.
+    fn empty_frames(&mut self, frames: std::ops::Range<usize>, context: &TrackContext<'_>) {
+        if frames.is_empty() {
+            return;
+        }
+        let input = context.input;
+        // The idle session lane takes the last frame only, like `clip_frames`.
+        let ahead = context.ahead(&input.transports[frames.end - 1]);
+        self.session
+            .advance(&ahead, (input.grid, input.bar_origin), input.signature);
+        self.chain[frames.clone()].fill((0.0, 0.0));
+        let count = self.aux_delays.len();
+        if !self.aux.is_empty() {
+            self.aux[frames.start * count..frames.end * count].fill((0.0, 0.0));
+        }
+        // `render_instrument` adds an instrument that renders in slices.
+        let skipped = self.slicing
+            || self.instrument.as_mut().is_none_or(|node| {
+                renders_blocks(node.kind) && node.instrument.skip_silence_frames(frames.len())
+            });
+        if skipped {
+            return;
+        }
+        for frame in frames {
+            let Some(node) = &mut self.instrument else {
+                return;
+            };
+            let output = if self.aux.is_empty() {
+                node.instrument.next_frame()
+            } else {
+                let aux = &mut self.aux[frame * count..(frame + 1) * count];
+                node.instrument.next_frame_aux(aux)
+            };
+            self.mix_source(frame, (0.0, 0.0), output, context);
         }
     }
 
@@ -3098,6 +3190,16 @@ impl TrackNode {
             node.instrument
                 .next_frames(&mut self.instrument_out[from..to]);
         }
+        // Silence without a clip, an input or a scope: `chain` stays silence.
+        if self.instrument_scope.is_none()
+            && self.source_delay.frames() == 0
+            && self.ext_in.is_empty()
+            && self.device_input.is_none()
+            && is_silence(&self.instrument_out[from..to])
+            && is_silence(&self.chain[from..to])
+        {
+            return;
+        }
         for frame in from..to {
             self.mix_source(
                 frame,
@@ -3150,20 +3252,53 @@ impl TrackNode {
         self.chain[frame] = (left, right);
     }
 
+    /// Tell if `frames` of the device chain output and of the separate outputs
+    /// are exact silence, and the delays of the channel hold only silence.
+    fn channel_is_silent(&self, frames: std::ops::Range<usize>) -> bool {
+        let count = self.aux_delays.len();
+        silence::skips()
+            && is_silence(&self.chain[frames.clone()])
+            && (self.aux.is_empty()
+                || is_silence(&self.aux[frames.start * count..frames.end * count]))
+            && !self.channel_moves()
+            && self.compensation.is_clear()
+            && self.direct.is_clear()
+            && self.send_delays.0.is_clear()
+            && self.send_delays.1.is_clear()
+            && self.aux_delays.iter().all(DelayLine::is_clear)
+    }
+
+    /// Give the silence of `frames` to the outputs of the channel (see
+    /// [`TrackNode::channel_is_silent`]).
+    fn silent_part(&mut self, frames: std::ops::Range<usize>, context: &TrackContext<'_>) {
+        let returns = context.returns;
+        self.strip.skip_silence(frames.len());
+        self.direct_out[frames.clone()].fill((0.0, 0.0));
+        self.send_out[frames.start * returns..frames.end * returns].fill((0.0, 0.0));
+        if let Some(tap) = self.taps[2].get_mut(frames) {
+            tap.fill((0.0, 0.0));
+        }
+    }
+
+    /// Tell if a gain of the channel or of a send moves.
+    fn channel_moves(&self) -> bool {
+        self.strip.is_moving()
+            || (self.crossfade != Crossfade::None && self.crossfade_gain.is_moving())
+            || self
+                .sends
+                .iter()
+                .any(|s| s.level.is_moving() || s.auto.as_ref().is_some_and(Automated::is_moving))
+    }
+
     /// Tell if the channel of the track gives the same gains in each frame
     /// and has no delay: then [`TrackNode::channel_part`] processes a part.
     fn channel_settled(&self) -> bool {
-        !self.strip.is_moving()
-            && (self.crossfade == Crossfade::None || !self.crossfade_gain.is_moving())
+        !self.channel_moves()
             && self.compensation.frames() == 0
             && self.direct.frames() == 0
             && self.send_delays.0.frames() == 0
             && self.send_delays.1.frames() == 0
             && self.aux.is_empty()
-            && !self
-                .sends
-                .iter()
-                .any(|s| s.level.is_moving() || s.auto.as_ref().is_some_and(Automated::is_moving))
     }
 
     /// Process `frames` of the device chain output through a settled channel

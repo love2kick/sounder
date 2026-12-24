@@ -43,6 +43,12 @@ impl DelayLine {
         }
     }
 
+    /// Tell if the delay holds only silence: silence in then gives silence
+    /// out and changes nothing.
+    pub fn is_clear(&self) -> bool {
+        crate::silence::is_silence(&self.buffer)
+    }
+
     /// Put one frame in and give the frame from `frames` frames before.
     pub fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         if self.buffer.is_empty() {

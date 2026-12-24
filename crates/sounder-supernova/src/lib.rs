@@ -36,6 +36,7 @@ use std::f32::consts::FRAC_PI_4;
 
 use sounder_dsp::effects::{chorus, echo};
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
+use sounder_dsp::silence::{self, process_or_skip};
 use sounder_dsp::synth2::insert::{
     self, INSERT_TYPES, InsertFrame, InsertKind, InsertSide, InsertValues,
 };
@@ -1192,6 +1193,56 @@ impl SupernovaEngine {
         self.voices.iter().all(|v| !v.active)
     }
 
+    /// Tell if no voice sounds and the arpeggiator cannot start one.
+    fn is_idle(&self) -> bool {
+        silence::skips() && self.silent() && (!self.arp_on() || self.arp.is_idle(&self.keys))
+    }
+
+    /// Render the frames from `first` of a control block without a voice, with
+    /// the same result as the voice path: the LFOs, the ramps and the effects
+    /// run on. `transport` is the transport at frame 0 of the render call.
+    fn render_idle(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        first: usize,
+        transport: &TransportInfo,
+    ) {
+        let v = &self.effective;
+        let rate = self.sample_rate;
+        let frames = left.len();
+        if self.arp_on() {
+            self.arp.restart();
+        }
+        // Without a voice nothing reads the LFO values before the last frame:
+        // the phases move on without the slow wave functions.
+        let last = (first + frames - 1) as u32;
+        let time = transport.advanced(last);
+        let shape1 = LfoShape::from_step(v[index::LFO1_SHAPE]);
+        let sync1 = lfo::sync_beats(v[index::LFO1_SYNC]);
+        let sync2 = lfo::sync_beats(v[index::LFO2_SYNC]);
+        let (rate1, rate2) = (v[index::LFO1_RATE], v[index::LFO2_RATE]);
+        let skipped = first as u32..last;
+        self.lfo1
+            .skip(skipped.clone(), rate1, sync1, transport, rate);
+        self.lfo2.skip(skipped, rate2, sync2, transport, rate);
+        self.lfo_values = [
+            self.lfo1.next_value(shape1, rate1, sync1, &time, rate),
+            self.lfo2
+                .next_value(LfoShape::Sine, rate2, sync2, &time, rate),
+        ];
+        self.cutoff.skip(frames);
+        self.volume.skip(frames);
+        left.fill(0.0);
+        right.fill(0.0);
+        if v[index::CHORUS_MIX] > 0.0 {
+            process_or_skip(&mut self.chorus, left, right);
+        }
+        if v[index::DELAY_MIX] > 0.0 {
+            process_or_skip(&mut self.delay, left, right);
+        }
+    }
+
     fn tone_mode(&self) -> ToneMode {
         ToneMode::from_step(self.values[index::TONE_MODE])
     }
@@ -1986,6 +2037,16 @@ impl SynthEngine for SupernovaEngine {
             self.update_motion(&block, end - start);
             self.update_kit(&block, end - start);
             self.delay.set_tempo(block.tempo);
+            if self.is_idle() {
+                self.render_idle(
+                    &mut left[start..end],
+                    &mut right[start..end],
+                    start,
+                    transport,
+                );
+                start = end;
+                continue;
+            }
             let v = self.effective;
             let settings = self.block_settings();
             self.update_voice_parts(&settings, end - start);
@@ -1999,9 +2060,6 @@ impl SynthEngine for SupernovaEngine {
             let mut now = [FrameValues::default(); CONTROL_FRAMES];
             let mut gains = [0.0; CONTROL_FRAMES];
             let mut sums = [(0.0, 0.0); CONTROL_FRAMES];
-            // Without a voice nothing reads the LFO values before the last
-            // frame: the phases move on without the slow wave functions.
-            let idle = arp.mode == ArpMode::Off && self.silent();
             // The voices render the slices between the notes of the arpeggiator.
             let mut first = 0;
             for frame in 0..frames {
@@ -2021,13 +2079,6 @@ impl SynthEngine for SupernovaEngine {
                             ArpEvent::Release => self.release_arp_note(),
                         }
                     }
-                }
-                if idle && frame + 1 < frames {
-                    self.lfo1.advance(v[index::LFO1_RATE], sync1, &time, rate);
-                    self.lfo2.advance(v[index::LFO2_RATE], sync2, &time, rate);
-                    self.cutoff.next_value();
-                    self.volume.next_value();
-                    continue;
                 }
                 now[frame] = FrameValues {
                     lfo1: self

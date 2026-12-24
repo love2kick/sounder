@@ -901,6 +901,14 @@ impl Instrument for DrumMachine {
         }
     }
 
+    fn skip_silence_frames(&mut self, frames: usize) -> bool {
+        let silent = self.voices.iter().all(|v| v.amp.is_idle());
+        if silent {
+            self.volume.skip(frames);
+        }
+        silent
+    }
+
     fn next_frame(&mut self) -> (f32, f32) {
         self.render(None, None)
     }
@@ -1043,6 +1051,23 @@ mod tests {
 
     fn render(machine: &mut DrumMachine, frames: usize) -> (Vec<f32>, Vec<f32>) {
         (0..frames).map(|_| machine.next_frame()).unzip()
+    }
+
+    #[test]
+    fn only_a_machine_without_a_voice_skips_frames() {
+        let (mut full, mut skipping) = (tone_machine(0.1), tone_machine(0.1));
+        for machine in [&mut full, &mut skipping] {
+            machine.note_on(36, 127);
+            assert!(!machine.skip_silence_frames(64));
+            render(machine, 48_000);
+            // The volume moves in the silence.
+            machine.set_param(VOLUME, -9.0);
+        }
+        render(&mut full, 64);
+        assert!(skipping.skip_silence_frames(64));
+        full.note_on(36, 127);
+        skipping.note_on(36, 127);
+        assert_eq!(render(&mut full, 2_000), render(&mut skipping, 2_000));
     }
 
     #[test]

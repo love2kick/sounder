@@ -4,6 +4,7 @@ use super::{FractionalDelay, Ramps, flush_tiny, mix};
 use crate::device::Device;
 use crate::lfo::{Lfo, LfoShape};
 use crate::param::{ParamInfo, Unit};
+use crate::silence::is_silence;
 use crate::transport::TransportInfo;
 
 /// The parameter index of the LFO rate.
@@ -54,6 +55,20 @@ impl Chorus {
 }
 
 impl Device for Chorus {
+    fn skip_silence(&mut self, frames: usize) -> bool {
+        let silent = self.ramps.is_idle()
+            && is_silence(&[self.feedback])
+            && self.lines.iter().all(FractionalDelay::is_clear);
+        if silent {
+            let rate = self.ramps.get(RATE);
+            let transport = TransportInfo::default();
+            for lfo in &mut self.lfos {
+                lfo.skip(0..frames as u32, rate, None, &transport, self.rate);
+            }
+        }
+        silent
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
     }

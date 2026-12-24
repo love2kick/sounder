@@ -89,6 +89,17 @@ impl Compressor {
         self.release = coefficient(self.ramps.target(RELEASE));
     }
 
+    /// Move the gain reduction one frame to `target`.
+    fn follow(&mut self, target: f32) {
+        // More reduction follows the attack time, less reduction the release time.
+        let coefficient = if target < self.reduction {
+            self.attack
+        } else {
+            self.release
+        };
+        self.reduction = target + coefficient * (self.reduction - target);
+    }
+
     /// Give the wanted gain reduction in dB for a level in dB (soft knee).
     fn target_reduction(&self, level: f32) -> f32 {
         let threshold = self.ramps.get(THRESHOLD);
@@ -113,6 +124,22 @@ impl Device for Compressor {
         self.reduction.abs() < 1e-5
     }
 
+    fn skip_silence(&mut self, frames: usize) -> bool {
+        let silent = self.ramps.is_idle()
+            && self.side.is_none()
+            && self.target_reduction(FLOOR_DB) == 0.0
+            && self.lookahead.is_clear();
+        if silent {
+            for _ in 0..frames {
+                if self.reduction == 0.0 {
+                    break;
+                }
+                self.follow(0.0);
+            }
+        }
+        silent
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         // The lookahead is fixed: a change needs a new device (the latency changes).
         if index != LOOKAHEAD && self.ramps.set(index, value) && matches!(index, ATTACK | RELEASE) {
@@ -130,14 +157,7 @@ impl Device for Compressor {
         } else {
             FLOOR_DB
         };
-        let target = self.target_reduction(level);
-        // More reduction follows the attack time, less reduction the release time.
-        let coefficient = if target < self.reduction {
-            self.attack
-        } else {
-            self.release
-        };
-        self.reduction = target + coefficient * (self.reduction - target);
+        self.follow(self.target_reduction(level));
 
         let dry = self.lookahead.process(left, right);
         let db = self.reduction + self.ramps.get(MAKEUP);

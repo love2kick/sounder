@@ -143,6 +143,10 @@ impl Device for Eq {
         true
     }
 
+    fn skip_silence(&mut self, _frames: usize) -> bool {
+        self.ramps.is_idle() && self.bands.iter().all(Biquad::is_clear)
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         if self.ramps.set(index, value) && index == OUTPUT {
             self.output = db_to_gain(self.ramps.get(OUTPUT));

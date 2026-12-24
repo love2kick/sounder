@@ -104,6 +104,19 @@ impl Echo {
 }
 
 impl Device for Echo {
+    fn skip_silence(&mut self, _frames: usize) -> bool {
+        let cuts = (self.ramps.get(LOW_CUT), self.ramps.get(HIGH_CUT));
+        self.ramps.is_idle()
+            && self.delay.is_still()
+            && cuts == self.cuts
+            && self.line.is_clear()
+            && self
+                .low_cut
+                .iter()
+                .chain(&self.high_cut)
+                .all(OnePole::is_clear)
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         if self.ramps.set(index, value) && matches!(index, SYNC | TIME) {
             self.delay.set_target(self.target_frames());

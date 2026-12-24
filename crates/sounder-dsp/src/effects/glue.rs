@@ -138,6 +138,16 @@ impl Glue {
         reduction.max(-self.ramps.get(RANGE))
     }
 
+    /// Move the fast and the slow reduction one frame to `target`.
+    fn follow(&mut self, target: f32) {
+        self.reduction.0 = follow(self.reduction.0, target, self.attack, self.release.0);
+        self.reduction.1 = if self.is_auto() {
+            follow(self.reduction.1, target, self.slow_attack, self.release.1)
+        } else {
+            0.0
+        };
+    }
+
     fn total(&self) -> f32 {
         self.reduction.0.min(self.reduction.1)
     }
@@ -150,6 +160,20 @@ fn follow(current: f32, target: f32, attack: f32, release: f32) -> f32 {
 }
 
 impl Device for Glue {
+    fn skip_silence(&mut self, frames: usize) -> bool {
+        let silent =
+            self.ramps.is_idle() && self.side.is_none() && self.target(level_db(0.0)) == 0.0;
+        if silent {
+            for _ in 0..frames {
+                if self.reduction == (0.0, 0.0) {
+                    break;
+                }
+                self.follow(0.0);
+            }
+        }
+        silent
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         if self.ramps.set(index, value) && matches!(index, ATTACK | RELEASE) {
             self.update_times();
@@ -160,12 +184,7 @@ impl Device for Glue {
         self.ramps.advance();
         let (side_left, side_right) = self.side.take().unwrap_or((left, right));
         let target = self.target(level_db(side_left.abs().max(side_right.abs())));
-        self.reduction.0 = follow(self.reduction.0, target, self.attack, self.release.0);
-        self.reduction.1 = if self.is_auto() {
-            follow(self.reduction.1, target, self.slow_attack, self.release.1)
-        } else {
-            0.0
-        };
+        self.follow(target);
         let gain = db_to_gain(self.total() + self.ramps.get(MAKEUP));
         let mut wet = (left * gain, right * gain);
         if self.ramps.get(SOFT_CLIP) >= 0.5 {

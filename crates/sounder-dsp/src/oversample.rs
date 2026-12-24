@@ -6,6 +6,8 @@
 
 use std::f32::consts::PI;
 
+use crate::silence::is_silent;
+
 /// The number of filter taps. Odd, so the filter has a center tap.
 pub const TAPS: usize = 31;
 
@@ -45,6 +47,11 @@ impl<const N: usize> History<N> {
         let flat = self.samples.as_flattened_mut();
         flat[self.position] = sample;
         flat[self.position + N] = sample;
+    }
+
+    /// Tell if all samples are silence: too small to change a sample of a sound.
+    fn is_clear(&self) -> bool {
+        self.last().iter().all(|&x| is_silent(x))
     }
 
     /// Give the last `N` samples: index 0 is the newest.
@@ -142,6 +149,11 @@ impl Oversampler2x {
             + self.center * self.first.last()[CENTER_DELAY]
     }
 
+    /// Tell if the history holds only silence.
+    pub fn is_clear(&self) -> bool {
+        self.input.is_clear() && self.first.is_clear() && self.second.is_clear()
+    }
+
     /// Clear the history.
     pub fn reset(&mut self) {
         self.input = History::EMPTY;
@@ -207,6 +219,11 @@ impl DryDelay {
             dot(&self.taps, first.last()),
             dot(&self.taps, second.last()),
         )
+    }
+
+    /// Tell if the history holds only silence.
+    pub fn is_clear(&self) -> bool {
+        self.history.iter().all(History::is_clear)
     }
 
     /// Clear the history.

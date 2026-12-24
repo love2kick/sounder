@@ -68,6 +68,14 @@ impl SmoothedValue {
         self.current
     }
 
+    /// Move `frames` samples along the ramp, like `frames` calls of
+    /// [`SmoothedValue::next_value`].
+    pub fn skip(&mut self, frames: usize) {
+        for _ in 0..frames.min(self.remaining as usize) {
+            self.next_value();
+        }
+    }
+
     /// The current value.
     pub fn current(&self) -> f32 {
         self.current
@@ -81,6 +89,12 @@ impl SmoothedValue {
     /// Tell if a ramp is in progress.
     pub fn is_smoothing(&self) -> bool {
         self.remaining > 0
+    }
+
+    /// Tell if the next samples give the current value, bit for bit: no ramp
+    /// runs, or a ramp to the same value (a parameter was set again).
+    pub fn is_still(&self) -> bool {
+        self.remaining == 0 || (self.step == 0.0 && self.current == self.target)
     }
 
     /// Tell if the value changes in the next samples: a ramp runs and the
@@ -102,6 +116,33 @@ mod tests {
         assert_eq!(ramp, [0.25, 0.5, 0.75, 1.0]);
         assert!(!value.is_smoothing());
         assert_eq!(value.next_value(), 1.0);
+    }
+
+    #[test]
+    fn a_skip_moves_like_single_samples() {
+        for frames in [0, 1, 3, 4, 9] {
+            let mut single = SmoothedValue::new(0.1, 4);
+            single.set_target(0.7);
+            let mut skipped = single;
+            for _ in 0..frames {
+                single.next_value();
+            }
+            skipped.skip(frames);
+            assert_eq!(skipped.current().to_bits(), single.current().to_bits());
+            assert_eq!(skipped.is_smoothing(), single.is_smoothing());
+        }
+    }
+
+    #[test]
+    fn a_ramp_to_the_same_value_is_still() {
+        let mut value = SmoothedValue::new(0.5, 4);
+        assert!(value.is_still());
+        value.set_target(0.5);
+        assert!(value.is_still());
+        value.set_target(0.6);
+        assert!(!value.is_still());
+        value.skip(4);
+        assert!(value.is_still());
     }
 
     #[test]

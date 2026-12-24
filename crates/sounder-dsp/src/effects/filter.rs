@@ -96,6 +96,10 @@ impl Device for FilterEffect {
         true
     }
 
+    fn skip_silence(&mut self, _frames: usize) -> bool {
+        self.ramps.is_idle() && self.fade >= 1.0 && self.filters.iter().all(Svf::is_clear)
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
         let kind = self.ramps.get(TYPE) as usize;

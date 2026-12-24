@@ -109,6 +109,17 @@ pub trait Instrument: Device {
         self.next_frame()
     }
 
+    /// Move over `frames` frames without a call for each frame, and give `true`,
+    /// if the instrument makes exact silence in all of them (no voice plays).
+    ///
+    /// The state is then the same, bit for bit, as after the calls of
+    /// [`Instrument::next_frame`]. Else the instrument gives `false` and
+    /// changes nothing. The default is `false`.
+    fn skip_silence_frames(&mut self, frames: usize) -> bool {
+        let _ = frames;
+        false
+    }
+
     /// Add the output of the frames since the last call to `out`, one entry
     /// for each frame. Only an instrument that processes in blocks (a rack)
     /// uses it: its [`Instrument::next_frame`] gives silence and keeps the

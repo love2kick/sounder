@@ -27,6 +27,7 @@ pub mod pan;
 pub mod param;
 pub mod rack;
 pub mod sampler;
+pub mod silence;
 pub mod smoothed;
 pub mod synth;
 pub mod synth2;

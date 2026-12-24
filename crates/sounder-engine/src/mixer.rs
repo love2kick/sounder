@@ -37,6 +37,11 @@ impl Meter {
         self.count += 1;
     }
 
+    /// Add `frames` frames of silence.
+    fn add_silence(&mut self, frames: usize) {
+        self.count += frames as u32;
+    }
+
     /// Give the levels since the last call and start a new interval.
     pub(crate) fn take(&mut self) -> MeterLevels {
         let count = f64::from(self.count.max(1));
@@ -245,6 +250,12 @@ impl ChannelStrip {
         }
     }
 
+    /// Pass `frames` frames of silence while no value moves: only the meter
+    /// takes them.
+    pub(crate) fn skip_silence(&mut self, frames: usize) {
+        self.meter.add_silence(frames);
+    }
+
     /// Tell if a value of the channel moves: the volume, the pan, the mute fade
     /// or their automation. A channel that does not move gives the same gain
     /// in each frame.
@@ -292,6 +303,20 @@ mod tests {
             out = strip.process(0.5, 0.5).1;
         }
         out
+    }
+
+    #[test]
+    fn skipped_silence_counts_in_the_meter() {
+        let (mut full, mut skipped) = (Meter::default(), Meter::default());
+        for meter in [&mut full, &mut skipped] {
+            meter.add(0.5, 0.25);
+        }
+        for _ in 0..99 {
+            full.add(0.0, 0.0);
+        }
+        skipped.add_silence(99);
+        let (full, skipped) = (full.take(), skipped.take());
+        assert_eq!((full.peak, full.rms), (skipped.peak, skipped.rms));
     }
 
     #[test]

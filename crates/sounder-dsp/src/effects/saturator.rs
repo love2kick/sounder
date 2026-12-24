@@ -83,6 +83,16 @@ impl Device for Saturator {
         true
     }
 
+    fn skip_silence(&mut self, _frames: usize) -> bool {
+        // A mono input runs only the left oversampler.
+        let used = if self.mono { 1 } else { 2 };
+        self.ramps.is_idle()
+            && self.oversamplers[..used]
+                .iter()
+                .all(Oversampler2x::is_clear)
+            && self.dry.is_clear()
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
     }

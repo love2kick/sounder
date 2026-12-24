@@ -8,6 +8,7 @@
 use super::{Ramps, mix};
 use crate::device::Device;
 use crate::param::{ParamInfo, Unit};
+use crate::silence::is_silence;
 
 /// The parameter index of the bit depth.
 pub const BITS: usize = 0;
@@ -49,6 +50,19 @@ impl Redux {
         }
     }
 
+    /// Move the hold clock one frame. A new period holds the input.
+    fn hold(&mut self, left: f32, right: f32) {
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+            self.held = (left, right);
+            let jitter = self.ramps.get(JITTER);
+            if jitter > 0.0 {
+                self.phase -= jitter * self.random() * 0.5;
+            }
+        }
+        self.phase += (self.ramps.get(RATE) / self.rate).min(1.0);
+    }
+
     /// Give a random value from 0 to 1 (xorshift).
     fn random(&mut self) -> f32 {
         self.seed ^= self.seed << 13;
@@ -65,21 +79,24 @@ fn quantize(x: f32, bits: f32) -> f32 {
 }
 
 impl Device for Redux {
+    fn skip_silence(&mut self, frames: usize) -> bool {
+        let silent = self.ramps.is_idle() && is_silence(&[self.held]);
+        if silent {
+            // The hold clock and its jitter run on.
+            for _ in 0..frames {
+                self.hold(0.0, 0.0);
+            }
+        }
+        silent
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         self.ramps.advance();
-        if self.phase >= 1.0 {
-            self.phase -= 1.0;
-            self.held = (left, right);
-            let jitter = self.ramps.get(JITTER);
-            if jitter > 0.0 {
-                self.phase -= jitter * self.random() * 0.5;
-            }
-        }
-        self.phase += (self.ramps.get(RATE) / self.rate).min(1.0);
+        self.hold(left, right);
         let bits = self.ramps.get(BITS);
         let wet = (quantize(self.held.0, bits), quantize(self.held.1, bits));
         mix((left, right), wet, self.ramps.get(MIX))

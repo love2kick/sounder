@@ -19,6 +19,7 @@ use sounder_dsp::effects::{
 };
 use sounder_dsp::loudness::Loudness;
 use sounder_dsp::modulator;
+use sounder_dsp::silence;
 use sounder_dsp::{
     AutoFilter, AutoPan, BeatRepeat, Clipper, Compressor, Convolution, DelayLine, Device, Echo,
     Ensemble, EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue, GrainDelay,
@@ -537,7 +538,19 @@ impl DeviceChain {
         self.side_position = self.side_position.wrapping_add(frames.len());
         for node in &mut self.nodes {
             let mut peak = node.meter.peak;
+            // Silence in and no tail: the result and the state are the same as
+            // with the calls (see `Device::skip_silence`).
+            let quiet = silence::skips()
+                && node.side.is_none()
+                && !node.active.is_smoothing()
+                && silence::is_silence(frames)
+                && node.dry.is_clear();
+            let skipped = match &mut node.device {
+                Processor::Device(device) => quiet && device.skip_silence(frames.len()),
+                Processor::Rack(_) => false,
+            };
             match &mut node.device {
+                _ if skipped => {}
                 Processor::Device(device) if node.side.is_none() && !node.active.is_smoothing() => {
                     // The bypass does not move: the device takes the whole part.
                     if node.active.current() >= 1.0 {

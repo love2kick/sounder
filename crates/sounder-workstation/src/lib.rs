@@ -37,13 +37,14 @@ use std::sync::Arc;
 
 use sounder_core::zones::{ZONES_WORD, decode_zones};
 use sounder_dsp::filter::{FILTER_TYPES, FilterKind, FilterUnit};
+use sounder_dsp::silence;
 use sounder_dsp::{Adsr, Lfo, LfoShape, TransportInfo, constant_power_pan};
 use sounder_modkit::{Kit, Source, SourceValues};
 use sounder_synths::kit::KitVoices;
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{Expression, StateData, SynthDef, SynthEngine, db_to_gain};
 
-use crate::effects::{EFFECT_TYPES, EffectSlot, ROUTINGS, process_pair};
+use crate::effects::{EFFECT_TYPES, EffectSlot, ROUTINGS, process_pair, process_pair_silence};
 use crate::programs::{PROGRAMS, TIMBRE_STEPS};
 use crate::samples::{
     SAMPLE_STEPS, Sample, SampleBank, SamplePlayer, USER_SAMPLE, UserBank, shared_bank,
@@ -1211,10 +1212,15 @@ impl SynthEngine for Engine {
             transport,
             values: &self.values,
         };
+        let sounds = self.voices.iter().any(|voice| voice.active);
         for (slot, voice) in self.voices.iter_mut().enumerate() {
             if voice.active {
                 Self::render_voice(slot, voice, &mut self.kit, &context, left, right);
             }
+        }
+        if silence::skips() && !sounds {
+            process_pair_silence(&mut self.effects, self.parallel, left, right);
+            return;
         }
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             (*l, *r) = process_pair(&mut self.effects, self.parallel, *l, *r);

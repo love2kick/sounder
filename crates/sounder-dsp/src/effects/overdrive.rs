@@ -57,6 +57,17 @@ struct Channel {
     oversampler: Oversampler2x,
 }
 
+impl Channel {
+    /// Tell if all filters hold silence.
+    fn is_clear(&self) -> bool {
+        self.low_cut.is_clear()
+            && self.high_cut.is_clear()
+            && self.tone.is_clear()
+            && self.dc.is_clear()
+            && self.oversampler.is_clear()
+    }
+}
+
 /// The overdrive.
 #[derive(Debug, Clone)]
 pub struct Overdrive {
@@ -116,6 +127,14 @@ impl Device for Overdrive {
         // The filters decay to silence: the engine skips blocks only after
         // silence longer than the latency of the device.
         true
+    }
+
+    fn skip_silence(&mut self, _frames: usize) -> bool {
+        // A mono input runs only the left channel.
+        let used = if self.mono { 1 } else { 2 };
+        self.ramps.is_idle()
+            && self.channels[..used].iter().all(Channel::is_clear)
+            && self.dry.is_clear()
     }
 
     fn set_param(&mut self, index: usize, value: f32) {

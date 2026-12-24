@@ -744,6 +744,24 @@ impl Instrument for Rack {
         (0.0, 0.0)
     }
 
+    /// Only a drum machine without a sounding voice skips: the frames of the
+    /// pad chains and of the main output are then silence.
+    fn skip_silence_frames(&mut self, frames: usize) -> bool {
+        let Source::Drums(machine) = &mut self.source else {
+            return false;
+        };
+        let end = self.frames + frames;
+        if end > MAX_BLOCK || !machine.skip_silence_frames(frames) {
+            return false;
+        }
+        for chain in &mut self.chains {
+            chain.buffer[self.frames..end].fill((0.0, 0.0));
+        }
+        self.input[self.frames..end].fill((0.0, 0.0));
+        self.frames = end;
+        true
+    }
+
     fn render_block(&mut self, out: &mut [(f32, f32)]) {
         let count = self.frames.min(out.len());
         self.frames = 0;
@@ -1086,6 +1104,37 @@ mod tests {
             hit(&mut rack);
         }
         assert_eq!(hit(&mut rack), 0.0);
+    }
+
+    #[test]
+    fn a_silent_drum_machine_skips_the_rest_of_the_block() {
+        use sounder_dsp::drums::{OUTPUT, pad_param, params};
+        let play = |skips: bool| {
+            let mut values = defaults(params());
+            values[pad_param(0, OUTPUT)] = 1.0;
+            let machine = DrumMachine::new(RATE as f32, &values, std::array::from_fn(|_| None));
+            let chains = vec![vec![utility(1, -6.0)]];
+            let mut rack = Rack::drums(machine, &chains, RATE, &mut NoPlugins);
+            let (mut samples, mut skipped) = (Vec::new(), 0);
+            for block in 0..600 {
+                if block == 0 || block == 590 {
+                    rack.note_on(36, 127);
+                }
+                rack.next_frame();
+                if skips && rack.skip_silence_frames(MAX_BLOCK - 1) {
+                    skipped += 1;
+                } else {
+                    (1..MAX_BLOCK).for_each(|_| _ = rack.next_frame());
+                }
+                let mut out = [(0.0, 0.0); MAX_BLOCK];
+                rack.render_block(&mut out);
+                samples.extend(out);
+            }
+            (samples, skipped)
+        };
+        let ((full, _), (skipping, skipped)) = (play(false), play(true));
+        assert!(skipped > 100, "{skipped}");
+        assert!(full == skipping);
     }
 
     #[test]

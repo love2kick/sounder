@@ -202,6 +202,12 @@ impl Arpeggiator {
         self.count = 0;
     }
 
+    /// Tell if the arpeggiator has nothing to do: no key is held and no note
+    /// sounds. Then [`Arpeggiator::next_event`] only restarts it.
+    pub fn is_idle(&self, keys: &HeldKeys) -> bool {
+        keys.is_empty() && !self.sounding
+    }
+
     /// Move one frame and give the event of this frame, if there is one.
     ///
     /// `beats` is the song position in quarter notes if the transport plays.
@@ -312,6 +318,28 @@ mod tests {
         assert_eq!(held.chosen(Priority::Last).map(|k| k.0), Some(48));
         held.press(60, 0.5);
         assert_eq!(held.in_order(), &[(48, 1.0), (60, 0.5)]);
+    }
+
+    #[test]
+    fn an_arpeggiator_is_idle_without_a_key_and_a_note() {
+        let mut arp = Arpeggiator::default();
+        let settings = ArpSettings {
+            mode: ArpMode::Up,
+            step_beats: 0.25,
+            octaves: 1,
+            swing: 0.0,
+            gate: 0.5,
+        };
+        assert!(arp.is_idle(&keys(&[])));
+        assert!(!arp.is_idle(&keys(&[60])));
+        assert!(
+            arp.next_event(&keys(&[60]), &settings, None, STEP)
+                .is_some()
+        );
+        // The key is up, but the note needs its release.
+        assert!(!arp.is_idle(&keys(&[])));
+        assert!(arp.next_event(&keys(&[]), &settings, None, STEP).is_some());
+        assert!(arp.is_idle(&keys(&[])));
     }
 
     /// One step is 64 frames: exact in binary floating point.

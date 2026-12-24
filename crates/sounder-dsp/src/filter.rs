@@ -10,6 +10,7 @@
 use std::f32::consts::PI;
 
 use crate::approx;
+use crate::silence::is_silent;
 
 pub mod kind;
 mod more;
@@ -57,6 +58,11 @@ impl Svf {
     /// Clear the state.
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Tell if the state is silence: too small to change a sample of a sound.
+    pub fn is_clear(&self) -> bool {
+        is_silent(self.ic1) && is_silent(self.ic2)
     }
 
     /// Filter one sample. Give the low-pass output.

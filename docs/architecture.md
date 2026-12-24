@@ -703,9 +703,34 @@ Phase 128 made the synths cheaper with the same samples to the bit:
 - **A track with a plugin instrument does not sleep.** The free LFO of a synth
   adds its increment to the phase in each frame, the plugin blocks of 64 frames
   count from the start of the processor, and the chorus and the echo of a synth
-  move in silence. A skip of blocks would change the samples after it. The render
-  without a voice is the exact way: about 8 µs for a block of 512 frames
-  (Supernova), under 0.1 % of a core.
+  move in silence. A sleep of the track would change the samples after it. Its
+  parts skip the silence instead (phase 161).
+
+Phase 161 made silent tracks cheap while the song plays, also with the drum
+machine, the Sounder synths and automation (`sounder_dsp::silence`):
+
+- **What it skips.** A part without a voice and without a tail does not run its
+  frame loop. It moves only the state that runs on: LFO phases, envelopes,
+  ramps, the clock of Redux. A sound has the same samples, bit for bit, with
+  and without the skip. "Silence" is a level under 1e-30 (-600 dB): some
+  filters end in a cycle of the smallest numbers and never reach 0.
+- **Devices** (`Device::skip_silence`): EQ, Filter, Saturator, Overdrive,
+  Compressor, Glue, Redux, Chorus, Delay and Utility. The device chain skips
+  a device if its input is silence, its bypass does not move, it has no
+  side-chain and the device agrees. This works in tracks, returns, the master
+  and racks. All other devices run in silence.
+- **Instruments**: the drum machine (`Instrument::skip_silence_frames`) and the
+  five Sounder synths. The host still calls a plugin in each block, so nothing
+  changes for plugin processes and for plugins of other makers. In
+  Workstation, only the insert effects Delay, Chorus and Flanger skip.
+- **The track**: a part without clips, notes and inputs does not run the loop of
+  the source, and silence does not run the loop of the channel.
+- `silence::set_skips(false)` turns the skip off for tests and measurements. The
+  test `crates/sounder-plugin/tests/silence.rs` compares both ways for each synth.
+
+A new device that can be silent returns `true` from `skip_silence` only if its
+state is then the same as after the calls. Add it to the test in
+`crates/sounder-dsp/src/silence.rs`.
 
 ## Real-time priority
 

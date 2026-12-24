@@ -33,6 +33,7 @@ pub mod osc;
 use sounder_dsp::approx;
 use sounder_dsp::filter::{FILTER_TYPES, FilterKind, FilterUnit};
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
+use sounder_dsp::silence;
 use sounder_dsp::{Adsr, Oversampler2x, SmoothedValue, TransportInfo};
 use sounder_modkit::{Kit, Source, SourceValues};
 use sounder_synths::kit::KitVoices;
@@ -1116,21 +1117,32 @@ impl SynthEngine for MonoEngine {
         let mut settings = Settings::new(&v, &self.expression);
         let mut lfos = [0.0; 2];
         // Only the arpeggiator and the sequencer start a note inside the call.
-        let idle = !self.active && !seq_on && arp.mode == ArpMode::Off;
+        let arp_idle = arp.mode == ArpMode::Off || self.arp.is_idle(&self.keys);
+        // Without a key the sequencer waits, if it does not play on in the song.
+        let seq_idle = self.keys.is_empty()
+            && self.values[index::SEQ_HOLD] < 0.5
+            && self.sequencer.step().is_none();
+        let idle = if seq_on { seq_idle } else { arp_idle };
+        if silence::skips() && !self.active && idle {
+            if !seq_on && arp.mode != ArpMode::Off {
+                self.arp.restart();
+            }
+            // Nothing reads the LFO values: the phases move on without the
+            // slow wave functions.
+            let frames = 0..left.len() as u32;
+            let (rate1, rate2) = (v[index::LFO1_RATE], v[index::LFO2_RATE]);
+            self.lfo1
+                .skip(frames.clone(), rate1, settings.sync1, transport, rate);
+            self.lfo2
+                .skip(frames, rate2, settings.sync2, transport, rate);
+            self.cutoff.skip(left.len());
+            self.volume.skip(left.len());
+            left.fill(0.0);
+            right.fill(0.0);
+            return;
+        }
         for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let now = transport.advanced(frame as u32);
-            if idle {
-                // Nothing reads the LFO values: the phases move on without
-                // the slow wave functions.
-                self.lfo1
-                    .advance(v[index::LFO1_RATE], settings.sync1, &now, rate);
-                self.lfo2
-                    .advance(v[index::LFO2_RATE], settings.sync2, &now, rate);
-                self.cutoff.next_value();
-                self.volume.next_value();
-                (*l, *r) = (0.0, 0.0);
-                continue;
-            }
             if seq_on {
                 self.run_sequencer(&now);
             } else if arp.mode != ArpMode::Off {

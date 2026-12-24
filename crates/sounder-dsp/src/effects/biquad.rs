@@ -136,6 +136,14 @@ impl Biquad {
         (10.0 * power.log10()) as f32
     }
 
+    /// Tell if the filter memory is silence.
+    pub fn is_clear(&self) -> bool {
+        self.state
+            .as_flattened()
+            .iter()
+            .all(|&z| crate::silence::is_silent(z))
+    }
+
     /// Clear the filter memory.
     pub fn reset(&mut self) {
         self.state = [[0.0; 2]; 2];

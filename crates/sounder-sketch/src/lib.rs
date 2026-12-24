@@ -7,6 +7,7 @@
 
 use sounder_dsp::effects::chorus;
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
+use sounder_dsp::silence::{self, process_or_skip};
 use sounder_dsp::{
     Adsr, Chorus, Device, SmoothedValue, Svf, TransportInfo, WaveOscillator, Waveform,
 };
@@ -380,6 +381,22 @@ impl SynthEngine for SketchEngine {
         let vibrato_depth = self.expression.modulation * v[index::VIBRATO];
         let resonance = v[index::RESONANCE];
         let chorus_on = v[index::CHORUS] > 0.0;
+        if silence::skips() && self.voices.iter().all(|voice| !voice.active) {
+            // Only the LFOs, the ramps and the chorus run on.
+            let frames = 0..left.len() as u32;
+            self.lfo
+                .skip(frames.clone(), v[index::LFO_RATE], sync, transport, rate);
+            self.vibrato
+                .skip(frames, VIBRATO_RATE, None, transport, rate);
+            self.cutoff.skip(left.len());
+            self.volume.skip(left.len());
+            left.fill(0.0);
+            right.fill(0.0);
+            if chorus_on {
+                process_or_skip(&mut self.chorus, left, right);
+            }
+            return;
+        }
         for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let now = transport.advanced(frame as u32);
             let lfo = self

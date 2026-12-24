@@ -43,6 +43,10 @@ impl Device for Utility {
         true
     }
 
+    fn skip_silence(&mut self, _frames: usize) -> bool {
+        self.ramps.is_idle()
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
     }

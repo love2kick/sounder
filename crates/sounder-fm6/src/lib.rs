@@ -31,6 +31,7 @@ pub mod patches;
 pub mod sysex;
 pub mod tables;
 
+use sounder_dsp::silence;
 use sounder_dsp::wavetable;
 use sounder_dsp::{SmoothedValue, TransportInfo};
 use sounder_modkit::{Kit, Source, SourceValues};
@@ -1067,6 +1068,9 @@ impl Fm6Engine {
         let (lfo, lfo_gain) = self.lfo.advance(&self.values, seconds);
         self.lfo_value = lfo * lfo_gain;
         self.update_kit(transport, seconds);
+        if silence::skips() && self.silent() {
+            return;
+        }
         let block = self.block_routing();
         let kit_on = self.kit.is_on();
         let v = &self.values;
@@ -1229,6 +1233,12 @@ impl SynthEngine for Fm6Engine {
         for (n, block) in left.chunks_mut(CONTROL_FRAMES).enumerate() {
             let now = transport.advanced((n * CONTROL_FRAMES) as u32);
             self.render_block(block, &now);
+        }
+        if silence::skips() && self.silent() && left.iter().all(|&l| l == 0.0) {
+            self.volume.skip(left.len());
+            left.fill(0.0);
+            right.fill(0.0);
+            return;
         }
         let crush = self.values[index::OUTPUT] >= 0.5;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {

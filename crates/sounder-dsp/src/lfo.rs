@@ -1,6 +1,7 @@
 //! A low-frequency oscillator (LFO) with a free rate or a rate in note values.
 
 use std::f32::consts::TAU;
+use std::ops::Range;
 
 use crate::transport::TransportInfo;
 
@@ -63,6 +64,33 @@ pub fn sync_beats(step: f32) -> Option<f64> {
     SYNC_BEATS.get(index).copied().filter(|beats| *beats > 0.0)
 }
 
+/// The phase up to which [`Lfo::skip`] of a synced LFO can jump: the rounding
+/// of a position does not reach the wrap at 1 from there.
+const WRAP_MARGIN: f64 = 0.99;
+
+/// Give the phase step of one frame for a free or a stopped synced LFO.
+fn free_increment(
+    rate: f32,
+    sync: Option<f64>,
+    transport: &TransportInfo,
+    sample_rate: f32,
+) -> f64 {
+    match sync {
+        Some(beats) => transport.tempo / 60.0 / beats / f64::from(sample_rate),
+        None => f64::from(rate) / f64::from(sample_rate),
+    }
+}
+
+/// Give `x.rem_euclid(1.0)`. From 0 up the subtraction is exact, so it gives
+/// the same bits without the slow remainder.
+fn fraction(x: f64) -> f64 {
+    if x >= 0.0 {
+        x - x.floor()
+    } else {
+        x.rem_euclid(1.0)
+    }
+}
+
 /// A low-frequency oscillator. The output goes from -1 to 1.
 ///
 /// With a synced rate and a playing transport, the phase follows the song
@@ -121,14 +149,47 @@ impl Lfo {
     ) {
         let increment = match sync {
             Some(beats) if transport.playing => {
-                let phase = (transport.beats / beats).rem_euclid(1.0);
-                self.move_to(phase);
+                self.move_to(fraction(transport.beats / beats));
                 transport.beats_per_frame / beats
             }
-            Some(beats) => transport.tempo / 60.0 / beats / f64::from(sample_rate),
-            None => f64::from(rate) / f64::from(sample_rate),
+            _ => free_increment(rate, sync, transport, sample_rate),
         };
         self.move_to(self.phase + increment);
+    }
+
+    /// Move the phase over the frames `frames` after `transport`, with the same
+    /// bits as [`Lfo::advance`] with `transport.advanced(n)` for each frame `n`.
+    ///
+    /// A silent synth uses it: its LFOs run on for the next note.
+    pub fn skip(
+        &mut self,
+        frames: Range<u32>,
+        rate: f32,
+        sync: Option<f64>,
+        transport: &TransportInfo,
+        sample_rate: f32,
+    ) {
+        if let Some(beats) = sync.filter(|_| transport.playing) {
+            let Range { mut start, end } = frames;
+            while start < end {
+                self.advance(rate, sync, &transport.advanced(start), sample_rate);
+                start += 1;
+                // The phase follows the song position. Up to the next wrap,
+                // only the last frame of a jump counts.
+                let to_wrap = (WRAP_MARGIN - self.phase) / (transport.beats_per_frame / beats);
+                if to_wrap > 2.0 {
+                    start = start
+                        .saturating_add(to_wrap as u32 - 1)
+                        .min(end - 1)
+                        .max(start);
+                }
+            }
+            return;
+        }
+        let increment = free_increment(rate, sync, transport, sample_rate);
+        for _ in frames {
+            self.move_to(self.phase + increment);
+        }
     }
 
     /// Move the phase by `frames` frames of a free or a stopped synced LFO
@@ -143,10 +204,7 @@ impl Lfo {
         transport: &TransportInfo,
         sample_rate: f32,
     ) {
-        let increment = match sync {
-            Some(beats) => transport.tempo / 60.0 / beats / f64::from(sample_rate),
-            None => f64::from(rate) / f64::from(sample_rate),
-        };
+        let increment = free_increment(rate, sync, transport, sample_rate);
         self.move_to(self.phase + increment * frames as f64);
     }
 
@@ -224,6 +282,33 @@ mod tests {
             for value in run(&mut lfo, shape, 3.0, 2_000) {
                 assert!((-1.0..=1.0).contains(&value), "{shape:?}: {value}");
             }
+        }
+    }
+
+    #[test]
+    fn a_skip_gives_the_same_bits_as_single_frames() {
+        for (rate, sync, playing) in [
+            (7.3, None, true),
+            (0.0, sync_beats(9.0), true),
+            (0.0, sync_beats(8.0), true),
+            (0.0, sync_beats(7.0), false),
+        ] {
+            let transport = TransportInfo {
+                playing,
+                beats: 13.7,
+                beats_per_frame: 0.011,
+                ..TransportInfo::default()
+            };
+            let (mut single, mut skipped) = (Lfo::new(0.3, 5), Lfo::new(0.3, 5));
+            for frame in 3..900 {
+                single.advance(rate, sync, &transport.advanced(frame), RATE);
+            }
+            skipped.skip(3..900, rate, sync, &transport, RATE);
+            assert_eq!(single.phase.to_bits(), skipped.phase.to_bits());
+            assert_eq!((single.seed, single.random), (skipped.seed, skipped.random));
+        }
+        for x in [0.0, 0.25, 1.0, 3.999_999, 71_234.567_8, -0.25, -3.5] {
+            assert_eq!(fraction(x).to_bits(), f64::rem_euclid(x, 1.0).to_bits());
         }
     }
 

@@ -52,6 +52,19 @@ pub trait Device: Send {
         false
     }
 
+    /// Move over `frames` frames of silence (see [`crate::silence`]) at the
+    /// input without a call for each frame, and give `true`.
+    ///
+    /// A device gives `true` only if [`Device::process`] would give silence for
+    /// each of the frames. Its state is then the same as after these calls: an
+    /// LFO and an envelope run on, bit for bit. If this is not certain (a tail, a
+    /// ramp), the device gives `false` and changes nothing.
+    /// The default is `false`: the engine then calls [`Device::process_frames`].
+    fn skip_silence(&mut self, frames: usize) -> bool {
+        let _ = frames;
+        false
+    }
+
     /// The delay of the output in frames. The engine compensates it.
     ///
     /// The value must not change after the device is made: a change of the

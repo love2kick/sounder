@@ -33,6 +33,7 @@ pub mod utility;
 pub mod vocoder;
 
 use crate::param::ParamInfo;
+use crate::silence::is_silent;
 use crate::smoothed::SmoothedValue;
 
 /// The length of a parameter ramp in seconds.
@@ -109,6 +110,14 @@ impl<const N: usize> Ramps<N> {
         any
     }
 
+    /// Tell if no value moves. A ramp to the same value does not count: the
+    /// automation sets its value again at each read.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.moving[..self.moving_count]
+            .iter()
+            .all(|&index| self.values[usize::from(index)].is_still())
+    }
+
     /// The current value of parameter `index`.
     pub(crate) fn get(&self, index: usize) -> f32 {
         self.values[index].current()
@@ -133,6 +142,8 @@ impl<const N: usize> Ramps<N> {
 pub(crate) struct FractionalDelay {
     buffer: Box<[(f32, f32)]>,
     write: usize,
+    /// The number of frames of silence since the last sound went in.
+    silent: usize,
 }
 
 impl FractionalDelay {
@@ -141,6 +152,7 @@ impl FractionalDelay {
         Self {
             buffer: vec![(0.0, 0.0); frames.max(2)].into_boxed_slice(),
             write: 0,
+            silent: usize::MAX,
         }
     }
 
@@ -163,12 +175,24 @@ impl FractionalDelay {
 
     /// Write one frame.
     pub(crate) fn write(&mut self, left: f32, right: f32) {
+        self.silent = if is_silent(left) && is_silent(right) {
+            self.silent.saturating_add(1)
+        } else {
+            0
+        };
         self.buffer[self.write] = (left, right);
         self.write = crate::delay::wrap_next(self.write, self.buffer.len());
     }
 
+    /// Tell if the line holds only silence. The write position then has
+    /// no meaning: a skip of silent frames does not need to move it.
+    pub(crate) fn is_clear(&self) -> bool {
+        self.silent >= self.buffer.len()
+    }
+
     /// Fill the line with silence.
     pub(crate) fn clear(&mut self) {
+        self.silent = usize::MAX;
         self.buffer.fill((0.0, 0.0));
     }
 }
@@ -183,6 +207,11 @@ impl OnePole {
     /// Give the filter coefficient for a cutoff in Hz.
     pub(crate) fn coefficient(cutoff: f32, rate: f32) -> f32 {
         1.0 - (-2.0 * std::f32::consts::PI * cutoff / rate).exp()
+    }
+
+    /// Tell if the state is silence.
+    pub(crate) fn is_clear(&self) -> bool {
+        is_silent(self.state)
     }
 
     /// Filter one sample with the coefficient `a`. Give the low-pass output.
