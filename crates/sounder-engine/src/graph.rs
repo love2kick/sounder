@@ -1697,6 +1697,18 @@ impl RenderGraph {
                 .any(|rack| rack.set_device_param(device, index, value))
     }
 
+    /// Give a device a value that the project does not have, for example the
+    /// solo of a band of a distortion. Call this before the graph goes to the
+    /// engine: the device then has it from the first frame. Give `false` if the
+    /// device is not in the graph.
+    pub fn add_device_value(&mut self, device: DeviceId, index: usize, value: f32) -> bool {
+        self.chains_mut()
+            .any(|chain| chain.add_value(device, index, value))
+            || self
+                .instrument_racks_mut()
+                .any(|rack| rack.add_device_value(device, index, value))
+    }
+
     /// Store the value of a parameter that a plugin device changed itself: the
     /// base for modulators and for the end of an automation. Give `false` if
     /// the device is not in the graph.

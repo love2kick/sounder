@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Wide top",
+    state: Some("U3BsaXQgMSA9IDMwMDAKQmFuZCAxIHR5cGUgPSAwCkJhbmQgMiB0eXBlID0gMQpCYW5kIDIgZHJpdmUgPSA2CkJhbmQgMiB3aWR0aCA9IDEuNQo="),
+)

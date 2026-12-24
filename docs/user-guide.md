@@ -3831,7 +3831,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with the level of the input and a clip meter: the part of the peaks that the clip cuts. See "Clipper" below. |
 | Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. Below 100 % mix, the dry part has the same delay as the wet part. |
 | Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. The dry part has the same delay as the wet part. |
-| Distortion | Up to 4 bands on a picture. Each band has a type, drive, shape, bias, filter, level, pan and mix. Input, output and mix for the device. Latency 15 frames (see [Distortion](#distortion)). For one simple drive, use the Overdrive. |
+| Distortion | Up to 4 bands on a picture. Each band has a type, drive, shape, bias, filter, gate, dynamics, feedback, width, level, pan and mix. Input, output and mix for the device. Latency 15 frames (see [Distortion](#distortion)). For one simple drive, use the Overdrive. |
 | Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, mix.            |
 | Chorus-ensemble | Mode (chorus, ensemble, vibrato), rate, amount, delay, feedback, width, mix. |
 | Phaser-flanger | Mode (phaser, flanger), rate or sync, amount, center, feedback, stages (2 to 12), spread of the right side, mix. |
@@ -3998,14 +3998,15 @@ band is clean, the high band has a soft drive.
 | Turn the wheel on a band, or Alt + drag its handle | Change its drive. Shift: fine steps. |
 | Double-click a handle | Set the level to 0 dB. |
 | Drag a split line | Change the frequency between two bands. Two lines stay 1/3 octave apart. |
-| Right-click a band | Select the type, set On or Mute, split the band here, copy it to all bands, or remove it. |
+| Right-click a band | Select the type, set On, Mute or Solo, split the band here, copy it to all bands, or remove it. |
 | Right-click a split line | Remove the line: the band above it joins the band below it. |
 | Drag on the transfer curve | Up and down: the drive. Left and right: the bias. |
 | Turn the wheel on the transfer curve | Change the shape. |
 | Double-click the transfer curve | Set drive, shape and bias to their defaults. |
 | "On" | Let the band through without a change (bypass), and turn it on again. |
 | "Mute" | Silence the band. |
-| "Solo" | Hold the button to hear only the band. An export never has it. |
+| "Solo" | Hear only the band. Click again to hear all bands. |
+| "Drive", "Dynamics" (first row) | Show the page with the type, the drive and the filter, or the page with the gate, the dynamics, the feedback and the width. A wide large window shows both pages. |
 | "Remove" | Remove the band. Its neighbor takes its range. |
 | "Large" | Open the Distortion in a large window. |
 
@@ -4030,6 +4031,28 @@ gives fine steps.
 The bias moves the sound to one side of the curve and adds even harmonics.
 The Distortion keeps the level of a band almost the same when you change the
 drive. The filter of a band comes after its distortion.
+
+While a solo is on, the number of the band, its range on the picture and the
+button have the color of a solo, and the status bar shows "Solo: band 2 of
+Distortion". Click this text to end the solo from any view. The solo is not a
+part of the project, has no undo step, and an export never has it. It ends
+when you remove or bypass the Distortion, remove the band or open another
+project.
+
+The page "Dynamics":
+
+| Control | Function |
+|---------|----------|
+| Gate | The band opens when the input of the device is louder than this level. -80 dB is off. |
+| Amount | 100 % silences the parts under the threshold. -100 % silences the parts above it. |
+| Release | The time in which the gate closes, 5 ms to 2 s. |
+| Dynamics | To the left "Thick": quiet parts become louder. To the right "Sharp": attacks become louder and tails become shorter. 0 % is off. |
+| Feedback | A part of the output goes back to the input of the band and rings, 0 % to 95 %. The sound ends some seconds after the input stops. |
+| Freq | The tone at which the feedback rings, 16 Hz to 1024 Hz. |
+| Spread | 0 % is a mono feedback. 100 % keeps left and right apart. -100 % sends each side to the other side. |
+| Width | 0 % is mono, 100 % does not change the image, 200 % is wide. |
+
+The gate, the dynamics and the feedback also work with the type "Clean".
 
 On the picture, the area of a band shows its range, its filter and its
 level. The bar at its bottom is the drive. The area at the back is the

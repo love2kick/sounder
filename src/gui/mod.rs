@@ -2766,6 +2766,7 @@ impl SounderApp {
                      last scan loads when the scan ends.",
                 );
         }
+        distortion_panel::solo_status(ui, controller);
         line_light::separator(ui);
         let live = controller.live_tracks();
         let target = live
@@ -3911,7 +3912,6 @@ impl eframe::App for SounderApp {
         }
         large_view::show(&ctx, &controller, &mut actions);
         eq_panel::end_listening(&ctx, &controller, &mut actions);
-        distortion_panel::end_solo(&ctx, &controller, &mut actions);
         self.help_window(&ctx, &controller, &mut actions, &mut file_request);
         self.palette(&ctx, &mut controller, &mut actions, &mut file_request);
         if let Some(choice) = self.automation_start.take() {

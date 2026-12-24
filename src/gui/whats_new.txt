@@ -1,5 +1,6 @@
 Sounder 0.5.0 (2026-12-23)
 Distortion: a new effect with up to 4 bands. Each band has its own type (10 types), drive, filter and level. Double-click the picture to split a band, drag the lines and the numbers, turn the wheel for the drive. The Overdrive stays.
+Distortion: the new page "Dynamics" has a gate, dynamics (thick or sharp), feedback with a tone, and width for each band. "Solo" stays on until you click it again.
 EQ: up to 8 points on a picture. Double-click the picture to add a point, drag a point, right-click it for the type (bell, shelf, cut, notch). "Listen" plays only the range of a point, "Large" opens a large window.
 Drum machine: click a pad to see its sound as a waveform and a spectrogram. Turn its level, decay, filter or effects next to it: the picture follows.
 Drum machine: drag the handles on the picture of a pad: the start and the end of the sample, "A", "D" and "R" of the envelope, the line of the filter cutoff. New: End and a pitch envelope for each pad.

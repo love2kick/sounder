@@ -385,6 +385,14 @@ impl Rack {
             .any(|c| c.devices.set_param(id, index, value))
     }
 
+    /// Give a device of a new graph a value that the project does not have
+    /// (see [`DeviceChain::add_value`]).
+    pub(crate) fn add_device_value(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
+        self.chains
+            .iter_mut()
+            .any(|c| c.devices.add_value(id, index, value))
+    }
+
     /// Store the value of a parameter that a plugin in a chain changed itself.
     pub(crate) fn note_device_param(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
         self.chains

@@ -137,6 +137,13 @@ fn song(host: &mut PluginHost, id: &str, changes: Changes<'_>) -> (Project, Trac
         if kind == DeviceKind::Redux {
             params[2] = 0.5; // Jitter: a random hold clock.
         }
+        if kind == DeviceKind::Distortion {
+            // The gate, the dynamics and the feedback end in the silence too.
+            let band = sounder_dsp::effects::distortion::BAND[1];
+            params[band.gate] = -50.0;
+            params[band.dynamics] = -0.5;
+            params[band.feedback] = 0.5;
+        }
         if kind == DeviceKind::Delay {
             params[2] = 0.1; // Feedback: the echoes end in the silence.
         }

@@ -130,6 +130,7 @@ impl Controller {
         if let Some((track, rate)) = self.note_repeat {
             graph.set_note_repeat(track, rate);
         }
+        self.add_distortion_solo(&mut graph);
         graph
     }
 

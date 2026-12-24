@@ -902,6 +902,7 @@ impl Controller {
         self.plugin_edits.clear();
         self.new_plugin_window = None;
         self.clear_play_source();
+        self.forget_distortion_solo();
         self.project = project;
         self.file.loads += 1;
         self.history.clear();

@@ -140,6 +140,23 @@ mod tests {
                 &with(&distortion::PARAMS, &changes),
             ))
         });
+        check("distortion with all functions", || {
+            let changes = [
+                (distortion::COUNT, 2.0),
+                (distortion::BAND[0].gate, -40.0),
+                (distortion::BAND[0].gate_release, 1.0),
+                (distortion::BAND[1].dynamics, 0.7),
+                (distortion::BAND[1].width, 1.5),
+                (distortion::BAND[2].feedback, 0.8),
+                (distortion::BAND[2].dynamics, -0.5),
+                (distortion::BAND[2].gate, -50.0),
+                (distortion::BAND[2].gate_amount, -0.5),
+            ];
+            Box::new(distortion::Distortion::new(
+                RATE,
+                &with(&distortion::PARAMS, &changes),
+            ))
+        });
         check("utility", || {
             Box::new(utility::Utility::new(RATE, &with(&utility::PARAMS, &[])))
         });

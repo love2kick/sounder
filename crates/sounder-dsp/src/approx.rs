@@ -26,6 +26,22 @@ pub fn exp2(x: f32) -> f32 {
     f32::from_bits(bits) * p
 }
 
+/// Give the logarithm to the base 2 of `x`. The error is below 2e-6.
+///
+/// `x` must be a normal number above 0.
+pub fn log2(x: f32) -> f32 {
+    /// The bits of the square root of 1/2: the lowest mantissa of the series.
+    const LOW: i32 = 0x3f35_04f3;
+    let bits = x.to_bits() as i32;
+    let exponent = (bits - LOW) >> 23;
+    let mantissa = f32::from_bits((bits - (exponent << 23)) as u32);
+    // The series of the inverse hyperbolic tangent, for t from -0.172 to 0.172.
+    let t = (mantissa - 1.0) / (mantissa + 1.0);
+    let t2 = t * t;
+    let series = t * (1.0 + t2 * (1.0 / 3.0 + t2 * (0.2 + t2 / 7.0)));
+    exponent as f32 + 2.0 * std::f32::consts::LOG2_E * series
+}
+
 /// Give `tan(PI * x)` for `x` from 0 to 0.49: the warped cutoff of a filter
 /// with a cutoff of `x` times the sample rate. The relative error is below 0.4 %.
 pub fn tan_pi(x: f32) -> f32 {
@@ -104,6 +120,16 @@ mod tests {
             let x = i as f32 / 150.0;
             assert!((tanh_fine(x) - x.tanh()).abs() < 2e-6, "{x}");
         }
+    }
+
+    #[test]
+    fn log2_is_close() {
+        for i in -3_000..=1_000 {
+            let x = (i as f32 / 100.0).exp2();
+            assert!((log2(x) - x.log2()).abs() < 2e-6, "{x}");
+        }
+        assert_eq!(log2(1.0), 0.0);
+        assert_eq!(log2(0.25), -2.0);
     }
 
     #[test]

@@ -4,6 +4,8 @@ use super::*;
 use crate::analysis::{has_subnormal, magnitude, rms};
 use crate::param::defaults;
 
+mod shaping;
+
 const RATE: f32 = 48_000.0;
 const DELAY: usize = LATENCY as usize;
 
@@ -63,7 +65,7 @@ fn gain_db(device: &mut Distortion, hz: f32) -> f32 {
 
 #[test]
 fn the_parameters_have_their_places() {
-    assert_eq!(PARAMS.len(), 51);
+    assert_eq!(PARAMS.len(), 83);
     let names: Vec<&str> = PARAMS[..7].iter().map(|info| info.name).collect();
     let main = [
         "Input", "Output", "Mix", "Bands", "Split 1", "Split 2", "Split 3",
@@ -82,10 +84,21 @@ fn the_parameters_have_their_places() {
         "level",
         "pan",
         "mix",
+        "gate",
+        "gate amount",
+        "gate release",
+        "dynamics",
+        "feedback",
+        "feedback freq",
+        "feedback spread",
+        "width",
     ];
     for (n, band) in BAND.iter().enumerate() {
         assert_eq!(band.state, 7 + 11 * n);
         assert_eq!(band.mix, 17 + 11 * n);
+        // The parameters of version 34 are after all others.
+        assert_eq!(band.gate, 51 + 8 * n);
+        assert_eq!(band.width, 58 + 8 * n);
         for (index, word) in band.all().into_iter().zip(words) {
             assert_eq!(PARAMS[index].name, format!("Band {} {word}", n + 1));
             assert_eq!(PARAMS[index].group, format!("Band {}", n + 1));

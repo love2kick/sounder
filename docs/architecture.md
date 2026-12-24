@@ -843,6 +843,16 @@ limit: a first test with `alsa:null` (a device that never waits) got
   oversampler. Values move in lines of 32 frames, and a change of a type, a filter, a state or the number
   of bands is a cross-fade. The gain that keeps the level comes from the RMS of a sine through the curve.
   `distortion::Response` gives the picture from the same coefficients and curves.
+- `distortion/dynamics.rs` has the gate, the dynamics, the feedback and the width of a band. They are before the
+  curve, and only the width is after it. A band with their defaults does not run them. The feedback takes the
+  output of the band after the gain that keeps the level, limits it and gives it back after one period
+  of the feedback frequency. The period includes the 15 frames of the oversampler. A loop that is shorter than a
+  part of 32 frames divides the part. The loop closes 1 s after the input stops and fades in 1 s, so
+  each tail ends. `Device::has_echo` tells the engine that a sound waits in a loop: the chain does not sleep then.
+- The controller has the solo of a band as long as it is on. Each new graph for the engine gets it in
+  `compile_graph` (`RenderGraph::add_device_value`) before the swap, so no block plays without it. An
+  export compiles the project and never has it. `check_distortion_solo` ends the solo in each tick if the device is
+  gone or bypassed, or if the band does not run.
 - `distortion::SOLO` and `distortion::WATCH` are not parameters. `Controller::solo_distortion_band` and
   `watch_distortion_band` send them, and no project has them. The watched band gives its level in
   `Device::display_value`. A new graph can have a new instance, so the controller sends the band again
@@ -1786,6 +1796,9 @@ the test program `sounder-plugin-host`.
   frequency: `model_params` then gives the old limits. A version 31 build cannot open a version 32 file.
 - Version 33 (phase 165) adds the device `Distortion`. An older file does not change. A version 32
   build cannot open a version 33 file.
+- Version 34 (phase 165b) adds the gate, the dynamics, the feedback and the width of each band of the
+  `Distortion`: 32 values after the 51 old ones. A Distortion of an older file gets the defaults: all of them are off,
+  and the sound does not change. A version 33 build cannot open a version 34 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2012,7 +2025,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |
 | `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: four curves, 2x oversampling |
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
-| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs` | Distortion with up to 4 bands: the bands, and the curves of its 10 types |
+| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs`, `distortion/dynamics.rs` | Distortion with up to 4 bands: the bands, the curves of its 10 types, and the gate, the dynamics, the feedback and the width |
 | `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
 | `crates/sounder-dsp/src/effects/redux.rs` | Bit depth and sample rate reduction |
 | `crates/sounder-dsp/src/effects/auto_filter.rs` | Filter with LFO and envelope follower, tempo sync |

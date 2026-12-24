@@ -52,6 +52,13 @@ pub trait Device: Send {
         false
     }
 
+    /// Tell if a sound waits in the device and comes out later, after a time
+    /// of silence at the output (an echo). The engine does not let the device
+    /// sleep then, also not while the transport stops. The default is `false`.
+    fn has_echo(&self) -> bool {
+        false
+    }
+
     /// Move over `frames` frames of silence (see [`crate::silence`]) at the
     /// input without a call for each frame, and give `true`.
     ///

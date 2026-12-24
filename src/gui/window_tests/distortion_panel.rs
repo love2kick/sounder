@@ -73,15 +73,27 @@ fn bands(harness: &Window, id: DeviceId) -> usize {
     value(harness, id, COUNT) as usize + 1
 }
 
+/// The controls `label` in the device panel.
+fn in_panel(harness: &Window, label: &str) -> Vec<Rect> {
+    let panel = panel(harness);
+    let mut found = rects_of(harness, label);
+    found.retain(|rect| panel.contains(rect.center()));
+    found
+}
+
 /// The control `label` in the device panel.
 fn control(harness: &Window, label: &str) -> Rect {
-    let panel = panel(harness);
-    let found: Vec<Rect> = rects_of(harness, label)
-        .into_iter()
-        .filter(|rect| panel.contains(rect.center()))
-        .collect();
+    let found = in_panel(harness, label);
     assert_eq!(found.len(), 1, "{label}: {found:?}");
     found[0]
+}
+
+/// The highest control `label` in the device panel: the button of the page
+/// "Drive" and not its knob.
+fn top_control(harness: &Window, label: &str) -> Rect {
+    let found = in_panel(harness, label);
+    let top = found.into_iter().min_by(|a, b| a.top().total_cmp(&b.top()));
+    top.unwrap_or_else(|| panic!("no {label}"))
 }
 
 fn handle(harness: &Window, number: usize) -> Pos2 {
@@ -440,24 +452,170 @@ fn the_buttons_change_the_state_and_remove_the_band() {
     assert_eq!(bands(&harness, id), 1);
 }
 
+/// The band that sounds alone in the window.
+fn solo(harness: &Window) -> Option<(DeviceId, usize)> {
+    controller(harness).distortion_solo()
+}
+
+/// Tell if a box in the color of the solo is at `at`.
+fn has_solo_color(harness: &Window, at: Pos2) -> bool {
+    let color = crate::gui::track_controls::SOLO_COLOR;
+    let mut shapes = harness.output().shapes.iter();
+    shapes.any(|clipped| match &clipped.shape {
+        egui::Shape::Rect(shape) => shape.fill == color && shape.rect.contains(at),
+        _ => false,
+    })
+}
+
+/// A click on Solo turns it on, and a second click turns it off. Another band takes it.
 #[test]
-fn solo_works_only_while_the_button_is_down() {
+fn solo_is_a_switch_that_shows_on_its_band() {
     let (mut harness, id) = standard();
-    let at = control(&harness, "Solo").center();
+    let start = depth(&harness);
+    let chip = control(&harness, "Band 2").center();
+    let grip = handle(&harness, 2) + Vec2::new(5.0, 0.0);
+    assert!(!has_solo_color(&harness, chip) && !has_solo_color(&harness, grip));
+    click(&mut harness, "Solo");
+    frames(&mut harness, 5);
+    assert_eq!(solo(&harness), Some((id, 1)), "it stays after the click");
+    assert_eq!(depth(&harness), start, "a solo is no edit");
+    assert!(has_solo_color(&harness, chip) && has_solo_color(&harness, grip));
+    // The text "Solo" in the picture does not cover the handle, at each level and width.
+    for (split, level) in [
+        (150.0, 0.0),
+        (150.0, 12.0),
+        (16_000.0, 12.0),
+        (150.0, -36.0),
+    ] {
+        edit(&mut harness, id, &[(SPLIT, split), (BAND[1].level, level)]);
+        let handle = Rect::from_center_size(handle(&harness, 2), Vec2::splat(6.0));
+        let picture = control(&harness, PICTURE);
+        let texts: Vec<Rect> = (harness.output().shapes.iter())
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Solo" => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .filter(|rect| picture.contains(rect.center()))
+            .collect();
+        assert_eq!(texts.len(), 1, "{split} {level}");
+        assert!(
+            picture.expand(1.0).contains_rect(texts[0]),
+            "{split} {level}"
+        );
+        assert!(!texts[0].intersects(handle), "{split} {level}: {texts:?}");
+    }
+    edit(&mut harness, id, &[(SPLIT, 150.0), (BAND[1].level, 0.0)]);
+    let (before, steps) = (values(&harness, id), depth(&harness));
+    // The other band shows no solo, and a click on Solo moves it there.
+    click(&mut harness, "Band 1");
+    let first = control(&harness, "Band 1").center();
+    assert!(!has_solo_color(&harness, first) && has_solo_color(&harness, chip));
+    click(&mut harness, "Solo");
+    assert_eq!(solo(&harness), Some((id, 0)));
+    click(&mut harness, "Solo");
+    assert_eq!(solo(&harness), None);
+    // The menu of the band has it too.
+    for expected in [Some((id, 1)), None] {
+        let at = handle(&harness, 2);
+        right_click(&mut harness, at);
+        let near = |a: &Rect| a.center().distance(at);
+        let rects = rects_of(&harness, "Solo");
+        let item = rects.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
+        let item = item.unwrap().center();
+        click_at(&mut harness, item, Modifiers::NONE);
+        frames(&mut harness, 2);
+        assert_eq!(solo(&harness), expected);
+    }
+    assert_eq!((values(&harness, id), depth(&harness)), (before, steps));
+}
+
+/// The status bar tells the solo in each view, and a click there ends it. An
+/// end of the band or of the device ends the solo.
+#[test]
+fn a_solo_cannot_stay_without_a_sign() {
+    let (mut harness, id) = standard();
+    let text = "Solo: band 2 of Distortion";
+    click(&mut harness, "Solo");
+    frames(&mut harness, 2);
+    harness.state_mut().view = View::Mixer;
+    frames(&mut harness, 3);
+    let status = rects_of(&harness, text)[0].center();
+    click_at(&mut harness, status, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(solo(&harness), None);
+    assert!(rects_of(&harness, text).is_empty());
+
+    harness.state_mut().view = View::Session;
+    wait_for(&mut harness, "the panel", |h| {
+        !rects_of(h, PICTURE).is_empty()
+    });
+    click(&mut harness, "Solo");
+    click(&mut harness, "Remove");
+    assert_eq!(solo(&harness), None);
+    undo(&mut harness);
+    click(&mut harness, "Band 1");
+    click(&mut harness, "Solo");
+    assert_eq!(solo(&harness), Some((id, 0)));
+    controller_mut(&mut harness)
+        .set_device_bypass(id, true)
+        .unwrap();
+    wait_for(&mut harness, "the end of the solo", |h| {
+        solo(h).is_none() && rects_of(h, "Solo: band 1 of Distortion").is_empty()
+    });
+}
+
+/// The page has the gate, the dynamics, the feedback and the width of the
+/// selected band. Only the page changes: all other controls stay in place.
+#[test]
+fn the_page_dynamics_changes_the_selected_band() {
+    let (mut harness, id) = standard();
+    let labels = [
+        PICTURE, CURVE, "Drive", "Dynamics", "Level", "Solo", "Large", "Output", "Mix all",
+    ];
+    // The page has a control with the name of its button.
+    let places = |h: &Window| labels.map(|label| top_control(h, label));
+    let before = places(&harness);
+    assert!(in_panel(&harness, "Gate").is_empty());
     let steps = depth(&harness);
-    let mut events = ui_driver::click_events(at, PointerButton::Primary, Modifiers::NONE, 1);
-    let is_release = |e: &Event| matches!(e, Event::PointerButton { pressed: false, .. });
-    let release = events.iter().position(|list| list.iter().any(is_release));
-    let release = events.split_off(release.unwrap());
-    play(&mut harness, events);
-    wait_for(&mut harness, "the solo", |h| {
-        controller(h).distortion_solo() == Some((id, 1))
-    });
-    play(&mut harness, release);
-    wait_for(&mut harness, "all bands", |h| {
-        controller(h).distortion_solo().is_none()
-    });
-    assert_eq!(depth(&harness), steps);
+    let tab = top_control(&harness, "Dynamics").center();
+    click_at(&mut harness, tab, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(places(&harness), before);
+    assert!(in_panel(&harness, "Type").is_empty() && in_panel(&harness, "Bias").is_empty());
+    assert_eq!(depth(&harness), steps, "a page is no edit");
+    for (label, index) in [
+        ("Gate", BAND[1].gate),
+        ("Feedback", BAND[1].feedback),
+        ("Amount", BAND[1].gate_amount),
+        ("Release", BAND[1].gate_release),
+        ("Freq", BAND[1].feedback_freq),
+        ("Spread", BAND[1].spread),
+        ("Width", BAND[1].width),
+        ("Dynamics", BAND[1].dynamics),
+    ] {
+        let old = value(&harness, id, index);
+        let steps = depth(&harness);
+        let rects = in_panel(&harness, label);
+        // Under the button of the page.
+        let knob = rects.iter().max_by(|a, b| a.top().total_cmp(&b.top()));
+        let at = knob.unwrap().center();
+        let down = if label == "Amount" { 40.0 } else { -40.0 };
+        drag(&mut harness, at, at + Vec2::new(0.0, down));
+        assert_ne!(value(&harness, id, index), old, "{label}");
+        assert_eq!(depth(&harness), steps + 1, "{label}");
+        assert_eq!(places(&harness), before, "{label}");
+    }
+    // The page stays for another band, and its values are the ones of the band.
+    click(&mut harness, "Band 1");
+    assert_eq!(in_panel(&harness, "Gate").len(), 1);
+    assert_eq!(value(&harness, id, BAND[0].gate), -80.0);
+    let tab = top_control(&harness, "Drive").center();
+    click_at(&mut harness, tab, Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(in_panel(&harness, "Type").len(), 1);
+    assert_eq!(places(&harness), before);
 }
 
 /// The live level is the thick part of the transfer curve: +12 dB after a
@@ -503,8 +661,10 @@ fn the_level_shows_on_the_transfer_curve() {
 fn controls_without_an_effect_tell_the_reason() {
     let (mut harness, id) = standard();
     let tells = |h: &mut Window, name: &str, reason: &str| {
-        let at = control(h, name).center();
-        hover(h, at);
+        // The page "Drive" has a control with its name under its button.
+        let rects = in_panel(h, name);
+        let lowest = rects.iter().max_by(|a, b| a.top().total_cmp(&b.top()));
+        hover(h, lowest.unwrap().center());
         wait_for(h, reason, |h| shows_text(h, reason));
     };
     tells(
@@ -524,6 +684,59 @@ fn controls_without_an_effect_tell_the_reason() {
     wait_for(&mut harness, "no reason", |h| {
         !shows_text(h, "This band is muted. Click On.")
     });
+}
+
+/// "Go to the knob" of an automation lane opens the band and the page of the knob.
+#[test]
+fn a_look_for_a_knob_opens_its_band_and_page() {
+    let (mut harness, id) = standard();
+    let channel = controller(&harness).project().device_channel(id).unwrap();
+    for (index, label) in [(BAND[0].feedback, "Feedback"), (BAND[1].bias, "Bias")] {
+        let target = sounder_model::AutomationTarget::Device(id, index);
+        crate::gui::knob_link::go(&harness.ctx, channel, target, egui::Color32::RED);
+        wait_for(&mut harness, label, |h| in_panel(h, label).len() == 1);
+        let at = control(&harness, label).center();
+        drag(&mut harness, at, at + Vec2::new(0.0, -30.0));
+        let value = value(&harness, id, index);
+        assert!(value > 0.0, "{label}: {value}");
+    }
+}
+
+/// The controls of the gate and of the feedback tell when they have no effect.
+#[test]
+fn the_page_dynamics_tells_what_is_off() {
+    let (mut harness, id) = standard();
+    click(&mut harness, "Dynamics");
+    frames(&mut harness, 2);
+    let gate = "The gate is off. Turn \"Gate\" up from -80 dB.";
+    let feedback = "The feedback is off. Turn \"Feedback\" up.";
+    let cases = [
+        ("Amount", gate),
+        ("Release", gate),
+        ("Freq", feedback),
+        ("Spread", feedback),
+    ];
+    for (name, reason) in cases {
+        let at = control(&harness, name).center();
+        hover(&mut harness, at);
+        wait_for(&mut harness, reason, |h| shows_text(h, reason));
+    }
+    edit(
+        &mut harness,
+        id,
+        &[(BAND[1].gate, -40.0), (BAND[1].feedback, 0.5)],
+    );
+    for (name, reason) in cases {
+        let at = control(&harness, name).center();
+        hover(&mut harness, at);
+        wait_for(&mut harness, "no reason", |h| !shows_text(h, reason));
+    }
+    // A clean band has these functions too.
+    edit(&mut harness, id, &[(BAND[1].kind, Kind::Clean.value())]);
+    let at = control(&harness, "Gate").center();
+    hover(&mut harness, at);
+    frames(&mut harness, 5);
+    assert!(!shows_text(&harness, "Clean has no drive. Select a type."));
 }
 
 /// No control moves when a band is selected, changes its type or goes away.
@@ -570,6 +783,23 @@ fn the_large_view_edits_the_same_device() {
     double_click(&mut harness, large.min + large.size() * Vec2::new(0.8, 0.2));
     assert_eq!(bands(&harness, id), 3);
     assert_eq!(controller(&harness).scope(), Some(id));
+    // The large view shows both pages in one row. The panel shows one.
+    let gates = rects_of(&harness, "Amount");
+    assert_eq!(gates.len(), 1);
+    let types = rects_of(&harness, "Type");
+    assert_eq!(types.len(), 2);
+    let row = types.iter().any(|t| (t.top() - gates[0].top()).abs() < 1.0);
+    assert!(row, "{types:?} {gates:?}");
+    // The last control of the row stays under the transfer curve.
+    let in_row = |r: &&Rect| (r.top() - gates[0].top()).abs() < 1.0;
+    let widths = rects_of(&harness, "Width");
+    let width = widths.iter().find(in_row).unwrap();
+    let curves = rects_of(&harness, CURVE);
+    let end = curves.iter().map(|r| r.right()).fold(0.0, f32::max);
+    assert!(
+        width.left() > gates[0].right() && width.right() <= end + 1.0,
+        "{width:?} {end}"
+    );
     controller_mut(&mut harness).remove_device(id).unwrap();
     frames(&mut harness, 3);
     assert!(rects_of(&harness, PICTURE).is_empty());
@@ -585,12 +815,14 @@ fn the_panel_fits_a_small_window_in_each_theme() {
         (1.25, Theme::Light),
     ];
     for (zoom, theme) in zooms {
-        let (harness, _) = distortion_window(Vec2::new(1100.0, 700.0), NewTrack::Audio, |s| {
+        let (mut harness, _) = distortion_window(Vec2::new(1100.0, 700.0), NewTrack::Audio, |s| {
             s.zoom = zoom;
             s.theme = theme;
         });
         let panel = panel(&harness);
-        for label in [PICTURE, CURVE, "Remove", "Solo", "Large", "Drive", "Output"] {
+        for label in [
+            PICTURE, CURVE, "Remove", "Solo", "Large", "Dynamics", "Output",
+        ] {
             let rect = control(&harness, label);
             assert!(
                 panel.contains_rect(rect),
@@ -598,6 +830,14 @@ fn the_panel_fits_a_small_window_in_each_theme() {
             );
         }
         assert!(control(&harness, PICTURE).height() >= 79.0);
+        click(&mut harness, "Dynamics");
+        frames(&mut harness, 2);
+        for label in [
+            "Gate", "Amount", "Release", "Feedback", "Freq", "Spread", "Width",
+        ] {
+            let rect = control(&harness, label);
+            assert!(panel.contains_rect(rect), "{zoom} {label}: {rect:?}");
+        }
     }
 }
 

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Snap",
+    state: Some("QmFuZCAxIHR5cGUgPSAwCkJhbmQgMSBkeW5hbWljcyA9IDAuNApCYW5kIDIgdHlwZSA9IDEKQmFuZCAyIGRyaXZlID0gNgpCYW5kIDIgZHluYW1pY3MgPSAwLjcK"),
+)

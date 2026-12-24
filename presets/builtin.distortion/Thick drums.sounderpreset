@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Thick drums",
+    state: Some("QmFuZCAxIHR5cGUgPSAxCkJhbmQgMSBkcml2ZSA9IDQKQmFuZCAxIGR5bmFtaWNzID0gLTAuNApCYW5kIDIgdHlwZSA9IDIKQmFuZCAyIGRyaXZlID0gOApCYW5kIDIgZHluYW1pY3MgPSAtMC42Cg=="),
+)

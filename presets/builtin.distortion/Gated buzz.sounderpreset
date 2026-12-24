@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Gated buzz",
+    state: Some("U3BsaXQgMSA9IDIwMApCYW5kIDEgdHlwZSA9IDAKQmFuZCAyIHR5cGUgPSA0CkJhbmQgMiBkcml2ZSA9IDIwCkJhbmQgMiBnYXRlID0gLTMwCkJhbmQgMiBnYXRlIHJlbGVhc2UgPSAwLjA2Cg=="),
+)

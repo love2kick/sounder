@@ -104,6 +104,13 @@ fn runs(harness: &Window) -> bool {
         .is_zero()
 }
 
+/// Tell if the scroll at an edge asked for the frame. The engine also asks for
+/// frames, from its own thread and at any time (see `wake_watch`).
+fn scroll_asks(harness: &Window) -> bool {
+    let causes = harness.ctx.repaint_causes();
+    causes.iter().any(|c| c.file.ends_with("edge_scroll.rs"))
+}
+
 #[test]
 fn a_clip_goes_to_a_far_bar_and_back() {
     let (mut harness, tracks, [clip, _]) = song(View::Arrangement);
@@ -333,7 +340,7 @@ fn only_a_drag_at_an_edge_asks_for_frames() {
     let count = |h: &mut Window| {
         let one = |h: &mut Window| {
             frames(h, 1);
-            usize::from(runs(h))
+            usize::from(runs(h) && scroll_asks(h))
         };
         (0..8).map(|_| one(h)).sum::<usize>()
     };
@@ -353,7 +360,7 @@ fn only_a_drag_at_an_edge_asks_for_frames() {
     frames(&mut harness, 3);
     assert_eq!(count(&mut harness), 8, "a drag at the edge");
     release(&mut harness, right);
-    wait_for(&mut harness, "a quiet window after the drop", |h| !runs(h));
+    frames(&mut harness, 4);
     assert_eq!(count(&mut harness), 0, "after the drop");
 
     // A press on a clip in the edge zone: the first frames of the drag scroll nothing.

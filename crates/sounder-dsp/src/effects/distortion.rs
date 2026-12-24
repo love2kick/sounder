@@ -1,9 +1,10 @@
-//! A distortion with up to 4 bands. Each band has its own type, drive,
-//! filter, level, pan and mix.
+//! A distortion with up to 4 bands. Each band has its own gate, dynamics,
+//! feedback, type, drive, filter, level, width, pan and mix.
 //!
 //! The input goes through a crossover ([`Splits`]). Each band goes through a
 //! curve ([`Curve`]) at twice the sample rate, a DC blocker, a gain that keeps
-//! the level, a filter, and its level and pan. All paths have a delay of
+//! the level, a filter, and its width, level and pan. A gate, dynamics and a
+//! feedback ([`dynamics`]) can work before the curve. All paths have a delay of
 //! [`LATENCY`] whole frames: a band without distortion is the band of the
 //! input, and the dry signal of each mix has the phase of the bands.
 //!
@@ -21,8 +22,10 @@ use crate::oversample::{self, BlockOversampler2x, FrameDelay, PART};
 use crate::pan::constant_power_pan;
 use crate::param::{ParamInfo, Unit};
 use crate::smoothed::Switch;
+use dynamics::{Dynamics, Feedback, Gate};
 
 mod curve;
+mod dynamics;
 
 pub use curve::{Curve, Kind};
 
@@ -40,11 +43,22 @@ pub const COUNT: usize = 3;
 /// The parameter index of the first split. The others follow it.
 pub const SPLIT: usize = 4;
 
+/// The number of parameters of one band in the first list: from the state to
+/// the mix.
+const SOUND_PARAMS: usize = 11;
+
+/// The number of parameters of one band in the second list: from the gate to
+/// the width. It comes after the first list of all bands: project files have the indices.
+const SHAPING_PARAMS: usize = 8;
+
 /// The number of parameters of one band.
-const BAND_PARAMS: usize = 11;
+const BAND_PARAMS: usize = SOUND_PARAMS + SHAPING_PARAMS;
+
+/// The index of the first parameter of the second list.
+const SHAPING: usize = SPLIT + MAX_SPLITS + BANDS * SOUND_PARAMS;
 
 /// The number of parameters.
-const PARAM_COUNT: usize = SPLIT + MAX_SPLITS + BANDS * BAND_PARAMS;
+const PARAM_COUNT: usize = SHAPING + BANDS * SHAPING_PARAMS;
 
 /// The index that selects the band to listen to: 0 for the full sound, 1 to
 /// [`BANDS`] for a band. It is not a parameter of [`PARAMS`]: no project has it.
@@ -124,11 +138,28 @@ pub struct BandParams {
     pub pan: usize,
     /// The dry and wet mix of the band.
     pub mix: usize,
+    /// The threshold of the gate in dB. The lowest value turns the gate off.
+    pub gate: usize,
+    /// The amount of the gate, from -1 (removes the loud parts) to 1.
+    pub gate_amount: usize,
+    /// The time in seconds in which the gate closes.
+    pub gate_release: usize,
+    /// The dynamics before the curve, from -1 (lifts quiet parts) to 1 (sharp attacks).
+    pub dynamics: usize,
+    /// The part of the output that goes back to the input.
+    pub feedback: usize,
+    /// The frequency in Hz at which the feedback rings.
+    pub feedback_freq: usize,
+    /// The channels of the feedback, from -1 (crossed) over 0 (mono) to 1 (stereo).
+    pub spread: usize,
+    /// The width of the stereo image: 0 is mono, 1 leaves it as it is.
+    pub width: usize,
 }
 
 impl BandParams {
     const fn new(n: usize) -> Self {
-        let first = SPLIT + MAX_SPLITS + n * BAND_PARAMS;
+        let first = SPLIT + MAX_SPLITS + n * SOUND_PARAMS;
+        let shaping = SHAPING + n * SHAPING_PARAMS;
         Self {
             state: first,
             kind: first + 1,
@@ -141,12 +172,23 @@ impl BandParams {
             level: first + 8,
             pan: first + 9,
             mix: first + 10,
+            gate: shaping,
+            gate_amount: shaping + 1,
+            gate_release: shaping + 2,
+            dynamics: shaping + 3,
+            feedback: shaping + 4,
+            feedback_freq: shaping + 5,
+            spread: shaping + 6,
+            width: shaping + 7,
         }
     }
 
     /// All indices of the band.
     pub fn all(&self) -> [usize; BAND_PARAMS] {
-        std::array::from_fn(|n| self.state + n)
+        std::array::from_fn(|n| match n.checked_sub(SOUND_PARAMS) {
+            None => self.state + n,
+            Some(n) => self.gate + n,
+        })
     }
 }
 
@@ -169,7 +211,7 @@ pub fn bands_of_value(value: f32) -> usize {
     (value.max(0.0).round() as usize + 1).min(BANDS)
 }
 
-/// Make the parameters of a band in the order of [`BandParams`].
+/// Make the parameters of a band in the order of [`BandParams::all`].
 macro_rules! band {
     ($n:literal, $kind:expr) => {{
         const GROUP: &str = concat!("Band ", $n);
@@ -206,6 +248,36 @@ macro_rules! band {
             dec(concat!("Band ", $n, " level"), -36.0, 12.0, 0.0),
             part(concat!("Band ", $n, " pan"), -1.0, 0.0),
             part(concat!("Band ", $n, " mix"), 0.0, 1.0),
+            dec(concat!("Band ", $n, " gate"), -80.0, 0.0, -80.0),
+            part(concat!("Band ", $n, " gate amount"), -1.0, 1.0),
+            ParamInfo::log(
+                concat!("Band ", $n, " gate release"),
+                0.005,
+                2.0,
+                0.1,
+                Unit::Seconds,
+            )
+            .in_group(GROUP),
+            part(concat!("Band ", $n, " dynamics"), -1.0, 0.0),
+            ParamInfo::linear(
+                concat!("Band ", $n, " feedback"),
+                0.0,
+                0.95,
+                0.0,
+                Unit::Percent,
+            )
+            .in_group(GROUP),
+            ParamInfo::log(
+                concat!("Band ", $n, " feedback freq"),
+                16.0,
+                1_024.0,
+                110.0,
+                Unit::Hertz,
+            )
+            .in_group(GROUP),
+            part(concat!("Band ", $n, " feedback spread"), -1.0, 0.0),
+            ParamInfo::linear(concat!("Band ", $n, " width"), 0.0, 2.0, 1.0, Unit::Percent)
+                .in_group(GROUP),
         ]
     }};
 }
@@ -238,7 +310,13 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = {
     ];
     let mut n = 0;
     while n < BANDS * BAND_PARAMS {
-        list[BAND[0].state + n] = bands[n / BAND_PARAMS][n % BAND_PARAMS];
+        let (band, place) = (n / BAND_PARAMS, n % BAND_PARAMS);
+        let index = if place < SOUND_PARAMS {
+            BAND[band].state + place
+        } else {
+            BAND[band].gate + place - SOUND_PARAMS
+        };
+        list[index] = bands[band][place];
         n += 1;
     }
     list
@@ -246,6 +324,9 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = {
 
 /// The samples of both channels of a part of a block.
 type Stereo = [[f32; PART]; 2];
+
+/// A bit for each parameter that moved.
+type Changes = u128;
 
 /// A gain that goes from one value to another in a line over [`PART`] frames.
 #[derive(Debug, Clone, Copy)]
@@ -276,6 +357,15 @@ impl Glide {
     fn values(self, start: usize) -> impl Fn(usize) -> f32 {
         let step = (self.to - self.from) / PART as f32;
         move |frame| self.from + step * (start + frame + 1) as f32
+    }
+
+    /// Give the values of the frames from `start` frames after the start of the line.
+    fn line(self, start: usize) -> [f32; PART] {
+        if self.from == self.to {
+            [self.to; PART]
+        } else {
+            std::array::from_fn(self.values(start))
+        }
     }
 
     /// Multiply samples. The gain 1 does not change them.
@@ -320,6 +410,8 @@ struct Chain {
     slewed: f32,
     dc: OnePole,
     filter: Svf,
+    /// The delay of a clean band whose input is not the one of the dry path.
+    clean: FrameDelay,
 }
 
 impl Chain {
@@ -328,9 +420,11 @@ impl Chain {
             && crate::silence::is_silent(self.slewed)
             && self.dc.is_clear()
             && self.filter.is_clear()
+            && self.clean.is_clear()
     }
 
     /// Run the curve on a part. During a change of the curve both curves run.
+    #[inline(never)]
     fn distort(&mut self, tone: &Tone, start: usize, part: &mut [f32]) {
         let [old, new] = tone.curves;
         let slewed = &mut self.slewed;
@@ -420,6 +514,17 @@ struct Band {
     dry: Glide,
     /// The gain of the band input in the dry signal of the device.
     through: Glide,
+    gate: Gate,
+    dynamics: Dynamics,
+    feedback: Feedback,
+    /// The gain of the difference of the channels.
+    width: Glide,
+    /// Tells if the gate, the dynamics or the feedback run.
+    shaping: bool,
+    /// The peak of the last part before the drive, if the band is shaping and
+    /// the window shows its level.
+    peak: f32,
+    watched: bool,
 }
 
 impl Band {
@@ -450,6 +555,13 @@ impl Band {
             wet: [Glide::at(1.0); 2],
             dry: Glide::at(0.0),
             through: Glide::at(1.0),
+            gate: Gate::new(rate),
+            dynamics: Dynamics::new(rate),
+            feedback: Feedback::new(rate, &BAND[n]),
+            width: Glide::at(1.0),
+            shaping: false,
+            peak: 0.0,
+            watched: false,
         }
     }
 
@@ -473,7 +585,10 @@ impl Band {
         [self.voice, self.engaged, self.sounding, self.heard]
             .iter()
             .any(Switch::is_fading)
-            || self.is_active() && self.wanted(ramps) != self.tone.running
+            || self.is_active()
+                && (self.wanted(ramps) != self.tone.running
+                    || self.gate.is_leaving()
+                    || self.feedback.is_gliding())
     }
 
     /// Set the values for the end of the next part. `changed` has a bit for
@@ -483,7 +598,7 @@ impl Band {
     fn plan(
         &mut self,
         ramps: &Ramps<PARAM_COUNT>,
-        (changed, solo, fresh): (u64, bool, bool),
+        (changed, solo, fresh): (Changes, bool, bool),
         rate: f32,
     ) {
         let index = self.index;
@@ -517,6 +632,10 @@ impl Band {
             self.chains = [Chain::default(); 2];
         }
         self.tone.plan(ramps, index, (changed, starts), rate);
+        if self.is_active() {
+            self.shape(ramps, (changed, starts, !was_active, fresh), rate);
+        }
+        self.width.to = ramps.get(index.width);
 
         let voiced = self.voice.skip(PART);
         let sound = self.sounding.skip(PART) * self.heard.skip(PART);
@@ -539,6 +658,39 @@ impl Band {
         }
     }
 
+    /// Tell if the gate, the dynamics or the feedback have something to do.
+    fn is_shaping(&self) -> bool {
+        self.gate.running || self.dynamics.is_on() || self.feedback.is_on()
+    }
+
+    /// Set the values of the gate, the dynamics and the feedback for the end
+    /// of the next part. `cleared` tells that the chains are new, `starts` that the band
+    /// did not run before, `fresh` that the sound starts from silence.
+    fn shape(
+        &mut self,
+        ramps: &Ramps<PARAM_COUNT>,
+        (changed, cleared, starts, fresh): (Changes, bool, bool, bool),
+        rate: f32,
+    ) {
+        let index = &self.index;
+        let gate = [index.gate, index.gate_amount, index.gate_release];
+        let gate_moved = starts || gate.iter().any(|n| changed & 1 << n != 0);
+        self.gate.plan(ramps, index, (gate_moved, fresh), rate);
+        self.dynamics.plan(ramps.get(index.dynamics), starts);
+        if fresh {
+            self.dynamics.rest();
+        }
+        self.feedback.plan(ramps, index, starts);
+        let shaping = self.is_shaping();
+        if shaping && (cleared || !self.shaping) {
+            // A clean band goes on with the frames that wait in the dry path.
+            for (chain, delay) in self.chains.iter_mut().zip(&self.delays) {
+                chain.clean = *delay;
+            }
+        }
+        self.shaping = shaping;
+    }
+
     /// End the lines of all values.
     fn settle(&mut self) {
         let Tone {
@@ -552,20 +704,36 @@ impl Band {
         for glide in [drive, compensation, voiced] {
             glide.settle();
         }
-        for glide in self
-            .wet
-            .iter_mut()
-            .chain([&mut self.dry, &mut self.through])
-        {
+        let others = [
+            &mut self.dry,
+            &mut self.through,
+            &mut self.width,
+            &mut self.dynamics.amount,
+            &mut self.feedback.amount,
+            &mut self.feedback.spread,
+            &mut self.feedback.delay,
+        ];
+        for glide in self.wet.iter_mut().chain(others) {
             glide.settle();
+        }
+        // The parts that end here keep no sound: else the band never gets silent.
+        if self.shaping && self.tone.running.kind == Kind::Clean && !self.feedback.is_on() {
+            self.chains
+                .iter_mut()
+                .for_each(|c| c.dc = OnePole::default());
+        }
+        if self.shaping && !self.is_shaping() {
+            self.shaping = false;
+            self.chains.iter_mut().for_each(|c| c.clean.reset());
         }
     }
 
     /// Process a part. `input` is the band of the crossover for each channel
-    /// in use, `out` the sum of the bands, `through` the dry signal of the device.
+    /// in use, `peaks` the levels of the input of the device, `out` the sum of
+    /// the bands, `through` the dry signal of the device.
     fn process(
         &mut self,
-        (input, start, frames): (&Stereo, usize, usize),
+        (input, peaks, start, frames): (&Stereo, &[f32; PART], usize, usize),
         mono: bool,
         out: &mut Stereo,
         through: Option<&mut Stereo>,
@@ -577,7 +745,9 @@ impl Band {
         }
         let mut wet = dry;
         let active = self.is_active() || self.wet.iter().any(|glide| !glide.is_zero());
-        if active {
+        if active && self.shaping {
+            self.shaped((input, &peaks[..frames], start), &mut wet[..used]);
+        } else if active {
             let channels = self.chains.iter_mut().zip(input).zip(&mut wet);
             for ((chain, input), wet) in channels.take(used) {
                 let wet = &mut wet[..frames];
@@ -587,6 +757,8 @@ impl Band {
         if mono {
             dry[1] = dry[0];
             wet[1] = wet[0];
+        } else if active && (self.width.from != 1.0 || self.width.to != 1.0) {
+            dynamics::widen(&mut wet, &self.width.line(start));
         }
         for (channel, out) in out.iter_mut().enumerate() {
             let out = &mut out[..frames];
@@ -600,15 +772,108 @@ impl Band {
         }
     }
 
+    /// Process a part with the gate, the dynamics and the feedback. `wet` has
+    /// the delayed band input of the channels in use at the start.
+    ///
+    /// The feedback needs the output from one delay before. A short delay
+    /// divides the part: the output is there when the next piece needs it.
+    #[inline(never)]
+    fn shaped(&mut self, (input, peaks, start): (&Stereo, &[f32], usize), wet: &mut [[f32; PART]]) {
+        let (used, frames) = (wet.len(), peaks.len());
+        let has_feedback = self.feedback.is_on();
+        let mut out: Stereo = [[0.0; PART]; 2];
+        let mut opens = [1.0; PART];
+        let mut done = 0;
+        self.peak = 0.0;
+        while done < frames {
+            let rest = frames - done;
+            let count = if has_feedback {
+                self.feedback.room(rest)
+            } else {
+                rest
+            };
+            let (at, place) = (start + done, done..done + count);
+            let mut buffer: Stereo = [[0.0; PART]; 2];
+            let piece = &mut buffer[..used];
+            for (piece, input) in piece.iter_mut().zip(input) {
+                piece[..count].copy_from_slice(&input[place.clone()]);
+            }
+            if has_feedback {
+                (self.feedback).add(at, piece, &mut opens[place.clone()]);
+            }
+            if self.gate.running {
+                self.gate.apply(&peaks[place.clone()], piece);
+            }
+            if self.dynamics.is_on() {
+                self.dynamics.apply(at, count, piece);
+            }
+            if self.watched {
+                let samples = piece.iter().flat_map(|piece| &piece[..count]);
+                self.peak = samples.fold(self.peak, |peak, x| peak.max(x.abs()));
+            }
+
+            for ((chain, piece), out) in self.chains.iter_mut().zip(&*piece).zip(&mut out) {
+                self.tone
+                    .distort(chain, &piece[..count], at, &mut out[place.clone()]);
+            }
+            if has_feedback {
+                for (chain, (tap, out)) in self.chains.iter_mut().zip(piece.iter_mut().zip(&out)) {
+                    tap[..count].copy_from_slice(&out[place.clone()]);
+                    if self.tone.running.kind == Kind::Clean {
+                        // The other types have no DC. A loop would make it 20 times as large.
+                        for x in &mut tap[..count] {
+                            *x = chain.dc.high(*x, self.tone.dc);
+                        }
+                    }
+                }
+                let voiced = self.tone.voiced;
+                let taps = piece.iter_mut().map(|tap| &mut tap[..count]);
+                self.feedback.write(at, voiced, taps);
+            }
+            done += count;
+        }
+        for ((chain, out), wet) in self.chains.iter_mut().zip(&mut out).zip(wet) {
+            let (out, wet) = (&mut out[..frames], &mut wet[..frames]);
+            chain.filter(&self.tone, out);
+            self.tone.fade(start, out, wet);
+            wet.copy_from_slice(out);
+            if has_feedback {
+                // The loop rings at a full level until it ends: the output fades with it.
+                wet.iter_mut().zip(&opens).for_each(|(x, open)| *x *= open);
+            }
+        }
+    }
+
     /// Tell if the band holds only silence in the channels in use.
     fn is_clear(&self, used: usize) -> bool {
         self.delays[..used].iter().all(FrameDelay::is_clear)
-            && (!self.is_active() || self.chains[..used].iter().all(Chain::is_clear))
+            && (!self.is_active()
+                || self.chains[..used].iter().all(Chain::is_clear)
+                    && (!self.feedback.is_on() || self.feedback.is_clear()))
+    }
+
+    /// Tell if no state of the band moves on in silence.
+    fn at_rest(&self) -> bool {
+        !self.is_active()
+            || self.gate.at_rest() && self.dynamics.at_rest() && self.feedback.at_rest()
+    }
+
+    /// Move the parts that run on over frames of silence.
+    fn idle(&mut self, frames: usize) {
+        if self.is_active() {
+            self.gate.idle(frames);
+            self.dynamics.idle(frames);
+            self.feedback.idle(frames);
+            self.peak = 0.0;
+        }
     }
 
     fn reset(&mut self) {
         self.delays = [FrameDelay::new(); 2];
         self.chains = [Chain::default(); 2];
+        self.gate.rest();
+        self.dynamics.rest();
+        self.feedback.rest();
     }
 }
 
@@ -619,7 +884,7 @@ impl Tone {
         &mut self,
         ramps: &Ramps<PARAM_COUNT>,
         index: BandParams,
-        (changed, starts): (u64, bool),
+        (changed, starts): (Changes, bool),
         rate: f32,
     ) {
         let moved = |list: &[usize]| starts || list.iter().any(|n| changed & 1 << n != 0);
@@ -650,12 +915,26 @@ impl Tone {
         let dry = &mut buffer[..wet.len()];
         dry.copy_from_slice(wet);
         if self.running.kind != Kind::Clean {
-            wet.copy_from_slice(input);
-            self.drive.apply(start, wet);
-            chain.distort(self, start, wet);
-            self.compensation.apply(start, wet);
+            self.distort(chain, input, start, wet);
         }
         chain.filter(self, wet);
+        self.fade(start, wet, dry);
+    }
+
+    /// Run the curve with its drive on a part of one channel, or delay it for a clean band.
+    fn distort(&self, chain: &mut Chain, input: &[f32], start: usize, out: &mut [f32]) {
+        if self.running.kind == Kind::Clean {
+            chain.clean.process(input, out);
+        } else {
+            out.copy_from_slice(input);
+            self.drive.apply(start, out);
+            chain.distort(self, start, out);
+            self.compensation.apply(start, out);
+        }
+    }
+
+    /// Fade between the band input and the distorted signal in `wet`.
+    fn fade(&self, start: usize, wet: &mut [f32], dry: &[f32]) {
         if self.voiced.from != 1.0 || self.voiced.to != 1.0 {
             let value = self.voiced.values(start);
             for (frame, (y, dry)) in wet.iter_mut().zip(dry).enumerate() {
@@ -724,6 +1003,8 @@ impl Distortion {
         device.start_bands();
         device.plan(0, true);
         device.settle();
+        // No sound was there before: the first sound goes into the loops at once.
+        (device.bands.iter_mut()).for_each(|band| band.feedback.rest());
         device
     }
 
@@ -749,7 +1030,7 @@ impl Distortion {
 
     /// Move all values by the frames of one part and set the lines to them.
     fn start_line(&mut self) {
-        let mut changed = 0_u64;
+        let mut changed: Changes = 0;
         for _ in 0..PART {
             if !self.ramps.advance_each(|index, _| changed |= 1 << index) {
                 break;
@@ -774,7 +1055,7 @@ impl Distortion {
     }
 
     /// Set the values for the end of the next part (see [`Band::plan`]).
-    fn plan(&mut self, changed: u64, fresh: bool) {
+    fn plan(&mut self, changed: Changes, fresh: bool) {
         let split = (1 << SPLIT | 1 << (SPLIT + 1) | 1 << (SPLIT + 2)) & changed != 0;
         if split || fresh {
             let hz = std::array::from_fn(|n| self.ramps.get(SPLIT + n));
@@ -820,6 +1101,7 @@ impl Distortion {
             for band in &mut self.bands {
                 band.delays[1] = band.delays[0];
                 band.chains[1] = band.chains[0];
+                band.feedback.copy_left();
             }
         }
         let used = if self.mono { 1 } else { 2 };
@@ -839,7 +1121,10 @@ impl Distortion {
         if self.mono {
             bare[1] = bare[0];
         }
-        self.watch(&split, frames, used);
+        let mut peaks = [0.0; PART];
+        if (self.bands[..self.running].iter()).any(|band| band.shaping && band.gate.running) {
+            dynamics::peaks(&input[..used], &mut peaks[..frames]);
+        }
 
         let mut wet: Stereo = [[0.0; PART]; 2];
         let mut dry: Stereo = [[0.0; PART]; 2];
@@ -847,8 +1132,10 @@ impl Distortion {
         for (n, band) in self.bands[..self.running].iter_mut().enumerate() {
             let input = [split[0][n], split[1][n]];
             let through = mixes.then_some(&mut dry);
-            band.process((&input, start, frames), self.mono, &mut wet, through);
+            let part = (&input, &peaks, start, frames);
+            band.process(part, self.mono, &mut wet, through);
         }
+        self.watch(&split, frames, used);
         for channel in 0..2 {
             let out = &mut wet[channel][..frames];
             self.wet.apply(start, out);
@@ -865,8 +1152,13 @@ impl Distortion {
         let Some(n) = self.watch.filter(|n| *n < self.running) else {
             return;
         };
-        let channels = split[..used].iter().flat_map(|bands| &bands[n][..frames]);
-        let peak = channels.fold(0.0_f32, |peak, x| peak.max(x.abs()));
+        let band = &self.bands[n];
+        let peak = if band.shaping && band.is_active() {
+            band.peak
+        } else {
+            let channels = split[..used].iter().flat_map(|bands| &bands[n][..frames]);
+            channels.fold(0.0_f32, |peak, x| peak.max(x.abs()))
+        };
         let drive = self.bands[n].tone.drive.to;
         let fall = 1.0 - frames as f32 / (WATCH_SECONDS * self.rate);
         self.peak = (peak * drive).max(self.peak * fall);
@@ -888,11 +1180,16 @@ fn band_number(value: f32) -> Option<usize> {
 impl Device for Distortion {
     fn at_rest(&self) -> bool {
         // The filters decay to silence: the engine skips blocks only after
-        // silence longer than the latency of the device.
-        true
+        // silence longer than the latency of the device. The gates and the
+        // loops need more time.
+        self.bands[..self.running].iter().all(Band::at_rest)
     }
 
-    fn skip_silence(&mut self, _frames: usize) -> bool {
+    fn has_echo(&self) -> bool {
+        (self.bands[..self.running].iter()).any(|band| band.is_active() && band.feedback.has_echo())
+    }
+
+    fn skip_silence(&mut self, frames: usize) -> bool {
         // A mono input runs only the left channel.
         let used = if self.mono { 1 } else { 2 };
         let clear = self.line.is_none()
@@ -902,6 +1199,9 @@ impl Device for Distortion {
             && (self.bands[..self.running].iter()).all(|band| band.is_clear(used));
         if clear {
             self.peak = 0.0;
+            for band in &mut self.bands[..self.running] {
+                band.idle(frames);
+            }
         }
         clear
     }
@@ -919,6 +1219,9 @@ impl Device for Distortion {
             }
             WATCH => {
                 self.watch = band_number(value);
+                for (n, band) in self.bands.iter_mut().enumerate() {
+                    band.watched = self.watch == Some(n);
+                }
                 self.peak = 0.0;
             }
             _ => {
@@ -932,12 +1235,13 @@ impl Device for Distortion {
         }
     }
 
-    /// Set all parameters. A new project state ends the solo.
+    /// Set all parameters. A new project state ends the solo, if it has no
+    /// value for [`SOLO`].
     fn set_params(&mut self, params: &[f32]) {
         for (index, value) in params.iter().enumerate().take(PARAM_COUNT) {
             self.set_param(index, *value);
         }
-        self.set_param(SOLO, 0.0);
+        self.set_param(SOLO, params.get(SOLO).copied().unwrap_or(0.0));
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {

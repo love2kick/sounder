@@ -850,6 +850,12 @@ fn devices_do_not_allocate() {
                 changes.push((band.state, (i % 3) as f32));
                 changes.push((band.filter, (i % 4) as f32));
                 changes.push((band.drive, i as f32));
+                changes.push((band.gate, -4.0 * (i % 21) as f32));
+                changes.push((band.dynamics, (i % 3) as f32 - 1.0));
+                changes.push((band.feedback, 0.4 * (i % 3) as f32));
+                changes.push((band.feedback_freq, [16.0, 1_024.0][i % 2]));
+                changes.push((band.spread, (i % 3) as f32 - 1.0));
+                changes.push((band.width, (i % 3) as f32));
             }
             for (index, value) in changes {
                 let change = Command::SetDeviceParam(distortion, index, value);

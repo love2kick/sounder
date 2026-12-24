@@ -568,6 +568,7 @@ impl Controller {
         self.autosave_tick();
         self.poll_export();
         self.poll_render();
+        self.check_distortion_solo();
         // A stop of the transport ends all automation touches.
         self.end_touches(!self.settings.playing);
 

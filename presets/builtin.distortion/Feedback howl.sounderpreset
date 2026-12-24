@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Feedback howl",
+    state: Some("QmFuZHMgPSAyClNwbGl0IDEgPSAxNTAKU3BsaXQgMiA9IDI1MDAKQmFuZCAxIHR5cGUgPSAwCkJhbmQgMiB0eXBlID0gMgpCYW5kIDIgZHJpdmUgPSAxMgpCYW5kIDIgZmVlZGJhY2sgPSAwLjYKQmFuZCAyIGZlZWRiYWNrIGZyZXEgPSAyMjAKQmFuZCAzIHR5cGUgPSAwCg=="),
+)

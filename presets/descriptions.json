@@ -359,6 +359,22 @@
       "drums"
     ]
   },
+  "builtin.distortion/Feedback howl": {
+    "description": "For leads and effects: the middle rings at 220 Hz. The low end and the air stay clean.",
+    "tags": [
+      "distortion",
+      "feedback",
+      "fx"
+    ]
+  },
+  "builtin.distortion/Gated buzz": {
+    "description": "For bass or guitar: a fuzz over 200 Hz that closes between the notes.",
+    "tags": [
+      "distortion",
+      "fuzz",
+      "gate"
+    ]
+  },
   "builtin.distortion/Hardcore kick": {
     "description": "For a kick: a firm low end and a hard clipped body with the top cut at 6 kHz.",
     "tags": [
@@ -388,6 +404,14 @@
       "fuzz"
     ]
   },
+  "builtin.distortion/Snap": {
+    "description": "For drums: louder attacks and shorter tails, with a clean low end.",
+    "tags": [
+      "distortion",
+      "drums",
+      "dynamics"
+    ]
+  },
   "builtin.distortion/Soft warmth": {
     "description": "A little warmth for a master, pads or keys: one soft band, half of it dry.",
     "tags": [
@@ -396,11 +420,27 @@
       "master"
     ]
   },
+  "builtin.distortion/Thick drums": {
+    "description": "For drums: lifts the quiet parts and the room between the hits, with a tube in the high band.",
+    "tags": [
+      "distortion",
+      "drums",
+      "dynamics"
+    ]
+  },
   "builtin.distortion/Vocal grit": {
     "description": "For a voice: grit in the middle only. The low end and the air stay clean.",
     "tags": [
       "distortion",
       "vocal"
+    ]
+  },
+  "builtin.distortion/Wide top": {
+    "description": "For synths, pads or a bus: a soft and wide top. The rest stays as it is.",
+    "tags": [
+      "distortion",
+      "wide",
+      "stereo"
     ]
   },
   "builtin.drums/Acoustic-ish kit": {

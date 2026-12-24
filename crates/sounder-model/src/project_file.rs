@@ -118,6 +118,9 @@
 //!     EQ whose frequency a modulator, a MIDI controller or a key moves keeps its old
 //!     frequency ranges (`old_ranges`).
 //! 33. The device kind Distortion. An older file does not change.
+//! 34. Distortion: the gate, the dynamics, the feedback and the width of each
+//!     band, 32 values after the other parameters. A Distortion of an older file
+//!     has the defaults: all of them are off, with the same sound.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -156,7 +159,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 33;
+pub const FORMAT_VERSION: u32 = 34;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2367,6 +2370,29 @@ mod tests {
             read(&old).devices(ChannelTarget::Master),
             project.devices(ChannelTarget::Master)
         );
+    }
+
+    /// Version 34 adds 32 values to a distortion: one of version 33 keeps its
+    /// 51 values. The engine and the first edit give the others their defaults.
+    #[test]
+    fn a_distortion_of_version_33_keeps_its_values() {
+        let old_values: Vec<f32> = (0..51).map(|n| n as f32).collect();
+        let mut project = Project::new();
+        for values in [old_values.clone(), vec![0.5; 83]] {
+            (project.add_device(ChannelTarget::Master, DeviceKind::Distortion, values)).unwrap();
+        }
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let old = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 33");
+        assert_ne!(old, text);
+        for text in [text, old] {
+            let file = ProjectFile::from_text(&text).unwrap();
+            assert_eq!(file.version, FORMAT_VERSION);
+            let read = file.into_project(None).project;
+            let devices = read.devices(ChannelTarget::Master).unwrap();
+            assert_eq!(devices[0].params, old_values);
+            assert_eq!(devices[1].params, [0.5; 83]);
+        }
     }
 
     #[test]

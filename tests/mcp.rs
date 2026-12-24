@@ -438,6 +438,9 @@ async fn agent_makes_renders_and_hears_a_song() {
         ("Split 2", "2 kHz"),
         ("Band 2 type", "Tube"),
         ("Band 3 type", "Crush"),
+        ("Band 2 feedback", "60 %"),
+        ("Band 2 feedback freq", "220 Hz"),
+        ("Band 3 gate", "-30 dB"),
         ("Band 3 drive", "9 dB"),
     ] {
         let set = json!({ "device": distortion, "param": param, "value": value });
@@ -454,6 +457,9 @@ async fn agent_makes_renders_and_hears_a_song() {
     assert_eq!(shown("Split 2"), "2.00 kHz");
     assert_eq!(shown("Band 2 type"), "Tube");
     assert_eq!(shown("Band 3 type"), "Crush");
+    assert_eq!(shown("Band 2 feedback"), "60 %");
+    assert_eq!(shown("Band 2 feedback freq"), "220 Hz");
+    assert_eq!(shown("Band 3 gate"), "-30.0 dB");
     assert_eq!(
         shown("Band 3 drive"),
         "12.0 dB",

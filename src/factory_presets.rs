@@ -788,6 +788,62 @@ const DISTORTION: &[Preset] = &[
             ("Band 1 cutoff", 6_000.0),
         ],
     ),
+    (
+        "Thick drums",
+        &[
+            ("Band 1 type", 1.0),
+            ("Band 1 drive", 4.0),
+            ("Band 1 dynamics", -0.4),
+            ("Band 2 type", 2.0),
+            ("Band 2 drive", 8.0),
+            ("Band 2 dynamics", -0.6),
+        ],
+    ),
+    (
+        "Snap",
+        &[
+            ("Band 1 type", 0.0),
+            ("Band 1 dynamics", 0.4),
+            ("Band 2 type", 1.0),
+            ("Band 2 drive", 6.0),
+            ("Band 2 dynamics", 0.7),
+        ],
+    ),
+    (
+        "Gated buzz",
+        &[
+            ("Split 1", 200.0),
+            ("Band 1 type", 0.0),
+            ("Band 2 type", 4.0),
+            ("Band 2 drive", 20.0),
+            ("Band 2 gate", -30.0),
+            ("Band 2 gate release", 0.06),
+        ],
+    ),
+    (
+        "Feedback howl",
+        &[
+            ("Bands", 2.0),
+            ("Split 1", 150.0),
+            ("Split 2", 2_500.0),
+            ("Band 1 type", 0.0),
+            ("Band 2 type", 2.0),
+            ("Band 2 drive", 12.0),
+            ("Band 2 feedback", 0.6),
+            ("Band 2 feedback freq", 220.0),
+            ("Band 3 type", 0.0),
+        ],
+    ),
+    (
+        "Wide top",
+        &[
+            ("Split 1", 3_000.0),
+            ("Band 1 type", 0.0),
+            ("Band 2 type", 1.0),
+            ("Band 2 drive", 6.0),
+            ("Band 2 width", 1.5),
+        ],
+    ),
 ];
 
 /// The presets of the redux effect.

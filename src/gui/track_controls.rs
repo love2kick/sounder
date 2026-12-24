@@ -46,7 +46,7 @@ const ARM_AUDIO_HINT: &str = "Arm: the arrangement recording records the audio i
 
 /// Give a button of the kit: `color` fills it while it is on. `size` is the
 /// smallest size in points.
-fn button(text: &'static str, on: bool, color: Color32, size: Vec2) -> Button<'static> {
+pub fn button(text: &'static str, on: bool, color: Color32, size: Vec2) -> Button<'static> {
     let button = if on {
         Button::new(RichText::new(text).color(Color32::BLACK)).fill(color)
     } else {

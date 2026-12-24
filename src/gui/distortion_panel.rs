@@ -1,14 +1,16 @@
 //! The panel of the distortion: the bands on a picture of the sound.
 //!
-//! The rows: the 4 places for bands, the picture with the transfer curve of
-//! the selected band next to it, the sound of the band (type, drive, shape,
-//! bias, filter), and its level with the values of the device. The picture has
+//! The rows: the 4 places for bands with the names of the pages, the picture
+//! with the transfer curve of the selected band next to it, the page, and the
+//! level of the band with the values of the device. The page "Drive" has the
+//! curve and the filter, the page "Dynamics" the gate, the dynamics, the
+//! feedback and the width. A wide large view shows both. The picture has
 //! the spectrum after the device and an area for each band. A double-click on
 //! a band or a click on "+" splits a band. All curves come from the formulas
 //! and the coefficients of the engine ([`distortion::Response`]).
 //!
-//! The selected band is in the egui memory: the panel and the large view
-//! ([`super::large_view`]) share it. While the pointer is on the panel, the
+//! The selected band and the page are in the egui memory: the panel and the
+//! large view ([`super::large_view`]) share them. While the pointer is on the panel, the
 //! keys of [`Panel::keys`] belong to the selected band.
 
 use eframe::egui::{
@@ -28,6 +30,7 @@ use super::actions::Action;
 use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::theme::Palette;
+use super::track_controls::{self, SOLO_COLOR};
 use super::{knob_link, label_font, label_mono, large_view, small_mono};
 use crate::controller::Controller;
 use crate::controller::distortion::split_range;
@@ -60,6 +63,10 @@ const BUTTON: Vec2 = vec2(66.0, 20.0);
 /// The scale of the knobs in the device panel: two rows fit under the picture.
 const KNOB_SCALE: f32 = 0.85;
 
+/// The width in points from which the large view has both pages in one row,
+/// with the knobs of the device panel.
+const BOTH_WIDTH: f32 = 880.0;
+
 /// The space around a handle and a split line that takes the pointer, in points.
 const REACH: f32 = 2.0;
 
@@ -85,12 +92,40 @@ const NO_DRIVE: &str = "Clean has no drive. Select a type.";
 const NO_FILTER: &str = "The filter is off. Select a filter.";
 const BYPASSED: &str = "This band is bypassed. Click On.";
 const MUTED: &str = "This band is muted. Click On.";
+const NO_GATE: &str = "The gate is off. Turn \"Gate\" up from -80 dB.";
+const NO_FEEDBACK: &str = "The feedback is off. Turn \"Feedback\" up.";
 
-/// End the solo when no mouse button is down. The window calls it in each
-/// frame: the button can go away while the user holds it.
-pub fn end_solo(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
-    if controller.distortion_solo().is_some() && !ctx.input(|i| i.pointer.any_down()) {
-        actions.push(Action::SoloBand(None));
+/// The pages of the controls of a band, with their hints.
+const PAGES: [(&str, &str); 2] = [
+    ("Drive", "The type, the drive and the filter of the band"),
+    (
+        "Dynamics",
+        "The gate, the dynamics, the feedback and the width of the band",
+    ),
+];
+
+/// The size of the button of a page in points.
+const TAB: Vec2 = vec2(70.0, 18.0);
+
+/// The space between two controls in points.
+const KNOB_GAP: f32 = 4.0;
+
+/// The width of the line between two groups of controls in points.
+const MARK: f32 = 5.0;
+
+/// Show in the status bar which band sounds alone. The solo stays on while
+/// the user works in another place: a click on the text ends it.
+pub fn solo_status(ui: &mut Ui, controller: &mut Controller) {
+    let Some((id, band)) = controller.distortion_solo() else {
+        return;
+    };
+    super::line_light::separator(ui);
+    let device = controller.device_label(id);
+    let text = RichText::new(format!("Solo: band {} of {device}", band + 1));
+    let button = Button::new(text.color(egui::Color32::BLACK)).fill(SOLO_COLOR);
+    let hint = "Only this band sounds. Click to hear all bands. An export never has the solo";
+    if ui.add(button).hint(hint).clicked() {
+        controller.solo_distortion_band(None);
     }
 }
 
@@ -107,6 +142,12 @@ pub fn show(
     let value = |n: usize| device.params.get(n).copied().unwrap_or(infos[n].default);
     let values: Vec<f32> = (0..infos.len()).map(value).collect();
     let rate = controller.sample_rate().unwrap_or(48_000) as f32;
+    let width = if large {
+        ui.available_width().max(WIDTH)
+    } else {
+        WIDTH
+    };
+    let both = large && width >= BOTH_WIDTH;
     let panel = Panel {
         controller,
         id: device.id,
@@ -114,15 +155,21 @@ pub fn show(
         response: distortion::Response::new(&values, rate),
         values,
         large,
+        both,
+        scale: match (large, both) {
+            (false, _) => KNOB_SCALE,
+            (true, false) => 1.0,
+            (true, true) => (KNOB_SCALE * width / BOTH_WIDTH).min(1.0),
+        },
     };
     // The picture takes the room that the other rows leave.
     let gap = ui.spacing().item_spacing.y;
     let rest = CHIP.y + 2.0 * panel.knob_height() + 5.0 * gap;
     let room = ui.available_height() - rest;
-    let (width, height) = if large {
-        (ui.available_width().max(WIDTH), room.max(HEIGHTS.1))
+    let height = if large {
+        room.max(HEIGHTS.1)
     } else {
-        (WIDTH, room.clamp(HEIGHTS.0, HEIGHTS.1))
+        room.clamp(HEIGHTS.0, HEIGHTS.1)
     };
     let shown = ui.vertical(|ui| {
         panel.follow_link(ui);
@@ -155,6 +202,10 @@ struct Panel<'a> {
     /// All parameter values.
     values: Vec<f32>,
     large: bool,
+    /// Tells if both pages of controls show, next to each other.
+    both: bool,
+    /// The scale of the knobs.
+    scale: f32,
 }
 
 impl Panel<'_> {
@@ -163,12 +214,8 @@ impl Panel<'_> {
         Id::unique(("distortion", part, self.id.0, n, self.large))
     }
 
-    fn knob_scale(&self) -> f32 {
-        if self.large { 1.0 } else { KNOB_SCALE }
-    }
-
     fn knob_height(&self) -> f32 {
-        sounder_ui::knob::KNOB_CELL.y * self.knob_scale()
+        sounder_ui::knob::KNOB_CELL.y * self.scale
     }
 
     /// The number of bands that run.
@@ -204,13 +251,44 @@ impl Panel<'_> {
         ctx.data_mut(|d| d.insert_temp(self.selection_id(), n));
     }
 
-    /// Select the band whose knob a modulator or an automation lane looks for.
+    /// The ID of the page: the number of an entry of [`PAGES`].
+    fn page_id(&self) -> Id {
+        Id::unique(("distortion page", self.id.0))
+    }
+
+    fn page(&self, ctx: &Context) -> usize {
+        ctx.data(|d| d.get_temp(self.page_id())).unwrap_or(0)
+    }
+
+    fn open_page(&self, ctx: &Context, page: usize) {
+        ctx.data_mut(|d| d.insert_temp(self.page_id(), page));
+    }
+
+    /// Show the band and the page of the knob that a modulator or an
+    /// automation lane looks for.
     fn follow_link(&self, ui: &Ui) {
         let learn = |index| Some(LearnTarget::Device(self.id, index));
         let wanted = knob_link::wanted_index(ui.ctx(), self.infos.len(), learn);
-        if let Some(band) = wanted.and_then(distortion::band_of) {
-            self.select(ui.ctx(), band);
+        let Some((index, band)) =
+            wanted.and_then(|index| Some((index, distortion::band_of(index)?)))
+        else {
+            return;
+        };
+        self.select(ui.ctx(), band);
+        let on_page = |page: usize| page_controls(page, band).iter().any(|c| c.0 == index);
+        if let Some(page) = (0..PAGES.len()).find(|page| on_page(*page)) {
+            self.open_page(ui.ctx(), page);
         }
+    }
+
+    /// Tell if only band `n` sounds.
+    fn is_solo(&self, n: usize) -> bool {
+        self.controller.distortion_solo() == Some((self.id, n))
+    }
+
+    /// Give the action of a click on Solo: this band alone, or all bands again.
+    fn toggle_solo(&self, n: usize) -> Action {
+        Action::SoloBand((!self.is_solo(n)).then_some((self.id, n)))
     }
 
     /// Ask for the level of the selected band. Only one device has its
@@ -320,7 +398,17 @@ impl Panel<'_> {
                     response.context_menu(|ui| self.band_menu(ui, n, hz, actions));
                 }
             }
-            ui.add_space(6.0);
+            ui.add_space(8.0);
+            if !self.both {
+                let page = self.page(ui.ctx());
+                for (n, (name, hint)) in PAGES.into_iter().enumerate() {
+                    let button = Button::selectable(n == page, name).min_size(TAB);
+                    if ui.add_sized(TAB, button).hint(hint).clicked() {
+                        self.open_page(ui.ctx(), n);
+                    }
+                }
+                ui.add_space(8.0);
+            }
             ui.label(
                 RichText::new("Double-click a band to split it")
                     .weak()
@@ -370,7 +458,12 @@ impl Panel<'_> {
                 STATE_MUTE => "muted",
                 _ => "on",
             };
-            format!("Band {number} is {state}. Click to select it. Right-click for the menu.")
+            let solo = if self.is_solo(n) {
+                " Only this band sounds: click Solo to hear all bands."
+            } else {
+                ""
+            };
+            format!("Band {number} is {state}.{solo} Click to select it. Right-click for the menu.")
         })
     }
 
@@ -391,6 +484,18 @@ impl Panel<'_> {
             edge: Palette::of_ui(ui).line_width.max(edge),
         };
         let text = (n + 1).to_string();
+        if self.is_solo(n) {
+            // The color of each solo in the program. A frame shows the selection.
+            let ink = egui::Color32::BLACK;
+            painter.rect_filled(rect, 3.0, SOLO_COLOR);
+            if selected || hot {
+                let edge = Stroke::new(edge + 0.5, ui.visuals().text_color());
+                painter.rect_stroke(rect, 3.0, edge, StrokeKind::Inside);
+            }
+            let font = label_font(ui.style());
+            painter.text(rect.center(), Align2::CENTER_CENTER, text, font, ink);
+            return;
+        }
         handle::grip(ui, painter, rect, &text, label_font(ui.style()), look);
         if self.state(n) == STATE_MUTE {
             let color = if selected {
@@ -506,10 +611,17 @@ impl Panel<'_> {
         let visuals = ui.visuals();
         let (accent, text) = (visuals.selection.stroke.color, visuals.text_color());
         let width = axes.rect.width() as usize;
+        let solo = (0..self.count()).find(|n| self.is_solo(*n));
         for (n, place) in BAND.iter().enumerate().take(self.count()) {
             let is_selected = n == selected;
             let color = if is_selected { accent } else { text };
             let (low, high) = self.response.range(n);
+            if solo == Some(n) {
+                self.solo_mark(ui, &painter, axes, n);
+            } else if solo.is_some() {
+                // This band is silent now: only its handle stays.
+                continue;
+            }
             if self.state(n) != STATE_MUTE {
                 let line: Vec<Pos2> = (0..=width / AREA_STEP)
                     .map(|step| axes.rect.left() + (step * AREA_STEP) as f32)
@@ -533,6 +645,32 @@ impl Panel<'_> {
                 painter.rect_filled(bar, 0.0, color.gamma_multiply(0.45));
             }
         }
+    }
+
+    /// Paint the range of the band `n` that sounds alone, with a text.
+    fn solo_mark(&self, ui: &Ui, painter: &egui::Painter, axes: &FrequencyAxes, n: usize) {
+        let (low, high) = self.response.range(n);
+        let area = Rect::from_x_y_ranges(axes.x(low)..=axes.x(high), axes.rect.y_range());
+        painter.rect_filled(area, 0.0, SOLO_COLOR.gamma_multiply(0.25));
+        let font = label_font(ui.style());
+        let galley = painter.layout_no_wrap("Solo".to_owned(), font, egui::Color32::BLACK);
+        let size = galley.size() + vec2(8.0, 2.0);
+        // At the top, or under the handles of the split lines (a narrow band) and of
+        // the band. Always in the picture.
+        let room = axes.rect.shrink2(size / 2.0);
+        let x = area.center().x.clamp(room.left(), room.right());
+        let place = |top: f32| Rect::from_min_size(pos2(x - size.x / 2.0, top), size);
+        let grip = self.grip_box(axes, n);
+        let (top, under_lines) = (axes.rect.top() + 1.0, axes.rect.top() + GRIP.y + 2.0);
+        let is_narrow = area.width() < size.x + 2.0 * GRIP.x;
+        let first = place(if is_narrow { under_lines } else { top });
+        let rect = if first.expand(1.0).intersects(grip) {
+            place(under_lines.max(grip.bottom() + 2.0))
+        } else {
+            first
+        };
+        painter.rect_filled(rect, 3.0, SOLO_COLOR);
+        painter.galley(rect.min + vec2(4.0, 1.0), galley, egui::Color32::BLACK);
     }
 
     /// Show the line of split `n` with its handle, and move it with a drag.
@@ -615,6 +753,13 @@ impl Panel<'_> {
             });
     }
 
+    /// Give the box of the handle of band `n`.
+    fn grip_box(&self, axes: &FrequencyAxes, n: usize) -> Rect {
+        let at = axes.point(self.center(n), self.values[BAND[n].level]);
+        let room = axes.rect.shrink2(GRIP / 2.0);
+        Rect::from_center_size(room.clamp(at), GRIP)
+    }
+
     /// Show the handle of band `n` and change its level with a drag. Give its
     /// box and tell if the pointer has it.
     fn handle(
@@ -627,8 +772,7 @@ impl Panel<'_> {
     ) -> (Rect, bool) {
         let place = &BAND[n];
         let at = axes.point(self.center(n), self.values[place.level]);
-        let room = axes.rect.shrink2(GRIP / 2.0);
-        let grip = Rect::from_center_size(room.clamp(at), GRIP);
+        let grip = self.grip_box(axes, n);
         let id = self.part_id("handle", n);
         let response = ui.interact(grip.expand(REACH), id, Sense::click_and_drag());
         response.widget_info(|| {
@@ -696,6 +840,11 @@ impl Panel<'_> {
         let mut mute = self.state(n) == STATE_MUTE;
         if ui.checkbox(&mut mute, "Mute").clicked() {
             actions.push(self.toggle_mute(n));
+            ui.close();
+        }
+        let mut solo = self.is_solo(n);
+        if ui.checkbox(&mut solo, "Solo").clicked() {
+            actions.push(self.toggle_solo(n));
             ui.close();
         }
         ui.separator();
@@ -833,10 +982,16 @@ impl Panel<'_> {
             self.off_reason(n).or_else(|| {
                 let curve = [place.drive, place.shape, place.bias].contains(&index);
                 let tone = [place.cutoff, place.resonance].contains(&index);
+                let gate = [place.gate_amount, place.gate_release].contains(&index);
+                let ring = [place.feedback_freq, place.spread].contains(&index);
                 if curve && self.kind(n) == Kind::Clean {
                     Some(NO_DRIVE)
                 } else if tone && filter == FilterKind::Off {
                     Some(NO_FILTER)
+                } else if gate && self.values[place.gate] <= self.infos[place.gate].min {
+                    Some(NO_GATE)
+                } else if ring && self.values[place.feedback] <= 0.0 {
+                    Some(NO_FEEDBACK)
                 } else {
                     None
                 }
@@ -845,32 +1000,32 @@ impl Panel<'_> {
         let salt = self.part_id("knobs", 0);
         let knobs = Knobs::new(self.controller, salt, self.infos, &self.values, &target)
             .with_reasons(&reasons)
-            .styled(sounder_ui::knob::KnobStyle::Ring, self.knob_scale());
+            .styled(sounder_ui::knob::KnobStyle::Ring, self.scale);
         let row = |ui: &mut Ui, list: &[(usize, &str)], actions: &mut Vec<Action>| {
             for (index, label) in list {
                 let response = knobs.control_labeled(ui, *index, label, actions);
-                if *index == place.shape
-                    && let Some(response) = response
-                {
-                    response.hint(shape_hint(self.kind(n)));
+                let hint = if *index == place.shape {
+                    Some(shape_hint(self.kind(n)))
+                } else {
+                    shaping_hint(&place, *index)
+                };
+                if let Some((response, hint)) = response.zip(hint) {
+                    response.hint(hint);
                 }
             }
         };
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let sound = [
-                (place.kind, "Type"),
-                (place.drive, "Drive"),
-                (place.shape, "Shape"),
-                (place.bias, "Bias"),
-                (place.filter, "Filter"),
-                (place.cutoff, "Cutoff"),
-                (place.resonance, "Reso"),
-            ];
-            row(ui, &sound, actions);
+            ui.spacing_mut().item_spacing.x = KNOB_GAP;
+            if self.both {
+                row(ui, &page_controls(0, n), actions);
+                self.device_mark(ui);
+                row(ui, &page_controls(1, n), actions);
+            } else {
+                row(ui, &page_controls(self.page(ui.ctx()), n), actions);
+            }
         });
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = KNOB_GAP;
             let band = [
                 (place.level, "Level"),
                 (place.pan, "Pan"),
@@ -890,7 +1045,7 @@ impl Panel<'_> {
 
     /// Paint the line between the values of the band and of the device.
     fn device_mark(&self, ui: &mut Ui) {
-        let size = vec2(5.0, self.knob_height());
+        let size = vec2(MARK, self.knob_height());
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let line = Stroke::new(1.0, Palette::of_ui(ui).grid_line);
         ui.painter().vline(rect.center().x, rect.y_range(), line);
@@ -920,13 +1075,11 @@ impl Panel<'_> {
             }
         });
         ui.horizontal(|ui| {
-            let band = (self.id, n);
-            let sounds = self.controller.distortion_solo() == Some(band);
-            let solo = ui
-                .add_sized(BUTTON, Button::new("Solo").selected(sounds))
-                .hint("Hold to hear only this band");
-            if solo.is_pointer_button_down_on() && !sounds {
-                actions.push(Action::SoloBand(Some(band)));
+            let solo = track_controls::button("Solo", self.is_solo(n), SOLO_COLOR, BUTTON);
+            let hint = "Hear only this band. Click again to hear all bands. The solo is not a \
+                        part of the project, and an export never has it";
+            if ui.add_sized(BUTTON, solo).hint(hint).clicked() {
+                actions.push(self.toggle_solo(n));
             }
             let remove = ui
                 .add_sized(BUTTON, Button::new("Remove"))
@@ -974,6 +1127,77 @@ impl Panel<'_> {
             actions.extend(self.turn_drive(n, drive * step));
         }
     }
+}
+
+/// Give the controls of a page (see [`PAGES`]) of band `n`: the parameters
+/// and their labels.
+fn page_controls(page: usize, n: usize) -> Vec<(usize, &'static str)> {
+    let place = &BAND[n];
+    if page == 0 {
+        vec![
+            (place.kind, "Type"),
+            (place.drive, "Drive"),
+            (place.shape, "Shape"),
+            (place.bias, "Bias"),
+            (place.filter, "Filter"),
+            (place.cutoff, "Cutoff"),
+            (place.resonance, "Reso"),
+        ]
+    } else {
+        vec![
+            (place.gate, "Gate"),
+            (place.gate_amount, "Amount"),
+            (place.gate_release, "Release"),
+            (place.dynamics, "Dynamics"),
+            (place.feedback, "Feedback"),
+            (place.feedback_freq, "Freq"),
+            (place.spread, "Spread"),
+            (place.width, "Width"),
+        ]
+    }
+}
+
+/// Tell what a control of the page "Dynamics" does.
+fn shaping_hint(place: &distortion::BandParams, index: usize) -> Option<&'static str> {
+    let hints = [
+        (
+            place.gate,
+            "Gate: the band opens when the input of the device is louder than this level. \
+             -80 dB is off",
+        ),
+        (
+            place.gate_amount,
+            "Amount: 100 % silences the parts under the threshold, -100 % the parts above it",
+        ),
+        (
+            place.gate_release,
+            "Release: the time in which the gate closes",
+        ),
+        (
+            place.dynamics,
+            "Dynamics: to the left Thick (lifts quiet parts), to the right Sharp (louder \
+             attacks, shorter tails)",
+        ),
+        (
+            place.feedback,
+            "Feedback: a part of the output goes back to the input and rings. It ends 2 s after \
+             the input",
+        ),
+        (
+            place.feedback_freq,
+            "Freq: the tone at which the feedback rings",
+        ),
+        (
+            place.spread,
+            "Spread: 0 % is a mono feedback, 100 % keeps left and right apart, -100 % crosses them",
+        ),
+        (
+            place.width,
+            "Width: 0 % is mono, 100 % leaves the image as it is, 200 % is wide",
+        ),
+    ];
+    let hint = hints.into_iter().find(|(own, _)| *own == index);
+    hint.map(|(_, hint)| hint)
 }
 
 /// Tell what Shape does for a type.

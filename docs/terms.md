@@ -61,6 +61,8 @@ The documentation uses these terms. Each term has one meaning.
 | Band       | A part of the frequency range that a device processes on its own. The bands of the Distortion have numbers, from the low to the high frequencies. |
 | Split      | The frequency between two bands next to each other. |
 | Type (distortion) | The curve that a band of the Distortion uses, for example Soft, Hard or Fold. |
+| Thick, Sharp | The two sides of the control "Dynamics" of a Distortion band. Thick lifts quiet parts. Sharp lifts attacks and shortens tails. |
+| Feedback   | A part of the output of a device or a band that goes back to its input. |
 | Transfer curve | The output level for each input level of a device. |
 | Device chain | The devices of a channel, in signal order.                            |
 | Effect     | A device that changes or shows a signal, for example an EQ, a compressor, a delay or a tuner. |

@@ -145,6 +145,9 @@ fn bench_distortion(
     group.finish();
 }
 
+/// The function that gives the parameter of a band.
+type Place = fn(&distortion::BandParams) -> usize;
+
 fn distortions(c: &mut Criterion) {
     use distortion::{BAND, COUNT, Kind, MIX, STATE_BYPASS, STATE_MUTE};
     flush_denormals();
@@ -169,6 +172,26 @@ fn distortions(c: &mut Criterion) {
     bench_distortion(c, "4 bands and filters", &filters, false, false);
     bench_distortion(c, "mono 4 bands", &[], true, false);
     bench_distortion(c, "4 bands, drive moves", &[], false, true);
+    // The functions around the curve, alone and all together.
+    let each = |list: &[(Place, f32)]| -> Vec<(usize, f32)> {
+        BAND.iter()
+            .flat_map(|band| list.iter().map(|(index, value)| (index(band), *value)))
+            .collect()
+    };
+    let gate = each(&[(|b| b.gate, -30.0)]);
+    let dynamics = each(&[(|b| b.dynamics, -0.6)]);
+    let feedback = each(&[(|b| b.feedback, 0.5)]);
+    let short = each(&[(|b| b.feedback, 0.5), (|b| b.feedback_freq, 1_024.0)]);
+    let width = each(&[(|b| b.width, 1.5)]);
+    let mut full = [&gate[..], &dynamics, &feedback, &width].concat();
+    bench_distortion(c, "4 bands, gate", &gate, false, false);
+    bench_distortion(c, "4 bands, dynamics", &dynamics, false, false);
+    bench_distortion(c, "4 bands, feedback", &feedback, false, false);
+    bench_distortion(c, "4 bands, feedback 1024 Hz", &short, false, false);
+    bench_distortion(c, "4 bands, width", &width, false, false);
+    bench_distortion(c, "4 bands, all functions", &full, false, false);
+    full.extend([(COUNT, 0.0), (BAND[0].kind, clean)]);
+    bench_distortion(c, "1 band clean, all functions", &full, false, false);
     let quiet = [(BAND[1].state, STATE_BYPASS), (BAND[2].state, STATE_MUTE)];
     bench_distortion(c, "4 bands, 2 off", &quiet, false, false);
     for kind in Kind::ALL.into_iter().skip(1) {

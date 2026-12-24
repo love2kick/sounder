@@ -5,11 +5,12 @@
 //! removed band moves the values of the bands above it to another number.
 //! Automation, controllers and modulators stay with the number. A text tells it.
 
+use std::cmp::Ordering;
 use std::time::{Duration, Instant};
 
 use sounder_dsp::effects::crossover::MIN_RATIO;
 use sounder_dsp::effects::distortion::{self, BAND, BANDS, COUNT, Response, SPLIT, bands_of_value};
-use sounder_engine::{Command, DeviceId, DeviceKind, device_params};
+use sounder_engine::{Command, DeviceId, DeviceKind, RenderGraph, device_params};
 
 use super::{Controller, NoticeKind};
 
@@ -101,6 +102,7 @@ impl Controller {
         changes.extend((new.iter().enumerate()).map(|(n, hz)| (SPLIT + n, *hz)));
         changes.push((COUNT, count as f32));
         self.move_distortion_bands(id, "Split band", &changes, &moves)?;
+        self.move_distortion_solo(id, |n| Some(if n > band { n + 1 } else { n }));
         Ok(band + 1)
     }
 
@@ -134,7 +136,13 @@ impl Controller {
             .map(|(from, to)| (*to, values[*from]))
             .collect();
         changes.push((COUNT, count as f32 - 2.0));
-        self.move_distortion_bands(id, "Remove band", &changes, &moves)
+        self.move_distortion_bands(id, "Remove band", &changes, &moves)?;
+        self.move_distortion_solo(id, |n| match n.cmp(&band) {
+            Ordering::Less => Some(n),
+            Ordering::Equal => None,
+            Ordering::Greater => Some(n - 1),
+        });
+        Ok(())
     }
 
     /// Change the values of a distortion in one undo step, and tell the user
@@ -194,7 +202,9 @@ impl Controller {
     }
 
     /// Let one band (from 0) of a distortion sound alone, or all bands
-    /// (`None`). The project does not change, and an export never has it.
+    /// (`None`), until the next call. The project does not change, and an export
+    /// never has it. The solo ends by itself when its band does not run any more
+    /// (see [`Self::check_distortion_solo`]).
     pub fn solo_distortion_band(&mut self, band: Option<BandRef>) {
         let old = std::mem::replace(&mut self.distortion.solo, band);
         if old == band {
@@ -206,6 +216,51 @@ impl Controller {
         if let Some((id, band)) = band {
             let number = (band + 1) as f32;
             self.send(Command::SetDeviceParam(id, distortion::SOLO, number));
+        }
+    }
+
+    /// Give the solo its new band number after a split or a remove.
+    fn move_distortion_solo(&mut self, id: DeviceId, place: impl Fn(usize) -> Option<usize>) {
+        if let Some((device, band)) = self.distortion.solo
+            && device == id
+        {
+            self.solo_distortion_band(place(band).map(|band| (id, band)));
+        }
+    }
+
+    /// End the solo if nobody can hear or see it: the device is gone or
+    /// bypassed, or its band does not run. An edit, an undo and a new state of
+    /// the project can do this. Each tick calls it.
+    pub(super) fn check_distortion_solo(&mut self) {
+        if self
+            .distortion
+            .solo
+            .is_some_and(|solo| !self.can_solo(solo))
+        {
+            self.solo_distortion_band(None);
+        }
+    }
+
+    /// Tell if a band of a distortion runs and the device is on.
+    fn can_solo(&self, (id, band): BandRef) -> bool {
+        let is_on = self.project.device(id).is_some_and(|device| !device.bypass);
+        is_on
+            && self
+                .distortion_values(id)
+                .is_ok_and(|values| band < bands_of_value(values[COUNT]))
+    }
+
+    /// Forget the solo before another project comes: its devices can have the same IDs.
+    pub(super) fn forget_distortion_solo(&mut self) {
+        self.distortion = DistortionState::default();
+    }
+
+    /// Give the solo to a new graph for the engine. A graph has the values of
+    /// the project, so it ends the solo of the running device without this.
+    pub(super) fn add_distortion_solo(&mut self, graph: &mut RenderGraph) {
+        self.check_distortion_solo();
+        if let Some((id, band)) = self.distortion.solo {
+            graph.add_device_value(id, distortion::SOLO, (band + 1) as f32);
         }
     }
 
@@ -249,7 +304,7 @@ mod tests {
     use sounder_model::{AutomationOwner, AutomationTarget};
 
     use super::*;
-    use crate::controller::{DeviceChoice, offline_controller};
+    use crate::controller::{DeviceChoice, InstrumentChoice, NewTrack, offline_controller};
 
     /// A controller with a new distortion on the master.
     fn with_distortion() -> (Controller, DeviceId) {
@@ -387,5 +442,95 @@ mod tests {
         assert!(!c.needs_distortion_watch((id, 1)));
         assert_eq!(c.distortion_level((id, 1)), None, "no engine runs");
         assert_eq!((params(&c, id), c.history_depth()), (before, depth));
+    }
+
+    /// The solo stays with its band and ends when the band does not sound any more.
+    #[test]
+    fn the_solo_follows_its_band_and_ends_with_it() {
+        let (mut c, id) = with_distortion();
+        c.solo_distortion_band(Some((id, 1)));
+        c.split_distortion_band(id, 60.0).unwrap();
+        assert_eq!(c.distortion_solo(), Some((id, 2)));
+        c.split_distortion_band(id, 9_000.0).unwrap();
+        assert_eq!(c.distortion_solo(), Some((id, 2)));
+        c.remove_distortion_band(id, 0).unwrap();
+        assert_eq!(c.distortion_solo(), Some((id, 1)));
+        c.sent.clear();
+        c.remove_distortion_band(id, 1).unwrap();
+        assert_eq!(c.distortion_solo(), None);
+        let end = format!("SetDeviceParam({id:?}, {}, 0.0)", distortion::SOLO);
+        assert!(c.sent.contains(&end), "{:?}", c.sent);
+
+        // Each of these ends the solo of band 2 in the next tick.
+        let ends: [fn(&mut Controller, DeviceId); 4] = [
+            |c, id| c.set_device_param(id, COUNT, 0.0).map(drop).unwrap(),
+            |c, id| c.set_device_bypass(id, true).unwrap(),
+            |c, id| c.remove_device(id).unwrap(),
+            |c, _| {
+                c.undo().unwrap();
+            },
+        ];
+        for (n, end) in ends.into_iter().enumerate() {
+            let (mut c, id) = with_distortion();
+            c.solo_distortion_band(Some((id, 1)));
+            c.tick();
+            assert_eq!(c.distortion_solo(), Some((id, 1)), "{n}");
+            end(&mut c, id);
+            c.tick();
+            assert_eq!(c.distortion_solo(), None, "{n}");
+        }
+    }
+
+    /// Another project can have a distortion with the same ID: its solo is off.
+    #[test]
+    fn another_project_ends_the_solo() {
+        let (mut c, id) = with_distortion();
+        c.solo_distortion_band(Some((id, 1)));
+        c.new_project();
+        assert_eq!(c.distortion_solo(), None);
+    }
+
+    /// Each new graph for the engine has the solo, also right after the swap,
+    /// and a graph of the project (an export) does not have it.
+    #[test]
+    fn a_new_graph_keeps_the_solo_and_an_export_has_none() {
+        use sounder_engine::{Engine, EngineSettings};
+        use sounder_model::{MidiArrangementClip, MidiClip, Note, TimelineContent};
+        let (mut c, id) = with_distortion();
+        let synth = InstrumentChoice::Builtin(sounder_engine::InstrumentKind::Synth);
+        let track = c.add_track(NewTrack::Midi(Some(synth)), None).unwrap();
+        let notes = vec![Note::new(0.0, 7_000.0, 48, 100)];
+        let content = TimelineContent::Midi(MidiArrangementClip {
+            clip: std::sync::Arc::new(MidiClip::new(notes, 7_680.0, false)),
+            start: 0.0,
+            length: 7_680.0,
+            offset: 0.0,
+        });
+        (c.project.add_clip(track, "Clip", None, content)).unwrap();
+        // The band over 16 kHz has nearly nothing of a low note.
+        c.set_device_param(id, SPLIT, 16_000.0).unwrap();
+        c.solo_distortion_band(Some((id, 1)));
+
+        let settings = EngineSettings {
+            playing: true,
+            ..EngineSettings::default()
+        };
+        let (mut engine, mut handle) = Engine::new(48_000.0, &settings);
+        let play = |engine: &mut Engine| {
+            let mut block = vec![0.0; 2 * 4_800];
+            engine.process(&mut block, 2);
+            block.iter().fold(0.0_f32, |peak, x| peak.max(x.abs()))
+        };
+        engine.set_graph(c.compile_graph(48_000));
+        play(&mut engine);
+        assert!(play(&mut engine) < 0.01);
+        // The running device goes into the new graph: no block has the other band.
+        let mut swap = |graph| assert!(handle.send(Command::SwapGraph(graph)).is_ok());
+        swap(c.compile_graph(48_000));
+        assert!(play(&mut engine) < 0.01);
+        swap(sounder_engine::compile(c.project(), 48_000));
+        play(&mut engine);
+        assert!(play(&mut engine) > 0.05);
+        assert_eq!(params(&c, id).len(), distortion::PARAMS.len());
     }
 }

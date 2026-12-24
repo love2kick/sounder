@@ -524,7 +524,10 @@ impl DeviceChain {
     pub(crate) fn can_sleep(&self) -> bool {
         self.nodes.iter().all(|node| match &node.device {
             Processor::Device(device) => {
-                !device.is_plugin() && device.loudness().is_none() && node.scope.is_none()
+                !device.is_plugin()
+                    && device.loudness().is_none()
+                    && node.scope.is_none()
+                    && !device.has_echo()
             }
             Processor::Rack(_) => false,
         })
@@ -801,6 +804,24 @@ impl DeviceChain {
         true
     }
 
+    /// Give a device of a new graph a value that is not a parameter of the
+    /// project, for example the solo of a band. The value is after the
+    /// parameters, so the device keeps it when it takes the state of the old
+    /// graph. Call this in the UI thread. Give `false` if the device is not in this chain.
+    pub(crate) fn add_value(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
+        let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {
+            return self
+                .racks_mut()
+                .any(|rack| rack.add_device_value(id, index, value));
+        };
+        if node.params.len() <= index {
+            node.params.resize(index + 1, 0.0);
+        }
+        node.params[index] = value;
+        node.device.device_mut().set_param(index, value);
+        true
+    }
+
     /// The racks in the chain.
     fn racks_mut(&mut self) -> impl Iterator<Item = &mut Rack> {
         self.nodes.iter_mut().filter_map(|n| n.device.rack_mut())
@@ -1054,6 +1075,56 @@ mod tests {
         let out: Vec<f32> = (0..49).map(|_| frame(&mut chain, 0.25, 0.25).0).collect();
         assert_eq!(out[47], 0.0);
         assert_eq!(out[48], 0.25);
+    }
+
+    /// A distortion of version 33 has 51 values: it sounds as one with the
+    /// defaults for the others, sample for sample.
+    #[test]
+    fn a_distortion_with_the_values_of_version_33_sounds_the_same() {
+        let new = model(
+            1,
+            DeviceKind::Distortion,
+            &[(3, 3.0), (20, 20.0), (31, 5.0)],
+        );
+        let mut old = new.clone();
+        old.params.truncate(51);
+        let mut chains = [new, old].map(|m| DeviceChain::new(&[m], RATE, &mut NoPlugins));
+        for n in 0..4_000 {
+            let x = (n as f32 * 0.05).sin();
+            let [new, old] = &mut chains;
+            assert_eq!(frame(new, x, 0.5 * x), frame(old, x, 0.5 * x));
+        }
+        // Automation of a new parameter finds the value to go back to.
+        chains[1].automate_param(DeviceId(1), 55, 0.5);
+        chains[1].restore_param(DeviceId(1), 55);
+        assert_eq!(chains[1].nodes[0].params[55], 0.0);
+    }
+
+    /// An echo that waits in a loop keeps the chain awake: its output is silent before it.
+    #[test]
+    fn a_feedback_that_waits_does_not_sleep() {
+        use sounder_dsp::effects::distortion::{BAND, COUNT};
+        let band = BAND[0];
+        let feedback = [
+            (band.feedback, 0.9),
+            (band.feedback_freq, 16.0),
+            (COUNT, 0.0),
+        ];
+        let mut chain = DeviceChain::new(
+            &[model(1, DeviceKind::Distortion, &feedback)],
+            RATE,
+            &mut NoPlugins,
+        );
+        assert!(chain.can_sleep());
+        frame(&mut chain, 1.0, 1.0);
+        for _ in 0..500 {
+            frame(&mut chain, 0.0, 0.0);
+        }
+        assert!(!chain.can_sleep());
+        for _ in 0..4 * RATE {
+            frame(&mut chain, 0.0, 0.0);
+        }
+        assert!(chain.can_sleep() && chain.at_rest());
     }
 
     #[test]
