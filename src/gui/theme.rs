@@ -121,6 +121,8 @@ pub struct Palette {
     /// and the tags with black text. In the order green, blue, pink, yellow,
     /// orange, purple, cyan, red.
     pub modulation: [Color32; 8],
+    /// The levels of a spectrogram, from silence (like [`Palette::lane`]) to loud.
+    pub heat: [Color32; 5],
 }
 
 /// The colors of a palette that do not come from the egui visuals.
@@ -173,6 +175,13 @@ const DARK: Palette = Palette {
         Color32::from_rgb(70, 215, 225),
         Color32::from_rgb(255, 95, 90),
     ],
+    heat: [
+        Color32::from_gray(30),
+        Color32::from_rgb(78, 34, 120),
+        Color32::from_rgb(190, 55, 95),
+        Color32::from_rgb(246, 142, 40),
+        Color32::from_rgb(255, 244, 190),
+    ],
 };
 
 /// The light theme: light cells with black text.
@@ -219,6 +228,13 @@ const LIGHT: Palette = Palette {
         Color32::from_rgb(0, 146, 160),
         Color32::from_rgb(238, 20, 35),
     ],
+    heat: [
+        Color32::from_gray(232),
+        Color32::from_rgb(176, 196, 236),
+        Color32::from_rgb(92, 124, 222),
+        Color32::from_rgb(124, 44, 160),
+        Color32::from_rgb(60, 0, 46),
+    ],
     ..DARK
 };
 
@@ -235,6 +251,13 @@ const HIGH_CONTRAST: Palette = Palette {
     lane: Color32::from_gray(20),
     muted: Color32::from_gray(110),
     pad: Color32::from_rgb(50, 62, 90),
+    heat: [
+        Color32::from_gray(20),
+        Color32::from_rgb(90, 40, 145),
+        Color32::from_rgb(220, 60, 105),
+        Color32::from_rgb(255, 160, 40),
+        Color32::WHITE,
+    ],
     pad_silent: Color32::from_rgb(20, 23, 30),
     pad_silent_text: Color32::from_gray(185),
     step: [

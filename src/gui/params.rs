@@ -364,6 +364,12 @@ pub fn short_name<'a>(name: &'a str, section: &str) -> std::borrow::Cow<'a, str>
 /// parameter index and the actions.
 pub type ExtraMenu<'a> = &'a dyn Fn(&mut Ui, usize, &mut Vec<Action>);
 
+/// Gives the reason why the parameter with this index has no effect now, or `None`.
+pub type Reasons<'a> = &'a dyn Fn(usize) -> Option<&'static str>;
+
+/// The opacity of a control that has no effect now but still works.
+const DIM: f32 = 0.45;
+
 /// The parameters and targets of one device, for the knob sections.
 pub struct Knobs<'a, L, A> {
     controller: &'a Controller,
@@ -372,6 +378,7 @@ pub struct Knobs<'a, L, A> {
     values: &'a [f32],
     target: &'a ParamTarget<L, A>,
     extra_menu: Option<ExtraMenu<'a>>,
+    reasons: Option<Reasons<'a>>,
     kit: Option<&'a super::mod_kit::KitView<'a>>,
     /// The names that replace the parameter names (a Sounder Patch names its knobs).
     names: Option<&'a [String]>,
@@ -388,6 +395,8 @@ struct Look {
     narrow_steps: bool,
     /// A step parameter with 4 or fewer steps shows its steps as switches.
     switches: bool,
+    /// A step menu shows without its name and is one text row high.
+    bare: bool,
 }
 
 impl Default for Look {
@@ -397,6 +406,7 @@ impl Default for Look {
             scale: 1.0,
             narrow_steps: false,
             switches: false,
+            bare: false,
         }
     }
 }
@@ -421,6 +431,7 @@ where
             values,
             target,
             extra_menu: None,
+            reasons: None,
             kit: None,
             names: None,
             look: Look::default(),
@@ -436,6 +447,7 @@ where
                 scale: skin.density,
                 narrow_steps: skin.tabs == super::synth_skin::Tabs::None,
                 switches: skin.home == Some(super::synth_skin::Hero::OnePage),
+                bare: false,
             };
         }
         self
@@ -451,6 +463,7 @@ where
             values: self.values,
             target: self.target,
             extra_menu: self.extra_menu,
+            reasons: self.reasons,
             kit: self.kit,
             names: self.names,
             look: Look {
@@ -459,6 +472,34 @@ where
                 ..self.look
             },
         }
+    }
+
+    /// Dim the controls that have no effect now. They still work, so a person
+    /// can set them before, and their tooltip tells the reason.
+    pub fn with_reasons(mut self, reasons: Reasons<'a>) -> Self {
+        self.reasons = Some(reasons);
+        self
+    }
+
+    /// Give the same controls with step menus without their names, one text
+    /// row high (for a header row).
+    pub fn bare(&self) -> Self {
+        let mut bare = self.styled(self.look.style, self.look.scale);
+        bare.look.bare = true;
+        bare
+    }
+
+    /// Give the size of the cell of parameter `index`.
+    pub fn size(&self, ui: &Ui, index: usize) -> egui::Vec2 {
+        let steps = self.infos.get(index).is_some_and(|i| !i.steps.is_empty());
+        if !steps {
+            return KNOB_CELL * self.look.scale;
+        }
+        let mut size = cell_size(self.span(ui, index), self.look.scale);
+        if self.look.bare {
+            size.y = ui.spacing().interact_size.y;
+        }
+        size
     }
 
     /// Give the scale of the knob cells (1.0: [`KNOB_CELL`]).
@@ -663,11 +704,7 @@ where
         let id = self.id_salt.with(index);
         // A knob out of view takes its place and its name for the window
         // tools, and skips the texts, the rules and the paint.
-        let size = if info.steps.is_empty() {
-            KNOB_CELL * self.look.scale
-        } else {
-            cell_size(self.span(ui, index), self.look.scale)
-        };
+        let size = self.size(ui, index);
         let cell = egui::Rect::from_min_size(ui.cursor().min, size);
         let learn = (self.target.learn)(index);
         if !ui.is_rect_visible(cell) && ui.data(|d| d.get_temp::<String>(id.with("text")).is_none())
@@ -683,6 +720,7 @@ where
         }
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
+        let reason = self.reasons.and_then(|reasons| reasons(index));
         let routes = if info.steps.is_empty() {
             mod_card::routes(ui, self.controller, self.kit, index, learn)
         } else {
@@ -702,8 +740,11 @@ where
                 format!("dBTP {mark}")
             };
         }
-        let response = ui
+        let mut response = ui
             .add_enabled_ui(enabled, |ui| {
+                if reason.is_some() {
+                    ui.multiply_opacity(DIM);
+                }
                 if info.steps.is_empty() {
                     continuous(
                         ui,
@@ -719,10 +760,15 @@ where
                 } else if self.look.switches && switches_fit(ui, info, size) {
                     switches(ui, info, &name, size, value, &action, actions)
                 } else {
-                    stepped(ui, id, info, &name, &mark, size, value, &action, actions)
+                    let name = if self.look.bare { "" } else { &name };
+                    stepped(ui, id, info, name, &mark, size, value, &action, actions)
                 }
             })
             .inner;
+        if let Some(reason) = reason {
+            // Only under the pointer: the first hover text is the name of a menu.
+            response = response.hint_with(|| reason);
+        }
         let favorite = self
             .target
             .favorites_of
@@ -936,7 +982,7 @@ fn stepped(
     actions: &mut Vec<Action>,
 ) -> Response {
     let mut step = value as usize;
-    let label = if mark.is_empty() {
+    let label = if mark.is_empty() || name.is_empty() {
         name.to_owned()
     } else {
         format!("{name} · {mark}")
@@ -1141,8 +1187,8 @@ fn abbreviate_step(text: &str) -> String {
     short
 }
 
-/// Show a knob cell of `size` with a name and the contents below it. Give
-/// the response of the contents.
+/// Show a knob cell of `size` with a name (if not empty) and the contents
+/// below it. Give the response of the contents.
 fn cell(
     ui: &mut Ui,
     size: egui::Vec2,
@@ -1155,8 +1201,10 @@ fn cell(
             .max_rect(rect)
             .layout(Layout::top_down(Align::Center)),
         |ui| {
-            ui.add(egui::Label::new(RichText::new(name).size(11.0)).truncate());
-            ui.add_space(6.0);
+            if !name.is_empty() {
+                ui.add(egui::Label::new(RichText::new(name).size(11.0)).truncate());
+                ui.add_space(6.0);
+            }
             contents(ui)
         },
     )

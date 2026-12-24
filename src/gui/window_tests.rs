@@ -38,6 +38,7 @@ mod mixer;
 mod mixer_width;
 mod names;
 mod notes_editor;
+mod pad_editor;
 mod pad_lights;
 mod pad_mutes;
 #[cfg(target_os = "linux")]

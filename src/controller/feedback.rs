@@ -157,6 +157,9 @@ pub(crate) struct Feedback {
     spans: HashMap<TrackId, Vec<NoteSpan>>,
     /// The last hits of the drum machine of each track, for the pad lights.
     pads: HashMap<TrackId, VecDeque<PadHits>>,
+    /// The time of the last hit of each pad in nanoseconds, for the play line
+    /// of the pad picture.
+    last_hits: HashMap<TrackId, [Option<u64>; PADS]>,
     /// The device of the spectrum display.
     scope: Option<DeviceId>,
     spectrum: Spectrum,
@@ -186,6 +189,7 @@ impl Default for Feedback {
             notes: HashMap::new(),
             spans: HashMap::new(),
             pads: HashMap::new(),
+            last_hits: HashMap::new(),
             scope: None,
             spectrum: Spectrum::default(),
             pitch: None,
@@ -231,6 +235,12 @@ impl Feedback {
         let pads = self.pads.entry(track).or_default();
         pads.retain(|old| old.time + latency + PAD_LIGHT > now);
         pads.push_back(hits);
+        let last = self.last_hits.entry(track).or_default();
+        for (pad, last) in last.iter_mut().enumerate() {
+            if hits.pads & (1 << pad) != 0 {
+                *last = Some(hits.time);
+            }
+        }
     }
 
     /// Keep the meter values of an instrument.
@@ -307,6 +317,15 @@ impl Controller {
         };
         let latency = self.output_latency();
         PadLights::at(hits, latency, self.midi.clock().now())
+    }
+
+    /// Give the time in seconds since the last hit of a drum pad was audible,
+    /// or `None` without a hit.
+    pub fn pad_play_time(&self, track: TrackId, pad: usize) -> Option<f64> {
+        let hit = (*self.feedback.last_hits.get(&track)?.get(pad)?)?;
+        let now = self.midi.clock().now();
+        let age = now.checked_sub(hit + self.output_latency())?;
+        Some(age as f64 * 1e-9)
     }
 
     /// The latency of the audio output in nanoseconds, 0 without an output.
@@ -454,6 +473,22 @@ mod tests {
     use super::{PadLights, RELEASED_KEEP, update_spans};
 
     use crate::controller::offline_controller;
+
+    /// The play line of a pad picture counts from the last hit of its pad.
+    #[test]
+    fn the_play_time_counts_from_the_last_hit_of_the_pad() {
+        let mut c = offline_controller();
+        let track = TrackId(1);
+        assert_eq!(c.pad_play_time(track, 0), None);
+        c.report_pads(track, 0b1);
+        std::thread::sleep(Duration::from_millis(20));
+        c.report_pads(track, 0b10);
+        let (first, second) = (c.pad_play_time(track, 0), c.pad_play_time(track, 1));
+        assert!(first.unwrap() >= second.unwrap() + 0.02);
+        assert_eq!(c.pad_play_time(track, 2), None);
+        c.report_pads(track, 0b1);
+        assert!(c.pad_play_time(track, 0) < first, "a new hit starts again");
+    }
 
     #[test]
     fn silent_instrument_does_not_keep_the_scope_live() {

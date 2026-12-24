@@ -233,21 +233,23 @@ const SAMPLER: Layout = &[
     ("Amp", &["Attack", "Decay", "Sustain", "Release", "Volume"]),
 ];
 
-/// The layout of the parameters of one drum pad, with the names without the
-/// pad number, and the volume of the drum machine.
+/// The groups of the parameters of one drum pad, with the names without the
+/// pad number, and the volume of the drum machine. The first group is in the
+/// header of the pad editor.
 pub const PAD: Layout = &[
-    (
-        "Pad",
-        &["Note", "Voice", "Tune", "Start", "Reverse", "Mode"],
-    ),
+    ("Voice", &["Voice"]),
+    ("Level", &["Level", "Pan", "Velocity to level"]),
+    ("Sound", &["Tune", "Tone"]),
+    ("Drive", &["Drive"]),
+    ("Sample", &["Start", "Reverse"]),
     ("Envelope", &["Attack", "Decay", "Sustain", "Release"]),
-    ("Tone", &["Tone", "Filter", "Cutoff", "Resonance", "Drive"]),
-    (
-        "Mix",
-        &["Level", "Pan", "Send", "Send to", "Output", "Choke"],
-    ),
-    ("Velocity", &["Velocity to level", "Velocity to filter"]),
+    ("Filter", &["Filter", "Cutoff", "Resonance"]),
+    ("Velocity", &["Velocity to filter"]),
     ("Kit", &["Volume"]),
+    (
+        "Routing",
+        &["Send", "Send to", "Output", "Choke", "Mode", "Note"],
+    ),
 ];
 
 const PATCH: Layout = &[(

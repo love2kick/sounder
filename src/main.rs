@@ -21,6 +21,7 @@ mod mcp;
 mod midi_file;
 mod midi_io;
 mod overview;
+mod pad_picture;
 mod presets;
 mod program_folder;
 mod project_io;

@@ -3572,7 +3572,7 @@ The pad view (device panel of a drum track):
   also on a track that is not armed and while the transport stops. The
   height of the click gives the velocity: the top edge plays 127, the
   bottom edge 1. Shift+click plays 127. The note ends at the release. The
-  parameters of the selected pad show on the right.
+  editor of the selected pad shows on the right.
 - Drop an audio file on a pad to load it as the sample of the pad. A pad
   that gets its first sample plays it to the end (Sustain 100 %).
 - Right-click a pad: "Mute", "Solo", "Load sample…", "Clear sample", "Copy pad",
@@ -3597,6 +3597,30 @@ The pad view (device panel of a drum track):
 - To play the pads with the computer keyboard, select the drum track and press
   `Z` one time: the `A` key plays C2 (pad 1).
 
+The pad editor shows the sound of the selected pad and its controls:
+
+- The row at the top has "▶" (play the pad), the name, the voice, "M" (mute), "S" (solo) and
+  "Load sample…". The step view and the device panel have the same selected pad.
+- The two pictures show one hit of the pad with the velocity 100, from the left to the right. The
+  upper picture is the waveform. The lower picture is the spectrogram: low frequencies are at the
+  bottom, high frequencies at the top, and a strong color is a loud part. The numbers at the bottom are
+  seconds.
+- The pictures show what you hear: all pad parameters, the effects of the pad and the volume of the drum
+  machine. They follow each change after a moment. A mute, a solo and a send do not change them.
+- The numbers at the top right are the length and the peak level. A quiet waveform shows larger: "× 2",
+  "× 8" or "× 32" tells how much. A picture has at most 8 seconds.
+- A line moves over the pictures when the pad plays.
+- A plugin in the chain of the pad is not in the pictures. The text "Without …" names it.
+- Drop a sample on the pictures to load it. A pad with the voice "Sample" and no sample shows
+  "Load sample…" there.
+- The controls are in groups: Level, Sound, Drive, Sample, Envelope, Filter, Velocity, Kit (the volume of
+  all pads), Shape (the envelope as a picture: drag its points) and Routing.
+- A dim control has no effect now, for example Cutoff while the filter is off. Hold the pointer on it to
+  read the reason. You can still set it.
+- "Effects" below the pictures has "+ Effect" and a button for each effect of the pad. Click the button
+  to go to the controls of the effect.
+- In a narrow window, the pads are small, and the pictures can be above the controls.
+
 Pad parameters:
 
 | Parameter          | Function                                                     |
@@ -3617,9 +3641,9 @@ Pad parameters:
 | Choke              | A group from 1 to 8. A pad stops the other pads of its group. The default kit has the hats in group 1: a closed hat stops the open hat. |
 | Mode               | One-shot (the note end has no effect) or Gate (the note end starts the release). |
 
-Pad chains: each pad can have its own effects. Below the pad parameters,
-"Pad N chain" shows the effects of the selected pad. Click "+ Effect" to
-add one: the Output of the pad changes to "Pad chain". The pad chain output
+Pad chains: each pad can have its own effects. Click "+ Effect" below the
+pictures to add one: the Output of the pad changes to "Pad chain". The
+controls of the effects are below the pad editor. The pad chain output
 goes to the drum track, through its effects, volume and mute. Projects of
 earlier versions with a pad output to a return track open with a pad chain
 that has a copy of the effects of that return track.

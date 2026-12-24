@@ -27,6 +27,7 @@ use sounder_dsp::fft::{Fft, hann};
 use sounder_dsp::loudness::true_peak_windows;
 use sounder_dsp::onset;
 use sounder_dsp::param::{note_frequency, note_name};
+use sounder_dsp::spectrogram::{LogRows, full_scale_db, hz_at, place_of};
 use sounder_model::Locator;
 
 use super::pictures::{self, Canvas, GRID, Rgb, TEXT};
@@ -37,9 +38,6 @@ const FFT_SIZE: usize = 4_096;
 const HOP: usize = 1_024;
 /// The number of rows of the spectrogram data, on a log frequency axis.
 const LOG_BINS: usize = 240;
-/// The lowest and the highest frequency of the pictures and the bands, in Hz.
-const LOW_HZ: f64 = 20.0;
-const HIGH_HZ: f64 = 20_000.0;
 /// The length of one loudness step in seconds (EBU R 128).
 const STEP_SECONDS: f64 = 0.1;
 /// The window of the true-peak search in seconds.
@@ -463,31 +461,7 @@ fn spectrum_pass(left: &[f32], right: &[f32], rate: f64, bars: &[(u64, f64)]) ->
                 .position(|(_, low, high)| f >= *low && f < *high)
         })
         .collect();
-    let log_of: Vec<Option<usize>> = (0..half)
-        .map(|k| {
-            let f = k as f64 * bin_hz;
-            (LOW_HZ..HIGH_HZ)
-                .contains(&f)
-                .then(|| ((f / LOW_HZ).ln() / (HIGH_HZ / LOW_HZ).ln() * LOG_BINS as f64) as usize)
-        })
-        .map(|b| b.map(|b| b.min(LOG_BINS - 1)))
-        .collect();
-    // The spectrogram rows show the mean power of their FFT bins. A low row
-    // with no bin of its own takes the power between its two nearest bins.
-    let mut log_count = [0_usize; LOG_BINS];
-    for t in log_of.iter().flatten() {
-        log_count[*t] += 1;
-    }
-    let log_between: Vec<Option<(usize, f32)>> = (0..LOG_BINS)
-        .map(|t| {
-            (log_count[t] == 0).then(|| {
-                let center = LOW_HZ * (HIGH_HZ / LOW_HZ).powf((t as f64 + 0.5) / LOG_BINS as f64);
-                let position = center / bin_hz;
-                let k = (position.floor() as usize).clamp(1, half - 2);
-                (k, (position - k as f64).clamp(0.0, 1.0) as f32)
-            })
-        })
-        .collect();
+    let log_rows = LogRows::new(rate, FFT_SIZE, LOG_BINS);
     // A low third-octave band can be narrower than one FFT bin: it takes the
     // power density between its two nearest bins, times its width.
     let third_between: Vec<Option<(usize, f32, f64)>> = centers
@@ -547,9 +521,6 @@ fn spectrum_pass(left: &[f32], right: &[f32], rate: f64, bars: &[(u64, f64)]) ->
             if let Some(t) = band_of[k] {
                 band[t] += mid;
             }
-            if let Some(t) = log_of[k] {
-                log[t] += mid as f32;
-            }
             mids[k] = mid as f32;
             num += f * mid;
             den += mid;
@@ -565,12 +536,7 @@ fn spectrum_pass(left: &[f32], right: &[f32], rate: f64, bars: &[(u64, f64)]) ->
                 third[t] += f64::from(mids[*k] * (1.0 - w) + mids[k + 1] * w) * width;
             }
         }
-        for (t, value) in log.iter_mut().enumerate() {
-            match log_between[t] {
-                Some((k, w)) => *value = mids[k] * (1.0 - w) + mids[k + 1] * w,
-                None => *value /= log_count[t] as f32,
-            }
-        }
+        log_rows.fill(&mids, &mut log);
         let center = (start + FFT_SIZE / 2) as f64 / rate;
         if let Some(i) = bars.iter().rposition(|(_, at)| *at <= center)
             && let Some(sums) = bar_centroids.get_mut(i)
@@ -761,7 +727,7 @@ impl Axis {
     /// Give the frequency at the place `v` of the axis, from 0 (bottom) to 1 (top).
     fn hz(self, v: f64) -> f64 {
         match self {
-            Self::Log => LOW_HZ * (HIGH_HZ / LOW_HZ).powf(v),
+            Self::Log => hz_at(v),
             Self::Low => LOW_VIEW_HZ.0 + v * (LOW_VIEW_HZ.1 - LOW_VIEW_HZ.0),
         }
     }
@@ -769,7 +735,7 @@ impl Axis {
     /// Give the place of a frequency on the axis, from 0 (bottom) to 1 (top).
     fn place(self, hz: f64) -> f64 {
         match self {
-            Self::Log => (hz / LOW_HZ).ln() / (HIGH_HZ / LOW_HZ).ln(),
+            Self::Log => place_of(hz),
             Self::Low => (hz - LOW_VIEW_HZ.0) / (LOW_VIEW_HZ.1 - LOW_VIEW_HZ.0),
         }
     }
@@ -851,12 +817,6 @@ impl Legend {
         }
         canvas.text(x, top - 22, "dB", SCALE, TEXT);
     }
-}
-
-/// The level in dB of the power of a full-scale sine in the loudest bin of
-/// a Hann frame of `size` samples: the 0 dB of the color scales.
-fn full_scale_db(size: usize) -> f32 {
-    10.0 * ((size * size) as f32 / 16.0).log10()
 }
 
 /// The power of the mid signal in the low bins of frames of
@@ -1787,7 +1747,7 @@ mod tests {
         let row_of = |hz: f64| {
             let top = 64.0;
             let height = 400.0 - 64.0 - 34.0;
-            (top + height - (hz / LOW_HZ).ln() / (HIGH_HZ / LOW_HZ).ln() * height) as usize
+            (top + height - place_of(hz) * height) as usize
         };
         let sum = |c: Rgb| c.iter().map(|v| u32::from(*v)).sum::<u32>();
         let row = row_of(1_000.0);

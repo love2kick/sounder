@@ -225,15 +225,18 @@ fn body(
             ui.separator();
             input_controls(ui, controller, track, actions);
         });
-    } else {
-        input_controls(ui, controller, track, actions);
-    }
-    if !header {
-        ui.horizontal(|ui| keys_and_scope(ui, controller, track, instrument.kind, actions));
-    }
-    if instrument.kind == InstrumentKind::Drums {
+    } else if instrument.kind == InstrumentKind::Drums {
+        // One row: the pads and the pad editor get the height.
+        ui.horizontal(|ui| {
+            input_controls(ui, controller, track, actions);
+            super::drums::kit_buttons(ui, track.id, actions);
+            keys_and_scope(ui, controller, track, instrument.kind, actions);
+        });
         super::drums::show(ui, controller, track.id, instrument, actions);
         return;
+    } else {
+        input_controls(ui, controller, track, actions);
+        ui.horizontal(|ui| keys_and_scope(ui, controller, track, instrument.kind, actions));
     }
     if instrument.kind == InstrumentKind::Sampler {
         if instrument.zones.is_empty() {

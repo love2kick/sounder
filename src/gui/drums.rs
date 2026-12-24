@@ -9,10 +9,8 @@ use eframe::egui::{
 };
 use sounder_core::midi::OffsetKind;
 use sounder_core::time::TICKS_PER_QUARTER;
-use sounder_dsp::ParamInfo;
 use sounder_dsp::drums::{
-    self, PAD_PARAMS, PADS, PadMutes, VOICE, VOICE_NAMES, Voice, mute_param, pad_of_param,
-    pad_param, solo_param,
+    PADS, PadMutes, VOICE, VOICE_NAMES, Voice, mute_param, pad_of_param, pad_param, solo_param,
 };
 use sounder_model::{
     InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Note, Step, StepSettings, TrackId, euclid_row,
@@ -21,17 +19,25 @@ use sounder_model::{
 use sounder_ui::cell;
 
 use super::actions::Action;
-use super::layouts;
-use super::params::{self, ParamTarget};
 use super::theme::{Palette, on_color};
 use super::track_controls::{MUTE_COLOR, SOLO_COLOR};
 use crate::controller::{ClipRef, Controller, LearnTarget, PadUse, Place};
 use crate::gui::info::Hint;
 
-/// The size of a pad button in the device panel.
-const PAD_SIZE: Vec2 = Vec2::new(78.0, 44.0);
+mod pad_editor;
 
-/// The size of a pad button next to the step view.
+/// The size of a pad button in the device panel.
+const PAD_SIZE: Vec2 = Vec2::new(72.0, 44.0);
+
+/// The width of the device panel around the pads and the pad editor: the
+/// margins of the box and the scroll bar, in points.
+const PANEL_MARGIN: f32 = 28.0;
+
+/// The height of the rows above the pads in the box of the drum machine, with
+/// its margins, in points.
+const PANEL_ROWS: f32 = 74.0;
+
+/// The size of a pad button next to the step view and in a narrow device panel.
 const SMALL_PAD_SIZE: Vec2 = Vec2::new(36.0, 36.0);
 
 /// The width of one character of the pad name on a small pad, in points.
@@ -265,8 +271,40 @@ pub fn pad_name(instrument: &InstrumentModel, pad: usize) -> String {
     VOICE_NAMES[voice.value() as usize].to_owned()
 }
 
-/// Show the drum machine of a track: kit buttons, the pads and the parameters
-/// of the selected pad. Add the actions of the user to `actions`.
+/// Give the place of the selected pad of a track in the egui memory. The
+/// device panel and the step view share it.
+fn selected_id(track: TrackId) -> Id {
+    Id::unique(("drum-pad", track.0))
+}
+
+/// Show the buttons that load and save the kit of a drum machine.
+pub fn kit_buttons(ui: &mut Ui, track: TrackId, actions: &mut Vec<Action>) {
+    if ui
+        .button("Load kit…")
+        .hint("Load the samples and the settings of all pads from a kit file")
+        .clicked()
+    {
+        actions.push(Action::OpenKitDialog(track, false));
+    }
+    if ui
+        .button("Save kit…")
+        .hint("Save the samples and the settings of all pads to a kit file")
+        .clicked()
+    {
+        actions.push(Action::OpenKitDialog(track, true));
+    }
+}
+
+/// Give the width of the pads of `size` in points.
+fn pads_width(ui: &Ui, size: Vec2) -> f32 {
+    let columns = PAD_COLUMNS as f32;
+    columns * size.x + (columns - 1.0) * ui.spacing().item_spacing.x
+}
+
+/// Show the drum machine of a track: the pads and the editor of the selected
+/// pad. Add the actions of the user to `actions`.
+///
+/// The pads are small in a narrow view: the editor gets the width.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
@@ -274,24 +312,27 @@ pub fn show(
     instrument: &InstrumentModel,
     actions: &mut Vec<Action>,
 ) {
-    let selected_id = Id::unique(("drum-pad", track.0));
-    let mut selected = ui.data(|d| d.get_temp::<usize>(selected_id)).unwrap_or(0);
+    let mut selected = ui
+        .data(|d| d.get_temp::<usize>(selected_id(track)))
+        .unwrap_or(0);
     if let Some(index) = super::knob_link::wanted_instrument(ui.ctx(), track)
         && let Some(pad) = pad_of_param(index)
     {
         selected = pad;
     }
-    ui.horizontal(|ui| {
-        if ui.button("Load kit…").clicked() {
-            actions.push(Action::OpenKitDialog(track, false));
-        }
-        if ui.button("Save kit…").clicked() {
-            actions.push(Action::OpenKitDialog(track, true));
-        }
-    });
+    // The size of the view, not the place in it: a scroll changes nothing.
+    let view = ui.clip_rect().size();
+    let spacing = ui.spacing().item_spacing.x;
+    let room = |pads: Vec2| view.x - PANEL_MARGIN - pads_width(ui, pads) - 6.0 - 2.0 * spacing;
+    let size = if room(PAD_SIZE) >= pad_editor::wide_width() {
+        PAD_SIZE
+    } else {
+        SMALL_PAD_SIZE
+    };
+    let room = Vec2::new(room(size), view.y - PANEL_ROWS);
     sounder_ui::widgets::parts_row(ui, |ui, lines| {
         ui.vertical(|ui| {
-            let look = (PAD_SIZE, &lights(ui, controller, track));
+            let look = (size, &lights(ui, controller, track));
             pads(
                 ui,
                 controller,
@@ -303,9 +344,11 @@ pub fn show(
             );
         });
         lines.next(ui);
-        ui.vertical(|ui| pad_params(ui, controller, track, instrument, selected, actions));
+        ui.vertical(|ui| {
+            pad_editor::show(ui, controller, (track, selected), instrument, room, actions);
+        });
     });
-    ui.data_mut(|d| d.insert_temp(selected_id, selected));
+    ui.data_mut(|d| d.insert_temp(selected_id(track), selected));
 }
 
 /// Show the 4 x 4 pads. Pad 1 is at the bottom left.
@@ -566,89 +609,6 @@ fn pad_menu(
             let target = LearnTarget::Instrument(track, param);
             super::session::learn_items(ui, controller, target, text, actions);
         }
-    });
-}
-
-/// Show the parameters of the selected pad.
-fn pad_params(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: TrackId,
-    instrument: &InstrumentModel,
-    pad: usize,
-    actions: &mut Vec<Action>,
-) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("Pad {}: {}", pad + 1, pad_name(instrument, pad))).strong());
-        if ui.button("Load sample…").clicked() {
-            actions.push(Action::OpenSampleDialog(track, pad));
-        }
-    });
-    let infos = drums::params();
-    // The pad parameters without the pad number (the title shows the pad), then the volume.
-    let mut pad_infos: Vec<ParamInfo> = (0..PAD_PARAMS)
-        .map(|param| {
-            let info = infos[pad_param(pad, param)];
-            ParamInfo {
-                name: info
-                    .name
-                    .split_once(' ')
-                    .and_then(|(_, rest)| rest.split_once(' '))
-                    .map_or(info.name, |(_, name)| name),
-                ..info
-            }
-        })
-        .collect();
-    pad_infos.push(infos[drums::VOLUME]);
-    let index_of = |local: usize| {
-        if local < PAD_PARAMS {
-            pad_param(pad, local)
-        } else {
-            drums::VOLUME
-        }
-    };
-    let values: Vec<f32> = (0..pad_infos.len())
-        .map(|local| {
-            let index = index_of(local);
-            instrument
-                .params
-                .get(index)
-                .copied()
-                .unwrap_or(infos[index].default)
-        })
-        .collect();
-    params::show_device(
-        ui,
-        controller,
-        ("drum-pad", track.0, pad),
-        &pad_infos,
-        &values,
-        Some(layouts::PAD),
-        &ParamTarget {
-            learn: |local| Some(LearnTarget::Instrument(track, index_of(local))),
-            action: |local, value| Action::InstrumentParam(track, index_of(local), value),
-            favorites_of: None,
-            favorites: Vec::new(),
-            mapping: None,
-        },
-        None,
-        None,
-        actions,
-    );
-    ui.separator();
-    ui.label(RichText::new(format!("Pad {} chain", pad + 1)).strong())
-        .hint(
-            "The effects of this pad. A device here sets the output of the pad to \"Pad chain\".",
-        );
-    ui.horizontal_top(|ui| {
-        super::racks::chain_devices(
-            ui,
-            controller,
-            sounder_model::ChainRef::Pad(track, pad),
-            instrument.pad_chain(pad),
-            false,
-            actions,
-        );
     });
 }
 
@@ -1095,8 +1055,9 @@ pub fn step_view(
         pitches,
         length,
     };
-    let selected_id = Id::unique(("drum-pad", track.0));
-    let mut selected = ui.data(|d| d.get_temp::<usize>(selected_id)).unwrap_or(0);
+    let mut selected = ui
+        .data(|d| d.get_temp::<usize>(selected_id(track)))
+        .unwrap_or(0);
     let lit = lights(ui, controller, track);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -1125,7 +1086,7 @@ pub fn step_view(
             );
         });
     });
-    ui.data_mut(|d| d.insert_temp(selected_id, selected));
+    ui.data_mut(|d| d.insert_temp(selected_id(track), selected));
 }
 
 /// Show the note repeat button. Its step is the step length of the view.

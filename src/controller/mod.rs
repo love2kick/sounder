@@ -62,6 +62,7 @@ mod midi_tools;
 mod mixing;
 pub mod mods;
 mod modulation;
+mod pad_pictures;
 mod patches;
 mod play_source;
 mod plugins;
@@ -260,6 +261,8 @@ pub struct Controller {
     importer: Importer,
     /// Asks the window for a frame (see [`Controller::wake`]).
     wake: sounder_core::wake::Wake,
+    /// The pictures of the drum pads (see [`Controller::pad_picture`]).
+    pad_pictures: std::cell::RefCell<pad_pictures::PadPictures>,
     /// The last tempo map at 48 kHz and its key (see [`Controller::tempo_timeline_48k`]).
     tempo_cache: std::sync::Mutex<Option<(TempoKey, Arc<sounder_core::time::TempoTimeline>)>>,
     notices: Vec<Notice>,
@@ -351,6 +354,7 @@ impl Controller {
     ///
     /// `plugin_cache` is the folder for the plugin scan cache, or `None` for no cache.
     pub fn new(request: OutputRequest, importer: Importer, plugin_cache: Option<PathBuf>) -> Self {
+        let wake = sounder_core::wake::Wake::new();
         let mut controller = Self {
             request,
             settings: EngineSettings::default(),
@@ -366,7 +370,8 @@ impl Controller {
             restart_at: None,
             next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
             importer,
-            wake: sounder_core::wake::Wake::new(),
+            pad_pictures: pad_pictures::PadPictures::new(wake.clone()).into(),
+            wake: wake.clone(),
             tempo_cache: std::sync::Mutex::new(None),
             notices: Vec::new(),
             agent_marks: agent_marks::AgentMarks::default(),
@@ -412,7 +417,6 @@ impl Controller {
             hardware: hardware::HardwareState::default(),
         };
         controller.keep_transport_values();
-        let wake = controller.wake.clone();
         controller.midi.set_wake(wake);
         controller
     }

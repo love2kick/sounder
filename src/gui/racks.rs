@@ -494,6 +494,20 @@ pub fn chain_devices(
     midi: bool,
     actions: &mut Vec<Action>,
 ) {
+    chain_boxes(ui, controller, chain, devices, midi, actions);
+    add_effect(ui, controller, chain, midi, actions);
+}
+
+/// Show the boxes of the devices of a chain. Give the rectangle of each box.
+pub fn chain_boxes(
+    ui: &mut Ui,
+    controller: &Controller,
+    chain: ChainRef,
+    devices: &[DeviceModel],
+    midi: bool,
+    actions: &mut Vec<Action>,
+) -> Vec<egui::Rect> {
+    let mut rects = Vec::with_capacity(devices.len());
     for (position, device) in devices.iter().enumerate() {
         let response = egui::Frame::group(ui.style())
             .show(ui, |ui| {
@@ -516,7 +530,19 @@ pub fn chain_devices(
                 ui.close();
             }
         });
+        rects.push(response.rect);
     }
+    rects
+}
+
+/// Show the menu "+ Effect" (or "+ MIDI effect") of a chain. It takes dropped devices.
+pub fn add_effect(
+    ui: &mut Ui,
+    controller: &Controller,
+    chain: ChainRef,
+    midi: bool,
+    actions: &mut Vec<Action>,
+) {
     let text = if midi { "+ MIDI effect" } else { "+ Effect" };
     let add = ui
         .menu_button(text, |ui| {

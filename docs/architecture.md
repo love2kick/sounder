@@ -799,6 +799,17 @@ limit: a first test with `alsa:null` (a device that never waits) got
   for 80 ms. While the transport stops, a hit wakes the window, and the view asks for the frame that ends the light.
 - The marks of the pads (`Controller::pad_use`) come from the notes of all clips of
   the track. The view keeps them until the project revision or the open clip changes.
+- The pictures of the pad editor (`Controller::pad_picture`, `src/controller/pad_pictures.rs`):
+  - `PadSound::render` (`sounder-engine/src/pad_sound.rs`) plays one hit with the velocity 100 through
+    a `Rack` with the real `DrumMachine` and the chain of the pad, without plugins, for at most 8 s.
+    `PadPicture` (`src/pad_picture.rs`) makes the waveform and the spectrogram from it.
+  - One worker thread does this work (`JobQueue`). A new request replaces the request that waits. The window
+    shows the last picture until the new one is ready, then the worker asks for a frame.
+  - The key of a picture is a hash of the content: the parameters of the pad that change its sound, the
+    sample, the chain, and the tempo if there is a chain. A cache keeps 64 pictures. The project
+    revision tells when to calculate the key again, so a window at rest does no work.
+  - `Controller::pad_play_time` gives the time since the last `Status::PadHits` of the pad for the play line.
+  - `sounder_dsp::spectrogram` has the log frequency rows for this picture and for the MCP hearing tools.
 - The spectrum display: `Command::SetScope(device)` gives one fixed queue
   (`rtrb`, 8192 samples) to one effect device. The device pushes the mono sum
   of its output. The engine takes the queue back before an old graph goes to
@@ -1895,6 +1906,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/arrange_lines.rs` | The lines in order, a part of the grid into the arrangement, a section into the grid |
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
+| `src/controller/pad_pictures.rs`, `src/pad_picture.rs` | The pictures of the drum pads: worker, cache, waveform and spectrogram |
+| `src/gui/drums.rs`, `src/gui/drums/pad_editor.rs` | The pads and the step view, the editor of the selected pad |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/session/cells.rs` | The texts and the menus of the cells of the Session grid |
 | `src/gui/session/record.rs` | The target of the record button of the transport bar |
@@ -1939,8 +1952,10 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
 | `crates/sounder-io/src/realtime.rs` | Real-time priority (kernel, RTKit) and the `SIGXCPU` handler |
 | `crates/sounder-engine/src/rack.rs` | Racks: audio effect racks, instrument racks, drum pad chains |
+| `crates/sounder-engine/src/pad_sound.rs` | The offline render of one drum pad with its chain |
 | `crates/sounder-engine/src/routing.rs` | Play levels and latencies of groups, track outputs, audio inputs and side-chains |
 | `crates/sounder-model/src/routing.rs` | Routing settings of a track, side-chain sources, taps, crossfader assignment |
+| `crates/sounder-dsp/src/spectrogram.rs` | Spectrogram with a log frequency axis |
 | `crates/sounder-dsp/src/effects/gate.rs` | Noise gate with hold, hysteresis and side-chain |
 | `crates/sounder-dsp/src/effects/limiter.rs` | Lookahead limiter (window minimum and moving average) |
 | `crates/sounder-dsp/src/effects/glue.rs` | Bus compressor with fixed steps, auto release and soft clip |

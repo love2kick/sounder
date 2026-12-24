@@ -29,6 +29,7 @@ mod midi_player;
 mod mixer;
 mod note_repeat;
 mod offline;
+mod pad_sound;
 mod plugins;
 mod preview;
 mod rack;
@@ -55,6 +56,7 @@ pub use midi_clock::ClockSettings;
 pub use midi_fx::midi_effect_params;
 pub use mixer::{ChannelParam, MeterLevels};
 pub use offline::{RenderSettings, render, render_with};
+pub use pad_sound::{MAX_PAD_SECONDS, PadSound};
 pub use plugins::{
     MissingPlugin, NoPlugins, PluginProvider, instrument_model_params, model_params, plugin_params,
 };
