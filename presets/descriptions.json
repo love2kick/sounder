@@ -291,10 +291,26 @@
       "convolution"
     ]
   },
+  "builtin.delay/Ambient wash": {
+    "description": "For pads and guitars: the echoes melt into a cloud and stay in time.",
+    "tags": [
+      "delay",
+      "ambient",
+      "pad"
+    ]
+  },
   "builtin.delay/Dark echo": {
     "description": "Delay: Feedback 0.60, High cut 2.50 kHz, Mix 0.25.",
     "tags": [
       "delay"
+    ]
+  },
+  "builtin.delay/Dark techno": {
+    "description": "For percussion and stabs: dark, driven echoes behind the groove.",
+    "tags": [
+      "delay",
+      "techno",
+      "dark"
     ]
   },
   "builtin.delay/Dotted eighth": {
@@ -303,10 +319,34 @@
       "delay"
     ]
   },
+  "builtin.delay/Dub echo": {
+    "description": "For a return track with stabs and snares: long, dark echoes of a tape that get dirty.",
+    "tags": [
+      "delay",
+      "dub",
+      "tape"
+    ]
+  },
+  "builtin.delay/Fill throw": {
+    "description": "For a return track: automate the send on the last hit of a fill.",
+    "tags": [
+      "delay",
+      "drums",
+      "fill"
+    ]
+  },
   "builtin.delay/Init": {
     "description": "Delay with the default values.",
     "tags": [
       "delay"
+    ]
+  },
+  "builtin.delay/Lead dotted duck": {
+    "description": "For leads and plucks: dotted echoes that go down while the sound plays.",
+    "tags": [
+      "delay",
+      "ducking",
+      "lead"
     ]
   },
   "builtin.delay/Ping-pong quarter": {
@@ -315,10 +355,48 @@
       "delay"
     ]
   },
+  "builtin.delay/Reverse swell": {
+    "description": "For pads, vocals and single hits: each sound comes back backwards and swells.",
+    "tags": [
+      "delay",
+      "reverse"
+    ]
+  },
+  "builtin.delay/Short double": {
+    "description": "Makes a mono sound wide: a short copy with another time on each side.",
+    "tags": [
+      "delay",
+      "wide"
+    ]
+  },
   "builtin.delay/Slapback": {
     "description": "Delay: Sync Off, Time 90 ms, Feedback 0.10, Mix 0.25.",
     "tags": [
       "delay"
+    ]
+  },
+  "builtin.delay/Tape slap": {
+    "description": "For a vocal: one short echo of a tape after 110 ms.",
+    "tags": [
+      "delay",
+      "tape",
+      "vocal"
+    ]
+  },
+  "builtin.delay/Triplet bounce": {
+    "description": "For hi-hats and plucks: triplet echoes from side to side.",
+    "tags": [
+      "delay",
+      "triplet",
+      "drums"
+    ]
+  },
+  "builtin.delay/Wide ping-pong": {
+    "description": "For keys and arpeggios: the echoes go from side to side with two times.",
+    "tags": [
+      "delay",
+      "wide",
+      "keys"
     ]
   },
   "builtin.distortion/Acid bite": {

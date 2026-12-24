@@ -912,7 +912,7 @@ impl ModuleKind {
             Self::Logic => &LOGIC_PARAMS,
             Self::Delay => &DELAY_PARAMS,
             Self::Reverb => &reverb::CLASSIC_PARAMS,
-            Self::Echo => &echo::PARAMS,
+            Self::Echo => &echo::OLD_PARAMS,
             Self::Chorus => &ensemble::PARAMS,
             Self::Phaser => &phaser::PARAMS,
             Self::Compressor => &compressor::PARAMS,

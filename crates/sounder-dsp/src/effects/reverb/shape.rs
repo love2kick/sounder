@@ -4,24 +4,15 @@
 use super::{DAMPING, DECAY, HIGH_FREQ, Kind, LOW_DECAY, LOW_FREQ};
 use crate::approx;
 use crate::effects::OnePole;
-use crate::oversample::PART;
+use crate::effects::line::{self, ALLPASSES, SHORTEST, frames};
 
 /// The number of lines of the tank.
 pub(super) const LINES: usize = 16;
 /// The number of early reflections of one side.
 pub(super) const TAPS: usize = 6;
-/// The number of allpass filters of one side.
-pub(super) const ALLPASSES: usize = 4;
-
-/// The fewest frames of a line and of an allpass filter: a part of a block
-/// needs no sound of the same part, also at a low sample rate.
-const SHORTEST: usize = PART + 16;
 
 /// The loudest sound of the wet signal is as loud as in the type `Classic`.
 const LEVEL: f32 = 2.0;
-
-/// The allpass coefficient at a diffusion of 1.
-const DIFFUSION_MAX: f32 = 0.7;
 
 /// The gain of the input in each line: the 8 lines of a side get its energy.
 pub(super) const INJECT: f32 = 0.353_553_4;
@@ -30,9 +21,6 @@ pub(super) const INJECT: f32 = 0.353_553_4;
 const JITTER: [f32; LINES] = [
     0.0, 0.6, -0.4, 0.9, -0.7, 0.3, -0.9, 0.5, -0.2, 0.8, -0.6, 0.1, -0.8, 0.4, -0.3, 0.0,
 ];
-
-/// The lengths of the allpass filters in ms at the factor 1, for each side.
-const ALLPASS_MS: [[f32; ALLPASSES]; 2] = [[4.3, 6.1, 10.7, 15.1], [4.7, 6.7, 9.9, 14.3]];
 
 /// The times of a type in ms at Size 1.
 struct Table {
@@ -90,11 +78,6 @@ fn table(kind: Kind) -> &'static Table {
     }
 }
 
-/// Give the frames of a time in ms.
-fn frames(ms: f32, rate: f32) -> usize {
-    (ms * 0.001 * rate).round() as usize
-}
-
 /// Give the factor of all lengths for a value of Size.
 fn scale(size: f32) -> f32 {
     2.0_f32.powf(1.5 * (size - 1.0))
@@ -119,8 +102,7 @@ pub(super) fn longest_tap(rate: f32) -> usize {
 
 /// Give the frames of the allpass filters of each side.
 pub(super) fn allpass_frames(kind: Kind, rate: f32) -> [[usize; ALLPASSES]; 2] {
-    let factor = table(kind).allpass;
-    ALLPASS_MS.map(|side| side.map(|ms| frames(ms * factor, rate).max(SHORTEST)))
+    line::allpass_frames(table(kind).allpass, rate)
 }
 
 /// All lengths of a type in whole frames.
@@ -177,11 +159,6 @@ pub(super) const TAP_GAINS: [f32; TAPS] = [
 /// Give the gains of the early reflections and of the tail for a value of Balance.
 pub(super) fn balance(value: f32) -> (f32, f32) {
     (LEVEL * (1.0 - value).min(1.0), (1.0 + value).min(1.0))
-}
-
-/// Give the coefficient of the allpass filters for a value of Diffusion.
-pub(super) fn diffusion(value: f32) -> f32 {
-    DIFFUSION_MAX * value
 }
 
 /// The filter of each line for one pass. It is a low shelf and a high shelf

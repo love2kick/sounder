@@ -6,6 +6,7 @@ use super::shape::{self, Decay, Geometry, INJECT, LINES, Loss};
 use super::{
     BALANCE, COUNT, Classic, DIFFUSION, HIGH_CUT, Kind, LOW_CUT, PARAMS, PRE_DELAY, SIZE, TYPE,
 };
+use crate::effects::{OnePole, line};
 use crate::filter::SvfCoefficients;
 
 /// The length of a step of the energy of the start of the tail in ms.
@@ -76,8 +77,8 @@ impl Response {
         if self.kind == Kind::Classic {
             return Classic::decay_seconds(&self.values, hz, self.rate);
         }
-        let low = one_pole(self.decay.low, hz, self.rate);
-        let high = one_pole(self.decay.high, hz, self.rate);
+        let low = OnePole::response(self.decay.low, hz, self.rate);
+        let high = OnePole::response(self.decay.high, hz, self.rate);
         let loss = &self.loss;
         let shelf = |flat: f32, part: f32, (re, im): (f32, f32)| {
             f64::from((flat + part * re).powi(2) + (part * im).powi(2)).max(1e-40)
@@ -133,7 +134,7 @@ impl Response {
         let steps = |frames: usize| (frames as f32 * 1_000.0 / (self.rate * STEP_MS)) as usize;
         let lines = self.geometry.lines.map(steps);
         let end = lines[0] + (START_MS / STEP_MS) as usize;
-        let square = shape::diffusion(self.values[DIFFUSION]).powi(2);
+        let square = line::diffusion(self.values[DIFFUSION]).powi(2);
         let sides = shape::allpass_frames(self.kind, self.rate).map(|filters| {
             let mut energy = vec![0.0; end];
             energy[0] = 1.0;
@@ -190,12 +191,4 @@ pub(super) fn smear(energy: &mut [f32], delay: usize, [first, second, factor]: [
         held[now] = input[now] + factor * back;
         energy[now] = first * input[now] + second * back;
     }
-}
-
-/// Give the response of a one-pole low-pass filter as a complex number.
-fn one_pole(a: f32, hz: f32, rate: f32) -> (f32, f32) {
-    let (sin, cos) = (std::f32::consts::TAU * hz / rate).sin_cos();
-    let (re, im) = (1.0 - (1.0 - a) * cos, (1.0 - a) * sin);
-    let power = re * re + im * im;
-    (a * re / power, -a * im / power)
 }

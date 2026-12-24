@@ -1127,6 +1127,42 @@ mod tests {
         assert!(chain.can_sleep() && chain.at_rest());
     }
 
+    /// All repeats of a delay come out, also while the transport stands: the
+    /// chain sleeps only after the last one.
+    #[test]
+    fn a_delay_sleeps_only_after_its_last_repeat() {
+        use sounder_dsp::effects::echo;
+        for reverse in [0.0, 1.0] {
+            let changes = [
+                (echo::SYNC, 0.0),
+                (echo::TIME, 0.5),
+                (echo::FEEDBACK, 0.5),
+                (echo::REVERSE, reverse),
+                (echo::MIX, 1.0),
+            ];
+            let mut chain = DeviceChain::new(
+                &[model(1, DeviceKind::Delay, &changes)],
+                RATE,
+                &mut NoPlugins,
+            );
+            assert!(chain.can_sleep());
+            frame(&mut chain, 1.0, 1.0);
+            let mut repeats = 0;
+            let mut seconds = 0;
+            while !chain.can_sleep() {
+                let peak = |peak: f32, x: f32| peak.max(x.abs());
+                let frames = (0..RATE).map(|_| frame(&mut chain, 0.0, 0.0).0);
+                let loud = frames.fold(0.0, peak) > 1e-5;
+                repeats += usize::from(loud);
+                seconds += 1;
+                assert!(seconds < 200);
+            }
+            assert!(repeats > 5, "{repeats}");
+            // Nobody can hear the rest.
+            assert!((0..RATE).all(|_| frame(&mut chain, 0.0, 0.0).0.abs() < 2e-6));
+        }
+    }
+
     #[test]
     fn swap_moves_device_state_and_new_params() {
         let reverb = model(5, DeviceKind::Reverb, &[(reverb::MIX, 1.0)]);

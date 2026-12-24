@@ -11,7 +11,7 @@ use super::pad_editor::panel;
 use super::*;
 use crate::controller::{DeviceChoice, NewTrack};
 
-type Window = Harness<'static, SounderApp>;
+pub(super) type Window = Harness<'static, SounderApp>;
 
 /// The names of the pictures for the clicks.
 const TIME: &str = "Reverb time picture";
@@ -34,16 +34,29 @@ fn reverb_window(
     kind: NewTrack,
     change: impl FnOnce(&mut crate::settings::Settings),
 ) -> (Window, DeviceId) {
+    device_window(DeviceKind::Reverb, TIME, size, kind, change)
+}
+
+/// Open a window with a new `device` on a new track and wait for its `picture`.
+pub(super) fn device_window(
+    device: DeviceKind,
+    picture: &str,
+    size: Vec2,
+    kind: NewTrack,
+    change: impl FnOnce(&mut crate::settings::Settings),
+) -> (Window, DeviceId) {
     let mut harness = window_with(change);
     harness.set_size(size);
     let track = controller_mut(&mut harness).add_track(kind, None).unwrap();
     let target = ChannelTarget::Track(track);
-    let choice = DeviceChoice::Builtin(DeviceKind::Reverb);
+    let choice = DeviceChoice::Builtin(device);
     let id = controller_mut(&mut harness)
         .insert_device(target, None, &choice)
         .unwrap();
     harness.state_mut().devices.select_device(target, id);
-    wait_for(&mut harness, "the panel", |h| !rects_of(h, TIME).is_empty());
+    wait_for(&mut harness, "the panel", |h| {
+        !rects_of(h, picture).is_empty()
+    });
     frames(&mut harness, 4);
     (harness, id)
 }
@@ -52,24 +65,24 @@ fn standard() -> (Window, DeviceId) {
     reverb_window(super::SIZE, NewTrack::Midi(None), |_| {})
 }
 
-fn edit(harness: &mut Window, id: DeviceId, changes: &[(usize, f32)]) {
+pub(super) fn edit(harness: &mut Window, id: DeviceId, changes: &[(usize, f32)]) {
     controller_mut(harness)
         .edit_device(id, "Edit", changes)
         .unwrap();
     frames(harness, 2);
 }
 
-fn values(harness: &Window, id: DeviceId) -> Vec<f32> {
+pub(super) fn values(harness: &Window, id: DeviceId) -> Vec<f32> {
     let device = controller(harness).project().device(id);
     device.unwrap().params.clone()
 }
 
-fn value(harness: &Window, id: DeviceId, index: usize) -> f32 {
+pub(super) fn value(harness: &Window, id: DeviceId, index: usize) -> f32 {
     values(harness, id)[index]
 }
 
 /// The control `label` in the device panel.
-fn control(harness: &Window, label: &str) -> Rect {
+pub(super) fn control(harness: &Window, label: &str) -> Rect {
     let panel = panel(harness);
     let mut found = rects_of(harness, label);
     found.retain(|rect| panel.contains(rect.center()));
@@ -77,18 +90,18 @@ fn control(harness: &Window, label: &str) -> Rect {
     found[0]
 }
 
-fn center(harness: &Window, label: &str) -> Pos2 {
+pub(super) fn center(harness: &Window, label: &str) -> Pos2 {
     control(harness, label).center()
 }
 
-fn click(harness: &mut Window, label: &str) {
+pub(super) fn click(harness: &mut Window, label: &str) {
     let at = center(harness, label);
     click_at(harness, at, Modifiers::NONE);
     frames(harness, 2);
 }
 
 /// Drag the handle `label` by `by`. Give its place before the drag.
-fn drag_by(harness: &mut Window, label: &str, by: Vec2, keys: Modifiers) -> Pos2 {
+pub(super) fn drag_by(harness: &mut Window, label: &str, by: Vec2, keys: Modifiers) -> Pos2 {
     let from = center(harness, label);
     let events = ui_driver::drag_events(from, from + by, keys);
     play(harness, events);
@@ -96,14 +109,14 @@ fn drag_by(harness: &mut Window, label: &str, by: Vec2, keys: Modifiers) -> Pos2
     from
 }
 
-fn double_click(harness: &mut Window, label: &str) {
+pub(super) fn double_click(harness: &mut Window, label: &str) {
     let at = center(harness, label);
     super::space::double_click(harness, at);
     frames(harness, 2);
 }
 
 /// Open the menu at `at` and click the item `label` that is the nearest one.
-fn menu(harness: &mut Window, at: Pos2, label: &str) {
+pub(super) fn menu(harness: &mut Window, at: Pos2, label: &str) {
     let events = ui_driver::click_events(at, PointerButton::Secondary, Modifiers::NONE, 1);
     play(harness, events);
     frames(harness, 2);
@@ -116,13 +129,13 @@ fn menu(harness: &mut Window, at: Pos2, label: &str) {
 }
 
 /// Move the pointer to `at` without a click.
-fn hover(harness: &mut Window, at: Pos2) {
+pub(super) fn hover(harness: &mut Window, at: Pos2) {
     harness.input_mut().events.push(Event::PointerMoved(at));
     frames(harness, 3);
 }
 
 /// Turn the wheel up by 40 points (one step) at `at` and wait for its end.
-fn wheel(harness: &mut Window, at: Pos2) {
+pub(super) fn wheel(harness: &mut Window, at: Pos2) {
     hover(harness, at);
     harness.input_mut().events.push(Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
@@ -134,16 +147,16 @@ fn wheel(harness: &mut Window, at: Pos2) {
     frames(harness, 20);
 }
 
-fn depth(harness: &Window) -> usize {
+pub(super) fn depth(harness: &Window) -> usize {
     controller(harness).history_depth()
 }
 
-fn undo(harness: &mut Window) {
+pub(super) fn undo(harness: &mut Window) {
     controller_mut(harness).undo().unwrap();
     frames(harness, 2);
 }
 
-fn near(value: f32, wanted: f32, part: f32) {
+pub(super) fn near(value: f32, wanted: f32, part: f32) {
     assert!((value / wanted - 1.0).abs() < part, "{value}, not {wanted}");
 }
 
@@ -486,20 +499,23 @@ fn the_keys_work_only_while_the_pointer_is_on_the_panel() {
     assert_eq!(values(&harness, id), after);
 }
 
+/// Give the live bars that a picture in `area` shows.
+pub(super) fn live_bars(h: &Window, area: Rect) -> Vec<Rect> {
+    let shapes = h.output().shapes.iter();
+    let bars = shapes.filter_map(|clipped| match &clipped.shape {
+        egui::Shape::Rect(rect) if (rect.rect.width() - 4.0).abs() < 0.01 => Some(rect.rect),
+        _ => None,
+    });
+    bars.filter(|bar| area.contains_rect(*bar) && bar.height() > 1.0)
+        .collect()
+}
+
 /// The bars show the reports of the engine: the wet level and the ducking.
 #[test]
 fn the_live_bars_show_the_level_and_the_ducking() {
     let (mut harness, id) = standard();
     let area = control(&harness, TIME);
-    let bars = |h: &Window| -> Vec<Rect> {
-        let shapes = h.output().shapes.iter();
-        let bars = shapes.filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(rect) if (rect.rect.width() - 4.0).abs() < 0.01 => Some(rect.rect),
-            _ => None,
-        });
-        bars.filter(|bar| area.contains_rect(*bar) && bar.height() > 1.0)
-            .collect()
-    };
+    let bars = |h: &Window| live_bars(h, area);
     assert!(bars(&harness).is_empty());
     let mut report = |display: f32, reduction: f32| {
         let status = sounder_engine::DeviceStatus {

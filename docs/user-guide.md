@@ -3820,7 +3820,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 |------------|-------------------------------------------------------------------------|
 | EQ         | Up to 8 points on a picture: frequency, gain, Q, type and state of each point, output gain (see [EQ](#eq)). |
 | Compressor | Threshold, ratio, attack, release, knee, makeup gain, lookahead, mix.   |
-| Delay      | Sync (off, 1/16 to 1 bar), free time, feedback, ping-pong, low cut and high cut in the feedback, mix. |
+| Delay      | Sync (off, 1/16 to 1 bar), triplet, free time, right time, feedback, ping-pong, width, low cut and high cut in the feedback, character, drive, modulation, diffusion, reverse, freeze, ducking, mix (see [Delay](#delay)). |
 | Reverb     | Type (Classic, Room, Hall, Plate, Ambience), decay time, size, pre-delay, diffusion, modulation, balance of early reflections and tail, damping, low decay, low cut, high cut, ducking, freeze, width, mix (see [Reverb](#reverb)). |
 | Filter     | Type (low-pass, high-pass, band-pass, notch), cutoff, resonance, mix.   |
 | Auto filter | The filter types, cutoff and resonance. An LFO (amount in octaves, shape, free rate or sync, phase of the right side) and an envelope follower (amount, attack, release) move the cutoff. Mix. |
@@ -4051,6 +4051,66 @@ the end of the file.
 A long decay keeps its track awake until the tail is silent: with a decay of
 30 s this takes about 90 s. The track needs the CPU in this time. A Classic
 Reverb never sleeps.
+
+#### Delay
+
+The Delay repeats the sound. A new Delay has a time of 1/8 dotted and sounds
+as in older versions. The Delays of older projects sound the same, with two
+differences: a change of Ping-pong while the sound plays has a fade of 10 ms, so it
+has no click. After a stop, and in the tail of an export, a long echo now plays to
+its end: older versions cut it in the silence between two repeats.
+
+The left picture shows the repeats of a short sound. The left side is over the
+centre line, the right side is under it. Each repeat is a bar. A long bar is loud
+(0 to -60 dB, with the Mix). A weak color is a dull sound. The thin line at the start is
+the dry sound. With Sync on, the grid shows note values and bars at the tempo of
+the song. With Sync off it shows the time. The bar at the left edge is the level
+of the wet sound now, the bar at the right edge is the ducking now. Hold the pointer on a
+bar: the hint gives its time, its level, its side and its frequencies.
+
+| Action on the left picture | Result |
+|--------|--------|
+| Drag "T" left and right | Change the time. With Sync on it stops at the 12 note values. |
+| Drag "T" up and down | Change the mix. |
+| Drag "R" left and right | Change the time of the right side. It stops at simple ratios (50 % to 200 %). Shift: all values. |
+| Drag "F" up and down | Change the feedback: the bar of the second repeat follows. |
+| Turn the wheel | Change the feedback, 2 % for each step. |
+
+The right picture shows the filter in the loop: curve "2" is the second
+repeat, curve "5" is the fifth repeat. Drag "<" for the low cut and ">" for
+the high cut.
+
+On both pictures: Shift gives fine steps, a double-click on a handle sets its
+default, and a right-click opens a menu with the note values, the character, the
+switches and "Link the right time". One drag is one undo step. "Large" opens the
+Delay in a large window.
+
+While the pointer is on the Delay, these keys work: Left and Right (the next note
+value, or the free time in semitone steps), Up and Down (the mix, 5 %), Page Up and
+Page Down (the feedback, 5 %) and Enter (Freeze). Shift gives fine steps.
+
+| Control | Function |
+|---------|----------|
+| Note menu, "3" | The note value. "3" makes a triplet of it |
+| Tape, Digital | Tape: soft drive, wow and flutter, a time change bends the pitch. Digital: hard drive, an even modulation, a time change has no pitch bend |
+| Ping-pong | The repeats go from side to side |
+| Reverse | Each part of the sound comes back backwards. Modulation and Diffusion are off |
+| Right time | The time of the right side, as a part of the left one. With a note value of 1/8, 150 % gives 1/8 on the left and 1/8 dotted on the right |
+| Width | 0 % is a mono echo |
+| Drive | Drives the loop. Loud sounds get quieter repeats, so a high feedback does not get louder |
+| Modulation, Mod rate | Moves the time a little: the pitch of the repeats moves, up to 30 cents |
+| Diffusion | Each repeat gets softer and wider than the one before. The beat stays. It needs a time of 40 ms or more |
+| Ducking | The repeats go down while the input is loud, up to 24 dB |
+
+**Freeze** holds the loop with no change. New sound does not go into it. Turn Freeze
+on while the repeats sound: an empty loop holds silence. The controls of the loop
+wait until Freeze is off. An export with Freeze on ends after its tail time (2 s if
+you do not change it).
+
+The repeats play to their end after you stop the song. A high feedback
+keeps its track awake until nobody can hear the repeats (-120 dB): with 95 % and a
+time of 50 ms this takes 15 s to 40 s, with a long time some minutes. The track needs the
+CPU in this time.
 
 #### Distortion
 

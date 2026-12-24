@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Short double",
+    state: Some("U3luYyA9IDAKVGltZSA9IDAuMDI1ClJpZ2h0IHRpbWUgPSAxLjMzMzMzMzQKRmVlZGJhY2sgPSAwCkNoYXJhY3RlciA9IDEKTW9kdWxhdGlvbiA9IDAuNApNb2QgcmF0ZSA9IDEuMgpNaXggPSAwLjM1Cg=="),
+)

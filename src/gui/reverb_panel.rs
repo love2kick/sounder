@@ -11,21 +11,22 @@
 //! While the pointer is on the panel, the keys of [`Panel::keys`] belong to it.
 
 use eframe::egui::{
-    self, Align2, Button, Color32, CursorIcon, Id, Key, Modifiers, Pos2, Rect, Response, Sense,
-    Shape, Stroke, Ui, Vec2, pos2, vec2,
+    self, Align2, Button, CursorIcon, Id, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2,
+    pos2, vec2,
 };
 use sounder_dsp::ParamInfo;
 use sounder_dsp::effects::reverb::{self, Kind};
 use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::graphs::{self, FrequencyAxes, FrequencyPlot, TimeAxes, TimePlot};
-use sounder_ui::handle::{self, GRIP, Grip, Tag};
+use sounder_ui::handle::{self, GRIP};
 
 use super::actions::Action;
 use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
+use super::picture::{self, Shown, Spot};
 use super::theme::Palette;
-use super::{label_font, label_mono, large_view, small_mono};
+use super::{label_font, large_view, small_mono};
 use crate::controller::Controller;
 
 /// The width of the panel in points.
@@ -54,12 +55,6 @@ const MARK: f32 = 5.0;
 
 /// The width in points from which the large view has all knobs in one row.
 const ONE_ROW_WIDTH: f32 = 880.0;
-
-/// The space around a handle that takes the pointer, in points.
-const REACH: f32 = 2.0;
-
-/// The width of a live bar in points.
-const BAR: f32 = 4.0;
 
 /// The level in dB at the bottom of the time picture. A tail starts at -10 to
 /// -35 dB, so the end of its decay is in the picture.
@@ -455,6 +450,7 @@ impl Panel<'_> {
             bend: BEND,
             range_db: (0.0, FLOOR_DB),
             levels: &[-20.0, -40.0, -60.0, -80.0],
+            grid: None,
             sense: Sense::click_and_drag(),
             font: small_mono(ui.style()),
         };
@@ -554,7 +550,7 @@ impl Panel<'_> {
             )
         });
         for (grip, text) in tags {
-            tag(ui, axes.rect, grip, text);
+            picture::tag(ui, axes.rect, grip, text);
         }
     }
 
@@ -673,18 +669,7 @@ impl Panel<'_> {
             };
             painter.vline(x, axes.y(tap.db)..=rect.bottom(), Stroke::new(width, color));
         }
-        let status = self.controller.device_status(self.id);
-        let Some(status) = status.filter(|status| status.display.is_finite()) else {
-            return;
-        };
-        let palette = Palette::of_ui(ui);
-        let bar = |x: f32, from: f32, to: f32, color: Color32| {
-            let bar = Rect::from_min_max(pos2(x, from), pos2(x + BAR, to));
-            painter.rect_filled(bar, 0.0, color);
-        };
-        bar(rect.left(), axes.y(status.display), rect.bottom(), accent);
-        let end = axes.y(status.reduction);
-        bar(rect.right() - BAR, rect.top(), end, palette.warning);
+        picture::live_bars(ui, self.controller, self.id, rect, |db| axes.y(db));
     }
 
     /// Show the decay time over the frequency and the cuts, with their handles.
@@ -738,7 +723,7 @@ impl Panel<'_> {
         self.cut_handles(ui, &axes, &mut tags, actions);
         self.shelf_handles(ui, &axes, factor, &mut tags, actions);
         for (grip, text) in tags {
-            tag(ui, axes.rect, grip, text);
+            picture::tag(ui, axes.rect, grip, text);
         }
     }
 
@@ -898,38 +883,14 @@ impl Panel<'_> {
         place: Pos2,
         actions: &mut Vec<Action>,
     ) -> Shown {
-        let at = room.shrink2(GRIP / 2.0).clamp(spot.at);
-        let grip = Rect::from_center_size(at, GRIP);
-        let id = self.part_id(spot.name);
-        let response = ui.interact(grip.expand(REACH), id, Sense::click_and_drag());
-        response.widget_info(|| {
-            let info = &self.infos[spot.index];
-            let position = f64::from(info.to_normalized(self.values[spot.index]));
-            egui::WidgetInfo::slider(true, position, spot.name)
+        let shown = picture::handle(ui, room, self.part_id(spot.name), spot, place, || {
+            self.infos[spot.index].to_normalized(self.values[spot.index])
         });
-        let mut moved = None;
-        if response.double_clicked() {
+        if shown.response.double_clicked() {
             actions.extend(self.reset(spot.index));
-        } else if response.dragged() {
-            moved = handle::drag_place(ui, &response, place);
         }
-        response.context_menu(|ui| self.menu(ui, actions));
-        let hot = response.hovered() || response.dragged();
-        let look = Grip {
-            filled: hot,
-            off: spot.is_off,
-            edge: Palette::of_ui(ui)
-                .line_width
-                .max(if hot { 2.0 } else { 1.0 }),
-        };
-        let painter = ui.painter_at(room);
-        handle::grip(ui, &painter, grip, spot.text, label_font(ui.style()), look);
-        Shown {
-            response: response.on_hover_and_drag_cursor(spot.cursor),
-            grip,
-            hot,
-            place: moved,
-        }
+        shown.response.context_menu(|ui| self.menu(ui, actions));
+        shown
     }
 
     /// Show the menu of the pictures: the types, Freeze and the balance.
@@ -967,17 +928,12 @@ impl Panel<'_> {
     /// semitone step, Up and Down the mix, Page Up and Page Down the
     /// pre-delay, Enter turns Freeze on or off. Shift gives fine steps.
     fn keys(&self, ui: &Ui, actions: &mut Vec<Action>) {
-        let (enter, [along, up, page], fine) = ui.input_mut(|input| {
-            let mut count = |key| input.count_and_consume_key(Modifiers::NONE, key) as f32;
-            let enter = count(Key::Enter);
-            let steps = [
-                count(Key::ArrowRight) - count(Key::ArrowLeft),
-                count(Key::ArrowUp) - count(Key::ArrowDown),
-                count(Key::PageUp) - count(Key::PageDown),
-            ];
-            (enter, steps, input.modifiers.shift)
-        });
-        if enter > 0.0 {
+        let picture::Keys {
+            enter,
+            steps: [along, up, page],
+            fine,
+        } = picture::keys(ui);
+        if enter {
             actions.extend(self.toggle_freeze());
         }
         if along != 0.0 {
@@ -1001,30 +957,6 @@ impl Panel<'_> {
     }
 }
 
-/// A handle on a picture.
-struct Spot {
-    /// The name for the accessibility tools.
-    name: &'static str,
-    /// The character in the box.
-    text: &'static str,
-    /// The place of the box, which stays in the picture.
-    at: Pos2,
-    /// The parameter that a double-click sets to its default.
-    index: usize,
-    is_off: bool,
-    cursor: CursorIcon,
-}
-
-/// The state of a handle in this frame.
-struct Shown {
-    response: Response,
-    grip: Rect,
-    /// Tells if the pointer has the handle.
-    hot: bool,
-    /// The new place of a dragged handle.
-    place: Option<Pos2>,
-}
-
 /// Give the values with another one at `index`.
 fn with_value(values: &[f32], index: usize, value: f32) -> Vec<f32> {
     let mut values = values.to_vec();
@@ -1045,20 +977,6 @@ fn factor_text(units: f32) -> String {
     } else {
         format!("1/{:.0}", (-octaves).exp2())
     }
-}
-
-/// Show a text over a handle, or under it near the top of the picture.
-fn tag(ui: &Ui, room: Rect, grip: Rect, text: String) {
-    let tag = Tag::new(ui, text, label_mono(ui.style()));
-    let size = tag.size();
-    let above = grip.top() - 5.0 - size.y;
-    let y = if above >= room.top() {
-        above
-    } else {
-        grip.bottom() + 5.0
-    };
-    let at = pos2(grip.center().x - size.x / 2.0, y);
-    tag.paint(ui, &ui.painter_at(room), room, at);
 }
 
 /// Tell what a type is for.

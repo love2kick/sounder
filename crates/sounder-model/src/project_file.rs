@@ -124,6 +124,9 @@
 //! 35. Reverb: the type and 11 values for the new types, after the 5 old ones.
 //!     A Reverb of an older file has the defaults: the type Classic, with the
 //!     same sound.
+//! 36. Delay: 11 values for the time of the right side and the functions of
+//!     the loop, after the 7 old ones. A Delay of an older file has the
+//!     defaults: all of them are off, with the same sound.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -162,7 +165,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 35;
+pub const FORMAT_VERSION: u32 = 36;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2440,6 +2443,49 @@ mod tests {
             assert_eq!(devices, project.devices(master).unwrap());
             assert_eq!(devices[0].params, old_values);
             assert!(devices.iter().all(|device| !device.old_ranges));
+            let lanes = &read.song().master_automation;
+            assert_eq!(lanes, &project.song().master_automation);
+        }
+    }
+
+    /// Version 36 adds the functions of the loop of the delay: one of version 35
+    /// keeps its 7 values. The automation of Feedback, the modulator of Time
+    /// and the controller of Mix keep their place and their range.
+    #[test]
+    fn a_delay_of_version_35_keeps_its_values_and_its_controls() {
+        use crate::automation::AutomationLane;
+        let master = ChannelTarget::Master;
+        let old_values = vec![0.0, 0.2, 0.6, 1.0, 200.0, 4e3, 0.4];
+        let mut new_values = old_values.clone();
+        new_values.extend([1.0, 1.5, 0.7, 1.0, 0.4, 0.3, 0.8, 0.5, 1.0, 1.0, 0.6]);
+        let mut project = Project::new();
+        let [old, _] = [&old_values, &new_values]
+            .map(|values| (project.add_device(master, DeviceKind::Delay, values.clone())).unwrap());
+        let lfo = (project.add_device(master, DeviceKind::Lfo, Vec::new())).unwrap();
+        let time = AutomationTarget::Device(old, 1);
+        project.set_modulation(lfo, time, Some(0.3)).unwrap();
+        let points = [(0.0, 0.2), (960.0, 0.9)];
+        let points = points.map(|(tick, value)| AutomationPoint::new(tick, value));
+        let mut lane = AutomationLane::new(AutomationTarget::Device(old, 2));
+        lane.envelope = Envelope::new(points.to_vec());
+        project.song_mut().master_automation.push(lane);
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = vec![MidiMapping {
+            channel: 0,
+            controller: 20,
+            target: crate::LearnTarget::Device(old, 6),
+        }];
+        let text = file.to_text().unwrap();
+        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 35");
+        assert_ne!(earlier, text);
+        for text in [text, earlier] {
+            let read = ProjectFile::from_text(&text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            assert_eq!(read.midi_map, file.midi_map);
+            let read = read.into_project(None).project;
+            let devices = read.devices(master).unwrap();
+            assert_eq!(devices, project.devices(master).unwrap());
+            assert_eq!(devices[0].params, old_values);
             let lanes = &read.song().master_automation;
             assert_eq!(lanes, &project.song().master_automation);
         }

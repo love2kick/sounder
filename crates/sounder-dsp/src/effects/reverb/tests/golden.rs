@@ -3,6 +3,7 @@
 
 use super::super::{Classic, PARAMS, Reverb};
 use crate::device::Device;
+use crate::effects::testing::{Hash, Noise};
 use crate::param::defaults;
 
 const RATE: f32 = 48_000.0;
@@ -19,35 +20,6 @@ const PRESETS: [([f32; 5], u64); 5] = [
 
 /// The hash of the samples of [`moving`].
 const MOVING: u64 = 0xb489_1953_2ff4_209f;
-
-/// A hash of the bits of the samples (FNV-1a).
-struct Hash(u64);
-
-impl Hash {
-    fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-
-    fn add(&mut self, frame: (f32, f32)) {
-        for bits in [frame.0.to_bits(), frame.1.to_bits()] {
-            for byte in bits.to_le_bytes() {
-                self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
-    }
-}
-
-/// White noise from a fixed seed.
-struct Noise(u32);
-
-impl Noise {
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0 as f32 / u32::MAX as f32 * 2.0 - 1.0
-    }
-}
 
 /// Hash one second of noise, two seconds of its tail and the response to an impulse.
 fn steady(reverb: &mut impl Device) -> u64 {

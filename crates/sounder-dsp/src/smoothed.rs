@@ -175,6 +175,15 @@ impl Switch {
     }
 }
 
+/// Give `now` after one step of at most `step` to `target`. The last step gives the exact target.
+pub(crate) fn approach(now: f32, target: f32, step: f32) -> f32 {
+    if (target - now).abs() <= step {
+        target
+    } else {
+        now + step.copysign(target - now)
+    }
+}
+
 /// A gain that goes from one value to another in a line over [`PART`] frames.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Glide {

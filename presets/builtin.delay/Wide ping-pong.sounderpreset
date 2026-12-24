@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Wide ping-pong",
+    state: Some("U3luYyA9IDIKUmlnaHQgdGltZSA9IDEuNQpQaW5nLXBvbmcgPSAxCkZlZWRiYWNrID0gMC41Ck1peCA9IDAuMwo="),
+)

@@ -573,7 +573,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Eq => "Up to 8 points on a picture: bells, shelves, cuts, notches",
         DeviceKind::Compressor => "Makes loud parts quieter, with lookahead",
         DeviceKind::Gate => "Silences the signal below a threshold",
-        DeviceKind::Delay => "Echoes with tempo sync and ping-pong",
+        DeviceKind::Delay => {
+            "Echoes with tempo sync, two times, tape drive, diffusion, reverse and freeze"
+        }
         DeviceKind::Reverb => {
             "Room, hall, plate and ambience with decay time, damping, ducking and freeze"
         }

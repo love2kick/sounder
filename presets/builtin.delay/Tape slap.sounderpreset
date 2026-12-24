@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Tape slap",
+    state: Some("U3luYyA9IDAKVGltZSA9IDAuMTEKRmVlZGJhY2sgPSAwLjE1CkRyaXZlID0gMC4zCk1vZHVsYXRpb24gPSAwLjE1CkhpZ2ggY3V0ID0gNjAwMApNaXggPSAwLjIK"),
+)

@@ -24,15 +24,6 @@ const GATE: Layout = &[
     ("Time", &["Attack", "Hold", "Release"]),
 ];
 
-const DELAY: Layout = &[
-    ("Time", &["Sync", "Time"]),
-    (
-        "Feedback",
-        &["Feedback", "Ping-pong", "Low cut", "High cut"],
-    ),
-    ("", &["Mix"]),
-];
-
 const FILTER: Layout = &[("Filter", &["Type", "Cutoff", "Resonance"]), ("", &["Mix"])];
 
 const UTILITY: Layout = &[("", &["Gain", "Pan", "Width"])];
@@ -259,13 +250,13 @@ const RACK: Layout = &[
 ];
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
-/// EQ, the distortion and the reverb, which have a panel of their own
-/// ([`super::eq_panel`], [`super::distortion_panel`], [`super::reverb_panel`]).
+/// EQ, the distortion, the reverb and the delay, which have a panel of their own
+/// ([`super::eq_panel`], [`super::distortion_panel`], [`super::reverb_panel`],
+/// [`super::delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Compressor => COMPRESSOR,
         DeviceKind::Gate => GATE,
-        DeviceKind::Delay => DELAY,
         DeviceKind::Filter => FILTER,
         DeviceKind::Utility => UTILITY,
         DeviceKind::Limiter => LIMITER,
@@ -300,9 +291,11 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::StepModulator => STEP_MODULATOR,
         DeviceKind::RandomModulator => RANDOM_MODULATOR,
         DeviceKind::Patch => PATCH,
-        DeviceKind::Eq | DeviceKind::Distortion | DeviceKind::Reverb | DeviceKind::Plugin => {
-            return None;
-        }
+        DeviceKind::Eq
+        | DeviceKind::Distortion
+        | DeviceKind::Reverb
+        | DeviceKind::Delay
+        | DeviceKind::Plugin => return None,
     })
 }
 

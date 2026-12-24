@@ -1,6 +1,6 @@
 (
   format: "sounder-project",
-  version: 35,
+  version: 36,
   saved_by: Some("Sounder 0.5.0"),
   transport: (
     tempo: 120.0,
@@ -310,7 +310,7 @@
         (
           id: 1,
           kind: Delay,
-          params: [4.0, 0.25, 0.4, 1.0, 100.0, 8000.0, 0.3],
+          params: [4.0, 0.25, 0.4, 1.0, 100.0, 8000.0, 0.3, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0],
           bypass: false,
         ),
         (

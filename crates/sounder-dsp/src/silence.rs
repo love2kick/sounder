@@ -203,5 +203,23 @@ mod tests {
             let changes = [(echo::SYNC, 0.0), (echo::TIME, 0.05), (echo::FEEDBACK, 0.2)];
             Box::new(echo::Echo::new(RATE, &with(&echo::PARAMS, &changes)))
         });
+        for (name, function) in [
+            ("echo with diffusion", (echo::DIFFUSION, 1.0)),
+            ("reverse echo", (echo::REVERSE, 1.0)),
+        ] {
+            check(name, || {
+                let changes = [
+                    (echo::SYNC, 0.0),
+                    (echo::TIME, 0.05),
+                    (echo::RIGHT_TIME, 1.5),
+                    (echo::FEEDBACK, 0.2),
+                    (echo::DRIVE, 0.3),
+                    (echo::MODULATION, 1.0),
+                    (echo::DUCKING, 0.5),
+                    function,
+                ];
+                Box::new(echo::Echo::new(RATE, &with(&echo::PARAMS, &changes)))
+            });
+        }
     }
 }

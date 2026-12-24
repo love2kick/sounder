@@ -4,21 +4,14 @@
 //! Each line loses the same part of its level for each second, so all
 //! resonances of a band decay together: no single one rings on.
 
-use super::shape::{self, ALLPASSES, Geometry, INJECT, LINES, Loss};
-use super::{Kind, Stereo};
+use super::shape::{self, INJECT, LINES, Loss};
+use super::{Crossing, Kind, Stereo};
 use crate::approx;
 use crate::effects::OnePole;
+use crate::effects::line::{ALLPASSES, END, GUARD, Line, allpass, end, silence_after};
 use crate::oversample::PART;
 use crate::silence::is_silent;
 use crate::smoothed::{Glide, Switch};
-
-/// The frames after the end of a line that repeat its start, so each read
-/// of a part is one slice.
-const GUARD: usize = PART + 8;
-
-/// The level under which a sound in a line ends (-180 dB). Without it a tail
-/// decays into subnormal numbers and never ends.
-const END: f32 = 1e-9;
 
 /// The cutoff in Hz of the DC blocker before the tank.
 const DC_CUTOFF: f32 = 10.0;
@@ -40,85 +33,6 @@ const MOVE_PART: f32 = 0.2;
 /// The time in seconds in which the modulation goes from 0 to 1. A faster
 /// change is a bend of the pitch.
 const MOVE_SECONDS: f32 = 0.5;
-
-/// Give 0 for a sound that ends.
-#[inline(always)]
-fn end(x: f32) -> f32 {
-    if x.abs() < END { 0.0 } else { x }
-}
-
-/// A delay line that gives its frames as slices.
-#[derive(Debug, Clone)]
-pub(super) struct Line {
-    /// The frames, and [`GUARD`] frames that repeat the first ones.
-    buffer: Box<[f32]>,
-    len: usize,
-    write: usize,
-}
-
-impl Line {
-    /// Make a line for delays of at most `longest` frames.
-    pub(super) fn new(longest: usize) -> Self {
-        let len = longest + GUARD;
-        Self {
-            buffer: vec![0.0; len + GUARD].into_boxed_slice(),
-            len,
-            write: 0,
-        }
-    }
-
-    /// Give `count` frames from the one that is `delay` frames before the
-    /// next write. `count` is at most [`GUARD`].
-    #[inline]
-    pub(super) fn frames(&self, delay: usize, count: usize) -> &[f32] {
-        debug_assert!(count <= delay.min(GUARD) && delay <= self.len);
-        let at = self.write + self.len - delay;
-        let at = if at >= self.len { at - self.len } else { at };
-        &self.buffer[at..at + count]
-    }
-
-    /// Write at most [`PART`] frames.
-    #[inline]
-    pub(super) fn write(&mut self, samples: &[f32]) {
-        let first = samples.len().min(self.len - self.write);
-        let (head, rest) = samples.split_at(first);
-        self.put(self.write, head);
-        self.put(0, rest);
-        self.write += samples.len();
-        if self.write >= self.len {
-            self.write -= self.len;
-        }
-    }
-
-    fn put(&mut self, at: usize, samples: &[f32]) {
-        self.buffer[at..at + samples.len()].copy_from_slice(samples);
-        if at < GUARD {
-            let count = samples.len().min(GUARD - at);
-            self.buffer[self.len + at..][..count].copy_from_slice(&samples[..count]);
-        }
-    }
-
-    /// Fill the line with silence.
-    pub(super) fn clear(&mut self) {
-        self.buffer.fill(0.0);
-    }
-}
-
-/// The lengths of a part: the old and the new ones, and the place of the
-/// cross-fade between them (0 is the old one).
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Crossing {
-    pub(super) old: Geometry,
-    pub(super) new: Geometry,
-    pub(super) place: Glide,
-}
-
-impl Crossing {
-    /// Tell if the two lengths are not the same now.
-    pub(super) fn runs(&self) -> bool {
-        !self.place.is_zero()
-    }
-}
 
 /// The slow movement of the lines.
 #[derive(Debug, Clone)]
@@ -426,34 +340,10 @@ impl Tank {
     }
 }
 
-/// Give the frames of silence after a part with the sample bits `written`, and clear them.
-pub(super) fn silence_after(silent: usize, written: &mut u32) -> usize {
-    match std::mem::take(written) {
-        0 => silent.saturating_add(PART),
-        _ => 0,
-    }
-}
-
 /// Give 0 for the state of a filter that is far below the end of a sound.
 #[inline(always)]
 fn settle(x: f32) -> f32 {
     if x.abs() < END * 1e-6 { 0.0 } else { x }
-}
-
-/// Run an allpass filter in place. Give the bits of the frames that went into its line.
-fn allpass(line: &mut Line, frames: usize, coefficients: &[f32; PART], samples: &mut [f32]) -> u32 {
-    let mut written = [0.0; PART];
-    let written = &mut written[..samples.len()];
-    let mut bits = 0;
-    let delayed = line.frames(frames, samples.len());
-    let values = delayed.iter().zip(coefficients);
-    for ((x, v), (d, c)) in samples.iter_mut().zip(&mut *written).zip(values) {
-        *v = end(*x + c * d);
-        *x = d - c * *v;
-        bits |= v.to_bits();
-    }
-    line.write(written);
-    bits
 }
 
 /// Give the left and the right output: two sums of all lines that have
@@ -498,24 +388,6 @@ fn mix_lines(waves: &mut [[f32; PART]; LINES], count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_line_gives_the_frames_of_each_delay_over_its_end() {
-        let mut line = Line::new(100);
-        let mut written: Vec<f32> = vec![0.0; 200];
-        for part in 0..40 {
-            let samples: Vec<f32> = (0..part % PART + 1)
-                .map(|n| (part * 100 + n) as f32)
-                .collect();
-            line.write(&samples);
-            written.extend(samples);
-            for delay in [1, 7, PART, 99, 100] {
-                let count = delay.min(GUARD);
-                let from = written.len() - delay;
-                assert_eq!(line.frames(delay, count), &written[from..from + count]);
-            }
-        }
-    }
 
     #[test]
     fn the_matrix_is_the_hadamard_matrix_and_keeps_the_energy() {

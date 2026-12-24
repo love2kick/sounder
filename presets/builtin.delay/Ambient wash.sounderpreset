@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Ambient wash",
+    state: Some("U3luYyA9IDUKUmlnaHQgdGltZSA9IDEuMzMzMzMzNApGZWVkYmFjayA9IDAuOApEaWZmdXNpb24gPSAwLjg1Ck1vZHVsYXRpb24gPSAwLjMKTW9kIHJhdGUgPSAwLjMKTG93IGN1dCA9IDIwMApIaWdoIGN1dCA9IDQ1MDAKTWl4ID0gMC40NQo="),
+)

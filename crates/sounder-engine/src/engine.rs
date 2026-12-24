@@ -3943,6 +3943,51 @@ mod tests {
         assert!(peak_of_blocks(&mut engine, 600, 30) > 1e-5);
     }
 
+    /// A return with a delay of one bar and a short click: after the stop all
+    /// repeats play, with 2 s of silence between them. Then the return sleeps.
+    #[test]
+    fn the_repeats_of_a_delay_play_to_their_end_after_the_stop() {
+        use sounder_dsp::effects::echo;
+        use sounder_model::SendModel;
+
+        let mut project = synth_project();
+        let ret = project.add_return("Delay");
+        let track = project.track_mut(TrackId(1)).unwrap();
+        track.sends = vec![SendModel {
+            target: ret,
+            level: 1.0,
+            pre_fader: false,
+        }];
+        let mut params = sounder_dsp::param::defaults(&echo::PARAMS);
+        params[echo::SYNC] = 7.0;
+        params[echo::FEEDBACK] = 0.5;
+        params[echo::MIX] = 1.0;
+        project
+            .add_device(
+                ChannelTarget::Return(ret),
+                sounder_model::DeviceKind::Delay,
+                params,
+            )
+            .unwrap();
+        let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &silent_settings());
+        engine.set_limiter_enabled(false);
+        engine.set_graph(crate::graph::compile(&project, 48_000));
+        handle.send(Command::Play).unwrap();
+        let note = |velocity| Command::TrackNote(TrackId(1), 60, velocity);
+        handle.send(note(120)).unwrap();
+        let dry = peak_of_blocks(&mut engine, 0, 5);
+        handle.send(note(0)).unwrap();
+        handle.send(Command::Stop).unwrap();
+        // One block has 10 ms. The bar has 2 s at 120 BPM.
+        let mut last = dry;
+        peak_of_blocks(&mut engine, 50, 145);
+        for repeat in 1..6 {
+            let peak = peak_of_blocks(&mut engine, repeat * 2_000 - 500, 200);
+            assert!(peak > 0.2 * last, "repeat {repeat}: {peak} after {last}");
+            last = peak;
+        }
+    }
+
     #[test]
     fn a_light_project_plays_on_the_audio_thread_only() {
         // D86: the workers spin while the audio thread works. A project that

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Lead dotted duck",
+    state: Some("RmVlZGJhY2sgPSAwLjQ1CkxvdyBjdXQgPSAyNTAKSGlnaCBjdXQgPSA2MDAwCkR1Y2tpbmcgPSAwLjYKTWl4ID0gMC4yOAo="),
+)

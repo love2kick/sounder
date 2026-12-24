@@ -871,6 +871,20 @@ limit: a first test with `alsa:null` (a device that never waits) got
   at the input of the tank: a new decay does not change the level of the tail that sounds.
 - The grid starts again with the first sound in a silent tank. Thus a skip of the silence gives the same samples.
   `reverb::Response` gives the pictures from the same tables and coefficients.
+- The Delay (`sounder_dsp::effects::echo`) has two paths. The *plain path* is the delay of older projects, bit for bit. It
+  runs while all new functions are off. The *full path* (`echo/full.rs`) works in parts of 32 frames.
+  Both use the same line, filters and glide.
+- The way of the loop: read, diffusion, high cut, low cut, feedback, write with the curve of the drive. The first repeat has no
+  filter. The level after the curve is in the loop, so a new drive does not make the stored repeats louder. The diffusion
+  reads the line earlier by the mean delay of its allpass filters: the middle of each repeat stays on the beat.
+- A new time glides in Tape (the pitch bends) and is a cross-fade of two read positions in Digital. Reverse reads windows
+  with a cross-fade of 10 ms (`echo/windows.rs`). With Sync their edges are on the note grid of the song. Freeze writes the loop back at
+  a delay of whole frames with no filter: the hold has no loss.
+- `Echo::has_echo` keeps a track awake while a repeat over -120 dBFS waits in the line, also after a stop of the transport.
+  A more quiet rest is cut, as in older versions. `echo::Response`
+  gives the pictures from the formulas in `echo/shape.rs`, which the sound uses too. Sounder Patch has only the 7
+  parameters of `echo::OLD_PARAMS`.
+- The Reverb and the Delay share the read positions with their cross-fade and the allpass filters (`effects/line.rs`) and the ducking (`effects/ducker.rs`).
 - The graphs of the devices use the common parts of `sounder-ui`: `graphs::FrequencyPlot`,
   `graphs::TimePlot` (time and level) and
   `handle` (the box of a handle, its text, the drag and the wheel).
@@ -1816,6 +1830,9 @@ the test program `sounder-plugin-host`.
 - Version 35 (phase 166) adds the type and 11 values to the `params` of a `Reverb`, after the 5 old ones, which keep
   their index and their range. A Reverb of an older file gets the defaults: the type `Classic`, with the same samples.
   A new Reverb starts with `reverb::start_values` (a Hall). A version 34 build cannot open a version 35 file.
+- Version 36 (phase 167) adds 11 values to the `params` of a `Delay`, after the 7 old ones, which keep their index and their
+  range. A Delay of an older file gets the defaults: all new functions are off, with the same samples.
+  A version 35 build cannot open a version 36 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -1965,6 +1982,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
 | `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy, solo and watch a band |
 | `src/gui/reverb_panel.rs` | The panel of the reverb with the pictures of the time and of the frequency |
+| `src/gui/delay_panel.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
+| `src/gui/picture.rs` | The common parts of the panels of the reverb and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
 | `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text, drag and wheel |
@@ -2046,6 +2065,8 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs`, `distortion/dynamics.rs` | Distortion with up to 4 bands: the bands, the curves of its 10 types, and the gate, the dynamics, the feedback and the width |
 | `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
 | `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,output,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, the cuts with the ducking, and the numbers of the pictures |
+| `crates/sounder-dsp/src/effects/echo.rs`, `echo/{full,shape,movement,blur,windows,response}.rs` | Delay: the device with the plain path, the full path, the formulas, the modulation, the diffusion, the reverse windows, and the numbers of the pictures |
+| `crates/sounder-dsp/src/effects/line.rs`, `ducker.rs` | Common parts of the reverb and the delay: read positions with a cross-fade, allpass filters, ducking |
 | `crates/sounder-dsp/src/effects/redux.rs` | Bit depth and sample rate reduction |
 | `crates/sounder-dsp/src/effects/auto_filter.rs` | Filter with LFO and envelope follower, tempo sync |
 | `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan and tremolo, tempo sync |

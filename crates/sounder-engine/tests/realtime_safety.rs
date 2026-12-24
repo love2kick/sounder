@@ -855,6 +855,16 @@ fn devices_do_not_allocate() {
                 let change = Command::SetDeviceParam(space, index, value);
                 handle.send(change).unwrap();
             }
+            // All values of the delay, each with its own period.
+            for (index, info) in echo::PARAMS.iter().enumerate() {
+                let value = match info.steps.len() {
+                    0 => info.from_normalized((i % (index + 3)) as f32 / (index + 2) as f32),
+                    steps => (i / (1 + index % 4) % steps) as f32,
+                };
+                handle
+                    .send(Command::SetDeviceParam(delay, index, value))
+                    .unwrap();
+            }
             // The bands of the distortion change in the same way.
             let mut changes = vec![
                 (distortion::COUNT, (i / 4 % 4) as f32),

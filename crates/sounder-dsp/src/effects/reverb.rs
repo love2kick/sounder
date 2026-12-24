@@ -12,15 +12,17 @@
 //! steps are at fixed frames after the first sound, so the size of the calls
 //! does not change the samples.
 
-use super::{Ramps, level_db, mix};
+use super::ducker::Ducker;
+use super::line::{self, CROSS_SECONDS, Line, silence_after};
+use super::{Ramps, level_db, mix, process_sides, shown_peak};
 use crate::device::Device;
 use crate::oversample::PART;
 use crate::param::{ParamInfo, Unit};
 use crate::silence::is_silent;
 use crate::smoothed::{Glide, Switch};
-use output::{Cut, Ducker};
+use output::Cut;
 use shape::{Decay, Geometry, Loss};
-use tank::{Crossing, Line, Tank, Tone};
+use tank::{Tank, Tone};
 
 mod classic;
 mod output;
@@ -72,12 +74,8 @@ pub const DUCKING: usize = 16;
 /// The number of parameters.
 const COUNT: usize = 17;
 
-/// The time in seconds of the cross-fade to new lengths.
-const CROSS_SECONDS: f32 = 0.05;
 /// The time in seconds in which the freeze starts and ends.
 const HOLD_SECONDS: f32 = 0.02;
-/// The time in seconds in which the shown level falls to about 1/3.
-const SHOWN_SECONDS: f32 = 0.25;
 
 /// The type of a reverb. The value of [`TYPE`] is its place in [`Kind::ALL`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +164,9 @@ pub fn start_values() -> Vec<f32> {
     values[DAMPING] = 0.35;
     values
 }
+
+/// The lengths of a type, with a cross-fade.
+type Crossing = super::line::Crossing<Geometry>;
 
 /// The samples of both channels of a part of a block.
 type Stereo = [[f32; PART]; 2];
@@ -267,11 +268,7 @@ impl Reverb {
             written: 0,
             silent: usize::MAX,
             longest: longest + 2 * PART,
-            crossing: Crossing {
-                old: geometry,
-                new: geometry,
-                place: still,
-            },
+            crossing: Crossing::at(geometry),
             made_for: (value(SIZE), value(PRE_DELAY), false),
             tank: Tank::new(running, rate),
             tail_runs: false,
@@ -332,11 +329,7 @@ impl Reverb {
         let (size, pre_delay) = (self.ramps.target(SIZE), self.ramps.target(PRE_DELAY));
         let geometry = Geometry::new(kind, size, pre_delay, self.rate);
         self.made_for = (size, pre_delay, false);
-        self.crossing = Crossing {
-            old: geometry,
-            new: geometry,
-            place: Glide::at(0.0),
-        };
+        self.crossing = Crossing::at(geometry);
         self.tank.restart(kind, self.rate, sounding);
         self.tail_runs = true;
         self.hold = self.ramps.target(FREEZE);
@@ -425,7 +418,7 @@ impl Reverb {
         }
         self.gains.early.to = early;
         self.gains.tail.to = tail;
-        self.tone.diffusion.to = shape::diffusion(ramps.get(DIFFUSION));
+        self.tone.diffusion.to = line::diffusion(ramps.get(DIFFUSION));
         let width = ramps.get(WIDTH);
         self.gains.same.to = width / 2.0 + 0.5;
         self.gains.other.to = (1.0 - width) / 2.0;
@@ -462,14 +455,8 @@ impl Reverb {
     /// Start or continue the cross-fade to new lengths. Give `true` if the
     /// lengths of this part are not the ones of the part before.
     fn plan_lengths(&mut self) -> bool {
-        let place = &mut self.crossing.place;
-        place.settle();
-        if place.to >= 1.0 {
-            self.crossing.old = self.crossing.new;
-            *place = Glide::at(0.0);
-        } else if place.to > 0.0 {
-            let step = PART as f32 / (CROSS_SECONDS * self.rate);
-            place.to = (place.to + step).min(1.0);
+        let step = PART as f32 / (CROSS_SECONDS * self.rate);
+        if self.crossing.go(step) {
             return true;
         }
         // A cross-fade takes energy away: the lines of a frozen tank stay.
@@ -482,8 +469,7 @@ impl Reverb {
                 new.lines = self.crossing.old.lines;
             }
             if new != self.crossing.old {
-                self.crossing.new = new;
-                self.crossing.place.to = PART as f32 / (CROSS_SECONDS * self.rate);
+                self.crossing.start(new, step);
                 return true;
             }
         }
@@ -575,13 +561,12 @@ impl Reverb {
 
     /// Follow the peak of the wet signal of some frames for the window.
     fn show(&mut self, peak: f32, frames: usize) {
-        let fall = 1.0 - frames as f32 / (SHOWN_SECONDS * self.rate);
-        self.peak = peak.max(self.peak * fall);
+        self.peak = shown_peak(self.peak, peak, frames, self.rate);
     }
 
     /// End a part: count its silence, and rest if nothing is left.
     fn end_part(&mut self) {
-        self.silent = tank::silence_after(self.silent, &mut self.written);
+        self.silent = silence_after(self.silent, &mut self.written);
         if self.tail_runs {
             self.tank.end_part();
         }
@@ -716,17 +701,7 @@ impl Device for Reverb {
     }
 
     fn process_block(&mut self, left: &mut [f32], right: &mut [f32]) {
-        for (left, right) in left.chunks_mut(PART).zip(right.chunks_mut(PART)) {
-            let mut frames = [(0.0, 0.0); PART];
-            let frames = &mut frames[..left.len()];
-            for ((frame, l), r) in frames.iter_mut().zip(&*left).zip(&*right) {
-                *frame = (*l, *r);
-            }
-            self.process_frames(frames);
-            for ((frame, l), r) in frames.iter().zip(left).zip(right) {
-                (*l, *r) = *frame;
-            }
-        }
+        process_sides(self, left, right);
     }
 
     fn process_frames(&mut self, frames: &mut [(f32, f32)]) {

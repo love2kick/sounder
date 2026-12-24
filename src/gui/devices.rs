@@ -1034,6 +1034,10 @@ pub(crate) fn device_box(
         super::reverb_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if device.kind == sounder_engine::DeviceKind::Delay {
+        super::delay_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if curves::has_curve(device.kind) {
         curves::show(ui, controller, device, actions);
     }

@@ -257,6 +257,52 @@ fn reverbs(c: &mut Criterion) {
     bench_reverb(c, "ambience", &[(TYPE, Kind::Ambience.value())], false);
 }
 
+/// Measure the delay as the engine runs it. `moves` changes Time in each block.
+fn bench_delay(c: &mut Criterion, name: &str, changes: &[(usize, f32)], moves: bool) {
+    let (left, right) = noise();
+    let input: Vec<(f32, f32)> = left.into_iter().zip(right).collect();
+    let mut params = defaults(&echo::PARAMS);
+    for (index, value) in changes {
+        params[*index] = *value;
+    }
+    let mut device = Echo::new(RATE, &params);
+    let mut group = c.benchmark_group("delay");
+    group.throughput(Throughput::Elements(BLOCK as u64));
+    group.bench_function(name, |b| {
+        let mut frames = input.clone();
+        let mut up = false;
+        b.iter(|| {
+            if moves {
+                up = !up;
+                device.set_param(echo::RIGHT_TIME, if up { 1.4 } else { 1.5 });
+            }
+            frames.copy_from_slice(&input);
+            device.process_frames(black_box(&mut frames));
+        });
+    });
+    group.finish();
+}
+
+fn delays(c: &mut Criterion) {
+    use echo::{
+        CHARACTER, DIFFUSION, DRIVE, DUCKING, FREEZE, MODULATION, REVERSE, RIGHT_TIME, WIDTH,
+    };
+    flush_denormals();
+    let two = [(RIGHT_TIME, 1.5), (WIDTH, 0.7)];
+    let tape = [(DRIVE, 0.5), (MODULATION, 0.3)];
+    bench_delay(c, "defaults", &[], false);
+    bench_delay(c, "two times", &two, false);
+    bench_delay(c, "tape", &tape, false);
+    bench_delay(c, "diffusion", &[(DIFFUSION, 0.8)], false);
+    bench_delay(c, "reverse", &[(REVERSE, 1.0)], false);
+    bench_delay(c, "freeze", &[(FREEZE, 1.0)], false);
+    let mut all = [&two[..], &tape].concat();
+    all.extend([(DIFFUSION, 0.8), (DUCKING, 0.5)]);
+    bench_delay(c, "all on", &all, false);
+    let digital = [(CHARACTER, 1.0), (RIGHT_TIME, 1.5), (WIDTH, 0.7)];
+    bench_delay(c, "time moves, digital", &digital, true);
+}
+
 fn devices(c: &mut Criterion) {
     // The audio threads of the program run in this mode.
     flush_denormals();
@@ -688,6 +734,6 @@ fn drum_machine(c: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20);
-    targets = equalizer, distortions, reverbs, devices
+    targets = equalizer, distortions, reverbs, delays, devices
 }
 criterion_main!(benches);

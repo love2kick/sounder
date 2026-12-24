@@ -36,7 +36,7 @@ works inside.
 - **Effects**: EQ with up to 8 points on a picture, compressor, glue compressor, multiband compressor,
   limiter, gate, clipper, saturator, overdrive,
   distortion with up to 4 bands on a picture (each with a gate, dynamics and feedback), redux, filters, auto filter, auto pan,
-  chorus and ensemble, phaser and flanger, delays, grain delay, filter delay,
+  chorus and ensemble, phaser and flanger, delay with a picture of its repeats (two times, tape drive, diffusion, reverse, freeze), grain delay, filter delay,
   beat repeat, time shaper, reverb with five types on two pictures (decay time, damping, ducking, freeze), convolution reverb, vocoder, spectrum analyzer, tuner
   and utility. MIDI effects and modulators (LFO, envelope follower, steps,
   random).

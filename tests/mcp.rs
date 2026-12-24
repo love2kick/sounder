@@ -501,6 +501,40 @@ async fn agent_makes_renders_and_hears_a_song() {
     );
     assert_eq!(shown(&params, "Low cut"), "200 Hz");
 
+    // A new delay has neutral new values. One call is one undo step.
+    let added = ok(
+        &client,
+        "device_add",
+        json!({ "key": "effect:delay", "track": synth }),
+    )
+    .await;
+    let delay = added["new_devices"][0]["device"].as_u64().unwrap();
+    let read = json!({ "device": delay });
+    let params = ok(&client, "params_read", read.clone()).await;
+    assert_eq!(shown(&params, "Right time"), "100 %");
+    assert_eq!(shown(&params, "Character"), "Tape");
+    for (param, value) in [
+        ("Sync", "1/8"),
+        ("Triplet", "On"),
+        ("Right time", "150 %"),
+        ("Mod rate", "0.4 Hz"),
+        ("Drive", "40 %"),
+        ("Drive", "90 %"),
+    ] {
+        let set = json!({ "device": delay, "param": param, "value": value });
+        assert_eq!(ok(&client, "param_set", set).await["name"], json!(param));
+    }
+    ok(&client, "undo", json!({})).await;
+    let params = ok(&client, "params_read", read).await;
+    assert_eq!(shown(&params, "Triplet"), "On");
+    assert_eq!(shown(&params, "Right time"), "150 %");
+    assert_eq!(shown(&params, "Mod rate"), "0.40 Hz");
+    assert_eq!(
+        shown(&params, "Drive"),
+        "40 %",
+        "the undo took back one call"
+    );
+
     let help = client
         .read_resource(ReadResourceRequestParams::new("sounder://console-help"))
         .await

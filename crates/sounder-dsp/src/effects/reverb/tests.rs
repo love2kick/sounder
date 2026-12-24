@@ -1,9 +1,8 @@
 //! Tests of the reverb: its sound, its pictures and its changes.
 
-use std::f32::consts::TAU;
-
 use super::*;
 use crate::analysis::{has_subnormal, magnitude, peak};
+use crate::effects::testing::{clicks, noise, sine, step};
 use crate::param::defaults;
 use measure::*;
 
@@ -25,24 +24,6 @@ fn tail(kind: Kind, changes: &[(usize, f32)]) -> Vec<f32> {
 
 fn db(energy: f64) -> f64 {
     10.0 * energy.log10()
-}
-
-/// Give noise from a fixed seed.
-fn noise(frames: usize, amplitude: f32) -> Vec<(f32, f32)> {
-    let mut seed = 1_u32;
-    let mut next = || {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        ((seed >> 8) as f32 / 8_388_608.0 - 1.0) * amplitude
-    };
-    (0..frames).map(|_| (next(), next())).collect()
-}
-
-fn sine(hz: f32, amplitude: f32, frames: usize) -> Vec<(f32, f32)> {
-    (0..frames)
-        .map(|n| (f64::from(hz) * n as f64 / f64::from(RATE)).fract() as f32)
-        .map(|phase| amplitude * (TAU * phase).sin())
-        .map(|x| (x, x))
-        .collect()
 }
 
 #[test]

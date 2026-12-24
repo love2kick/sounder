@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Dark techno",
+    state: Some("RmVlZGJhY2sgPSAwLjYyCkRyaXZlID0gMC41NQpXaWR0aCA9IDAuNwpMb3cgY3V0ID0gMTUwCkhpZ2ggY3V0ID0gMTgwMApEdWNraW5nID0gMC41Ck1peCA9IDAuMjIK"),
+)

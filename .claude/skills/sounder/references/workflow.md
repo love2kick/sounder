@@ -190,6 +190,11 @@ written here.
   `Low cut`, `High cut` and `Ducking` act on the wet sound. `Size`, `Damping`, `Width` and
   `Mix` take 0 to 1 (`0.5`, not `50 %`). On a return track set `Mix` to 1.
   `Freeze` `On` holds the tail: turn it on after the sound starts (automation). A render ends after its tail time.
+- A Delay (`effect:delay`): `Sync` and `Triplet` set the note value. With `Sync` `Off`, `Time` sets the
+  time. `Right time` `150 %` with `Sync` `1/8` gives 1/8 left and 1/8 dotted right. `Character` is `Tape` or
+  `Digital`. `Drive`, `Modulation`, `Diffusion`, `Width` and `Ducking` take percent (`40 %`). `Feedback` takes
+  0 to 0.95 and `Mix` 0 to 1. `Reverse` `On` has no modulation and no diffusion. `Freeze` `On` holds the loop: turn it on
+  after the sound starts (automation). A render ends after its tail time. On a return track set `Mix` to 1.
 - A new Distortion (`effect:distortion`) has 2 bands with a split at 150 Hz: band 1 is
   `Clean`, band 2 is `Soft` with a drive of 12 dB. `Bands` (1 to 4) sets the number,
   `Split 1` to `Split 3` the frequencies. Each band has `Band 2 type` (`Clean`, `Soft`,

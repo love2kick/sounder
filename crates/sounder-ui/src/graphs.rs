@@ -283,6 +283,8 @@ pub struct TimePlot<'a> {
     pub range_db: (f32, f32),
     /// The levels in dB with a line and a number.
     pub levels: &'a [f32],
+    /// The times of the grid in seconds with their texts, or `None` for round numbers.
+    pub grid: Option<&'a [(f32, String)]>,
     /// The input that the plot takes.
     pub sense: Sense,
     /// The font of the numbers.
@@ -313,10 +315,16 @@ impl TimePlot<'_> {
         let line = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
         let faint = Stroke::new(1.0, line.color.gamma_multiply(0.5));
         let color = visuals.text_color().gamma_multiply(0.8);
-        for time in axes.times(3.8 * self.font.size) {
-            let x = axes.x(time);
+        let own = self.grid.is_none().then(|| {
+            let times = axes.times(3.8 * self.font.size).into_iter();
+            times
+                .map(|time| (time, time_text(time)))
+                .collect::<Vec<_>>()
+        });
+        for (time, text) in own.as_deref().or(self.grid).unwrap_or_default() {
+            let x = axes.x(*time);
             painter.vline(x, rect.y_range(), faint);
-            let galley = painter.layout_no_wrap(time_text(time), self.font.clone(), color);
+            let galley = painter.layout_no_wrap(text.clone(), self.font.clone(), color);
             // The number at the right edge stays in the plot.
             let left = (x - galley.size().x / 2.0).min(whole.right() - galley.size().x - 2.0);
             painter.galley(pos2(left, rect.bottom() + 2.0), galley, color);

@@ -34,6 +34,14 @@ pub mod tools;
 pub mod utility;
 pub mod vocoder;
 
+mod ducker;
+mod line;
+
+#[cfg(test)]
+mod testing;
+
+use crate::device::Device;
+use crate::oversample::PART;
 use crate::param::ParamInfo;
 use crate::silence::is_silent;
 use crate::smoothed::SmoothedValue;
@@ -136,6 +144,16 @@ impl<const N: usize> Ramps<N> {
     }
 }
 
+/// Bring a place below twice the length of a line into the line.
+#[inline]
+fn wrap(place: usize, len: usize) -> usize {
+    if place >= len { place - len } else { place }
+}
+
+/// The level under which nobody hears an echo (-120 dBFS). An engine that
+/// stops lets a device with a more quiet echo sleep.
+const FAINT: f32 = 1e-6;
+
 /// A stereo delay line with a fractional read position.
 ///
 /// The constructor allocates the buffer. A smooth change of the read delay
@@ -146,6 +164,8 @@ pub(crate) struct FractionalDelay {
     write: usize,
     /// The number of frames of silence since the last sound went in.
     silent: usize,
+    /// The number of frames since the last sound over [`FAINT`] went in.
+    faint: usize,
 }
 
 impl FractionalDelay {
@@ -155,6 +175,7 @@ impl FractionalDelay {
             buffer: vec![(0.0, 0.0); frames.max(2)].into_boxed_slice(),
             write: 0,
             silent: usize::MAX,
+            faint: usize::MAX,
         }
     }
 
@@ -169,10 +190,63 @@ impl FractionalDelay {
         let len = self.buffer.len();
         let whole = delay.floor();
         let fraction = delay - whole;
-        let first = (self.write + len - whole as usize) % len;
-        let second = (first + len - 1) % len;
+        let first = wrap(self.write + len - whole as usize, len);
+        let second = wrap(first + len - 1, len);
         let (a, b) = (self.buffer[first], self.buffer[second]);
         (a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction)
+    }
+
+    /// Give one side as [`Self::read`] gives it after `ahead` more writes. The
+    /// delay is at least `ahead + 1` frames.
+    #[inline]
+    pub(crate) fn read_side(&self, side: usize, delay: f32, ahead: usize) -> f32 {
+        let delay = delay.clamp(1.0, self.max_delay());
+        let len = self.buffer.len();
+        let whole = delay as usize;
+        let fraction = delay - whole as f32;
+        debug_assert!(whole > ahead);
+        let first = wrap(self.write + ahead + len - whole, len);
+        let second = wrap(first + len - 1, len);
+        let (a, b) = (self.buffer[first], self.buffer[second]);
+        let (a, b) = if side == 0 { (a.0, b.0) } else { (a.1, b.1) };
+        a + (b - a) * fraction
+    }
+
+    /// Give the frames of [`Self::read_side`] for the delays of `out.len()`
+    /// writes. It is fast while the delays have the same whole frame.
+    #[inline]
+    pub(crate) fn read_run(&self, side: usize, delays: &[f32], out: &mut [f32]) {
+        let len = self.buffer.len();
+        let whole = delays[0] as usize;
+        let same = delays
+            .iter()
+            .fold(true, |same, x| same & (*x as i32 == whole as i32));
+        let first = wrap(self.write + len - whole.clamp(1, len), len);
+        if !same || first == 0 || first + out.len() > len || delays[0] > self.max_delay() {
+            for (ahead, (out, delay)) in out.iter_mut().zip(delays).enumerate() {
+                *out = self.read_side(side, *delay, ahead);
+            }
+            return;
+        }
+        let whole = whole as f32;
+        let frames = &self.buffer[first - 1..first + out.len()];
+        let mix = |a: f32, b: f32, delay: f32| a + (b - a) * (delay - whole);
+        let rows = out.iter_mut().zip(delays).zip(frames.windows(2));
+        if side == 0 {
+            rows.for_each(|((out, delay), pair)| *out = mix(pair[1].0, pair[0].0, *delay));
+        } else {
+            rows.for_each(|((out, delay), pair)| *out = mix(pair[1].1, pair[0].1, *delay));
+        }
+    }
+
+    /// Give the frame of one side that is `delay` whole frames before the write after `ahead`
+    /// more writes. The delay is at least `ahead + 1` frames.
+    #[inline]
+    pub(crate) fn whole(&self, side: usize, delay: usize, ahead: usize) -> f32 {
+        let len = self.buffer.len();
+        debug_assert!(delay > ahead);
+        let frame = self.buffer[wrap(self.write + ahead + len - delay.min(len), len)];
+        if side == 0 { frame.0 } else { frame.1 }
     }
 
     /// Write one frame.
@@ -182,8 +256,43 @@ impl FractionalDelay {
         } else {
             0
         };
+        self.faint = if left.abs() <= FAINT && right.abs() <= FAINT {
+            self.faint.saturating_add(1)
+        } else {
+            0
+        };
         self.buffer[self.write] = (left, right);
         self.write = crate::delay::wrap_next(self.write, self.buffer.len());
+    }
+
+    /// Write frames like as many calls of [`Self::write`].
+    pub(crate) fn write_sides(&mut self, left: &[f32], right: &[f32]) {
+        let mut written = 0;
+        for (left, right) in left.iter().zip(right) {
+            written |= u32::from(!is_silent(*left)) | u32::from(!is_silent(*right));
+        }
+        if written == 0 || self.write + left.len() > self.buffer.len() {
+            for (left, right) in left.iter().zip(right) {
+                self.write(*left, *right);
+            }
+            return;
+        }
+        let frames = &mut self.buffer[self.write..self.write + left.len()];
+        for ((frame, left), right) in frames.iter_mut().zip(left).zip(right) {
+            *frame = (*left, *right);
+        }
+        let silent = |(left, right): &(&f32, &f32)| is_silent(**left) && is_silent(**right);
+        self.silent = left.iter().zip(right).rev().take_while(silent).count();
+        let faint = |(left, right): &(&f32, &f32)| left.abs() <= FAINT && right.abs() <= FAINT;
+        let count = left.iter().zip(right).rev().take_while(faint).count();
+        let before = if count == left.len() { self.faint } else { 0 };
+        self.faint = before.saturating_add(count);
+        self.write = wrap(self.write + left.len(), self.buffer.len());
+    }
+
+    /// Tell if a sound that a person can hear is in the last `frames` frames of the line.
+    pub(crate) fn has_sound(&self, frames: f32) -> bool {
+        self.faint < frames.min(self.max_delay()) as usize + 2
     }
 
     /// Tell if the line holds only silence. The write position then has
@@ -194,7 +303,7 @@ impl FractionalDelay {
 
     /// Fill the line with silence.
     pub(crate) fn clear(&mut self) {
-        self.silent = usize::MAX;
+        (self.silent, self.faint) = (usize::MAX, usize::MAX);
         self.buffer.fill((0.0, 0.0));
     }
 }
@@ -209,6 +318,15 @@ impl OnePole {
     /// Give the filter coefficient for a cutoff in Hz.
     pub(crate) fn coefficient(cutoff: f32, rate: f32) -> f32 {
         1.0 - (-2.0 * std::f32::consts::PI * cutoff / rate).exp()
+    }
+
+    /// Give the response of the low-pass filter with the coefficient `a` at a
+    /// frequency in Hz as a complex number.
+    pub(crate) fn response(a: f32, hz: f32, rate: f32) -> (f32, f32) {
+        let (sin, cos) = (std::f32::consts::TAU * hz / rate).sin_cos();
+        let (re, im) = (1.0 - (1.0 - a) * cos, (1.0 - a) * sin);
+        let power = re * re + im * im;
+        (a * re / power, -a * im / power)
     }
 
     /// Tell if the state is silence.
@@ -245,6 +363,30 @@ pub(crate) fn level_db(peak: f32) -> f32 {
         (20.0 * peak.log10()).max(FLOOR_DB)
     } else {
         FLOOR_DB
+    }
+}
+
+/// The time in seconds in which a shown level falls to about 1/3.
+const SHOWN_SECONDS: f32 = 0.25;
+
+/// Give the peak that the window shows after `frames` frames with the peak
+/// `now`. It falls slowly from `shown`.
+pub(crate) fn shown_peak(shown: f32, now: f32, frames: usize, rate: f32) -> f32 {
+    now.max(shown * (1.0 - frames as f32 / (SHOWN_SECONDS * rate)))
+}
+
+/// Process the two sides of a block with [`Device::process_frames`].
+pub(crate) fn process_sides(device: &mut impl Device, left: &mut [f32], right: &mut [f32]) {
+    for (left, right) in left.chunks_mut(PART).zip(right.chunks_mut(PART)) {
+        let mut frames = [(0.0, 0.0); PART];
+        let frames = &mut frames[..left.len()];
+        for ((frame, l), r) in frames.iter_mut().zip(&*left).zip(&*right) {
+            *frame = (*l, *r);
+        }
+        device.process_frames(frames);
+        for ((frame, l), r) in frames.iter().zip(left).zip(right) {
+            (*l, *r) = *frame;
+        }
     }
 }
 

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Reverse swell",
+    state: Some("UmV2ZXJzZSA9IDEKU3luYyA9IDYKRmVlZGJhY2sgPSAwLjIKSGlnaCBjdXQgPSA4MDAwCk1peCA9IDAuNQo="),
+)

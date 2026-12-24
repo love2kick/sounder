@@ -355,6 +355,121 @@ const DELAY: &[Preset] = &[
         "Dark echo",
         &[("Feedback", 0.6), ("High cut", 2_500.0), ("Mix", 0.25)],
     ),
+    (
+        "Lead dotted duck",
+        &[
+            ("Feedback", 0.45),
+            ("Low cut", 250.0),
+            ("High cut", 6_000.0),
+            ("Ducking", 0.6),
+            ("Mix", 0.28),
+        ],
+    ),
+    (
+        "Dub echo",
+        &[
+            ("Feedback", 0.7),
+            ("Drive", 0.45),
+            ("Modulation", 0.2),
+            ("Mod rate", 0.4),
+            ("Low cut", 300.0),
+            ("High cut", 2_800.0),
+            ("Mix", 1.0),
+        ],
+    ),
+    (
+        "Tape slap",
+        &[
+            ("Sync", 0.0),
+            ("Time", 0.11),
+            ("Feedback", 0.15),
+            ("Drive", 0.3),
+            ("Modulation", 0.15),
+            ("High cut", 6_000.0),
+            ("Mix", 0.2),
+        ],
+    ),
+    (
+        "Wide ping-pong",
+        &[
+            ("Sync", 2.0),
+            ("Right time", 1.5),
+            ("Ping-pong", 1.0),
+            ("Feedback", 0.5),
+            ("Mix", 0.3),
+        ],
+    ),
+    (
+        "Fill throw",
+        &[
+            ("Sync", 4.0),
+            ("Feedback", 0.75),
+            ("Drive", 0.2),
+            ("Low cut", 400.0),
+            ("High cut", 5_000.0),
+            ("Mix", 1.0),
+        ],
+    ),
+    (
+        "Ambient wash",
+        &[
+            ("Sync", 5.0),
+            ("Right time", 4.0 / 3.0),
+            ("Feedback", 0.8),
+            ("Diffusion", 0.85),
+            ("Modulation", 0.3),
+            ("Mod rate", 0.3),
+            ("Low cut", 200.0),
+            ("High cut", 4_500.0),
+            ("Mix", 0.45),
+        ],
+    ),
+    (
+        "Reverse swell",
+        &[
+            ("Reverse", 1.0),
+            ("Sync", 6.0),
+            ("Feedback", 0.2),
+            ("High cut", 8_000.0),
+            ("Mix", 0.5),
+        ],
+    ),
+    (
+        "Dark techno",
+        &[
+            ("Feedback", 0.62),
+            ("Drive", 0.55),
+            ("Width", 0.7),
+            ("Low cut", 150.0),
+            ("High cut", 1_800.0),
+            ("Ducking", 0.5),
+            ("Mix", 0.22),
+        ],
+    ),
+    (
+        "Triplet bounce",
+        &[
+            ("Sync", 2.0),
+            ("Triplet", 1.0),
+            ("Ping-pong", 1.0),
+            ("Feedback", 0.4),
+            ("High cut", 7_000.0),
+            ("Mix", 0.25),
+        ],
+    ),
+    (
+        "Short double",
+        &[
+            ("Sync", 0.0),
+            ("Time", 0.025),
+            ("Right time", 4.0 / 3.0),
+            ("Feedback", 0.0),
+            ("Character", 1.0),
+            ("Modulation", 0.4),
+            ("Mod rate", 1.2),
+            ("Mix", 0.35),
+        ],
+    ),
 ];
 
 /// The presets of the reverb.
@@ -1713,6 +1828,34 @@ fn the_reverb_presets_keep_the_level() {
             peak = peak.max(left.abs()).max(right.abs());
         }
         assert!(peak > 0.02 && (n < 5 || peak < 2.0), "{name}: {peak}");
+    }
+}
+
+/// Each new preset of the delay stays finite and under +6 dB for a noise at
+/// -6 dB. The older ones have no new value, and none starts with a frozen loop.
+#[test]
+fn the_delay_presets_keep_the_level() {
+    use sounder_dsp::Device;
+    use sounder_dsp::effects::echo::{FREEZE, OLD_PARAMS, PARAMS};
+    for (n, (name, changes)) in DELAY.iter().enumerate() {
+        let mut values: Vec<f32> = PARAMS.iter().map(|info| info.default).collect();
+        for (param, value) in *changes {
+            let index = PARAMS.iter().position(|info| info.name == *param);
+            values[index.unwrap()] = *value;
+        }
+        let is_new = (OLD_PARAMS.len()..PARAMS.len()).any(|i| values[i] != PARAMS[i].default);
+        assert!(n >= 5 || !is_new, "{name}");
+        assert_eq!(values[FREEZE], 0.0, "{name}");
+        let mut device = sounder_dsp::Echo::new(48_000.0, &values);
+        let (mut peak, mut seed) = (0.0_f32, 1_u32);
+        for _ in 0..240_000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let x = 0.5 * (seed as f32 / u32::MAX as f32 * 2.0 - 1.0);
+            let (left, right) = device.process(x, x);
+            assert!(left.is_finite() && right.is_finite(), "{name}");
+            peak = peak.max(left.abs()).max(right.abs());
+        }
+        assert!(peak > 0.02 && peak < 2.0, "{name}: {peak}");
     }
 }
 

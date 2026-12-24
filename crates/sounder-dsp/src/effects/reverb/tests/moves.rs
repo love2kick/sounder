@@ -15,34 +15,6 @@ fn run_with(values: &[f32], input: &[(f32, f32)], changes: &[(usize, f32)]) -> V
     frames.split_off(47_900)
 }
 
-/// Give the peak of a signal above 4 kHz: a click of a low sine is there.
-fn clicks(frames: &[(f32, f32)]) -> f32 {
-    let mut filters = [Biquad::new(); 3];
-    for filter in &mut filters {
-        filter.set(BiquadShape::HighPass, 4_000.0, 0.707, 0.0, RATE);
-    }
-    (frames.iter().enumerate()).fold(0.0, |peak: f32, (n, frame)| {
-        let start = (frame.0 - frames[0].0, frame.1 - frames[0].1);
-        let out = filters
-            .iter_mut()
-            .fold(start, |f, filter| filter.process(f.0, f.1));
-        // The filter starts in a sound.
-        if n < 90 {
-            peak
-        } else {
-            peak.max(out.0.abs()).max(out.1.abs())
-        }
-    })
-}
-
-/// Give the largest step between two frames.
-fn step(frames: &[(f32, f32)]) -> f32 {
-    frames.windows(2).fold(0.0, |step, pair| {
-        let (a, b) = (pair[0], pair[1]);
-        step.max((b.0 - a.0).abs()).max((b.1 - a.1).abs())
-    })
-}
-
 /// Changes of each value, and back again.
 #[test]
 fn a_change_has_no_click() {

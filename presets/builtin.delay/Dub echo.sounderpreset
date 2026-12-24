@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.delay",
+    name: "Dub echo",
+    state: Some("RmVlZGJhY2sgPSAwLjcKRHJpdmUgPSAwLjQ1Ck1vZHVsYXRpb24gPSAwLjIKTW9kIHJhdGUgPSAwLjQKTG93IGN1dCA9IDMwMApIaWdoIGN1dCA9IDI4MDAKTWl4ID0gMQo="),
+)

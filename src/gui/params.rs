@@ -742,7 +742,8 @@ where
         }
         let mut response = ui
             .add_enabled_ui(enabled, |ui| {
-                if reason.is_some() {
+                // A disabled control is dim already.
+                if reason.is_some() && enabled {
                     ui.multiply_opacity(DIM);
                 }
                 if info.steps.is_empty() {
@@ -768,6 +769,9 @@ where
         if let Some(reason) = reason {
             // Only under the pointer: the first hover text is the name of a menu.
             response = response.hint_with(|| reason);
+            if !enabled {
+                response = response.why(reason);
+            }
         }
         let favorite = self
             .target

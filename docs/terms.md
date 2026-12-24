@@ -66,11 +66,15 @@ The documentation uses these terms. Each term has one meaning.
 | Early reflections | The first echoes of a reverb. They come from the walls and tell the size of the room. |
 | Tail       | The dense sound of a reverb after the early reflections. |
 | Pre-delay  | The time between the dry sound and the first sound of a reverb. |
-| Diffusion  | How much a reverb spreads each echo in the time. More diffusion gives a softer start of the tail. |
+| Diffusion  | How much a reverb or a delay spreads each echo in the time. More diffusion gives softer echoes. |
 | Damping    | The faster decay of the high sound in a reverb. |
 | Ducking    | The wet sound goes down while the input is loud, and comes back after it. |
-| Freeze (reverb) | A switch that holds the tail without a decay. Do not confuse it with the freeze of a track. |
+| Freeze (reverb, delay) | A switch that holds the tail or the loop without a decay. Do not confuse it with the freeze of a track. |
 | Feedback   | A part of the output of a device or a band that goes back to its input. |
+| Repeat     | One echo of a delay. Repeat 1 is the first sound after the dry sound. |
+| Ping-pong  | The repeats of a delay go from the left side to the right side and back. |
+| Drive      | The gain into the curve of a device. More drive gives more overtones. |
+| Reverse    | The delay plays each part of the sound backwards. |
 | Transfer curve | The output level for each input level of a device. |
 | Device chain | The devices of a channel, in signal order.                            |
 | Effect     | A device that changes or shows a signal, for example an EQ, a compressor, a delay or a tuner. |
