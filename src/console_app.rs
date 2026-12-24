@@ -179,9 +179,11 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::AudioTrack(after) => controller
             .add_track(NewTrack::Audio, after)
             .map(|id| say!("Track {id}: audio.")),
-        ConsoleCommand::DuplicateTrack(id) => controller
-            .duplicate_track(id)
-            .map(|copy| say!("Track {copy}: a copy of track {id}.")),
+        ConsoleCommand::DuplicateTrack(id) => controller.duplicate_track(id).map(|copy| {
+            let track = controller.project().track(copy);
+            let name = track.map_or("", |t| t.name.as_str());
+            say!("Track {copy}: {name}, a copy of track {id}.");
+        }),
         ConsoleCommand::Rename(id, name) => controller.rename_track(id, &name),
         ConsoleCommand::GroupTracks(tracks) => controller
             .group_tracks(&tracks)

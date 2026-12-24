@@ -907,6 +907,13 @@ limit: a first test with `alsa:null` (a device that never waits) got
   `Controller::use_item` with `Place::After` or `Place::Replace`. A sound that does not load keeps the
   window open with the message. Space starts a try (see [Try a sound](#try-a-sound)). Then the letters go
   to the computer keyboard (`SoundChooser::note_keys`), not to the search.
+- `src/gui/track_name.rs` is the text field that renames a track in its header, for the three views and
+  the bands of the groups. The field draws over the header in its own `Ui`: it takes no room and does not
+  change the IDs of the controls after it, so the click that closes it reaches them. `keep_lost` keeps the
+  text of a field whose header left the window.
+- `SounderApp::step_history` runs each undo and redo of the window. It shows the text of
+  `actions::step_history` in the status bar (`StatusNote`) and selects the track that the step added, or
+  a neighbour of the selected track that it removed.
 - `src/gui/arrangement/lane_headers.rs` draws the headers of the automation lanes and the strip of
   folded lanes. The names come from `Controller::target_label` (`TargetLabel`: the device and the
   parameter). It also names a lane of a frozen track or of a removed device, and never gives a device
@@ -1882,6 +1889,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
 | `src/gui/chooser.rs` | The frame of the windows with a search and a list: keys, place, rank, rows |
 | `src/gui/sound_chooser.rs` | The window "Add instrument", also "Replace instrument" |
+| `src/gui/track_name.rs` | The text field that renames a track in its header |
 | `src/gui/automation_chooser.rs` | The window "Add automation" with its search, and the item "Add automation" of the knob menus |
 | `src/gui/arrangement/lane_headers.rs` | The headers of the automation lanes and the strip of folded lanes |
 | `src/gui/groups.rs`, `src/gui/arrangement/group_frames.rs` | The groups in the three views: bands, frames, the drag of a track into a group |

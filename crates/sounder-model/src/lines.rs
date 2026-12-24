@@ -26,9 +26,9 @@ pub const LINE_NAMES: [&str; 7] = [
 /// still fits: the frames of a sample are rarely exact ticks.
 const FIT_TOLERANCE: f64 = 1.0;
 
-/// Give a name for a line that no line of `names` has: `name`, or `name` with
-/// the next free number ("Verse" gives "Verse 2", "Verse 2" gives "Verse 3").
-pub fn free_line_name<'a>(name: &str, names: impl Iterator<Item = &'a str> + Clone) -> String {
+/// Give a name for a line or a track that `names` does not have: `name`, or `name`
+/// with the next free number ("Verse" gives "Verse 2", "Verse 2" gives "Verse 3").
+pub fn free_name<'a>(name: &str, names: impl Iterator<Item = &'a str> + Clone) -> String {
     let taken = |name: &str| names.clone().any(|n| n.eq_ignore_ascii_case(name));
     if !taken(name) {
         return name.to_owned();
@@ -328,9 +328,9 @@ mod tests {
     }
 
     #[test]
-    fn a_used_line_name_gets_the_next_free_number() {
+    fn a_used_name_gets_the_next_free_number() {
         let names = ["Verse", "verse 2", "Drop 7", "Scene 3"];
-        let free = |name: &str| free_line_name(name, names.iter().copied());
+        let free = |name: &str| free_name(name, names.iter().copied());
         assert_eq!(free("Intro"), "Intro");
         assert_eq!(free("Verse"), "Verse 3");
         assert_eq!(free("Verse 2"), "Verse 3");
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(free("Drop 7"), "Drop 8");
         assert_eq!(free("Scene 3"), "Scene 4");
         let big = "Take 4294967295";
-        assert_eq!(free_line_name(big, [big].into_iter()), format!("{big} 2"));
+        assert_eq!(free_name(big, [big].into_iter()), format!("{big} 2"));
     }
 
     #[test]

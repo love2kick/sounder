@@ -913,6 +913,43 @@ fn new_slot_row(action: &Action) -> Option<usize> {
     }
 }
 
+/// Undo or redo with `action`. Give the text that tells what changed, or `None` for
+/// an action that is no step in the undo history.
+pub fn step_history(
+    controller: &mut Controller,
+    action: &Action,
+) -> Result<Option<String>, String> {
+    // The end of a try makes no redo step.
+    let tries = controller.trying().is_some() && !matches!(action, Action::StepHistory(_));
+    let undone = |label: String| {
+        let redo = if tries {
+            ""
+        } else {
+            " Ctrl+Shift+Z does it again."
+        };
+        format!("Undo: {label}.{redo}")
+    };
+    let redone = |label: String| format!("Redo: {label}. Ctrl+Z takes it back.");
+    let text = match *action {
+        Action::UndoEdit(edit) if controller.last_edit() != Some(edit) => {
+            return Err(
+                "Another edit came after it. Take the edits back one by one (Ctrl+Z).".into(),
+            );
+        }
+        Action::Undo | Action::UndoEdit(_) => undone(controller.undo()?),
+        Action::Redo => redone(controller.redo()?),
+        Action::StepHistory(steps) => match (steps, controller.step_history(steps)) {
+            (_, 0) => return Ok(None),
+            (-1, _) => undone(controller.redo_label().unwrap_or_default().to_owned()),
+            (1, _) => redone(controller.undo_label().unwrap_or_default().to_owned()),
+            (..=0, done) => format!("Undo: {done} steps. Ctrl+Shift+Z does them again."),
+            (_, done) => format!("Redo: {done} steps. Ctrl+Z takes them back."),
+        },
+        _ => return Ok(None),
+    };
+    Ok(Some(text))
+}
+
 /// Apply one action, see [`apply`].
 fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> {
     match action {
@@ -1058,19 +1095,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::AddClipFromFile(track, path, at) => {
             controller.add_clip_from_file(track, path, at)?
         }
-        Action::Undo => {
-            controller.undo()?;
-        }
-        Action::UndoEdit(edit) => {
-            if controller.last_edit() != Some(edit) {
-                return Err(
-                    "Another edit came after it. Take the edits back one by one (Ctrl+Z).".into(),
-                );
-            }
-            controller.undo()?;
-        }
-        Action::Redo => {
-            controller.redo()?;
+        Action::Undo | Action::UndoEdit(_) | Action::Redo | Action::StepHistory(_) => {
+            step_history(controller, &action)?;
         }
         Action::ArrangementRecord(on) => controller.set_arrangement_record(on)?,
         Action::Channel(target, param) => controller.set_channel(target, param)?,
@@ -1307,9 +1333,6 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
             controller.tap_tempo(std::time::Instant::now());
         }
         Action::Nudge(direction) => controller.nudge(direction),
-        Action::StepHistory(steps) => {
-            controller.step_history(steps);
-        }
         Action::InsertDevice(target, position, choice) => {
             controller.insert_device(target, position, &choice)?;
         }

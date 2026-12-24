@@ -72,7 +72,7 @@ use super::groups::{self, Order};
 use super::menus;
 use super::mixer::MeterDisplay;
 use super::theme::{Palette, on_color};
-use super::{View, track_controls};
+use super::{View, track_controls, track_name};
 use crate::audio_edit::SliceMode;
 use crate::controller::{ClipRef, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -837,6 +837,11 @@ impl ArrangementUi {
         if let Some(range) = &mut self.range {
             range.tracks = vec![track];
         }
+        self.reveal_track(track);
+    }
+
+    /// Scroll to `track` in the next frame.
+    pub fn reveal_track(&mut self, track: TrackId) {
         self.reveal_track = Some(track);
     }
 
@@ -3406,7 +3411,8 @@ fn track_headers(
                 Pos2::new(left, row.top() + 6.0),
                 Pos2::new(row.right() - 42.0, row.top() + 22.0),
             );
-            let look = (FontId::proportional(13.0), name_color);
+            let font = FontId::proportional(13.0);
+            let look = (font.clone(), name_color);
             let text = format!("{} {}", track.id, track.name);
             let name = super::mixer::cut_text(ui, place, &text, look, Align2::LEFT_TOP);
             // The instrument after the name, if it fits before the drag
@@ -3448,6 +3454,10 @@ fn track_headers(
                     ui.visuals().weak_text_color(),
                 );
             }
+            // On top of the instrument and the texts at the right.
+            let line = place.expand2(Vec2::new(2.0, 1.0)).intersect(column);
+            let line = ("arrangement name", line);
+            track_name::show(ui, &header, line, track, font, actions);
         }
         // A low track shows only its name.
         let buttons_y = row.top() + BUTTONS_TOP;

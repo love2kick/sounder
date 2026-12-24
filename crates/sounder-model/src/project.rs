@@ -10,6 +10,7 @@ use sounder_core::time::{TempoTimeline, TimeSignature};
 use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
 use crate::clip::ClipModel;
 use crate::device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget};
+use crate::lines::free_name;
 use crate::midi::{DRUM_PADS as PADS, InstrumentKind, InstrumentModel};
 use crate::plugin::PluginRef;
 use crate::rack::{
@@ -1283,14 +1284,16 @@ impl Project {
     /// Put a copy of a track directly after it, and a copy of a group track
     /// after the tracks of the group. Give the ID of the copy.
     ///
-    /// The copy gets new IDs for itself, its timeline clips and its devices.
-    /// The automation lanes and clip envelopes of the devices follow the new
-    /// device IDs. The copy is not armed. Gives `None` if the track does not exist.
+    /// The copy gets the name with the next free number ("Bass" gives "Bass 2"),
+    /// and new IDs for itself, its timeline clips and its devices. The automation
+    /// lanes and clip envelopes of the devices follow the new device IDs. The copy
+    /// is not armed. Gives `None` if the track does not exist.
     pub fn duplicate_track(&mut self, id: TrackId) -> Option<TrackId> {
         self.touch();
         let index = self.track_index(id)?;
         let mut copy = self.tracks[index].clone();
         copy.armed = false;
+        copy.name = free_name(&copy.name, self.tracks.iter().map(|t| t.name.as_str()));
         let place = self.block_end(id)?;
         Some(self.adopt_track(place, copy).0)
     }
@@ -2800,7 +2803,7 @@ mod tests {
         assert_eq!(project.track_index(copy), Some(1));
         let track = project.track(copy).unwrap();
         assert!(!track.armed);
-        assert_eq!(track.name, "a");
+        assert_eq!(track.name, "a 2");
         let new_eq = track.devices[0].id;
         assert_ne!(new_eq, eq);
         assert_eq!(
@@ -2812,6 +2815,24 @@ mod tests {
         // The original keeps its device.
         assert_eq!(project.device_location(eq), Some((target, 0)));
         assert!(project.duplicate_track(TrackId(9)).is_none());
+    }
+
+    #[test]
+    fn a_copy_of_a_track_gets_the_next_free_number() {
+        let mut project = Project::new();
+        let bass = project.add_track("Bass");
+        let name = |project: &Project, id| project.track(id).unwrap().name.clone();
+        let second = project.duplicate_track(bass).unwrap();
+        assert_eq!(name(&project, second), "Bass 2");
+        let third = project.duplicate_track(second).unwrap();
+        assert_eq!(name(&project, third), "Bass 3");
+        let fourth = project.duplicate_track(bass).unwrap();
+        assert_eq!(name(&project, fourth), "Bass 4");
+        assert_eq!(name(&project, bass), "Bass");
+        // A number without a space is a part of the name.
+        let drums = project.add_track("909");
+        let copy = project.duplicate_track(drums).unwrap();
+        assert_eq!(name(&project, copy), "909 2");
     }
 
     #[test]

@@ -29,6 +29,7 @@ use crate::gui::devices;
 use crate::gui::info::Hint;
 use crate::gui::line_light;
 use crate::gui::track_controls::{self, learn_menu};
+use crate::gui::track_name;
 use crate::gui::{View, agents, knob_link, label_font, small_font, small_mono, synth_skin};
 
 /// The height of the color line in points.
@@ -261,7 +262,7 @@ pub(super) fn show(
     let line = take(COLOR);
     let line = Rect::from_x_y_ranges(rect.x_range(), line.y_range());
     ui.painter().rect_filled(line, 2.0, channel.color);
-    name_row(ui, context, channel, take(rows.name), actions);
+    name_row(ui, context, channel, (take(rows.name), response), actions);
     instrument_row(ui, mixer, context, channel, take(rows.instrument), actions);
     if layout.routing {
         let place = take(routing_rows::HEIGHT);
@@ -313,12 +314,13 @@ fn send_row(context: &Context<'_>, rect: Rect, index: usize) -> Rect {
     Rect::from_x_y_ranges(rect.x_range(), top + 1.0..=top + height - 1.0)
 }
 
-/// Show the grip, the name and the mark of a heavy track.
+/// Show the grip, the name and the mark of a heavy track. `strip` is the response
+/// of the strip: a double-click on the name of a track renames it.
 fn name_row(
     ui: &mut Ui,
     context: &Context<'_>,
     channel: &Channel<'_>,
-    rect: Rect,
+    (rect, strip): (Rect, &Response),
     actions: &mut Vec<Action>,
 ) {
     let controller = context.controller;
@@ -346,7 +348,7 @@ fn name_row(
     }
     let name = channel.name();
     let look = (larger(label_font(ui.style()), context, 1.0), palette.strong);
-    cut_text(ui, place, &name, look, Align2::LEFT_CENTER);
+    cut_text(ui, place, &name, look.clone(), Align2::LEFT_CENTER);
     let response = ui.interact(
         place,
         Id::unique(("mixer name", channel.target)),
@@ -354,16 +356,20 @@ fn name_row(
     );
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
     response.hint_with(|| {
-        let file = match channel.kind {
-            Kind::Track(track) => track.file().map(|f| format!(" ({})", f.display())),
-            _ => None,
+        let (file, act) = match channel.kind {
+            Kind::Track(track) => (track.file(), "rename it"),
+            _ => (None, "show its devices"),
         };
+        let file = file.map(|f| format!(" ({})", f.display()));
         format!(
-            "{name}{}. Click to select it, double-click to show its devices, right-click for \
-             its menu",
+            "{name}{}. Click to select it, double-click to {act}, right-click for its menu",
             file.unwrap_or_default()
         )
     });
+    if let Kind::Track(track) = channel.kind {
+        let line = place.shrink2(vec2(0.0, 1.0));
+        track_name::show(ui, strip, ("mixer name", line), track, look.0, actions);
+    }
 }
 
 /// Show the instrument of a track, the kind of another channel or the limiter

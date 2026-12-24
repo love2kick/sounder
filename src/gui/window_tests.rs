@@ -33,6 +33,7 @@ mod line_light;
 mod lines;
 mod mixer;
 mod mixer_width;
+mod names;
 mod notes_editor;
 mod pad_lights;
 mod pad_mutes;

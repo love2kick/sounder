@@ -83,8 +83,7 @@ pub use record::{RecordPress, record_press};
 use super::actions::Action;
 use super::groups::{self, Order, Run, Runs};
 use super::theme::{GROUP_BACK, Palette};
-use super::track_controls;
-use super::{View, menus};
+use super::{View, menus, track_controls, track_name};
 use crate::controller::{ClipRef, Controller, GridPart, LearnTarget, Place};
 use crate::gui::info::Hint;
 
@@ -1667,6 +1666,7 @@ fn track_header(
 ) -> (Response, Option<groups::Target>) {
     let text = RichText::new(format!("{} {}", track.id, track.name)).strong();
     let color = menus::track_color(track, index);
+    let mut name_line = Rect::NOTHING;
     let response = menus::clickable(ui, ("session header", track.id.0), |ui| {
         let frame = if selected {
             egui::Frame::new()
@@ -1690,8 +1690,10 @@ fn track_header(
                         ui.painter().rect_filled(bar, 0.0, color);
                         super::mixer::drag_handle(ui, controller, track, View::Session, actions);
                         let left = ui.cursor().left();
-                        ui.add(Label::new(text).truncate().selectable(false))
+                        let name = ui
+                            .add(Label::new(text).truncate().selectable(false))
                             .hint("Click: select the track. Double-click: rename it. Right-click: the track menu.");
+                        name_line = name.rect.with_max_x(ui.max_rect().right());
                         left
                     })
                     .inner;
@@ -1712,6 +1714,9 @@ fn track_header(
     if response.clicked() {
         actions.push(Action::SelectTrack(track.id));
     }
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let place = ("session name", name_line);
+    track_name::show(ui, &response, place, track, font, actions);
     response.context_menu(|ui| menus::track_menu(ui, controller, track, View::Session, actions));
     super::devices::accept_device_drop(
         ui,

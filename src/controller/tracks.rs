@@ -114,7 +114,7 @@ impl Controller {
         Ok(copy)
     }
 
-    /// Give a track a new name.
+    /// Give a track a new name. The same name makes no undo step.
     ///
     /// # Errors
     ///
@@ -124,9 +124,13 @@ impl Controller {
         if name.is_empty() {
             return Err("A track name cannot be empty.".into());
         }
-        self.project
+        let track = self
+            .project
             .track(id)
             .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
+        if track.name == name {
+            return Ok(());
+        }
         self.checkpoint("Rename track", None);
         if let Some(track) = self.project.track_mut(id) {
             track.name = name.to_owned();
@@ -368,7 +372,9 @@ mod tests {
         let mut controller = offline_controller();
         let a = controller.add_track(synth(), None).unwrap();
         let copy = controller.duplicate_track(a).unwrap();
+        assert_eq!(controller.project().track(copy).unwrap().name, "Synth 2");
         controller.rename_track(copy, "  Lead ").unwrap();
+        controller.rename_track(copy, "Lead").unwrap();
         controller.set_track_color(copy, Some(4)).unwrap();
         controller.set_instrument(copy, None).unwrap();
         let track = controller.project().track(copy).unwrap();
@@ -387,7 +393,7 @@ mod tests {
         );
         assert_eq!(controller.undo().unwrap(), "Track color");
         assert_eq!(controller.undo().unwrap(), "Rename track");
-        assert_eq!(controller.project().track(copy).unwrap().name, "Synth 1");
+        assert_eq!(controller.project().track(copy).unwrap().name, "Synth 2");
         assert_eq!(controller.undo().unwrap(), "Duplicate track");
         assert_eq!(order(&controller), [a]);
         controller.redo().unwrap();

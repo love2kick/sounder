@@ -83,6 +83,7 @@ mod tabs;
 mod theme;
 mod tools;
 mod track_controls;
+mod track_name;
 mod transport;
 mod ui_driver;
 mod wake_watch;
@@ -147,6 +148,12 @@ const ACTION_SECONDS: f64 = 0.5;
 
 /// The seconds of the status bar text for an edit key that did nothing.
 const KEY_NOTE_SECONDS: f64 = 2.0;
+
+/// The seconds of the status bar text after an undo or a redo.
+const UNDO_NOTE_SECONDS: f64 = 6.0;
+
+/// The width of an error beside such a text in points, at least.
+const ERROR_NOTE_WIDTH: f32 = 90.0;
 
 /// The seconds of the red frame around the widget of an error.
 const FLASH_SECONDS: f64 = 0.5;
@@ -402,6 +409,15 @@ enum RenameTarget {
     TrackPreset(TrackId),
 }
 
+/// A text that shows at the end of the status bar for some seconds.
+struct StatusNote {
+    text: String,
+    /// Tells if the text has the color of a warning.
+    warns: bool,
+    /// The time when the text goes away.
+    until: f64,
+}
+
 /// A short message at the bottom right for some seconds.
 #[derive(Debug, Clone)]
 struct Toast {
@@ -556,8 +572,8 @@ struct SounderApp {
     last_click: Option<(egui::Rect, f64)>,
     /// The red frame around the widget of an error and the time when it goes.
     flash: Option<(egui::Rect, f64)>,
-    /// The status bar text for an edit key that did nothing, and the time when it goes.
-    key_note: Option<(&'static str, f64)>,
+    /// The text at the end of the status bar for some seconds.
+    status_note: Option<StatusNote>,
     /// The text of the info view: from a control in the last frame, or `None`.
     info_text: Option<String>,
     /// The part of the window under the pointer in the last frame.
@@ -614,6 +630,7 @@ impl SounderApp {
         let mixer = MixerUi::new(saved);
         let mut session = SessionUi::default();
         session.recent_projects = recent_buttons();
+        session.mixer_row = saved.session_mixer_row;
         let mut app = Self {
             project_loads: controller.project_loads(),
             views: ProjectViews::new(),
@@ -673,7 +690,7 @@ impl SounderApp {
             next_toast: None,
             last_click: None,
             flash: None,
-            key_note: None,
+            status_note: None,
             info_text: None,
             info_area: None,
             browser: browser::BrowserUi::default(),
@@ -1123,18 +1140,54 @@ impl SounderApp {
         }
     }
 
-    /// Select the track from which the person added the selected track, after an
-    /// undo took it away.
-    fn select_start(&mut self, controller: &mut Controller) {
-        let gone = |id: &TrackId| controller.project().track(*id).is_none();
-        let Some(selected) = self.selected_track.filter(gone) else {
+    /// Undo or redo with `action`, tell in the status bar what changed, and select
+    /// the track of a step that added or removed one.
+    fn step_history(&mut self, ctx: &egui::Context, controller: &mut Controller, action: &Action) {
+        let before = track_ids(controller);
+        match actions::step_history(controller, action) {
+            Ok(text) => {
+                self.status_note = text.map(|text| StatusNote {
+                    text,
+                    warns: false,
+                    until: ctx.input(|input| input.time) + UNDO_NOTE_SECONDS,
+                });
+                self.select_after_step(controller, &before);
+            }
+            Err(text) => self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            }),
+        }
+    }
+
+    /// Select a track after a step in the undo history. `before` has the tracks from
+    /// before it.
+    ///
+    /// The next frame selects a track that came back (see [`Self::follow_new_tracks`]):
+    /// here the view scrolls to it. When the selected track went away, the track
+    /// from which the person added it is next, else the track above its place.
+    fn select_after_step(&mut self, controller: &mut Controller, before: &[TrackId]) {
+        let exists = |id: &TrackId| controller.project().track(*id).is_some();
+        let now = track_ids(controller);
+        if let Some(&back) = now.iter().rfind(|id| !before.contains(id)) {
+            self.arrangement.reveal_track(back);
+        }
+        let Some(selected) = self.selected_track.filter(|id| !exists(id)) else {
             return;
         };
         let start = self.added.iter().find(|(id, _)| *id == selected);
-        if let Some(start) = start.and_then(|(_, start)| *start).filter(|id| !gone(id)) {
+        if let Some(start) = start.and_then(|(_, start)| *start).filter(exists) {
             self.select_with_keys(controller, start);
             self.arrangement.follow_track(start);
             self.session.follow_track(start);
+            return;
+        }
+        let place = before.iter().position(|id| *id == selected).unwrap_or(0);
+        let (above, below) = before.split_at(place);
+        let near = above.iter().rev().chain(below).find(|id| exists(id));
+        if let Some(&near) = near {
+            self.select_with_keys(controller, near);
+            self.arrangement.reveal_track(near);
         }
     }
 
@@ -1397,6 +1450,10 @@ impl SounderApp {
         if notice.kind == NoticeKind::Log {
             self.log.push(notice);
             return;
+        }
+        if notice.kind == NoticeKind::Error {
+            // The status bar shows the new error, not the text of an undo.
+            self.status_note = None;
         }
         self.put_toast(Toast {
             text: notice.text.clone(),
@@ -2729,19 +2786,12 @@ impl SounderApp {
                 ui.close();
             }
         });
-        let owner = self.edit_key_owner(ui.ctx());
-        line_light::separator(ui);
-        ui.label(format!("Edit keys: {owner}")).hint(
-            "The place that gets Delete, Ctrl+C, Ctrl+V and Ctrl+D. A click in a view, \
-             the clip editor or the device panel gives the keys to it. Esc leaves a text field.",
-        );
-        if let Some(clipboard) = controller.clipboard_text() {
-            line_light::separator(ui);
-            ui.label(format!("Clipboard: {clipboard}")).hint(
-                "The copied clips and the copied device. Ctrl+V pastes the clips at the \
-                 insert marker of the Arrangement view, or the device into the selected \
-                 device chain.",
-            );
+        let now = ui.input(|input| input.time);
+        self.status_note = self.status_note.take().filter(|note| note.until > now);
+        // A note takes the place of the texts at the end: a window of a usual width
+        // has no room for both.
+        if self.status_note.is_none() {
+            self.edit_key_texts(ui, controller);
         }
         let tool = if controller.learn_waiting().is_some() {
             Some("MIDI learn: move a controller")
@@ -2758,25 +2808,41 @@ impl SounderApp {
                  B ends Draw, Ctrl+Shift+E ends the step input.",
                 );
         }
+        if let Some(note) = &self.status_note {
+            let error = self.log.last().map(|last| &last.notice);
+            status_note(
+                ui,
+                note,
+                error.filter(|last| last.kind == NoticeKind::Error),
+            );
+            return;
+        }
         if let Some(text) = selection_text(controller, self.editor.clip(), self.selected_channel())
         {
             line_light::separator(ui);
             ui.add(Label::new(text).truncate());
         }
-        let now = ui.input(|input| input.time);
-        if let Some((text, until)) = self.key_note {
-            if until > now {
-                line_light::separator(ui);
-                ui.label(RichText::new(text).color(theme::Palette::of_ui(ui).warning));
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
-                return;
-            }
-            self.key_note = None;
-        }
         if let Some(last) = self.log.last() {
             line_light::separator(ui);
             ui.add(Label::new(notice_text(&last.notice, &theme::Palette::of_ui(ui))).truncate());
+        }
+    }
+
+    /// Show the place that gets the edit keys, and the clipboard.
+    fn edit_key_texts(&self, ui: &mut Ui, controller: &Controller) {
+        let owner = self.edit_key_owner(ui.ctx());
+        line_light::separator(ui);
+        ui.label(format!("Edit keys: {owner}")).hint(
+            "The place that gets Delete, Ctrl+C, Ctrl+V and Ctrl+D. A click in a view, \
+             the clip editor or the device panel gives the keys to it. Esc leaves a text field.",
+        );
+        if let Some(clipboard) = controller.clipboard_text() {
+            line_light::separator(ui);
+            ui.label(format!("Clipboard: {clipboard}")).hint(
+                "The copied clips and the copied device. Ctrl+V pastes the clips at the \
+                 insert marker of the Arrangement view, or the device into the selected \
+                 device chain.",
+            );
         }
     }
 
@@ -2966,7 +3032,11 @@ impl SounderApp {
             _ => idle_key_text(key, full),
         });
         if let Some(text) = text {
-            self.key_note = Some((text, ctx.input(|input| input.time) + KEY_NOTE_SECONDS));
+            self.status_note = Some(StatusNote {
+                text: text.to_owned(),
+                warns: true,
+                until: ctx.input(|input| input.time) + KEY_NOTE_SECONDS,
+            });
         }
     }
 
@@ -3187,6 +3257,60 @@ fn audio_text(sample_rate: u32, block_size: Option<u32>) -> String {
     }
 }
 
+/// Show the text `note` at the end of the status bar. The last message stays beside
+/// it if it is an `error`.
+///
+/// The first sentence always shows: in a narrow window it covers the end of the
+/// texts before it, and moves nothing.
+fn status_note(ui: &mut Ui, note: &StatusNote, error: Option<&Notice>) {
+    let palette = theme::Palette::of_ui(ui);
+    let color = if note.warns {
+        palette.warning
+    } else {
+        palette.text
+    };
+    let first = note
+        .text
+        .find(". ")
+        .map_or(note.text.as_str(), |end| &note.text[..=end]);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let first = ui.painter().layout_no_wrap(first.to_owned(), font, color);
+    // The line before the text and the mark of a cut text.
+    let first = first.size().x + 36.0;
+    let error_room = if error.is_some() {
+        ERROR_NOTE_WIDTH
+    } else {
+        0.0
+    };
+    let bar = ui.max_rect();
+    let free = ui.cursor().left();
+    let left = free.min(bar.right() - first - error_room).max(bar.left());
+    let place = bar.with_min_x(left);
+    if left < free {
+        // The covered texts get no clicks.
+        ui.interact(place, egui::Id::unique("status note"), egui::Sense::click());
+        ui.painter()
+            .rect_filled(place, 0.0, ui.visuals().panel_fill);
+    }
+    let builder = egui::UiBuilder::new().max_rect(place).layout(*ui.layout());
+    let mut ui = ui.new_child(builder);
+    line_light::separator(&mut ui);
+    let text = Label::new(RichText::new(&note.text).color(color)).truncate();
+    ui.scope(|ui| {
+        if error.is_some() {
+            ui.set_max_width((place.width() / 2.0).max(first));
+        }
+        ui.add(text);
+    });
+    if let Some(error) = error {
+        line_light::separator(&mut ui);
+        ui.add(Label::new(notice_text(error, &palette)).truncate());
+    }
+    let left = note.until - ui.input(|input| input.time);
+    ui.ctx()
+        .request_repaint_after(Duration::from_secs_f64(left.max(0.0)));
+}
+
 /// Tell if a text field has the keyboard focus.
 fn text_field_focused(ctx: &egui::Context) -> bool {
     ctx.memory(|memory| memory.focused())
@@ -3248,6 +3372,7 @@ impl eframe::App for SounderApp {
         }
         self.automation.take_keys(&ctx);
         self.sounds.take_keys(&ctx);
+        track_name::take_escape(&ctx);
         let Some(mut controller) = self.controller.take() else {
             return;
         };
@@ -3297,6 +3422,7 @@ impl eframe::App for SounderApp {
         }
         if loaded {
             self.added.clear();
+            track_name::close(&ctx);
         }
         self.follow_new_tracks(&mut controller);
         // The window tools act like the mouse: an agent must not change the
@@ -3594,7 +3720,11 @@ impl eframe::App for SounderApp {
                     &mut self.session,
                     self.selected_track,
                     &mut actions,
-                )
+                );
+                let row = self.session.mixer_row;
+                if row != self.settings.saved().session_mixer_row {
+                    self.update_settings(move |s| s.session_mixer_row = row);
+                }
             }
             Some(View::Arrangement) => {
                 let dragged = egui::DragAndDrop::payload::<(TrackId, usize)>(ui.ctx());
@@ -3739,6 +3869,7 @@ impl eframe::App for SounderApp {
         {
             actions.push(Action::RemoveTrack(track));
         }
+        track_name::keep_lost(&ctx, controller.project(), &mut actions);
         self.rename_window(&ctx, &mut actions);
         self.make_song_window(&ctx, &controller, &mut actions);
         if actions.is_empty() {
@@ -4190,6 +4321,10 @@ impl eframe::App for SounderApp {
                     }
                     continue;
                 }
+                Action::Undo | Action::UndoEdit(_) | Action::Redo | Action::StepHistory(_) => {
+                    self.step_history(&ctx, &mut controller, &action);
+                    continue;
+                }
                 Action::OpenRename(track) => {
                     if let Some(model) = controller.project().track(track) {
                         self.rename = Some((RenameTarget::Track(track), model.name.clone()));
@@ -4377,10 +4512,6 @@ impl eframe::App for SounderApp {
                 _ => {}
             }
             let done = actions::undo_text(controller.project(), &action);
-            let undoes = matches!(
-                action,
-                Action::Undo | Action::UndoEdit(_) | Action::StepHistory(_)
-            );
             // The track beside a new track, and the words for its place.
             let new = match action {
                 Action::AddTrack(_, after) | Action::AddDefaultMidiTrack(after) => {
@@ -4402,9 +4533,6 @@ impl eframe::App for SounderApp {
                             let text = format!("{} added {place}", track.name);
                             self.show_done(&controller, text);
                         }
-                    }
-                    if undoes {
-                        self.select_start(&mut controller);
                     }
                 }
                 Err(text) => self.add_notice(Notice {

@@ -809,7 +809,8 @@ fn strip_place(
     if response.clicked() {
         actions.push(Action::SelectChannel(target));
     }
-    if response.double_clicked() {
+    // A double-click on the name of a track renames it.
+    if response.double_clicked() && !super::track_name::is_open(ui.ctx()) {
         actions.push(Action::ShowDetail(crate::settings::DetailTab::Devices));
     }
     if let ChannelTarget::Return(id) = target

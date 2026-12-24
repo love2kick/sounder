@@ -11,7 +11,7 @@ use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId};
 use sounder_model::{
     AudioTimelineClip, AutomationLane, AutomationTarget, ClipId, ClipLaunch, FollowAction, Project,
-    SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel, free_line_name,
+    SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel, free_name,
 };
 
 use super::{Controller, NoticeKind};
@@ -121,7 +121,7 @@ impl Controller {
     pub fn insert_named_scene(&mut self, index: usize, name: &str) -> Result<usize, String> {
         let index = self.insert_scene(index)?;
         let names = self.project.scenes().iter().map(|s| s.name.as_str());
-        let name = free_line_name(name.trim(), names);
+        let name = free_name(name.trim(), names);
         // The insert is the undo step.
         if let Some(line) = self.project.scene_mut(index).filter(|_| !name.is_empty()) {
             line.name = name;
@@ -140,7 +140,7 @@ impl Controller {
         let others = scenes
             .filter(|(i, _)| *i != scene)
             .map(|(_, s)| s.name.as_str());
-        let name = free_line_name(name, others);
+        let name = free_name(name, others);
         self.rename_scene(scene, &name)
     }
 
@@ -162,7 +162,7 @@ impl Controller {
             .ok_or_else(|| format!("Scene {} is gone. Select another scene.", scene + 1))?;
         let name = self.project.scenes()[scene].name.clone();
         let names = self.project.scenes().iter().map(|s| s.name.as_str());
-        let name = free_line_name(&name, names);
+        let name = free_name(&name, names);
         if let Some(line) = self.project.scene_mut(copy) {
             line.name = name;
         }

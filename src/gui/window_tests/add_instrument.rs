@@ -45,7 +45,7 @@ pub(super) fn instrument(harness: &Window, track: TrackId) -> &str {
 }
 
 /// The place of the name of `track` in the header of the open view.
-fn name_at(harness: &Window, track: TrackId) -> Pos2 {
+pub(super) fn name_at(harness: &Window, track: TrackId) -> Pos2 {
     if harness.state().view == View::Mixer {
         return name_rect(harness, ChannelTarget::Track(track)).center();
     }

@@ -19,7 +19,7 @@ use sounder_model::automation::lane_or_insert;
 use sounder_model::{
     AudioTimelineClip, AutomationLane, AutomationOwner, AutomationPoint, AutomationTarget, ClipId,
     ClipModel, ClipParams, ClipSource, Locator, MAX_BARS, MAX_LINE_BARS, MAX_LINE_REPEATS, Project,
-    Quantization, SceneModel, SlotClip, SlotModel, TimelineClip, TimelineContent, free_line_name,
+    Quantization, SceneModel, SlotClip, SlotModel, TimelineClip, TimelineContent, free_name,
 };
 
 use super::Controller;
@@ -601,7 +601,7 @@ impl Controller {
             tempo: (state.tempo != song.0).then_some(state.tempo),
             signature: (state.signature != song.1).then_some(signature),
             bars: Some(bars),
-            ..SceneModel::new(free_line_name(&section.name, names))
+            ..SceneModel::new(free_name(&section.name, names))
         };
         let row = self.project.scenes().len();
         let mut text = format!(

@@ -319,6 +319,10 @@ Other actions:
   the loop. A drag of the BPM field is one undo step. Undo does not change
   the arm state. A scene launch, the tempo nudge, tap tempo with no edit and
   the external clock change the tempo without an undo step.
+  The status bar tells for 6 seconds what changed, for example "Undo: Track color.
+  Ctrl+Shift+Z does it again." When an undo or a redo adds a track, Sounder selects this
+  track. When it removes the selected track, Sounder selects the track from which you added
+  it, or the track above it.
 - Click "Messages" in the status bar to see all messages. Errors are red.
   The same message shows once, with the count, for example "(×3)". Select
   "Errors only" to see only the errors.
@@ -571,7 +575,13 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
   to the MIDI output (switch "MIDI out" on in the mixer). Add an instrument
   later with "Set instrument…" in the device panel or in the menu of the name
   "No instrument" in the track header.
-- A duplicate track has copies of the clips, the clip slots, the devices,
+- To rename a track, double-click its name in the track header, in the mixer strip or in the
+  band of a group, and type the new name. Enter, Tab or a click outside keeps the name. Esc or
+  an empty text leaves the old name. While the field is open, the keys go into the text: they play
+  no notes. "Rename…" in the menu opens a window for the same task. Return tracks and
+  the master keep their names.
+- A duplicate track has the name of the original track with the next free number: the copy
+  of "Bass" is "Bass 2". It has copies of the clips, the clip slots, the devices,
   the automation and the sends. It comes directly after the original track
   and is not armed.
 - "Save track as preset…" saves the track for other projects (see
@@ -835,8 +845,8 @@ button, the scene buttons and the track button.
 | ▶ In order (over the scenes) | Play the lines in order (see [Lines make the song](#lines-make-the-song)). |
 | Make song (over the scenes) | Copy all lines into the arrangement (see [Lines make the song](#lines-make-the-song)). |
 | + Track              | Add an instrument, an audio track or a return track at the end (the same menu as a right-click on the empty area). |
-| Mixer row            | Show a row under the grid with a small volume slider and a pan slider for each track column. Right-click a slider for MIDI learn. Double-click: 0 dB for the volume, the center for the pan. |
-| Track header         | Click: select the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
+| Mixer row            | Show a row under the grid with a small volume slider and a pan slider for each track column. Right-click a slider for MIDI learn. Double-click: 0 dB for the volume, the center for the pan. Sounder keeps the switch in the settings. |
+| Track header         | Click: select the track. Double-click the name: rename the track. Right-click anywhere on the header, also on the drag handle ⠿: the track menu (see [Right-click menus](#right-click-menus)). |
 | Level meter (track header) | The narrow bar at the right edge: the peak level of the track, on the scale of the mixer meters. It shows from a height of 48 points. |
 | ● M S (track header) | Arm, mute and solo the track. Ctrl+click "S": solo this track only. Ctrl+click "●": arm one more MIDI track. Right-click "M" or "S": MIDI learn. The Arrangement view and the Mixer have the same buttons, colors and hints. |
 | ■ (last row)         | Stop the session clip of this track at the next grid step.   |
@@ -1284,6 +1294,7 @@ Mouse:
   track and a small triangle in the ruler. Paste and Insert use it.
   This click, a time selection and a click on a clip also set the start marker
   (see [Start marker](#start-marker)).
+- Double-click the name in a track header to rename the track.
 - Drag "⠿" in a track header to move the track, also into a group or out of it
   (see [Groups and routing](#groups-and-routing)).
 - A group has a frame in its color. The frame starts at the header of the group
@@ -1688,7 +1699,8 @@ All strips have the same parts in the same lines, from the top:
 
 **Select a channel.** Click a free place, the name or the color of a strip. This
 works for tracks, groups, return tracks and the master. The strip gets a frame and
-the device panel shows the channel. A double-click also opens the device panel. A
+the device panel shows the channel. A double-click also opens the device
+panel, but a double-click on the name of a track or a group renames it. A
 fader, a send, the pan, M, S and the dot of an effect do not select. "●" selects the
 track, because the keys then play it. After a project opens, the strip of the channel in
 the device panel has the frame.
@@ -5489,7 +5501,7 @@ Tracks:
 | `load <PATH>`             | Load an audio file into a new track. The clip starts at bar 1. The path can have spaces. |
 | `tracks`                  | Show the tracks: number, kind, arm state and number of clips. |
 | `audiotrack [after <TRACK>]` | Add an empty audio track at the end, or after a track in its group. |
-| `duptrack <TRACK>`        | Put a copy of a track with its clips and devices after it. |
+| `duptrack <TRACK>`        | Put a copy of a track with its clips and devices after it. The answer has its name, for example "Bass 2". |
 | `grouptracks <TRACK>...`  | Put tracks into a new group track. |
 | `ungroup <GROUP>`         | Remove a group track. Its tracks go to the output of the group. |
 | `fold <GROUP> on\|off`    | Hide or show the tracks of a group. |

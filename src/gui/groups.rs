@@ -23,7 +23,7 @@ use sounder_model::{Project, TrackModel};
 use super::actions::{Action, RoutingAction};
 use super::mixer::{TrackDrag, cut_text};
 use super::theme::Palette;
-use super::{View, dnd, label_font, menus};
+use super::{View, dnd, label_font, menus, track_name};
 use crate::controller::{Controller, TrackDrop};
 use crate::gui::info::Hint;
 
@@ -226,7 +226,8 @@ pub fn band(
     let id = Id::unique(("group band", track.id, salt));
     let response = ui.interact(name, id, Sense::click()).hint_with(|| {
         format!(
-            "{}: its tracks play through it. Click to select it, right-click for its menu",
+            "{}: its tracks play through it. Click to select it, double-click to rename it, right-click for \
+             its menu",
             describe(controller.project(), track)
         )
     });
@@ -241,7 +242,9 @@ pub fn band(
         let place = cut_text(ui, name, &count, look.clone(), Align2::RIGHT_CENTER);
         name.max.x = place.left() - 4.0;
     }
-    cut_text(ui, name, &track.name, look, Align2::LEFT_CENTER);
+    cut_text(ui, name, &track.name, look.clone(), Align2::LEFT_CENTER);
+    let salt = ("group band name", track.id, salt);
+    track_name::show(ui, &response, (salt, name), track, look.0, actions);
     fold_arrow(ui, fold, id, track, palette.cell_text, actions);
     response.clicked()
 }

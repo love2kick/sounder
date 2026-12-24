@@ -511,6 +511,13 @@ mod tests {
             // SAFETY: `spin` uses no data.
             unsafe { pool.run(6, std::ptr::null_mut(), spin) };
         }
+        // A worker adds its time after `run` ends: wait until all workers sleep.
+        pool.rest();
+        let start = Instant::now();
+        while !pool.shared.parked.iter().all(|p| p.load(Ordering::SeqCst)) {
+            assert!(start.elapsed() < Duration::from_secs(10), "no sleep");
+            std::thread::yield_now();
+        }
         // 120 tasks of 200 µs on three threads: the workers did a part of them.
         let busy = pool.take_busy_nanos();
         assert!(busy > 0 && busy < 120 * 1_000_000, "{busy}");
