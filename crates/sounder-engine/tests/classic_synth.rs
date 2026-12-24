@@ -2,25 +2,21 @@
 //!
 //! `data/classic_synth_v10.sounder` is a project file of version 10 with the
 //! built-in synth of the versions before (`kind: Synth`), a pitch bend and a
-//! mod wheel. The test renders it and compares a hash of the samples with
-//! the hash of the render before the change (x86_64 Linux, release and debug).
+//! mod wheel. `data/classic_synth_v10.f32` has each 61st sample of its render
+//! before the change (`f32`, little endian). The mathematical functions of
+//! each system give other last bits, so the samples have a small tolerance.
 
 use std::convert::Infallible;
 
 use sounder_engine::{EngineSettings, RenderSettings, render};
 use sounder_model::project_file::ProjectFile;
 
-/// The hash of the render of the fixture with the code of phase 38.
-const REFERENCE: u64 = 0x22c8_f11c_d540_ed8d;
+/// The distance of the samples in the reference file: a prime number, so it
+/// takes the two channels in turn and fits no period of a note.
+const STEP: usize = 61;
 
-/// Give the FNV-1a hash of the bits of the samples.
-fn hash(samples: &[f32]) -> u64 {
-    samples.iter().fold(0xcbf2_9ce4_8422_2325, |hash, sample| {
-        sample.to_bits().to_le_bytes().iter().fold(hash, |h, byte| {
-            (h ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-        })
-    })
-}
+/// The largest difference of a sample to the reference (-80 dBFS).
+const TOLERANCE: f32 = 1.0e-4;
 
 #[test]
 fn classic_synth_render_is_unchanged() {
@@ -47,10 +43,20 @@ fn classic_synth_render_is_unchanged() {
     )
     .unwrap();
     assert!(out.iter().any(|s| s.abs() > 0.01), "the synth plays");
-    // The mathematical functions of other systems give other last bits.
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        assert_eq!(hash(&out), REFERENCE, "hash {:#x}", hash(&out));
-    }
+    let samples: Vec<f32> = out.iter().copied().step_by(STEP).collect();
+    let reference: Vec<f32> = include_bytes!("data/classic_synth_v10.f32")
+        .as_chunks()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    assert_eq!(samples.len(), reference.len());
+    let difference = samples
+        .iter()
+        .zip(&reference)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f32::max);
+    assert!(difference <= TOLERANCE, "the difference is {difference}");
 }
 
 /// Write the fixture again. Run with `--ignored` only before a change of the format.

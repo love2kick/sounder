@@ -170,9 +170,21 @@ fn class_info(
     }
 }
 
+/// The byte of a class ID for each byte of its text. The memory of Windows has
+/// the layout of a COM GUID: the first three fields have the low byte first.
+/// The text is the same on each system, so a project finds its plugins.
+const TEXT_ORDER: [usize; 16] = if cfg!(windows) {
+    [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15]
+} else {
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+};
+
 /// Give the class ID as 32 hexadecimal digits, as in `.vstpreset` files.
 pub(crate) fn cid_text(cid: &TUID) -> String {
-    cid.iter().map(|b| format!("{:02X}", *b as u8)).collect()
+    TEXT_ORDER
+        .iter()
+        .map(|index| format!("{:02X}", cid[*index] as u8))
+        .collect()
 }
 
 /// Read a class ID from 32 hexadecimal digits.
@@ -181,8 +193,8 @@ pub(crate) fn cid_from_text(text: &str) -> Option<TUID> {
         return None;
     }
     let mut cid: TUID = [0; 16];
-    for (index, byte) in cid.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * index..2 * index + 2], 16).ok()? as _;
+    for (index, place) in TEXT_ORDER.into_iter().enumerate() {
+        cid[place] = u8::from_str_radix(&text[2 * index..2 * index + 2], 16).ok()? as _;
     }
     Some(cid)
 }
@@ -292,13 +304,9 @@ mod tests {
 
     #[test]
     fn class_id_text_round_trips() {
-        let mut cid: TUID = [0; 16];
-        for (i, b) in cid.iter_mut().enumerate() {
-            *b = (i * 17) as _;
-        }
+        let cid = vst3::uid(0x0011_2233, 0x4455_6677, 0x8899_AABB, 0xCCDD_EEFF);
         let text = cid_text(&cid);
-        assert_eq!(text.len(), 32);
-        assert!(text.starts_with("0011"), "{text}");
+        assert_eq!(text, "00112233445566778899AABBCCDDEEFF");
         assert_eq!(cid_from_text(&text), Some(cid));
         assert_eq!(cid_from_text("xyz"), None);
     }

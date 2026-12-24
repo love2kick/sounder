@@ -297,12 +297,13 @@ fn a_plugin_folder_tells_its_problems() {
     let dir = test_dir("problems");
     let folder = dir.join("plugins");
     add_clap(&folder);
-    std::fs::write(folder.join("old.so"), "x").unwrap();
+    let vst2 = sounder_plugin::folders::VST2_EXTENSION;
+    std::fs::write(folder.join(format!("old.{vst2}")), "x").unwrap();
     let mut harness = plugins_window(&dir.join("settings.ron"));
     add_folder(&mut harness, PluginFormat::Vst3, &folder);
     assert!(shows_text(&harness, "⚠ No VST3 files in this folder."));
     assert!(shows_text(&harness, "⚠ 1 CLAP file in this folder"));
-    assert!(shows_text(&harness, "⚠ 1 .so file (VST2"));
+    assert!(shows_text(&harness, &format!("⚠ 1 .{vst2} file (VST2")));
     assert!(!has_plugin(&harness, GAIN_ID));
     click_exact(&mut harness, "Add to the CLAP folders");
     wait_scan(&mut harness);

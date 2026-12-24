@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -55,6 +55,9 @@ pub const AGENT_FOLDER: &str = "Agent";
 
 /// The folder for renders in the agent folder.
 pub(super) const RENDER_FOLDER: &str = "Renders";
+
+/// The age of a file from which [`remove_old_files`] can remove it.
+const FRESH: Duration = Duration::from_secs(60);
 
 /// The answer when an agent wants the transport while the person plays.
 pub const PERSON_PLAYS: &str = "The person plays or records now: an agent does not take the \
@@ -2694,7 +2697,8 @@ fn automation_shape(
 }
 
 /// Remove the oldest files of `dir` whose names start with `prefix` and end
-/// with `suffix`, so that at most `keep` of them stay. Other files do not change.
+/// with `suffix`, so that at most `keep` of them stay. Files of the last minute
+/// ([`FRESH`]) and other files do not change.
 pub(super) fn remove_old_files(dir: &Path, prefix: &str, suffix: &str, keep: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -2717,7 +2721,11 @@ pub(super) fn remove_old_files(dir: &Path, prefix: &str, suffix: &str, keep: usi
     }
     // The newest first, by time and then by name for files of the same second.
     renders.sort_by(|a, b| b.cmp(a));
-    for (_, path) in renders.drain(keep..) {
+    for (time, path) in renders.drain(keep..) {
+        // Another render can use the same folder now: it still reads its files.
+        if time.elapsed().is_ok_and(|age| age < FRESH) {
+            continue;
+        }
         if let Err(e) = std::fs::remove_file(&path) {
             tracing::warn!("Cannot remove the old file {}: {e}", path.display());
         }
@@ -4543,6 +4551,17 @@ pub(super) mod tests {
             std::fs::write(dir.join(format!("render-100-{n:02}.wav")), b"").unwrap();
         }
         std::fs::write(dir.join("my mix.wav"), b"").unwrap();
+        // Another render can read its new files now.
+        remove_old_files(&dir, "render-", ".wav", 19);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 26);
+        let old = SystemTime::now() - 2 * FRESH;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(entry.unwrap().path())
+                .unwrap();
+            file.set_modified(old).unwrap();
+        }
         remove_old_files(&dir, "render-", ".wav", 19);
         let mut names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
