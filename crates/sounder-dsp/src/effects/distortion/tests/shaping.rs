@@ -90,7 +90,10 @@ fn the_size_of_the_parts_does_not_change_the_samples_of_all_functions() {
     ];
     let input: Vec<_> = (noise(14_000).iter().enumerate())
         // Loud and quiet parts move the gates.
-        .map(|(n, x)| if n / 700 % 2 == 0 { *x } else { (0.0, x.1 * 0.01) })
+        .map(|(n, x)| match n / 700 % 2 {
+            0 => *x,
+            _ => (0.0, x.1 * 0.01),
+        })
         .collect();
     let run_parts = |size: usize| {
         let mut device = device(&start);

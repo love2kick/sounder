@@ -38,7 +38,7 @@ fn tap_bpm(times: &[Instant]) -> Option<f64> {
     let (first, last) = (times.first()?, times.last()?);
     let intervals = times.len().checked_sub(1).filter(|n| *n > 0)?;
     let seconds = last.duration_since(*first).as_secs_f64() / intervals as f64;
-    (seconds > 0.0).then(|| 60.0 / seconds)
+    (seconds > 0.0).then_some(60.0 / seconds)
 }
 
 impl Controller {

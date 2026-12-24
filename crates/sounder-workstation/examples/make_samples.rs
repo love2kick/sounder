@@ -495,7 +495,7 @@ fn detect_pitch(window: &[f64]) -> Option<f64> {
             best = (lag, corr);
         }
     }
-    (best.1 > 0.5).then(|| rate / best.0 as f64)
+    (best.1 > 0.5).then_some(rate / best.0 as f64)
 }
 
 /// Write a 16-bit mono WAV file with the gain.
