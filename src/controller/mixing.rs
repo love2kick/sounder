@@ -704,6 +704,7 @@ impl Controller {
         if self.is_rendering() {
             return Err("A render runs already. Wait for it to end.".into());
         }
+        self.stop_try();
         self.check_render(id, mode)?;
         self.store_plugin_states();
         let project = Arc::new(self.project.clone());
@@ -723,6 +724,7 @@ impl Controller {
         if self.is_rendering() {
             return Err("A render runs already. Wait for it to end.".into());
         }
+        self.stop_try();
         let tracks: Vec<TrackId> = self
             .project
             .tracks()
@@ -947,9 +949,9 @@ impl Controller {
     }
 
     /// Give the project to save. The file keeps the frozen tracks with their
-    /// originals, so a frozen track stays frozen after a load.
+    /// originals, so a frozen track stays frozen after a load. It has no try.
     pub(super) fn project_to_save(&self) -> Project {
-        self.project.clone()
+        self.saved_project().clone()
     }
 
     /// Check the render job. Call this in each tick.

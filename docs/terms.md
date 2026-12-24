@@ -40,6 +40,7 @@ The documentation uses these terms. Each term has one meaning.
 | Snap       | The grid that the positions of timeline edits go to.                    |
 | Split      | The cut of a clip into two clips at a position.                         |
 | Trim       | A change of the start or the end of a clip. The content stays in place. |
+| Try        | A sound that a person hears in the song before the choice. Enter keeps it, Esc takes it back. |
 | Undo step  | A copy of the project before an edit. Undo puts it back.                |
 | Warp       | The time-stretch of an audio clip, so it follows the project tempo.     |
 | Arrangement recording | The recording of the audio input and of the session clips onto the timeline. |

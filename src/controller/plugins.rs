@@ -782,8 +782,10 @@ impl Controller {
             return;
         }
         let held = self.plugin_edits.get(&key).copied();
-        let by_person = held.is_some() || self.plugins.window_open(owner);
-        match held {
+        // A change in the window of a plugin that a person tries is a part of the try.
+        let tried = self.is_tried_plugin(owner);
+        let by_person = !tried && (held.is_some() || self.plugins.window_open(owner));
+        match held.filter(|_| !tried) {
             // The drag has its step already, also after a long pause.
             Some(true) => self.project.touch(),
             Some(false) => {

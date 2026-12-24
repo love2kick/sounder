@@ -9,11 +9,17 @@
 //! The window is the one of [`super::chooser`]. Enter or a double-click takes
 //! the selected sound. The window closes after the track is there: a plugin that
 //! does not load gives its message in the window ([`SoundChooser::refuse`]).
+//!
+//! Space or "▶" lets the person hear the selected sound in the song before the
+//! choice (see [`crate::controller::Try`]). After that, the letters play notes: a
+//! click on the search gives them back to it. In a search text, Space is a space
+//! until Up, Down or a click selects a row.
 
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    Align2, Button, Context, Id, Label, Rect, RichText, ScrollArea, TextStyle, Ui, UiBuilder, vec2,
+    Align2, Button, Context, Event, Id, Key, Label, Modifiers, Rect, RichText, ScrollArea,
+    TextStyle, Ui, UiBuilder, vec2,
 };
 use sounder_engine::{InstrumentKind, TrackId};
 use sounder_plugin::Owner;
@@ -25,7 +31,9 @@ use super::label_font;
 use super::mixer::cut_text;
 use super::theme::Palette;
 use crate::browser::{BrowserItem, Catalog, Category};
-use crate::controller::{Controller, InstrumentChoice, NewTrack, Place};
+use crate::controller::{
+    Controller, InstrumentChoice, NewTrack, Place, TryRequest, TrySound, TryView,
+};
 use crate::presets;
 
 /// The number of last used sounds in "Usual".
@@ -33,6 +41,9 @@ const LAST_USED: usize = 5;
 
 /// The width of the cell with the tag of a sound in points.
 const NOTE: f32 = 84.0;
+
+/// The width of the cell with the button "▶" in points.
+const PLAY: f32 = 22.0;
 
 /// What the chosen sound does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +65,17 @@ enum Choice {
     NoInstrument,
     /// An instrument, a preset, a track preset or a kit.
     Item(BrowserItem),
+}
+
+impl Choice {
+    /// Give the sound that a try plays, or `None` for a row without a sound.
+    fn sound(&self) -> Option<TrySound> {
+        match self {
+            Self::Default => Some(TrySound::Default),
+            Self::Item(item) => Some(TrySound::Item(item.clone())),
+            Self::FactoryDefault | Self::NoInstrument => None,
+        }
+    }
 }
 
 /// One sound of the window.
@@ -94,13 +116,35 @@ struct ListsKey {
     recent: Vec<String>,
 }
 
+/// What the person does with a sound.
+#[derive(Debug, Clone, PartialEq)]
+enum Pick {
+    /// Take it: the window closes.
+    Take(Choice),
+    /// Hear it: the window stays.
+    Try(TryRequest),
+}
+
 /// The state after the choice.
 #[derive(Debug, Clone, PartialEq)]
 enum Chosen {
     /// The plugin loads after this number of frames: the window shows it first.
-    Loads(u8, Choice),
+    Loads(u8, Pick),
     /// The action runs: the window closes, or shows its message.
     Runs,
+    /// The try starts: the window stays, or shows its message.
+    Tries,
+}
+
+/// What the letters and Space do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Typing {
+    /// They go to the search.
+    Search,
+    /// The letters go to the search, Space plays the selected row.
+    List,
+    /// The letters play notes, Space plays the selected row.
+    Notes,
 }
 
 /// The open window.
@@ -121,6 +165,13 @@ struct Open {
     /// Tells if the list scrolls to the selected row in this frame.
     follow: bool,
     keys: Keys,
+    typing: Typing,
+    /// Space was pressed for a try.
+    space: bool,
+    /// The key events for the notes.
+    notes: Vec<Event>,
+    /// The sound that a try plays now.
+    tried: Option<TrySound>,
     chosen: Option<Chosen>,
     /// The message of a sound that does not load.
     error: Option<String>,
@@ -152,6 +203,10 @@ impl SoundChooser {
             selected: 0,
             follow: true,
             keys: Keys::default(),
+            typing: Typing::Search,
+            space: false,
+            notes: Vec::new(),
+            tried: None,
             chosen: None,
             error: None,
         });
@@ -173,7 +228,7 @@ impl SoundChooser {
     /// `false` if the window did not run the action.
     pub fn refuse(&mut self, text: &str) -> bool {
         match &mut self.open {
-            Some(open) if open.chosen == Some(Chosen::Runs) => {
+            Some(open) if matches!(open.chosen, Some(Chosen::Runs | Chosen::Tries)) => {
                 open.chosen = None;
                 open.error = Some(text.to_owned());
                 true
@@ -192,10 +247,37 @@ impl SoundChooser {
         let Some(open) = &mut self.open else {
             return;
         };
+        if open.chosen == Some(Chosen::Tries) {
+            open.chosen = None;
+        }
+        // Without rows the catalog loads: the try waits for it.
+        open.space &= open.rows.is_empty();
+        open.space |= open.space_plays() && take_space(ctx);
+        let mut notes = Vec::new();
+        if open.typing == Typing::Notes {
+            // The focus of the search takes the letters.
+            ctx.memory_mut(|memory| memory.surrender_focus(search_id()));
+            notes = take_letters(ctx);
+        }
+        open.notes = notes;
         let (keys, typed) = Keys::take(ctx, search_id());
         open.keys = keys;
         if !typed.is_empty() {
             open.type_text(&typed);
+        }
+    }
+
+    /// Give the key events for the notes of this frame, or `None` if the letters do
+    /// not play notes.
+    pub fn note_keys(&self) -> Option<&[Event]> {
+        let open = self.open.as_ref()?;
+        (open.typing == Typing::Notes).then_some(&open.notes)
+    }
+
+    /// Let the open window try its selected row, for a screenshot.
+    pub fn try_selected(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.space = true;
         }
     }
 
@@ -232,36 +314,61 @@ impl SoundChooser {
             open.key = Some(key);
             open.make_rows();
         }
+        open.follow_try(controller);
         open.use_keys();
         let id = Id::unique("add instrument");
-        let (chosen, closes) =
+        let (picked, closes) =
             chooser::window(ctx, id, open.anchor, |ui| open.contents(ui, controller));
-        if let Some(Chosen::Loads(frames, choice)) = &mut open.chosen {
+        if let Some(Chosen::Loads(frames, pick)) = &mut open.chosen {
             ctx.request_repaint();
             if *frames > 0 {
                 *frames -= 1;
                 return;
             }
-            actions.push(open.goal.action(choice.clone()));
-            open.chosen = Some(Chosen::Runs);
-        } else if let Some(choice) = chosen {
+            let pick = pick.clone();
+            open.run(pick, actions);
+        } else if let Some(pick) = picked {
             open.error = None;
-            match &choice {
-                // The list changes, the window stays.
-                Choice::FactoryDefault => actions.push(open.goal.action(choice)),
-                Choice::Item(item) if is_plugin(item) => {
-                    open.chosen = Some(Chosen::Loads(1, choice));
-                }
-                _ => {
-                    actions.push(open.goal.action(choice));
-                    open.chosen = Some(Chosen::Runs);
-                }
+            if open.loads_plugin(&pick) {
+                open.chosen = Some(Chosen::Loads(1, pick));
+            } else {
+                open.run(pick, actions);
             }
             ctx.request_repaint();
         } else if closes {
             self.open = None;
         }
     }
+}
+
+/// Take the presses of Space with their text. Tell if there was one.
+fn take_space(ctx: &Context) -> bool {
+    ctx.input_mut(|input| {
+        let pressed = input.count_and_consume_key(Modifiers::NONE, Key::Space) > 0;
+        input
+            .events
+            .retain(|event| !matches!(event, Event::Text(text) if text == " "));
+        pressed
+    })
+}
+
+/// Take the keys that the window does not use, and all text: no view gets a letter.
+fn take_letters(ctx: &Context) -> Vec<Event> {
+    let own = |key: &Key| {
+        matches!(
+            key,
+            Key::ArrowUp | Key::ArrowDown | Key::Enter | Key::Escape | Key::Tab
+        )
+    };
+    ctx.input_mut(|input| {
+        let events = std::mem::take(&mut input.events);
+        let (letters, rest): (Vec<_>, Vec<_>) = events
+            .into_iter()
+            .filter(|event| !matches!(event, Event::Text(_)))
+            .partition(|event| matches!(event, Event::Key { key, .. } if !own(key)));
+        input.events = rest;
+        letters
+    })
 }
 
 /// Tell if `item` loads a plugin, which can take long.
@@ -293,6 +400,23 @@ impl SoundGoal {
                 Action::UseItem(item, place)
             }
         }
+    }
+
+    /// Give the request to hear `choice`, or `None` for a row without a sound.
+    fn try_request(self, choice: &Choice, name: &str, tags: &[String]) -> Option<TryRequest> {
+        let sound = choice.sound()?;
+        let place = match self {
+            Self::Add(None) => Place::NewTrack,
+            Self::Add(Some(track)) => Place::After(track),
+            Self::Replace(track) => Place::Replace(Owner::Instrument(track)),
+        };
+        Some(TryRequest {
+            sound,
+            name: name.to_owned(),
+            place,
+            view: TryView::Window,
+            chord: tags.iter().any(|tag| tag == "pad"),
+        })
     }
 
     /// Give the title of the window: what it does and where.
@@ -328,9 +452,22 @@ impl SoundGoal {
     }
 
     /// Give the notes: why the person does not hear the new track.
-    fn notes(self, controller: &Controller) -> Vec<&'static str> {
+    fn notes(self, controller: &Controller) -> Vec<String> {
+        let mut notes = Vec::new();
+        let pinned = controller.keys_track().filter(|_| controller.keys_pinned());
+        if let Some(track) = pinned.and_then(|id| controller.project().track(id))
+            && self != Self::Replace(track.id)
+        {
+            notes.push(format!(
+                "The keys are pinned to {} {}.",
+                track.id, track.name
+            ));
+        }
+        if controller.try_is_silent() {
+            notes.push("This sound has no samples: it is silent.".to_owned());
+        }
         let Self::Add(after) = self else {
-            return Vec::new();
+            return notes;
         };
         let project = controller.project();
         let soloed = |id: TrackId| project.track(id).is_some_and(|t| t.channel.solo);
@@ -339,14 +476,67 @@ impl SoundGoal {
         let mut groups =
             std::iter::successors(place.and_then(|p| p.group), |g| project.group_of(*g));
         if project.tracks().iter().any(|t| t.channel.solo) && !groups.any(soloed) {
-            vec!["A solo is on: you do not hear the new track."]
-        } else {
-            Vec::new()
+            notes.push("A solo is on: you do not hear the new track.".to_owned());
         }
+        notes
     }
 }
 
 impl Open {
+    /// Tell if Space plays the selected row: not while a person types words.
+    fn space_plays(&self) -> bool {
+        self.typing != Typing::Search || self.query.is_empty()
+    }
+
+    /// Note the sound of the try. The letters play notes when a try starts, and go
+    /// back to the search when it ends.
+    fn follow_try(&mut self, controller: &Controller) {
+        let tried = controller.trying().map(|t| t.request());
+        let tried = tried.filter(|request| request.view == TryView::Window);
+        let tried = tried.map(|request| request.sound.clone());
+        if tried != self.tried {
+            self.typing = match tried {
+                Some(_) => Typing::Notes,
+                None => Typing::Search,
+            };
+            self.tried = tried;
+        }
+    }
+
+    /// Tell if `pick` loads a plugin, which can take long.
+    fn loads_plugin(&self, pick: &Pick) -> bool {
+        let sound = match pick {
+            Pick::Take(choice) => choice.sound(),
+            Pick::Try(request) => Some(request.sound.clone()),
+        };
+        sound != self.tried && matches!(&sound, Some(TrySound::Item(item)) if is_plugin(item))
+    }
+
+    /// Give the actions of `pick`.
+    fn run(&mut self, pick: Pick, actions: &mut Vec<Action>) {
+        self.chosen = Some(Chosen::Runs);
+        match pick {
+            Pick::Try(request) => {
+                actions.push(Action::TrySound(request));
+                self.chosen = Some(Chosen::Tries);
+            }
+            // The list changes, the window stays.
+            Pick::Take(Choice::FactoryDefault) => {
+                actions.push(self.goal.action(Choice::FactoryDefault));
+                self.chosen = None;
+            }
+            Pick::Take(choice) if self.tried.is_some() && choice.sound() == self.tried => {
+                actions.push(Action::KeepTry);
+            }
+            Pick::Take(choice) => {
+                if self.tried.is_some() {
+                    actions.push(Action::DropTry);
+                }
+                actions.push(self.goal.action(choice));
+            }
+        }
+    }
+
     /// Add typed text to the search.
     fn type_text(&mut self, text: &str) {
         self.query.push_str(text);
@@ -359,6 +549,9 @@ impl Open {
         self.make_rows();
         self.follow = true;
         self.error = None;
+        if self.typing == Typing::List {
+            self.typing = Typing::Search;
+        }
     }
 
     /// Read the parts and the sounds from the catalog.
@@ -471,6 +664,16 @@ impl Open {
             let next = self.next_sound(self.keys.step > 0);
             self.selected = next.unwrap_or(self.selected);
             self.follow = true;
+        }
+        if self.keys.step != 0 {
+            self.use_list();
+        }
+    }
+
+    /// Let Space play the row that the person selected.
+    fn use_list(&mut self) {
+        if self.typing == Typing::Search {
+            self.typing = Typing::List;
         }
     }
 
@@ -598,32 +801,52 @@ impl Open {
         rows.map(|(_, _, index)| self.path_row(index)).collect()
     }
 
-    /// Show the contents in the size of `ui`. Give the sound that the user chose.
-    fn contents(&mut self, ui: &mut Ui, controller: &Controller) -> Option<Choice> {
+    /// Give the last line: what the keys do.
+    fn keys_text(&self) -> String {
+        let verb = match self.goal {
+            SoundGoal::Add(_) => "add",
+            SoundGoal::Replace(_) => "take it",
+        };
+        if self.typing == Typing::Notes {
+            "A to L: play notes · Space: try · Enter: keep · Esc: take it back".to_owned()
+        } else if self.tried.is_some() {
+            "Down, then Space: try · Enter: keep · Esc: take it back".to_owned()
+        } else if self.space_plays() {
+            format!("Up, Down: select · Space: try · Enter: {verb} · Esc: close")
+        } else {
+            format!("Down, then Space: try · Enter: {verb} · Esc: close")
+        }
+    }
+
+    /// Show the contents in the size of `ui`. Give what the user does with a sound.
+    fn contents(&mut self, ui: &mut Ui, controller: &Controller) -> Option<Pick> {
         let palette = Palette::of_ui(ui);
-        let mut notes: Vec<_> = self
-            .goal
-            .notes(controller)
-            .into_iter()
-            .map(|note| (note, palette.warning))
+        let texts = self.goal.notes(controller);
+        let mut notes: Vec<_> = texts
+            .iter()
+            .map(|note| (note.as_str(), palette.warning))
             .collect();
         if let Some(error) = &self.error {
             notes.push((error, palette.error));
         }
-        let loading = self.chosen.as_ref().and(self.selected_sound());
-        let last = match (loading, self.goal) {
-            (Some(sound), _) => format!("Loading {}…", sound.name),
-            (None, goal) => {
-                let verb = match goal {
-                    SoundGoal::Add(_) => "add",
-                    SoundGoal::Replace(_) => "take it",
-                };
-                format!("Up, Down: select · Enter: {verb} · Tab: next part · Esc: close")
-            }
+        let last = match self.chosen.as_ref().and(self.selected_sound()) {
+            Some(sound) => format!("Loading {}…", sound.name),
+            None => self.keys_text(),
         };
-        let places = chooser::frame(ui, &self.goal.title(controller), &notes, &last);
+        let tried = controller.trying().filter(|_| self.tried.is_some());
+        let title = match tried {
+            Some(tried) => format!("Trying: {}", tried.request().name),
+            None => self.goal.title(controller),
+        };
+        let places = chooser::frame(ui, &title, &notes, &last);
         let hint = "Search, for example \"bass\" or \"supernova pad\"";
-        if chooser::search(ui, places.search, search_id(), &mut self.query, hint) {
+        if self.typing == Typing::Notes {
+            let field =
+                chooser::search_field(ui, places.search, search_id(), &mut self.query, hint);
+            if field.gained_focus() || field.clicked() {
+                self.typing = Typing::Search;
+            }
+        } else if chooser::search(ui, places.search, search_id(), &mut self.query, hint) {
             self.search_changed();
         }
         self.parts(ui, places.parts);
@@ -662,8 +885,8 @@ impl Open {
         }
     }
 
-    /// Show the sounds in `rect`. Give the sound that the user chose.
-    fn list(&mut self, ui: &mut Ui, rect: Rect) -> Option<Choice> {
+    /// Show the sounds in `rect`. Give what the user does with a sound.
+    fn list(&mut self, ui: &mut Ui, rect: Rect) -> Option<Pick> {
         let follow = std::mem::take(&mut self.follow);
         if self.rows.is_empty() {
             self.empty_list(ui, rect);
@@ -673,6 +896,7 @@ impl Open {
         let above = above.filter(|i| matches!(self.rows.get(*i), Some(Row::Heading(_))));
         let follow = follow.then(|| (above.unwrap_or(self.selected), self.selected));
         let (mut clicked, mut taken) = (None, self.keys.enter);
+        let mut tries = std::mem::take(&mut self.space);
         chooser::list(
             ui,
             rect,
@@ -680,16 +904,31 @@ impl Open {
             self.rows.len(),
             follow,
             |ui, index| {
-                let response = self.row(ui, index);
+                let response = self.row(ui, index, &mut tries);
                 if response.as_ref().is_some_and(|r| r.clicked()) {
                     clicked = Some(index);
                 }
                 taken |= response.is_some_and(|r| r.double_clicked());
             },
         );
-        self.selected = clicked.unwrap_or(self.selected);
-        let sound = self.selected_sound().filter(|_| taken);
-        sound.map(|sound| sound.choice.clone())
+        if let Some(row) = clicked {
+            self.selected = row;
+            self.use_list();
+        }
+        let sound = self.selected_sound()?;
+        if taken {
+            return Some(Pick::Take(sound.choice.clone()));
+        }
+        let request = || {
+            let Row::Sound(index, _) = self.rows.get(self.selected)? else {
+                return None;
+            };
+            let Row::Sound(_, name) = self.path_row(*index) else {
+                return None;
+            };
+            self.goal.try_request(&sound.choice, &name, &sound.tags)
+        };
+        tries.then(request).flatten().map(Pick::Try)
     }
 
     /// Show the text of a search without a result, with a way out of it.
@@ -722,8 +961,9 @@ impl Open {
         }
     }
 
-    /// Show row `index`. Give the response of a sound.
-    fn row(&self, ui: &mut Ui, index: usize) -> Option<eframe::egui::Response> {
+    /// Show row `index`, and "▶" on the selected row: a click sets `tries`. Give the
+    /// response of a sound.
+    fn row(&self, ui: &mut Ui, index: usize, tries: &mut bool) -> Option<eframe::egui::Response> {
         let (sound, name) = match &self.rows[index] {
             Row::Heading(text) => {
                 chooser::heading_row(ui, text);
@@ -732,10 +972,19 @@ impl Open {
             Row::Sound(sound, name) => (&self.sounds[*sound], name),
         };
         let (rect, response) = chooser::row_base(ui, name, index == self.selected);
+        // The button has its own cell in each row: the texts never move.
+        let button = rect.with_min_x(rect.right() - PLAY);
+        if index == self.selected && sound.choice.sound().is_some() {
+            let play = Button::new(RichText::new("▶").small()).frame(false);
+            let play = ui.put(button, play);
+            let hint = "Hear this sound in the song before you choose it (Space)";
+            *tries |= play.hint(hint).clicked();
+        }
+        let rect = rect.with_max_x(button.left());
         let text = rect.with_min_x(rect.left() + 8.0);
         let note = Rect::from_min_max(
             eframe::egui::pos2(rect.right() - NOTE, rect.top()),
-            eframe::egui::pos2(rect.right() - 6.0, rect.bottom()),
+            eframe::egui::pos2(rect.right() - 2.0, rect.bottom()),
         );
         // A row without a note has the full width for its name.
         let text = if sound.note.is_empty() {
@@ -766,7 +1015,7 @@ impl Open {
                     SoundGoal::Add(_) => "add a track with it",
                     SoundGoal::Replace(_) => "put it on the track",
                 };
-                format!("{name}. Double-click: {verb}\n{tags}")
+                format!("{name}. Space: hear it. Double-click: {verb}\n{tags}")
             }
         };
         Some(response.hint(hint))

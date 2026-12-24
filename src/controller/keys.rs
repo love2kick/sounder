@@ -29,7 +29,7 @@ struct ClipOverdub {
 /// The keys track and the overdub of one clip.
 #[derive(Debug, Default)]
 pub(super) struct KeysState {
-    track: Option<TrackId>,
+    pub(super) track: Option<TrackId>,
     /// Tells if the keys stay on their track when the selection changes.
     pinned: bool,
     /// The keys input of the arrangement recording that runs, or `None`. The
@@ -141,6 +141,7 @@ impl Controller {
     ///
     /// Gives a message if the slot has no MIDI clip or a slot recording runs.
     pub fn overdub_clip(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+        self.stop_try();
         self.check_slot(track, scene)?;
         let midi = self
             .project

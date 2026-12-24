@@ -126,7 +126,11 @@ impl Controller {
     }
 
     /// Put a browser item at a place. A preset or a kit on a new track makes two undo steps.
-    fn put_item(&mut self, item: &BrowserItem, place: Place) -> Result<Option<Owner>, String> {
+    pub(super) fn put_item(
+        &mut self,
+        item: &BrowserItem,
+        place: Place,
+    ) -> Result<Option<Owner>, String> {
         match item {
             BrowserItem::Instrument(choice) => self.use_instrument(choice, place).map(Some),
             BrowserItem::Effect(choice) => self.use_effect(choice, place).map(Some),
@@ -279,16 +283,18 @@ impl Controller {
             .map(Owner::Device)
     }
 
-    /// Tell why a click on a preset plays nothing: the selected track has
-    /// another device. The notice gives the ways to use the preset.
+    /// Tell why a click on the preset `name` plays nothing: `device` is an effect, or
+    /// a plugin that is not installed.
     pub fn explain_preset(&mut self, name: &str, device: &str) {
-        self.notice(
-            NoticeKind::Info,
-            format!(
-                "{name} is a {device} preset. Double-click it to make a new track with it, \
-                 or select a {device} track and click it again."
+        let text = match self.preset_item(device) {
+            Ok(item) => format!(
+                "{name} is a preset of the effect {}. It has no preview. Double-click it to add \
+                 the effect.",
+                self.item_name(&item)
             ),
-        );
+            Err(message) => message,
+        };
+        self.notice(NoticeKind::Info, text);
     }
 
     /// Load a preset: into a device of the same kind at the place, else into a new device.
@@ -307,7 +313,7 @@ impl Controller {
     }
 
     /// Give the instrument or effect of a preset ID.
-    fn preset_item(&self, device: &str) -> Result<BrowserItem, String> {
+    pub(super) fn preset_item(&self, device: &str) -> Result<BrowserItem, String> {
         if let Some(label) = presets::builtin_label(device) {
             if let Some(kind) = InstrumentKind::parse(label) {
                 return Ok(BrowserItem::Instrument(InstrumentChoice::Builtin(kind)));

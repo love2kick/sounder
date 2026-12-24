@@ -11,7 +11,7 @@ use crate::settings::Settings;
 
 /// Make a window with the group Bus (Bass, Keys) and the audio track Voice. Give
 /// the IDs of Bus, Bass, Keys and Voice.
-fn bus_window(view: View) -> (Window, [TrackId; 4]) {
+pub(super) fn bus_window(view: View) -> (Window, [TrackId; 4]) {
     let mut c = offline_controller();
     c.stop_autosave();
     add_synth_plugins(&mut c);
@@ -34,12 +34,12 @@ fn bus_window(view: View) -> (Window, [TrackId; 4]) {
     (harness, [bus, bass, keys, voice])
 }
 
-fn order(harness: &Window) -> Vec<TrackId> {
+pub(super) fn order(harness: &Window) -> Vec<TrackId> {
     let tracks = controller(harness).project().tracks().iter();
     tracks.map(|t| t.id).collect()
 }
 
-fn instrument(harness: &Window, track: TrackId) -> &str {
+pub(super) fn instrument(harness: &Window, track: TrackId) -> &str {
     let track = controller(harness).project().track(track).unwrap();
     super::super::menus::instrument_label(track)
 }
@@ -58,7 +58,7 @@ fn name_at(harness: &Window, track: TrackId) -> Pos2 {
 }
 
 /// The place of the instrument of `track` in the header of the open view.
-fn instrument_at(harness: &Window, track: TrackId) -> Pos2 {
+pub(super) fn instrument_at(harness: &Window, track: TrackId) -> Pos2 {
     let name = name_at(harness, track);
     let area = harness.state().layout_rects.0;
     let label = instrument(harness, track).to_owned();
@@ -70,12 +70,12 @@ fn instrument_at(harness: &Window, track: TrackId) -> Pos2 {
         .expect("the instrument")
 }
 
-fn is_open(harness: &Window) -> bool {
+pub(super) fn is_open(harness: &Window) -> bool {
     harness.state().sounds.is_open()
 }
 
 /// The area of the window "Add instrument".
-fn window_rect(harness: &Window) -> Rect {
+pub(super) fn window_rect(harness: &Window) -> Rect {
     let id = egui::Id::unique("add instrument");
     harness.ctx.memory(|m| m.area_rect(id)).expect("it is open")
 }
@@ -88,7 +88,7 @@ fn title(harness: &Window) -> String {
 }
 
 /// The new track: it has the highest number.
-fn newest(harness: &Window) -> TrackId {
+pub(super) fn newest(harness: &Window) -> TrackId {
     order(harness).into_iter().max_by_key(|id| id.0).unwrap()
 }
 

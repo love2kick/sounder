@@ -142,7 +142,9 @@ impl Controller {
     // --- Undo and redo ---
 
     /// Record an undo step before an edit. Fast edits with the same `merge` key give one step.
+    /// A try that runs gets its own step before it.
     pub(super) fn checkpoint(&mut self, label: &str, merge: Option<&str>) {
+        self.keep_try_for_edit();
         self.history.record(label, merge, &self.project);
         self.person_edit();
         // The edit after the checkpoint is a change for the unsaved mark,
@@ -151,12 +153,16 @@ impl Controller {
         self.project.touch();
     }
 
-    /// Put back the project before the last edit. Give the label of the edit.
+    /// Put back the project before the last edit. Give the label of the edit. During a
+    /// try, only the try goes away.
     ///
     /// # Errors
     ///
     /// Gives a message if there is nothing to undo.
     pub fn undo(&mut self) -> Result<String, String> {
+        if let Some(label) = self.undo_try() {
+            return Ok(label);
+        }
         let flags = self.track_flags();
         let scenes = scene_keys(&self.project);
         let transport = self.project.transport;
@@ -175,6 +181,7 @@ impl Controller {
     ///
     /// Gives a message if there is nothing to redo.
     pub fn redo(&mut self) -> Result<String, String> {
+        self.stop_try();
         let flags = self.track_flags();
         let scenes = scene_keys(&self.project);
         let transport = self.project.transport;
@@ -203,7 +210,7 @@ impl Controller {
     }
 
     /// The arm and monitor settings of each track. Undo does not change them.
-    fn track_flags(&self) -> Vec<(TrackId, bool, Monitor)> {
+    pub(super) fn track_flags(&self) -> Vec<(TrackId, bool, Monitor)> {
         self.project
             .tracks()
             .iter()
@@ -252,6 +259,9 @@ impl Controller {
         change(&mut self.project);
         for state in self.history.states_mut() {
             change(state);
+        }
+        if let Some(before) = self.project_before_try() {
+            change(before);
         }
     }
 
@@ -1208,6 +1218,7 @@ impl Controller {
             self.end_arrangement_recording();
             return Ok(());
         }
+        self.stop_try();
         self.sample_rate()
             .ok_or("The audio output does not run. Try again later.")?;
         let tracks: Vec<TrackId> = self

@@ -325,7 +325,7 @@ impl Controller {
         self.learn.keys.hash(&mut hasher);
         self.file.path.hash(&mut hasher);
         DocumentKey {
-            revision: self.project.revision(),
+            revision: self.saved_project().revision(),
             transport: transport_file(&self.settings),
             mappings: hasher.finish(),
         }
@@ -364,6 +364,7 @@ impl Controller {
     ///
     /// Gives a message if the project has no file and `path` is `None`, or if the write fails.
     pub fn save_project(&mut self, path: Option<PathBuf>) -> Result<PathBuf, String> {
+        self.stop_try();
         let path = match path {
             Some(path) => project_io::with_project_extension(path),
             None => self
@@ -502,6 +503,7 @@ impl Controller {
     ///
     /// Gives a message if the folder or the file cannot be written.
     pub fn save_template(&mut self, name: &str) -> Result<PathBuf, String> {
+        self.stop_try();
         let path = project_io::template_path(name);
         let dir = project_io::templates_dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
@@ -682,6 +684,7 @@ impl Controller {
     ///
     /// Gives a message if the save fails. A file that cannot be copied gives a notice.
     pub fn collect_and_save(&mut self, path: PathBuf) -> Result<PathBuf, String> {
+        self.stop_try();
         let path = project_io::with_project_extension(path);
         let folder = path.parent().unwrap_or(Path::new(".")).join("audio");
         let files = project_io::used_files(&self.project);
@@ -744,6 +747,7 @@ impl Controller {
         if self.file.export.is_some() {
             return Err("An export runs already.".into());
         }
+        self.stop_try();
         let progress = Arc::new(ExportProgress::default());
         let (tx, rx) = mpsc::channel();
         let task = self.export_task(request, Arc::clone(&progress));
@@ -767,6 +771,7 @@ impl Controller {
         if request.mp3.title.is_empty() {
             request.mp3.title = self.project_name().to_owned();
         }
+        self.stop_try();
         // The export plugins start from the current plugin states.
         self.store_plugin_states();
         let project = self.project.clone();
@@ -891,6 +896,7 @@ impl Controller {
         }
         // Device and track IDs of the new project can be the same as in the old
         // project: the old plugin instances must not continue.
+        self.forget_try();
         self.plugins.retire_all();
         self.plugins.forget_windows();
         self.plugin_edits.clear();
@@ -1052,7 +1058,9 @@ impl Controller {
         if self.autosave_of_other() {
             return;
         }
-        self.store_plugin_states();
+        if self.trying().is_none() {
+            self.store_plugin_states();
+        }
         let make = self.text_maker(self.file.path.as_deref().and_then(Path::parent));
         let saved = Arc::clone(&self.file.saved_text);
         let last = Arc::clone(&self.file.autosave_text);
@@ -1114,6 +1122,7 @@ impl Controller {
     /// Write the autosave now if the project has unsaved changes, else
     /// delete an old autosave. A stop by `SIGTERM` calls this.
     pub fn autosave_now(&mut self) {
+        self.drop_try();
         self.finish_autosave_job();
         let inline = std::mem::replace(&mut self.file.texts.inline, true);
         self.file.next_autosave = Instant::now();

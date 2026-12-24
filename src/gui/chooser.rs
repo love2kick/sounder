@@ -174,12 +174,7 @@ pub fn frame(ui: &mut Ui, title: &str, notes: &[(&str, Color32)], keys: &str) ->
 /// Show the search field `id` with the text `query` in `rect`. It always has
 /// the keyboard. Tell if the text changed.
 pub fn search(ui: &mut Ui, rect: Rect, id: Id, query: &mut String, hint: &str) -> bool {
-    let field = TextEdit::singleline(query)
-        .id(id)
-        .hint_text(hint)
-        .lock_focus(true)
-        .align(Align2::LEFT_CENTER);
-    let response = ui.put(rect, field);
+    let response = search_field(ui, rect, id, query, hint);
     if !response.has_focus() {
         response.request_focus();
         // The text of the frame before is in the field: go on after it.
@@ -191,6 +186,16 @@ pub fn search(ui: &mut Ui, rect: Rect, id: Id, query: &mut String, hint: &str) -
         }
     }
     response.changed()
+}
+
+/// Show the search field like [`search`], but leave the keyboard where it is.
+pub fn search_field(ui: &mut Ui, rect: Rect, id: Id, query: &mut String, hint: &str) -> Response {
+    let field = TextEdit::singleline(query)
+        .id(id)
+        .hint_text(hint)
+        .lock_focus(true)
+        .align(Align2::LEFT_CENTER);
+    ui.put(rect, field)
 }
 
 /// Give the lower-case words of a search text.

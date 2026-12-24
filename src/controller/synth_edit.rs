@@ -87,6 +87,8 @@ impl Controller {
         label: &str,
         change: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
+        // The try gets its own step: it must not go into the step of `change`.
+        self.keep_try_for_edit();
         // A mark: a full history keeps its length while it gets new steps.
         let mark = self.history_mark();
         let result = change(self);

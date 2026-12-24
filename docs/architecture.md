@@ -905,7 +905,8 @@ limit: a first test with `alsa:null` (a device that never waits) got
   screen, the rank of the search and the rows. `src/gui/sound_chooser.rs` is the window "Add instrument",
   which also replaces an instrument (`SoundGoal`). Its list comes from the browser catalog. A choice runs
   `Controller::use_item` with `Place::After` or `Place::Replace`. A sound that does not load keeps the
-  window open with the message.
+  window open with the message. Space starts a try (see [Try a sound](#try-a-sound)). Then the letters go
+  to the computer keyboard (`SoundChooser::note_keys`), not to the search.
 - `src/gui/arrangement/lane_headers.rs` draws the headers of the automation lanes and the strip of
   folded lanes. The names come from `Controller::target_label` (`TargetLabel`: the device and the
   parameter). It also names a lane of a frozen track or of a removed device, and never gives a device
@@ -1039,6 +1040,25 @@ limit: a first test with `alsa:null` (a device that never waits) got
   `Rack` of an instrument.
 - Chain instruments: only the built-in synth (`InstrumentKind::CHAIN`). A
   chain instrument has no samples, so the project file keeps it as plain data.
+
+## Try a sound
+
+`src/controller/try_sound.rs` is the one mechanism for the window "Add instrument", its replace mode and the
+preview of presets in the browser.
+
+- `try_sound` keeps the project from before the try (`Base`) and puts the sound on a real track with the code
+  of `use_item`. The next sound at the same place starts from the same `Base`, thus it gets the same track.
+- The undo history is set aside while the sound goes into the project. Thus a try makes no step, and the
+  redo steps stay. `keep_try` records one step from `Base`. `drop_try` puts `Base` back with its revision,
+  so the unsaved mark is as before.
+- `saved_project` gives `Base` during a try. The save, the autosave and the unsaved mark use it.
+- `stop_try` ends the try before a save, an export, a render, a recording, a redo and each MCP tool that
+  uses the project. `checkpoint` and `in_one_step` keep the try as its own step before another edit of a person.
+  The window drops a try whose view is gone (`end_lost_try`).
+- `PluginHost` gives a running instance to the next graph. Thus `put_project` retires the plugins of the
+  try, and the old plugin starts with its saved state. A preset for the plugin that runs keeps the instance.
+- `Phrase` has the notes. `tick` sends them, and `next_due` wakes the window. The phrase of a kit waits until its
+  samples have audio, at most 3 s. The end of a try ends its notes.
 
 ## Browser and preview
 
@@ -1822,6 +1842,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/mixing/bounce.rs` | Bounce of a time range to a new track or in place |
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/track_place.rs` | The place and the group of a new track |
+| `src/controller/try_sound.rs` | A try: hear a sound in the song, then keep it or drop it |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
 | `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |

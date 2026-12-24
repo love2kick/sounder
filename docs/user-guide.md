@@ -593,6 +593,29 @@ While you arrange, you can add an instrument next to the track that you work on:
 2. Type a part of a name, a sound or an instrument, for example "bass" or "supernova pad".
 3. Press Enter, or double-click a row. Esc or a click outside closes the window and adds nothing.
 
+To hear a sound in the song before you choose it (a **try**):
+
+1. Select a row with Up, Down or a click. Press Space, or click "▶" in the row. Without a search text,
+   Space works at once. In a search text, Space is a space until you select a row.
+2. Sounder adds the track and plays a short phrase: one note, a chord for a pad, or three pads of a drum
+   kit. The song plays on. The title shows "Trying: …".
+3. Play the sound with the keys A to L. Press Space again to hear the phrase again. Up or Down, then
+   Space, puts another sound on the same track. Click the search to type again.
+4. Press Enter to keep the sound of the row: one undo step. Press Esc, or click outside, to take the sound
+   back: the project, the undo steps and the redo steps are as before.
+
+In the window "Replace instrument", a try changes the instrument of the track, and Esc gives the old
+instrument back. A try is not a part of the project until you keep it:
+
+| Act during a try | Result |
+|------------------|--------|
+| Save, export, render, freeze, start of a recording, redo, or a call of an agent | The try ends first, and a message tells it. |
+| Undo | Only the try goes away. |
+| Another edit, for example a knob of the new sound | Sounder keeps the sound as its own undo step, then does the edit. |
+| Close the window or open another project | The try ends. |
+
+You cannot start a try during a recording.
+
 The title of the window tells the place, for example "Add instrument · after 6 Bass · in Drum bus".
 The Up and Down keys select a sound, and Tab goes to the next part of the list:
 
@@ -687,13 +710,13 @@ Use an item:
   name and saves the device as a user preset.
 - Right-click: add to the selected track, add to a new track, preview, add
   to or remove from the favorites.
-- Preview of presets: turn on "Preview" and select a track. A click on a
-  preset of the instrument of that track loads the preset and plays C4 for
-  one beat (a chord for two beats for a pad). Undo goes back to the old
-  sound. A click on a preset of another device plays nothing: a notice
-  tells how to use it. A double-click on a preset of another instrument
-  makes a new track with that instrument and the preset. The instrument of
-  the selected track stays.
+- Preview of presets: turn on "Preview". A click on a preset of an instrument lets you hear it in the
+  song (a try, see "Add an instrument"). Without "Preview", select the preset and press Space. A preset
+  of the instrument of the selected track plays on that track. A preset of another instrument gets a new
+  track. The area under the list shows "Trying …": press Enter or click "Keep" to keep the sound, press Esc
+  or click "Back" to go back to the sound from before the first preview. Many previews in a row are one
+  undo step. A preset of an effect has no preview. A double-click on a preset of another instrument makes
+  a new track with that instrument and the preset. The instrument of the selected track stays.
 - Tags: type a tag (for example `bass`, `warm` or `mpe`) in the search field
   to see the presets with that tag.
 - Type in the search field (Ctrl+F) to show only the items that contain all

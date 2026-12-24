@@ -84,6 +84,7 @@ mod timeline;
 mod track_place;
 mod track_presets;
 mod tracks;
+mod try_sound;
 mod usual_params;
 mod warp_queue;
 mod waves;
@@ -127,6 +128,7 @@ pub use shapes::{AutomationShape, ScaleFrom, ShapeEdit};
 pub use surfaces::open_surface_index;
 pub use track_place::NewPlace;
 pub use tracks::{InstrumentChoice, NewTrack};
+pub use try_sound::{Try, TryRequest, TrySound, TryView};
 
 /// The time between two tries to open the output again after a device loss.
 const RESTART_INTERVAL: Duration = Duration::from_secs(2);
@@ -323,6 +325,9 @@ pub struct Controller {
     device_clipboard: Option<DeviceModel>,
     feedback: feedback::Feedback,
     preview: browser::PreviewState,
+    /// The sound that a person tries, and its phrase.
+    trying: Option<Try>,
+    phrase: Option<try_sound::Phrase>,
     /// The renders and the frozen tracks.
     mix: mixing::MixState,
     edits: edits::EditState,
@@ -399,6 +404,8 @@ impl Controller {
             device_clipboard: None,
             feedback: feedback::Feedback::default(),
             preview: browser::PreviewState::default(),
+            trying: None,
+            phrase: None,
             mix: mixing::MixState::default(),
             edits: edits::EditState::default(),
             note_repeat: None,
@@ -545,6 +552,7 @@ impl Controller {
         }
         self.handle_warp_results();
         self.preview_tick();
+        self.phrase_tick();
         self.autosave_tick();
         self.poll_export();
         self.poll_render();
@@ -569,9 +577,11 @@ impl Controller {
 
     /// The time of the next job of [`Controller::tick`] that must not wait
     /// for the next idle frame of the window: a restart of the output, the
-    /// commands that wait for the engine, or the "Wait" of the Play button.
+    /// commands that wait for the engine, the "Wait" of the Play button, or the notes
+    /// of a try.
     pub fn next_due(&self) -> Option<Instant> {
-        [self.restart_at, self.link_due()]
+        let phrase = self.phrase.as_ref().and_then(|phrase| phrase.due());
+        [self.restart_at, self.link_due(), phrase]
             .into_iter()
             .flatten()
             .min()
@@ -1835,6 +1845,19 @@ impl Controller {
                 return;
             }
         };
+        // Audio that a person loaded before the try makes its own undo step. It
+        // must not keep the try.
+        let on_try = self.trying().map(Try::track);
+        if matches!(
+            kind,
+            ImportKind::NewTrack
+                | ImportKind::Place { .. }
+                | ImportKind::Slot { .. }
+                | ImportKind::Render { .. }
+        ) || matches!(kind, ImportKind::Sample(track, _) if Some(track) != on_try)
+        {
+            self.stop_try();
+        }
         if let ImportKind::Sample(track, index) | ImportKind::ReloadSample(track, index) = kind {
             let user = matches!(kind, ImportKind::Sample(..));
             self.set_sample(track, index, path, audio, user);

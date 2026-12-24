@@ -264,6 +264,8 @@ impl Agent {
                 window_call: None,
             };
         }
+        // An agent reads and changes the song, not the sound that a person tries.
+        controller.stop_try();
         let guard = match self.companion.before_call(controller, &call.tool) {
             Ok(guard) => guard,
             Err(message) => {
@@ -2859,6 +2861,29 @@ pub(super) mod tests {
         assert!(format!("{empty:?}").contains("has no clips"), "{empty:?}");
         c.report_source_for_tests(sounder_engine::Source::Grid, true, 0.0);
         assert_eq!(source(&mut agent, &mut c), "session");
+    }
+
+    /// Phase 157: the agent sees and edits the song without the sound that a person
+    /// tries, and its step does not hold it.
+    #[test]
+    fn an_agent_call_ends_a_try() {
+        use crate::controller::{Place, TryRequest, TrySound, TryView};
+        let mut c = crate::controller::offline_controller();
+        let mut agent = Agent::new(Roots::default());
+        c.try_sound(TryRequest {
+            sound: TrySound::Default,
+            name: "Default MIDI track".into(),
+            place: Place::NewTrack,
+            view: TryView::Window,
+            chord: false,
+        })
+        .unwrap();
+        assert_eq!(c.project().tracks().len(), 1);
+        call(&mut agent, &mut c, "track_add", json!({ "kind": "audio" }));
+        assert!(c.trying().is_none());
+        assert_eq!(c.project().tracks().len(), 1, "only the track of the agent");
+        assert!(!c.project().tracks()[0].is_midi());
+        assert_eq!(c.history_depth(), 1);
     }
 
     /// L-4 to L-6: the order, the song from the scenes, and a scene from a section.

@@ -137,6 +137,11 @@ impl Default for RecordState {
 }
 
 impl RecordState {
+    /// Forget the notes for "Capture MIDI" of a track that is gone.
+    pub(super) fn forget_captured(&mut self, track: TrackId) {
+        self.captured.remove(&track);
+    }
+
     /// Forget all recordings in progress: a new project is open.
     pub(super) fn clear(&mut self) {
         self.slots.clear();
@@ -281,6 +286,7 @@ impl Controller {
 
     /// Check that a slot can record and forget the last recording of the track.
     fn start_slot_record(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
+        self.stop_try();
         self.check_slot(track, scene)?;
         if !self.project.track(track).is_some_and(|t| t.is_midi()) {
             return Err(format!("Track {track} is not a MIDI track."));
@@ -623,6 +629,9 @@ impl Controller {
     /// Record the MIDI input of the armed tracks into the session clips that
     /// play, or stop it. With no armed MIDI track, the keys track records.
     pub fn set_overdub(&mut self, on: bool) {
+        if on {
+            self.stop_try();
+        }
         self.record.overdub = on;
         self.send(Command::SetOverdub(on));
         self.sync_keys();

@@ -34,7 +34,7 @@ use sounder_engine::{ChannelTarget, TrackId};
 
 use super::actions::Action;
 use crate::browser::{self, BrowserItem, Catalog, Category, Entry, Kind, ScanInput};
-use crate::controller::{Controller, Place};
+use crate::controller::{Controller, Place, TryRequest, TrySound, TryView};
 use crate::gui::info::Hint;
 use crate::job_queue::JobQueue;
 use crate::sample_info::{self, SampleInfo};
@@ -73,8 +73,6 @@ pub struct BrowserUi {
     hot_swap: Option<(Place, String)>,
     /// Tells if a click on a sample or a kit plays it.
     preview: bool,
-    /// The notes of a preset preview that end at a time (track, pitches, `egui` time in seconds).
-    preview_notes: Option<(TrackId, Vec<u8>, f64)>,
     /// Tells if the list has Up, Down, Enter, Space and Esc.
     keys: bool,
     /// The keys of the rows of the last frame, in order, for Up and Down.
@@ -89,6 +87,8 @@ pub struct BrowserUi {
     samples: SampleCache,
     /// Tells if the first row gets the selection when the list has rows.
     select_first: bool,
+    /// Tells if the first row starts a preview then, for a screenshot.
+    try_first: bool,
     /// The count of catalogs that a scan made: a new catalog makes the lists again.
     generation: u64,
     /// The size of a row of the last frame: a row out of the visible part
@@ -267,6 +267,11 @@ impl BrowserUi {
         self.keys = true;
     }
 
+    /// Let the person hear the first result when the list has rows, for a screenshot.
+    pub fn try_first(&mut self) {
+        self.try_first = true;
+    }
+
     /// Tell if the list has the keys: then the shortcuts leave [`OWN_KEYS`] to it.
     pub fn takes_keys(&self) -> bool {
         self.keys
@@ -355,16 +360,11 @@ pub fn show(
 ) {
     state.rect = Some(ui.max_rect());
     state.update_catalog(ui.ctx(), controller, settings);
-    end_preview_notes(ui, state, actions);
-    let preset_target = track.and_then(|track| {
-        controller
-            .preset_id(sounder_plugin::Owner::Instrument(track))
-            .map(|id| PresetTarget {
-                track,
-                device: id,
-                beat: 60.0 / controller.settings().tempo,
-            })
-    });
+    let preset_target = PresetTarget {
+        track,
+        device: track
+            .and_then(|track| controller.preset_id(sounder_plugin::Owner::Instrument(track))),
+    };
     ui.horizontal(|ui| {
         ui.heading("Browser");
         if state.scan.is_some() {
@@ -398,6 +398,10 @@ pub fn show(
         if std::mem::take(&mut state.focus_search) {
             search.request_focus();
         }
+        if search.has_focus() || search.lost_focus() {
+            // Esc in the search field leaves the field: it does not end a preview.
+            state.keys = false;
+        }
         // Down or Enter in the search field gives the keys to the result list.
         let down = search.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown));
         let enter = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -418,8 +422,8 @@ pub fn show(
     });
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.preview, "Preview").hint(
-            "A click on a sample or a kit plays it once. A click on a preset of the \
-             instrument of the selected track loads it and plays a note.",
+            "A click on a sample or a kit plays it once. A click on a preset of an \
+             instrument lets you hear it in the song. Then keep it, or go back.",
         );
         if let Some(file) = controller.preview_file() {
             if ui.small_button("■").hint("Stop the preview").clicked() {
@@ -466,10 +470,11 @@ pub fn show(
     }
     super::line_light::separator(ui);
     if state.keys && !ui.ctx().egui_wants_keyboard_input() {
-        list_keys(ui, state, &place, preset_target.as_ref(), actions);
+        let tried = browser_try(controller);
+        list_keys(ui, state, &place, (&preset_target, tried), actions);
     }
     // The info box folds to one line until a row is selected: the list takes the room.
-    let footer = if state.selected.is_some() {
+    let footer = if state.selected.is_some() || browser_try(controller).is_some() {
         FOOTER_HEIGHT
     } else {
         FOLDED_FOOTER_HEIGHT
@@ -477,7 +482,13 @@ pub fn show(
     let panel = egui::Panel::bottom("browser where")
         .resizable(false)
         .exact_size(footer);
-    super::line_light::show_panel(panel, ui, |ui| where_line(ui, controller, state, &place));
+    super::line_light::show_panel(panel, ui, |ui| {
+        if browser_try(controller).is_some() {
+            try_line(ui, controller, state.keys, actions);
+        } else {
+            where_line(ui, controller, state, &place);
+        }
+    });
     // Compare by reference: the clones of the key only for a new list.
     let lists = match state.lists.take() {
         Some(lists)
@@ -511,7 +522,7 @@ pub fn show(
                 settings,
                 actions,
                 place: &place,
-                preset_target: preset_target.as_ref(),
+                preset_target: &preset_target,
             };
             for section in &lists.sections {
                 rows.section(ui, section, searching);
@@ -537,17 +548,24 @@ pub fn show(
         state.select_first = false;
         state.selected = state.visible.first().cloned();
         state.scroll_to_selected = true;
+        let first = state.selected.as_deref();
+        if std::mem::take(&mut state.try_first)
+            && let Some(entry) = first.and_then(|key| state.catalog.find(key))
+        {
+            preview_preset(&preset_target, entry, actions);
+        }
         ui.ctx().request_repaint();
     }
 }
 
 /// Use the keys of the list: Up and Down move the selection, Enter adds the
-/// item, Space plays a preview, Esc gives the keys back to the views.
+/// item, Space plays a preview, Esc gives the keys back to the views. During the
+/// preview of a preset (`tried`), Enter on its row keeps it and Esc ends it.
 fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     ui: &Ui,
     state: &mut BrowserUi,
     place: &F,
-    preset_target: Option<&PresetTarget>,
+    (preset_target, tried): (&PresetTarget, Option<&TryRequest>),
     actions: &mut Vec<Action>,
 ) {
     let [down, up, enter, space, escape] = ui.input_mut(|i| {
@@ -561,7 +579,10 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
         .map(|key| i.consume_key(Modifiers::NONE, key))
     });
     if escape {
-        state.keys = false;
+        match tried {
+            Some(_) => actions.push(Action::DropTry),
+            None => state.keys = false,
+        }
         return;
     }
     if down || up {
@@ -576,7 +597,10 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     else {
         return;
     };
-    if enter {
+    let hears = tried.is_some_and(|t| t.sound == TrySound::Item(entry.item.clone()));
+    if enter && hears && state.hot_swap.is_none() {
+        actions.push(Action::KeepTry);
+    } else if enter {
         actions.push(Action::UseItem(
             entry.item.clone(),
             place(&entry.item, &state.hot_swap),
@@ -587,7 +611,7 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
         if entry.item.can_preview() {
             actions.push(Action::PreviewItem(entry.item.clone()));
         }
-        preview_preset(ui, state, preset_target, &entry, actions);
+        preview_preset(preset_target, &entry, actions);
     }
 }
 
@@ -707,30 +731,11 @@ fn save_preset_target(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Ac
     }
 }
 
-/// The instrument of the selected track, for the preview of its presets.
+/// The selected track, for the preview of presets.
 struct PresetTarget {
-    track: TrackId,
-    /// The preset ID of the instrument.
-    device: String,
-    /// The length of one beat in seconds.
-    beat: f64,
-}
-
-/// End the notes of a preset preview when their time is over.
-fn end_preview_notes(ui: &Ui, state: &mut BrowserUi, actions: &mut Vec<Action>) {
-    let Some((track, pitches, end)) = &state.preview_notes else {
-        return;
-    };
-    let now = ui.input(|i| i.time);
-    if now < *end {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs_f64(*end - now));
-        return;
-    }
-    for pitch in pitches {
-        actions.push(Action::PreviewNote(*track, *pitch, 0));
-    }
-    state.preview_notes = None;
+    track: Option<TrackId>,
+    /// The preset ID of its instrument.
+    device: Option<String>,
 }
 
 /// The rows of the browser and what they need.
@@ -739,7 +744,7 @@ struct Rows<'a, F> {
     settings: &'a Settings,
     actions: &'a mut Vec<Action>,
     place: &'a F,
-    preset_target: Option<&'a PresetTarget>,
+    preset_target: &'a PresetTarget,
 }
 
 impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
@@ -863,7 +868,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                 self.actions.push(Action::PreviewItem(entry.item.clone()));
             }
             if self.state.preview {
-                preview_preset(ui, self.state, self.preset_target, entry, self.actions);
+                preview_preset(self.preset_target, entry, self.actions);
             }
         }
         if response.double_clicked() {
@@ -1005,45 +1010,62 @@ fn kind_color(kind: Kind) -> Color32 {
     }
 }
 
-/// Load a preset of the instrument of the selected track and play a short
-/// phrase: C4 for one beat, or a chord for two beats for a pad.
-fn preview_preset(
-    ui: &Ui,
-    state: &mut BrowserUi,
-    target: Option<&PresetTarget>,
-    entry: &Entry,
-    actions: &mut Vec<Action>,
-) {
-    let BrowserItem::Preset { device, path } = &entry.item else {
+/// Let the person hear a preset in the song: on the selected track if its instrument
+/// takes the preset, else on a new track next to it. The browser then shows how to
+/// keep the sound (see [`crate::controller::Try`]).
+fn preview_preset(target: &PresetTarget, entry: &Entry, actions: &mut Vec<Action>) {
+    let BrowserItem::Preset { device, .. } = &entry.item else {
         return;
     };
-    let Some(target) = target.filter(|t| t.device == *device) else {
-        // A preset of another instrument or an effect: say why nothing plays.
-        let owner = entry.group.split(" · ").next().unwrap_or_default();
-        actions.push(Action::ExplainPreset(entry.name.clone(), owner.to_owned()));
-        return;
-    };
-    let track = target.track;
-    if let Some((old, pitches, _)) = state.preview_notes.take() {
-        for pitch in pitches {
-            actions.push(Action::PreviewNote(old, pitch, 0));
+    let place = match target.track {
+        Some(track) if target.device.as_ref() == Some(device) => {
+            Place::Replace(sounder_plugin::Owner::Instrument(track))
         }
-    }
-    let pad = entry.tags.iter().any(|tag| tag == "pad");
-    let (pitches, beats) = if pad {
-        (vec![60, 64, 67], 2.0)
-    } else {
-        (vec![60], 1.0)
+        Some(track) => Place::After(track),
+        None => Place::NewTrack,
     };
-    actions.push(Action::LoadPreset(
-        sounder_plugin::Owner::Instrument(track),
-        path.clone(),
-    ));
-    for pitch in &pitches {
-        actions.push(Action::PreviewNote(track, *pitch, 100));
-    }
-    let end = ui.input(|i| i.time) + target.beat * beats;
-    state.preview_notes = Some((track, pitches, end));
+    actions.push(Action::TrySound(TryRequest {
+        sound: TrySound::Item(entry.item.clone()),
+        name: entry.name.clone(),
+        place,
+        view: TryView::Browser,
+        chord: entry.tags.iter().any(|tag| tag == "pad"),
+    }));
+}
+
+/// Give the preset that the browser lets the person hear now, or `None`.
+fn browser_try(controller: &Controller) -> Option<&TryRequest> {
+    let tried = controller.trying()?.request();
+    (tried.view == TryView::Browser).then_some(tried)
+}
+
+/// Show the preset that a person hears, with the buttons to keep it or to go back.
+/// `keys` tells if the list has Enter and Esc.
+fn try_line(ui: &mut Ui, controller: &Controller, keys: bool, actions: &mut Vec<Action>) {
+    let Some(tried) = controller.trying() else {
+        return;
+    };
+    let track = controller.project().track(tried.track());
+    let track = track.map_or_else(String::new, |t| format!("{} {}", t.id, t.name));
+    let new = if tried.adds() { "the new track " } else { "" };
+    let name = &tried.request().name;
+    let text = format!("Trying {name} on {new}{track}.");
+    ui.add(egui::Label::new(RichText::new(text).small().strong()).truncate());
+    ui.horizontal(|ui| {
+        let keep = ui.small_button("Keep");
+        if keep.hint("Keep this sound: one undo step").clicked() {
+            actions.push(Action::KeepTry);
+        }
+        let back = ui.small_button("Back");
+        let hint = "The sound from before the first preview comes back";
+        if back.hint(hint).clicked() {
+            actions.push(Action::DropTry);
+        }
+        if keys {
+            let text = RichText::new("Enter: keep · Esc: back").small();
+            ui.add(egui::Label::new(text).truncate());
+        }
+    });
 }
 
 /// Give the place of a double-click: the hot-swap target, else the channel of

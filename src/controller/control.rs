@@ -208,6 +208,7 @@ impl Controller {
     /// Go back or forward in the undo history by `steps`: a negative value
     /// undoes, a positive value redoes. Gives the number of steps done.
     pub fn step_history(&mut self, steps: i32) -> usize {
+        self.stop_try();
         let mut done = 0;
         for _ in 0..steps.unsigned_abs() {
             let result = if steps < 0 { self.undo() } else { self.redo() };

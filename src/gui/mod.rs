@@ -106,9 +106,10 @@ use sounder_engine::{ChannelTarget, DeviceId, Source, TrackId};
 use sounder_model::{AutomationOwner, AutomationTarget, PROJECT_EXTENSION};
 use sounder_ui::level::METER_MIN_DB;
 
+use crate::browser::BrowserItem;
 use crate::controller::{
     ArrangeError, ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind, Place,
-    bars_text, clips_word, percent,
+    TrySound, TryView, bars_text, clips_word, percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::project_views::ProjectViews;
@@ -1036,8 +1037,11 @@ impl SounderApp {
     /// browser, an agent or a duplicate), so that its device panel shows at
     /// once. A new project with many tracks selects nothing.
     fn follow_new_tracks(&mut self, controller: &mut Controller) {
-        let ids: Vec<TrackId> = controller.project().tracks().iter().map(|t| t.id).collect();
+        let mut ids = track_ids(controller);
         let kept = self.known_tracks.iter().any(|id| ids.contains(id));
+        // The track of a try is selected when the person keeps it.
+        let tried = controller.trying().filter(|t| t.adds()).map(|t| t.track());
+        ids.retain(|id| Some(*id) != tried);
         let new: Vec<TrackId> = ids
             .iter()
             .copied()
@@ -1066,6 +1070,45 @@ impl SounderApp {
             }
         }
         self.known_tracks = ids;
+    }
+
+    /// Keep the sound that the person tries, and go on with its track like after
+    /// [`Action::UseItem`].
+    fn keep_try(&mut self, controller: &mut Controller) {
+        let Some(kept) = controller.keep_try() else {
+            return;
+        };
+        if let TrySound::Item(item) = &kept.request.sound {
+            let key = item.key();
+            self.update_settings(move |s| s.add_recent(key.clone()));
+        }
+        if kept.adds {
+            let mut before = track_ids(controller);
+            before.retain(|id| *id != kept.track);
+            let start = match kept.request.place {
+                Place::After(track) => Some(track),
+                _ => None,
+            };
+            self.note_added(controller, &before, start);
+        }
+        if self.settings.saved().open_plugin_windows && !self.agent_input {
+            let mut plugins = controller.plugin_list();
+            plugins.retain(|(o, _)| *o != sounder_plugin::Owner::Instrument(kept.track));
+            controller.open_new_plugin_window(&plugins);
+        }
+        self.show_done(controller, kept.done);
+    }
+
+    /// End a try whose view is gone: the window closed, or the browser is hidden.
+    fn end_lost_try(&self, controller: &Controller, actions: &mut Vec<Action>) {
+        let lost = match controller.trying().map(|t| t.request().view) {
+            Some(TryView::Window) => !self.sounds.is_open(),
+            Some(TryView::Browser) => !self.settings.saved().show_browser,
+            None => false,
+        };
+        if lost {
+            actions.push(Action::DropTry);
+        }
     }
 
     /// Remember the new track of an edit that came after the tracks `before`, and
@@ -1116,7 +1159,7 @@ impl SounderApp {
 
     /// Open the window "Add instrument" at the start for a screenshot of the live
     /// checks. `choice` is the place of a track, from 1, with the text for the
-    /// search after a colon: `3:pad`.
+    /// search after a colon: `3:pad`. `3:pad:try` plays the first result.
     fn start_sounds(&mut self, ctx: &egui::Context, controller: &Controller, choice: &str) {
         let (number, text) = choice.split_once(':').unwrap_or((choice, ""));
         let number = number.trim().parse::<usize>().ok();
@@ -1125,7 +1168,14 @@ impl SounderApp {
             return;
         };
         self.choose_sound(ctx, SoundGoal::Add(Some(track.id)));
+        let (text, tries) = match text.strip_suffix(":try") {
+            Some(text) => (text, true),
+            None => (text, false),
+        };
         self.sounds.search_for(text);
+        if tries {
+            self.sounds.try_selected();
+        }
     }
 
     /// Select a track like a click on its header. The computer keyboard and the
@@ -3327,12 +3377,13 @@ impl eframe::App for SounderApp {
             actions.push(Action::ModulationMap(None));
         }
         // The computer keyboard: notes for the keys track and the armed tracks. A text field gets
-        // the keys first. Without the focus, the held notes end.
+        // the keys first. Without the keys, the held notes end.
         let focused = ctx.input(|input| input.focused);
-        let notes = if !focused || !self.keyboard.enabled {
+        let notes = if let Some(keys) = self.sounds.note_keys().filter(|_| focused) {
+            // The person plays the sound that the window "Add instrument" tries.
+            self.keyboard.handle(keys)
+        } else if !focused || !self.keyboard.enabled || ctx.egui_wants_keyboard_input() {
             self.keyboard.release_all()
-        } else if ctx.egui_wants_keyboard_input() {
-            Vec::new()
         } else {
             let events = ctx.input(|input| input.events.clone());
             self.keyboard.handle(&events)
@@ -3414,7 +3465,11 @@ impl eframe::App for SounderApp {
         }
         if let Some(startup) = self.startup.take() {
             if let Some(text) = &startup.browse {
-                self.browser.set_search(text);
+                let search = text.strip_suffix(":try");
+                if search.is_some() {
+                    self.browser.try_first();
+                }
+                self.browser.set_search(search.unwrap_or(text));
                 self.browser.select_first();
             }
             let clip = startup.find_clip(&controller);
@@ -3713,6 +3768,7 @@ impl eframe::App for SounderApp {
             self.sounds
                 .show(&ctx, &controller, catalog, recent, &mut actions);
         }
+        self.end_lost_try(&controller, &mut actions);
         self.whats_new_window(&ctx);
         if let Some(text) = self.editor.take_message() {
             match self.editor.clip() {
@@ -4232,7 +4288,27 @@ impl eframe::App for SounderApp {
                     self.update_settings(move |s| s.toggle_favorite(key.clone()));
                     continue;
                 }
+                Action::TrySound(ref request) => {
+                    if let TrySound::Item(BrowserItem::Preset { device, .. }) = &request.sound
+                        && !controller.is_instrument_preset(device)
+                    {
+                        controller.explain_preset(&request.name, device);
+                    } else if let Err(text) = controller.try_sound(request.clone())
+                        && !self.sounds.refuse(&text)
+                    {
+                        self.add_notice(Notice {
+                            kind: NoticeKind::Error,
+                            text,
+                        });
+                    }
+                    continue;
+                }
+                Action::KeepTry => {
+                    self.keep_try(&mut controller);
+                    continue;
+                }
                 Action::UseItem(ref item, place) => {
+                    controller.end_try_before(item, place);
                     let key = item.key();
                     self.update_settings(move |s| s.add_recent(key.clone()));
                     let plan = controller.plan_item_drop(item, place);

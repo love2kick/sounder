@@ -185,6 +185,7 @@ impl Controller {
         if bounce.end - bounce.start < sounder_model::MIN_CLIP_TICKS || bounce.start < 0.0 {
             return Err("The range is too short: select a time range first.".into());
         }
+        self.stop_try();
         let map = self.tempo_timeline(f64::from(self.sample_rate().unwrap_or(EXPORT_RATE)));
         let mut sources = Vec::new();
         for &id in tracks {

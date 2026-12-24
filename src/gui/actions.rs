@@ -612,8 +612,12 @@ pub enum Action {
     SetControls(ClipRef, Vec<ControlPoint>, String),
     /// Start a note on the instrument of a track (track, pitch, velocity), or end it (velocity 0).
     PreviewNote(TrackId, u8, u8),
-    /// Tell why a click on a preset plays nothing: its name and its device.
-    ExplainPreset(String, String),
+    /// Hear a sound in the song before the choice (see [`crate::controller::Try`]).
+    TrySound(crate::controller::TryRequest),
+    /// Keep the sound of the try as one undo step.
+    KeepTry,
+    /// End the try: the song is as before it.
+    DropTry,
     /// Open the window that finds a parameter for a new automation lane of a channel.
     ChooseAutomation(ChannelTarget),
     /// Open the window "Add instrument" or "Replace instrument".
@@ -1393,7 +1397,13 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::PreviewNote(track, pitch, velocity) => {
             controller.preview_note(track, pitch, velocity);
         }
-        Action::ExplainPreset(name, device) => controller.explain_preset(&name, &device),
+        Action::TrySound(request) => controller.try_sound(request)?,
+        Action::KeepTry => {
+            controller.keep_try();
+        }
+        Action::DropTry => {
+            controller.drop_try();
+        }
         Action::InsertChainDevice(chain, position, choice) => {
             controller.insert_chain_device(chain, position, &choice)?;
         }
