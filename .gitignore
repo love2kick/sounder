@@ -20,3 +20,6 @@ dev_plan.md
 *.autosave.lock
 /demo/*/*.mp3
 /docs/manual-tests.md
+
+# Settings of the IDE
+/.idea/
