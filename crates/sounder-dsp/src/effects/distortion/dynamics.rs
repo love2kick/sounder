@@ -3,11 +3,12 @@
 
 use sounder_core::level::db_to_gain;
 
-use super::{BandParams, DC_CUTOFF, Glide, PARAM_COUNT, PARAMS, Stereo};
+use super::{BandParams, DC_CUTOFF, PARAM_COUNT, PARAMS, Stereo};
 use crate::approx;
 use crate::effects::{Ramps, flush_tiny, time_coefficient};
 use crate::oversample::{LATENCY, PART};
 use crate::silence::is_silent;
+use crate::smoothed::Glide;
 
 /// The gate closes at this gain below its threshold: -3 dB.
 const RETURN: f32 = 0.707_945_8;

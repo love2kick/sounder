@@ -11,13 +11,14 @@ use sounder_engine::{DeviceId, DeviceKind};
 
 use super::actions::Action;
 use super::info::Hint;
-use super::{distortion_panel, eq_panel};
+use super::{distortion_panel, eq_panel, reverb_panel};
 use crate::controller::Controller;
 
 /// Give the size of a new window and its smallest size in points.
 fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
     match kind {
         DeviceKind::Distortion => ([900.0, 520.0], [distortion_panel::WIDTH + 10.0, 360.0]),
+        DeviceKind::Reverb => ([900.0, 520.0], [reverb_panel::WIDTH + 10.0, 360.0]),
         _ => ([900.0, 420.0], [eq_panel::WIDTH + 10.0, 300.0]),
     }
 }
@@ -82,9 +83,13 @@ pub fn button(ui: &mut Ui, id: DeviceId) {
     }
 }
 
-/// Give the device whose spectrum the large view needs: the one that opened last.
+/// Give the device whose spectrum the large view needs: the one that opened
+/// last. The pictures of a reverb have no spectrum.
 pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
-    let on = |id: &DeviceId| (controller.project().device(*id)).is_some_and(|d| !d.bypass);
+    let on = |id: &DeviceId| {
+        let device = controller.project().device(*id);
+        device.is_some_and(|d| !d.bypass && d.kind != DeviceKind::Reverb)
+    };
     open(ctx).into_iter().rfind(on)
 }
 
@@ -121,6 +126,7 @@ pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
                 DeviceKind::Distortion => {
                     distortion_panel::show(ui, controller, device, true, actions);
                 }
+                DeviceKind::Reverb => reverb_panel::show(ui, controller, device, true, actions),
                 _ => {}
             });
         open

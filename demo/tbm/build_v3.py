@@ -278,7 +278,7 @@ for dev in (bass_sc, reese_sc, acid_sc, lead_sc, wide_sc, keys_sc, pad_sc):
 s.call("console", quiet=True, line="addreturn Reverb")
 s.call("console", quiet=True, line="addreturn Delay")
 s.call("console", quiet=True, line="addreturn Smear")
-fx(None, "reverb", channel="r1", Size="0.7", Damping="0.5", Mix="1.0", **{"Pre-delay": "15 ms"})
+fx(None, "reverb", channel="r1", Type="Classic", Size="0.7", Damping="0.5", Mix="1.0", **{"Pre-delay": "15 ms"})
 fx(None, "delay", channel="r2", Sync="1/8 dotted", Feedback="0.45", Low_cut="400 Hz",
    High_cut="6 kHz", Mix="1.0", **{"Ping-pong": "On"})
 out = s.call("console", quiet=True, line="addfx r3 patchfx")

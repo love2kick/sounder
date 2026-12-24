@@ -753,6 +753,7 @@ fn devices_do_not_allocate() {
     };
     let equalizer = device_of(DeviceKind::Eq);
     let distortion = device_of(DeviceKind::Distortion);
+    let space = device_of(DeviceKind::Reverb);
     let mut verb = defaults(&reverb::PARAMS);
     verb[reverb::MIX] = 1.0;
     let delay = project
@@ -838,6 +839,22 @@ fn devices_do_not_allocate() {
             }
             let listen = Command::SetDeviceParam(equalizer, eq::LISTEN, (i % 9) as f32);
             handle.send(listen).unwrap();
+            // The types of the reverb, its lengths and its freeze.
+            let changes = [
+                (reverb::TYPE, (i / 3 % 5) as f32),
+                (reverb::SIZE, (i % 7) as f32 / 6.0),
+                (reverb::PRE_DELAY, (i % 3) as f32 * 0.1),
+                (reverb::FREEZE, (i / 5 % 2) as f32),
+                (reverb::BALANCE, (i % 3) as f32 - 1.0),
+                (reverb::MODULATION, (i % 2) as f32),
+                (reverb::DUCKING, (i / 2 % 2) as f32),
+                (reverb::LOW_CUT, [20.0, 300.0][i % 2]),
+                (reverb::HIGH_CUT, [2_000.0, 20_000.0][i / 2 % 2]),
+            ];
+            for (index, value) in changes {
+                let change = Command::SetDeviceParam(space, index, value);
+                handle.send(change).unwrap();
+            }
             // The bands of the distortion change in the same way.
             let mut changes = vec![
                 (distortion::COUNT, (i / 4 % 4) as f32),

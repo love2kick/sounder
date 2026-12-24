@@ -1,6 +1,6 @@
 (
   format: "sounder-project",
-  version: 34,
+  version: 35,
   saved_by: Some("Sounder 0.5.0"),
   transport: (
     tempo: 120.0,
@@ -316,7 +316,7 @@
         (
           id: 2,
           kind: Reverb,
-          params: [0.6, 0.15, 1.0, 0.01, 0.3],
+          params: [0.6, 0.15, 1.0, 0.01, 0.3, 0.0, 2.0, 0.0, 0.7, 0.25, 0.0, 1.0, 250.0, 6000.0, 20.0, 20000.0, 0.0],
           bypass: false,
         ),
       ],

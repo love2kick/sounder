@@ -182,6 +182,14 @@ written here.
   `Point 6 gain`, `Point 6 Q` and `Point 6 type` (`Bell`, `Low cut 24`, `Notch`),
   then `Point 6 state` to `On`. `None` removes a point. The old names (`Low gain`,
   `Mid 1 freq`, `High gain`) are the points 1 to 4: on a new EQ, point 4 is a bell.
+- A new Reverb (`effect:reverb`) is a `Hall` with a decay of 2 s. `Type` is `Classic`, `Room`,
+  `Hall`, `Plate` or `Ambience`. `Decay` sets the length. `Size` is the room size. For the
+  old sound, set `Type` to `Classic`: there `Size` sets the length, and only `Size`, `Damping`,
+  `Width`, `Pre-delay` and `Mix` act. `Balance` goes from -100 % (early reflections) to 100 % (tail).
+  `Damping` and `High freq` make the high sound shorter, `Low decay` and `Low freq` the low sound.
+  `Low cut`, `High cut` and `Ducking` act on the wet sound. `Size`, `Damping`, `Width` and
+  `Mix` take 0 to 1 (`0.5`, not `50 %`). On a return track set `Mix` to 1.
+  `Freeze` `On` holds the tail: turn it on after the sound starts (automation). A render ends after its tail time.
 - A new Distortion (`effect:distortion`) has 2 bands with a split at 150 Hz: band 1 is
   `Clean`, band 2 is `Soft` with a drive of 12 dB. `Bands` (1 to 4) sets the number,
   `Split 1` to `Split 3` the frequencies. Each band has `Band 2 type` (`Clean`, `Soft`,

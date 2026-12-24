@@ -1066,34 +1066,112 @@
       "redux"
     ]
   },
+  "builtin.reverb/Close ambience": {
+    "description": "For dry synths, drums and speech: space around the sound, almost no tail.",
+    "tags": [
+      "reverb",
+      "ambience"
+    ]
+  },
+  "builtin.reverb/Drum room": {
+    "description": "For a drum bus: a short room with a firm low end.",
+    "tags": [
+      "reverb",
+      "room",
+      "drums"
+    ]
+  },
+  "builtin.reverb/Dub chamber": {
+    "description": "For a return track with stabs and snares: a dark space of 4 s that goes down while the sound plays.",
+    "tags": [
+      "reverb",
+      "hall",
+      "dub"
+    ]
+  },
+  "builtin.reverb/Frozen air": {
+    "description": "For textures: play a chord, then click Freeze. The tail holds.",
+    "tags": [
+      "reverb",
+      "hall",
+      "ambient"
+    ]
+  },
+  "builtin.reverb/Hall": {
+    "description": "Start point for all sources: a hall of 2 s with a soft high end. The values of a new Reverb.",
+    "tags": [
+      "reverb",
+      "hall"
+    ]
+  },
   "builtin.reverb/Init": {
-    "description": "Reverb with the default values.",
+    "description": "Reverb (Classic) with the default values.",
     "tags": [
       "reverb"
+    ]
+  },
+  "builtin.reverb/Kick rumble": {
+    "description": "For a return track (techno, dub): send the kick to it. A low rumble fills the time between the kicks.",
+    "tags": [
+      "reverb",
+      "hall",
+      "kick",
+      "techno"
     ]
   },
   "builtin.reverb/Large hall": {
-    "description": "Reverb: Size 0.90, Damping 0.30, Pre-delay 30 ms, Mix 0.35.",
+    "description": "Reverb (Classic): Size 0.90, Damping 0.30, Pre-delay 30 ms, Mix 0.35.",
     "tags": [
       "reverb"
     ]
   },
+  "builtin.reverb/Pad cathedral": {
+    "description": "For pads and strings: a very large, dark space of 7 s that moves.",
+    "tags": [
+      "reverb",
+      "hall",
+      "pad"
+    ]
+  },
   "builtin.reverb/Plate": {
-    "description": "Reverb: Size 0.60, Damping 0.15.",
+    "description": "Reverb (Classic): Size 0.60, Damping 0.15.",
     "tags": [
       "reverb"
     ]
   },
   "builtin.reverb/Send (full wet)": {
-    "description": "Reverb: Size 0.75, Mix 1.00.",
+    "description": "Reverb (Classic): Size 0.75, Mix 1.00.",
     "tags": [
       "reverb"
     ]
   },
   "builtin.reverb/Small room": {
-    "description": "Reverb: Size 0.35, Damping 0.60, Mix 0.20.",
+    "description": "Reverb (Classic): Size 0.35, Damping 0.60, Mix 0.20.",
     "tags": [
       "reverb"
+    ]
+  },
+  "builtin.reverb/Small wood room": {
+    "description": "A small natural room for acoustic sounds.",
+    "tags": [
+      "reverb",
+      "room"
+    ]
+  },
+  "builtin.reverb/Snare plate": {
+    "description": "For a snare or claps: a bright plate of 1.1 s without low sound.",
+    "tags": [
+      "reverb",
+      "plate",
+      "snare"
+    ]
+  },
+  "builtin.reverb/Vocal silk": {
+    "description": "For a vocal: a dense plate of 1.4 s that starts 40 ms after the voice.",
+    "tags": [
+      "reverb",
+      "plate",
+      "vocal"
     ]
   },
   "builtin.sampler/Init": {

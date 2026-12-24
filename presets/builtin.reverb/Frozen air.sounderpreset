@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Frozen air",
+    state: Some("VHlwZSA9IDIKRGVjYXkgPSAyMApTaXplID0gMC45CkRhbXBpbmcgPSAwLjI1Ck1vZHVsYXRpb24gPSAwLjgKQmFsYW5jZSA9IDEKTWl4ID0gMC42Cg=="),
+)

@@ -21,7 +21,7 @@ use crate::filter::{Svf, SvfCoefficients};
 use crate::oversample::{self, BlockOversampler2x, FrameDelay, PART};
 use crate::pan::constant_power_pan;
 use crate::param::{ParamInfo, Unit};
-use crate::smoothed::Switch;
+use crate::smoothed::{Glide, Switch};
 use dynamics::{Dynamics, Feedback, Gate};
 
 mod curve;
@@ -327,73 +327,6 @@ type Stereo = [[f32; PART]; 2];
 
 /// A bit for each parameter that moved.
 type Changes = u128;
-
-/// A gain that goes from one value to another in a line over [`PART`] frames.
-#[derive(Debug, Clone, Copy)]
-struct Glide {
-    from: f32,
-    to: f32,
-}
-
-impl Glide {
-    fn at(value: f32) -> Self {
-        Self {
-            from: value,
-            to: value,
-        }
-    }
-
-    /// End the line: the value stays.
-    fn settle(&mut self) {
-        self.from = self.to;
-    }
-
-    fn is_zero(&self) -> bool {
-        self.from == 0.0 && self.to == 0.0
-    }
-
-    /// Give the value of each frame from `start` frames after the start of the line.
-    #[inline]
-    fn values(self, start: usize) -> impl Fn(usize) -> f32 {
-        let step = (self.to - self.from) / PART as f32;
-        move |frame| self.from + step * (start + frame + 1) as f32
-    }
-
-    /// Give the values of the frames from `start` frames after the start of the line.
-    fn line(self, start: usize) -> [f32; PART] {
-        if self.from == self.to {
-            [self.to; PART]
-        } else {
-            std::array::from_fn(self.values(start))
-        }
-    }
-
-    /// Multiply samples. The gain 1 does not change them.
-    fn apply(self, start: usize, samples: &mut [f32]) {
-        if self.from != self.to {
-            let value = self.values(start);
-            for (frame, x) in samples.iter_mut().enumerate() {
-                *x *= value(frame);
-            }
-        } else if self.to != 1.0 {
-            samples.iter_mut().for_each(|x| *x *= self.to);
-        }
-    }
-
-    /// Add samples to `sum` with this gain.
-    fn add(self, start: usize, samples: &[f32], sum: &mut [f32]) {
-        if self.from != self.to {
-            let value = self.values(start);
-            for (frame, (sum, x)) in sum.iter_mut().zip(samples).enumerate() {
-                *sum += x * value(frame);
-            }
-        } else if self.to != 0.0 {
-            for (sum, x) in sum.iter_mut().zip(samples) {
-                *sum += x * self.to;
-            }
-        }
-    }
-}
 
 /// The parts of a band that a fade must change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

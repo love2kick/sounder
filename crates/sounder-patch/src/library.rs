@@ -911,7 +911,7 @@ impl ModuleKind {
             Self::ClockDivider => &DIVIDER_PARAMS,
             Self::Logic => &LOGIC_PARAMS,
             Self::Delay => &DELAY_PARAMS,
-            Self::Reverb => &reverb::PARAMS,
+            Self::Reverb => &reverb::CLASSIC_PARAMS,
             Self::Echo => &echo::PARAMS,
             Self::Chorus => &ensemble::PARAMS,
             Self::Phaser => &phaser::PARAMS,

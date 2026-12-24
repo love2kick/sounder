@@ -131,6 +131,7 @@ fn song(host: &mut PluginHost, id: &str, changes: Changes<'_>) -> (Project, Trac
         DeviceKind::Saturator,
         DeviceKind::Chorus,
         DeviceKind::Delay,
+        DeviceKind::Reverb,
         DeviceKind::Utility,
     ] {
         let mut params = defaults(device_params(kind));
@@ -143,6 +144,10 @@ fn song(host: &mut PluginHost, id: &str, changes: Changes<'_>) -> (Project, Trac
             params[band.gate] = -50.0;
             params[band.dynamics] = -0.5;
             params[band.feedback] = 0.5;
+        }
+        if kind == DeviceKind::Reverb {
+            params = sounder_dsp::effects::reverb::start_values();
+            params[sounder_dsp::effects::reverb::DECAY] = 0.3;
         }
         if kind == DeviceKind::Delay {
             params[2] = 0.1; // Feedback: the echoes end in the silence.

@@ -466,6 +466,41 @@ async fn agent_makes_renders_and_hears_a_song() {
         "the undo took back one call"
     );
 
+    // A new reverb is a hall. One call is one undo step.
+    let added = ok(
+        &client,
+        "device_add",
+        json!({ "key": "effect:reverb", "track": synth }),
+    )
+    .await;
+    let reverb = added["new_devices"][0]["device"].as_u64().unwrap();
+    let read = json!({ "device": reverb });
+    let shown = |params: &Value, name: &str| {
+        let items = params.as_array().unwrap();
+        let item = items.iter().find(|item| item["name"] == json!(name));
+        item.unwrap()["text"].as_str().unwrap().to_owned()
+    };
+    let params = ok(&client, "params_read", read.clone()).await;
+    assert_eq!(shown(&params, "Type"), "Hall");
+    for (param, value) in [
+        ("Type", "Plate"),
+        ("Decay", "1.5"),
+        ("Low cut", "200 Hz"),
+        ("Decay", "9 s"),
+    ] {
+        let set = json!({ "device": reverb, "param": param, "value": value });
+        assert_eq!(ok(&client, "param_set", set).await["name"], json!(param));
+    }
+    ok(&client, "undo", json!({})).await;
+    let params = ok(&client, "params_read", read).await;
+    assert_eq!(shown(&params, "Type"), "Plate");
+    assert_eq!(
+        shown(&params, "Decay"),
+        "1.50 s",
+        "the undo took back one call"
+    );
+    assert_eq!(shown(&params, "Low cut"), "200 Hz");
+
     let help = client
         .read_resource(ReadResourceRequestParams::new("sounder://console-help"))
         .await
@@ -880,6 +915,45 @@ async fn scenes_set_their_tempo_and_samplers_need_a_sample_for_warp() {
     .await;
     assert!(wrong.contains("no sample"), "{wrong}");
 
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A frozen reverb holds its sound without an end. A render still ends after
+/// its tail time.
+#[tokio::test]
+async fn a_render_with_a_frozen_reverb_ends() {
+    let home = home("frozen_reverb");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let notes = notes(&[(60, 0.0, 2.0)]);
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes });
+    ok(&client, "notes_write", clip).await;
+    let key = json!({ "key": "effect:reverb", "track": track });
+    let added = ok(&client, "device_add", key).await;
+    let device = added["new_devices"][0]["device"].clone();
+    // The freeze starts while the note sounds.
+    let points = json!([{ "beat": 0, "value": "Off" }, { "beat": 1.0, "value": "On" }]);
+    let read = json!({ "device": device });
+    let params = ok(&client, "params_read", read).await;
+    let items = params.as_array().unwrap();
+    let freeze = items.iter().find(|item| item["name"] == json!("Freeze"));
+    let target = format!("d{device}:{}", freeze.unwrap()["param"]);
+    let lane = json!({ "owner": track.to_string(), "target": target, "points": points });
+    ok(&client, "automation_write", lane).await;
+    let range = json!({ "range": "1-1", "tail_seconds": 3.0, "detail": true });
+    let render = ok(&client, "render", range).await;
+    assert_eq!(render["seconds"], json!(5.0), "{render}");
+    // The sound holds up to the end of the file.
+    let heard = &render["files"][0]["analysis"]["sound_end_seconds"];
+    assert_eq!(*heard, json!(5.0), "{render}");
+    let loudness = |bar: usize| {
+        let bar = &render["detail"]["bars"][bar];
+        bar["loudness_lufs"].as_f64().unwrap()
+    };
+    assert!((loudness(1) - loudness(2)).abs() < 1.0, "{render}");
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }

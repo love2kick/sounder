@@ -136,7 +136,7 @@ for dev in (sub_comp, grit_comp, lead_comp, wide_comp, arp_comp, pad_comp):
 # --- Returns and master ----------------------------------------------------
 s.call("console", quiet=True, line="addreturn Reverb")
 s.call("console", quiet=True, line="addreturn Delay")
-chan_fx("r1", "reverb", Size="0.7", Damping="0.5", Mix="1.0", **{"Pre-delay": "15 ms"})
+chan_fx("r1", "reverb", Type="Classic", Size="0.7", Damping="0.5", Mix="1.0", **{"Pre-delay": "15 ms"})
 chan_fx("r2", "delay", Sync="1/8 dotted", Feedback="0.45", Low_cut="400 Hz", **{"Ping-pong": "On"},
         High_cut="6 kHz", Mix="1.0")
 for n, r1, r2 in [(clap, "-13db", None), (snare, "-16db", None), (perc, "-14db", "-12db"),

@@ -37,7 +37,7 @@ works inside.
   limiter, gate, clipper, saturator, overdrive,
   distortion with up to 4 bands on a picture (each with a gate, dynamics and feedback), redux, filters, auto filter, auto pan,
   chorus and ensemble, phaser and flanger, delays, grain delay, filter delay,
-  beat repeat, time shaper, reverb, convolution reverb, vocoder, spectrum analyzer, tuner
+  beat repeat, time shaper, reverb with five types on two pictures (decay time, damping, ducking, freeze), convolution reverb, vocoder, spectrum analyzer, tuner
   and utility. MIDI effects and modulators (LFO, envelope follower, steps,
   random).
 - **Racks**: audio effect racks, MIDI effect racks, instrument racks and drum

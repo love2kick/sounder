@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Vocal silk",
+    state: Some("VHlwZSA9IDMKRGVjYXkgPSAxLjQKU2l6ZSA9IDAuNgpQcmUtZGVsYXkgPSAwLjA0CkRhbXBpbmcgPSAwLjMKSGlnaCBmcmVxID0gNzAwMApMb3cgY3V0ID0gMTgwCkRpZmZ1c2lvbiA9IDAuOQpCYWxhbmNlID0gMC4zCk1peCA9IDAuMjIK"),
+)

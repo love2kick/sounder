@@ -47,6 +47,7 @@ mod pad_mutes;
 #[cfg(target_os = "linux")]
 mod plugin_windows;
 mod record_target;
+mod reverb_panel;
 mod settings_tabs;
 mod shapers;
 mod space;

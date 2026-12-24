@@ -3821,7 +3821,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | EQ         | Up to 8 points on a picture: frequency, gain, Q, type and state of each point, output gain (see [EQ](#eq)). |
 | Compressor | Threshold, ratio, attack, release, knee, makeup gain, lookahead, mix.   |
 | Delay      | Sync (off, 1/16 to 1 bar), free time, feedback, ping-pong, low cut and high cut in the feedback, mix. |
-| Reverb     | Size, damping, width, pre-delay, mix (an algorithmic reverb, Freeverb). |
+| Reverb     | Type (Classic, Room, Hall, Plate, Ambience), decay time, size, pre-delay, diffusion, modulation, balance of early reflections and tail, damping, low decay, low cut, high cut, ducking, freeze, width, mix (see [Reverb](#reverb)). |
 | Filter     | Type (low-pass, high-pass, band-pass, notch), cutoff, resonance, mix.   |
 | Auto filter | The filter types, cutoff and resonance. An LFO (amount in octaves, shape, free rate or sync, phase of the right side) and an envelope follower (amount, attack, release) move the cutoff. Mix. |
 | Gate       | Threshold, return, range, attack, hold, release. Side-chain.            |
@@ -3983,6 +3983,74 @@ an older project the bands Low, Mid 1, Mid 2 and High are the points 1 to 4.
 The project has the same sound. If a modulator, a MIDI controller or a
 mapped key of an older project moves a frequency, the points 1 to 4 of this EQ keep their old
 frequency limits. The hint of the handle gives the limits.
+
+#### Reverb
+
+The Reverb has five types. A new Reverb is a Hall with a decay of 2 s.
+
+| Type | Sound |
+|------|-------|
+| Classic | The reverb of older projects. It has only Size, Damping, Width, Pre-delay and Mix. Size sets the decay time |
+| Room | A small space with near walls, for drums and dry sounds |
+| Hall | A large space with a smooth, long tail |
+| Plate | Dense from the first moment, for vocals and snares |
+| Ambience | A short space around a dry sound |
+
+A Reverb of an older project is the type Classic and sounds the same. You can
+select another type: the values stay, and the tail of the old type ends.
+
+The left picture shows the time after a short click. The lines are the early
+reflections (thick: left, thin: right). The area is the tail. At the handle "D"
+the tail has lost 60 dB.
+The lines "L" and "H" show the tail at 100 Hz and at 8 kHz. The bar at the
+left edge is the level of the wet sound now, the bar at the right edge is the
+ducking now.
+
+| Action on the left picture | Result |
+|--------|--------|
+| Drag "D" left and right | Change the decay time (Classic: the size). |
+| Drag "P" left and right | Change the pre-delay. |
+| Drag "B" up and down | Change the balance: up is more tail, down is more early reflections. |
+| Drag "B" left and right, turn the wheel, or Alt + drag the picture | Change the size of the room. |
+
+The right picture shows the decay time over the frequency, as a factor of
+Decay. The dotted line is the response of the two cuts, from 0 to -24 dB.
+
+| Action on the right picture | Result |
+|--------|--------|
+| Drag "L" | Change the frequency and the decay of the low sound (Low freq, Low decay). |
+| Drag "H" | Change the frequency and the decay of the high sound (High freq, Damping). |
+| Drag "<" or ">" | Change the low cut or the high cut of the wet sound. At the edge the cut is off. |
+
+On both pictures: Shift gives fine steps, a double-click on a handle sets its
+default, and a right-click opens a menu with the types, Freeze and the
+balance. One drag is one undo step. "Large" opens the Reverb in a large window.
+
+While the pointer is on the Reverb, these keys work: Left and Right (the
+decay, one semitone step), Up and Down (the mix, 5 %), Page Up and Page Down
+(the pre-delay, 5 ms) and Enter (Freeze). Shift gives fine steps.
+
+| Control | Function |
+|---------|----------|
+| Decay | The time in which the tail loses 60 dB, 0.1 s to 30 s |
+| Size | The size of the room: the distance of the echoes. It does not change the decay time |
+| Diffusion | More gives a softer and denser start of the tail |
+| Modulation | Moves the tail a little, so it does not ring. It shortens the decay above 8 kHz |
+| Balance | -100 % is only the early reflections, 100 % only the tail |
+| Low decay, Low freq | The decay time under Low freq, as a factor of Decay |
+| Damping, High freq | The high sound above High freq decays faster |
+| Low cut, High cut | Filters of the wet sound. 20 Hz and 20 kHz are off |
+| Ducking | The wet sound goes down while the input is loud, up to 24 dB |
+
+**Freeze** holds the tail without an end. New sound gives only early
+reflections. Play a chord, then click "Freeze". A tank without sound holds
+silence: turn Freeze on after the sound starts. An export with Freeze on ends
+after its tail time (2 s if you do not change it), and the held sound stops at
+the end of the file.
+
+A long decay keeps its track awake until the tail is silent: with a decay of
+30 s this takes about 90 s. The track needs the CPU in this time. A Classic
+Reverb never sleeps.
 
 #### Distortion
 

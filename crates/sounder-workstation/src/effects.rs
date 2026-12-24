@@ -5,8 +5,9 @@
 //! The slots run in series (effect 1, then effect 2) or in parallel (both
 //! get the dry signal, and the outputs add their wet parts).
 
-use sounder_dsp::effects::{chorus, echo, reverb};
-use sounder_dsp::{Chorus, Device, Echo, Reverb};
+use sounder_dsp::effects::reverb::{self, Classic};
+use sounder_dsp::effects::{chorus, echo};
+use sounder_dsp::{Chorus, Device, Echo};
 
 /// The names of the effect types, in the order of the parameter steps.
 pub const EFFECT_TYPES: [&str; 10] = [
@@ -61,7 +62,7 @@ pub struct EffectSlot {
     rate: f32,
     kind: Kind,
     mix: f32,
-    reverb: Reverb,
+    reverb: Classic,
     echo: Echo,
     /// Two choruses: the ensemble uses both at different rates.
     chorus: [Chorus; 2],
@@ -78,7 +79,7 @@ impl EffectSlot {
             rate,
             kind: Kind::Off,
             mix: 0.0,
-            reverb: Reverb::new(rate, &params(&reverb::PARAMS)),
+            reverb: Classic::new(rate, &params(&reverb::CLASSIC_PARAMS)),
             echo: Echo::new(rate, &params(&echo::PARAMS)),
             chorus: [
                 Chorus::new(rate, &params(&chorus::PARAMS)),

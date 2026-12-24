@@ -206,6 +206,57 @@ fn distortions(c: &mut Criterion) {
     }
 }
 
+/// Measure the reverb as the engine runs it. `values` are changes of a wet
+/// hall. `moves` changes Size in each block.
+fn bench_reverb(c: &mut Criterion, name: &str, changes: &[(usize, f32)], moves: bool) {
+    let (left, right) = noise();
+    let input: Vec<(f32, f32)> = left.into_iter().zip(right).collect();
+    let mut params = reverb::start_values();
+    for (index, value) in changes {
+        params[*index] = *value;
+    }
+    let mut device = Reverb::new(RATE, &params);
+    let mut group = c.benchmark_group("reverb");
+    group.throughput(Throughput::Elements(BLOCK as u64));
+    group.bench_function(name, |b| {
+        let mut frames = input.clone();
+        let mut up = false;
+        b.iter(|| {
+            if moves {
+                up = !up;
+                device.set_param(reverb::SIZE, if up { 0.6 } else { 0.7 });
+            }
+            frames.copy_from_slice(&input);
+            device.process_frames(black_box(&mut frames));
+        });
+    });
+    group.finish();
+}
+
+fn reverbs(c: &mut Criterion) {
+    use reverb::{
+        BALANCE, DAMPING, DUCKING, FREEZE, HIGH_CUT, Kind, LOW_CUT, LOW_DECAY, MODULATION, TYPE,
+    };
+    flush_denormals();
+    let classic = [(TYPE, Kind::Classic.value()), (DAMPING, 0.5)];
+    bench_reverb(c, "classic", &classic, false);
+    bench_reverb(c, "hall", &[], false);
+    bench_reverb(c, "hall, no modulation", &[(MODULATION, 0.0)], false);
+    bench_reverb(c, "hall, tail only", &[(BALANCE, 1.0)], false);
+    bench_reverb(c, "hall, early only", &[(BALANCE, -1.0)], false);
+    bench_reverb(c, "hall, frozen", &[(FREEZE, 1.0)], false);
+    let all = [
+        (LOW_CUT, 100.0),
+        (HIGH_CUT, 8_000.0),
+        (DUCKING, 0.5),
+        (LOW_DECAY, 1.5),
+        (MODULATION, 1.0),
+    ];
+    bench_reverb(c, "hall, all on", &all, false);
+    bench_reverb(c, "hall, size moves", &[], true);
+    bench_reverb(c, "ambience", &[(TYPE, Kind::Ambience.value())], false);
+}
+
 fn devices(c: &mut Criterion) {
     // The audio threads of the program run in this mode.
     flush_denormals();
@@ -637,6 +688,6 @@ fn drum_machine(c: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20);
-    targets = equalizer, distortions, devices
+    targets = equalizer, distortions, reverbs, devices
 }
 criterion_main!(benches);

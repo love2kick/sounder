@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Kick rumble",
+    state: Some("VHlwZSA9IDIKRGVjYXkgPSAyLjgKU2l6ZSA9IDAuODUKUHJlLWRlbGF5ID0gMApEYW1waW5nID0gMApMb3cgZGVjYXkgPSAxLjUKTG93IGZyZXEgPSAxNTAKTG93IGN1dCA9IDMwCkhpZ2ggY3V0ID0gMjIwCkJhbGFuY2UgPSAxCkR1Y2tpbmcgPSAwLjgKTW9kdWxhdGlvbiA9IDAuMTUKTWl4ID0gMQo="),
+)

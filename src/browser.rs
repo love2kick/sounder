@@ -574,7 +574,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Compressor => "Makes loud parts quieter, with lookahead",
         DeviceKind::Gate => "Silences the signal below a threshold",
         DeviceKind::Delay => "Echoes with tempo sync and ping-pong",
-        DeviceKind::Reverb => "Room and hall reverb",
+        DeviceKind::Reverb => {
+            "Room, hall, plate and ambience with decay time, damping, ducking and freeze"
+        }
         DeviceKind::Patch => "A modular effect: build it from modules and cables",
         DeviceKind::Convolution => "Reverb from an impulse file or a factory space",
         DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",

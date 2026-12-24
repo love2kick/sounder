@@ -81,7 +81,7 @@ pub fn device(kind: DeviceKind) -> Usual {
             ("Line 2 volume", "echo middle"),
             ("Line 3 volume", "echo right"),
         ],
-        DeviceKind::Reverb => &[("Mix", "amount"), ("Size", "room"), ("Damping", "softness")],
+        DeviceKind::Reverb => &[("Mix", "amount"), ("Decay", "length"), ("Size", "room")],
         DeviceKind::Convolution => &[("Wet", "amount"), ("Dry", "clean sound")],
         DeviceKind::BeatRepeat => &[("Chance", "stutter"), ("Volume", "loudness")],
         DeviceKind::TimeShaper => &[("Mix", "amount")],

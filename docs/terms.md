@@ -62,6 +62,14 @@ The documentation uses these terms. Each term has one meaning.
 | Split      | The frequency between two bands next to each other. |
 | Type (distortion) | The curve that a band of the Distortion uses, for example Soft, Hard or Fold. |
 | Thick, Sharp | The two sides of the control "Dynamics" of a Distortion band. Thick lifts quiet parts. Sharp lifts attacks and shortens tails. |
+| Decay      | The time in which the tail of a reverb loses 60 dB. |
+| Early reflections | The first echoes of a reverb. They come from the walls and tell the size of the room. |
+| Tail       | The dense sound of a reverb after the early reflections. |
+| Pre-delay  | The time between the dry sound and the first sound of a reverb. |
+| Diffusion  | How much a reverb spreads each echo in the time. More diffusion gives a softer start of the tail. |
+| Damping    | The faster decay of the high sound in a reverb. |
+| Ducking    | The wet sound goes down while the input is loud, and comes back after it. |
+| Freeze (reverb) | A switch that holds the tail without a decay. Do not confuse it with the freeze of a track. |
 | Feedback   | A part of the output of a device or a band that goes back to its input. |
 | Transfer curve | The output level for each input level of a device. |
 | Device chain | The devices of a channel, in signal order.                            |

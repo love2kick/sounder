@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Pad cathedral",
+    state: Some("VHlwZSA9IDIKRGVjYXkgPSA3ClNpemUgPSAxClByZS1kZWxheSA9IDAuMDMKRGFtcGluZyA9IDAuNTUKSGlnaCBmcmVxID0gNDUwMApMb3cgZGVjYXkgPSAxLjIKTW9kdWxhdGlvbiA9IDAuNgpCYWxhbmNlID0gMC42Ck1peCA9IDAuNDUK"),
+)

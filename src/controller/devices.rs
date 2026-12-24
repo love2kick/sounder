@@ -145,6 +145,11 @@ impl Controller {
                 let values = sounder_dsp::effects::eq::start_values(self.eq_start_points());
                 Ok((DeviceKind::Eq, values, None))
             }
+            DeviceChoice::Builtin(DeviceKind::Reverb) => {
+                // The defaults are the ones of an older reverb.
+                let values = sounder_dsp::effects::reverb::start_values();
+                Ok((DeviceKind::Reverb, values, None))
+            }
             DeviceChoice::Builtin(kind) => Ok((*kind, defaults(device_params(*kind)), None)),
             DeviceChoice::Plugin(id) => {
                 let (plugin, values) = self.plugins.describe(id).map_err(|e| e.to_string())?;

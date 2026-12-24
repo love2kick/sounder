@@ -105,7 +105,7 @@ for dev in (bass_comp, lead_comp, pad_comp):
 # --- Returns and master ----------------------------------------------------
 s.call("console", quiet=True, line="addreturn Reverb")
 s.call("console", quiet=True, line="addreturn Delay")
-chan_fx("r1", "reverb", Size="0.8", Damping="0.6", Mix="1.0", **{"Pre-delay": "20 ms"})
+chan_fx("r1", "reverb", Type="Classic", Size="0.8", Damping="0.6", Mix="1.0", **{"Pre-delay": "20 ms"})
 chan_fx("r2", "delay", Sync="1/8 dotted", Feedback="0.4", Low_cut="300 Hz", High_cut="5 kHz", Mix="1.0")
 for n, r1, r2 in [(clap, "-9db", None), (snare, "-12db", None), (lead, "-12db", "-14db"),
                   (shout, "-10db", "-8db"), (riser, "-6db", None), (pad, "-12db", None)]:

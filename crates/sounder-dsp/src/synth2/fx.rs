@@ -31,13 +31,14 @@ use super::{
 use crate::approx;
 use crate::device::Device;
 use crate::effects::multiband::Crossover;
+use crate::effects::reverb::Classic;
 use crate::effects::{
     chorus, echo, ensemble, eq, filter, level_db, phaser, reverb, time_coefficient,
 };
 use crate::filter::SvfCoefficients;
 use crate::param::ParamInfo;
 use crate::transport::TransportInfo;
-use crate::{Chorus, Echo, Ensemble, Eq, FilterEffect, Phaser, Reverb};
+use crate::{Chorus, Echo, Ensemble, Eq, FilterEffect, Phaser};
 
 /// The number of effects of the chain.
 pub const FX_COUNT: usize = 10;
@@ -256,7 +257,7 @@ pub(super) struct Chain {
     echo: Echo,
     ott: Ott,
     distortion: Distortion,
-    reverb: Reverb,
+    reverb: Classic,
     eq: Eq,
     filter: FilterEffect,
     /// The effects that are on, in the order of the chain.
@@ -296,7 +297,7 @@ impl Chain {
             echo: Echo::new(sample_rate, &values(&echo::PARAMS, &[(echo::MIX, 1.0)])),
             ott: Ott::new(sample_rate),
             distortion: Distortion::new(0.0, 0.0),
-            reverb: Reverb::new(sample_rate, &values(&reverb::PARAMS, &[])),
+            reverb: Classic::new(sample_rate, &values(&reverb::CLASSIC_PARAMS, &[])),
             eq: Eq::new(sample_rate, &values(&eq::PARAMS, &[])),
             filter: FilterEffect::new(sample_rate, &values(&filter::PARAMS, &[])),
             active: [Fx::Hyper; FX_COUNT],

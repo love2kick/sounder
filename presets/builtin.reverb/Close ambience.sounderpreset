@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Close ambience",
+    state: Some("VHlwZSA9IDQKRGVjYXkgPSAwLjMKU2l6ZSA9IDAuNApQcmUtZGVsYXkgPSAwCkJhbGFuY2UgPSAtMC41CkRhbXBpbmcgPSAwLjMKTW9kdWxhdGlvbiA9IDAKTWl4ID0gMC4yCg=="),
+)

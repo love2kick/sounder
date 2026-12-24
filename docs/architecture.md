@@ -715,7 +715,7 @@ machine, the Sounder synths and automation (`sounder_dsp::silence`):
   and without the skip. "Silence" is a level under 1e-30 (-600 dB): some
   filters end in a cycle of the smallest numbers and never reach 0.
 - **Devices** (`Device::skip_silence`): EQ, Filter, Saturator, Overdrive,
-  Distortion, Compressor, Glue, Redux, Chorus, Delay and Utility. The device chain skips
+  Distortion, Compressor, Glue, Redux, Chorus, Delay, Reverb (not `Classic`) and Utility. The device chain skips
   a device if its input is silence, its bypass does not move, it has no
   side-chain and the device agrees. This works in tracks, returns, the master
   and racks. All other devices run in silence.
@@ -858,7 +858,21 @@ limit: a first test with `alsa:null` (a device that never waits) got
   `Device::display_value`. A new graph can have a new instance, so the controller sends the band again
   if no level comes. `split_distortion_band` and `remove_distortion_band` move the values of
   the bands above to their new number in one undo step (`src/controller/distortion.rs`).
-- The graphs of the devices use the common parts of `sounder-ui`: `graphs::FrequencyPlot` and
+- The Reverb (`sounder_dsp::effects::reverb`) has one structure with four tables (`reverb/shape.rs`) for Room,
+  Hall, Plate and Ambience, and the old algorithm (`reverb/classic.rs`) as the type `Classic`. The synths and
+  Sounder Patch use `Classic` directly. The way of the sound: pre-delay, 6 early taps for each side, 4 allpass
+  filters for each side, a tank of 16 lines with a Hadamard matrix (`reverb/tank.rs`), width, cuts and ducking
+  (`reverb/output.rs`). Each line has a loss for its length, so all resonances of a band decay together. No two
+  lines have a common factor in frames.
+- The tank works in parts of 32 frames of its own grid, so each block size gives the same samples. The gains move in lines
+  over a part. A new size or pre-delay is a cross-fade of two read positions in 50 ms, not a glide. A new type fades
+  the wet sound out, clears the tank and fades in. Freeze sets the gains of the lines to 1, the input to 0 and stops the
+  modulation: all reads are whole frames, and the hold has no loss. The gain for a steady level is
+  at the input of the tank: a new decay does not change the level of the tail that sounds.
+- The grid starts again with the first sound in a silent tank. Thus a skip of the silence gives the same samples.
+  `reverb::Response` gives the pictures from the same tables and coefficients.
+- The graphs of the devices use the common parts of `sounder-ui`: `graphs::FrequencyPlot`,
+  `graphs::TimePlot` (time and level) and
   `handle` (the box of a handle, its text, the drag and the wheel).
 - Loudness (`sounder_dsp::loudness::LoudnessMeter`, ITU-R BS.1770-4, EBU R 128,
   EBU Tech 3341 and 3342): the K-weighting, steps of 100 ms for the momentary
@@ -1799,6 +1813,9 @@ the test program `sounder-plugin-host`.
 - Version 34 (phase 165b) adds the gate, the dynamics, the feedback and the width of each band of the
   `Distortion`: 32 values after the 51 old ones. A Distortion of an older file gets the defaults: all of them are off,
   and the sound does not change. A version 33 build cannot open a version 34 file.
+- Version 35 (phase 166) adds the type and 11 values to the `params` of a `Reverb`, after the 5 old ones, which keep
+  their index and their range. A Reverb of an older file gets the defaults: the type `Classic`, with the same samples.
+  A new Reverb starts with `reverb::start_values` (a Hall). A version 34 build cannot open a version 35 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -1947,8 +1964,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/curves.rs`   | Response curve of the filters with its handle, spectrum and tuner displays |
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
 | `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy, solo and watch a band |
+| `src/gui/reverb_panel.rs` | The panel of the reverb with the pictures of the time and of the frequency |
 | `src/gui/large_view.rs` | The large window of a device panel |
-| `crates/sounder-ui/src/graphs.rs` | Frequency plot and envelope graph |
+| `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
 | `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text, drag and wheel |
 | `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
 | `src/gui/knob_link.rs` | The link from a target of a modulator to its knob: the halo, and the way to the page and the place of the knob |
@@ -2027,6 +2045,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
 | `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs`, `distortion/dynamics.rs` | Distortion with up to 4 bands: the bands, the curves of its 10 types, and the gate, the dynamics, the feedback and the width |
 | `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
+| `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,output,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, the cuts with the ducking, and the numbers of the pictures |
 | `crates/sounder-dsp/src/effects/redux.rs` | Bit depth and sample rate reduction |
 | `crates/sounder-dsp/src/effects/auto_filter.rs` | Filter with LFO and envelope follower, tempo sync |
 | `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan and tremolo, tempo sync |

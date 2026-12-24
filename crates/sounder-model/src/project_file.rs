@@ -121,6 +121,9 @@
 //! 34. Distortion: the gate, the dynamics, the feedback and the width of each
 //!     band, 32 values after the other parameters. A Distortion of an older file
 //!     has the defaults: all of them are off, with the same sound.
+//! 35. Reverb: the type and 11 values for the new types, after the 5 old ones.
+//!     A Reverb of an older file has the defaults: the type Classic, with the
+//!     same sound.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -159,7 +162,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 34;
+pub const FORMAT_VERSION: u32 = 35;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2392,6 +2395,53 @@ mod tests {
             let devices = read.devices(ChannelTarget::Master).unwrap();
             assert_eq!(devices[0].params, old_values);
             assert_eq!(devices[1].params, [0.5; 83]);
+        }
+    }
+
+    /// Version 35 adds the types of the reverb: one of version 34 keeps its 5
+    /// values. The automation of Size, the modulator of Damping and the
+    /// controller of Mix keep their place and their range.
+    #[test]
+    fn a_reverb_of_version_34_keeps_its_values_and_its_controls() {
+        use crate::automation::AutomationLane;
+        let master = ChannelTarget::Master;
+        let old_values = vec![0.8, 0.3, 1.0, 0.02, 0.4];
+        let mut new_values = old_values.clone();
+        new_values.extend([
+            2.0, 3.5, 0.2, 0.7, 0.25, 0.0, 1.0, 250.0, 6e3, 20.0, 2e4, 0.5,
+        ]);
+        let mut project = Project::new();
+        let [old, _] = [&old_values, &new_values].map(|values| {
+            (project.add_device(master, DeviceKind::Reverb, values.clone())).unwrap()
+        });
+        let lfo = (project.add_device(master, DeviceKind::Lfo, Vec::new())).unwrap();
+        let damping = AutomationTarget::Device(old, 1);
+        project.set_modulation(lfo, damping, Some(0.3)).unwrap();
+        let points = [(0.0, 0.2), (960.0, 0.9)];
+        let points = points.map(|(tick, value)| AutomationPoint::new(tick, value));
+        let mut lane = AutomationLane::new(AutomationTarget::Device(old, 0));
+        lane.envelope = Envelope::new(points.to_vec());
+        project.song_mut().master_automation.push(lane);
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = vec![MidiMapping {
+            channel: 0,
+            controller: 20,
+            target: crate::LearnTarget::Device(old, 4),
+        }];
+        let text = file.to_text().unwrap();
+        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 34");
+        assert_ne!(earlier, text);
+        for text in [text, earlier] {
+            let read = ProjectFile::from_text(&text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            assert_eq!(read.midi_map, file.midi_map);
+            let read = read.into_project(None).project;
+            let devices = read.devices(master).unwrap();
+            assert_eq!(devices, project.devices(master).unwrap());
+            assert_eq!(devices[0].params, old_values);
+            assert!(devices.iter().all(|device| !device.old_ranges));
+            let lanes = &read.song().master_automation;
+            assert_eq!(lanes, &project.song().master_automation);
         }
     }
 

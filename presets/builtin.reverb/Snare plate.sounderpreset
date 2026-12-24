@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Snare plate",
+    state: Some("VHlwZSA9IDMKRGVjYXkgPSAxLjEKU2l6ZSA9IDAuNQpQcmUtZGVsYXkgPSAwLjAxNQpEYW1waW5nID0gMC4yCkxvdyBjdXQgPSAyNTAKSGlnaCBjdXQgPSAxMTAwMApEaWZmdXNpb24gPSAxCk1peCA9IDAuMjUK"),
+)

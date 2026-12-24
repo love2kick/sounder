@@ -367,7 +367,7 @@ for dev in (bass_sc, reese_sc, hook_sc, saw_sc, piano_sc, chip_sc, arp_sc, pad_s
 # --- Returns and master ----------------------------------------------------
 s.call("console", quiet=True, line="addreturn Reverb")
 s.call("console", quiet=True, line="addreturn Delay")
-fx(None, "reverb", channel="r1", Size="0.75", Damping="0.4", Mix="1.0", **{"Pre-delay": "20 ms"})
+fx(None, "reverb", channel="r1", Type="Classic", Size="0.75", Damping="0.4", Mix="1.0", **{"Pre-delay": "20 ms"})
 fx(None, "eq", channel="r1", Low_freq="300 Hz", Low_gain="-12 dB")
 fx(None, "delay", channel="r2", Sync="1/8 dotted", Feedback="0.4", Low_cut="400 Hz", High_cut="7 kHz",
    Mix="1.0", **{"Ping-pong": "On"})

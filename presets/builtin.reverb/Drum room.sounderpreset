@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Drum room",
+    state: Some("VHlwZSA9IDEKRGVjYXkgPSAwLjUKU2l6ZSA9IDAuNDUKUHJlLWRlbGF5ID0gMC4wMDUKRGFtcGluZyA9IDAuNApMb3cgZGVjYXkgPSAwLjgKTG93IGN1dCA9IDkwCk1vZHVsYXRpb24gPSAwLjEKTWl4ID0gMC4xOAo="),
+)

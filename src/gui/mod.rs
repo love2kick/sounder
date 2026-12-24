@@ -67,6 +67,7 @@ mod plugin_params;
 mod point_editor;
 mod project_view;
 mod racks;
+mod reverb_panel;
 mod route_page;
 mod routing;
 mod screenshot;

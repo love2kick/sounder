@@ -80,6 +80,8 @@ pub struct FrequencyPlot<'a> {
     pub labels: Option<FontId>,
     /// The levels in dB with a line and a number.
     pub levels: &'a [f32],
+    /// The text of a level at the grid.
+    pub level_text: fn(f32) -> String,
     /// The space under the numbers of the frequencies in points, for a
     /// picture that paints at its bottom.
     pub foot: f32,
@@ -102,6 +104,7 @@ impl FrequencyPlot<'_> {
             sense: Sense::hover(),
             labels: None,
             levels: &GRID_DB,
+            level_text: db_text,
             foot: 0.0,
             spectrum: None,
             before: false,
@@ -197,18 +200,146 @@ impl FrequencyPlot<'_> {
         };
         let (rect, color) = (axes.rect, ui.visuals().text_color().gamma_multiply(0.8));
         for (hz, text) in GRID_HZ {
-            let at = pos2(axes.x(hz) + 3.0, rect.bottom() - 1.0 - self.foot);
-            painter.text(at, Align2::LEFT_BOTTOM, text, font.clone(), color);
+            let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+            // The last number stays in a narrow picture.
+            let size = galley.size();
+            let left = (axes.x(hz) + 3.0).min(rect.right() - size.x - 1.0);
+            let top = rect.bottom() - 1.0 - self.foot - size.y;
+            painter.galley(pos2(left, top), galley, color);
         }
         for &db in self.levels {
-            let text = if db == 0.0 {
-                "0".to_owned()
-            } else {
-                format!("{db:+.0}")
-            };
+            let text = (self.level_text)(db);
             let at = pos2(rect.left() + 3.0, axes.y(db));
             painter.text(at, Align2::LEFT_CENTER, text, font.clone(), color);
         }
+    }
+}
+
+/// The axes of a time plot: the rectangle, the time and the dB range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TimeAxes {
+    /// The plot area, without the row of the times.
+    pub rect: Rect,
+    /// The time at the right edge in seconds.
+    pub seconds: f32,
+    /// The bend of the time axis: 1 is linear, 0.5 gives short times more room.
+    pub bend: f32,
+    /// The dB value at the top of the plot.
+    pub top_db: f32,
+    /// The dB value at the bottom of the plot.
+    pub bottom_db: f32,
+}
+
+impl TimeAxes {
+    /// Give the x position of a time in seconds. A time after the right edge
+    /// is outside the plot.
+    pub fn x(&self, seconds: f32) -> f32 {
+        let fraction = (seconds.max(0.0) / self.seconds).powf(self.bend);
+        self.rect.left() + self.rect.width() * fraction
+    }
+
+    /// Give the time in seconds at an x position, also outside the right edge.
+    pub fn seconds_at(&self, x: f32) -> f32 {
+        let fraction = ((x - self.rect.left()) / self.rect.width()).max(0.0);
+        self.seconds * fraction.powf(1.0 / self.bend)
+    }
+
+    /// Give the y position of a level in dB. Levels outside the range go to the edge.
+    pub fn y(&self, db: f32) -> f32 {
+        let fraction = (self.top_db - db) / (self.top_db - self.bottom_db);
+        self.rect.top() + self.rect.height() * fraction.clamp(0.0, 1.0)
+    }
+
+    /// Give the times of the grid in seconds: round numbers with at least
+    /// `space` points between them.
+    pub fn times(&self, space: f32) -> Vec<f32> {
+        let mut times: Vec<f32> = Vec::new();
+        let mut last = 0.0;
+        loop {
+            // The smallest round step that is far enough on the axis.
+            let next = (-4..5)
+                .flat_map(|power| [1.0, 2.0, 5.0].map(|n| n * 10.0_f32.powi(power)))
+                .map(|step| ((last / step + 1e-3).floor() + 1.0) * step)
+                .find(|time| self.x(*time) - self.x(last) >= space);
+            match next {
+                Some(time) if time <= self.seconds => times.push(time),
+                _ => return times,
+            }
+            last = times[times.len() - 1];
+        }
+    }
+}
+
+/// A plot over the time: a grid with times under it and levels in dB. The
+/// caller paints the sound.
+pub struct TimePlot<'a> {
+    /// The size in points, with the row of the times.
+    pub size: Vec2,
+    /// The time at the right edge in seconds.
+    pub seconds: f32,
+    /// The bend of the time axis (see [`TimeAxes::bend`]).
+    pub bend: f32,
+    /// The level in dB at the top and at the bottom.
+    pub range_db: (f32, f32),
+    /// The levels in dB with a line and a number.
+    pub levels: &'a [f32],
+    /// The input that the plot takes.
+    pub sense: Sense,
+    /// The font of the numbers.
+    pub font: FontId,
+}
+
+impl TimePlot<'_> {
+    /// Show the grid. Give the response and the axes for the sound and the
+    /// handles of the caller.
+    pub fn show(self, ui: &mut Ui) -> (Response, TimeAxes) {
+        let (whole, response) = ui.allocate_exact_size(self.size, self.sense);
+        let foot = self.font.size + 4.0;
+        let mut rect = whole;
+        rect.max.y -= foot;
+        let axes = TimeAxes {
+            rect,
+            seconds: self.seconds,
+            bend: self.bend,
+            top_db: self.range_db.0,
+            bottom_db: self.range_db.1,
+        };
+        if !ui.is_rect_visible(whole) {
+            return (response, axes);
+        }
+        let visuals = ui.visuals();
+        let painter = ui.painter_at(whole);
+        painter.rect_filled(whole, 3.0, visuals.extreme_bg_color);
+        let line = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
+        let faint = Stroke::new(1.0, line.color.gamma_multiply(0.5));
+        let color = visuals.text_color().gamma_multiply(0.8);
+        for time in axes.times(3.8 * self.font.size) {
+            let x = axes.x(time);
+            painter.vline(x, rect.y_range(), faint);
+            let galley = painter.layout_no_wrap(time_text(time), self.font.clone(), color);
+            // The number at the right edge stays in the plot.
+            let left = (x - galley.size().x / 2.0).min(whole.right() - galley.size().x - 2.0);
+            painter.galley(pos2(left, rect.bottom() + 2.0), galley, color);
+        }
+        for &db in self.levels {
+            let y = axes.y(db);
+            painter.hline(rect.x_range(), y, faint);
+            // The edge has room for a level bar of the caller.
+            let at = pos2(rect.right() - 8.0, y);
+            let text = format!("{db:.0}");
+            painter.text(at, Align2::RIGHT_CENTER, text, self.font.clone(), color);
+        }
+        painter.hline(rect.x_range(), rect.bottom(), line);
+        (response, axes)
+    }
+}
+
+/// Give a time in seconds as a short text: `50 ms`, `0.5 s`, `2 s`.
+fn time_text(seconds: f32) -> String {
+    if seconds < 0.0995 {
+        format!("{:.0} ms", seconds * 1_000.0)
+    } else {
+        format!("{} s", (seconds * 100.0).round() / 100.0)
     }
 }
 
@@ -226,6 +357,15 @@ pub fn fill_below(painter: &Painter, rect: Rect, line: &[Pos2], color: Color32) 
         }
     }
     painter.add(Shape::mesh(mesh));
+}
+
+/// Give a level in dB with its sign, for a grid.
+fn db_text(db: f32) -> String {
+    if db == 0.0 {
+        "0".to_owned()
+    } else {
+        format!("{db:+.0}")
+    }
 }
 
 /// Fill the pixel columns of `rect` from the first to the second y position
@@ -549,6 +689,49 @@ mod tests {
     use egui::vec2;
 
     use super::*;
+
+    fn time_axes(seconds: f32, bend: f32) -> TimeAxes {
+        TimeAxes {
+            rect: Rect::from_min_size(pos2(10.0, 0.0), vec2(300.0, 60.0)),
+            seconds,
+            bend,
+            top_db: 0.0,
+            bottom_db: -60.0,
+        }
+    }
+
+    #[test]
+    fn a_time_axis_goes_both_ways_and_gives_short_times_more_room() {
+        for bend in [1.0, 0.5] {
+            let axes = time_axes(2.5, bend);
+            for seconds in [0.0, 0.01, 0.4, 2.5, 6.0] {
+                let back = axes.seconds_at(axes.x(seconds));
+                assert!((back - seconds).abs() < 1e-3, "{bend}: {seconds} {back}");
+            }
+            assert_eq!(axes.x(2.5), 310.0);
+            assert_eq!(axes.y(-30.0), 30.0);
+        }
+        assert!(time_axes(2.5, 0.5).x(0.01) > time_axes(2.5, 1.0).x(0.01) + 15.0);
+    }
+
+    #[test]
+    fn the_times_of_the_grid_are_round_and_not_too_near() {
+        let texts = |seconds: f32, bend: f32| -> Vec<String> {
+            let axes = time_axes(seconds, bend);
+            let times = axes.times(45.0);
+            let places: Vec<f32> = times.iter().map(|time| axes.x(*time)).collect();
+            assert!(places.windows(2).all(|x| x[1] - x[0] >= 45.0));
+            times.into_iter().map(time_text).collect()
+        };
+        assert_eq!(texts(2.0, 1.0), ["0.5 s", "1 s", "1.5 s", "2 s"]);
+        assert_eq!(
+            texts(0.3, 1.0),
+            ["50 ms", "0.1 s", "0.15 s", "0.2 s", "0.25 s", "0.3 s"]
+        );
+        for seconds in [0.5, 1.1, 2.5, 13.0, 38.0] {
+            assert!(texts(seconds, 0.5).len() >= 3, "{seconds}");
+        }
+    }
 
     fn axes() -> FrequencyAxes {
         FrequencyAxes {

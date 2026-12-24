@@ -1050,9 +1050,11 @@ struct Effect {
 
 impl Effect {
     fn new(kind: ModuleKind, rate: f32, params: &[f32]) -> Self {
-        use sounder_dsp::{Compressor, Echo, Ensemble, Eq, Phaser, Redux, Reverb, Saturator};
+        use sounder_dsp::{Compressor, Echo, Ensemble, Eq, Phaser, Redux, Saturator};
         let device: Box<dyn Device> = match kind {
-            ModuleKind::Reverb => Box::new(Reverb::new(rate, params)),
+            ModuleKind::Reverb => {
+                Box::new(sounder_dsp::effects::reverb::Classic::new(rate, params))
+            }
             ModuleKind::Echo => Box::new(Echo::new(rate, params)),
             ModuleKind::Chorus => Box::new(Ensemble::new(rate, params)),
             ModuleKind::Phaser => Box::new(Phaser::new(rate, params)),

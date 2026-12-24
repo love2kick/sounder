@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Small wood room",
+    state: Some("VHlwZSA9IDEKRGVjYXkgPSAwLjM1ClNpemUgPSAwLjI1ClByZS1kZWxheSA9IDAuMDAyCkRhbXBpbmcgPSAwLjQ1CkhpZ2ggZnJlcSA9IDUwMDAKTG93IGRlY2F5ID0gMC45CkRpZmZ1c2lvbiA9IDAuNgpNb2R1bGF0aW9uID0gMApCYWxhbmNlID0gLTAuMgpNaXggPSAwLjE1Cg=="),
+)

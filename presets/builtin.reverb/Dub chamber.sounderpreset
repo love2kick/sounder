@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.reverb",
+    name: "Dub chamber",
+    state: Some("VHlwZSA9IDIKRGVjYXkgPSA0ClNpemUgPSAwLjgKUHJlLWRlbGF5ID0gMC4wNgpEYW1waW5nID0gMC40CkxvdyBjdXQgPSAzMDAKSGlnaCBjdXQgPSAzNTAwCk1vZHVsYXRpb24gPSAwLjQKRHVja2luZyA9IDAuNApNaXggPSAxCg=="),
+)

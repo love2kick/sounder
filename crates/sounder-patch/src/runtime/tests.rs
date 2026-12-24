@@ -382,8 +382,8 @@ fn an_effect_module_is_the_sounder_effect() {
         g.connect_named(input, "R", reverb, "R").unwrap();
         (reverb, "L")
     });
-    let params = sounder_dsp::param::defaults(&sounder_dsp::effects::reverb::PARAMS);
-    let mut reference = sounder_dsp::Reverb::new(RATE, &params);
+    let params = sounder_dsp::param::defaults(&sounder_dsp::effects::reverb::CLASSIC_PARAMS);
+    let mut reference = sounder_dsp::effects::reverb::Classic::new(RATE, &params);
     let expected: Vec<f32> = input.iter().map(|x| reference.process(*x, *x).0).collect();
     assert_close(&run(&patch, &input), &expected, 1e-6);
 }

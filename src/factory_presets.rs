@@ -359,6 +359,7 @@ const DELAY: &[Preset] = &[
 
 /// The presets of the reverb.
 const REVERB: &[Preset] = &[
+    // The first 5 are older than the types: they are `Classic`.
     ("Init", &[]),
     (
         "Small room",
@@ -383,6 +384,139 @@ const REVERB: &[Preset] = &[
         ],
     ),
     ("Send (full wet)", &[("Size", 0.75), ("Mix", 1.0)]),
+    ("Hall", &[("Type", 2.0), ("Damping", 0.35)]),
+    (
+        "Vocal silk",
+        &[
+            ("Type", 3.0),
+            ("Decay", 1.4),
+            ("Size", 0.6),
+            ("Pre-delay", 0.04),
+            ("Damping", 0.3),
+            ("High freq", 7_000.0),
+            ("Low cut", 180.0),
+            ("Diffusion", 0.9),
+            ("Balance", 0.3),
+            ("Mix", 0.22),
+        ],
+    ),
+    (
+        "Drum room",
+        &[
+            ("Type", 1.0),
+            ("Decay", 0.5),
+            ("Size", 0.45),
+            ("Pre-delay", 0.005),
+            ("Damping", 0.4),
+            ("Low decay", 0.8),
+            ("Low cut", 90.0),
+            ("Modulation", 0.1),
+            ("Mix", 0.18),
+        ],
+    ),
+    (
+        "Snare plate",
+        &[
+            ("Type", 3.0),
+            ("Decay", 1.1),
+            ("Size", 0.5),
+            ("Pre-delay", 0.015),
+            ("Damping", 0.2),
+            ("Low cut", 250.0),
+            ("High cut", 11_000.0),
+            ("Diffusion", 1.0),
+            ("Mix", 0.25),
+        ],
+    ),
+    (
+        "Pad cathedral",
+        &[
+            ("Type", 2.0),
+            ("Decay", 7.0),
+            ("Size", 1.0),
+            ("Pre-delay", 0.03),
+            ("Damping", 0.55),
+            ("High freq", 4_500.0),
+            ("Low decay", 1.2),
+            ("Modulation", 0.6),
+            ("Balance", 0.6),
+            ("Mix", 0.45),
+        ],
+    ),
+    (
+        "Close ambience",
+        &[
+            ("Type", 4.0),
+            ("Decay", 0.3),
+            ("Size", 0.4),
+            ("Pre-delay", 0.0),
+            ("Balance", -0.5),
+            ("Damping", 0.3),
+            ("Modulation", 0.0),
+            ("Mix", 0.2),
+        ],
+    ),
+    (
+        "Small wood room",
+        &[
+            ("Type", 1.0),
+            ("Decay", 0.35),
+            ("Size", 0.25),
+            ("Pre-delay", 0.002),
+            ("Damping", 0.45),
+            ("High freq", 5_000.0),
+            ("Low decay", 0.9),
+            ("Diffusion", 0.6),
+            ("Modulation", 0.0),
+            ("Balance", -0.2),
+            ("Mix", 0.15),
+        ],
+    ),
+    (
+        "Kick rumble",
+        &[
+            ("Type", 2.0),
+            ("Decay", 2.8),
+            ("Size", 0.85),
+            ("Pre-delay", 0.0),
+            ("Damping", 0.0),
+            ("Low decay", 1.5),
+            ("Low freq", 150.0),
+            ("Low cut", 30.0),
+            ("High cut", 220.0),
+            ("Balance", 1.0),
+            ("Ducking", 0.8),
+            ("Modulation", 0.15),
+            ("Mix", 1.0),
+        ],
+    ),
+    (
+        "Dub chamber",
+        &[
+            ("Type", 2.0),
+            ("Decay", 4.0),
+            ("Size", 0.8),
+            ("Pre-delay", 0.06),
+            ("Damping", 0.4),
+            ("Low cut", 300.0),
+            ("High cut", 3_500.0),
+            ("Modulation", 0.4),
+            ("Ducking", 0.4),
+            ("Mix", 1.0),
+        ],
+    ),
+    (
+        "Frozen air",
+        &[
+            ("Type", 2.0),
+            ("Decay", 20.0),
+            ("Size", 0.9),
+            ("Damping", 0.25),
+            ("Modulation", 0.8),
+            ("Balance", 1.0),
+            ("Mix", 0.6),
+        ],
+    ),
 ];
 
 /// The presets of the filter.
@@ -1551,6 +1685,34 @@ fn each_built_in_device_has_presets_that_load() {
                 );
             }
         }
+    }
+}
+
+/// Each preset of the reverb gives a finite signal for a noise at -6 dB, and
+/// the older ones stay on the old sound. The new ones stay under +6 dB.
+#[test]
+fn the_reverb_presets_keep_the_level() {
+    use sounder_dsp::Device;
+    use sounder_dsp::effects::reverb::{FREEZE, PARAMS, TYPE};
+    for (n, (name, changes)) in REVERB.iter().enumerate() {
+        let mut values: Vec<f32> = PARAMS.iter().map(|info| info.default).collect();
+        for (param, value) in *changes {
+            let index = PARAMS.iter().position(|info| info.name == *param);
+            values[index.unwrap()] = *value;
+        }
+        assert_eq!(values[TYPE] == 0.0, n < 5, "{name}");
+        // A frozen empty tank is silent.
+        assert_eq!(values[FREEZE], 0.0, "{name}");
+        let mut device = sounder_dsp::Reverb::new(48_000.0, &values);
+        let (mut peak, mut seed) = (0.0_f32, 1_u32);
+        for _ in 0..96_000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let x = 0.5 * (seed as f32 / u32::MAX as f32 * 2.0 - 1.0);
+            let (left, right) = device.process(x, x);
+            assert!(left.is_finite() && right.is_finite(), "{name}");
+            peak = peak.max(left.abs()).max(right.abs());
+        }
+        assert!(peak > 0.02 && (n < 5 || peak < 2.0), "{name}: {peak}");
     }
 }
 

@@ -812,23 +812,8 @@ where
             }
             return Some(response);
         }
-        // Map mode: the controls with a MIDI target have a frame, a click starts their learn.
-        if let Some(learn) = learn.filter(|_| self.controller.map_mode()) {
-            let waiting = self.controller.learn_waiting() == Some(learn);
-            let color = if waiting {
-                super::theme::Palette::of_ui(ui).warning
-            } else {
-                egui::Color32::from_rgb(90, 150, 255)
-            };
-            ui.painter().rect_stroke(
-                response.rect.expand(1.0),
-                3.0,
-                egui::Stroke::new(1.5, color),
-                egui::StrokeKind::Outside,
-            );
-            if response.clicked() {
-                actions.push(Action::Learn(learn));
-            }
+        if let Some(learn) = learn {
+            self.map_mode(ui, &response, learn, actions);
         }
         let mapping = self.target.mapping;
         // The menu has its own popup id: the context menu of a response closes
@@ -866,6 +851,61 @@ where
                 }
             });
         Some(response)
+    }
+
+    /// Map mode: a control with a MIDI target has a frame, and a click starts
+    /// its learn. Give `true` in this mode.
+    fn map_mode(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        learn: LearnTarget,
+        actions: &mut Vec<Action>,
+    ) -> bool {
+        if !self.controller.map_mode() {
+            return false;
+        }
+        let waiting = self.controller.learn_waiting() == Some(learn);
+        let color = if waiting {
+            super::theme::Palette::of_ui(ui).warning
+        } else {
+            egui::Color32::from_rgb(90, 150, 255)
+        };
+        ui.painter().rect_stroke(
+            response.rect.expand(1.0),
+            3.0,
+            egui::Stroke::new(1.5, color),
+            egui::StrokeKind::Outside,
+        );
+        if response.clicked() {
+            actions.push(Action::Learn(learn));
+        }
+        true
+    }
+
+    /// Give a button of a panel the parts that the control of the parameter
+    /// `index` has: the menu with the learn and the automation, the frame of
+    /// the map mode, and the mark of an automation lane. Give `true` if a
+    /// click on the button does its own work.
+    pub fn attach(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        index: usize,
+        actions: &mut Vec<Action>,
+    ) -> bool {
+        let info = &self.infos[index];
+        let id = self.id_salt.with((index, "button", response.id));
+        let learn = (self.target.learn)(index);
+        let action = |value| (self.target.action)(index, value);
+        egui::Popup::context_menu(response)
+            .id(id)
+            .show(|ui| control_menu(ui, self.controller, id, info, learn, &action, actions));
+        let Some(learn) = learn else {
+            return true;
+        };
+        knob_link::mark(ui, response.rect, learn);
+        !self.map_mode(ui, response, learn, actions)
     }
 }
 

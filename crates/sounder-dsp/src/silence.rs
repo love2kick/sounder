@@ -54,8 +54,8 @@ pub fn process_or_skip(effect: &mut impl Device, left: &mut [f32], right: &mut [
 mod tests {
     use super::*;
     use crate::effects::{
-        chorus, compressor, distortion, echo, eq, filter, glue, overdrive, redux, saturator,
-        utility,
+        chorus, compressor, distortion, echo, eq, filter, glue, overdrive, redux, reverb,
+        saturator, utility,
     };
     use crate::param::defaults;
 
@@ -188,6 +188,17 @@ mod tests {
                 &with(&chorus::PARAMS, &[(chorus::FEEDBACK, 0.4)]),
             ))
         });
+        for kind in [reverb::Kind::Hall, reverb::Kind::Ambience] {
+            check(kind.name(), || {
+                let mut params = reverb::start_values();
+                params[reverb::TYPE] = kind.value();
+                params[reverb::DECAY] = 0.5;
+                params[reverb::MODULATION] = 1.0;
+                params[reverb::DUCKING] = 0.5;
+                params[reverb::LOW_CUT] = 80.0;
+                Box::new(reverb::Reverb::new(RATE, &params))
+            });
+        }
         check("echo", || {
             let changes = [(echo::SYNC, 0.0), (echo::TIME, 0.05), (echo::FEEDBACK, 0.2)];
             Box::new(echo::Echo::new(RATE, &with(&echo::PARAMS, &changes)))
