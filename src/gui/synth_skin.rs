@@ -522,29 +522,32 @@ pub fn apply<R>(ui: &mut Ui, skin: Option<&SynthSkin>, add: impl FnOnce(&mut Ui)
 mod tests {
     use super::super::theme::contrast;
     use super::*;
+    use crate::settings::Theme;
 
     /// The contrast rule: on the panel of each skin in the three themes, the
-    /// text (and the weak text of the high contrast theme) reaches 4.5:1,
+    /// text and the hints reach 4.5:1,
     /// the lines, the knob arcs and the text of the selected tabs 3:1, and
     /// the badge text 4.5:1 on the accent. It applies to the look of the
     /// window with each accent and to each synth with the look of another synth.
     #[test]
     fn each_skin_keeps_the_contrast_in_each_theme() {
-        for visuals in [
-            Visuals::dark(),
-            Visuals::light(),
-            super::super::theme::high_contrast_visuals(),
-        ] {
+        for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let visuals = super::super::theme::visuals(theme, Accent::Blue);
             let looks = ALL.into_iter().flat_map(|skin| {
                 let other = ALL.into_iter().map(move |look| with_look(skin, look));
                 other.chain(Accent::ALL.map(|accent| window_look(skin, accent)))
             });
             for skin in ALL.into_iter().copied().chain(looks) {
                 let skin = &skin;
-                let theme = super::super::theme::theme_of(&visuals);
                 let colors = SkinColors::of(skin, &visuals);
                 let checks = [
                     ("text on the panel", visuals.text_color(), colors.panel, 4.5),
+                    (
+                        "hint on the panel",
+                        visuals.weak_text_color(),
+                        colors.panel,
+                        4.5,
+                    ),
                     ("line on the panel", colors.line, colors.panel, 3.0),
                     ("knob arc on the panel", colors.fill, colors.panel, 3.0),
                     ("selected tab text", colors.line, colors.fill, 3.0),
@@ -556,14 +559,7 @@ mod tests {
                     ),
                     ("line on the rail", colors.line, colors.faint, 3.0),
                 ];
-                // The high contrast theme has no weak text under 4.5:1.
-                let weak = (theme == crate::settings::Theme::HighContrast).then_some((
-                    "weak text on the panel",
-                    visuals.weak_text_color(),
-                    colors.panel,
-                    4.5,
-                ));
-                for (what, a, b, least) in checks.into_iter().chain(weak) {
+                for (what, a, b, least) in checks {
                     let ratio = contrast(a, b);
                     assert!(
                         ratio >= least,

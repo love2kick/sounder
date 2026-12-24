@@ -936,7 +936,7 @@ where
             _ if self.hero == Some(Hero::OnePage) => ONE_PAGE_ROWS,
             _ => 2,
         };
-        // A wide step menu takes two columns (see `params::step_span`).
+        // A wide step menu takes more columns (see `params::step_span`).
         let spans: usize = params.iter().map(|&i| knobs.span(ui, i)).sum();
         let columns = spans.div_ceil(rows).clamp(1, MAX_COLUMNS);
         let names: Vec<&str> = params.iter().map(|&i| infos[i].name).collect();

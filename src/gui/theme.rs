@@ -3,8 +3,9 @@
 //!
 //! The views take their colors from [`Palette::of`], not from literals. The
 //! text tokens keep a WCAG contrast of 4.5:1 on their background in each
-//! theme (see the tests). Weak text (`RichText::weak`) is only for hints:
-//! a label that carries a value uses the `text` token. The synth panels
+//! theme (see the tests). Weak text (`RichText::weak`) has the `hint` token and
+//! is only for hints: a label that carries a value uses the `text` token. Lines
+//! and marks without a text use [`sounder_ui::widgets::dim_color`]. The synth panels
 //! have their own colors in `synth_skin.rs`.
 
 use eframe::egui::{self, Color32, Rgba, Stroke, Visuals};
@@ -57,6 +58,8 @@ pub struct Palette {
     pub text: Color32,
     /// The text that stands out (`visuals.strong_text_color()`).
     pub strong: Color32,
+    /// The text of hints: the weak text of egui (`visuals.weak_text_color()`).
+    pub hint: Color32,
     /// The width of the lines that the views paint, in points.
     pub line_width: f32,
     /// The fill of a stopped slot without a clip color.
@@ -131,6 +134,7 @@ const DARK: Palette = Palette {
     panel: Color32::PLACEHOLDER,
     text: Color32::PLACEHOLDER,
     strong: Color32::PLACEHOLDER,
+    hint: Color32::from_gray(139),
     line_width: 1.0,
     cell_stopped: Color32::from_gray(75),
     cell_queued: Color32::from_rgb(130, 115, 30),
@@ -187,6 +191,7 @@ const DARK: Palette = Palette {
 /// The light theme: light cells with black text.
 const LIGHT: Palette = Palette {
     theme: Theme::Light,
+    hint: Color32::from_gray(100),
     cell_stopped: Color32::from_gray(205),
     cell_queued: Color32::from_rgb(232, 212, 110),
     cell_playing: Color32::from_rgb(130, 205, 140),
@@ -241,6 +246,7 @@ const LIGHT: Palette = Palette {
 /// The high contrast theme: dark, with brighter text and lines.
 const HIGH_CONTRAST: Palette = Palette {
     theme: Theme::HighContrast,
+    hint: Color32::from_gray(185),
     line_width: HIGH_CONTRAST_STROKE,
     cell_stopped: Color32::from_gray(60),
     cell_queued: Color32::from_rgb(110, 95, 20),
@@ -399,6 +405,8 @@ impl Palette {
         let mut pairs = vec![
             ("text".to_owned(), self.text, self.panel),
             ("strong".to_owned(), self.strong, self.panel),
+            ("hint".to_owned(), self.hint, self.panel),
+            ("hint on a lane".to_owned(), self.hint, self.lane),
             ("warning".to_owned(), self.warning, self.panel),
             ("error".to_owned(), self.error, self.panel),
             ("ok".to_owned(), self.ok, self.panel),
@@ -439,6 +447,7 @@ impl Palette {
             let back = self.group_fill(index, GROUP_BACK);
             pairs.push((format!("text in group color {index}"), self.text, back));
             pairs.push((format!("strong in group color {index}"), self.strong, back));
+            pairs.push((format!("hint in group color {index}"), self.hint, back));
         }
         pairs
     }
@@ -470,14 +479,15 @@ pub fn palette_color(index: u8) -> Color32 {
 }
 
 /// Give the egui visuals of the high contrast theme: a black panel, bright
-/// text, weak text that keeps 4.5:1 and lines of 1.5 points.
-pub fn high_contrast_visuals() -> Visuals {
+/// text and lines of 1.5 points.
+fn high_contrast_visuals() -> Visuals {
     let mut visuals = Visuals::dark();
     visuals.panel_fill = Color32::from_gray(10);
     visuals.window_fill = Color32::from_gray(14);
     visuals.extreme_bg_color = Color32::BLACK;
     visuals.faint_bg_color = Color32::from_gray(24);
-    visuals.weak_text_color = Some(Color32::from_gray(185));
+    // The lines and marks of `sounder_ui::widgets::dim_color` keep a high contrast too.
+    visuals.weak_text_alpha = 0.78;
     visuals.window_stroke = Stroke::new(HIGH_CONTRAST_STROKE, Color32::from_gray(170));
     visuals.selection.stroke.width = HIGH_CONTRAST_STROKE;
     let widgets = &mut visuals.widgets;
@@ -530,9 +540,9 @@ fn use_accent(visuals: &mut Visuals, accent: Accent) {
     }
 }
 
-/// Give the egui visuals of `theme` with `accent`. The warning and error texts
-/// of egui widgets get the `warning` and `error` tokens: egui's own colors are
-/// under 4.5:1 (red on dark grey, orange on white).
+/// Give the egui visuals of `theme` with `accent`. The weak, warning and error texts
+/// of egui widgets get the `hint`, `warning` and `error` tokens: egui's own colors are
+/// under 4.5:1 (weak and red text on dark grey, orange on white).
 pub fn visuals(theme: Theme, accent: Accent) -> Visuals {
     let mut visuals = match theme {
         Theme::Dark => Visuals::dark(),
@@ -540,6 +550,7 @@ pub fn visuals(theme: Theme, accent: Accent) -> Visuals {
         Theme::HighContrast => high_contrast_visuals(),
     };
     let tokens = base(theme);
+    visuals.weak_text_color = Some(tokens.hint);
     visuals.warn_fg_color = tokens.warning;
     visuals.error_fg_color = tokens.error;
     use_accent(&mut visuals, accent);
@@ -601,9 +612,9 @@ mod tests {
         )
     }
 
-    /// The contrast rule (U-8): each text token reaches 4.5:1 on its
-    /// background in each theme, and the weak text of the high contrast
-    /// theme too.
+    /// The contrast rule (U-8, RP-6): each text token reaches 4.5:1 on its
+    /// background in each theme, also the hints. A disabled hint, a disabled
+    /// text and a dim line look weaker than a hint.
     #[test]
     fn each_text_token_keeps_4_5_to_1_in_each_theme() {
         for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
@@ -618,10 +629,24 @@ mod tests {
                 palette.text,
                 visuals.window_fill,
             ));
-            if theme == Theme::HighContrast {
-                for back in [visuals.panel_fill, visuals.window_fill] {
-                    pairs.push(("weak text".to_owned(), visuals.weak_text_color(), back));
-                }
+            assert_eq!(visuals.weak_text_color(), palette.hint);
+            let striped = over(visuals.faint_bg_color, visuals.panel_fill);
+            for (place, back) in [
+                ("a window", visuals.window_fill),
+                ("a text field", visuals.extreme_bg_color),
+                ("a striped row", striped),
+            ] {
+                pairs.push((format!("hint on {place}"), palette.hint, back));
+            }
+            let panel = palette.panel;
+            let hint = contrast(palette.hint, panel);
+            for (what, color) in [
+                ("disabled hint", visuals.disable(palette.hint)),
+                ("disabled text", visuals.disable(palette.text)),
+                ("dim line", sounder_ui::widgets::dim_color(&visuals)),
+            ] {
+                let ratio = contrast(over(color, panel), panel);
+                assert!(ratio <= hint, "{theme:?}: {what} {ratio:.2} > {hint:.2}");
             }
             for (what, text, back) in pairs {
                 let ratio = contrast(over(text, back), back);

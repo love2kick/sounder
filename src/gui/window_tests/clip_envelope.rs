@@ -179,7 +179,7 @@ fn the_window_fits_in_each_theme() {
     }
 }
 
-/// The open pane costs little time in a frame, also with 640 parameters.
+/// The open pane and its open list cost little time in a frame, also with 640 parameters.
 /// Run: `cargo test --release -- --ignored clip_envelope_frame --nocapture`.
 #[test]
 #[ignore = "a timing test: cargo test --release -- --ignored clip_envelope_frame"]
@@ -196,6 +196,15 @@ fn clip_envelope_frame_time() {
         }
         open_pane(&mut harness, a);
         let open = mean_ui_ms(&mut harness);
+        open_chooser(&mut harness);
+        let list = mean_ui_ms(&mut harness);
+        type_text(&mut harness, "knob");
+        let search = mean_ui_ms(&mut harness);
+        println!("plugin target {plugin_target}: list {list:.3} ms, search {search:.3} ms");
+        assert!(list - open < 0.5 && search - open < 0.5);
+        press_key(&mut harness, Key::Escape, Modifiers::NONE);
+        frames(&mut harness, 2);
+        assert!(!chooser_open(&harness));
         click_label(&mut harness, "Envelope");
         let without = mean_ui_ms(&mut harness);
         println!("plugin target {plugin_target}: pane {open:.3} ms, without {without:.3} ms");

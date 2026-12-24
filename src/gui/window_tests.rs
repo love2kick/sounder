@@ -48,6 +48,7 @@ mod pad_mutes;
 #[cfg(target_os = "linux")]
 mod plugin_windows;
 mod record_target;
+mod repairs;
 mod reverb_panel;
 mod settings_tabs;
 mod shapers;
@@ -2008,7 +2009,7 @@ fn the_devices_tab_follows_the_track_of_the_selected_clip() {
     );
 }
 
-/// W-027: a toast shows above the info view and the status bar, not over their texts.
+/// W-027: a toast shows in the view: above the detail area, the info view and the status bar.
 #[test]
 fn a_toast_shows_above_the_status_bar() {
     let mut harness = window();
@@ -2023,11 +2024,11 @@ fn a_toast_shows_above_the_status_bar() {
         .filter(|(text, _)| text.contains("A test notice"))
         .map(|(_, rect)| rect)
         .collect();
-    let bottom = harness.state().bottom_top;
+    let bottom = harness.state().layout_rects.0.bottom();
     assert_eq!(texts.len(), 2, "{texts:?}");
     assert!(
         texts.iter().any(|rect| rect.bottom() <= bottom),
-        "{texts:?} over the bottom bars at {bottom}"
+        "{texts:?} under the view at {bottom}"
     );
 }
 

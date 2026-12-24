@@ -146,7 +146,7 @@ pub fn strip(
             painter.rect_stroke(
                 rect,
                 2.0,
-                Stroke::new(if beat { 1.0 } else { 0.5 }, visuals.weak_text_color()),
+                Stroke::new(if beat { 1.0 } else { 0.5 }, sounder_ui::widgets::dim_color(visuals)),
                 StrokeKind::Inside,
             );
             if !rest && step.note != 0 {
@@ -377,10 +377,10 @@ fn step_column(
     painter.hline(
         note_rect.x_range(),
         y_of(0.0),
-        Stroke::new(0.5, visuals.weak_text_color()),
+        Stroke::new(0.5, sounder_ui::widgets::dim_color(visuals)),
     );
     let note_color = if rest {
-        visuals.weak_text_color()
+        sounder_ui::widgets::dim_color(visuals)
     } else {
         color
     };
@@ -422,7 +422,7 @@ fn step_column(
     painter.rect_stroke(
         gate_rect,
         1.0,
-        Stroke::new(0.5, visuals.weak_text_color()),
+        Stroke::new(0.5, sounder_ui::widgets::dim_color(visuals)),
         StrokeKind::Inside,
     );
     let height = velocity_rect.height() * step.velocity;

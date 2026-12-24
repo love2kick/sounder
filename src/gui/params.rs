@@ -22,7 +22,8 @@
 //! shape changes the parameters (see [`sounder_ui::graphs::envelope_editor`]).
 
 use eframe::egui::{
-    self, Align, ComboBox, Id, Key, Layout, Response, RichText, Sense, TextEdit, Ui, UiBuilder,
+    self, Align, AtomExt, ComboBox, Id, Key, Layout, Response, RichText, Sense, TextEdit, Ui,
+    UiBuilder,
 };
 use sounder_dsp::ParamInfo;
 use sounder_engine::DeviceId;
@@ -507,7 +508,7 @@ where
         self.look.scale
     }
 
-    /// Give the number of knob columns (1 or 2) of parameter `index` (see [`step_span`]).
+    /// Give the number of knob columns of parameter `index` (see [`step_span`]).
     pub fn span(&self, ui: &Ui, index: usize) -> usize {
         match self.infos.get(index) {
             Some(info) if !self.look.narrow_steps => step_span(ui, info, self.look.scale),
@@ -624,7 +625,7 @@ where
     }
 
     /// Show the controls `params` in rows of `columns` knob columns, `gap`
-    /// points apart. `show` shows one control. A wide step menu takes two
+    /// points apart. `show` shows one control. A wide step menu takes more
     /// columns (see [`step_span`]): the rows get more columns, so that the
     /// number of rows stays the same.
     pub fn rows(
@@ -1033,30 +1034,31 @@ fn stepped(
     };
     cell(ui, size, &label, |ui| {
         let width = size.x - 4.0;
-        ComboBox::from_id_salt(id)
-            .width(width)
-            .truncate()
-            .selected_text({
-                let text_width = step_text_width(ui, width);
-                let size = step_font_size(ui, info.steps, text_width);
-                fit_step_text(ui, &info.format(value), text_width, size)
-            })
-            .show_ui(ui, |ui| {
-                for (n, step_name) in info.steps.iter().enumerate() {
-                    if ui.selectable_value(&mut step, n, *step_name).changed() {
-                        actions.push(action(n as f32));
+        // The own area keeps the width: a cut name does not make the menu wider.
+        ui.scope(|ui| {
+            ui.set_max_width(width);
+            let text_width = step_text_width(ui, width);
+            let font_size = step_font_size(ui, info.steps, text_width);
+            let text = fit_step_text(ui, &info.format(value), text_width, font_size);
+            ComboBox::from_id_salt(id)
+                .width(width)
+                .truncate()
+                .selected_text(text.atom_shrink(true))
+                .show_ui(ui, |ui| {
+                    for (n, step_name) in info.steps.iter().enumerate() {
+                        if ui.selectable_value(&mut step, n, *step_name).changed() {
+                            actions.push(action(n as f32));
+                        }
                     }
-                }
-            })
-            .response
-            // The hover text is also the name of the menu for screen readers
-            // and the window tools: it must be there in each frame.
-            .hint(format!("{}: {}", info.name, info.format(value)))
+                })
+                .response
+                // The hover text is also the name of the menu for screen readers
+                // and the window tools: it must be there in each frame.
+                .hint(format!("{}: {}", info.name, info.format(value)))
+        })
+        .inner
     })
 }
-
-/// The height of a switch in points.
-const SWITCH_HEIGHT: f32 = 14.0;
 
 /// The most steps that a skin with switches shows as switches.
 const MAX_SWITCHES: usize = 4;
@@ -1072,7 +1074,7 @@ fn switch_width(info: &ParamInfo, size: egui::Vec2) -> (usize, f32) {
 /// fewer steps whose names fit their switch at the smallest font size.
 fn switches_fit(ui: &Ui, info: &ParamInfo, size: egui::Vec2) -> bool {
     let (_, width) = switch_width(info, size);
-    let font = egui::FontId::proportional(STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1]);
+    let font = egui::FontId::proportional(SMALLEST_STEP_FONT);
     info.steps.len() <= MAX_SWITCHES
         && info.steps.iter().all(|step| {
             let galley =
@@ -1096,11 +1098,12 @@ fn switches(
     let step = value.max(0.0).round() as usize;
     let (columns, width) = switch_width(info, size);
     let font_size = step_font_size(ui, info.steps, width - 2.0);
+    let height = step_font_sizes(ui)[0] + 2.0;
     cell(ui, size, name, |ui| {
         let spacing = ui.spacing_mut();
         spacing.item_spacing = egui::vec2(2.0, 1.0);
         spacing.button_padding = egui::vec2(1.0, 0.0);
-        spacing.interact_size.y = SWITCH_HEIGHT;
+        spacing.interact_size.y = height;
         let mut all: Option<Response> = None;
         for (row, names) in info.steps.chunks(columns).enumerate() {
             ui.horizontal(|ui| {
@@ -1109,10 +1112,7 @@ fn switches(
                     let n = row * columns + column;
                     let text = fit_step_text(ui, step_name, width - 2.0, font_size);
                     let response = ui
-                        .add_sized(
-                            [width, SWITCH_HEIGHT],
-                            egui::Button::selectable(n == step, text),
-                        )
+                        .add_sized([width, height], egui::Button::selectable(n == step, text))
                         .hint(format!("{}: {step_name}", info.name));
                     if response.clicked() && n != step {
                         actions.push(action(n as f32));
@@ -1138,19 +1138,21 @@ fn step_text_width(ui: &Ui, width: f32) -> f32 {
 /// The space between two knob cells of a row in points.
 const CELL_GAP: f32 = 4.0;
 
-/// Give the number of knob columns (1 or 2) of the control of `info` in
-/// knob cells of `scale`: a step menu takes two when its longest step name
-/// does not fit into one column at the smallest font size.
+/// The most knob columns of a step menu: the longest names (the algorithms of FM6) need three.
+const MAX_STEP_SPAN: usize = 3;
+
+/// Give the number of knob columns (1 to [`MAX_STEP_SPAN`]) of the control of `info`
+/// in knob cells of `scale`: a step menu takes the columns that its longest step name
+/// needs at the smallest size of [`step_font_sizes`].
 pub fn step_span(ui: &Ui, info: &ParamInfo, scale: f32) -> usize {
-    let width = step_text_width(ui, KNOB_CELL.x * scale - 4.0);
-    let font = egui::FontId::proportional(STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1]);
-    let wide = info.steps.iter().any(|step| {
-        let galley =
-            ui.painter()
-                .layout_no_wrap((*step).to_owned(), font.clone(), egui::Color32::WHITE);
-        galley.size().x > width
-    });
-    if wide { 2 } else { 1 }
+    let [.., smallest] = step_font_sizes(ui);
+    (1..MAX_STEP_SPAN)
+        .find(|&span| {
+            let width = step_text_width(ui, cell_size(span, scale).x - 4.0);
+            let fits = |step: &&str| step_fits(ui, step, smallest, width);
+            info.steps.iter().all(fits)
+        })
+        .unwrap_or(MAX_STEP_SPAN)
 }
 
 /// Give the size of a knob cell of `scale` that takes `span` knob columns.
@@ -1160,8 +1162,16 @@ fn cell_size(span: usize, scale: f32) -> egui::Vec2 {
     egui::vec2(cell.x * span + CELL_GAP * (span - 1.0), cell.y)
 }
 
-/// The font sizes that a step menu tries, the largest first.
-const STEP_FONT_SIZES: [f32; 3] = [12.0, 11.0, 10.0];
+/// The smallest font size of a step name, also with "Larger text": a name that fits is
+/// better than a larger one with `…`.
+const SMALLEST_STEP_FONT: f32 = 10.0;
+
+/// Give the font sizes that a step menu tries, the largest first (12, 11 and 10 points
+/// at the default text size). They follow "Larger text".
+fn step_font_sizes(ui: &Ui) -> [f32; 3] {
+    let small = super::small_font(ui.style()).size;
+    [small + 3.0, small + 2.0, small + 1.0]
+}
 
 /// Tell if `text` at the font `size` fits into `width` points.
 fn step_fits(ui: &Ui, text: &str, size: f32, width: f32) -> bool {
@@ -1174,16 +1184,22 @@ fn step_fits(ui: &Ui, text: &str, size: f32, width: f32) -> bool {
 }
 
 /// Give the font size of the step names of a parameter in `width` points:
-/// the largest of [`STEP_FONT_SIZES`] at which each name, or its short form,
-/// fits. One size for all values: the text does not change its size when
-/// the value changes. The window keeps the result for each list and width.
+/// the largest of [`step_font_sizes`] at which each name, or its short form,
+/// fits, else [`SMALLEST_STEP_FONT`]. One size for all values: the text does not
+/// change its size when the value changes. The window keeps the result for each list,
+/// width and text size.
 fn step_font_size(ui: &Ui, steps: &'static [&'static str], width: f32) -> f32 {
-    let smallest = STEP_FONT_SIZES[STEP_FONT_SIZES.len() - 1];
-    let id = Id::unique(("step font size", steps.as_ptr() as usize, width.to_bits()));
+    let sizes = step_font_sizes(ui);
+    let id = Id::unique((
+        "step font size",
+        steps.as_ptr() as usize,
+        width.to_bits(),
+        sizes[0].to_bits(),
+    ));
     if let Some(size) = ui.data(|d| d.get_temp::<f32>(id)) {
         return size;
     }
-    let size = STEP_FONT_SIZES
+    let size = sizes
         .into_iter()
         .find(|&size| {
             steps.iter().all(|step| {
@@ -1191,7 +1207,7 @@ fn step_font_size(ui: &Ui, steps: &'static [&'static str], width: f32) -> f32 {
                     || step_fits(ui, &abbreviate_step(step), size, width)
             })
         })
-        .unwrap_or(smallest);
+        .unwrap_or(SMALLEST_STEP_FONT);
     ui.data_mut(|d| d.insert_temp(id, size));
     size
 }
@@ -1223,8 +1239,11 @@ fn abbreviate_step(text: &str) -> String {
             "dotted" => short.push('d'),
             "triplet" => short.push('t'),
             _ => {
+                // Only a word is clear without its end: "6>5>4" is not "6>5".
+                let word_only = word.chars().all(char::is_alphabetic);
+                let length = if word_only { 3 } else { word.len() };
                 short.push(' ');
-                short.extend(word.chars().take(3));
+                short.extend(word.chars().take(length));
             }
         }
     }
@@ -1585,6 +1604,14 @@ mod tests {
     const OSC2_LEVEL: ParamInfo = ParamInfo::linear("Osc 2 level", -48.0, 0.0, 0.0, Unit::Decibels);
 
     #[test]
+    fn a_short_step_name_keeps_its_meaning() {
+        assert_eq!(abbreviate_step("1/8 dotted"), "1/8d");
+        assert_eq!(abbreviate_step("Sample and hold"), "Sample and hol");
+        let algorithm = "10: 3>2>1 5>4 6>4 fb3";
+        assert_eq!(abbreviate_step(algorithm), algorithm);
+    }
+
+    #[test]
     fn a_step_menu_has_one_font_size_for_all_values() {
         const SHORT: &[&str] = &["Saw", "Square"];
         const MIXED: &[&str] = &["Saw", "Square", "Supersaw"];
@@ -1593,11 +1620,11 @@ mod tests {
             // "Supersaw" fits at 10 points only (and its short form is the same).
             let width = (10..=200)
                 .map(|w| w as f32)
-                .find(|&w| step_fits(ui, "Supersaw", STEP_FONT_SIZES[2], w))
+                .find(|&w| step_fits(ui, "Supersaw", step_font_sizes(ui)[2], w))
                 .unwrap();
-            assert_eq!(step_font_size(ui, SHORT, width), STEP_FONT_SIZES[0]);
+            assert_eq!(step_font_size(ui, SHORT, width), step_font_sizes(ui)[0]);
             // A long name sets a smaller size for each value of its parameter.
-            assert_eq!(step_font_size(ui, MIXED, width), STEP_FONT_SIZES[2]);
+            assert_eq!(step_font_size(ui, MIXED, width), step_font_sizes(ui)[2]);
         });
         output.textures_delta.clear();
     }

@@ -149,9 +149,9 @@ monitor of the start. The browser window does the same.
   controls keep their size.
 - Settings → Appearance has three themes: "Dark", "Light" and "High contrast". The
   high contrast theme has a black background, white text, frames on all
-  buttons and lines of 1.5 points. In each theme, labels and values have a
-  contrast of 4.5:1 or more on their background. Grey (weak) text is only for
-  hints. The light theme has light slots, pads, steps and meters with black
+  buttons and lines of 1.5 points. In each theme, labels, values and grey hints
+  have a contrast of 4.5:1 or more on their background. Grey (weak) text is only
+  for hints. The light theme has light slots, pads, steps and meters with black
   text.
 - The thin lines between the parts of the window pulse with the music while it
   plays. View → "Moving lines" turns them off or on. The command palette has the
@@ -429,7 +429,7 @@ The list has these commands:
 
 ### Messages and toasts
 
-A toast is a short message at the bottom right of the window. It tells the
+A toast is a short message in the view, above the device panel. It tells the
 result of an action: a quantize ("Quantize: 12 notes moved"), a capture, a
 put on the timeline, a saved preset or kit, an export, an imported MIDI file,
 or an error. Errors are red and stay longer.
@@ -442,7 +442,10 @@ Where the toast shows:
 
 - If you clicked a button or a menu item, the toast shows next to it. An error
   also puts a red frame around the button for half a second.
-- If the action came from a key or a drop, the toast shows at the bottom right.
+- If the action came from a key or a drop, the toast shows at the bottom right of
+  the view.
+- A toast stays in the view. It never covers the device panel, the transport or the
+  status bar. In a small window, a long text scrolls in the toast.
 
 Help for actions that do nothing:
 
@@ -469,8 +472,8 @@ block size, the hover text gives the device, the format and the channels), the
 CPU load, the underruns, the computer keyboard ("Keys"), the current tool, the
 selected object, and the buttons for the windows.
 
-A short message (a toast) shows at the bottom right, above the info view and
-the status bar. It never covers their texts.
+A short message (a toast) shows in the view, above the device panel, the info view
+and the status bar. It never covers them.
 
 - The current tool shows in yellow: "Draw", "Step input", "MIDI learn: move a
   controller" or "Key map: press a key".
@@ -5517,7 +5520,7 @@ Tab "Appearance":
 
 | Setting                  | Function                                                       |
 |--------------------------|----------------------------------------------------------------|
-| Theme                    | A click on a picture selects Dark, Light or High contrast (black background, white text, 1.5-point lines, no grey text under 4.5:1). |
+| Theme                    | A click on a picture selects Dark, Light or High contrast (black background, white text, 1.5-point lines). |
 | Accent color             | The color of the selections, the lines of the displays and the links: Blue (default), Teal, Green, Amber, Pink or Violet. Each color has a contrast of 4.5:1 in the three themes. |
 | Moving lines             | The lines between the parts of the window move with the music: "Off", "Pulse" (default), "Breathing" or "Strobe", with a preview. See [Moving lines](#moving-lines). |
 | Synth panels             | "Own look of each synth" (default): each synth has its colors and its knobs. The menu of a synth gives it the colors and the knobs of another synth. The controls keep their places. "The look of the window": all synth panels have the background and the accent color of the window. |

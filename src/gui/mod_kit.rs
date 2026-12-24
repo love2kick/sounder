@@ -827,7 +827,7 @@ fn env_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Actio
     let x = rect.left() + rect.width() * (hold + sustain) / total;
     painter.line_segment(
         [pos2(x, rect.top()), pos2(x, rect.bottom())],
-        Stroke::new(1.0, ui.visuals().weak_text_color()),
+        Stroke::new(1.0, sounder_ui::widgets::dim_color(ui.visuals())),
     );
     ui.horizontal_wrapped(|ui| {
         let fields: [(&str, f32, f32, &str); 9] = [

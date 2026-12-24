@@ -2369,7 +2369,7 @@ fn empty_slot(
         mark.gamma_multiply(FAINT)
     };
     paint_mark(ui, rect, "■", mark);
-    let ink = empty_ink(ui.visuals());
+    let ink = ui.visuals().weak_text_color();
     let word = middle(select.rect).with_max_x(select.rect.right() + ADD_GAP);
     paint_text(ui, word, small_job(ui, kind, ink));
     if let Some(add) = &add
@@ -2398,18 +2398,6 @@ fn empty_slot(
     let whole = stop.union(select);
     let whole = add.into_iter().fold(whole, |whole, add| whole.union(add));
     (press, whole)
-}
-
-/// The color of the word "Empty": the weak text of the theme if it has the contrast of a
-/// text (4.5:1), else the text color. The word tells the content of the cell, it is no hint.
-pub(super) fn empty_ink(visuals: &egui::Visuals) -> Color32 {
-    let plate = visuals.panel_fill.blend(visuals.faint_bg_color);
-    let weak = visuals.weak_text_color();
-    if super::theme::contrast(plate.blend(weak), plate) >= 4.5 {
-        weak
-    } else {
-        visuals.text_color()
-    }
 }
 
 /// Give the text of the button that fills an empty slot.

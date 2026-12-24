@@ -157,7 +157,7 @@ fn graph(ui: &mut Ui, track: TrackId, shown: &Shown) {
             pos2(rect.left() + 8.0, out_y),
             pos2(rect.right() - 8.0, out_y),
         ],
-        Stroke::new(1.5, visuals.weak_text_color()),
+        Stroke::new(1.5, sounder_ui::widgets::dim_color(visuals)),
     );
     for (op, place) in places.iter().enumerate() {
         let Some(at) = *place else { continue };

@@ -247,7 +247,10 @@ fn zone_map(
             painter.vline(
                 x,
                 map_rect.y_range(),
-                Stroke::new(0.5, visuals.weak_text_color().gamma_multiply(0.4)),
+                Stroke::new(
+                    0.5,
+                    sounder_ui::widgets::dim_color(&visuals).gamma_multiply(0.4),
+                ),
             );
             painter.text(
                 pos2(x + 2.0, map_rect.bottom() - 1.0),

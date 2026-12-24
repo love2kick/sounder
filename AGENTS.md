@@ -176,7 +176,8 @@ measurements. Details are in [docs/development.md](docs/development.md#checks).
   `wait_for` (frames and time), not with a fixed frame count.
 - Take colors from the theme tokens (`Palette::of` in `src/gui/theme.rs`),
   not from literals. Text tokens keep a contrast of 4.5:1 in the dark, light
-  and high contrast themes. Weak text is only for hints.
+  and high contrast themes, also weak text (the `hint` token). Weak text is only
+  for hints. Quiet lines and marks use `sounder_ui::widgets::dim_color`.
 - The synth panels take their colors from their skin (`src/gui/synth_skin.rs`).
 - The arm, mute and solo buttons and the small track sliders come from
   `src/gui/track_controls.rs` in all views.

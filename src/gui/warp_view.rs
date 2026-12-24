@@ -254,7 +254,7 @@ pub fn show(
         let quarters = ((beat - origin) / quarter).round();
         let on_bar = ((quarters * quarter) / bar).fract().abs() < 1e-6;
         let color = if on_bar {
-            ui.visuals().weak_text_color()
+            sounder_ui::widgets::dim_color(ui.visuals())
         } else {
             ui.visuals().faint_bg_color
         };

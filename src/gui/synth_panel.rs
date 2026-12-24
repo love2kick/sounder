@@ -694,7 +694,7 @@ where
         };
         let visuals = ui.visuals();
         let grid = egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
-        let band = egui::Stroke::new(1.0, visuals.weak_text_color());
+        let band = egui::Stroke::new(1.0, sounder_ui::widgets::dim_color(visuals));
         let center = egui::Stroke::new(1.0, visuals.widgets.active.bg_stroke.color);
         let bands = sounder_dsp::filter::DrawnCoefficients::new(
             1_000.0,

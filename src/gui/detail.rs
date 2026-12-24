@@ -23,6 +23,10 @@ use crate::settings::{
 /// The smallest height of the open detail area in points.
 const MIN_PANEL_HEIGHT: f32 = 120.0;
 
+/// The height above the detail area that stays free for the view tabs and the view, in
+/// points: a message of one line fits between them and the detail area.
+const VIEW_ROOM: f32 = 80.0;
+
 /// The height of the bar of the hidden detail area in points.
 pub(super) const BAR_HEIGHT: f32 = 22.0;
 
@@ -193,7 +197,10 @@ impl SounderApp {
         actions: &mut Vec<Action>,
     ) -> Rect {
         let ctx = ui.ctx().clone();
-        let max = ctx.content_rect().height() * MAX_PANEL_PART;
+        // The view keeps the room for its tabs and a message, also in a small window.
+        let max = (ctx.content_rect().height() * MAX_PANEL_PART)
+            .min(ui.available_height() - VIEW_ROOM)
+            .max(MIN_PANEL_HEIGHT);
         let mut panel = egui::Panel::bottom("devices")
             .resizable(true)
             .default_size(state.height)

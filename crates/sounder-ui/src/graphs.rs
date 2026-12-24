@@ -147,7 +147,7 @@ impl FrequencyPlot<'_> {
             if self.before {
                 // Where the curve is under the picture, almost nothing comes through:
                 // the level before the device is not known, and the line has a gap.
-                let stroke = Stroke::new(1.0, visuals.weak_text_color());
+                let stroke = Stroke::new(1.0, crate::widgets::dim_color(visuals));
                 let before: Vec<Option<Pos2>> = (levels.iter().zip(&points).enumerate())
                     .map(|(n, (level, (_, gain)))| {
                         let known = *level > SPECTRUM_FLOOR_DB && *gain >= self.range_db.1;
@@ -623,7 +623,7 @@ pub fn cycle_with(
             .collect()
     };
     if !ghost.is_empty() {
-        let color = visuals.weak_text_color().gamma_multiply(0.6);
+        let color = crate::widgets::dim_color(visuals).gamma_multiply(0.6);
         painter.add(Shape::line(line(ghost), Stroke::new(1.0, color)));
     }
     if samples.is_empty() {

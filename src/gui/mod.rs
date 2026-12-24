@@ -165,6 +165,15 @@ const ERROR_NOTE_WIDTH: f32 = 90.0;
 /// The seconds of the red frame around the widget of an error.
 const FLASH_SECONDS: f64 = 0.5;
 
+/// The space between a toast and the edges of the view, in points.
+const TOAST_MARGIN: f32 = 6.0;
+
+/// The largest width of the text of a toast, in points.
+const TOAST_WIDTH: f32 = 420.0;
+
+/// The room for the buttons of a toast beside its text, in points.
+const TOAST_BUTTONS: f32 = 90.0;
+
 /// The seconds that a toast with information stays.
 const INFO_TOAST_SECONDS: f64 = 4.0;
 
@@ -432,7 +441,7 @@ struct StatusNote {
     until: f64,
 }
 
-/// A short message at the bottom right for some seconds.
+/// A short message in the view for some seconds.
 #[derive(Debug, Clone)]
 struct Toast {
     text: String,
@@ -447,7 +456,7 @@ struct Toast {
     /// The time when the toast goes away, set in its first frame.
     until: Option<f64>,
     /// The widget that the action came from, set in the first frame: the toast
-    /// shows next to it. `None`: the toast shows at the bottom right.
+    /// shows next to it. `None`: the toast shows at the bottom right of the view.
     near: Option<egui::Rect>,
 }
 
@@ -483,9 +492,6 @@ struct SounderApp {
     window_focus: Option<&'static str>,
     /// The floating windows that were open in the last frame.
     open_windows: Vec<&'static str>,
-    /// The top of the info view and the status bar in the last frame: the
-    /// toasts show above it.
-    bottom_top: f32,
     /// Tells if Ctrl+C or Ctrl+X came in this frame: the frame then puts a
     /// text on the system clipboard, so the next Ctrl+V comes as a key.
     copy_key: bool,
@@ -676,7 +682,6 @@ impl SounderApp {
             #[cfg(test)]
             layout_rects: (egui::Rect::NOTHING, egui::Rect::NOTHING),
             menu_keys: Vec::new(),
-            bottom_top: 800.0,
             window_focus: None,
             open_windows: Vec::new(),
             copy_key: false,
@@ -3074,13 +3079,15 @@ impl SounderApp {
         }
     }
 
-    /// Show the toast next to the widget of its action, or at the bottom right.
-    /// The "Open" link opens its clip, the "Undo" button takes back its edit. A click on
-    /// a toast without them opens
-    /// the messages. An error gets a red frame around its widget for a short time.
+    /// Show the toast in the `view`, next to the widget of its action or at the bottom
+    /// right. It never leaves the view, so it covers no device panel, transport or status
+    /// bar. The "Open" link opens its clip, the "Undo" button takes back its edit. A click
+    /// on a toast without them opens the messages. An error gets a red frame around its
+    /// widget for a short time.
     fn toast_area(
         &mut self,
         ctx: &egui::Context,
+        view: egui::Rect,
         controller: &Controller,
         actions: &mut Vec<Action>,
     ) {
@@ -3117,31 +3124,35 @@ impl SounderApp {
         let toast = toast.clone();
         let mut close = false;
         let mut open_log = false;
-        let area = egui::Area::new(egui::Id::unique("toast")).order(Order::Foreground);
-        let area = match toast.near {
-            Some(rect) => {
-                let (pivot, position) = toast_place(rect, ctx.content_rect());
-                area.pivot(pivot).fixed_pos(position).constrain(true)
-            }
-            // Above the info view and the status bar: never over their texts.
-            None => area.pivot(egui::Align2::RIGHT_BOTTOM).fixed_pos(egui::pos2(
-                ctx.content_rect().right() - 12.0,
-                self.bottom_top - 6.0,
-            )),
+        let room = view.shrink(TOAST_MARGIN);
+        let (pivot, position) = match toast.near {
+            Some(rect) => toast_place(rect, room),
+            None => (egui::Align2::RIGHT_BOTTOM, room.right_bottom()),
         };
+        let area = egui::Area::new(egui::Id::unique("toast"))
+            .order(Order::Foreground)
+            .pivot(pivot)
+            .fixed_pos(position)
+            .constrain_to(room);
         area.show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(420.0);
-                ui.horizontal(|ui| {
+            let frame = egui::Frame::popup(ui.style());
+            let inner = room.size() - frame.total_margin().sum();
+            frame.show(ui, |ui| {
+                // A long text scrolls in a low view: the buttons stay in the view. No
+                // `horizontal`: its height of one row is the most for a scroll area.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
                     let notice = Notice {
                         kind: toast.kind,
                         text: toast.text.clone(),
                     };
-                    let label = ui.add(
-                        egui::Label::new(notice_text(&notice, &theme::Palette::of_ui(ui)))
-                            .wrap()
-                            .sense(egui::Sense::click()),
-                    );
+                    let palette = theme::Palette::of_ui(ui);
+                    let text = egui::Label::new(notice_text(&notice, &palette)).wrap();
+                    let label = egui::ScrollArea::vertical()
+                        .max_width(TOAST_WIDTH.min(inner.x - TOAST_BUTTONS))
+                        .max_height(inner.y)
+                        .min_scrolled_height(0.0)
+                        .show(ui, |ui| ui.add(text.sense(egui::Sense::click())))
+                        .inner;
                     match toast.clip {
                         Some(clip) => {
                             if ui.link("Open").clicked() {
@@ -3607,17 +3618,15 @@ impl eframe::App for SounderApp {
         let status = line_light::show_panel(egui::Panel::bottom("status"), ui, |ui| {
             self.status_bar(ui, &mut controller);
         });
-        self.bottom_top = status.response.rect.top();
         if self.settings.saved().show_info {
             let times = self.settings.saved().show_frame_times || self.frame_stats.is_some();
             let meter = times.then(|| self.frame_meter.text());
-            let info = info::panel(
+            info::panel(
                 ui,
                 self.info_text.as_deref(),
                 self.info_area,
                 meter.as_deref(),
             );
-            self.bottom_top = self.bottom_top.min(info.top());
         }
         if let Some(startup) = self.startup.take() {
             if let Some(text) = &startup.browse {
@@ -3741,6 +3750,9 @@ impl eframe::App for SounderApp {
         let agent_tab = self.tabs.contains(ViewTab::Agent);
         self.agents.panel(ui, &controller, agent_tab, &mut actions);
         self.tab_bar(ui, &controller, &mut actions);
+        // The part of the window that the bars leave free. In a small window, the view paints
+        // more than this and the bars cover the rest.
+        let free = ui.available_rect_before_wrap();
         let _view = egui::CentralPanel::default().show(ui, |ui| match self.shown_view() {
             Some(View::Session) => {
                 self.session.keyboard_piano = self.keyboard.enabled;
@@ -3907,7 +3919,7 @@ impl eframe::App for SounderApp {
             self.note_idle_keys(&ctx, &controller);
         }
         self.note_click(&ctx);
-        self.toast_area(&ctx, &controller, &mut actions);
+        self.toast_area(&ctx, free, &controller, &mut actions);
         self.log_window(&ctx);
         self.console_window(&ctx);
         if let Some(id) = self.large_start.take() {
@@ -5060,21 +5072,19 @@ fn trim_number(value: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-/// Give the pivot and the position of a toast next to the widget `rect`: under
-/// it, or over it when the widget is near the bottom of the `screen`.
-fn toast_place(rect: egui::Rect, screen: egui::Rect) -> (egui::Align2, egui::Pos2) {
+/// Give the pivot and the position of a toast next to the widget `rect` in the free
+/// `room` of the view: under the widget, or over it when the widget is near the bottom.
+/// For a widget outside the view, it is the nearest place in the room.
+fn toast_place(rect: egui::Rect, room: egui::Rect) -> (egui::Align2, egui::Pos2) {
     // The room that a toast of two lines needs under the widget.
-    const ROOM: f32 = 80.0;
-    if rect.bottom() + ROOM > screen.bottom() {
-        (
-            egui::Align2::LEFT_BOTTOM,
-            rect.left_top() - egui::vec2(0.0, 4.0),
-        )
+    const HEIGHT: f32 = 80.0;
+    let gap = egui::vec2(0.0, 4.0);
+    if rect.bottom() + HEIGHT > room.bottom() {
+        let position = rect.left_top() - gap;
+        (egui::Align2::LEFT_BOTTOM, room.clamp(position))
     } else {
-        (
-            egui::Align2::LEFT_TOP,
-            rect.left_bottom() + egui::vec2(0.0, 4.0),
-        )
+        let position = rect.left_bottom() + gap;
+        (egui::Align2::LEFT_TOP, room.clamp(position))
     }
 }
 
@@ -5267,17 +5277,15 @@ mod tests {
 
     #[test]
     fn toasts_show_under_or_over_the_widget() {
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 860.0));
-        let button = egui::Rect::from_min_size(egui::pos2(100.0, 40.0), egui::vec2(60.0, 20.0));
-        assert_eq!(
-            toast_place(button, screen),
-            (egui::Align2::LEFT_TOP, egui::pos2(100.0, 64.0))
-        );
-        let low = button.translate(egui::vec2(0.0, 800.0));
-        assert_eq!(
-            toast_place(low, screen),
-            (egui::Align2::LEFT_BOTTOM, egui::pos2(100.0, 836.0))
-        );
+        use egui::{Align2, pos2, vec2};
+        let room = egui::Rect::from_min_max(pos2(200.0, 100.0), pos2(1390.0, 600.0));
+        let button = egui::Rect::from_min_size(pos2(300.0, 140.0), vec2(60.0, 20.0));
+        let place = |y| toast_place(button.translate(vec2(0.0, y)), room);
+        assert_eq!(place(0.0), (Align2::LEFT_TOP, pos2(300.0, 164.0)));
+        assert_eq!(place(400.0), (Align2::LEFT_BOTTOM, pos2(300.0, 536.0)));
+        // A button of the transport and one of the device panel.
+        assert_eq!(place(-120.0), (Align2::LEFT_TOP, pos2(300.0, 100.0)));
+        assert_eq!(place(600.0), (Align2::LEFT_BOTTOM, pos2(300.0, 600.0)));
     }
 
     #[test]

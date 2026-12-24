@@ -65,7 +65,7 @@ pub fn clipper(ui: &mut Ui, controller: &Controller, device: &DeviceModel) {
     let ceiling = info.clamp(ceiling.unwrap_or(info.default));
     painter.extend(Shape::dashed_line(
         &[at(INPUT_DB.0, ceiling), at(INPUT_DB.1, ceiling)],
-        Stroke::new(1.0, visuals.weak_text_color()),
+        Stroke::new(1.0, sounder_ui::widgets::dim_color(visuals)),
         4.0,
         4.0,
     ));
@@ -108,7 +108,7 @@ pub fn time_shaper(
         .bg_stroke
         .color
         .gamma_multiply(0.5);
-    let playhead = Stroke::new(1.0, visuals.weak_text_color());
+    let playhead = Stroke::new(1.0, sounder_ui::widgets::dim_color(visuals));
     let curve_stroke = Stroke::new(1.5, visuals.selection.stroke.color);
     // The grid, the closed parts of the gate and the place in the song.
     let background = |painter: &Painter, rect: Rect| {

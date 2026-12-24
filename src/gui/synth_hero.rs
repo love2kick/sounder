@@ -199,7 +199,7 @@ pub fn unison(
     let dot = if sounding {
         line
     } else {
-        visuals.weak_text_color()
+        sounder_ui::widgets::dim_color(visuals)
     };
     for voice in 0..voices {
         for saw in -saws..=saws {
@@ -392,7 +392,7 @@ fn part_strips(
         let program_name = infos[program].steps.get(step).copied().unwrap_or_default();
         let off = program_name == "Off";
         let line = if off {
-            visuals.weak_text_color()
+            sounder_ui::widgets::dim_color(&visuals)
         } else {
             visuals.selection.stroke.color
         };
@@ -452,7 +452,7 @@ fn part_strips(
         painter.vline(
             pan_rect.center().x,
             pan_rect.y_range(),
-            Stroke::new(0.5, visuals.weak_text_color()),
+            Stroke::new(0.5, sounder_ui::widgets::dim_color(&visuals)),
         );
         painter.vline(pan_x, pan_rect.y_range(), Stroke::new(2.0, line));
         // The key range bar: the keys from 0 to 127.

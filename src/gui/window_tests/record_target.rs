@@ -93,7 +93,7 @@ fn a_cell_tells_its_content_in_all_themes() {
         }
         let visuals = harness.ctx.global_style().visuals.clone();
         let plate = visuals.panel_fill.blend(visuals.faint_bg_color);
-        let ink = super::super::session::empty_ink(&visuals);
+        let ink = visuals.weak_text_color();
         let ratio = theme::contrast(plate.blend(ink), plate);
         assert!(ratio >= 4.5, "{theme:?}: Empty has {ratio:.2}");
     }

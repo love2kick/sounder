@@ -211,7 +211,7 @@ fn the_status_bar_tells_what_undo_and_redo_did() {
     });
     frames(&mut harness, 3);
     let window = Rect::from_min_size(Pos2::ZERO, SIZE);
-    let bar = window.with_min_y(harness.state().bottom_top);
+    let bar = window.with_min_y(harness.state().layout_rects.1.bottom());
     let before = control_rects(&harness, bar);
     let in_bar = |h: &Window, text: &str| texts_in(h, bar).iter().any(|(t, _)| t.starts_with(text));
     assert!(in_bar(&harness, "Error: Broken file.") || in_bar(&harness, "Broken file."));

@@ -1474,7 +1474,10 @@ fn header(
             }
         }
         let color = controller.clip_color(clip);
-        let swatch = color.map_or(ui.visuals().weak_text_color(), super::menus::palette_color);
+        let swatch = color.map_or(
+            sounder_ui::widgets::dim_color(ui.visuals()),
+            super::menus::palette_color,
+        );
         ui.menu_button(RichText::new("■").color(swatch), |ui| {
             super::menus::color_items(
                 ui,

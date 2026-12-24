@@ -501,7 +501,7 @@ impl Panel<'_> {
             let color = if selected {
                 ui.visuals().panel_fill
             } else {
-                ui.visuals().weak_text_color()
+                sounder_ui::widgets::dim_color(ui.visuals())
             };
             let line = rect.shrink(3.0);
             painter.line_segment([line.left_bottom(), line.right_top()], (1.5, color));
@@ -939,7 +939,7 @@ impl Panel<'_> {
         let half = rect.size() / 2.0 - vec2(0.0, 4.0);
         let at = |(x, y): (f32, f32)| rect.center() + vec2(x * half.x, -y / peak * half.y);
         let color = if self.off_reason(n).is_some() {
-            visuals.weak_text_color()
+            sounder_ui::widgets::dim_color(visuals)
         } else {
             visuals.selection.stroke.color
         };

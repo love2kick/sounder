@@ -11,6 +11,12 @@ use crate::level::{
     meter_fraction,
 };
 
+/// Give the color of quiet lines and marks: the text color with the weak opacity of the
+/// theme. It is too dark for a text to read: hints use `Visuals::weak_text_color`.
+pub fn dim_color(visuals: &egui::Visuals) -> Color32 {
+    visuals.text_color().gamma_multiply(visuals.weak_text_alpha)
+}
+
 /// The meter color below -18 dB.
 const GREEN: Color32 = Color32::from_rgb(70, 190, 90);
 /// The meter color from -18 dB to -6 dB.
