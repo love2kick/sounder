@@ -17,6 +17,7 @@ use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::MidiClip;
 
 use super::actions::Action;
+use super::edge_scroll::in_view;
 use super::envelope::TimeAxis;
 use crate::controller::ClipRef;
 use crate::gui::info::Hint;
@@ -246,6 +247,8 @@ pub fn show(
     if response.dragged()
         && let (Some(state), Some(pointer)) = (drag.as_mut(), response.interact_pointer_pos())
     {
+        // A drag past an edge acts on what the edge shows.
+        let pointer = in_view(rect, pointer);
         let value = value_at(pointer.y);
         match state.moving {
             Some(index) => {

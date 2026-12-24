@@ -68,6 +68,7 @@ use crate::controller::{ArrangePlace, GridPart};
 use super::actions::{Action, EditAction, RangeEdit, SectionEdit};
 use sounder_ui::widgets::level_bar;
 
+use super::edge_scroll::{self, shown_part};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::groups::{self, Order};
 use super::menus;
@@ -420,6 +421,8 @@ pub struct ArrangementUi {
     section: Option<Section>,
     /// The index of the section that a drag on the section bar moves.
     section_drag: Option<usize>,
+    /// The tick of the press of a drag over a take lane.
+    comp_drag: Option<f64>,
     /// The tick of the last scrub of the ruler while Shift+drag runs.
     scrub: Option<f64>,
     /// The clip row height of each track of the last frame, in the track order.
@@ -535,6 +538,7 @@ impl Default for ArrangementUi {
             ripple: false,
             section: None,
             section_drag: None,
+            comp_drag: None,
             scrub: None,
             clip_rows: Vec::new(),
             header_width: HEADER_WIDTH,
@@ -559,12 +563,14 @@ impl ArrangementUi {
         self.scroll + f64::from(x - self.timeline.left()) / self.points_per_tick()
     }
 
-    /// Give the place in the timeline that is nearest to `pointer`: a drag past an
-    /// edge acts on what the edge shows.
+    /// Give the place in the timeline that is nearest to `pointer`.
     fn in_view(&self, pointer: Pos2) -> Pos2 {
-        // The bottom line belongs to the row under the view.
-        let bottom = self.timeline.bottom() - 0.5;
-        self.timeline.with_max_y(bottom).clamp(pointer)
+        edge_scroll::in_view(self.timeline, pointer)
+    }
+
+    /// The tick of a drag with the pointer at `pointer`: past an edge, the tick of the edge.
+    fn drag_tick(&self, pointer: Pos2) -> f64 {
+        self.tick_of(self.in_view(pointer).x)
     }
 
     /// Tell if the play head at `position` is in the part of the view that "Follow" keeps.
@@ -1158,6 +1164,11 @@ pub fn show(
         state.row_drag = None;
         state.clip_draw = None;
         state.loop_drag = None;
+        state.comp_drag = None;
+        state.tempo_drag = None;
+        state.locator_drag = None;
+        state.section_drag = None;
+        state.lanes.end_drag();
     }
 
     let area = ui.available_rect_before_wrap();
@@ -2043,7 +2054,14 @@ fn drag_axes(ui: &Ui, state: &ArrangementUi, area: Rect) -> Vec2b {
     if let Some(drag) = state.row_drag {
         return Vec2b::new(true, drag.band || shift);
     }
-    if state.loop_drag.is_some() || state.clip_draw.is_some() {
+    if state.loop_drag.is_some()
+        || state.clip_draw.is_some()
+        || state.comp_drag.is_some()
+        || state.tempo_drag.is_some()
+        || state.locator_drag.is_some()
+        || state.section_drag.is_some()
+        || state.lanes.drags_time()
+    {
         return Vec2b::new(true, false);
     }
     let ctx = ui.ctx();
@@ -2063,38 +2081,17 @@ fn drag_axes(ui: &Ui, state: &ArrangementUi, area: Rect) -> Vec2b {
 /// Scroll the time and the tracks on `axes` while a drag is at an edge of the
 /// timeline. `max_scroll` is the end of the tracks.
 fn scroll_at_edges(ui: &Ui, state: &mut ArrangementUi, axes: Vec2b, max_scroll: f32) {
-    let pointer = ui.ctx().pointer_latest_pos().filter(|_| axes.any());
-    let Some(pointer) = pointer else { return };
-    // The time has no end at the right, as with the wheel.
-    let (left, right) = if axes.x {
-        (
-            (state.scroll * state.points_per_tick()) as f32,
-            f32::INFINITY,
-        )
-    } else {
-        (0.0, 0.0)
-    };
-    let (up, down) = if axes.y {
-        (state.track_scroll, max_scroll - state.track_scroll)
-    } else {
-        (0.0, 0.0)
-    };
-    let room = Rect::from_min_max(Pos2::new(-left, -up), Pos2::new(right, down));
-    let id = Id::unique("arrangement");
-    let way = super::edge_scroll::step(ui.ctx(), id, pointer, state.timeline, room);
-    state.scroll = (state.scroll + f64::from(way.x) / state.points_per_tick()).max(0.0);
-    state.track_scroll += way.y;
-}
-
-/// Give the part of `rect` in `view`, or an empty place out of the view: a
-/// widget there gets no clicks, but its drag goes on.
-fn shown_part(rect: Rect, view: Rect) -> Rect {
-    let part = rect.intersect(view);
-    if part.is_positive() {
-        part
-    } else {
-        Rect::from_min_size(rect.min, Vec2::ZERO)
-    }
+    let points_per_tick = state.points_per_tick();
+    edge_scroll::scroll_time(
+        ui.ctx(),
+        Id::unique("arrangement"),
+        axes,
+        state.timeline,
+        points_per_tick,
+        // The time has no end at the right, as with the wheel.
+        (&mut state.scroll, f64::INFINITY),
+        (&mut state.track_scroll, max_scroll),
+    );
 }
 
 /// The clip row of track `index` in the timeline area.
@@ -2178,7 +2175,7 @@ const CHANNEL_ROW: f32 = 26.0;
 fn take_lanes(
     ui: &mut Ui,
     controller: &Controller,
-    state: &ArrangementUi,
+    state: &mut ArrangementUi,
     track: &TrackModel,
     index: usize,
     color: Color32,
@@ -2223,19 +2220,26 @@ fn take_lanes(
             .hint(
                 "Drag over a range to use it on the timeline. Click a take clip to use all of it.",
             );
-        let snap = |x: f32| state.snapped(state.tick_of(x), signature);
-        let pointer = ui.input(|i| (i.pointer.press_origin(), i.pointer.hover_pos()));
-        if let (Some(from), Some(to)) = pointer
+        let (press, pointer) = ui.input(|i| (i.pointer.press_origin(), i.pointer.hover_pos()));
+        if response.drag_started() {
+            state.comp_drag = press.map(|press| state.tick_of(press.x));
+        }
+        if let (Some(from), Some(to)) = (state.comp_drag, pointer)
             && (response.dragged() || response.drag_stopped())
         {
-            let (a, b) = (snap(from.x.min(to.x)), snap(from.x.max(to.x)));
+            let to = state.drag_tick(to);
+            let (a, b) = (from.min(to), from.max(to));
+            let (a, b) = (state.snapped(a, signature), state.snapped(b, signature));
             let marked = Rect::from_min_max(
                 Pos2::new(state.x_of(a), rect.top()),
                 Pos2::new(state.x_of(b), rect.bottom()),
             );
             painter.rect_filled(marked, 0.0, Palette::of_ui(ui).ink(40));
-            if response.drag_stopped() && b > a {
-                actions.push(Action::Edit(EditAction::Comp(track.id, number, a, b)));
+            if response.drag_stopped() {
+                state.comp_drag = None;
+                if b > a {
+                    actions.push(Action::Edit(EditAction::Comp(track.id, number, a, b)));
+                }
             }
         } else if response.clicked()
             && let Some(at) = response.interact_pointer_pos()
@@ -2882,7 +2886,7 @@ fn ruler(
         Some(start) => {
             let pointer = ui
                 .input(|i| i.pointer.hover_pos())
-                .map_or(start, |p| state.tick_of(state.in_view(p).x));
+                .map_or(start, |p| state.drag_tick(p));
             let a = (start / bar).floor() * bar;
             let b = ((pointer / bar).ceil() * bar).max(a + bar);
             (a.min(b - bar), b)
@@ -3078,7 +3082,8 @@ fn locators(
             _ => locator.tick,
         };
         let x = state.x_of(tick);
-        if x < rect.left() - 100.0 || x > rect.right() {
+        let dragged = state.locator_drag.is_some_and(|(at, _)| at == index);
+        if !dragged && (x < rect.left() - 100.0 || x > rect.right()) {
             continue;
         }
         let flag = Rect::from_min_size(
@@ -3101,7 +3106,7 @@ fn locators(
         );
         let response = ui
             .interact(
-                flag.intersect(rect),
+                shown_part(flag, rect),
                 Id::unique(("locator", index)),
                 Sense::click_and_drag(),
             )
@@ -3120,7 +3125,8 @@ fn locators(
         if response.dragged()
             && let Some(pointer) = response.interact_pointer_pos()
         {
-            state.locator_drag = Some((index, state.snapped(state.tick_of(pointer.x), signature)));
+            let tick = state.snapped(state.drag_tick(pointer), signature);
+            state.locator_drag = Some((index, tick));
         }
         if response.drag_stopped()
             && let Some((dragged, tick)) = state.locator_drag.take()
@@ -3219,7 +3225,8 @@ fn tempo_lane(
             _ => (point.tick, point.tempo),
         };
         let center = Pos2::new(state.x_of(tick), y_of(bpm));
-        if !rect.expand(4.0).contains(center) {
+        let dragged = state.tempo_drag.is_some_and(|(at, ..)| at == index);
+        if !dragged && !rect.expand(4.0).contains(center) {
             continue;
         }
         painter.circle_filled(center, 4.0, color);
@@ -3239,7 +3246,7 @@ fn tempo_lane(
         if response.dragged()
             && let Some(pointer) = response.interact_pointer_pos()
         {
-            let tick = state.snapped(state.tick_of(pointer.x), signature);
+            let tick = state.snapped(state.drag_tick(pointer), signature);
             state.tempo_drag = Some((index, tick, bpm_at(pointer.y).clamp(MIN_TEMPO, MAX_TEMPO)));
         }
         if response.drag_stopped()

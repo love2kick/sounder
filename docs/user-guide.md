@@ -1353,8 +1353,9 @@ Mouse:
   Ctrl and the wheel: zoom. Alt and the wheel: the height of all tracks.
 - Hold a drag at an edge of the timeline: the view scrolls. It scrolls faster nearer to the
   edge. This works for a move and a trim of a clip, the time selection, the loop range, a new
-  clip in Draw mode, a track, and an item from the browser or the Session. The scroll starts after
-  0.3 seconds. Move the pointer away from the edge to stop it.
+  clip in Draw mode, a track, and an item from the browser or the Session. It also works for
+  automation points, tempo points, locators, sections and the range of a take. The scroll starts
+  after 0.3 seconds. Move the pointer away from the edge to stop it.
 - During a drag on the timeline, "Follow" does not move the view. After the drop it waits until the
   play head is in the view again, or until you stop the transport.
 
@@ -2052,6 +2053,12 @@ Mouse in the notes:
 | Ctrl+Alt and a drag on the keys | Change the row height.                                  |
 | Drag the scroll bar at the right | Scroll the pitches. A press on its free part goes there. |
 | Mouse wheel                  | Scroll the pitches. Shift: scroll the time. Ctrl: zoom the time. Ctrl+Shift: change the row height (6 to 24 points). |
+
+Hold a drag at an edge of the notes: the view scrolls, as in the Arrangement. This works for a
+move of notes (also over the keys), a note end, a new note, the selection box, a line in the
+velocity or the chance lane, the controller lane, the clip envelope and the loop brace. With Shift,
+a move of notes scrolls only the time or only the keys. The scroll ends at the start and the end of
+the clip and at the last key. Only the loop brace goes past the clip end.
 
 On a track with a drum machine, the keys show the number and the name of each
 pad, for example "1 Kick". A key lights when its pad plays. A drum clip without a saved view opens with the 16

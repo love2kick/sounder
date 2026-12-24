@@ -233,6 +233,12 @@ impl Controller {
         project.insert_device(channel, None, kind, values, Some(plugin))
     }
 
+    /// Add a take lane with copies of the timeline clips of `track`.
+    pub(crate) fn add_take_for_tests(&mut self, track: TrackId) {
+        let clips = self.project.track(track).unwrap().clips.clone();
+        self.project.add_take(track, &clips).unwrap();
+    }
+
     /// Keep only the first `count` values of a device, like a device of an
     /// older project.
     pub(crate) fn truncate_device_params_for_tests(&mut self, id: DeviceId, count: usize) {

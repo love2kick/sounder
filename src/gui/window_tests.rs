@@ -31,6 +31,7 @@ mod clip_envelope;
 mod delay_panel;
 mod distortion_panel;
 mod edge_scroll;
+mod edge_scroll_notes;
 mod eq_panel;
 mod grid_play;
 mod groups;

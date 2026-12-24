@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use sounder_model::Section;
 
-use super::{ArrangementUi, copies};
+use super::{ArrangementUi, copies, shown_part};
 use crate::controller::Controller;
 use crate::gui::actions::{Action, SectionEdit};
 use crate::gui::info::Hint;
@@ -82,7 +82,7 @@ pub(super) fn show(
             rect.y_range().shrink(1.0),
         );
         let visible = block.intersect(rect);
-        if !visible.is_positive() {
+        if !visible.is_positive() && state.section_drag != Some(index) {
             continue;
         }
         // A light tint: the bar must not outshine the clips.
@@ -106,7 +106,7 @@ pub(super) fn show(
         );
         let response = ui
             .interact(
-                visible,
+                shown_part(block, rect),
                 Id::unique(("section", index)),
                 Sense::click_and_drag(),
             )
@@ -132,6 +132,7 @@ pub(super) fn show(
         if state.section_drag == Some(index)
             && let Some(pointer) = response.interact_pointer_pos()
         {
+            let pointer = state.in_view(pointer);
             let place = nearest_place(&sections, state.tick_of(pointer.x));
             let copy = copies(ui);
             let moves = place != index && place != index + 1;

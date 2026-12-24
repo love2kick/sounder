@@ -1,4 +1,4 @@
-//! Window tests of the scroll at the edge of a view during a drag (phase 159): a held
+//! Window tests of the scroll at the edge of a view during a drag (phases 159 and 183): a held
 //! drag scrolls the view, the dragged item stays under the pointer, and the drop
 //! lands at the place that shows.
 
@@ -6,11 +6,12 @@ use super::cells::{cell, put_clip};
 use super::mixer::Window;
 use super::*;
 use crate::controller::NewTrack;
+use sounder_model::{AutomationOwner, AutomationTarget};
 
-const BAR: f64 = 3840.0;
+pub(super) const BAR: f64 = 3840.0;
 
 /// The frames of a hold: a frame of the tests scrolls 0.1 s.
-const HOLD: usize = 12;
+pub(super) const HOLD: usize = 12;
 
 /// Make a window with 30 MIDI tracks. Track 1 and track 21 have a timeline clip in
 /// bar 5, and track 1 has a slot clip in row 1.
@@ -36,14 +37,20 @@ fn song(view: View) -> (Window, Vec<TrackId>, [ClipId; 2]) {
 }
 
 /// Press at `from`, move to `rest` and stay there for `count` frames.
-fn hold(harness: &mut Window, from: Pos2, rest: Pos2, modifiers: Modifiers, count: usize) {
+pub(super) fn hold(
+    harness: &mut Window,
+    from: Pos2,
+    rest: Pos2,
+    modifiers: Modifiers,
+    count: usize,
+) {
     let mut events = ui_driver::drag_events(from, rest, modifiers);
     events.truncate(events.len() - 2);
     play(harness, events);
     frames(harness, count);
 }
 
-fn release(harness: &mut Window, at: Pos2) {
+pub(super) fn release(harness: &mut Window, at: Pos2) {
     let up = Event::PointerButton {
         pos: at,
         button: PointerButton::Primary,
@@ -135,7 +142,7 @@ fn a_clip_goes_to_a_far_bar_and_back() {
     let left = Pos2::new(area.left() - 30.0, from.y);
     hold(&mut harness, from, left, Modifiers::NONE, 60);
     assert_eq!(scroll(&harness).0, 0.0);
-    assert!(!runs(&harness), "no frames at the start of the song");
+    assert!(!scroll_asks(&harness), "no frames at the start of the song");
     release(&mut harness, left);
     assert_eq!(place_of(&harness, clip).1, 0.0);
 }
@@ -403,4 +410,282 @@ fn follow_waits_for_a_drag() {
     assert_eq!(scroll(&harness).0, time);
     play_at(&mut harness, 100.0);
     assert_eq!(scroll(&harness).0, 0.0, "Follow goes on");
+}
+
+fn depth(harness: &Window) -> usize {
+    controller(harness).history_depth()
+}
+
+/// The volume lane of `track` with a point at bar 3 and at bar 5. Give its owner.
+fn volume_lane(harness: &mut Window, track: TrackId) -> AutomationOwner {
+    let owner = AutomationOwner::Track(track);
+    let live = controller_mut(harness);
+    for (bar, value) in [(2.0, 0.5), (4.0, 0.8)] {
+        live.add_automation_point(owner, AutomationTarget::Volume, bar * BAR, value)
+            .unwrap();
+    }
+    frames(harness, 3);
+    owner
+}
+
+/// The tick and the value of each point of the volume lane of `track`.
+fn points(harness: &Window, owner: AutomationOwner) -> Vec<(f64, f32)> {
+    let lanes = controller(harness).project().lanes(owner).unwrap();
+    let points = lanes[0].envelope.points().iter();
+    points.map(|p| (p.tick, p.value)).collect()
+}
+
+fn point_place(harness: &Window, owner: AutomationOwner, point: (f64, f32)) -> Pos2 {
+    let info = controller(harness).target_info(owner.channel(), AutomationTarget::Volume);
+    let track = owner.track().unwrap();
+    let arrangement = &harness.state().arrangement;
+    let place = arrangement.lane_point(track, 0, point, info.unwrap().scale);
+    place.expect("the lane shows")
+}
+
+/// The point comes from the pointer in the view that scrolled, and its value stays. A drag to
+/// the left edge brings it to the start of the song.
+#[test]
+fn an_automation_point_goes_to_a_far_bar_and_back() {
+    let (mut harness, tracks, _) = song(View::Arrangement);
+    let owner = volume_lane(&mut harness, tracks[0]);
+    let old = points(&harness, owner);
+    let undo = depth(&harness);
+    let from = point_place(&harness, owner, old[1]);
+    let area = timeline(&harness);
+    let right = Pos2::new(area.right() + 40.0, from.y);
+    hold(&mut harness, from, right, Modifiers::NONE, 40);
+    let (time, down) = scroll(&harness);
+    assert!(time > 30.0 * BAR && down == 0.0, "{time} {down}");
+    let expected = tick_at(&harness, area.right());
+    release(&mut harness, right);
+    assert_eq!(scroll(&harness).0, time, "the drop scrolls nothing");
+    let new = points(&harness, owner);
+    assert_eq!(new[0], old[0]);
+    assert!((new[1].0 - expected).abs() <= 480.0, "{new:?} {expected}");
+    assert!((new[1].1 - old[1].1).abs() < 0.01, "{old:?} {new:?}");
+    assert_eq!(depth(&harness), undo + 1);
+
+    let from = point_place(&harness, owner, new[1]);
+    let left = Pos2::new(area.left() + 1.0, from.y);
+    hold(&mut harness, from, left, Modifiers::NONE, 60);
+    assert_eq!(scroll(&harness).0, 0.0);
+    assert!(!scroll_asks(&harness), "no frames at the start of the song");
+    release(&mut harness, left);
+    let back = points(&harness, owner);
+    assert_eq!((back[0].0, back[1]), (0.0, old[0]));
+    assert!((back[0].1 - old[1].1).abs() < 0.01, "{back:?}");
+    assert_eq!(depth(&harness), undo + 2);
+}
+
+/// Shift+drag on a lane selects a time range, and Alt+drag bends a line: only the first has a
+/// time that a scroll can change.
+#[test]
+fn a_range_of_a_lane_scrolls_and_a_curve_does_not() {
+    let (mut harness, tracks, _) = song(View::Arrangement);
+    let owner = volume_lane(&mut harness, tracks[0]);
+    let area = timeline(&harness);
+    let middle = harness.state().arrangement.lane_rect(tracks[0], 0).unwrap();
+    let right = Pos2::new(area.right() - 1.0, middle.center().y);
+    let bend = point_place(&harness, owner, (3.0 * BAR, 0.65));
+    hold(&mut harness, bend, right, Modifiers::ALT, HOLD);
+    assert_eq!(scroll(&harness).0, 0.0);
+    release(&mut harness, right);
+    let from = Pos2::new(area.left() + 20.0, middle.top() + 5.0);
+    hold(&mut harness, from, right, Modifiers::SHIFT, HOLD);
+    assert!(scroll(&harness).0 > 5.0 * BAR);
+    release(&mut harness, right);
+    press_key(&mut harness, Key::Delete, Modifiers::NONE);
+    assert_eq!(points(&harness, owner), [], "the range has both points");
+}
+
+/// Escape ends a drag as a release does. The view stops, also with the button down.
+#[test]
+fn escape_stops_the_scroll() {
+    let (mut harness, tracks, _) = song(View::Arrangement);
+    let owner = volume_lane(&mut harness, tracks[0]);
+    let point = points(&harness, owner)[1];
+    let from = point_place(&harness, owner, point);
+    let right = Pos2::new(timeline(&harness).right() - 1.0, from.y);
+    hold(&mut harness, from, right, Modifiers::NONE, HOLD);
+    let (time, _) = scroll(&harness);
+    assert!(time > 0.0);
+    let undo = depth(&harness);
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    frames(&mut harness, HOLD);
+    assert_eq!(scroll(&harness).0, time);
+    assert!(!scroll_asks(&harness));
+    release(&mut harness, right);
+    assert!(depth(&harness) <= undo + 1);
+    assert_eq!(scroll(&harness).0, time);
+}
+
+/// A long press is a drag for egui. It scrolls only after the pointer moved.
+#[test]
+fn a_long_press_at_an_edge_scrolls_nothing() {
+    let (mut harness, tracks, _) = song(View::Arrangement);
+    let owner = volume_lane(&mut harness, tracks[0]);
+    let area = timeline(&harness);
+    let start = 4.0 * BAR - f64::from(area.width() - 10.0) / 24.0 * 960.0;
+    controller_mut(&mut harness).undo().unwrap();
+    controller_mut(&mut harness)
+        .add_automation_point(owner, AutomationTarget::Volume, 24.0 * BAR, 0.8)
+        .unwrap();
+    set_scroll(&mut harness, start + 20.0 * BAR, 0.0);
+    let start = scroll(&harness).0;
+    let at = point_place(&harness, owner, (24.0 * BAR, 0.8));
+    assert!(area.right() - at.x < 12.0);
+    hold(&mut harness, at, at, Modifiers::NONE, 20);
+    assert_eq!(scroll(&harness).0, start);
+    let near = at + egui::vec2(8.0, 0.0);
+    play(
+        &mut harness,
+        VecDeque::from([vec![Event::PointerMoved(near)]]),
+    );
+    frames(&mut harness, 6);
+    assert!(scroll(&harness).0 > start);
+    release(&mut harness, near);
+}
+
+/// The tempo lane is above the tracks, and its points keep the tempo.
+#[test]
+fn a_tempo_point_goes_to_a_far_bar_and_back() {
+    let (mut harness, _, _) = song(View::Arrangement);
+    let live = controller_mut(&mut harness);
+    let tempo = live.settings().tempo;
+    live.add_tempo_point(4.0 * BAR, tempo, false).unwrap();
+    frames(&mut harness, 3);
+    let undo = depth(&harness);
+    let area = timeline(&harness);
+    // The lane is 54 points high, with one tempo in its middle.
+    let y = area.top() - 27.0;
+    let place = |h: &Window| {
+        let point = controller(h).project().song().tempo[0];
+        (point.tick, point.tempo)
+    };
+    let x_at = |h: &Window, tick: f64| {
+        area.left() + ((tick - scroll(h).0) / 960.0) as f32 * h.state().arrangement.zoom
+    };
+    let from = Pos2::new(x_at(&harness, 4.0 * BAR), y);
+    let right = Pos2::new(area.right() - 1.0, y);
+    hold(&mut harness, from, right, Modifiers::NONE, 20);
+    assert!(scroll(&harness).0 > 10.0 * BAR);
+    let expected = tick_at(&harness, right.x);
+    release(&mut harness, right);
+    let (tick, bpm) = place(&harness);
+    assert!((tick - expected).abs() <= 480.0, "{tick} {expected}");
+    assert!((bpm - tempo).abs() < 0.2, "{bpm}");
+    assert_eq!(depth(&harness), undo + 1);
+
+    let from = Pos2::new(x_at(&harness, tick), y);
+    let left = Pos2::new(area.left() - 20.0, y);
+    hold(&mut harness, from, left, Modifiers::NONE, 40);
+    release(&mut harness, left);
+    assert_eq!((scroll(&harness).0, place(&harness).0), (0.0, 0.0));
+}
+
+#[test]
+fn a_locator_goes_to_a_far_bar_and_back() {
+    let (mut harness, _, _) = song(View::Arrangement);
+    controller_mut(&mut harness).add_locator(4.0 * BAR, "Drop");
+    frames(&mut harness, 3);
+    let undo = depth(&harness);
+    let tick = |h: &Window| controller(h).project().song().locators[0].tick;
+    let flag = |h: &Window| {
+        let section = &controller(h).sections()[0];
+        assert!(section.start == tick(h) && section.name == "Drop");
+        h.state().arrangement.section_rect(section).left_bottom() + egui::vec2(6.0, 7.0)
+    };
+    let from = flag(&harness);
+    let area = timeline(&harness);
+    let right = Pos2::new(area.right() + 9.0, from.y);
+    hold(&mut harness, from, right, Modifiers::NONE, 20);
+    assert!(scroll(&harness).0 > 10.0 * BAR);
+    let expected = tick_at(&harness, area.right());
+    release(&mut harness, right);
+    let new = tick(&harness);
+    assert!((new - expected).abs() <= 480.0, "{new} {expected}");
+    assert_eq!(depth(&harness), undo + 1);
+
+    let from = flag(&harness);
+    let left = Pos2::new(area.left(), from.y);
+    hold(&mut harness, from, left, Modifiers::NONE, 40);
+    release(&mut harness, left);
+    assert_eq!((scroll(&harness).0, tick(&harness)), (0.0, 0.0));
+}
+
+/// The section bar is above the ruler. Escape cancels the move of a section.
+#[test]
+fn a_section_goes_to_a_far_place() {
+    let (mut harness, _, _) = song(View::Arrangement);
+    let live = controller_mut(&mut harness);
+    for (bar, name) in [(0.0, "A"), (8.0, "B"), (60.0, "C"), (70.0, "D")] {
+        live.add_locator(bar * BAR, name);
+    }
+    frames(&mut harness, 3);
+    let names = |h: &Window| -> String {
+        let sections = controller(h).sections();
+        sections.iter().map(|s| s.name.as_str()).collect()
+    };
+    let block = |h: &Window, index: usize| {
+        let section = &controller(h).sections()[index];
+        let rect = h.state().arrangement.section_rect(section);
+        rect.left_center() + egui::vec2(20.0, 0.0)
+    };
+    let area = timeline(&harness);
+    let undo = depth(&harness);
+    let from = block(&harness, 0);
+    let right = Pos2::new(area.right() - 1.0, from.y);
+    let until = |h: &mut Window, right: Pos2| {
+        wait_for(h, "bar 60", |h| tick_at(h, right.x) > 58.0 * BAR);
+    };
+    hold(&mut harness, from, right, Modifiers::NONE, 0);
+    until(&mut harness, right);
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    let time = scroll(&harness).0;
+    frames(&mut harness, HOLD);
+    assert_eq!(scroll(&harness).0, time);
+    release(&mut harness, right);
+    assert_eq!((names(&harness).as_str(), depth(&harness)), ("ABCD", undo));
+
+    set_scroll(&mut harness, 0.0, 0.0);
+    hold(&mut harness, from, right, Modifiers::NONE, 0);
+    until(&mut harness, right);
+    release(&mut harness, right);
+    assert_eq!(
+        (names(&harness).as_str(), depth(&harness)),
+        ("BACD", undo + 1)
+    );
+}
+
+/// A drag over a take lane keeps its start in the song.
+#[test]
+fn a_range_of_a_take_goes_past_the_view() {
+    let (mut harness, tracks, [clip, _]) = song(View::Arrangement);
+    let live = controller_mut(&mut harness);
+    live.set_clip_loop(clip, Some(BAR)).unwrap();
+    live.trim_clip_end(clip, 40.0 * BAR).unwrap();
+    live.add_take_for_tests(tracks[0]);
+    live.delete_clip(clip).unwrap();
+    frames(&mut harness, 3);
+    let undo = depth(&harness);
+    let area = timeline(&harness);
+    let row = harness.state().arrangement.row_rect(tracks[0]).unwrap();
+    // The take lane is under the clip row.
+    let y = row.bottom() + 11.0;
+    let from = Pos2::new(area.left() + 6.0 * 96.0, y);
+    let right = Pos2::new(area.right() + 5.0, y);
+    hold(&mut harness, from, right, Modifiers::NONE, 6);
+    assert!(scroll(&harness).0 > 6.0 * BAR);
+    let expected = tick_at(&harness, area.right());
+    release(&mut harness, right);
+    let new = &controller(&harness)
+        .project()
+        .track(tracks[0])
+        .unwrap()
+        .clips;
+    let end = new[0].end(controller(&harness).settings().tempo);
+    assert_eq!((new.len(), new[0].start()), (1, 6.0 * BAR));
+    assert!((end - expected).abs() <= 480.0, "{end} {expected}");
+    assert_eq!(depth(&harness), undo + 1);
 }

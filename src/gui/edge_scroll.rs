@@ -1,9 +1,9 @@
 //! The scroll of a view while a drag is at its edge.
 //!
-//! All views use [`step`]: the timeline, the Session grid and the mixer. The speed
-//! depends on the time and on the distance to the edge, not on the frame rate. The
-//! window asks for frames only while a drag is in the edge zone and the view can
-//! still scroll to that side.
+//! All views use [`step`]: the views with a time axis through [`scroll_time`], the Session
+//! grid and the mixer through [`show_area`]. The speed depends on the time and on the
+//! distance to the edge, not on the frame rate. The window asks for frames only while a drag
+//! is in the edge zone and the view can still scroll to that side.
 
 use std::time::Duration;
 
@@ -53,11 +53,17 @@ fn speed(at: f32, view: Rangef) -> f32 {
 ///
 /// `room` has the way that the view can still scroll: `min` to the left and up (zero or
 /// less), `max` to the right and down. The scroll never leaves it. The frame of a
-/// release gives zero, so a drop lands on the picture that the person sees.
+/// release or of Escape gives zero, so a drop lands on the picture that the person sees.
+/// A long press is a drag for egui, but it scrolls only after the pointer moved.
 pub fn step(ctx: &Context, id: Id, pointer: Pos2, view: Rect, room: Rect) -> Vec2 {
-    let (down, now, time) = ctx.input(|i| {
-        let time = i.stable_dt.min(LONGEST_STEP);
-        (i.pointer.primary_down(), i.time, time)
+    let click = ctx.options(|o| o.input_options.max_click_dist);
+    let (moved, now, time) = ctx.input(|i| {
+        let origin = i
+            .pointer
+            .press_origin()
+            .filter(|_| i.pointer.primary_down());
+        let moved = origin.is_some_and(|origin| origin.distance(pointer) > click);
+        (moved, i.time, i.stable_dt.min(LONGEST_STEP))
     });
     let part = |at: f32, view: Rangef, room: Rangef| {
         let speed = speed(at, view);
@@ -68,7 +74,7 @@ pub fn step(ctx: &Context, id: Id, pointer: Pos2, view: Rect, room: Rect) -> Vec
         part(pointer.x, view.x_range(), room.x_range()),
         part(pointer.y, view.y_range(), room.y_range()),
     );
-    if !down || speed == Vec2::ZERO {
+    if !moved || ctx.dragged_id().is_none() || speed == Vec2::ZERO {
         return Vec2::ZERO;
     }
     let key = id.with("edge scroll");
@@ -88,6 +94,52 @@ pub fn step(ctx: &Context, id: Id, pointer: Pos2, view: Rect, room: Rect) -> Vec
     }
     ctx.request_repaint();
     (speed * SPEED * time * view.size()).clamp(room.min.to_vec2(), room.max.to_vec2())
+}
+
+/// Give the place in `view` that is nearest to `pointer`: a drag past an edge acts on
+/// what the edge shows.
+pub fn in_view(view: Rect, pointer: Pos2) -> Pos2 {
+    // The bottom line belongs to the row under the view.
+    view.with_max_y(view.bottom() - 0.5).clamp(pointer)
+}
+
+/// Give the part of `rect` in `view`, or an empty place out of the view: a widget there
+/// gets no clicks, but its drag goes on.
+pub fn shown_part(rect: Rect, view: Rect) -> Rect {
+    let part = rect.intersect(view);
+    if part.is_positive() {
+        part
+    } else {
+        Rect::from_min_size(rect.min, Vec2::ZERO)
+    }
+}
+
+/// Scroll a view with a time axis on `axes` while a drag is at its edge.
+///
+/// `time` is the first tick of the view and its largest value, with `points_per_tick`.
+/// `rows` is the vertical scroll in points and its largest value.
+pub fn scroll_time(
+    ctx: &Context,
+    id: Id,
+    axes: Vec2b,
+    view: Rect,
+    points_per_tick: f64,
+    (time, last): (&mut f64, f64),
+    (rows, max): (&mut f32, f32),
+) {
+    let pointer = ctx.pointer_latest_pos().filter(|_| axes.any());
+    let Some(pointer) = pointer else { return };
+    let points = |ticks: f64| (ticks * points_per_tick) as f32;
+    let mut room = Rect::from_min_max(Pos2::ZERO, Pos2::ZERO);
+    if axes.x {
+        (room.min.x, room.max.x) = (-points(*time), points((last - *time).max(0.0)));
+    }
+    if axes.y {
+        (room.min.y, room.max.y) = (-*rows, max - *rows);
+    }
+    let way = step(ctx, id, pointer, view, room);
+    *time = (*time + f64::from(way.x) / points_per_tick).max(0.0);
+    *rows += way.y;
 }
 
 /// The place of a scroll area in the last frame.
@@ -143,7 +195,10 @@ mod tests {
 
     const VIEW: Rect = Rect::from_min_max(pos2(100.0, 50.0), pos2(1100.0, 450.0));
 
-    /// Hold a drag at `pointer` for `seconds` with `rate` frames each second in a view that
+    /// The press of [`hold`] is at this place.
+    const PRESS: Pos2 = pos2(300.0, 200.0);
+
+    /// Drag to `pointer` and stay there for `seconds` with `rate` frames each second in a view that
     /// can scroll by `room`. Give the scroll and the number of frames that asked for the next
     /// frame at once.
     fn hold(pointer: Pos2, room: Rect, (seconds, rate): (f64, f64)) -> (Vec2, usize) {
@@ -156,17 +211,20 @@ mod tests {
                 ..RawInput::default()
             };
             if frame == 1 {
+                input.events = vec![Event::PointerMoved(PRESS)];
+            } else if frame == 2 {
                 input.events = vec![
-                    Event::PointerMoved(pointer),
                     Event::PointerButton {
-                        pos: pointer,
+                        pos: PRESS,
                         button: PointerButton::Primary,
                         pressed: true,
                         modifiers: Modifiers::NONE,
                     },
+                    Event::PointerMoved(pointer),
                 ];
             }
             let mut output = ctx.run_ui(input, |ui| {
+                ui.interact(VIEW, Id::unique("item"), eframe::egui::Sense::drag());
                 way += step(
                     ui.ctx(),
                     Id::unique("test"),
@@ -176,9 +234,9 @@ mod tests {
                 );
             });
             output.textures_delta.clear();
-            // The first frames of a context ask for a second frame.
+            // The first frames of a context and the press ask for a second frame.
             let delay = output.viewport_output[&eframe::egui::ViewportId::ROOT].repaint_delay;
-            asked += usize::from(frame > 3 && delay.is_zero());
+            asked += usize::from(frame > 5 && delay.is_zero());
         }
         (way, asked)
     }
@@ -219,6 +277,17 @@ mod tests {
         assert_eq!((way, asked), (Vec2::ZERO, 0));
         let (way, asked) = hold(VIEW.center(), free(), (2.0, 60.0));
         assert_eq!((way, asked), (Vec2::ZERO, 0));
+    }
+
+    #[test]
+    fn a_place_out_of_the_view_goes_to_its_edge() {
+        let far = pos2(9000.0, 9000.0);
+        assert_eq!(in_view(VIEW, far), pos2(1100.0, 449.5));
+        assert_eq!(in_view(VIEW, PRESS), PRESS);
+        let part = shown_part(Rect::from_min_max(PRESS, far), VIEW);
+        assert_eq!(part, Rect::from_min_max(PRESS, VIEW.max));
+        let out = shown_part(Rect::from_min_size(far, Vec2::splat(9.0)), VIEW);
+        assert_eq!(out, Rect::from_min_size(far, Vec2::ZERO));
     }
 
     #[test]

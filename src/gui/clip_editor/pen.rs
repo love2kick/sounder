@@ -37,7 +37,7 @@ pub(super) struct Pen {
     /// The first tick after the note that is not free.
     limit: f64,
     /// Tells if the pointer sets the length. Before, the note has the length of the last note.
-    sized: bool,
+    pub(super) sized: bool,
 }
 
 impl Pen {
@@ -97,7 +97,7 @@ pub(super) fn draw(
         return false;
     };
     if let Some(pointer) = ui.input(|i| i.pointer.interact_pos()) {
-        pen.drag_to(pointer.x, grid.axis.tick_of(pointer.x));
+        pen.drag_to(pointer.x, grid.drag_tick(pointer));
     }
     state.pen = Some(pen);
     if background.clicked() || background.drag_stopped() {

@@ -18,7 +18,7 @@ const MIN_HANDLE: f32 = 24.0;
 const MIN_PAD_ROW: f32 = 8.0;
 
 /// Give the largest vertical scroll of `rows` rows in a view of `height` points.
-fn max_scroll(state: &ClipEditorUi, rows: usize, height: f32) -> f32 {
+pub(super) fn max_scroll(state: &ClipEditorUi, rows: usize, height: f32) -> f32 {
     (rows as f32 * state.row - height).max(0.0)
 }
 

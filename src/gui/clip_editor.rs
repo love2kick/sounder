@@ -60,7 +60,7 @@ use std::collections::VecDeque;
 
 use eframe::egui::{
     self, Align2, Button, Color32, ComboBox, CursorIcon, DragValue, FontId, Id, Key, Modifiers,
-    Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, Vec2b,
 };
 use sounder_core::midi::{ControlKind, Scale};
 use sounder_core::time::{MusicalPosition, TICKS_PER_QUARTER, TempoTimeline, TimeSignature};
@@ -75,6 +75,7 @@ use sounder_model::{
 
 use super::actions::Action;
 use super::control_lane::{self, ControlDrag};
+use super::edge_scroll::{self, in_view, shown_part};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::theme::{KEY_BLACK, KEY_WHITE, Palette, on_color};
 use crate::controller::{ClipRef, Controller, TargetInfo};
@@ -287,12 +288,20 @@ enum NoteDragKind {
     Velocity,
 }
 
+/// A place in the notes that stays there when the view scrolls: a tick, and a height in
+/// points from the top of the first row.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Place {
+    tick: f64,
+    y: f32,
+}
+
 /// A drag on notes that is in progress.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct NoteDrag {
     kind: NoteDragKind,
-    /// The pointer position at the drag start.
-    origin: Pos2,
+    /// The place of the press.
+    origin: Place,
     /// The change in ticks (snapped), in semitones and in velocity.
     ticks: f64,
     pitch: i32,
@@ -316,10 +325,10 @@ struct KeyPress {
 enum ValueDrag {
     /// The bar of one note: the note and the new value.
     Bar(Note, u8),
-    /// A line from the drag start to the pointer. With `selected`, only the
-    /// selected notes change.
+    /// A line from the tick and the height of the drag start to the pointer. With
+    /// `selected`, only the selected notes change.
     Line {
-        from: Pos2,
+        from: (f64, f32),
         to: Pos2,
         selected: bool,
     },
@@ -355,7 +364,7 @@ pub struct ClipEditorUi {
     selection: Vec<Note>,
     drag: Option<NoteDrag>,
     /// The start of a box selection.
-    area_select: Option<Pos2>,
+    area_select: Option<Place>,
     /// The note that a press on a free place draws.
     pen: Option<pen::Pen>,
     /// Tells if Escape ended the work of this press: the rest of it does nothing.
@@ -448,6 +457,10 @@ pub struct ClipEditorUi {
     step_chord: Vec<(u8, u8)>,
     /// The loop start during a drag of the loop brace.
     loop_start_drag: Option<f64>,
+    /// The snapped tick of the press of a drag of the full loop brace.
+    brace_origin: f64,
+    /// Tells if "Follow" waits after a drag until the play position is in the view again.
+    follow_waits: bool,
     /// Tells if the notes of the clips of the other tracks show in grey.
     other_tracks: bool,
     /// The ghost notes of the last frame and what they depend on: the clip,
@@ -546,6 +559,8 @@ impl Default for ClipEditorUi {
             step_held: Vec::new(),
             step_chord: Vec::new(),
             loop_start_drag: None,
+            brace_origin: 0.0,
+            follow_waits: false,
             other_tracks: false,
             ghost_cache: None,
             scale_snap: false,
@@ -688,6 +703,12 @@ impl ClipEditorUi {
         (self.zoom, self.scroll)
     }
 
+    /// Set the time zoom and the first tick of the view, for the window tests.
+    #[cfg(test)]
+    pub(super) fn set_time_view(&mut self, (zoom, scroll): (f32, f64)) {
+        (self.zoom, self.scroll) = (zoom, scroll);
+    }
+
     /// The zoom in points for one tick.
     fn points_per_tick(&self) -> f64 {
         f64::from(self.zoom) / f64::from(TICKS_PER_QUARTER)
@@ -773,6 +794,15 @@ impl ClipEditorUi {
     fn new_length(&self, signature: TimeSignature) -> f64 {
         self.new_note_length
             .unwrap_or_else(|| self.move_step(signature))
+    }
+
+    /// Tell if a move of notes in the view `rect` goes more in time than in pitch: with
+    /// Shift it keeps this axis.
+    fn moves_in_time(&self, drag: NoteDrag, pointer: Pos2, rect: Rect) -> bool {
+        let x = f64::from(pointer.x - rect.left())
+            + (self.scroll - drag.origin.tick) * self.points_per_tick();
+        let y = pointer.y - rect.top() + self.pitch_scroll - drag.origin.y;
+        x.abs() >= f64::from(y.abs())
     }
 
     /// The step of the arrow keys: one grid step, or a sixteenth note without a grid.
@@ -911,6 +941,25 @@ impl Grid {
     /// The top of the row of a pitch, or `None` if the fold hides the pitch.
     fn y_of(&self, pitch: u8) -> Option<f32> {
         self.rows.index[usize::from(pitch.min(127))].map(|row| self.row_y(row))
+    }
+
+    /// Give the place at a point of the screen.
+    fn place_at(&self, at: Pos2) -> Place {
+        Place {
+            tick: self.axis.tick_of(at.x),
+            y: at.y - self.rect.top() + self.pitch_scroll,
+        }
+    }
+
+    /// Give the point of a place on the screen, also out of the view.
+    fn pos_of(&self, place: Place) -> Pos2 {
+        let y = self.rect.top() + place.y - self.pitch_scroll;
+        Pos2::new(self.axis.x_of(place.tick), y)
+    }
+
+    /// The tick of a drag with the pointer at `pointer`: past an edge, the tick of the edge.
+    fn drag_tick(&self, pointer: Pos2) -> f64 {
+        self.axis.tick_of(in_view(self.rect, pointer).x)
     }
 
     fn pitch_at(&self, y: f32) -> u8 {
@@ -1124,6 +1173,7 @@ pub fn show(
                 state.shown_fold = state.fold;
                 state.shown = Some(clip);
                 state.length_drag = None;
+                state.follow_waits = false;
             }
             if std::mem::replace(&mut state.shown_fold, state.fold) != state.fold {
                 pitch_view::center(state, midi, &pads, &rows, grid_rect.height());
@@ -1135,6 +1185,18 @@ pub fn show(
             );
             handle_wheel(ui, &response, state, grid_rect, rows.pitches.len());
             pitch_view::clamp(state, rows.pitches.len(), grid_rect.height());
+            let axes = drag_axes(ui, state, grid_rect);
+            scroll_at_edges(
+                ui,
+                state,
+                axes,
+                grid_rect,
+                (midi.length(), rows.pitches.len()),
+            );
+            // The drop stays in the view, as in the Arrangement.
+            state.follow_waits = (state.follow_waits || axes.x)
+                && (state.play)
+                    .is_some_and(|play| !shows_play(state, play, midi.length(), grid_rect.width()));
             let bar_rect = Rect::from_min_max(
                 grid_rect.right_top(),
                 Pos2::new(area.right(), grid_rect.bottom()),
@@ -1143,6 +1205,7 @@ pub fn show(
             // A page does not turn under a press: a note that the user draws
             // would get longer.
             if *follow
+                && !state.follow_waits
                 && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
                 && let Some(play) = state.play
             {
@@ -1381,12 +1444,76 @@ fn clip_place(controller: &Controller, clip: ClipRef) -> String {
     }
 }
 
-/// Scroll the time by one page when the play position leaves the visible notes.
-/// A clip of `length` ticks that is in view to its end needs no new page.
-fn follow_play(state: &mut ClipEditorUi, play: f64, length: f64, width: f32) {
-    let visible = f64::from(width) * f64::from(TICKS_PER_QUARTER) / f64::from(state.zoom);
+/// Give the axes on which the drag of this frame scrolls the notes in `rect` at its edges.
+/// A drag of a velocity, a chance or a curve has no axis.
+fn drag_axes(ui: &Ui, state: &ClipEditorUi, rect: Rect) -> Vec2b {
+    let time = Vec2b::new(true, false);
+    if let Some(drag) = state.drag {
+        return match drag.kind {
+            NoteDragKind::Velocity => Vec2b::FALSE,
+            NoteDragKind::Length | NoteDragKind::Start => time,
+            // Shift keeps one axis.
+            NoteDragKind::Move if ui.input(|i| i.modifiers.shift) => {
+                let pointer = ui.ctx().pointer_latest_pos().unwrap_or(rect.center());
+                let along = state.moves_in_time(drag, in_view(rect, pointer), rect);
+                Vec2b::new(along, !along)
+            }
+            NoteDragKind::Move => Vec2b::TRUE,
+        };
+    }
+    if state.area_select.is_some() {
+        return Vec2b::TRUE;
+    }
+    let drags = state.pen.is_some_and(|pen| pen.sized)
+        || !state.painted.is_empty()
+        || matches!(state.value_drag, Some(ValueDrag::Line { .. }))
+        || state.control_drag.is_some()
+        || state.length_drag.is_some()
+        || state.loop_start_drag.is_some()
+        || state.lanes.drags_time();
+    time.and(drags)
+}
+
+/// Scroll the notes in `rect` on `axes` while a drag is at an edge, to the end of a clip of
+/// `length` ticks and to the last of the `rows`.
+fn scroll_at_edges(
+    ui: &Ui,
+    state: &mut ClipEditorUi,
+    axes: Vec2b,
+    rect: Rect,
+    (length, rows): (f64, usize),
+) {
+    let points_per_tick = state.points_per_tick();
+    // The loop brace can make the clip longer.
+    let last = if state.length_drag.is_some() {
+        f64::INFINITY
+    } else {
+        length - f64::from(rect.width()) / points_per_tick
+    };
+    let max = pitch_view::max_scroll(state, rows, rect.height());
+    edge_scroll::scroll_time(
+        ui.ctx(),
+        Id::unique("piano roll"),
+        axes,
+        rect,
+        points_per_tick,
+        (&mut state.scroll, last),
+        (&mut state.pitch_scroll, max),
+    );
+}
+
+/// Tell if the play position is in the part of the view that "Follow" keeps. A clip of
+/// `length` ticks that is in view to its end needs no new page.
+fn shows_play(state: &ClipEditorUi, play: f64, length: f64, width: f32) -> bool {
+    let visible = f64::from(width) / state.points_per_tick();
     let end_shows = state.scroll + visible >= length - 1.0;
-    if play < state.scroll || (play > state.scroll + visible * 0.95 && !end_shows) {
+    play >= state.scroll && (play <= state.scroll + visible * 0.95 || end_shows)
+}
+
+/// Scroll the time by one page when the play position leaves the visible notes.
+fn follow_play(state: &mut ClipEditorUi, play: f64, length: f64, width: f32) {
+    if !shows_play(state, play, length, width) {
+        let visible = f64::from(width) / state.points_per_tick();
         state.scroll = (play - visible * 0.05).max(0.0);
     }
 }
@@ -1843,7 +1970,8 @@ fn ruler(
         .step(signature)
         .filter(|_| state.snap)
         .unwrap_or(f64::from(signature.ticks_per_beat()));
-    let snap = |x: f32| (axis.tick_of(x) / step).round() * step;
+    // A drag past an edge acts on what the edge shows.
+    let snap = |x: f32| (axis.tick_of(rect.x_range().clamp(x)) / step).round() * step;
     // The middle of the brace moves the loop, the handles move its ends.
     let middle = Rect::from_min_max(
         Pos2::new(start + 6.0, rect.top()),
@@ -1853,14 +1981,16 @@ fn ruler(
         .interact(middle, Id::unique("clip loop brace"), Sense::drag())
         .on_hover_cursor(CursorIcon::Grab)
         .hint("Drag to move the loop. The notes outside the loop stay in the clip.");
+    if middle.drag_started()
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+    {
+        state.brace_origin = snap(origin.x);
+    }
     if middle.dragged()
-        && let (Some(origin), Some(pointer)) = (
-            ui.input(|i| i.pointer.press_origin()),
-            middle.interact_pointer_pos(),
-        )
+        && let Some(pointer) = middle.interact_pointer_pos()
     {
         let span = midi.length() - midi.loop_start();
-        let moved = (snap(pointer.x) - snap(origin.x)).max(-midi.loop_start());
+        let moved = (snap(pointer.x) - state.brace_origin).max(-midi.loop_start());
         state.loop_start_drag = Some(midi.loop_start() + moved);
         state.length_drag = Some(midi.loop_start() + moved + span);
     }
@@ -1964,7 +2094,7 @@ fn paint_notes(
         if state.stretch {
             // One note from the drag start to the pointer, at least one step long.
             let step = state.snap_step(signature).unwrap_or(1.0);
-            let end = (grid.axis.tick_of(pointer.x) / step).ceil() * step;
+            let end = (grid.drag_tick(pointer) / step).ceil() * step;
             let length = (end - first.start)
                 .max(step)
                 .min(midi.length() - first.start);
@@ -1972,7 +2102,7 @@ fn paint_notes(
         } else {
             let snap = state.snap_step(signature).filter(|_| !free);
             let step = snap.unwrap_or_else(|| state.move_step(signature));
-            paint_to(&mut state.painted, midi, step, grid.axis.tick_of(pointer.x));
+            paint_to(&mut state.painted, midi, step, grid.drag_tick(pointer));
         }
     }
     for note in &state.painted {
@@ -2246,7 +2376,7 @@ fn note_area(
     if background.drag_started_by(egui::PointerButton::Primary) && !state.press_done {
         let (origin, keys) = ui.input(|i| (i.pointer.press_origin(), i.modifiers));
         let boxed = (keys.command && !keys.alt) || (keys.shift && !state.draw);
-        state.area_select = origin.filter(|_| boxed);
+        state.area_select = origin.filter(|_| boxed).map(|at| grid.place_at(at));
     }
     if !state.draw && background.hover_pos().and_then(ghost_at).is_some() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -2330,7 +2460,7 @@ fn note_area(
     }
     background.context_menu(|ui| tools::empty_menu(ui, state, clip, midi, signature, actions));
     if let (Some(start), Some(pointer)) = (state.area_select, background.interact_pointer_pos()) {
-        let area = Rect::from_two_pos(start, pointer);
+        let area = Rect::from_two_pos(grid.pos_of(start), in_view(rect, pointer));
         let palette = Palette::of_ui(ui);
         painter.rect_stroke(
             area,
@@ -2382,12 +2512,14 @@ fn note_area(
         let (Some(note_rect), Some(hit)) = (grid.note_rect(&shown), grid.note_rect(note)) else {
             continue;
         };
-        if !note_rect.intersects(rect) {
+        // A dragged note keeps its widget: the widget tells the release.
+        let dragged = selected && state.drag.is_some();
+        if !dragged && !note_rect.intersects(rect) {
             continue;
         }
         draw_note(ui, &painter, note_rect, &shown, selected, state);
 
-        let hit = hit.intersect(rect);
+        let hit = shown_part(hit, rect);
         let response = note_response(ui, hit, index, note, signature);
         // The length zone at the right end wins on short notes. The start
         // zone at the left end needs room for the move zone between them.
@@ -2474,7 +2606,7 @@ fn note_area(
             };
             state.drag = Some(NoteDrag {
                 kind,
-                origin,
+                origin: grid.place_at(origin),
                 ticks: 0.0,
                 pitch: 0,
                 velocity: 0,
@@ -2669,7 +2801,12 @@ fn drag_change(
     step: Option<f64>,
     lock: bool,
 ) -> NoteDrag {
-    let delta = pointer - drag.origin;
+    let pointer = match drag.kind {
+        NoteDragKind::Velocity => pointer,
+        _ => in_view(grid.rect, pointer),
+    };
+    let origin = grid.pos_of(drag.origin);
+    let delta = pointer - origin;
     let raw = f64::from(delta.x) / grid.axis.points_per_tick;
     let mut ticks = match (drag.kind, step) {
         (NoteDragKind::Velocity, _) => 0.0,
@@ -2678,7 +2815,7 @@ fn drag_change(
     };
     let mut pitch = match drag.kind {
         NoteDragKind::Move => {
-            i32::from(grid.pitch_at(pointer.y)) - i32::from(grid.pitch_at(drag.origin.y))
+            i32::from(grid.pitch_at(pointer.y)) - i32::from(grid.pitch_at(origin.y))
         }
         _ => 0,
     };
@@ -3135,6 +3272,7 @@ fn value_lane(
             .round()
             .clamp(1.0, f32::from(max)) as u8
     };
+    let start_of = |(tick, y): (f64, f32)| Pos2::new(grid.axis.x_of(tick), y);
     let drag = state.value_drag;
     let line = match drag {
         Some(ValueDrag::Line { from, to, selected }) => Some(line_notes(
@@ -3142,7 +3280,7 @@ fn value_lane(
             &state.selection,
             selected,
             &grid.axis,
-            (from, to),
+            (start_of(from), to),
             rect,
             field,
         )),
@@ -3197,7 +3335,7 @@ fn value_lane(
         }
     }
     if let Some(ValueDrag::Line { from, to, .. }) = drag {
-        painter.line_segment([from, to], Stroke::new(1.0, palette.strong));
+        painter.line_segment([start_of(from), to], Stroke::new(1.0, palette.strong));
         painter.text(
             to + Vec2::new(6.0, 0.0),
             Align2::LEFT_CENTER,
@@ -3225,7 +3363,7 @@ fn value_lane(
         state.value_drag = Some(match nearest {
             Some(note) => ValueDrag::Bar(note, value_at(origin.y)),
             None => ValueDrag::Line {
-                from: origin,
+                from: (grid.axis.tick_of(origin.x), origin.y),
                 to: origin,
                 selected,
             },
@@ -3479,7 +3617,7 @@ fn shortcuts(
         };
         let drag = NoteDrag {
             kind,
-            origin: Pos2::ZERO,
+            origin: Place::default(),
             ticks,
             pitch: 0,
             velocity: 0,
@@ -3874,7 +4012,7 @@ mod tests {
     fn move_drag_changes_time_and_pitch_in_clip_range() {
         let drag = NoteDrag {
             kind: NoteDragKind::Move,
-            origin: Pos2::ZERO,
+            origin: Place::default(),
             ticks: 480.0,
             pitch: -2,
             velocity: 0,
@@ -3894,7 +4032,7 @@ mod tests {
     fn length_drag_keeps_at_least_one_tick() {
         let drag = NoteDrag {
             kind: NoteDragKind::Length,
-            origin: Pos2::ZERO,
+            origin: Place::default(),
             ticks: -500.0,
             pitch: 0,
             velocity: 0,
@@ -4081,7 +4219,7 @@ mod tests {
     fn start_drag_keeps_the_note_end() {
         let drag = NoteDrag {
             kind: NoteDragKind::Start,
-            origin: Pos2::ZERO,
+            origin: Place::default(),
             ticks: 240.0,
             pitch: 0,
             velocity: 0,
@@ -4118,7 +4256,10 @@ mod tests {
         };
         let drag = NoteDrag {
             kind: NoteDragKind::Move,
-            origin: Pos2::new(100.0, 100.0),
+            origin: Place {
+                tick: 1000.0,
+                y: 700.0,
+            },
             ticks: 0.0,
             pitch: 0,
             velocity: 0,
@@ -4183,7 +4324,7 @@ mod tests {
     fn velocity_drag_changes_velocity_in_range() {
         let drag = NoteDrag {
             kind: NoteDragKind::Velocity,
-            origin: Pos2::ZERO,
+            origin: Place::default(),
             ticks: 0.0,
             pitch: 0,
             velocity: 40,

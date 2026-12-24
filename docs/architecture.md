@@ -1029,11 +1029,13 @@ limit: a first test with `alsa:null` (a device that never waits) got
   change the IDs of the controls after it, so the click that closes it reaches them. `keep_lost` keeps the
   text of a field whose header left the window.
 - `src/gui/edge_scroll.rs` scrolls a view while a drag is at its edge. `step` gives the scroll of one
-  frame from the pointer, the view and the room that is left. The timeline calls it itself, `show_area`
-  calls it for the scroll areas of the Session and the mixer. The speed depends on the time. The scroll comes
+  frame from the pointer, the view and the room that is left. `scroll_time` calls it for the views with a
+  time axis (the timeline and the clip editor), `show_area` for the scroll areas of the Session and the mixer.
+  `drag_axes` of each view with a time axis tells which drags scroll it. The speed depends on the time. The scroll comes
   before the contents and stops in the frame of the release, so the drop uses the picture that the person
-  sees. It asks for frames only while the view scrolls. The drags of the Arrangement keep ticks and rows, and
-  a dragged clip or row keeps its widget out of the view: without it, egui does not tell the release.
+  sees. It asks for frames only while the view scrolls. The drags keep ticks and rows, not
+  places on the screen, and a dragged item keeps its widget out of the view: without it, the view does not
+  see the release. A drag past an edge acts on what the edge shows (`in_view`).
 - `SounderApp::step_history` runs each undo and redo of the window. It shows the text of
   `actions::step_history` in the status bar (`StatusNote`) and selects the track that the step added, or
   a neighbour of the selected track that it removed.

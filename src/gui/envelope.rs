@@ -111,6 +111,17 @@ impl LaneState {
         (!indexes.is_empty()).then_some(Action::RemoveAutomationPoints(owner, target, indexes))
     }
 
+    /// Tell if a drag changes a time: then the view scrolls at its edges.
+    pub fn drags_time(&self) -> bool {
+        let drag = self.drag.as_ref().map(|(.., drag)| drag);
+        drag.is_some_and(|drag| !matches!(drag, LaneDrag::Curve { .. }))
+    }
+
+    /// Forget a drag that ended out of the view.
+    pub fn end_drag(&mut self) {
+        self.drag = None;
+    }
+
     /// Tell if points or a time range are selected.
     pub fn is_active(&self) -> bool {
         self.selection.is_some() || self.range.is_some()
@@ -494,6 +505,8 @@ fn lane_background(
     );
     let modifiers = ui.input(|i| i.modifiers);
     let pointer = background.interact_pointer_pos();
+    // The tick of a drag past an edge is the tick of the edge.
+    let drag_tick = |pointer: Pos2| axis.tick_of(area.x_range().clamp(pointer.x));
     if background.double_clicked()
         && let Some(pointer) = pointer
     {
@@ -549,7 +562,7 @@ fn lane_background(
     {
         match drag {
             LaneDrag::Draw { points } => {
-                let tick = snap(axis.tick_of(pointer.x)).max(0.0);
+                let tick = snap(drag_tick(pointer)).max(0.0);
                 let value = value_at_y(rect, scale, pointer.y);
                 match points.iter_mut().find(|p| p.0 == tick) {
                     Some(point) => point.1 = value,
@@ -566,7 +579,7 @@ fn lane_background(
                 *curve = (*curve + background.drag_delta().y * CURVE_PER_POINT * sign)
                     .clamp(-MAX_CURVE, MAX_CURVE);
             }
-            LaneDrag::Band { to, .. } => *to = axis.tick_of(pointer.x),
+            LaneDrag::Band { to, .. } => *to = drag_tick(pointer),
             LaneDrag::Points { .. } => {}
         }
     }
@@ -790,6 +803,7 @@ fn lane_point(
 ) {
     let (owner, target, scale) = (lane.owner, lane.target, lane.scale);
     let mut shown = (point.tick, point.value);
+    let mut dragged = false;
     if let Some((o, t, LaneDrag::Points { indexes, from, to })) = &state.drag
         && *o == owner
         && *t == target
@@ -799,9 +813,11 @@ fn lane_point(
             (shown.0 + to.0 - from.0).max(0.0),
             scale.clamp(shown.1 + to.1 - from.1),
         );
+        dragged = true;
     }
     let center = Pos2::new(axis.x_of(shown.0), y_of(rect, scale, shown.1));
-    if !area.contains(center) {
+    // A dragged point keeps its widget: the widget tells the release.
+    if !dragged && !area.contains(center) {
         return;
     }
     let is_selected = selected.contains(&index);
@@ -859,7 +875,7 @@ fn lane_point(
             .filter(|(o, t, _)| *o == owner && *t == target)
     {
         *to = (
-            snap(axis.tick_of(pointer.x)).max(0.0),
+            snap(axis.tick_of(area.x_range().clamp(pointer.x))).max(0.0),
             value_at_y(rect, scale, pointer.y),
         );
     }
