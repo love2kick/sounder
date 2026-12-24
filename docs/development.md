@@ -124,8 +124,9 @@ cargo check --locked --workspace --target aarch64-apple-darwin
   `#[cfg(unix)]`. A test that needs Linux has `#[cfg(target_os = "linux")]`.
 - The enums of the `vst3` crate are `i32` on Windows and `u32` on the other
   systems. Use `signed` and `flags` of `sounder-plugin/src/vst3/mod.rs`, not `as`.
-- The CI job `other-systems` builds and tests on macOS and Windows. A failure
-  there does not stop the CI yet.
+- The CI job `other-systems` builds and tests on macOS and Windows. It runs only
+  when you start the workflow by hand: `gh workflow run ci.yml --ref <branch>`.
+  The release workflow runs the same tests before it makes the packages.
 
 ## CPU level
 

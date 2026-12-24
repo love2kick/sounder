@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -32,15 +33,15 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-  # The other systems. A red job does not make the CI red until a person saw one
-  # green run: then remove `continue-on-error`.
+  # The other systems. They run only when a person starts the workflow by hand: their
+  # minutes cost more. The release workflow runs the same tests before it packs.
   other-systems:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
