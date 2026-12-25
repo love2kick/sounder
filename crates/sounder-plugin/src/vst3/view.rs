@@ -17,8 +17,8 @@ use vst3::{Class, ComPtr, ComRef, ComWrapper};
 use super::run_loop::{HostRunLoop, forward_run_loop};
 use crate::PluginError;
 use crate::window::{
-    DEFAULT_SIZE, MAX_SIDE, ParentWindow, ResizeRule, SizeKeeper, WindowEvent, WindowNews,
-    WindowRequest, WindowSpec, WindowSystem,
+    DEFAULT_SIZE, EMBEDDED_WINDOWS, MAX_SIDE, ParentWindow, ResizeRule, SizeKeeper, WindowEvent,
+    WindowNews, WindowRequest, WindowSpec, WindowSystem,
 };
 
 /// The frame of a plugin window. The plugin asks it for another size and for
@@ -98,7 +98,7 @@ fn create_view(controller: &ComPtr<IEditController>) -> Option<ComPtr<IPlugView>
 /// Tell if the plugin has a window that Sounder can open. The VST3 API has no
 /// question for it: the plugin makes a view, and the view goes again.
 pub(crate) fn has_window(controller: &ComPtr<IEditController>) -> bool {
-    cfg!(target_os = "linux") && create_view(controller).is_some()
+    EMBEDDED_WINDOWS && create_view(controller).is_some()
 }
 
 impl Vst3Window {

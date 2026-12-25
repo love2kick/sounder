@@ -54,7 +54,10 @@ mod pad_handles;
 mod pad_lights;
 mod pad_mutes;
 mod pad_names;
+mod panel_sizes;
 mod pictures;
+#[cfg(windows)]
+mod plugin_no_window;
 #[cfg(target_os = "linux")]
 mod plugin_windows;
 mod record_target;

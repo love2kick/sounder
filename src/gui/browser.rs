@@ -39,7 +39,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Button, CollapsingHeader, Color32, Frame, Key, Modifiers, Rect, Response,
+    self, Align, Button, CollapsingHeader, Color32, Frame, Key, Layout, Modifiers, Rect, Response,
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
 use sounder_engine::{ChannelTarget, TrackId};
@@ -645,11 +645,24 @@ pub fn show(
         scan_line(ui, controller.plugin_scan_progress());
     }
     save_preset_target(ui, controller, actions);
-    ui.horizontal(|ui| {
+    // The buttons come first, from the right: the search field takes the room that they
+    // leave. Their width depends on the symbol font of the system.
+    let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+        if ui
+            .small_button("⟳")
+            .hint("Read the folders and the presets again")
+            .clicked()
+        {
+            state.rescan();
+        }
+        if ui.small_button("✕").hint("Clear the search").clicked() {
+            state.set_search("");
+        }
         let search = ui.add(
             TextEdit::singleline(&mut state.search)
                 .hint_text("Search or tag (Ctrl+F)")
-                .desired_width(ui.available_width() - 70.0),
+                .desired_width(f32::INFINITY),
         );
         if std::mem::take(&mut state.focus_search) {
             search.request_focus();
@@ -675,16 +688,6 @@ pub fn show(
             state.select_first();
             state.hear_first = true;
             state.gave_keys = true;
-        }
-        if ui.small_button("✕").hint("Clear the search").clicked() {
-            state.set_search("");
-        }
-        if ui
-            .small_button("⟳")
-            .hint("Read the folders and the presets again")
-            .clicked()
-        {
-            state.rescan();
         }
     });
     ui.horizontal(|ui| {

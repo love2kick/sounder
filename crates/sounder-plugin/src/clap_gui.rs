@@ -17,8 +17,8 @@ use clack_host::prelude::*;
 use crate::PluginError;
 use crate::host::{SounderHost, extensions};
 use crate::window::{
-    DEFAULT_SIZE, ParentWindow, ResizeRule, SizeKeeper, WindowEvent, WindowNews, WindowRequest,
-    WindowSpec, WindowSystem, checked_size,
+    DEFAULT_SIZE, EMBEDDED_WINDOWS, ParentWindow, ResizeRule, SizeKeeper, WindowEvent, WindowNews,
+    WindowRequest, WindowSpec, WindowSystem, checked_size,
 };
 
 /// The open window of a CLAP plugin.
@@ -32,20 +32,20 @@ pub(crate) struct ClapWindowState {
 
 /// Give the window configuration that the plugin supports on this system: an
 /// embedded window first, else a floating one. On the systems where Sounder
-/// makes no window for a plugin yet, a floating window comes first.
+/// makes no window for a plugin yet, only a floating window counts.
 fn configuration(
     instance: &mut PluginInstance<SounderHost>,
 ) -> Option<(PluginGui, GuiConfiguration<'static>)> {
     let gui = extensions(instance)?.gui?;
     let api_type = GuiApiType::default_for_current_platform()?;
     let handle = instance.plugin_handle();
-    let floating_first = !cfg!(target_os = "linux");
-    [floating_first, !floating_first]
+    [false, true]
+        .into_iter()
+        .filter(|is_floating| *is_floating || EMBEDDED_WINDOWS)
         .map(|is_floating| GuiConfiguration {
             api_type,
             is_floating,
         })
-        .into_iter()
         .find(|config| gui.is_api_supported(&handle, *config))
         .map(|config| (gui, config))
 }

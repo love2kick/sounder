@@ -10,7 +10,7 @@
 //!   all notes at a pitch in Hz that is the tempo of the host transport.
 //! - [`FAULT_ID`]: an effect that passes the signal through, and stops its
 //!   process or hangs on request ([`FAULT_PARAM_FAULT`]). Use it only in a
-//!   separate plugin process.
+//!   separate plugin process. On Windows it tells that it has an embedded window.
 //! - [`WINDOW_ID`](window_plugin::WINDOW_ID), only on Linux: an effect with a
 //!   small X11 window (see [`window_plugin`]).
 //!
@@ -49,6 +49,8 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
 
+#[cfg(windows)]
+mod embedded_window;
 #[cfg(target_os = "linux")]
 pub mod slider_window;
 pub mod vst3_plugins;
@@ -553,6 +555,8 @@ impl Plugin for FaultPlugin {
             .register::<PluginAudioPorts>()
             .register::<PluginParams>()
             .register::<PluginState>();
+        #[cfg(windows)]
+        builder.register::<clack_extensions::gui::PluginGui>();
     }
 }
 

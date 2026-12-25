@@ -5137,7 +5137,8 @@ over the main window. The title names the track and the plugin, for example
   plugins take all keys: click the main window first.
 - Plugin windows need Linux with X11. In a Wayland session they use XWayland.
   On Windows and macOS, only the CLAP plugins that open a window of their own
-  show it.
+  show it. The other plugins have the text "no window" in their box: use the
+  knobs and the presets there.
 
 ### VST3 plugins
 

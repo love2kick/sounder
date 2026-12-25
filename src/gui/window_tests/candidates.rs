@@ -105,11 +105,15 @@ fn a_compare_goes_around_until_one_is_left() {
     let before = shown(&harness, "duel");
     compare(&mut harness);
     assert_eq!(shown(&harness, "duel"), [1, 2, 4].map(name));
-    for (n, place) in [(1, "1 of 3"), (2, "2 of 3"), (4, "3 of 3"), (1, "1 of 3")] {
+    let steps = [(1, "1 of 3"), (2, "2 of 3"), (4, "3 of 3"), (1, "1 of 3")];
+    for (count, (n, place)) in steps.into_iter().enumerate() {
         if place != "1 of 3" || starts(&harness) == 3 {
             key(&mut harness, Key::ArrowDown);
         }
-        wait_for(&mut harness, "the sound", |h| playing(h) == Some(name(n)));
+        // The file is known before its sound starts: a next row would take its place.
+        wait_for(&mut harness, "the sound", |h| {
+            playing(h) == Some(name(n)) && starts(h) > count
+        });
         frames(&mut harness, 2);
         assert!(has_text(&harness, place), "{place}");
         assert_eq!(selected(&harness), Some(name(n)));

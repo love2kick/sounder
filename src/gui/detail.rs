@@ -341,7 +341,7 @@ impl SounderApp {
                 .resizable(true)
                 .default_size(available * part)
                 .size_range(available * MIN_SIDE_PART..=available * MAX_SIDE_PART);
-            let panel = line_light::show_panel(panel, ui, |ui| {
+            let panel = line_light::show_sized_panel(panel, ui, |ui| {
                 self.devices.set_favorites(&self.settings.saved().favorites);
                 devices::show(
                     ui,

@@ -24,6 +24,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+/// Tells if Sounder makes windows for plugins on this system. If not, only a CLAP
+/// plugin that opens a window of its own shows one.
+pub const EMBEDDED_WINDOWS: bool = cfg!(target_os = "linux");
+
 /// The size of a window whose plugin tells none.
 pub(crate) const DEFAULT_SIZE: (u32, u32) = (640, 480);
 

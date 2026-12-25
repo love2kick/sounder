@@ -277,6 +277,7 @@ fn a_mark_has_its_own_cell_and_goes_away() {
         };
         // The first click also selects a row: the area at the bottom gets its height.
         click_row(&mut harness, &row_name("cell", 3));
+        wait_for(&mut harness, "the first mark", |h| marks(h).len() == 1);
         let before = rects(&harness);
         for n in 0..3 {
             click_row(&mut harness, &row_name("cell", n));
@@ -399,6 +400,8 @@ fn a_favorite_does_not_send_the_walk_back() {
         s.favorites = vec![format!("sample:{}", file.display())];
     });
     click_row(&mut harness, &row_name("twice", 0));
+    // A next row before the end of the load takes the place of this sound.
+    wait_starts(&mut harness, 1);
     for n in 1..4 {
         press_key(&mut harness, Key::ArrowDown, Modifiers::NONE);
         wait_starts(&mut harness, n + 1);

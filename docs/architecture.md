@@ -931,7 +931,7 @@ limit: a first test with `alsa:null` (a device that never waits) got
   plays now (block time + output latency), its tempo and its time signature.
   `LightShow::update` calculates the brightness from this position, not from the
   frames. `line_light::set_color` keeps the color of the frame.
-  - Only `line_light::show_panel`, `line_light::separator` and `line_light::stroke`
+  - Only `line_light::show_panel` (and `show_sized_panel`), `line_light::separator` and `line_light::stroke`
     use this color. The egui style does not change, because egui paints the frames
     of controls, groups, menus and windows with the same style value. Use these
     three functions for a new line between two parts of the window.
@@ -1471,8 +1471,9 @@ Plugin windows (`clap_gui.rs`, `vst3/view.rs`, `run_loop.rs`, `window/`):
   timers and the file descriptors that a plugin registers.
 - `clap_gui` opens the window of a CLAP plugin: `create`, `set_scale`,
   `get_size`, the parent window, `set_parent`, `show`. A plugin without an
-  embedded window can float. On Windows and macOS only a floating window opens. At the close, `destroy` comes before the end of
-  the parent window.
+  embedded window can float. On Windows and macOS only a floating window opens
+  (`window::EMBEDDED_WINDOWS`): a plugin with only an embedded window has no window there, and
+  its box shows "no window". At the close, `destroy` comes before the end of the parent window.
 - `vst3::view` opens the window of a VST3 plugin (Linux): `createView`, `setFrame`, the
   scale, `getSize`, the parent window, `attached`, `onSize`. At the close: `removed`,
   `setFrame(null)`, the release of the view, then the end of the parent window.
@@ -2167,6 +2168,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/arrangement/lane_headers.rs` | The headers of the automation lanes and the strip of folded lanes |
 | `src/gui/groups.rs`, `src/gui/arrangement/group_frames.rs` | The groups in the three views: bands, frames, the drag of a track into a group |
 | `src/gui/line_light.rs` | The lines of the window that move with the music |
+| `src/gui/fonts.rs` | The symbol fonts of Windows (Segoe UI Symbol, Segoe MDL2 Assets), which the system has |
 | `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |

@@ -25,7 +25,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{
     Button, ComboBox, DragAndDrop, Frame, Id, Key, Modifiers, Popup, Rect, Response, RichText,
-    ScrollArea, Sense, Stroke, Ui, Vec2, pos2, vec2,
+    Role, ScrollArea, Sense, SetOpenCommand, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceId, TrackId, model_params};
 use sounder_model::{DeviceModel, PluginFormat, Project, RackOwner};
@@ -762,8 +762,16 @@ fn add_target(
                 actions,
             );
         };
-        Popup::menu(&button).show(|ui| items(ui, actions));
-        button.context_menu(|ui| items(ui, actions));
+        // One popup for both mouse buttons: `Popup::menu` and `context_menu` of one widget
+        // have the same ID, and the second one closes the popup that the first one opens.
+        let open = if button.secondary_clicked() {
+            Some(SetOpenCommand::Bool(true))
+        } else {
+            button.clicked().then_some(SetOpenCommand::Toggle)
+        };
+        Popup::menu(&button)
+            .open_memory(open)
+            .show(|ui| items(ui, actions));
     });
 }
 
@@ -893,13 +901,14 @@ pub(crate) fn device_box(
             actions,
         );
         let on = !device.bypass;
-        let power = RichText::new("⏻").color(if on {
+        let power = RichText::new(super::fonts::POWER).color(if on {
             ui.visuals().selection.stroke.color
         } else {
             ui.visuals().weak_text_color()
         });
-        if ui
-            .selectable_label(on, power)
+        let button = ui.selectable_label(on, power);
+        button.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "⏻"));
+        if button
             .hint(if on {
                 "The device is on. Click to turn it off (bypass)."
             } else {
@@ -1180,8 +1189,22 @@ pub fn window_hint(open: bool) -> &'static str {
     }
 }
 
+/// Tell if the window of a running plugin cannot show because this system has no plugin
+/// windows yet. The synths of Sounder have their panel, not a window.
+fn misses_window(controller: &Controller, owner: Owner) -> bool {
+    let foreign = || {
+        let plugin = controller.plugin_ref(owner)?;
+        let info = controller.plugin_catalog().find(&plugin.id)?;
+        Some(!sounder_plugin::builtin::is_builtin(&info.path))
+    };
+    !sounder_plugin::EMBEDDED_WINDOWS
+        && matches!(controller.plugin_status(owner), Some(PluginStatus::Running))
+        && foreign() == Some(true)
+}
+
 /// Show the button "Open window" for a running plugin that has its own window.
-/// While the window is open, the button is lit.
+/// While the window is open, the button is lit. On a system without plugin windows, a
+/// text tells it.
 pub fn window_button(
     ui: &mut Ui,
     controller: &Controller,
@@ -1189,6 +1212,12 @@ pub fn window_button(
     actions: &mut Vec<Action>,
 ) {
     if !controller.plugin_can_open_window(owner) {
+        if misses_window(controller, owner) {
+            ui.weak("no window").hint(
+                "Sounder shows the windows of plugins only on Linux. Use the knobs here. \
+                 Presets of the plugin work too.",
+            );
+        }
         return;
     }
     let open = controller.plugin_window_open(owner);

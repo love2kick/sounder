@@ -6,7 +6,7 @@
 //! shows the same light with fewer pictures. [`set_color`] keeps the color of
 //! the frame, and only the lines that ask for it move:
 //!
-//! - [`show_panel`]: the borders of the panels.
+//! - [`show_panel`] and [`show_sized_panel`]: the borders of the panels.
 //! - [`separator`]: the lines between the parts of the bars.
 //! - [`stroke`]: the lines that the views paint.
 //!
@@ -513,6 +513,22 @@ pub fn show_panel<R>(
     });
     ui.set_style(style);
     shown
+}
+
+/// Show a resizable panel like [`show_panel`]. Only the user changes its size.
+///
+/// `egui` keeps the size of the content as the size of the panel. Content that is a
+/// little too wide would make the panel wider in each frame, so it gets a child area.
+pub fn show_sized_panel<R>(
+    panel: egui::Panel,
+    ui: &mut Ui,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
+    show_panel(panel, ui, |ui| {
+        let rect = ui.available_rect_before_wrap();
+        ui.allocate_rect(rect, egui::Sense::hover());
+        contents(&mut ui.new_child(egui::UiBuilder::new().max_rect(rect)))
+    })
 }
 
 #[cfg(test)]
