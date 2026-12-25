@@ -12,6 +12,7 @@ use sounder_model::{InstrumentKind, MidiInputRoute, MidiOutputRoute, SlotState};
 
 use crate::audio_edit::SliceMode;
 use crate::browser;
+use crate::candidates::MAX_CANDIDATES;
 use crate::console::{
     self, ConsoleCommand, EditCommand, PortChoice, SceneChoice, SliceSpec, SongCommand,
 };
@@ -706,6 +707,33 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             controller.stop_preview();
             Ok(())
         }
+        ConsoleCommand::Candidates => {
+            let keys = controller.candidates().keys();
+            for (number, key) in keys.iter().enumerate() {
+                say!("{:>4}  {}  ({key})", number + 1, browser::key_name(key));
+            }
+            say!("{} of {MAX_CANDIDATES} candidates.", keys.len());
+            Ok(())
+        }
+        ConsoleCommand::AddCandidate(entry) => candidate_key(controller, &entry).and_then(|key| {
+            controller.candidates_mut().add(vec![key.clone()])?;
+            say!("{} is a candidate.", browser::key_name(&key));
+            Ok(())
+        }),
+        ConsoleCommand::RemoveCandidate(number) => {
+            let keys = controller.candidates().keys();
+            let key = keys.get(number - 1).cloned();
+            key.ok_or_else(|| format!("There are {} candidates. `cand` shows them.", keys.len()))
+                .and_then(|key| {
+                    controller.candidates_mut().remove(&key)?;
+                    say!("{} is not a candidate any more.", browser::key_name(&key));
+                    Ok(())
+                })
+        }
+        ConsoleCommand::ClearCandidates => controller
+            .candidates_mut()
+            .clear()
+            .map(|old| say!("{} candidates removed.", old.len())),
         ConsoleCommand::PreviewLoudness(equal) => {
             controller.set_preview_loudness(equal);
             if equal {
@@ -1480,6 +1508,16 @@ fn browse_item(controller: &Controller, number: usize) -> Result<browser::Browse
         .get(number - 1)
         .map(|entry| entry.item.clone())
         .ok_or_else(|| format!("The browser has {} entries.", catalog.entries.len()))
+}
+
+/// Give the key of a browser entry from its number (from 1) or its key.
+fn candidate_key(controller: &Controller, entry: &str) -> Result<String, String> {
+    if let Ok(number @ 1..) = entry.parse() {
+        return browse_item(controller, number).map(|item| item.key());
+    }
+    let catalog = browse_catalog(controller);
+    let found = catalog.find(entry).map(|e| e.item.key());
+    found.ok_or_else(|| format!("The browser has no entry with the key `{entry}`."))
 }
 
 /// The name of a browser category for the console: the folder name for a user folder.
@@ -2575,6 +2613,26 @@ mod tests {
         assert!(run_window_line(&mut controller, "nosuchcommand").is_err());
         assert!(run_window_line(&mut controller, "tempo 5").is_err());
         controller.shutdown();
+    }
+
+    /// LS-14: the candidates from the console. They make no undo step.
+    #[test]
+    fn the_console_shows_and_changes_the_candidates() {
+        let mut c = offline_controller();
+        let mut run = |line: &str| run_window_line(&mut c, line);
+        assert!(run("cand").unwrap().contains("0 of 32 candidates."));
+        assert!(run("cand add effect:eq").unwrap().contains("eq is a"));
+        assert!(run("cand add 1").unwrap().contains("is a candidate"));
+        assert!(run("cand add effect:nothing").is_err());
+        assert!(run("cand add 999999").is_err());
+        let list = run("cand").unwrap();
+        assert!(list.contains("1  eq  (effect:eq)"), "{list}");
+        assert!(list.contains("2 of 32 candidates."), "{list}");
+        run("cand del 1").unwrap();
+        assert!(run("cand del 2").unwrap_err().contains("There are 1"));
+        assert!(run("cand clear").unwrap().contains("1 candidates removed"));
+        assert!(run("cand").unwrap().contains("0 of 32"));
+        assert_eq!(c.history_depth(), 0);
     }
 
     /// RP-2: a number in the range is the stored value as before, a larger one

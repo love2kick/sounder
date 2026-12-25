@@ -28,7 +28,8 @@
 //! - `SOUNDER_WAVE_EDITOR=<osc>` opens the wavetable editor of oscillator
 //!   `osc` (1 to 3) of the synth of the track of the `SOUNDER_CLIP` slot clip.
 //! - `SOUNDER_BROWSE=<text>` puts the text into the search field of the browser
-//!   and selects the first result, as Enter in the search field does.
+//!   and selects the first result, as Enter in the search field does. `<text>:compare`
+//!   starts the compare of the candidates of the settings file instead.
 //! - `SOUNDER_VIEW=clip` opens the `SOUNDER_CLIP` clip as a tab of the view tab bar.
 //! - `SOUNDER_PATCH=<track>:<view>` opens the devices of the track as a tab
 //!   and shows the view `panel`, `edit` (the panel editor) or `graph` of its

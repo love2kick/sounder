@@ -286,6 +286,10 @@ Browser (N is a number from `browse`):
   previewitem <N>     Play a sample or the first sample of a kit once.
   stoppreview         Stop the preview.
   preview loudness on|off  Play all previews at one loudness, or each file with its own level.
+  cand                Show the candidates: the entries that you put aside to compare them in the browser.
+  cand add <N>|<KEY>  Add entry N, or the entry with a key (`sample:/kicks/a.wav`), to the candidates (at most 32).
+  cand del <C>        Remove candidate C (its number in `cand`).
+  cand clear          Remove all candidates.
 CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
   plugins             Show the found plugins.
   pluginfolders       Show the VST3 folders and the CLAP folders with the number of plugins. Settings → Plugins changes them.
@@ -693,6 +697,14 @@ pub enum ConsoleCommand {
     StopPreview,
     /// Play all previews at one loudness, or each file with its own level.
     PreviewLoudness(bool),
+    /// Show the candidates.
+    Candidates,
+    /// Add a browser entry to the candidates: its number (from 1) or its key.
+    AddCandidate(String),
+    /// Remove candidate N (from 1).
+    RemoveCandidate(usize),
+    /// Remove all candidates.
+    ClearCandidates,
     /// Show the mixer.
     Mixer,
     /// Show the meters.
@@ -1316,6 +1328,13 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             PathBuf::from(path),
         )));
     }
+    if let Some(key) = path_after(line, "cand add") {
+        return if key.is_empty() {
+            Err("Type `cand add <N>` with a number from `browse`, or `cand add <KEY>`.".into())
+        } else {
+            Ok(Some(ConsoleCommand::AddCandidate(key)))
+        };
+    }
     // A path can have spaces: `addclip` takes the rest of the line after the position.
     if let Some(rest) = line.trim_start().strip_prefix("addclip ") {
         let message = "Type `addclip <TRACK> <POS> <PATH>`.";
@@ -1612,6 +1631,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("stoppreview", []) => ConsoleCommand::StopPreview,
         ("preview", ["loudness", "on"]) => ConsoleCommand::PreviewLoudness(true),
         ("preview", ["loudness", "off"]) => ConsoleCommand::PreviewLoudness(false),
+        ("cand", []) => ConsoleCommand::Candidates,
+        ("cand", ["del", number]) => ConsoleCommand::RemoveCandidate(parse_list_number(number)?),
+        ("cand", ["clear"]) => ConsoleCommand::ClearCandidates,
         ("plugins", []) => ConsoleCommand::Plugins,
         ("pluginfolders", []) => ConsoleCommand::PluginFolders,
         ("rescan", []) => ConsoleCommand::Rescan,
@@ -4373,6 +4395,24 @@ mod tests {
             );
         }
         assert!(parse("preview loudness").is_err());
+        assert_eq!(parse("cand"), Ok(Some(ConsoleCommand::Candidates)));
+        assert_eq!(
+            parse("cand add sample:/my  kicks/a.wav"),
+            Ok(Some(ConsoleCommand::AddCandidate(
+                "sample:/my  kicks/a.wav".into()
+            )))
+        );
+        assert_eq!(
+            parse("cand del 2"),
+            Ok(Some(ConsoleCommand::RemoveCandidate(2)))
+        );
+        assert_eq!(
+            parse("cand clear"),
+            Ok(Some(ConsoleCommand::ClearCandidates))
+        );
+        for wrong in ["cand add", "cand del", "cand del 0", "cand x"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
         assert_eq!(
             parse("presets d4"),
             Ok(Some(ConsoleCommand::Presets(PluginOwner::Device(

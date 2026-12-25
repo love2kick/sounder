@@ -1,6 +1,6 @@
 # Sounder MCP tools
 
-This list comes from `src/mcp/tools.snapshot.json` (80 tools). An argument with `*` is required.
+This list comes from `src/mcp/tools.snapshot.json` (84 tools). An argument with `*` is required.
 The full description and the schema of each tool come from the server (`tools/list`).
 Numbers of tracks, scenes, clips, devices and bars start at 1.
 
@@ -67,6 +67,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
 | `browser_search` | `category`, `limit`, `query` | Find instruments, effects, plugins, presets, track presets, kits and samples. | `items` (list of `key`, `name`, `category`). |
+| `candidates` | `action`*, `keys`, `paths` | Show or change the candidates (`list`, `add`, `remove`, `clear`): at most 32 browser items that wait for a choice of the person. No undo step. | `items` (list of `key`, `name`, `in_browser`), `limit`. |
 | `device_add` | `channel`, `key`*, `pad`, `position`, `replace_device`, `scene`, `track` | Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. | `new_devices` (list of `device`, `name`), `new_tracks`, `preset`, `note`. |
 | `device_remove` | `bypass`, `device`* | Remove a device. | a `summary` text only (`result` is empty). |
 | `device_bypass` | `bypass`, `device`* | Turn the bypass of a device on or off. | a `summary` text only (`result` is empty). |

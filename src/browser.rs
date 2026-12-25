@@ -207,13 +207,13 @@ impl Catalog {
         self.entries.iter().find(|e| e.item.key() == key)
     }
 
-    /// Give the number of items that match `query`. An item in two
+    /// Give the number of items that `wanted` takes. An item in two
     /// categories (for example a kit in a user folder) counts once.
-    pub fn count_matching(&self, query: &str) -> usize {
+    pub fn count(&self, wanted: impl Fn(&Entry) -> bool) -> usize {
         let mut keys: Vec<String> = self
             .entries
             .iter()
-            .filter(|e| e.matches(query))
+            .filter(|e| wanted(e))
             .map(|e| e.item.key())
             .collect();
         keys.sort_unstable();
@@ -798,6 +798,21 @@ fn file_entry(path: &Path, root: &Path, category: Category) -> Option<Entry> {
     })
 }
 
+/// Give the browser item of a file that is not in the catalog: a sample, a kit, a preset
+/// or a track preset. `None` for another kind of file.
+pub fn file_item(path: &Path) -> Option<BrowserItem> {
+    file_entry(path, path, Category::Samples).map(|entry| entry.item)
+}
+
+/// Give the name for people of a key (see [`BrowserItem::key`]) without the catalog: the
+/// file name without its extension, or the text after the kind.
+pub fn key_name(key: &str) -> String {
+    let (kind, name) = key.split_once(':').unwrap_or(("", key));
+    let file = matches!(kind, "sample" | "kit" | "preset" | "track");
+    let stem = Path::new(name).file_stem().filter(|_| file);
+    stem.map_or_else(|| name.to_owned(), |s| s.to_string_lossy().into_owned())
+}
+
 /// List the files of a folder and its subfolders, sorted by the folder, then
 /// by the name, so the files of one folder are together. Hidden files and
 /// folders are skipped. At most [`MAX_FILES`] files and [`MAX_DEPTH`] levels.
@@ -1096,8 +1111,12 @@ mod tests {
                 Kind::Preset
             ]
         );
-        assert_eq!(catalog.count_matching("kit"), 1, "one kit in two places");
-        assert_eq!(catalog.count_matching(""), 6);
+        assert_eq!(
+            catalog.count(|e| e.matches("kit")),
+            1,
+            "one kit in two places"
+        );
+        assert_eq!(catalog.count(|_| true), 6);
         assert_eq!(catalog.frequent_tags(2), ["dark", "bass"]);
         assert_eq!(
             no_result_text("zz", &catalog.frequent_tags(3)),
@@ -1124,5 +1143,15 @@ mod tests {
                 "sample:/a.wav"
             ]
         );
+        let names = [
+            "sample:/kicks/Kick 1.5.wav",
+            "preset:/x/Deep.preset",
+            "effect:eq",
+            "x",
+        ];
+        assert_eq!(names.map(key_name), ["Kick 1.5", "Deep", "eq", "x"]);
+        let item = file_item(Path::new("/kicks/a.wav"));
+        assert_eq!(item, Some(BrowserItem::Sample("/kicks/a.wav".into())));
+        assert_eq!(file_item(Path::new("/kicks/a.txt")), None);
     }
 }

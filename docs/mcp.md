@@ -47,6 +47,9 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    `track_add` and `track_preset_load` take the place of a new track from
    `Controller::place_next_to`, as the window does: with `after`, the track is
    in the group of that track, and the answer names the `group`.
+   `candidates` changes `Controller::candidates`, not the project: it makes no undo step
+   and, unlike the other tools, it does not end the try of the person. A path goes through
+   `Roots::check`. A key must be in the catalog of `browser_search`.
 3. `render` takes `Controller::export_task_of` (the same export as the window,
    on a copy of the project) and runs it with the analysis (`mcp::analysis`)
    in a worker thread, so the window does not wait. The loudness is

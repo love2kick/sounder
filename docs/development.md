@@ -226,6 +226,7 @@ the full frame CPU time). It also shows the frame rate in the info view, like
 the setting "Frame times".
 `SOUNDER_BROWSE` is the text in the browser search at the start. The first
 result is selected, as Enter in the search does. `air pad:try` also starts its preview.
+`SOUNDER_BROWSE=kick:compare` starts the compare of the candidates of the settings file.
 `SOUNDER_SWAP_PAD=3:1` starts the hot-swap of pad 1 of the track with the ID 3. With `SOUNDER_BROWSE=kick:try`, the first
 result goes on the pad as a try.
 `SOUNDER_AUTOMATION=3:cutoff` opens "Add automation" for the third track with this text

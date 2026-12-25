@@ -296,6 +296,34 @@ pub struct BrowserArgs {
     pub limit: Option<usize>,
 }
 
+/// What `candidates` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidatesAction {
+    /// Show the list.
+    List,
+    /// Put items at the end of the list.
+    Add,
+    /// Take items out of the list.
+    Remove,
+    /// Take all items out of the list.
+    Clear,
+}
+
+/// The input of `candidates`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CandidatesArgs {
+    /// `list`, `add`, `remove` or `clear`.
+    pub action: CandidatesAction,
+    /// For `add` and `remove`: full paths of audio files, MIDI files, kits or presets.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// For `add` and `remove`: browser keys from `browser_search`, for example `preset:...`.
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
 /// The input of `device_add`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1509,7 +1537,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 53] = [
+const ANSWER_FIELDS: [(&str, &str); 54] = [
     (
         "project_info",
         "`source`, `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1537,6 +1565,10 @@ const ANSWER_FIELDS: [(&str, &str); 53] = [
     (
         "browser_search",
         "`items` (list of `key`, `name`, `category`)",
+    ),
+    (
+        "candidates",
+        "`items` (list of `key`, `name`, `in_browser`), `limit`",
     ),
     (
         "device_add",
@@ -1835,6 +1867,10 @@ pub fn definitions() -> Vec<Tool> {
         tool::<BrowserArgs>(
             "browser_search",
             "Find instruments, effects, plugins, presets, track presets, kits and samples. Gives the keys for `device_add`.",
+        ),
+        tool::<CandidatesArgs>(
+            "candidates",
+            "Show or change the candidates: at most 32 browser items that wait for a choice of the person. Use it when the person asks for a few sounds, for example \"five kicks that fit this bass\": add them here and do not choose for the person. In the browser of the window, the person hears them one after the other (Shift+Right) and keeps one. It changes no project and makes no undo step. `in_browser` is false for a file outside the folders of the browser: it shows no row there. The person can add the folder in the browser.",
         ),
         tool::<DeviceAddArgs>(
             "device_add",

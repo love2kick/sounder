@@ -1,4 +1,5 @@
 Sounder 0.5.0 (2026-12-23)
+Browser: press Right on each good sound to put it aside ("◆"). Shift+Right then plays only these candidates: Down goes around, Left throws the weaker one out, Enter uses the last one. This also works on a drum pad with "⇄" while the song plays.
 Drum machine and Sampler: click "⇄" next to the name of a pad, then press Down in the browser: each press puts the next sample on the pad while the song plays. Enter keeps it, Esc gives the old sample back.
 Browser: turn on "Preview", click a sound and press Down: each press plays the next row. Hold Down to scroll without sound. All previews have the same loudness.
 Browser: a "✓" marks each sound that you heard. Ctrl+Down goes to the next sound without a mark. The search and the selected row come back at the next start.

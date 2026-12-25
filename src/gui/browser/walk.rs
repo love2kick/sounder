@@ -105,6 +105,15 @@ pub fn step(count: usize, index: Option<usize>, steps: isize) -> Option<usize> {
     Some(index.map_or(0, |i| i.saturating_add_signed(steps).min(last)))
 }
 
+/// Give the row `steps` rows after `index` as [`step`] does, but go around: after the last
+/// row comes the first one.
+pub fn around(count: usize, index: Option<usize>, steps: isize) -> Option<usize> {
+    let at = index.map_or(0, |i| {
+        (i as isize + steps).rem_euclid(count.max(1) as isize)
+    });
+    (count > 0).then_some(at as usize)
+}
+
 /// Give the next row after `index` (or before it) that `wanted` takes. Without a
 /// selection the search starts at the first row, or at the last row.
 pub fn next_where(
@@ -152,6 +161,13 @@ mod tests {
         assert_eq!(step(3, Some(0), -1), Some(0));
         assert_eq!(step(0, None, 1), None);
         assert_eq!(step(0, Some(4), 1), None);
+        // A compare goes around.
+        assert_eq!(around(3, Some(2), 1), Some(0));
+        assert_eq!(around(3, Some(0), -1), Some(2));
+        assert_eq!(around(3, Some(1), 4), Some(2));
+        assert_eq!(around(3, None, 1), Some(0));
+        assert_eq!(around(1, Some(0), 1), Some(0));
+        assert_eq!(around(0, None, 1), None);
     }
 
     /// An item with two rows does not send the walk back to its first row.

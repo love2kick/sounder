@@ -36,6 +36,7 @@ use super::{
     audit, checks, ears, harmony, music, profile, repetition, rhythm, synth, timbre, variants,
 };
 use crate::browser::{self, Catalog, Category, ScanInput};
+use crate::candidates::MAX_CANDIDATES;
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
     ArrangePlace, AutomationShape, ClipRef, Controller, Generator, GridPart, InstrumentChoice,
@@ -264,8 +265,11 @@ impl Agent {
                 window_call: None,
             };
         }
-        // An agent reads and changes the song, not the sound that a person tries.
-        controller.stop_try();
+        // An agent reads and changes the song, not the sound that a person tries. The
+        // candidates are not in the song: a compare of the person goes on.
+        if call.tool != "candidates" {
+            controller.stop_try();
+        }
         let guard = match self.companion.before_call(controller, &call.tool) {
             Ok(guard) => guard,
             Err(message) => {
@@ -501,6 +505,7 @@ impl Agent {
                 Ok(json!("The clips stop at the next grid step."))
             }
             "browser_search" => self.browser_search(c, input(args)?),
+            "candidates" => self.candidates(c, &input(args)?),
             "device_add" => self.device_add(c, input(args)?),
             "device_remove" => {
                 c.remove_device(DeviceId(input::<DeviceArgs>(args)?.device))?;
@@ -648,6 +653,78 @@ impl Agent {
             })
             .collect();
         Ok(json!(entries))
+    }
+
+    /// Show or change the candidates of the browser.
+    fn candidates(&mut self, c: &mut Controller, args: &CandidatesArgs) -> Result<Value, String> {
+        let given = !(args.paths.is_empty() && args.keys.is_empty());
+        match args.action {
+            CandidatesAction::List | CandidatesAction::Clear if given => {
+                return Err("Give `paths` and `keys` only with `add` and `remove`.".into());
+            }
+            CandidatesAction::Add | CandidatesAction::Remove if !given => {
+                return Err("Give `paths` or `keys`.".into());
+            }
+            CandidatesAction::List => {}
+            CandidatesAction::Clear => {
+                c.candidates_mut().clear()?;
+            }
+            CandidatesAction::Add => {
+                let mut keys = Vec::new();
+                for path in &args.paths {
+                    keys.push(self.file_key(c, path)?);
+                }
+                for key in &args.keys {
+                    let file = key.strip_prefix("sample:").or(key.strip_prefix("kit:"));
+                    let found = self.catalog(c).find(key).is_some();
+                    keys.push(match file {
+                        _ if found => key.clone(),
+                        // A file that `browser_search` did not give.
+                        Some(path) => self.file_key(c, path)?,
+                        None => {
+                            return Err(format!(
+                                "No browser entry has the key `{key}`. Use browser_search."
+                            ));
+                        }
+                    });
+                }
+                c.candidates_mut().add(keys)?;
+            }
+            CandidatesAction::Remove => {
+                let mut keys = args.keys.clone();
+                for path in &args.paths {
+                    // The file can be gone: the list has its key.
+                    let path = plain_path(&self.path(c, path)?).display().to_string();
+                    let mut list = c.candidates().keys().iter();
+                    let same = |k: &&String| k.split_once(':').is_some_and(|(_, p)| p == path);
+                    keys.push(list.find(same).cloned().unwrap_or(path));
+                }
+                if let Some(key) = keys.iter().find(|key| !c.candidates().has(key)) {
+                    return Err(format!(
+                        "`{key}` is not a candidate. Use the action `list`."
+                    ));
+                }
+                for key in &keys {
+                    c.candidates_mut().remove(key)?;
+                }
+            }
+        }
+        Ok(candidates_answer(c))
+    }
+
+    /// Give the browser key of a file that the agent can use.
+    fn file_key(&self, c: &Controller, path: &str) -> Result<String, String> {
+        let path = plain_path(&self.path(c, path)?);
+        if !path.is_file() {
+            return Err(format!("There is no file {}.", path.display()));
+        }
+        let item = browser::file_item(&path);
+        item.map(|item| item.key()).ok_or_else(|| {
+            format!(
+                "{} is not an audio file, a MIDI file, a kit or a preset.",
+                path.display()
+            )
+        })
     }
 
     fn device_add(&mut self, c: &mut Controller, args: DeviceAddArgs) -> Result<Value, String> {
@@ -2227,6 +2304,50 @@ fn launch(c: &mut Controller, args: LaunchArgs) -> Result<Value, String> {
     ))
 }
 
+/// Give a path in the form of the browser keys: without `.` and double slashes.
+fn plain_path(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
+/// Give the candidates for an agent. An item without a row in the browser is marked: the
+/// browser shows only the files of its folders.
+fn candidates_answer(c: &Controller) -> Value {
+    let folders = crate::settings::settings_path()
+        .and_then(|path| crate::settings::Settings::load(&path).ok())
+        .map(|settings| settings.user_folders)
+        .unwrap_or_default();
+    let own = [
+        crate::demo::find_dir(),
+        crate::impulses::find_dir(),
+        crate::presets::factory_root(),
+        crate::presets::user_root(),
+    ];
+    let folders: Vec<PathBuf> = folders
+        .into_iter()
+        .chain(own.into_iter().flatten())
+        .collect();
+    let shows = |key: &str| match key.split_once(':') {
+        Some(("sample" | "kit" | "preset" | "track", path)) => {
+            let path = Path::new(path);
+            path.is_file() && folders.iter().any(|folder| path.starts_with(folder))
+        }
+        _ => true,
+    };
+    let keys = c.candidates().keys();
+    let items: Vec<Value> = keys
+        .iter()
+        .map(|key| json!({ "key": key, "name": browser::key_name(key), "in_browser": shows(key) }))
+        .collect();
+    let mut summary = format!("{} of {MAX_CANDIDATES} candidates.", keys.len());
+    let hidden = keys.iter().filter(|key| !shows(key)).count();
+    if hidden > 0 {
+        summary.push_str(&format!(
+            " {hidden} show no row in the browser: the files are gone, or outside its folders."
+        ));
+    }
+    json!({ "summary": summary, "items": items, "limit": MAX_CANDIDATES })
+}
+
 /// Read a browser category.
 fn parse_category(text: &str) -> Result<Category, String> {
     Ok(match text {
@@ -2897,6 +3018,11 @@ pub(super) mod tests {
         })
         .unwrap();
         assert_eq!(c.project().tracks().len(), 1);
+        // The candidates are not in the song: the person goes on with the try.
+        let add = json!({ "action": "add", "keys": ["effect:eq"] });
+        call(&mut agent, &mut c, "candidates", add);
+        assert_eq!(c.candidates().keys(), ["effect:eq"]);
+        assert!(c.trying().is_some());
         call(&mut agent, &mut c, "track_add", json!({ "kind": "audio" }));
         assert!(c.trying().is_none());
         assert_eq!(c.project().tracks().len(), 1, "only the track of the agent");

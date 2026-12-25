@@ -115,6 +115,7 @@ use sounder_model::{AutomationOwner, AutomationTarget, PROJECT_EXTENSION};
 use sounder_ui::level::METER_MIN_DB;
 
 use crate::browser::BrowserItem;
+use crate::candidates::Candidates;
 use crate::controller::{
     ArrangeError, ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind, Place,
     TrySound, TryView, bars_text, clips_word, percent,
@@ -441,6 +442,26 @@ struct StatusNote {
     until: f64,
 }
 
+/// What the "Undo" button of a message takes back.
+#[derive(Debug, Clone, PartialEq)]
+enum ToastUndo {
+    /// The edit with this number (see [`Controller::last_edit`]). The button goes away
+    /// when another edit comes.
+    Edit(u64),
+    /// The removal of these candidates of the browser. It is not an edit of the project.
+    Candidates(Vec<String>),
+}
+
+impl ToastUndo {
+    /// Give the action of the button.
+    fn action(self) -> Action {
+        match self {
+            Self::Edit(edit) => Action::UndoEdit(edit),
+            Self::Candidates(keys) => Action::RestoreCandidates(keys),
+        }
+    }
+}
+
 /// A short message in the view for some seconds.
 #[derive(Debug, Clone)]
 struct Toast {
@@ -448,9 +469,8 @@ struct Toast {
     kind: NoticeKind,
     /// The clip that the "Open" link opens, or `None`: then a click opens the messages.
     clip: Option<ClipRef>,
-    /// The number of the edit that the "Undo" button takes back, or `None` for no button
-    /// (see [`Controller::last_edit`]). The button goes away when another edit comes.
-    undo: Option<u64>,
+    /// What the "Undo" button takes back, or `None` for no button.
+    undo: Option<ToastUndo>,
     /// Tells if other messages wait until this toast ends: the "Undo" of a "Replace".
     hold: bool,
     /// The time when the toast goes away, set in its first frame.
@@ -627,7 +647,8 @@ struct SounderApp {
 }
 
 impl SounderApp {
-    fn new(controller: Controller, mut settings: SettingsUi) -> Self {
+    fn new(mut controller: Controller, mut settings: SettingsUi) -> Self {
+        *controller.candidates_mut() = Candidates::new(settings.saved().candidates.clone());
         // The very first start (no title seen yet) shows no list of changes:
         // the demo and the info line are the welcome.
         let seen = &settings.saved().whats_new_seen;
@@ -1139,6 +1160,9 @@ impl SounderApp {
         if matches!(kept.request.sound, TrySound::Item(BrowserItem::Sample(_))) {
             self.browser.end_hot_swap();
         }
+        if kept.request.view == TryView::Browser {
+            self.browser.end_compare();
+        }
         self.show_done(controller, kept.done);
     }
 
@@ -1518,6 +1542,46 @@ impl SounderApp {
                 kind: NoticeKind::Error,
                 text,
             });
+        }
+    }
+
+    /// Run an action for the candidates. A full list tells its reason in the browser.
+    fn change_candidates(&mut self, controller: &mut Controller, action: Action) {
+        let list = controller.candidates_mut();
+        let result = match action {
+            Action::AddCandidate(key) => list.add(vec![key]),
+            Action::RemoveCandidate(key) => list.remove(&key).map(|_| ()),
+            Action::RestoreCandidates(keys) => list.restore(keys),
+            Action::ClearCandidates => list.clear().map(|old| {
+                let noun = if old.len() == 1 {
+                    "candidate"
+                } else {
+                    "candidates"
+                };
+                self.put_toast(Toast {
+                    text: format!("{} {noun} removed", old.len()),
+                    kind: NoticeKind::Info,
+                    clip: None,
+                    undo: Some(ToastUndo::Candidates(old)),
+                    hold: false,
+                    until: None,
+                    near: None,
+                });
+            }),
+            _ => Ok(()),
+        };
+        if let Err(text) = result {
+            self.browser.tell(text);
+        }
+        self.keep_candidates(controller);
+    }
+
+    /// Put changed candidates into the settings: a person, an agent or the console
+    /// changed them.
+    fn keep_candidates(&mut self, controller: &Controller) {
+        let keys = controller.candidates().keys();
+        if self.settings.saved().candidates != keys {
+            self.update_settings(|s| s.candidates = keys.to_vec());
         }
     }
 
@@ -2983,7 +3047,7 @@ impl SounderApp {
             text,
             kind: NoticeKind::Info,
             clip: None,
-            undo: controller.last_edit(),
+            undo: controller.last_edit().map(ToastUndo::Edit),
             hold: false,
             until: None,
             near: None,
@@ -3127,8 +3191,8 @@ impl SounderApp {
         self.flash_frame(ctx, now);
         // An "Undo" takes back only its own edit: it goes away with the next edit.
         if let Some(toast) = &mut self.toast
-            && toast.undo.is_some()
-            && toast.undo != controller.last_edit()
+            && let Some(ToastUndo::Edit(edit)) = toast.undo
+            && Some(edit) != controller.last_edit()
         {
             toast.undo = None;
             if toast.hold {
@@ -3194,7 +3258,7 @@ impl SounderApp {
                         }
                         None if toast.undo.is_some() => {
                             if ui.button("Undo").clicked() {
-                                actions.extend(toast.undo.map(Action::UndoEdit));
+                                actions.extend(toast.undo.map(ToastUndo::action));
                                 close = true;
                             }
                         }
@@ -3518,6 +3582,7 @@ impl eframe::App for SounderApp {
         if self.browser.save_due(&ctx, self.settings.saved()) {
             self.save_browser();
         }
+        self.keep_candidates(&controller);
 
         self.watch_close_and_title(&ctx, &mut controller);
         // A removed track (also by undo) is not selected.
@@ -3677,8 +3742,13 @@ impl eframe::App for SounderApp {
                 if search.is_some() {
                     self.browser.try_first();
                 }
-                self.browser.set_search(search.unwrap_or(text));
-                self.browser.select_first();
+                if let Some(search) = text.strip_suffix(":compare") {
+                    self.browser.set_search(search);
+                    self.browser.toggle_compare();
+                } else {
+                    self.browser.set_search(search.unwrap_or(text));
+                    self.browser.select_first();
+                }
             }
             let clip = startup.find_clip(&controller);
             if let Some(clip) = clip {
@@ -4532,6 +4602,13 @@ impl eframe::App for SounderApp {
                     self.browser.clear_heard();
                     continue;
                 }
+                Action::AddCandidate(_)
+                | Action::RemoveCandidate(_)
+                | Action::ClearCandidates
+                | Action::RestoreCandidates(_) => {
+                    self.change_candidates(&mut controller, action);
+                    continue;
+                }
                 Action::FavoriteItem(key) => {
                     self.update_settings(move |s| s.toggle_favorite(key.clone()));
                     continue;
@@ -5358,7 +5435,7 @@ mod tests {
         let clip = Some(ClipRef::Slot(TrackId(1), 0));
         assert_eq!(toast(NoticeKind::Info, clip).seconds(), TOAST_SECONDS);
         let done = Toast {
-            undo: Some(1),
+            undo: Some(ToastUndo::Edit(1)),
             ..toast(NoticeKind::Info, None)
         };
         assert_eq!(done.seconds(), TOAST_SECONDS);

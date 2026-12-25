@@ -16,6 +16,7 @@ use sounder_plugin::Owner;
 use super::mods::ModOwner;
 use super::{Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind};
 use crate::browser::BrowserItem;
+use crate::candidates::Candidates;
 use crate::importer::ImportKind;
 use crate::presets;
 use crate::preview_level::{FIXED_GAIN, PreviewLevel};
@@ -475,6 +476,16 @@ impl Controller {
     pub fn stop_preview(&mut self) {
         self.preview.file = None;
         self.send(Command::Preview(None));
+    }
+
+    /// The browser items that the person or an agent put aside.
+    pub fn candidates(&self) -> &Candidates {
+        &self.candidates
+    }
+
+    /// The candidates, to change. They are not in the project: a change makes no undo step.
+    pub fn candidates_mut(&mut self) -> &mut Candidates {
+        &mut self.candidates
     }
 
     /// Play all previews at one loudness (`true`), or each file with the same gain.

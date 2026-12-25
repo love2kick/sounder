@@ -1214,3 +1214,97 @@ async fn an_agent_shapes_stretches_and_moves_sections() {
     client.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// LS-14: an agent puts files aside for the person. The list is in the settings file, so
+/// the next run has it. A path outside the allowed folders is an error.
+#[tokio::test(flavor = "current_thread")]
+async fn an_agent_puts_candidates_aside() {
+    let home = home("candidates");
+    let folder = data_dir(&home).join("kicks");
+    std::fs::create_dir_all(&folder).unwrap();
+    let files = ["kick a.wav", "kick b.wav"].map(|name| folder.join(name));
+    for file in &files {
+        std::fs::write(file, "RIFF").unwrap();
+    }
+    std::fs::write(folder.join("notes.txt"), "text").unwrap();
+    let outside = home.join("outside.wav");
+    std::fs::write(&outside, "RIFF").unwrap();
+
+    let client = start(&home).await;
+    let added = ok(
+        &client,
+        "candidates",
+        json!({ "action": "add", "paths": files }),
+    )
+    .await;
+    assert_eq!(added["items"].as_array().unwrap().len(), 2, "{added}");
+    let list = ok(&client, "candidates", json!({ "action": "list" })).await;
+    assert_eq!(list["items"][0]["name"], "kick a", "{list}");
+    assert_eq!(
+        list["items"][1]["key"],
+        json!(format!("sample:{}", files[1].display()))
+    );
+    // The folder is not a folder of the browser: the agent can tell the person.
+    assert_eq!(list["items"][0]["in_browser"], false, "{list}");
+    for (args, reason) in [
+        (
+            json!({ "action": "add", "paths": [outside] }),
+            "does not let agents",
+        ),
+        (
+            json!({ "action": "add", "keys": [format!("sample:{}", outside.display())] }),
+            "does not let agents",
+        ),
+        (
+            json!({ "action": "add", "paths": [folder.join("gone.wav")] }),
+            "no file",
+        ),
+        (
+            json!({ "action": "add", "paths": [folder.join("notes.txt")] }),
+            "not an audio",
+        ),
+        (
+            json!({ "action": "add", "keys": ["effect:nothing"] }),
+            "browser_search",
+        ),
+        (json!({ "action": "add" }), "Give `paths` or `keys`"),
+        (
+            json!({ "action": "clear", "paths": files }),
+            "only with `add`",
+        ),
+        (
+            json!({ "action": "remove", "keys": ["effect:eq"] }),
+            "not a candidate",
+        ),
+    ] {
+        let error = fails(&client, "candidates", args.clone()).await;
+        assert!(error.contains(reason), "{args}: {error}");
+    }
+    let eq = ok(
+        &client,
+        "candidates",
+        json!({ "action": "add", "keys": ["effect:eq"] }),
+    )
+    .await;
+    assert_eq!(eq["items"][2]["in_browser"], true, "{eq}");
+    // The file is gone: its candidate can still go.
+    std::fs::remove_file(&files[0]).unwrap();
+    let left = ok(
+        &client,
+        "candidates",
+        json!({ "action": "remove", "paths": [files[0]] }),
+    )
+    .await;
+    assert_eq!(left["items"].as_array().unwrap().len(), 2, "{left}");
+    let info = ok(&client, "project_info", json!({})).await;
+    assert!(!info["undo"].to_string().contains("candidates"), "{info}");
+    client.cancel().await.unwrap();
+
+    let client = start(&home).await;
+    let list = ok(&client, "candidates", json!({ "action": "list" })).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 2, "{list}");
+    let empty = ok(&client, "candidates", json!({ "action": "clear" })).await;
+    assert_eq!(empty["items"], json!([]), "{empty}");
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}

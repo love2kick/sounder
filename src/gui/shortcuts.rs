@@ -572,9 +572,30 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Add the selected item, play it, give the keys back to the views",
     ),
     (
+        "Browser list",
+        "Right, Left",
+        "Add the selected row to the candidates (◆), remove it",
+    ),
+    (
+        "Browser list",
+        "Shift+Right",
+        "Compare: show only the candidates, or the full list again",
+    ),
+    (
+        "Browser list, compare",
+        "Up, Down, Left",
+        "Hear the next or the last candidate (the walk goes around), remove the selected one",
+    ),
+    (
+        "Browser list, compare",
+        "Enter, Esc",
+        "Use the row, end the compare. During a try, the first Esc brings the old sound back",
+    ),
+    (
         "Browser list, hot-swap of a sample",
         "Enter, Space, Esc",
-        "Keep the sample, try it in its place, go back to the old one (Esc again: end the hot-swap)",
+        "Keep the sample, try it in its place, go back one step: the old sample, then the end of \
+         the compare, of the hot-swap, of the keys",
     ),
     (
         "Device panel",

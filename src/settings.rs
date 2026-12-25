@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sounder_plugin::PluginFolders;
 
+use crate::candidates::MAX_CANDIDATES;
+
 /// The name of the settings file.
 const FILE_NAME: &str = "settings.ron";
 
@@ -566,6 +568,8 @@ pub struct Settings {
     pub user_folders: Vec<PathBuf>,
     /// The browser items that the user marked as favorites (see `BrowserItem::key`).
     pub favorites: Vec<String>,
+    /// The browser items that the user put aside to compare them (see `crate::candidates`).
+    pub candidates: Vec<String>,
     /// The browser items that the user added last, the newest first (see `BrowserItem::key`).
     pub recent: Vec<String>,
     /// The first line of the "What's new" text that the user saw last. Another
@@ -732,6 +736,7 @@ impl Default for Settings {
             show_frame_times: false,
             user_folders: Vec::new(),
             favorites: Vec::new(),
+            candidates: Vec::new(),
             recent: Vec::new(),
             whats_new_seen: String::new(),
             agent_server: false,
@@ -772,6 +777,7 @@ impl Settings {
         if !settings.stream_threshold.is_finite() || settings.stream_threshold < 0.0 {
             settings.stream_threshold = DEFAULT_STREAM_THRESHOLD;
         }
+        settings.candidates.truncate(MAX_CANDIDATES);
         settings.zoom = clamp_zoom(settings.zoom);
         settings.mixer_strip_width = clamp_strip_width(settings.mixer_strip_width);
         settings.line_light = settings.line_light.checked();
@@ -1282,6 +1288,7 @@ mod tests {
             browser_preview: true,
             preview_loudness: false,
             heard_marks: false,
+            candidates: vec!["sample:/kicks/a.wav".into(), "effect:eq".into()],
             ..Settings::default()
         };
         settings.save(&path).unwrap();
@@ -1289,6 +1296,7 @@ mod tests {
         fs::write(&path, "(show_browser: true)").unwrap();
         let old = Settings::load(&path).unwrap();
         assert!(old.preview_loudness && old.heard_marks && !old.browser_preview);
+        assert!(old.candidates.is_empty());
         assert_eq!(
             (old.browser_search.as_str(), old.browser_selected),
             ("", None)

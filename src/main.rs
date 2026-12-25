@@ -4,6 +4,7 @@
 mod console_out;
 mod audio_edit;
 mod browser;
+mod candidates;
 mod cli;
 mod console;
 mod console_app;
@@ -138,6 +139,11 @@ fn run() -> anyhow::Result<()> {
     controller.set_default_midi_track(settings.default_midi_track.clone());
     controller.set_cue(settings.cue_output.then_some(settings.cue_volume));
     controller.set_preview_loudness(settings.preview_loudness);
+    if !window {
+        // The window puts the list of its settings into the controller itself.
+        *controller.candidates_mut() =
+            candidates::Candidates::in_file(saved.candidates.clone(), settings_path.clone());
+    }
     if let Err(message) = controller.set_threads(settings.threads) {
         tracing::warn!(message, "Tracks run on the audio thread only");
     }

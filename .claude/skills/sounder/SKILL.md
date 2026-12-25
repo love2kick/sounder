@@ -12,7 +12,7 @@ the sound.
 
 Reference files:
 
-- [references/mcp-tools.md](references/mcp-tools.md): all 78 tools with
+- [references/mcp-tools.md](references/mcp-tools.md): all 84 tools with
   their arguments and answer fields.
 - [references/workflow.md](references/workflow.md): a client in Python, the
   console commands for agents, the demo build scripts as worked examples,
@@ -98,6 +98,9 @@ Each call that changes the project is one undo step "Agent: <tool>".
    `browser_search` finds instruments, effects, presets, kits and samples and
    gives their keys. `device_add` with a `preset:...` key loads a preset.
    `preset_info` and `preset_preview` describe a preset before you use it.
+   If the person wants to choose ("five kicks that fit this bass"), put your picks aside
+   with `candidates` (`action: "add"`, `paths` or `keys`). The person compares them in the
+   browser with Shift+Right. Tell the person when an item has `in_browser: false`.
    `track_preset_load` adds a full track (`browser_search` with `category:
    "tracks"`, for example "Hardcore kick" or "Breakbeat bus"), and `track_preset_save` saves one.
 3. **Clips and notes**: `clip_create` (`track`, `bar`, `bars`) on the

@@ -28,6 +28,7 @@ use sounder_model::{
 };
 use sounder_plugin::{Catalog, PluginHost};
 
+use crate::candidates::Candidates;
 use crate::importer::{ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
@@ -334,6 +335,8 @@ pub struct Controller {
     device_clipboard: Option<DeviceModel>,
     feedback: feedback::Feedback,
     preview: browser::PreviewState,
+    /// The browser items that the person or an agent put aside.
+    candidates: Candidates,
     /// The sound that a person tries, and its phrase.
     trying: Option<Try>,
     phrase: Option<try_sound::Phrase>,
@@ -418,6 +421,7 @@ impl Controller {
             device_clipboard: None,
             feedback: feedback::Feedback::default(),
             preview: browser::PreviewState::default(),
+            candidates: Candidates::default(),
             trying: None,
             phrase: None,
             try_loads: try_sound::TryLoads::default(),

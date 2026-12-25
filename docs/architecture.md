@@ -1257,7 +1257,17 @@ until the next graph.
   "✓" to its key (`Heard`, at most 5000 keys, only in memory). Thus a file that
   streams or does not load has no mark. `mark_cell` paints the marks in fixed cells at the
   right end of a row (`MARK_CELLS`).
-- The settings keep `browser_search`, `browser_selected` and `browser_preview`. The
+- The candidates (`src/candidates.rs`): the controller has the list of keys
+  (`Controller::candidates`), so the window, the console and the MCP tool `candidates`
+  change the same one. The window copies a changed list into its settings in each frame
+  (`keep_candidates`). `--mcp` and `--console` write each change into the settings file
+  (`Candidates::in_file`). An open window does not read the file again.
+- `src/gui/browser/candidates.rs` has the section "Candidates", its keys and the compare.
+  `Compare` keeps the row from before. The compare has its own scroll place, so the full
+  list comes back as it was. `BrowserUi::settle` finds the selected row again when the
+  section grows, and keeps the rows of a scrolled list in their place.
+- `Lists` has only samples during the hot-swap of a sample (`samples_only`).
+- The settings keep `browser_search`, `browser_selected`, `browser_preview` and `candidates`. The
   window writes them one second after a change and at the end. At the start,
   `reveal_section` opens the section of the row.
 - The cue output (phase 77): with `Command::SetCue(Some(gain))` and an output

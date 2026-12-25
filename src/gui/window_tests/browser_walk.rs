@@ -32,7 +32,7 @@ pub(super) fn row_name(name: &str, n: usize) -> String {
 }
 
 /// Open a window with the folder of [`hits`] and a search that shows its rows.
-fn hits_window(name: &str, count: usize, change: impl FnOnce(&mut Settings)) -> Window {
+pub(super) fn hits_window(name: &str, count: usize, change: impl FnOnce(&mut Settings)) -> Window {
     let dir = hits(name, count);
     let search = format!("{name}_hit");
     let mut harness = window_with(move |saved| {
@@ -79,7 +79,7 @@ pub(super) fn starts(harness: &Window) -> usize {
 }
 
 /// The name of the file of the preview without its extension.
-fn playing(harness: &Window) -> Option<String> {
+pub(super) fn playing(harness: &Window) -> Option<String> {
     let file = controller(harness).preview_file()?;
     Some(file.file_stem()?.to_string_lossy().into_owned())
 }

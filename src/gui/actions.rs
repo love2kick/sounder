@@ -768,6 +768,14 @@ pub enum Action {
     HotSwap(Place, String),
     /// Add a browser item to the favorites, or remove it (item key).
     FavoriteItem(String),
+    /// Add a browser item to the candidates (item key).
+    AddCandidate(String),
+    /// Remove a browser item from the candidates (item key).
+    RemoveCandidate(String),
+    /// Remove all candidates. The message has an "Undo".
+    ClearCandidates,
+    /// Put back the candidates that [`Action::ClearCandidates`] removed (item keys).
+    RestoreCandidates(Vec<String>),
     /// Remove the marks of the heard rows of the browser.
     ClearHeardMarks,
     /// Insert a device into a chain of a rack or a drum pad (chain, position or `None` for the end).
@@ -1041,6 +1049,10 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::ClearHeardMarks
         | Action::HotSwap(..)
         | Action::FavoriteItem(_)
+        | Action::AddCandidate(_)
+        | Action::RemoveCandidate(_)
+        | Action::ClearCandidates
+        | Action::RestoreCandidates(_)
         | Action::Agent(_) => {}
         Action::UseItem(item, place) => controller.use_item(&item, place)?,
         Action::PreviewItem(item) => controller.preview(&item)?,

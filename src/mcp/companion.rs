@@ -285,14 +285,15 @@ pub const TOOLS: [&str; 8] = [
     "task_list",
 ];
 
-/// The tools that read and never edit: no level or scope check.
-const READ_TOOLS: [&str; 7] = [
+/// The tools that never edit the project: no level or scope check.
+const READ_TOOLS: [&str; 8] = [
     "project_info",
     "synth_patch_read",
     "notes_read",
     "params_read",
     "automation_read",
     "browser_search",
+    "candidates",
     "preset_info",
 ];
 

@@ -27,6 +27,7 @@ mod add_instrument;
 mod automation_chooser;
 mod automation_lanes;
 mod browser_walk;
+mod candidates;
 mod cells;
 mod clip_envelope;
 mod delay_panel;

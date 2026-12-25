@@ -12,13 +12,13 @@ use crate::controller::{InstrumentChoice, NewTrack};
 use crate::settings::Settings;
 
 /// The files of one test. The folder goes away at the end, also after a panic.
-struct Files {
+pub(super) struct Files {
     name: &'static str,
     dir: PathBuf,
 }
 
 impl Files {
-    fn path(&self, n: usize) -> PathBuf {
+    pub(super) fn path(&self, n: usize) -> PathBuf {
         self.dir.join(row_name(self.name, n) + ".wav")
     }
 }
@@ -31,7 +31,7 @@ impl Drop for Files {
 
 /// Open a window with a track of `kind` whose first sample is the first of four files.
 /// The browser lists the files, and "Preview" is on.
-fn swap_window(
+pub(super) fn swap_window(
     name: &'static str,
     kind: InstrumentKind,
     change: impl FnOnce(&mut Settings),
@@ -64,7 +64,7 @@ fn swap_window(
 }
 
 /// Click the button "⇄" next to the name of the pad in its editor.
-fn click_swap(harness: &mut Window) {
+pub(super) fn click_swap(harness: &mut Window) {
     let panel = pad_editor::panel(harness);
     let mut titles = texts_in(harness, panel).into_iter();
     let title = titles.rfind(|(t, _)| t.starts_with("Pad 1 · "));
@@ -82,23 +82,23 @@ fn text(harness: &Window) -> String {
 }
 
 /// The number of the tried file, or `None`.
-fn tried(harness: &Window, files: &Files) -> Option<usize> {
+pub(super) fn tried(harness: &Window, files: &Files) -> Option<usize> {
     let name = &controller(harness).trying()?.request().name;
     (0..4).find(|&n| *name == row_name(files.name, n))
 }
 
-fn wait_try(harness: &mut Window, files: &Files, n: usize) {
+pub(super) fn wait_try(harness: &mut Window, files: &Files, n: usize) {
     wait_for(harness, "the try", |h| tried(h, files) == Some(n));
     frames(harness, 2);
 }
 
-fn key(harness: &mut Window, key: Key) {
+pub(super) fn key(harness: &mut Window, key: Key) {
     press_key(harness, key, Modifiers::NONE);
     frames(harness, 2);
 }
 
 /// Tell if the browser has a text that starts with `prefix`.
-fn tells(harness: &Window, prefix: &str) -> bool {
+pub(super) fn tells(harness: &Window, prefix: &str) -> bool {
     let texts = texts_in(harness, list(harness));
     texts.iter().any(|(t, _)| t.starts_with(prefix))
 }

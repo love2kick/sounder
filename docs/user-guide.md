@@ -808,7 +808,9 @@ Keys of the browser:
 | Ctrl+Up, Ctrl+Down          | Go to the next row without a "✓": a sound that you did not hear. |
 | Enter                       | Add the selected item (the same as a double-click).    |
 | Space                       | Play a sample or a kit, or load a preset and play a note. |
-| Esc                         | Give the keys back to the views (Space plays again).   |
+| Right, Left                 | Add the selected row to the candidates ("◆"), or remove it. |
+| Shift+Right                 | Compare the candidates, or show the full list again.   |
+| Esc                         | Go one step back: the try, the compare, the hot-swap of a sample. Then give the keys back to the views (Space plays again).   |
 
 A click in the list also gives the keys to it. A click in another part of
 the window gives them back. The status bar shows "Edit keys: browser" while
@@ -847,6 +849,32 @@ Preview:
 - "■" stops the preview. A new preview stops the last one with a short fade.
 - A file that streams from disk (longer than the stream setting) has no preview.
 
+Candidates: put the good sounds aside, then decide among a few:
+
+1. Go through a list with Down. Press Right on each good row. The row gets the mark "◆",
+   and the section "Candidates" at the top of the browser shows it. Left removes the row.
+   A right-click on a row has "Add to candidates" and "Remove from candidates" too.
+2. Press Shift+Right, or click "Compare". The browser shows only the candidates, and the
+   selected one plays, also with "Preview" off.
+3. Press Down and Up to hear them. After the last row comes the first one. "2 of 5" shows
+   the place of the row.
+4. Press Left on the weaker sound: it goes out, and the next one plays. Do this until one
+   is left.
+5. Press Enter to use the row. This also ends the compare. Esc, or Shift+Right again, ends
+   the compare without a choice. The full list comes back with the row from before.
+
+- Each item of the browser can be a candidate. The limit is 32.
+- The candidates are not in the project. They stay after a restart and in each project,
+  until you remove them. "Clear" removes all. The message then has an "Undo".
+- The search does not hide the candidates. A new search ends the compare.
+- A candidate whose file or folder is gone shows no row. It comes back with the folder.
+  "Clear" removes it too.
+- During the hot-swap of a drum pad or of the Sampler, the compare puts each candidate in
+  its place in the song (see below). It shows only the samples. During the hot-swap of a
+  device, it shows only the items that fit there. "+2" means that 2 more candidates do not
+  fit. They stay candidates.
+- An agent can add candidates: ask for "five kicks that fit this bass", then compare them.
+
 Hot-swap:
 
 - To choose from a list with a search, click "Replace…" next to "⇄" in the title bar of the
@@ -870,8 +898,12 @@ Try samples on a drum pad while the song plays:
 4. Press Enter, or click "Keep", to keep the sample: one undo step, for example "Sample
    amen_kick_03 on pad 1 of 3 Drums". This also ends the hot-swap.
 5. Press Esc, or click "Back", to get the old sample back. The hot-swap stays on for
-   another walk. Press Esc again, or click "Cancel", to end it.
+   another walk. Press Esc again, or click "Cancel", to end it. During a compare of the
+   candidates, the second Esc ends the compare and the third one the hot-swap.
+6. To decide among a few samples, press Right on each good one and then Shift+Right (see
+   "Candidates" above).
 
+- During this hot-swap the browser and its search show only samples.
 - Only the file changes. The level, the tune, the envelope, the choke group and the
   effects of the pad stay. A pad with a synthesized voice gets the voice "Sample", and Esc
   gives the voice back.
@@ -6051,6 +6083,10 @@ these names:
 | `previewitem <N>`                | Play a sample or the first sample of a kit once.  |
 | `preview loudness on\|off`       | Play all previews at one loudness, or each file with its own level. |
 | `stoppreview`                    | Stop the preview.                                  |
+| `cand`                           | Show the candidates of the browser, with numbers.  |
+| `cand add <N>`, `cand add <KEY>` | Add browser entry N, or the entry with a key (for example `sample:/kicks/a.wav`), to the candidates. |
+| `cand del <C>`                   | Remove candidate C (its number in `cand`).         |
+| `cand clear`                     | Remove all candidates.                             |
 | `importsyx <TRACK> <FILE>` | Import a SysEx voice or a bank of 32 voices as FM6 presets. Load the first voice. |
 | `exportsyx <TRACK> <FILE>` | Save the voice of the FM6 plugin of a track as a SysEx file. |
 
@@ -6353,6 +6389,7 @@ during the call. The description of each tool names the main fields of
 | `section_to_scene` | Make a new scene from a section of the song, with one clip for each track. |
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. `in_order: true` plays the scenes in order, from `scene` on, and `in_order: false` ends the order. A launch makes the arrangement silent on all tracks. `transport` with `play` plays the arrangement again. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |
+| `candidates` | Show (`list`), `add`, `remove` or `clear` the candidates of the browser: `paths` of files in the allowed folders, or browser `keys`, at most 32. The person compares them with Shift+Right. It changes no project and makes no undo step. `in_browser` is false for a file outside the folders of the browser: it shows no row there. |
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`, `50 %`). For an amount, the texts `50 %`, `50` and `0.5` are 50 %, and a number is the part (0.5). `idle` tells why a parameter does nothing now, for example of a Distortion band that does not run. For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
 | `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |
 | `clip_stretch` | Stretch a timeline clip with its content by `factor` (0.5 is half as long). An audio clip without warp gets warp (`warp_turned_on`). |
@@ -6592,7 +6629,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 78 tools.
+   `sounder` shows as connected with 84 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

@@ -902,6 +902,69 @@
     }
   },
   {
+    "name": "candidates",
+    "description": "Show or change the candidates: at most 32 browser items that wait for a choice of the person. Use it when the person asks for a few sounds, for example \"five kicks that fit this bass\": add them here and do not choose for the person. In the browser of the window, the person hears them one after the other (Shift+Right) and keeps one. It changes no project and makes no undo step. `in_browser` is false for a file outside the folders of the browser: it shows no row there. The person can add the folder in the browser. Answer `result`: `items` (list of `key`, `name`, `in_browser`), `limit`.",
+    "inputSchema": {
+      "$defs": {
+        "CandidatesAction": {
+          "description": "What `candidates` does.",
+          "oneOf": [
+            {
+              "const": "list",
+              "description": "Show the list.",
+              "type": "string"
+            },
+            {
+              "const": "add",
+              "description": "Put items at the end of the list.",
+              "type": "string"
+            },
+            {
+              "const": "remove",
+              "description": "Take items out of the list.",
+              "type": "string"
+            },
+            {
+              "const": "clear",
+              "description": "Take all items out of the list.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `candidates`.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/CandidatesAction",
+          "description": "`list`, `add`, `remove` or `clear`."
+        },
+        "keys": {
+          "default": [],
+          "description": "For `add` and `remove`: browser keys from `browser_search`, for example `preset:...`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "paths": {
+          "default": [],
+          "description": "For `add` and `remove`: full paths of audio files, MIDI files, kits or presets.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "CandidatesArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "device_add",
     "description": "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20). A preset for another instrument goes to a new track: `preset` names the new track and the changes from the start values, and `note` tells it. Answer `result`: `new_devices` (list of `device`, `name`), `new_tracks`, `preset`, `note`.",
     "inputSchema": {
