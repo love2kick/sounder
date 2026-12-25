@@ -1700,7 +1700,7 @@ fn ctrl_shift_w_shows_the_labelled_panel_of_an_audio_clip() {
     click_at(&mut harness, rect.center(), Modifiers::NONE);
     // The toolbar tells the warp of the clip without a hover.
     assert!(
-        shows_text(&harness, "W 120.0 Beats"),
+        shows_text(&harness, "W 120.0"),
         "the toolbar shows the warp"
     );
     harness.state_mut().show_detail(DetailTab::Devices);
@@ -1853,6 +1853,45 @@ fn the_arrangement_toolbar_is_one_row_with_a_selected_clip() {
             "{rect:?} {fit:?}"
         );
         assert!(rect.right() <= SIZE.x, "{rect:?}");
+    }
+}
+
+/// The warp line of a narrow window has a shorter text on the same row, and
+/// its hint keeps the mode.
+#[test]
+fn a_narrow_arrangement_toolbar_keeps_the_warp_line_on_its_row() {
+    let mut harness = window();
+    harness.state_mut().view = View::Arrangement;
+    harness
+        .state_mut()
+        .update_settings(|s| s.show_browser = false);
+    frames(&mut harness, 2);
+    let rect = timeline_clip(&harness, ClipId(11));
+    click_at(&mut harness, rect.center(), Modifiers::NONE);
+    assert!(shows_text(&harness, "W 120.0 Beats"));
+    for width in [1130.0, 1160.0, 1200.0] {
+        harness.set_size(egui::Vec2::new(width, SIZE.y));
+        frames(&mut harness, 3);
+        let fit = rects_of(&harness, "Fit")[0];
+        let label = ["W 120.0 Beats", "W 120.0", "W"]
+            .into_iter()
+            .find(|label| shows_text(&harness, label))
+            .expect("the warp line shows");
+        let warp = rects_of(&harness, label)[0];
+        assert!(warp.height() < 1.5 * fit.height(), "{width}: {warp:?}");
+        let offset = (warp.center().y - fit.center().y).abs();
+        assert!(offset < 4.0, "{width}: {warp:?} {fit:?}");
+        assert!(warp.right() <= width, "{width}: {warp:?}");
+        if width == 1130.0 {
+            assert_eq!(label, "W 120.0");
+            harness.hover_at(warp.center());
+            wait_for(&mut harness, "the hint has the full text", |h| {
+                let texts = texts_in(h, Rect::from_min_size(Pos2::ZERO, SIZE));
+                texts
+                    .iter()
+                    .any(|(text, _)| text.starts_with("Warp 120.0 BPM, Beats"))
+            });
+        }
     }
 }
 

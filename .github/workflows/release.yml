@@ -1,7 +1,9 @@
 name: Release
 
-# Build the release packages for Linux, macOS and Windows.
-# Start it by hand (workflow_dispatch) or with a version tag (v1.0.0).
+# Build the packages for Linux, macOS and Windows with their checksums.
+# A version tag (v1.0.0) also makes a draft release: a person publishes it.
+# A start by hand (workflow_dispatch) makes only the artifacts.
+# The steps are in "Make a release" in docs/development.md.
 on:
   workflow_dispatch:
   push:
@@ -10,16 +12,44 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+permissions:
+  contents: read
+
+# A second run for the same tag waits for the first one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  # Stops in a minute if the tag is not the version or the notes are missing.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version and the release notes
+        if: github.event_name != 'push'
+        run: scripts/release.sh check
+
+      - name: Check the tag, the version and the release notes
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/release.sh check "$TAG"
+
   package:
+    needs: check
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # A program needs the glibc of its build system or an older one: Ubuntu 22.04
+        # has glibc 2.35. GitHub stops this image in April 2027.
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -37,7 +67,57 @@ jobs:
       - name: Package
         run: scripts/package.sh
 
+      - name: Show the glibc version that the package needs (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/release.sh glibc target/package | tee -a "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
         with:
           name: sounder-${{ runner.os }}
-          path: target/package/*.tar.gz
+          path: |
+            target/package/*.tar.gz
+            target/package/*.zip
+          if-no-files-found: error
+          # The packages are already compressed.
+          compression-level: 0
+
+  checksums:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+
+      - name: Write the checksums
+        run: scripts/release.sh sums packages
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: packages/SHA256SUMS.txt
+          if-no-files-found: error
+
+  draft-release:
+    needs: checksums
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    # Only this job can write to the repository.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: scripts/release.sh draft "$TAG" packages

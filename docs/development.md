@@ -58,13 +58,23 @@ presets is in `src/factory_presets.rs`: run
 ## Release package
 
 ```sh
-scripts/package.sh          # target/package/sounder-<version>-<os>-<arch>.tar.gz
+scripts/package.sh          # target/package/sounder-<version>-<os>-<arch>.tar.gz (Windows: .zip)
 ```
 
 The package has the program (built with the `dist` profile: thin LTO, one
 codegen unit, no symbols), the synth plugin files for other hosts and the Workstation samples (`plugins/`), the factory
-presets (`presets/`), the `demo` folder, `README.md` and the documents of `docs/`.
+presets (`presets/`), the `demo` folder, `README.md`, the documents of `docs/` and the license files.
 Extract it and start `./sounder` in the extracted folder.
+
+- **Licenses:** `scripts/third-party-licenses.py` writes `THIRD_PARTY_LICENSES.txt`: each crate that
+  `cargo tree` links for this system, with its license, its source and the license texts, and the origin
+  of the fonts and sounds. `--target <triple>` gives the list of another system. The script
+  stops if a crate has no license data. A crate without a license file gets the standard text from
+  `scripts/licenses/`. `THIRD_PARTY_LICENSES_RUST.html` comes from the Rust toolchain.
+- **No paths of the build computer:** `package.sh` sets `SOUNDER_PACKAGE`, so the program does not have
+  the path of the source tree. `--remap-path-prefix` gives other names to the folders in panic messages.
+  The script adds these flags with `--config`, so the flags of `.cargo/config.toml` stay.
+- **Archive:** `scripts/archive.sh` makes the `.zip` file with 7-Zip: the Git Bash of Windows has no `zip`.
 
 - **Linux:** the package also has `scripts/install-desktop.sh`, which puts the
   menu entry, the icons and the file type `.sounder` (`assets/linux/`) into the
@@ -85,7 +95,41 @@ Extract it and start `./sounder` in the extracted folder.
 `plugins` for each of these forms.
 
 The workflow `.github/workflows/release.yml` builds the packages for Linux,
-macOS and Windows on GitHub. Start it by hand or with a version tag (`v*`).
+macOS and Windows on GitHub, with the file `SHA256SUMS.txt`. Start it by hand (it makes only
+the artifacts) or with a version tag (`v*`, it also makes a draft release).
+
+## Make a release
+
+1. Set the version in `Cargo.toml` and run `cargo check`, which changes `Cargo.lock`. Set the version and the
+   date in the first line of `src/gui/whats_new.txt`: a test compares the version. The factory track presets
+   have the version too: `SOUNDER_WRITE_PRESETS=1 cargo test --bin sounder factory_track_files`.
+2. Write the release notes in `docs/release-notes/<version>.md`. The workflow and a test stop if
+   the file is missing. Name the project format, the known limits and what is not tested.
+3. Make the pictures with the version again: `scripts/docs-pictures.sh guide-help,guide-window-whats-new`.
+   Update the text blocks in section 1 of the user guide from a real package.
+4. Run the full check (see [AGENTS.md](../AGENTS.md#commands)). Commit, and merge into `master`.
+5. Optional: start the workflow by hand and test the artifacts:
+   `gh workflow run release.yml --ref master`.
+6. Make and push the tag. It must be `v` and the version of `Cargo.toml`:
+
+   ```sh
+   git tag -a v<version> -m "Sounder <version>"
+   git push origin v<version>
+   ```
+
+7. Wait for the workflow. It checks the tag, runs the tests on the three systems, makes the packages and a
+   draft release. Only the last job can write to the repository.
+8. Look at the draft on the page "Releases": three packages, `SHA256SUMS.txt` and the notes. Download the
+   package of your system, check its checksum and start it. The step "Show the glibc version" of the Linux job
+   tells the glibc version that the package needs: it must not be later than the version in the user guide.
+9. Publish the draft by hand.
+
+- A second run for the same tag uploads the files to the draft again and keeps its notes. It fails if the
+  release is published: make a new version.
+- `scripts/release.sh` has the steps of the workflow. `tests/packaging.rs` runs them with a false `gh`.
+- The Linux package is made on `ubuntu-22.04`, because a program needs the glibc of its build system or
+  an older one (22.04: 2.35). GitHub stops this image in April 2027. Then change the image in
+  `release.yml` and the glibc version in the user guide.
 
 ## Program icon
 

@@ -2203,7 +2203,11 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `docs/user-guide.md`  | The user guide                                |
-| `scripts/package.sh`  | Release package (program, plugins, presets, demo, docs) |
+| `scripts/package.sh`  | Release package (program, plugins, presets, demo, docs, licenses) |
+| `scripts/archive.sh`  | Packs the package folder: `.zip` for Windows, `.tar.gz` for the other systems |
+| `scripts/third-party-licenses.py`, `scripts/licenses/` | The licenses of the crates, fonts and sounds in the package, and the standard license texts |
+| `scripts/release.sh`  | The steps of the release workflow: tag and notes, checksums, draft release |
+| `docs/release-notes/` | The notes of each release                    |
 | `scripts/macos-app.sh` | Makes `Sounder.app` from the package folder  |
 | `scripts/install-desktop.sh` | Puts Sounder into the application menu of the user (Linux), or removes it |
 | `scripts/make-icon.py` | Makes all files of the program icon          |

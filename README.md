@@ -27,6 +27,10 @@ through the Model Context Protocol (MCP).
 
 *The demo song "Neon Sakura Overdrive" plays in the Arrangement view.*
 
+**Download:** the packages for Linux, macOS and Windows are on the page
+[Releases](https://github.com/love2kick/sounder/releases). If it has no release yet,
+[build Sounder](#build-and-run). How to install: [user guide, section 1](docs/user-guide.md#1-install).
+
 ## Key features
 
 - Session view with clips and scenes, Arrangement view with a timeline.
@@ -155,8 +159,9 @@ Sounder has the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
 
 This text is a summary. The terms in [LICENSE.md](LICENSE.md) apply. The
 source code is public, but this is not an open source license, because it
-limits commercial use. The libraries and the demo sounds keep their own licenses
-(for the sounds, see [`demo/SOURCES.md`](demo/SOURCES.md)).
+limits commercial use. The libraries and the demo sounds keep their own licenses:
+`THIRD_PARTY_LICENSES.txt` in each package has them (for the sounds, see
+[`demo/SOURCES.md`](demo/SOURCES.md)).
 
 ## Donations
 

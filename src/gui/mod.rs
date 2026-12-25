@@ -5974,7 +5974,8 @@ mod tests {
 
     #[test]
     fn whats_new_has_a_title_and_changes() {
-        assert!(whats_new_title().starts_with("Sounder"));
+        let title = concat!("Sounder ", env!("CARGO_PKG_VERSION"), " (");
+        assert!(whats_new_title().starts_with(title));
         assert!(
             WHATS_NEW
                 .lines()

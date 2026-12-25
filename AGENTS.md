@@ -57,8 +57,8 @@ Modules of the program (`src/`):
 
 Other folders: `presets/` (factory presets), `demo/` (demo songs and their
 MCP build scripts), `impulses/` (reverb impulses), `assets/` (program icon,
-menu entry for Linux, `Info.plist` for macOS), `scripts/` (package, plugin
-builds, icon), `tests/mcp.rs` (MCP end-to-end tests),
+menu entry for Linux, `Info.plist` for macOS), `scripts/` (package, licenses,
+release, plugin builds, icon), `tests/mcp.rs` (MCP end-to-end tests),
 `tests/packaging.rs` (package scripts), `tests/docs_images.rs` (picture
 links), `docs/`.
 
@@ -85,6 +85,7 @@ The CI (`.github/workflows/ci.yml`) runs format, clippy and
 |------|---------|
 | Fast local release build | `cargo build --profile fast` (makes `target/fast/sounder`) |
 | Release package | `scripts/package.sh` (profile `dist`) |
+| Release on GitHub | A tag `v<version>`, see [docs/development.md](docs/development.md#make-a-release) |
 | Window tests only | `cargo test window_tests` |
 | Frame budget (timing, ignored) | `cargo test --release -- --ignored frame_budget --nocapture` |
 | MCP end-to-end tests | `cargo test --test mcp` |
@@ -110,7 +111,8 @@ measurements. Details are in [docs/development.md](docs/development.md#checks).
 - Do not use `unwrap` outside tests (clippy `unwrap_used`). No `dbg!`, no
   `todo!`. `unsafe_op_in_unsafe_fn` is an error.
 - Add each new dependency to `[workspace.dependencies]` in the root
-  `Cargo.toml`. Crates use it with `name.workspace = true`.
+  `Cargo.toml`. Crates use it with `name.workspace = true`. Its license goes into the
+  package: `scripts/third-party-licenses.py` stops if the crate has no license data.
 - Keep the output the same when you make code faster: compare the export of
   the demo songs before and after (the same bytes, or name the difference).
 - Format: `rustfmt.toml` (style edition 2024, line width 100).

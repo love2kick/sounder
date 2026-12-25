@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Build the release package of Sounder: the program, the synth plugins, the
-# factory presets, the demo project and the docs.
+# factory presets, the demo project, the docs and the licenses.
 #
 # Usage: scripts/package.sh [OUTPUT_DIR]
 #
-# The result is target/package/sounder-<version>-<os>-<arch>.tar.gz (or OUTPUT_DIR).
+# The result is target/package/sounder-<version>-<os>-<arch>.tar.gz (or OUTPUT_DIR),
+# on Windows a .zip file.
 # Extract it and start ./sounder in the extracted folder: the program finds
 # the demo, plugins and presets folders next to itself. On macOS the package
 # has Sounder.app with these folders inside, on Linux also a script for the
@@ -28,8 +29,22 @@ arch="$(uname -m)"
 exe=""
 [ "$os" = windows ] && exe=".exe"
 
-cargo build --locked --profile dist --bin sounder
-scripts/build-plugins.sh dist
+# Keep the folders of this computer out of the program: `SOUNDER_PACKAGE` leaves
+# out the path of the source tree, and the compiler gives other names to the folders in panic
+# messages. The last folder that matches counts. `--config` adds the flags to
+# those of .cargo/config.toml, but `RUSTFLAGS` would replace them.
+export SOUNDER_PACKAGE=1
+home="$HOME" cargo_home="${CARGO_HOME:-$HOME/.cargo}" sysroot="$(rustc --print sysroot)" tree="$root"
+if [ "$os" = windows ]; then
+    home="$(cygpath -w "$home")" cargo_home="$(cygpath -w "$cargo_home")" tree="$(cygpath -w "$tree")"
+fi
+flags=""
+for pair in "$home=home" "$cargo_home=cargo" "$sysroot=rust" "$tree=sounder"; do
+    flags+="'--remap-path-prefix=$pair', "
+done
+paths=(--config "target.'cfg(all())'.rustflags=[$flags]")
+cargo build --locked --profile dist --bin sounder "${paths[@]}"
+scripts/build-plugins.sh dist "${paths[@]}"
 
 name="sounder-$version-$os-$arch"
 stage="$out/$name"
@@ -44,6 +59,10 @@ cp -R impulses "$stage/impulses"
 mkdir "$stage/assets"
 cp -R assets/icon "$stage/assets/icon"
 cp README.md LICENSE.md "$stage/"
+# On Windows, `python3` can be a link to the store that is not a program.
+python=python3
+"$python" -c "" 2>/dev/null || python=python
+"$python" scripts/third-party-licenses.py "$stage"
 # Only the documents in git: the local documents stay out of the package.
 git ls-files -z 'docs/*.md' | tar --null -T - -cf - | tar -C "$stage" -xf -
 # The pictures of the documents and of README.md.
@@ -58,5 +77,4 @@ case "$os" in
     macos) scripts/macos-app.sh "$stage" "$version" ;;
 esac
 
-tar -C "$out" -czf "$out/$name.tar.gz" "$name"
-echo "$out/$name.tar.gz"
+scripts/archive.sh "$stage" "$os"

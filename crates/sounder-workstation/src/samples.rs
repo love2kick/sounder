@@ -89,10 +89,14 @@ pub fn sample_folder() -> Option<PathBuf> {
         .get()
         .and_then(|path| path.parent())
         .map(|dir| dir.join(FOLDER_NAME));
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+    // A package must not name a folder of the computer that built it (`scripts/package.sh`).
+    let source = match option_env!("SOUNDER_PACKAGE") {
+        Some(_) => None,
+        None => Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("samples")),
+    };
     next_to_plugin
         .into_iter()
-        .chain([source])
+        .chain(source)
         .find(|dir| dir.join(MAP_FILE).is_file())
 }
 

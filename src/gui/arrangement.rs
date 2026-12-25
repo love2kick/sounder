@@ -1716,9 +1716,26 @@ fn short_name(text: &str, max: usize) -> String {
     short
 }
 
+/// Give the first of `texts` (the longest first) that is not wider than
+/// `width`, or the last one.
+fn text_that_fits<const N: usize>(ui: &Ui, texts: [String; N], width: f32) -> String {
+    let mut last = String::new();
+    for text in texts {
+        let wrap = Some(egui::TextWrapMode::Extend);
+        let galley =
+            egui::WidgetText::from(&text).into_galley(ui, wrap, width, egui::TextStyle::Body);
+        last = text;
+        if galley.size().x <= width {
+            break;
+        }
+    }
+    last
+}
+
 /// The controls for the selected clip: a menu with the name of the clip
 /// (split, duplicate, delete, loop, zoom) and the warp line. They fit the
-/// first row of the toolbar at 1400 points.
+/// first row of the toolbar at 1130 points: the warp line is shorter there,
+/// and its hint has the full text.
 fn selected_clip_controls(
     ui: &mut Ui,
     controller: &Controller,
@@ -1809,8 +1826,19 @@ fn selected_clip_controls(
             super::audio_panel::render_state(controller, ClipRef::Timeline(clip.id), audio);
         let rendering = render == super::audio_panel::RenderState::Rendering;
         let line = super::audio_panel::warp_line(audio, render);
+        let mut spare = ui.available_size_before_wrap().x;
+        if rendering {
+            spare -= ui.spacing().interact_size.y + ui.spacing().item_spacing.x;
+        }
         let short = match audio.warp {
-            Some(bpm) => format!("W {bpm:.1} {}", audio.warp_mode.name()),
+            Some(bpm) => {
+                let texts = [
+                    format!("W {bpm:.1} {}", audio.warp_mode.name()),
+                    format!("W {bpm:.1}"),
+                    "W".to_owned(),
+                ];
+                text_that_fits(ui, texts, spare)
+            }
             None => "No warp".to_owned(),
         };
         if ui

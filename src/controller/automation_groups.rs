@@ -303,7 +303,7 @@ impl Controller {
     }
 
     /// Give the name of the control with the MIDI learn target `control` for people,
-    /// for example `Cutoff of Filter 2 on track 3`.
+    /// for example `Cutoff of Filter 2 on track 3 Bass` or `mute of 8 Hook`.
     pub fn control_name(&self, control: LearnTarget) -> String {
         let (channel, target) = match control {
             LearnTarget::Instrument(track, index) => (
@@ -314,6 +314,19 @@ impl Controller {
                 self.project.device_channel(id),
                 AutomationTarget::Device(id, index),
             ),
+            LearnTarget::Volume(channel)
+            | LearnTarget::Pan(channel)
+            | LearnTarget::Mute(channel)
+            | LearnTarget::Solo(channel) => return self.add_name(control, channel),
+            LearnTarget::LaunchSlot(track, _) => {
+                return self.add_name(control, ChannelTarget::Track(track));
+            }
+            LearnTarget::Send(track, id) => {
+                let from = format!("send of track {track}");
+                let from = self.add_name(from, ChannelTarget::Track(track));
+                let to = self.add_name(id, ChannelTarget::Return(id));
+                return format!("{from} to {to}");
+            }
             _ => return control.to_string(),
         };
         let Some(channel) = channel else {
@@ -321,7 +334,19 @@ impl Controller {
         };
         let label = self.target_label(channel, target);
         let owner = AutomationOwner::of_channel(channel);
+        let owner = self.add_name(owner, channel);
         format!("{} of {} on {owner}", label.param, label.part())
+    }
+
+    /// Give `text`, which ends with the number of `channel`, with the name of
+    /// the track or the return after it. The master and a removed channel have only `text`.
+    fn add_name(&self, text: impl std::fmt::Display, channel: ChannelTarget) -> String {
+        match self.project.channel_label(channel) {
+            name if channel != ChannelTarget::Master && !name.is_empty() => {
+                format!("{text} {name}")
+            }
+            _ => text.to_string(),
+        }
     }
 
     /// Give the parameter of a channel that the user moved last with the mouse,
@@ -619,7 +644,8 @@ mod tests {
         }
 
         let learn = LearnTarget::Device(second, cutoff);
-        let text = format!("Cutoff of Filter 2 on {owner}");
+        let name = c.project().channel_label(channel);
+        let text = format!("Cutoff of Filter 2 on {owner} {name}");
         assert_eq!(c.control_name(learn), text);
         c.start_key_learn(learn);
         c.press_key("Q");
@@ -637,6 +663,41 @@ mod tests {
         let gone = c.target_label(channel, target).name();
         assert_eq!(gone, format!("Removed device: Parameter {}", cutoff + 1));
         assert_eq!(c.control_name(learn), "parameter of a removed device");
+    }
+
+    /// The window "Mappings" and the messages name a track, not only its number.
+    #[test]
+    fn the_names_of_mixer_controls_have_the_track_name() {
+        let (mut c, track) = synth_track();
+        c.rename_track(track, "Hook").unwrap();
+        let ret = c.add_return("Echo");
+        let hook = ChannelTarget::Track(track);
+        for (control, text) in [
+            (LearnTarget::Mute(hook), format!("mute of {track} Hook")),
+            (LearnTarget::Volume(hook), format!("volume of {track} Hook")),
+            (
+                LearnTarget::Pan(ChannelTarget::Return(ret)),
+                format!("pan of {ret} Echo"),
+            ),
+            (
+                LearnTarget::Solo(ChannelTarget::Master),
+                "solo of master".to_owned(),
+            ),
+            (
+                LearnTarget::Send(track, ret),
+                format!("send of track {track} Hook to {ret} Echo"),
+            ),
+            (
+                LearnTarget::LaunchSlot(track, 2),
+                format!("launch of slot 3 of track {track} Hook"),
+            ),
+            (
+                LearnTarget::Mute(ChannelTarget::Track(TrackId(99))),
+                "mute of 99".to_owned(),
+            ),
+        ] {
+            assert_eq!(c.control_name(control), text);
+        }
     }
 
     /// LN-1: a frozen track has no devices, but its original names a lane of them.

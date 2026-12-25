@@ -1,14 +1,15 @@
-Sounder 0.5.0 (2026-12-23)
+Sounder 0.6.0 (2026-12-25)
 Monitor: "Dim" (Ctrl+Alt+Q) makes the output quieter, "Mono" (Ctrl+Alt+M) plays both sides as one. Right-click "Ref" and choose a song that you know: Ctrl+Alt+R then changes between your mix and this song at the same loudness. An export never changes.
 Again: do a command on one clip, for example "Quantize" or a transform, select another clip and press F4. Shift+F4 goes to the next clip or track and does it there. Ctrl+Shift+Right and Ctrl+Shift+Left select the next and the previous clip. F4 also repeats paste, gain, transpose, fades, warp and color. Edit → "What F4 repeats" has the list.
 Knobs: rest the pointer on a knob or a slider, then turn the mouse wheel. Shift gives fine steps. A panel that you scroll changes no value. Settings → General turns this off.
 New keys, because many desktops take the old ones: Ctrl+Shift+D hides the detail area (it was Ctrl+Alt+L), Ctrl+Shift+B adds a return track (it was Ctrl+Alt+T).
-Notes: press Ctrl+Shift+N at any time, type the idea and press Enter. The song goes on, and the note keeps the bar and the track. "Notes" at the top right (F3) shows all notes and the last work. Enter goes to the place of a note.
+Notes: press Ctrl+Shift+N at any time, type the idea and press Enter. The song goes on, and the note keeps the bar and the track. "Notes" at the top right (F3) shows all notes and the last work. Enter goes to the place of a note, "✕" deletes it.
 Browser: press Right on each good sound to put it aside ("◆"). Shift+Right then plays only these candidates: Down goes around, Left throws the weaker one out, Enter uses the last one. This also works on a drum pad with "⇄" while the song plays.
 Drum machine and Sampler: click "⇄" next to the name of a pad, then press Down in the browser: each press puts the next sample on the pad while the song plays. Enter keeps it, Esc gives the old sample back.
 Browser: turn on "Preview", click a sound and press Down: each press plays the next row. Hold Down to scroll without sound. All previews have the same loudness.
 Drum machine: a long name of a sample stays in its pad and ends with "…". Rest the pointer on the pad for the full name. The names follow "Larger text".
 Browser: a "✓" marks each sound that you heard. Ctrl+Down goes to the next sound without a mark. The search and the selected row come back at the next start.
+Modulators have a number and a color, for example "LFO 1" and "LFO 2". The ring at a knob has this color.
 Distortion: a new effect with up to 4 bands. Each band has its own type (10 types), drive, filter and level. Double-click the picture to split a band, drag the lines and the numbers, turn the wheel for the drive. The Overdrive stays.
 Distortion: the new page "Dynamics" has a gate, dynamics (thick or sharp), feedback with a tone, and width for each band. "Solo" stays on until you click it again.
 Reverb: four new types (Room, Hall, Plate, Ambience) with the decay time in seconds, damping, cuts, ducking and Freeze. Drag the handles on the two pictures, turn the wheel for the size. Reverbs of older projects are the type "Classic" and sound the same.
@@ -21,7 +22,7 @@ Arrangement, Session, mixer: right-click a track → "Add instrument…" (or Ctr
 Browser: turn on "Preview" and click presets to hear them in the song. "Keep" keeps the sound in one undo step, "Back" gives the old sound back.
 Double-click the name of a track to rename it, in all views. Enter keeps the name, Esc leaves the old one.
 Ctrl+Z and Ctrl+Shift+Z tell in the status bar what they did, and select the track that comes back.
-Hold a drag at the edge of the Arrangement or the Session to scroll: clips, tracks, slots, the time selection, the loop range and browser items.
+Hold a drag at the edge of the Arrangement or the Session to scroll: clips, tracks, slots, the time selection, the loop range and browser items. The piano roll and the automation lanes scroll too.
 No MIDI keyboard: choose a scale with "Key" at the top, then right-click "Keys" in the status bar and turn on "Keys in scale" (Ctrl+Alt+K). A to L play only the notes of the scale.
 Clip envelopes: click the name of the parameter to search for another one, for example "cut". A "●" marks the parameters with points in the clip.
 A copy of a track gets its own name: "Bass" gives "Bass 2". The "Mixer row" of the Session stays on after a restart.
@@ -29,6 +30,7 @@ A new track stays in the group of its neighbour, also with Ctrl+T and Ctrl+Shift
 Replace an instrument: right-click its name in the track header, or click "Replace…" in the device panel. The track menu does not change an instrument now.
 Browser: drop an instrument on a track to add a track after it. Drop it on the name of the instrument to replace it.
 The Arrangement has the button "+ Track" under the last track.
+The user guide (docs/user-guide.md) has pictures of each part of the window.
 Sounder has an icon. Linux: run scripts/install-desktop.sh to add Sounder to the application menu. Then a double-click on a .sounder file opens it.
 Automation lanes: the header names the device and the parameter with its value, for example "Filter 2" and "Cutoff". Click it to see the knob.
 Automation lanes: "▾" at the first lane folds all lanes of a track into a thin strip ("3 lanes"). Click the strip to show them again. Folded lanes play.

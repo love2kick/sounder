@@ -29,25 +29,50 @@ This guide tells you how to install and use Sounder. The file
 
 ## 1. Install
 
+The packages for Linux, macOS and Windows are on the page
+[Releases](https://github.com/love2kick/sounder/releases) of the project:
+
+| System | Package |
+|--------|---------|
+| Linux, x86-64 | `sounder-<version>-linux-x86_64.tar.gz` |
+| macOS, Apple silicon | `sounder-<version>-macos-arm64.tar.gz` |
+| Windows, x86-64 | `sounder-<version>-windows-x86_64.zip` |
+
+If the page has no release yet, [build Sounder from the source code](#build-from-the-source-code).
+
+### Check a package
+
+The file `SHA256SUMS.txt` of a release has the checksum of each package. Put it into the
+folder of the package. A wrong checksum means that the file is damaged or changed: download it again.
+
+- **Linux:** `sha256sum --check --ignore-missing SHA256SUMS.txt`. The answer for a good
+  package is its name and `OK`.
+- **macOS:** `shasum -a 256 sounder-<version>-macos-arm64.tar.gz`. Compare the result with the line in
+  `SHA256SUMS.txt`.
+- **Windows:** `certutil -hashfile sounder-<version>-windows-x86_64.zip SHA256`. Compare the result with
+  the line in `SHA256SUMS.txt`.
+
 ### Linux package
 
 1. Extract the package: `tar -xzf sounder-<version>-linux-x86_64.tar.gz`.
 2. Go into the folder: `cd sounder-<version>-linux-x86_64`.
 3. Start Sounder: `./sounder`.
 
-These are the commands and the files of version 0.5.0:
+These are the commands and the files of version 0.6.0:
 
 ```text
-$ tar -xzf sounder-0.5.0-linux-x86_64.tar.gz
-$ cd sounder-0.5.0-linux-x86_64
+$ tar -xzf sounder-0.6.0-linux-x86_64.tar.gz
+$ cd sounder-0.6.0-linux-x86_64
 $ ls
-assets  demo  docs  impulses  LICENSE.md  plugins  presets  README.md  scripts  sounder
+assets  impulses    presets    sounder
+demo    LICENSE.md  README.md  THIRD_PARTY_LICENSES_RUST.html
+docs    plugins     scripts    THIRD_PARTY_LICENSES.txt
 $ ./sounder --version
-sounder 0.5.0
+sounder 0.6.0
 ```
 
-The folder has the program, the `demo`, `plugins` and `presets` folders and
-this guide. Keep these folders next to the program: Sounder finds the demo
+The folder has the program, the `demo`, `plugins` and `presets` folders,
+this guide and the licenses. Keep these folders next to the program: Sounder finds the demo
 project, the factory presets and the samples of the Workstation synth
 (`plugins/Workstation.samples`) there. The synths of Sounder are part of the
 program. The `.clap` files in `plugins` are for other hosts.
@@ -79,6 +104,9 @@ MimeType=application/x-sounder-project;
 - On Wayland, the desktop takes the window icon from this entry. Without the
   entry, the window can have a general icon.
 
+The package of a release is made on Ubuntu 22.04. A system with glibc 2.35 or
+later can start it. `ldd --version` shows the version of your system.
+
 The program needs these system libraries. Most desktops have them:
 
 - ALSA (`libasound2`) for audio and MIDI.
@@ -106,11 +134,15 @@ package is in `target/package`.
 The release workflow of the project builds packages for macOS and Windows.
 Nobody tested these packages yet. If you use them, report the problems.
 
+On Windows, extract the full `.zip` file, then start `sounder.exe` in the folder. The
+program does not find its demo, presets and samples if you start it inside the `.zip` file. The program
+has no signature: Windows can show a warning at the first start. Click "More info" and then "Run anyway".
+
 On macOS, the package has `Sounder.app` with the program and its folders
 inside. For the console mode and the agents, use the program file
 `Sounder.app/Contents/MacOS/sounder`. The `.clap` files for other hosts are in
 `Sounder.app/Contents/Resources/plugins`. The bundle has no signature: macOS can
-ask you to allow the first start in the system settings.
+stop the first start. Allow it in System Settings → Privacy & Security.
 
 ## 2. First start with the demo
 
@@ -1580,7 +1612,7 @@ Toolbar, from left to right:
 | Ripple           | A clip delete closes the gap on its track, and a clip move moves the later clips of its track. |
 | Groove           | The groove pool: add, extract and commit grooves (see below).  |
 | ↶, ↷             | Undo or redo an edit. Hold the pointer on the button to see the edit. |
-| Selected clip    | A menu with the clip name ("c15 drums_main_120.wav ▾"): Split, Duplicate, Delete, Loop and Fit selection. Next to it, the warp of an audio clip ("W 120.0 Beats" or "No warp"): a click opens the clip panel. |
+| Selected clip    | A menu with the clip name ("c15 drums_main_120.wav ▾"): Split, Duplicate, Delete, Loop and Fit selection. Next to it, the warp of an audio clip ("W 120.0 Beats" or "No warp"): a click opens the clip panel. In a narrow window, the text of the warp is shorter ("W 120.0" or "W"), and the tooltip has all of it. |
 
 The toolbar is one row in a window of 1400 points.
 
