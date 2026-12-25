@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/*"]
+exclude = ["patches"]
 resolver = "3"
 
 [workspace.package]
@@ -221,3 +222,7 @@ inherits = "release"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# The original has code from a file with the license LGPL-2.1-or-later (see the crate).
+[patch.crates-io]
+wayland-protocols-plasma = { path = "patches/wayland-protocols-plasma" }

@@ -1,0 +1,18 @@
+# A replacement for the crate of the same name from crates.io (see `[patch.crates-io]` in
+# the root `Cargo.toml` and `src/lib.rs`). The version must fit the wish of `winit`.
+[package]
+name = "wayland-protocols-plasma"
+version = "0.3.12"
+edition = "2024"
+license-file = "../../LICENSE.md"
+publish = false
+description = "Empty blur protocol for winit, without the LGPL files of the original crate"
+
+[features]
+client = []
+
+[dependencies]
+bitflags = "2"
+wayland-backend = "0.3"
+wayland-client = "0.31"
+wayland-scanner = "0.31"

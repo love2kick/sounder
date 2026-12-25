@@ -62,7 +62,7 @@ MCP build scripts), `impulses/` (reverb impulses), `assets/` (program icon,
 menu entry for Linux, `Info.plist` for macOS), `scripts/` (package, licenses,
 release, plugin builds, icon), `tests/mcp.rs` (MCP end-to-end tests),
 `tests/packaging.rs` (package scripts), `tests/docs_images.rs` (picture
-links), `docs/`.
+links), `docs/`, `patches/` (our replacement of a library crate).
 
 The full file table is in [docs/architecture.md](docs/architecture.md#project-structure).
 

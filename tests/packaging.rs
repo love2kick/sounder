@@ -278,3 +278,18 @@ fn the_draft_release_has_all_packages_and_a_published_release_stays() {
     fs::write(package("windows-x86_64.zip"), "changed").unwrap();
     assert!(!draft("echo true").0, "a file without its checksum");
 }
+
+/// `winit` must get the empty blur crate of `patches/`: the crate from crates.io brings code
+/// with the license LGPL-2.1-or-later into the program. A new `winit` can ask for another version,
+/// and Cargo then takes the original again.
+#[test]
+fn the_program_has_no_blur_code_with_the_lgpl() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let crates: Vec<&str> = lock
+        .split("[[package]]")
+        .filter(|package| package.contains("name = \"wayland-protocols-plasma\""))
+        .collect();
+    assert_eq!(crates.len(), 1, "one version");
+    assert!(!crates[0].contains("source = "), "{}", crates[0]);
+}

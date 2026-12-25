@@ -131,6 +131,14 @@ the artifacts) or with a version tag (`v*`, it also makes a draft release).
   an older one (22.04: 2.35). GitHub stops this image in April 2027. Then change the image in
   `release.yml` and the glibc version in the user guide.
 
+### Licenses of the libraries
+
+`patches/wayland-protocols-plasma` replaces the crate of the same name (`[patch.crates-io]` in the root
+`Cargo.toml`). `winit` needs it for the blur of KDE windows, and the original makes its code from a file with the
+license LGPL-2.1-or-later. Sounder uses no blur, so the replacement is empty and the program has no code
+with that license. A test in `tests/packaging.rs` fails if a new `winit` brings the original back. When you add
+a dependency, read the new entries of `THIRD_PARTY_LICENSES.txt` in the package.
+
 ## Program icon
 
 The script `scripts/make-icon.py` makes all files in `assets/icon/` from one
