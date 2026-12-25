@@ -132,7 +132,7 @@ package is in `target/package`.
 ### macOS and Windows
 
 The release workflow of the project builds packages for macOS and Windows.
-Nobody tested these packages yet. If you use them, report the problems.
+They have fewer tests by hand than the Linux package. If you find a problem, report it.
 
 On Windows, extract the full `.zip` file, then start `sounder.exe` in the folder. The
 program does not find its demo, presets and samples if you start it inside the `.zip` file. The program
