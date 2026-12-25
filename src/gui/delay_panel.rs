@@ -20,7 +20,8 @@ use sounder_dsp::effects::echo::{self, Repeat};
 use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, TimeAxes, TimePlot};
-use sounder_ui::handle::{self, GRIP};
+use sounder_ui::handle::GRIP;
+use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::info::Hint;
@@ -783,7 +784,7 @@ impl Panel<'_> {
 
     /// Change the feedback with the wheel over `response`.
     fn turn_feedback(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
-        let wheel = handle::take_wheel(ui, response);
+        let wheel = wheel::turn_points(ui, response, self.part_id("wheel"));
         if wheel != 0.0 && !self.is_on(echo::FREEZE) {
             let value = self.values[echo::FEEDBACK] + wheel * FEEDBACK_PER_POINT;
             actions.push(self.set(echo::FEEDBACK, value));

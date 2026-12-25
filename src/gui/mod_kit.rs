@@ -13,7 +13,7 @@
 //! makes one undo step of fast changes of the same routes.
 
 use eframe::egui::{
-    self, ComboBox, DragValue, Id, Pos2, Rect, Response, RichText, Sense, Shape, Slider, Stroke,
+    self, ComboBox, DragValue, Id, Pos2, Rect, Response, RichText, Sense, Shape, Stroke,
     StrokeKind, Ui, pos2, vec2,
 };
 use sounder_dsp::ParamInfo;
@@ -186,10 +186,10 @@ pub(super) fn route_controls(
     actions: &mut Vec<Action>,
 ) {
     let mut amount = route.amount;
-    let slider = Slider::new(&mut amount, -1.0..=1.0).clamping(egui::SliderClamping::Always);
     let slider = cell::slider_cell(
         ui,
-        slider,
+        &mut amount,
+        -1.0..=1.0,
         &signed_percent(route.amount),
         SIGNED_PERCENT_CHARS,
     )
@@ -281,12 +281,7 @@ fn route_row(
     ui.horizontal(|ui| {
         let mut amount = route.amount;
         let text = signed_percent(route.amount);
-        let slider = cell::slider_cell(
-            ui,
-            Slider::new(&mut amount, -1.0..=1.0),
-            &text,
-            SIGNED_PERCENT_CHARS,
-        );
+        let slider = cell::slider_cell(ui, &mut amount, -1.0..=1.0, &text, SIGNED_PERCENT_CHARS);
         if slider.changed() {
             view.edit(actions, |m| m.routes[index].amount = amount);
         }

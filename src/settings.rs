@@ -562,6 +562,9 @@ pub struct Settings {
     pub heard_marks: bool,
     /// Tells if the window "Notes" shows the last work of the project.
     pub show_last_work: bool,
+    /// Tells if the mouse wheel turns the knob, the slider or the graph handle under the
+    /// pointer (see `sounder_ui::wheel`).
+    pub wheel_knobs: bool,
     /// Tells if the info view under the window shows what the control under the pointer does.
     pub show_info: bool,
     /// Tells if the info view shows the frame rate and the frame time of the window.
@@ -735,6 +738,7 @@ impl Default for Settings {
             browser_preview: false,
             heard_marks: true,
             show_last_work: true,
+            wheel_knobs: true,
             show_info: true,
             show_frame_times: false,
             user_folders: Vec::new(),
@@ -1292,6 +1296,7 @@ mod tests {
             preview_loudness: false,
             heard_marks: false,
             show_last_work: false,
+            wheel_knobs: false,
             candidates: vec!["sample:/kicks/a.wav".into(), "effect:eq".into()],
             ..Settings::default()
         };
@@ -1299,9 +1304,8 @@ mod tests {
         assert_eq!(Settings::load(&path).unwrap(), settings);
         fs::write(&path, "(show_browser: true)").unwrap();
         let old = Settings::load(&path).unwrap();
-        assert!(
-            old.preview_loudness && old.heard_marks && old.show_last_work && !old.browser_preview
-        );
+        assert!(old.preview_loudness && old.heard_marks && old.show_last_work && old.wheel_knobs);
+        assert!(!old.browser_preview);
         assert!(old.candidates.is_empty());
         assert_eq!(
             (old.browser_search.as_str(), old.browser_selected),

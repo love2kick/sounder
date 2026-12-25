@@ -6,10 +6,12 @@ use eframe::egui::{
 };
 use sounder_core::midi::{ControlKind, NOTE_NAMES, Scale};
 use sounder_core::time::TimeSignature;
-use sounder_model::{MidiClip, Note, Quantization};
+use sounder_model::{MidiClip, Quantization};
 
-use super::edits::{NoteEdit, edit_notes};
-use super::{ClipEditorUi, EditGrid, Fold, KEY_WIDTH, Lane, quantize_selection, replace_notes};
+use super::edits::NoteEdit;
+use super::{
+    ClipEditorUi, EditGrid, Fold, KEY_WIDTH, Lane, NoteCommand, again, quantize_selection,
+};
 use crate::controller::{ClipRef, Controller};
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
@@ -417,26 +419,12 @@ pub(super) fn apply_edit(
     edit: NoteEdit,
     actions: &mut Vec<Action>,
 ) {
-    let targets: Vec<Note> = if state.selection.is_empty() {
-        midi.notes().to_vec()
-    } else {
-        state.selection.clone()
-    };
-    if targets.is_empty() {
-        return;
-    }
-    let changed = edit_notes(&targets, edit, midi.length());
-    if changed == targets {
-        return;
-    }
-    let notes = replace_notes(midi.notes(), &targets, &changed);
-    if !state.selection.is_empty() {
-        state.selection = changed;
-    }
-    if let NoteEdit::Velocity(velocity) = edit {
+    let done = again::run(state, clip, midi, NoteCommand::Edit(edit), 0, actions);
+    if let NoteEdit::Velocity(velocity) = edit
+        && done.is_some_and(|count| count > 0)
+    {
         state.new_velocity = velocity;
     }
-    actions.push(Action::SetNotes(clip, notes, edit.label().into()));
 }
 
 /// Show a menu button and close the menu after a click.
@@ -513,19 +501,10 @@ fn humanize(
     midi: &MidiClip,
     actions: &mut Vec<Action>,
 ) {
-    let targets: Vec<Note> = if state.selection.is_empty() {
-        midi.notes().to_vec()
-    } else {
-        state.selection.clone()
-    };
     let seed = ui.input(|i| i.time.to_bits());
     let (timing, velocity) = state.humanize;
-    let changed = sounder_model::humanize_notes(&targets, timing, velocity, seed, midi.length());
-    let notes = replace_notes(midi.notes(), &targets, &changed);
-    if !state.selection.is_empty() {
-        state.selection = changed;
-    }
-    actions.push(Action::SetNotes(clip, notes, "Humanize".into()));
+    let command = NoteCommand::Humanize { timing, velocity };
+    again::run(state, clip, midi, command, seed, actions);
 }
 
 /// The right-click menu of a note or of the selected notes.

@@ -9,7 +9,7 @@ use sounder_model::generate::{ChordKind, Chords, Euclid, Melody};
 use sounder_model::transform::ArpOrder;
 use sounder_model::{MidiClip, Note, ProjectScale, SlotClip, TimelineContent};
 
-use super::{ClipEditorUi, replace_notes};
+use super::{ClipEditorUi, NoteCommand, again};
 use crate::controller::{ClipRef, Controller, Generator, NoteTool};
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
@@ -108,7 +108,7 @@ impl Default for GenerateUi {
 }
 
 /// The scale of the tools: the project scale, or C major without one.
-fn tool_scale(state: &ClipEditorUi) -> ProjectScale {
+pub(super) fn tool_scale(state: &ClipEditorUi) -> ProjectScale {
     if state.scale_on {
         ProjectScale {
             root: state.root,
@@ -128,22 +128,9 @@ pub(super) fn apply_tool(
     tool: NoteTool,
     actions: &mut Vec<Action>,
 ) {
-    let targets: Vec<Note> = if state.selection.is_empty() {
-        midi.notes().to_vec()
-    } else {
-        state.selection.clone()
-    };
-    if targets.is_empty() {
-        return;
-    }
     // Each use gives other random amounts.
     let seed = ui.input(|i| i.time.to_bits());
-    let changed = tool.apply(&targets, tool_scale(state), seed);
-    let notes = replace_notes(midi.notes(), &targets, &changed);
-    if !state.selection.is_empty() {
-        state.selection = changed;
-    }
-    actions.push(Action::SetNotes(clip, notes, tool.label().into()));
+    again::run(state, clip, midi, NoteCommand::Tool(tool), seed, actions);
 }
 
 /// A menu item: a button that closes the menu. Give `true` after a click.

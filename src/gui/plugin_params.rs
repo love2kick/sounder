@@ -123,6 +123,7 @@ fn param_row(
         let mut position = info.to_normalized(value);
         ui.add_sized([140.0, 18.0], egui::Label::new(&*info.name).truncate());
         let slider = ui.add(Slider::new(&mut position, 0.0..=1.0).show_value(false));
+        let turned = super::params::turned(ui, &slider, slider.id, info, value);
         // The slider of egui takes drags only.
         slider
             .interact(egui::Sense::click())
@@ -135,8 +136,8 @@ fn param_row(
                 };
                 super::automation_chooser::menu_item(ui, controller, control, actions);
             });
-        if slider.changed() {
-            let value = info.from_normalized(position);
+        let dragged = slider.changed().then(|| info.from_normalized(position));
+        if let Some(value) = turned.or(dragged) {
             actions.push(match owner {
                 Owner::Device(id) => Action::DeviceParam(id, index, value),
                 Owner::Instrument(track) => Action::InstrumentParam(track, index, value),

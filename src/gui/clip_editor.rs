@@ -50,6 +50,7 @@
 //!
 //! The edits apply when the mouse button is released. Each edit is one undo step.
 
+mod again;
 mod edits;
 mod midi_tools;
 mod pen;
@@ -70,7 +71,6 @@ use sounder_model::automation::lane;
 use sounder_model::{
     AutomationOwner, AutomationTarget, ClipLaunch, FULL_CHANCE, MIN_CLIP_TICKS,
     MidiArrangementClip, MidiClip, Note, Project, Quantization, SlotClip, TimelineContent,
-    quantize_notes,
 };
 
 use super::actions::Action;
@@ -80,6 +80,7 @@ use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
 use super::theme::{KEY_BLACK, KEY_WHITE, Palette, on_color};
 use crate::controller::{ClipRef, Controller, TargetInfo};
 use crate::gui::info::Hint;
+pub use again::NoteCommand;
 use edits::NoteEdit;
 use midi_tools::StepKeys;
 
@@ -472,6 +473,8 @@ pub struct ClipEditorUi {
     quantize_request: bool,
     /// A short result of the last edit for a toast, for example "Quantize: 12 notes moved".
     message: Option<String>,
+    /// The last note command, until the window takes it for "Again".
+    done: Option<NoteCommand>,
     /// The rectangle of the notes in the last frame, for the window tests.
     #[cfg(test)]
     pub(super) notes_rect: Option<Rect>,
@@ -566,6 +569,7 @@ impl Default for ClipEditorUi {
             scale_snap: false,
             quantize_request: false,
             message: None,
+            done: None,
             #[cfg(test)]
             notes_rect: None,
         }
@@ -1862,33 +1866,16 @@ fn quantize_selection(
     let Some(step) = state.step(signature) else {
         return;
     };
-    let targets: Vec<Note> = if state.selection.is_empty() {
-        midi.notes().to_vec()
-    } else {
-        state.selection.clone()
-    };
-    if targets.is_empty() {
-        state.message = Some("Quantize: the clip has no notes.".to_owned());
-        return;
-    }
-    let moved = quantize_notes(
-        &targets,
+    let command = NoteCommand::Quantize {
         step,
-        state.strength,
-        state.swing,
-        state.ends,
-        midi.length(),
-    );
-    let count = targets.iter().zip(&moved).filter(|(a, b)| a != b).count();
-    state.message = Some(quantize_text(count));
-    if count == 0 {
-        return;
-    }
-    let notes = replace_notes(midi.notes(), &targets, &moved);
-    if !state.selection.is_empty() {
-        state.selection = moved;
-    }
-    actions.push(Action::SetNotes(clip, notes, "Quantize".into()));
+        strength: state.strength,
+        swing: state.swing,
+        ends: state.ends,
+    };
+    state.message = Some(match again::run(state, clip, midi, command, 0, actions) {
+        None => "Quantize: the clip has no notes.".to_owned(),
+        Some(count) => quantize_text(count),
+    });
 }
 
 /// Give the toast of a quantize: "Quantize: 12 notes moved" or "Quantize: no note moved".

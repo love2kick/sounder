@@ -4,7 +4,7 @@
 //! computer keyboard piano does not use. Thus they do not conflict with the
 //! piano. A text field with the focus gets all keys first.
 
-use eframe::egui::{InputState, Key, KeyboardShortcut, Modifiers};
+use eframe::egui::{Event, InputState, Key, KeyboardShortcut, Modifiers};
 
 /// An action of a global shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +98,14 @@ pub enum Shortcut {
     NextLocator,
     /// Go to the locator before the play position.
     PreviousLocator,
+    /// Select the next clip of the track in the Arrangement view.
+    NextClip,
+    /// Select the clip before in the Arrangement view.
+    PreviousClip,
+    /// Run the last command again for the selected object.
+    Again,
+    /// Select the next object and run the last command there.
+    AgainNext,
     /// Open or close the browser.
     Browser,
     /// Open the browser and put the focus into its search field.
@@ -283,10 +291,10 @@ pub const GLOBAL: &[Binding] = &[
         "Loop this: the time selection, the selected clips or the selected slot clip",
     ),
     bind(
-        CMD_ALT,
-        Key::L,
+        CMD_SHIFT,
+        Key::D,
         Shortcut::DetailArea,
-        "Ctrl+Alt+L",
+        "Ctrl+Shift+D",
         "Hide or show the detail area (the devices or the clip editor)",
     ),
     bind(CMD, Key::L, Shortcut::Loop, "Ctrl+L", "Loop on or off"),
@@ -408,10 +416,10 @@ pub const GLOBAL: &[Binding] = &[
         "Add the default MIDI track (after the selected track)",
     ),
     bind(
-        CMD_ALT,
-        Key::T,
+        CMD_SHIFT,
+        Key::B,
         Shortcut::AddReturn,
-        "Ctrl+Alt+T",
+        "Ctrl+Shift+B",
         "Add a return track",
     ),
     bind(
@@ -521,6 +529,34 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::AddLocator,
         "Ctrl+K",
         "Add a locator at the play position",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::ArrowRight,
+        Shortcut::NextClip,
+        "Ctrl+Shift+Right",
+        "Select the next clip of the track (Arrangement view)",
+    ),
+    bind(
+        CMD_SHIFT,
+        Key::ArrowLeft,
+        Shortcut::PreviousClip,
+        "Ctrl+Shift+Left",
+        "Select the clip before on the track (Arrangement view)",
+    ),
+    bind(
+        Modifiers::SHIFT,
+        Key::F4,
+        Shortcut::AgainNext,
+        "Shift+F4",
+        "Again on the next: select the next clip or track and run the last command there",
+    ),
+    bind(
+        NONE,
+        Key::F4,
+        Shortcut::Again,
+        "F4",
+        "Again: run the last command for the selected clip, track or device",
     ),
     bind(
         CMD,
@@ -875,7 +911,7 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     (
         "All views",
         "Double-click the top border of the detail area",
-        "Hide the detail area. A click on its bar shows it again (Ctrl+Alt+L)",
+        "Hide the detail area. A click on its bar shows it again (Ctrl+Shift+D)",
     ),
     (
         "All views",
@@ -1035,7 +1071,13 @@ pub fn listed() -> impl Iterator<Item = &'static Binding> {
 ///
 /// The keys of each pressed shortcut are consumed, so a view does not use them
 /// again. The shortcuts with the keys in `skip` stay for a view.
+/// A held key of "Again" runs its command once.
 pub fn pressed(input: &mut InputState, skip: &[(Modifiers, Key)]) -> Vec<Shortcut> {
+    input.events.retain(|event| {
+        let again = matches!(event, Event::Key { key: Key::F4, repeat: true, modifiers, .. }
+            if !modifiers.any() || modifiers.shift_only());
+        !again
+    });
     GLOBAL
         .iter()
         .filter(|binding| !skip.contains(&(binding.modifiers, binding.key)))
@@ -1107,6 +1149,45 @@ mod tests {
         }
     }
 
+    /// Phase 195: the desktops Cinnamon and GNOME take these keys, and the window never
+    /// gets them.
+    #[test]
+    fn no_shortcut_has_keys_of_the_desktop() {
+        const FUNCTIONS: [&str; 12] = [
+            "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+        ];
+        const KEYS: [&str; 11] = [
+            "Left", "Right", "Up", "Down", "L", "T", "D", "Delete", "End", "Esc", "Tab",
+        ];
+        let mut taken: Vec<String> = ["Escape", "F1", "F2", "F4"]
+            .iter()
+            .map(|key| format!("Alt+{key}"))
+            .collect();
+        for key in KEYS.iter().chain(&FUNCTIONS) {
+            taken.push(format!("Ctrl+Alt+{key}"));
+            taken.push(format!("Ctrl+Alt+Shift+{key}"));
+        }
+        for binding in GLOBAL {
+            let mut name = String::new();
+            for (held, part) in [
+                (binding.modifiers.command, "Ctrl+"),
+                (binding.modifiers.alt, "Alt+"),
+                (binding.modifiers.shift, "Shift+"),
+            ] {
+                name.push_str(if held { part } else { "" });
+            }
+            let key = binding.key.name();
+            name.push_str(if key == "Escape" { "Esc" } else { key });
+            assert!(!taken.contains(&name), "{} belongs to the desktop", name);
+        }
+        // The texts of the keys in the views name none of them.
+        for (place, keys, text) in LOCAL {
+            for word in format!("{keys} {text}").split([' ', ',', '(', ')', ':', '.']) {
+                assert!(!taken.iter().any(|t| t == word), "{place}: {word}");
+            }
+        }
+    }
+
     #[test]
     fn every_action_has_a_shortcut() {
         let all = [
@@ -1147,6 +1228,10 @@ mod tests {
             Shortcut::BackToArrangement,
             Shortcut::ZoomIn,
             Shortcut::ZoomOut,
+            Shortcut::NextClip,
+            Shortcut::PreviousClip,
+            Shortcut::Again,
+            Shortcut::AgainNext,
             Shortcut::Browser,
             Shortcut::Search,
             Shortcut::Settings,

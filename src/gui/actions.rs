@@ -155,6 +155,9 @@ pub enum Action {
     Edit(EditAction),
     /// Load an audio file into a new clip on a track at a position in ticks.
     AddClipFromFile(TrackId, PathBuf, f64),
+    /// Run the last command again for the selected object, or select the next object
+    /// (`true`) and run it there (see [`super::again`]).
+    Again(bool),
     /// Undo the last edit.
     Undo,
     /// Undo the edit with this number (`Controller::last_edit`), if it is the last one.
@@ -1156,7 +1159,11 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::AddClipFromFile(track, path, at) => {
             controller.add_clip_from_file(track, path, at)?
         }
-        Action::Undo | Action::UndoEdit(_) | Action::Redo | Action::StepHistory(_) => {
+        Action::Again(_)
+        | Action::Undo
+        | Action::UndoEdit(_)
+        | Action::Redo
+        | Action::StepHistory(_) => {
             step_history(controller, &action)?;
         }
         Action::ArrangementRecord(on) => controller.set_arrangement_record(on)?,

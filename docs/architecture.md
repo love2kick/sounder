@@ -889,7 +889,14 @@ limit: a first test with `alsa:null` (a device that never waits) got
 - The Reverb and the Delay share the read positions with their cross-fade and the allpass filters (`effects/line.rs`) and the ducking (`effects/ducker.rs`).
 - The graphs of the devices use the common parts of `sounder-ui`: `graphs::FrequencyPlot`,
   `graphs::TimePlot` (time and level) and
-  `handle` (the box of a handle, its text, the drag and the wheel).
+  `handle` (the box of a handle, its text and the drag).
+- The wheel on controls (phase 195, `sounder_ui::wheel`): the window calls `watch` at the start of each pass. A movement
+  of the wheel (events with pauses under 0.5 s) has one owner until it ends: the panel, or one control. A control gets it
+  only if the hand moved the pointer to the control 0.4 s before or earlier. A control that a scroll put under the
+  pointer has no such time. The owner takes `smooth_scroll_delta`, so the panel does not scroll. Knobs and sliders use
+  the raw events (`turn`, `turn_steps`), the graphs use the smooth movement (`turn_points`). Each new control with the
+  wheel must use these functions, not `smooth_scroll_delta`. `take_split` tells the window to end the undo step
+  (`Controller::end_edit`) at the start and at the end of a movement.
 - Loudness (`sounder_dsp::loudness::LoudnessMeter`, ITU-R BS.1770-4, EBU R 128,
   EBU Tech 3341 and 3342): the K-weighting, steps of 100 ms for the momentary
   (400 ms) and the short-term (3 s) windows, histograms of 0.1 LU bins with
@@ -1280,6 +1287,12 @@ until the next graph.
   had the focus and gives the focus back.
 - `save_project` writes `last_edits`. A save without a new undo step keeps the old names and time. An autosave has the
   `last_edits` of the last save.
+- "Again" (phase 195, `src/gui/again.rs`): `repeat_of` gives the command of an action without its object. The window
+  keeps it after the action ran, but not for the window tools of an agent. A new action that removes an object, opens a
+  window or moves the song must not be in `repeat_of`. The note commands of the clip editor are values
+  (`clip_editor::NoteCommand`), so F4 runs them with the same grid and amounts.
+- The desktop takes some keys before the window gets them (Ctrl+Alt with an arrow, L, T, D and more). The test
+  `no_shortcut_has_keys_of_the_desktop` refuses them.
 - The cue output (phase 77): with `Command::SetCue(Some(gain))` and an output
   device of 4 or more channels, the engine writes the preview to channels 3 and
   4 with the cue gain and not into the master. With 2 channels, or with the cue
@@ -2070,7 +2083,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/picture.rs` | The common parts of the panels of the reverb and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
-| `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text, drag and wheel |
+| `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text and drag |
+| `crates/sounder-ui/src/wheel.rs` | The mouse wheel on knobs, sliders and graphs |
 | `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
 | `src/gui/knob_link.rs` | The link from a target of a modulator to its knob: the halo, and the way to the page and the place of the knob |
 | `src/gui/mod_colors.rs` | The colors of the modulation sources: the Mod kit and the chain modulators |
@@ -2112,6 +2126,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |
 | `src/gui/synth_panel.rs` | Panel of the synth: pages, pictures, modulation rings and badges, matrix table, scope, preset header with A/B compare |
 | `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
+| `src/gui/again.rs`    | "Again": the last command for another clip, track or device |
 | `src/gui/notes.rs`    | The button, the field and the window of the text notes |
 | `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |

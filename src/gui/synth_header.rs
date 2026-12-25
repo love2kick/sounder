@@ -15,9 +15,7 @@
 //! The header shows for the built-in synths, Sounder Patch and the Sounder
 //! synth plugins (see [`has_header`]).
 
-use eframe::egui::{
-    self, Button, Id, PopupCloseBehavior, RichText, ScrollArea, Slider, TextEdit, Ui,
-};
+use eframe::egui::{self, Button, Id, PopupCloseBehavior, RichText, ScrollArea, TextEdit, Ui};
 use sounder_dsp::ParamInfo;
 use sounder_engine::InstrumentKind;
 use sounder_plugin::Owner;
@@ -409,7 +407,7 @@ fn mutate(ui: &mut Ui, owner: Owner, actions: &mut Vec<Action>) {
         actions.push(Action::Mutate(track, amount, seed));
     }
     ui.spacing_mut().slider_width = 60.0;
-    let response = ui.add(Slider::new(&mut amount, 0.01..=1.0).show_value(false));
+    let response = sounder_ui::cell::plain_slider(ui, &mut amount, 0.01..=1.0);
     // The name for screen readers and for the window tools of agents.
     response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(amount), "Mutate amount"));
     response.hint_with(|| {

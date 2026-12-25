@@ -67,10 +67,10 @@ fn has_number_format(text: &str) -> bool {
 
 /// Give the sliders of `text` that show the egui value box with a width
 /// that follows the text: each `Slider::new(` that is not an argument of
-/// `slider_cell(` or `slider_box(` and whose statement and the next
+/// `slider_box(` and whose statement and the next
 /// statement have none of these and no `.show_value(false)`.
 fn free_sliders(name: &str, text: &str) -> Vec<String> {
-    let cells = ["show_value(false)", "slider_cell(", "slider_box("];
+    let cells = ["show_value(false)", "slider_box("];
     text.match_indices("Slider::new(")
         .filter(|(start, _)| {
             // The start of the statement: after the last `;`, `{` or `}`.

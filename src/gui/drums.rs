@@ -16,7 +16,7 @@ use sounder_model::{
     ChainRef, InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Note, Step, StepSettings, TrackId,
     euclid_row, fill_row, random_row, shift_row,
 };
-use sounder_ui::cell;
+use sounder_ui::{cell, wheel};
 
 use super::actions::Action;
 use super::theme::{Palette, on_color};
@@ -1175,9 +1175,9 @@ fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) -> u8 
             .unwrap_or(settings.swing);
         // At most `50 %`.
         let text = format!("{:.0} %", swing * 100.0);
-        let slider = Slider::new(&mut swing, 0.0..=MAX_SWING);
-        let response = cell::slider_cell(ui, slider, &text, 4);
-        if response.dragged() {
+        let response = cell::slider_cell(ui, &mut swing, 0.0..=MAX_SWING, &text, 4);
+        // The clip gets the value at the end of the movement: one undo step.
+        if response.dragged() || wheel::is_turning(ui.ctx(), response.id) {
             ui.data_mut(|d| d.insert_temp(swing_id, swing));
         } else {
             ui.data_mut(|d| d.remove::<f32>(swing_id));

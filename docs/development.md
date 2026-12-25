@@ -229,6 +229,8 @@ result is selected, as Enter in the search does. `air pad:try` also starts its p
 `SOUNDER_BROWSE=kick:compare` starts the compare of the candidates of the settings file.
 `SOUNDER_SWAP_PAD=3:1` starts the hot-swap of pad 1 of the track with the ID 3. With `SOUNDER_BROWSE=kick:try`, the first
 result goes on the pad as a try.
+`SOUNDER_AGAIN=1` with `SOUNDER_CLIP=timeline` runs "Again" with "Octave up" on this clip, for its status text and its
+row in the palette.
 `SOUNDER_AUTOMATION=3:cutoff` opens "Add automation" for the third track with this text
 in the search, in the Arrangement view. `3:cutoff:add` adds the first result.
 `SOUNDER_ADD_INSTRUMENT=3:pad` opens "Add instrument" for the third track with this text

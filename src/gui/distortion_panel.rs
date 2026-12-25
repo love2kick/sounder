@@ -25,6 +25,7 @@ use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::graphs::{self, FrequencyAxes, FrequencyPlot};
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
+use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::info::Hint;
@@ -548,7 +549,7 @@ impl Panel<'_> {
                 ui.data_mut(|d| d.insert_temp(self.part_id("menu place", 0), pointed(at)));
             }
         }
-        let wheel = handle::take_wheel(ui, &response);
+        let wheel = wheel::turn_points(ui, &response, self.part_id("wheel", 0));
         if wheel != 0.0
             && let Some(at) = response.hover_pos()
         {
@@ -783,7 +784,7 @@ impl Panel<'_> {
         if response.clicked() || response.secondary_clicked() || response.drag_started() {
             self.select(ui.ctx(), n);
         }
-        let wheel = handle::take_wheel(ui, &response);
+        let wheel = wheel::turn_points(ui, &response, self.part_id("wheel", 0));
         if response.double_clicked() {
             // No undo step without a change.
             if self.values[place.level] != 0.0 {
@@ -873,7 +874,7 @@ impl Panel<'_> {
         let place = &BAND[n];
         let kind = self.kind(n);
         if kind != Kind::Clean {
-            let wheel = handle::take_wheel(ui, &response);
+            let wheel = wheel::turn_points(ui, &response, response.id);
             if response.double_clicked() {
                 let list = [place.drive, place.shape, place.bias];
                 let changes = list.map(|index| (index, self.infos[index].default));

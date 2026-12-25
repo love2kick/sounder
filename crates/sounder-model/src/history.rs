@@ -63,6 +63,11 @@ impl History {
         self.record_at(label, merge, before, Instant::now());
     }
 
+    /// End the merge: the next edit gets its own step, also with the same merge key.
+    pub fn end_merge(&mut self) {
+        self.last = None;
+    }
+
     fn record_at(&mut self, label: &str, merge: Option<&str>, before: &Project, now: Instant) {
         self.redo.clear();
         if let (Some(key), Some((last, time))) = (merge, &mut self.last)
@@ -305,6 +310,18 @@ mod tests {
         project.add_track("b");
         assert!(history.redo_label().is_none());
         assert_eq!(history.undo_label(), Some("Add b"));
+    }
+
+    #[test]
+    fn an_edit_after_the_end_of_a_merge_has_its_own_step() {
+        let project = Project::new();
+        let mut history = History::new();
+        history.record("Knob", Some("knob"), &project);
+        history.record("Knob", Some("knob"), &project);
+        assert_eq!(history.len(), 1);
+        history.end_merge();
+        history.record("Knob", Some("knob"), &project);
+        assert_eq!(history.len(), 2);
     }
 
     #[test]

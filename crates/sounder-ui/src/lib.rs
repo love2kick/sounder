@@ -13,4 +13,5 @@ pub mod handle;
 pub mod knob;
 pub mod level;
 pub mod spectrum;
+pub mod wheel;
 pub mod widgets;

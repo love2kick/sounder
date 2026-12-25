@@ -73,12 +73,12 @@ pub(super) fn wheel(harness: &mut Harness<'static, SounderApp>, at: Pos2, delta:
 }
 
 /// Phase 133 (A4): the "Hide" button, a double-click on the top border and
-/// Ctrl+Alt+L hide the detail area. A click on the bar and the keys show it
+/// Ctrl+Shift+D hide the detail area. A click on the bar and the keys show it
 /// with its old height. The second click of a double-click changes no knob.
 #[test]
 fn the_detail_area_hides_and_comes_back() {
     let (mut harness, _) = midi_window();
-    let keys = Modifiers::COMMAND | Modifiers::ALT;
+    let keys = Modifiers::COMMAND | Modifiers::SHIFT;
     for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
         settings::apply_theme(&harness.ctx, theme);
         frames(&mut harness, 2);
@@ -103,13 +103,13 @@ fn the_detail_area_hides_and_comes_back() {
         double_click(&mut harness, Pos2::new(panel.center().x, panel.top()));
         frames(&mut harness, 2);
         assert!(hidden(&harness), "a double-click on the border");
-        press_key(&mut harness, Key::L, keys);
+        press_key(&mut harness, Key::D, keys);
         frames(&mut harness, 2);
         assert!(!hidden(&harness));
-        press_key(&mut harness, Key::L, keys);
+        press_key(&mut harness, Key::D, keys);
         frames(&mut harness, 2);
         assert!(hidden(&harness));
-        press_key(&mut harness, Key::L, keys);
+        press_key(&mut harness, Key::D, keys);
         frames(&mut harness, 2);
     }
 }

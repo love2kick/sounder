@@ -21,7 +21,7 @@ use std::borrow::Cow;
 
 use eframe::egui::{
     self, Align2, Color32, Context, Id, Key, LayerId, Modifiers, Order, Popup, PopupCloseBehavior,
-    Pos2, Rect, RectAlign, Response, RichText, Slider, Ui, vec2,
+    Pos2, Rect, RectAlign, Response, RichText, Ui, vec2,
 };
 use sounder_engine::DeviceId;
 use sounder_model::{AutomationTarget, LearnTarget};
@@ -679,7 +679,8 @@ fn card_body(
                 (ui.available_width() - cell::box_width(ui, SIGNED_PERCENT_CHARS) - 8.0).max(60.0);
             let slider = cell::slider_cell(
                 ui,
-                Slider::new(&mut amount, -1.0..=1.0).clamping(egui::SliderClamping::Always),
+                &mut amount,
+                -1.0..=1.0,
                 &signed_percent(route.amount),
                 SIGNED_PERCENT_CHARS,
             )

@@ -1895,8 +1895,9 @@ fn param_knob(
         &knob::KnobStyle::Ring,
     )
     .hint(format!(
-        "{}: {text}. Drag up or down, Shift for fine steps. Double-click: the default.",
-        spec.name
+        "{}: {text}. Drag up or down{}, Shift for fine steps. Double-click: the default.",
+        spec.name,
+        super::params::wheel_hint(ui.ctx())
     ));
     let now = ui.input(|i| i.time);
     let merge = format!("patch param {:?} {key} {index}", owner_key(owner));
@@ -1907,8 +1908,11 @@ fn param_knob(
         }
         action
     };
+    let turned = super::params::turned(ui, &response, response.id, info, value);
     if response.double_clicked() {
         actions.extend(commit(spec.default));
+    } else if let Some(new) = turned {
+        actions.extend(commit(spec.clamp(new)));
     } else if response.dragged() {
         let fine = ui.input(|i| i.modifiers.shift);
         let new = spec.clamp(info.from_normalized(position + knob::drag_delta(&response, fine)));

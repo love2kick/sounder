@@ -16,6 +16,7 @@
 //! 5. Asks for the next frame: at 60 frames per second when something moves.
 
 mod actions;
+mod again;
 mod agents;
 mod arrangement;
 mod audio_panel;
@@ -114,6 +115,7 @@ use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::{ChannelTarget, DeviceId, Source, TrackId};
 use sounder_model::{AutomationOwner, AutomationTarget, PROJECT_EXTENSION};
 use sounder_ui::level::METER_MIN_DB;
+use sounder_ui::wheel;
 
 use crate::browser::BrowserItem;
 use crate::candidates::Candidates;
@@ -625,6 +627,8 @@ struct SounderApp {
     flash: Option<(egui::Rect, f64)>,
     /// The text at the end of the status bar for some seconds.
     status_note: Option<StatusNote>,
+    /// The last command, for F4.
+    again: again::Again,
     /// The text of the info view: from a control in the last frame, or `None`.
     info_text: Option<String>,
     /// The part of the window under the pointer in the last frame.
@@ -745,6 +749,7 @@ impl SounderApp {
             last_click: None,
             flash: None,
             status_note: None,
+            again: again::Again::default(),
             info_text: None,
             info_area: None,
             browser,
@@ -1221,23 +1226,233 @@ impl SounderApp {
         }
     }
 
+    /// Show `text` at the end of the status bar for some seconds.
+    fn tell(&mut self, ctx: &egui::Context, text: String, warns: bool) {
+        let until = ctx.input(|input| input.time) + UNDO_NOTE_SECONDS;
+        self.status_note = Some(StatusNote { text, warns, until });
+    }
+
     /// Undo or redo with `action`, tell in the status bar what changed, and select
     /// the track of a step that added or removed one.
     fn step_history(&mut self, ctx: &egui::Context, controller: &mut Controller, action: &Action) {
         let before = track_ids(controller);
         match actions::step_history(controller, action) {
             Ok(text) => {
-                self.status_note = text.map(|text| StatusNote {
-                    text,
-                    warns: false,
-                    until: ctx.input(|input| input.time) + UNDO_NOTE_SECONDS,
-                });
+                match text {
+                    Some(text) => self.tell(ctx, text, false),
+                    None => self.status_note = None,
+                }
                 self.select_after_step(controller, &before);
             }
             Err(text) => self.add_notice(Notice {
                 kind: NoticeKind::Error,
                 text,
             }),
+        }
+    }
+
+    /// The clip that a clip command of "Again" changes: the selected clip of the shown
+    /// view, or the clip of the editor if it has the keys or no other view shows clips.
+    fn work_clip(&self, controller: &Controller) -> Option<ClipRef> {
+        let clip = match self.shown_view() {
+            _ if self.editor.takes_keys() => self.editor.clip(),
+            Some(View::Arrangement) => self.arrangement.selected_clip().map(ClipRef::Timeline),
+            Some(View::Session) => {
+                let slot = self.session.selected_slot();
+                slot.map(|(track, scene)| ClipRef::Slot(track, scene))
+            }
+            _ => self.editor.clip(),
+        };
+        clip.filter(|&clip| match clip {
+            ClipRef::Timeline(id) => controller.project().clip(id).is_some(),
+            ClipRef::Slot(track, scene) => controller.project().slot(track, scene).is_some(),
+        })
+    }
+
+    /// Select a clip and scroll its view to it.
+    fn show_clip(&mut self, controller: &Controller, clip: ClipRef) {
+        match clip {
+            ClipRef::Timeline(id) => {
+                if let Some((track, model)) = controller.project().clip(id) {
+                    self.arrangement.select_clip(id);
+                    self.arrangement.reveal_tick(model.start());
+                    self.arrangement.reveal_track(track);
+                }
+            }
+            ClipRef::Slot(track, scene) => self.session.show_slot((track, scene)),
+        }
+        self.editor.open(clip);
+        self.follow_clip_track(controller, clip);
+    }
+
+    /// Select the next clip of the track of the selected clip in the Arrangement view,
+    /// or the clip before. Without a selected clip: the first clip of the selected
+    /// track after the play position.
+    fn go_to_clip(&mut self, ctx: &egui::Context, controller: &Controller, next: bool) {
+        let word = if next { "next" } else { "previous" };
+        if self.shown_view() != Some(View::Arrangement) {
+            let text = format!("Select the {word} clip: show the Arrangement view first.");
+            self.tell(ctx, text, true);
+            return;
+        }
+        let selected = self.arrangement.selected_clip();
+        let place = selected.and_then(|id| controller.project().clip(id));
+        let (track, found, none) = if let Some((track, clip)) = place {
+            let found = again::clip_beside(controller, track, clip.start(), next);
+            (track, found, format!("No {word} clip"))
+        } else if let Some(track) = self.selected_track {
+            let position = controller.settings().position;
+            let model = controller.project().track(track);
+            let clip = model.and_then(|t| t.clips.iter().find(|c| c.start() >= position));
+            let none = "No clip after the play position".to_owned();
+            (track, clip.map(|clip| clip.id), none)
+        } else {
+            self.tell(ctx, "Select a clip or a track first.".into(), true);
+            return;
+        };
+        match found {
+            Some(id) => self.show_clip(controller, ClipRef::Timeline(id)),
+            None => {
+                let text = format!("{none} on {}.", again::track_name(controller, track));
+                self.tell(ctx, text, true);
+            }
+        }
+    }
+
+    /// Select the next object for the command `repeat` and scroll to it.
+    ///
+    /// # Errors
+    ///
+    /// Gives a text if there is no next object.
+    fn next_object(
+        &mut self,
+        controller: &mut Controller,
+        repeat: &again::Repeat,
+    ) -> Result<again::Object, String> {
+        match repeat {
+            again::Repeat::Console(_) => {
+                Err("A console line has no next object. F4 runs the line again.".into())
+            }
+            again::Repeat::Device(_) => Err("Select the next device first.".into()),
+            again::Repeat::Track(_) => {
+                let track = self.selected_track.ok_or("Select a track first.")?;
+                let next = again::track_below(controller, track).ok_or_else(|| {
+                    format!(
+                        "No next track after {}.",
+                        again::track_name(controller, track)
+                    )
+                })?;
+                self.select_with_keys(controller, next);
+                self.arrangement.reveal_track(next);
+                Ok(again::Object::Track(next))
+            }
+            again::Repeat::Clip(_) => {
+                let (track, next) = match self.work_clip(controller) {
+                    Some(ClipRef::Slot(track, scene)) => {
+                        let next = again::slot_below(controller, (track, scene));
+                        (
+                            track,
+                            next.map(|(track, scene)| ClipRef::Slot(track, scene)),
+                        )
+                    }
+                    clip => {
+                        let selected = clip.and_then(|clip| match clip {
+                            ClipRef::Timeline(id) => controller.project().clip(id),
+                            ClipRef::Slot(..) => None,
+                        });
+                        let place = selected.map(|(track, clip)| (track, clip.start()));
+                        // The last command can put a new clip in the place of its clip.
+                        let last = || {
+                            let shown = self.shown_view() == Some(View::Arrangement);
+                            let track = self.selected_track;
+                            let place = self.again.place().filter(|_| shown);
+                            place.filter(|(of, _)| track.is_none_or(|track| track == *of))
+                        };
+                        let (track, start) = place.or_else(last).ok_or("Select a clip first.")?;
+                        let next = again::clip_beside(controller, track, start, true);
+                        (track, next.map(ClipRef::Timeline))
+                    }
+                };
+                let next = next.ok_or_else(|| {
+                    format!("No next clip on {}.", again::track_name(controller, track))
+                })?;
+                self.show_clip(controller, next);
+                Ok(again::Object::Clip(next))
+            }
+        }
+    }
+
+    /// Run the last command again for the selected object, or select the next object
+    /// (`next`) and run it there. The status bar tells what ran, or why nothing ran.
+    fn run_again(&mut self, ctx: &egui::Context, controller: &mut Controller, next: bool) {
+        let Some(repeat) = self.again.last().cloned() else {
+            self.tell(ctx, "Again: no command yet.".into(), true);
+            return;
+        };
+        let object = if next {
+            match self.next_object(controller, &repeat) {
+                Ok(object) => Some(object),
+                Err(text) => {
+                    self.tell(ctx, text, true);
+                    return;
+                }
+            }
+        } else {
+            match repeat {
+                again::Repeat::Clip(_) => self.work_clip(controller).map(again::Object::Clip),
+                again::Repeat::Track(_) => self.selected_track.map(again::Object::Track),
+                again::Repeat::Device(_) => again::device_object(self.devices.selected_device()),
+                again::Repeat::Console(_) => None,
+            }
+        };
+        let step = match repeat.step(controller, object) {
+            Ok(step) => step,
+            Err(need) => {
+                let text = format!("Again: '{}' needs {need}.", repeat.name());
+                self.tell(ctx, text, true);
+                return;
+            }
+        };
+        let place = object.map(|object| again::object_name(controller, object));
+        let place = place.map_or_else(String::new, |name| format!(" on {name}"));
+        if let Some(again::Object::Clip(clip)) = object {
+            self.again.keep_place(controller, clip);
+        }
+        // Each run is one undo step, also directly after the command.
+        controller.end_edit();
+        let before = (controller.last_edit(), controller.project().revision());
+        let action = match step {
+            again::Step::Action(action) => Some(action),
+            again::Step::Notes(clip, command) => {
+                controller.midi_clip(clip).and_then(|(_, midi)| {
+                    let seed = ctx.input(|input| input.time.to_bits());
+                    self.editor.again(clip, &midi, command, seed)
+                })
+            }
+            again::Step::Nothing => None,
+        };
+        let result = match (&repeat, action) {
+            (again::Repeat::Console(line), _) => {
+                crate::console_app::run_window_line(controller, line).map(|_| ())
+            }
+            (_, Some(action)) => actions::apply(controller, action),
+            (_, None) => Ok(()),
+        };
+        controller.end_edit();
+        let after = (controller.last_edit(), controller.project().revision());
+        match result {
+            Err(text) => self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            }),
+            Ok(()) if before == after && !repeat.may_wait() => {
+                let text = format!("Again: '{}' changes nothing{place}.", repeat.name());
+                self.tell(ctx, text, true);
+            }
+            Ok(()) => {
+                let text = format!("Again: {}{place}", repeat.name());
+                self.tell(ctx, text, false);
+            }
         }
     }
 
@@ -2593,7 +2808,9 @@ impl SounderApp {
                 track: self.selected_track,
                 device: self.devices.selected_device(),
             };
-            commands::all(controller, selection)
+            let mut list = commands::all(controller, selection);
+            self.again.show_in(&mut list);
+            list
         } else {
             Vec::new()
         };
@@ -2607,7 +2824,15 @@ impl SounderApp {
                 self.show_detail(DetailTab::Clip);
             }
             Some(palette::Choice::Console(line)) => {
-                match crate::console_app::run_window_line(controller, &line) {
+                let edit = controller.last_edit();
+                let result = crate::console_app::run_window_line(controller, &line);
+                if result.is_ok() && controller.last_edit() != edit {
+                    let label = controller.undo_label().unwrap_or_default();
+                    if let Some(repeat) = again::repeat_of_line(&line, label) {
+                        self.again.keep(repeat);
+                    }
+                }
+                match result {
                     Ok(answer) if !answer.trim().is_empty() => {
                         self.console_answer = Some((line, answer));
                     }
@@ -2809,6 +3034,10 @@ impl SounderApp {
             }
             Shortcut::NextLocator => actions.push(Action::JumpLocator(true)),
             Shortcut::PreviousLocator => actions.push(Action::JumpLocator(false)),
+            Shortcut::NextClip => self.go_to_clip(ctx, controller, true),
+            Shortcut::PreviousClip => self.go_to_clip(ctx, controller, false),
+            Shortcut::Again => actions.push(Action::Again(false)),
+            Shortcut::AgainNext => actions.push(Action::Again(true)),
             Shortcut::Browser => {
                 let show = !self.settings.saved().show_browser;
                 self.update_settings(move |s| s.show_browser = show);
@@ -3607,6 +3836,7 @@ impl eframe::App for SounderApp {
         {
             ctx.input_mut(|input| input.events.append(&mut keys));
         }
+        wheel::watch(&ctx, self.settings.saved().wheel_knobs);
         self.notes.take_field_keys(&ctx);
         self.automation.take_keys(&ctx);
         self.sounds.take_keys(&ctx);
@@ -3667,6 +3897,7 @@ impl eframe::App for SounderApp {
             self.added.clear();
             track_name::close(&ctx);
             self.notes.new_project();
+            self.again.new_project();
             // An "Undo" must not put the notes of the old project into this one.
             for toast in [&mut self.toast, &mut self.next_toast] {
                 toast.take_if(|t| matches!(t.undo, Some(ToastUndo::Notes(_))));
@@ -3863,6 +4094,14 @@ impl eframe::App for SounderApp {
                     .show_channel(sounder_engine::ChannelTarget::Track(track));
                 self.show_detail(DetailTab::Devices);
                 self.hot_swap(&mut controller, place, name);
+            }
+            if startup.again
+                && let Some(clip) = startup.find_clip(&controller)
+            {
+                self.show_clip(&controller, clip);
+                self.again
+                    .keep(again::Repeat::notes(clip_editor::NoteCommand::OCTAVE_UP));
+                self.run_again(&ctx, &mut controller, false);
             }
             if let Some(text) = &startup.browse {
                 let search = text.strip_suffix(":try");
@@ -4274,6 +4513,17 @@ impl eframe::App for SounderApp {
         // a new plugin opens: not for an agent that works in the window.
         let opens = self.settings.saved().open_plugin_windows && !self.agent_input;
         let mut plugins = None;
+        if let Some(command) = self.editor.take_done()
+            && !self.agent_input
+        {
+            self.again.keep(again::Repeat::notes(command));
+            if let Some(clip) = self.editor.clip() {
+                self.again.keep_place(&controller, clip);
+            }
+        }
+        if wheel::take_split(&ctx) {
+            controller.end_edit();
+        }
         for mut action in actions {
             if opens && plugins.is_none() && action.adds_plugin() {
                 plugins = Some(controller.plugin_list());
@@ -4634,6 +4884,12 @@ impl eframe::App for SounderApp {
                     }
                     continue;
                 }
+                Action::Again(next) => {
+                    self.run_again(&ctx, &mut controller, next);
+                    // The note command of this run is the kept one.
+                    self.editor.take_done();
+                    continue;
+                }
                 Action::Undo | Action::UndoEdit(_) | Action::Redo | Action::StepHistory(_) => {
                     self.step_history(&ctx, &mut controller, &action);
                     continue;
@@ -4856,8 +5112,19 @@ impl eframe::App for SounderApp {
                 _ => None,
             };
             let before = track_ids(&controller);
+            let repeat = (!self.agent_input)
+                .then_some(&action)
+                .and_then(|action| again::repeat_of(&controller, action));
+            if repeat.is_some()
+                && let Some(clip) = self.work_clip(&controller)
+            {
+                self.again.keep_place(&controller, clip);
+            }
             match actions::apply(&mut controller, action) {
                 Ok(()) => {
+                    if let Some(repeat) = repeat {
+                        self.again.keep(repeat);
+                    }
                     if let Some(text) = done {
                         self.show_done(&controller, text);
                     }
@@ -4998,7 +5265,7 @@ fn view_menu(
             chosen = Some(Shortcut::FullScreen);
         }
         let detail = egui::Button::new("Detail area")
-            .shortcut_text("Ctrl+Alt+L")
+            .shortcut_text("Ctrl+Shift+D")
             .selected(detail_shown);
         if ui.add(detail).clicked() {
             chosen = Some(Shortcut::DetailArea);

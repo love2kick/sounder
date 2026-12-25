@@ -295,6 +295,11 @@ fn slider<L, A>(
         let position = ((track.bottom() - pos.y) / track.height()).clamp(0.0, 1.0);
         actions.push((target.action)(index, position));
     }
+    let turned = sounder_ui::wheel::turn(ui, &response, response.id);
+    let position = (value + turned).clamp(0.0, 1.0);
+    if turned != 0.0 && position != value {
+        actions.push((target.action)(index, position));
+    }
     if response.double_clicked() {
         actions.push((target.action)(
             index,
@@ -330,7 +335,8 @@ fn slider<L, A>(
         visuals.text_color(),
     );
     response.hint(format!(
-        "{name}: drag up or down. Double-click: the default. It is device parameter Knob {}.",
+        "{name}: drag up or down{}. Double-click: the default. It is device parameter Knob {}.",
+        super::params::wheel_hint(ui.ctx()),
         index + 1
     ));
 }

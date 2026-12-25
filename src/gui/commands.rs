@@ -601,4 +601,56 @@ mod tests {
                 .any(|c| c.run == Run::Shortcut(Shortcut::Palette))
         );
     }
+
+    /// Phase 195: "Again" keeps no command that removes an object and no global command.
+    #[test]
+    fn again_keeps_the_commands_of_objects_that_remove_nothing() {
+        use crate::controller::{DeviceChoice, NewTrack};
+        use crate::gui::again::repeat_of;
+        use sounder_model::DeviceKind;
+
+        let mut c = crate::controller::offline_controller();
+        let track = c.add_track(NewTrack::Midi(None), None).unwrap();
+        let timeline_clip = c.insert_timeline_midi_clip(track, 0.0, 3840.0).unwrap();
+        c.add_scene("");
+        c.insert_midi_clip(track, 0, None).unwrap();
+        let channel = ChannelTarget::Track(track);
+        let filter = DeviceChoice::Builtin(DeviceKind::Filter);
+        let device = c.insert_device(channel, None, &filter).unwrap();
+        let selection = Selection {
+            clip: Some(ClipRef::Slot(track, 0)),
+            timeline_clip: Some(timeline_clip),
+            track: Some(track),
+            device: Some((channel, device)),
+        };
+        let mut kept = Vec::new();
+        for command in all(&c, selection) {
+            let Run::Action(action) = &command.run else {
+                continue;
+            };
+            let Some(repeat) = repeat_of(&c, action) else {
+                continue;
+            };
+            assert_eq!(command.group, repeat.group(), "{}", command.name);
+            assert!(!command.name.starts_with("Delete"), "{}", command.name);
+            kept.push(repeat.name().to_owned());
+        }
+        kept.sort_unstable();
+        let mut wanted = [
+            "Crop to the loop",
+            "Duplicate the loop",
+            "Put on the timeline",
+            "Duplicate the slot clip",
+            "Consolidate",
+            "Split at the play position",
+            "Duplicate the clip",
+            "Arm the track",
+            "Duplicate the track",
+            "Freeze the track to audio",
+            "Duplicate the device",
+            "Group the device into a rack",
+        ];
+        wanted.sort_unstable();
+        assert_eq!(kept, wanted);
+    }
 }

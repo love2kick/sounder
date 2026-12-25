@@ -154,6 +154,11 @@ impl Controller {
         self.project.touch();
     }
 
+    /// End the undo step of fast edits: the next edit gets its own step.
+    pub fn end_edit(&mut self) {
+        self.history.end_merge();
+    }
+
     /// Put back the project before the last edit. Give the label of the edit. During a
     /// try, only the try goes away.
     ///

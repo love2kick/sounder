@@ -25,11 +25,12 @@ use eframe::egui::{
     self, Align, AtomExt, ComboBox, Id, Key, Layout, Response, RichText, Sense, TextEdit, Ui,
     UiBuilder,
 };
-use sounder_dsp::ParamInfo;
+use sounder_dsp::{ParamInfo, Unit};
 use sounder_engine::DeviceId;
 use sounder_model::{MacroTarget, RackOwner};
 use sounder_plugin::Owner;
 use sounder_ui::knob::{self, KNOB_CELL, KnobStyle, KnobText};
+use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::layouts::Layout as HandLayout;
@@ -767,6 +768,11 @@ where
                 }
             })
             .inner;
+        if !info.steps.is_empty()
+            && let Some(step) = turned(ui, &response, id, info, value)
+        {
+            actions.push(action(step));
+        }
         if let Some(reason) = reason {
             // Only under the pointer: the first hover text is the name of a menu.
             response = response.hint_with(|| reason);
@@ -969,9 +975,13 @@ fn continuous(
         &look.style,
     );
     let pending = id.with("pending click");
-    if mod_card::takes_drag(ui, id, routes) {
-        // The depth of a modulation takes the mouse: the value stays.
+    let depth = mod_card::takes_drag(ui, id, routes);
+    // The depth of a modulation takes the mouse: the value stays.
+    let turned = (!depth).then(|| turned(ui, &response, id, info, value));
+    let turned = turned.flatten();
+    if depth || turned.is_some() {
         ui.data_mut(|d| d.remove::<f64>(pending));
+        actions.extend(turned.map(action));
     } else if response.double_clicked() {
         ui.data_mut(|d| d.remove::<f64>(pending));
         actions.push(action(info.default));
@@ -1001,13 +1011,43 @@ fn continuous(
     }
     response.hint_with(|| {
         format!(
-            "{}: {}\n{}Drag up or down, Shift + drag for fine steps. Click to type a value. \
+            "{}: {}\n{}Drag up or down{}, Shift for fine steps. Click to type a value. \
          Double-click: default value. Right-click: more.",
             info.name,
             info.format(value),
-            mod_card::tooltip(routes)
+            mod_card::tooltip(routes),
+            wheel_hint(ui.ctx())
         )
     })
+}
+
+/// Give the words about the wheel for the hint of a knob, or an empty text while the
+/// wheel does not turn knobs.
+pub fn wheel_hint(ctx: &egui::Context) -> &'static str {
+    if wheel::is_on(ctx) {
+        " or turn the wheel"
+    } else {
+        ""
+    }
+}
+
+/// Give the new value of a parameter after a turn of the wheel on its control, or
+/// `None`. A parameter with whole values moves by at least 1 for each step.
+pub fn turned(ui: &Ui, response: &Response, id: Id, info: &ParamInfo, value: f32) -> Option<f32> {
+    let whole = matches!(info.unit, Unit::Integer | Unit::Semitones | Unit::Note);
+    let new = if whole || !info.steps.is_empty() {
+        let step = ((info.max - info.min) * wheel::STEP).round().max(1.0);
+        match wheel::turn_steps(ui, response, id) {
+            0 => return None,
+            steps => info.clamp(value.round() + steps as f32 * step),
+        }
+    } else {
+        match wheel::turn(ui, response, id) {
+            0.0 => return None,
+            turned => info.from_normalized((info.to_normalized(value) + turned).clamp(0.0, 1.0)),
+        }
+    };
+    (new != value).then_some(new)
 }
 
 /// Show the menu of a stepped parameter in a knob cell of `size`.

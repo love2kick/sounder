@@ -184,9 +184,9 @@ The window has six parts:
    effect count ("Devices"), or the track and the clip name ("Clip"). On the
    right are the height buttons "S", "M" and "L", "Hide" and the tabs.
 
-   "Hide", a double-click on the top edge or Ctrl+Alt+L hides the area. A bar
+   "Hide", a double-click on the top edge or Ctrl+Shift+D hides the area. A bar
    stays: it shows what is hidden and the name of the channel. Click the bar or
-   press Ctrl+Alt+L to show the area again. Each kind of view tab keeps its own
+   press Ctrl+Shift+D to show the area again. Each kind of view tab keeps its own
    state and height: Session, Arrangement, Mixer, clip editors, device chains,
    patches and the agent panel. The Mixer and the clip editors start with a
    hidden area. An action that needs the area opens it: a click on a device, a
@@ -370,7 +370,7 @@ The hover text of a tab shows its keys. A ▶ in the tab "Session" or
     tab" above the device (see "Sounder Patch").
 - While a clip tab is active, the detail area shows the devices. While a
   device tab is active, the detail area shows the clip editor. In a clip tab the
-  area is hidden until you open it (Ctrl+Alt+L).
+  area is hidden until you open it (Ctrl+Shift+D).
 - A clip tab follows the clip editor: open another clip and the tab shows
   it. A device tab follows the channel menu in the same way.
 - A tab that an agent opened with the window tools has the violet agent
@@ -404,6 +404,34 @@ The hover text of a tab shows its keys. A ▶ in the tab "Session" or
 A text field with the focus gets these keys first. While the clip editor has
 the keys, Tab selects the next note.
 
+### Again
+
+A command that you did once goes to the next object with one key:
+
+1. Run a command for a clip, for example "Quantize" or a tool of the menu
+   "Transform". It can come from a menu, a key or the command palette.
+2. Select another clip and press **F4**. The same command runs there with the
+   same values. The status bar tells "Again: Quantize on clip Amen 2".
+3. Press **Shift+F4** to select the next clip of the track and run the command
+   there. In the Session view it is the next slot with a clip below. Press it
+   until the status bar tells "No next clip".
+
+Each run is one undo step.
+
+- F4 also repeats the commands of a track (arm, duplicate, freeze) and of a
+  device (duplicate, group into a rack), and the last console line of the
+  command palette. Shift+F4 goes to the next track. For a device, select the
+  next device, then press F4.
+- Again does not repeat commands that delete something, and no commands of the
+  transport, the views, the windows and the files.
+- If the command does not fit the selection, the status bar tells what it needs,
+  for example "Again: 'Quantize' needs a MIDI clip.", and nothing changes.
+- With more than one selected clip, the command runs for the main clip: the clip
+  whose name the toolbar shows.
+- Ctrl+Shift+Right and Ctrl+Shift+Left select the next and the previous clip of
+  the track in the Arrangement view. With no selected clip, they select the first
+  clip of the selected track after the play position.
+
 ### Command palette
 
 Press Ctrl+Shift+P, or click "Commands" in the status bar, to find a command
@@ -423,6 +451,8 @@ The list has these commands:
   "Generate notes…".
 - The commands of the selected track and of the selected device.
 - All global shortcuts (see [Keyboard shortcuts](#13-keyboard-shortcuts)).
+- With an empty text, the first row is the last command, for example
+  "Again: Clip · Quantize" (see [Again](#again)).
 - All console commands (see [Console commands](#console-commands)). A console
   command puts its name into the field after `>`. Type the arguments, then
   press Enter. A text that starts with `>` runs as a console line, for example
@@ -4056,6 +4086,7 @@ parameter groups.
 | Name               | Drag the name to move the device (see below).                   |
 | ✕                  | Remove the device.                                              |
 | Knob               | Drag up or down to change a parameter. Shift + drag changes it in fine steps. A double click sets the default value. A single click opens a text field: type the value and push Enter (Esc cancels). The value with its unit is below the knob. |
+| Knob or slider, mouse wheel | Put the pointer on the control, wait for a moment (0.4 s), then turn the wheel: 1 % of the range for each step, with Shift 0.1 %. A menu of steps moves by one step. One movement of the wheel is one undo step. A panel that scrolls under the pointer changes no value: move the pointer first. Settings → General → "The mouse wheel turns knobs" turns this off. |
 | Menu               | Select a step of a stepped parameter.                           |
 | Right-click on a knob or a menu | Type a value, set the default value, add the parameter to the favorites or remove it (plugins), MIDI learn, remove the MIDI connection. |
 | Favorites          | A row of up to 8 parameters of a plugin above its sections. The project keeps the favorites. |
@@ -5719,6 +5750,7 @@ Tab "General":
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
 | Browser                  | "Mark the heard sounds" (on by default): a "✓" at each row of the browser that you heard in this run. |
 | Notes                    | "Show the last work in Notes" (on by default): the window "Notes" (F3) shows the last 5 edits before the last save. |
+| Mouse wheel              | "The mouse wheel turns knobs" (on by default): the wheel turns the knob, the slider or the handle of a graph under the pointer. Off: the wheel only scrolls. |
 
 - A change of the output device, the block size, the sample rate or the
   worker threads starts the audio output again. The transport continues at
@@ -5831,7 +5863,7 @@ the focus. Ctrl+Shift+N also works there.
 | Ctrl+Shift+P   | Open the command palette: find and run any command. |
 | Ctrl+M         | Turn the metronome on or off.                    |
 | Ctrl+L         | Turn the loop on or off.                         |
-| Ctrl+Alt+L     | Hide or show the detail area (the devices or the clip editor). |
+| Ctrl+Shift+D   | Hide or show the detail area (the devices or the clip editor). |
 | Ctrl+Shift+L   | Loop this: the time selection or the selected clips of the Arrangement view, or the length of the selected slot clip in the Session view. |
 | Tab            | Show the next main view: Session, Arrangement, Mixer (the clip editor with the keys: the next note). |
 | Shift+Tab      | Switch the tab of the detail area: devices or clip (the clip editor with the keys: the previous note). |
@@ -5850,7 +5882,7 @@ the focus. Ctrl+Shift+N also works there.
 | Ctrl+Alt+I     | Add an instrument after the selected track, in the same group. |
 | Ctrl+T         | Add an audio track after the selected track, in the same group. |
 | Ctrl+Shift+T   | Add the default MIDI track after the selected track, in the same group. |
-| Ctrl+Alt+T     | Add a return track.                              |
+| Ctrl+Shift+B   | Add a return track.                              |
 | Ctrl+Shift+I   | Add a scene.                                     |
 | Ctrl+.         | Stop all session clips.                          |
 | Ctrl+Alt+B     | Show or hide the browser.                        |
@@ -5866,6 +5898,9 @@ the focus. Ctrl+Shift+N also works there.
 | Ctrl+Shift+C   | Capture MIDI: make clips of the notes that you played. |
 | Ctrl+K         | Add a locator at the play position.              |
 | Ctrl+Right, Ctrl+Left | Go to the next locator, to the previous locator. |
+| Ctrl+Shift+Right, Ctrl+Shift+Left | Arrangement view: select the next or the previous clip of the track. |
+| F4             | Run the last command again for the selected clip, track or device (see [Again](#again)). |
+| Shift+F4       | Select the next clip or track and run the last command there. |
 | Ctrl+Shift+M   | Open the window of the MIDI connections and key mappings. |
 | Ctrl+H         | Open the undo history.                           |
 | Ctrl+Shift+G   | Show or hide the agent panel.                    |

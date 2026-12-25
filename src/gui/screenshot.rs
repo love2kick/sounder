@@ -176,6 +176,8 @@ pub struct Startup {
     /// The drum pad whose hot-swap starts (`SOUNDER_SWAP_PAD`, a track ID and a pad
     /// number, for example `3:1`).
     pub swap_pad: Option<(TrackId, usize)>,
+    /// Tells if `SOUNDER_AGAIN` asks for an "Again" on the clip of `SOUNDER_CLIP`.
+    pub again: bool,
     /// The oscillator (from 0) of `SOUNDER_WAVE_EDITOR`, or `None`.
     pub wave_editor: Option<usize>,
     /// Tells if `SOUNDER_VIEW=clip` asks for the clip of `SOUNDER_CLIP` as a tab.
@@ -213,6 +215,7 @@ impl Startup {
             presets,
             browse,
             swap_pad,
+            again: std::env::var_os("SOUNDER_AGAIN").is_some(),
             wave_editor,
             clip_tab,
             patch,

@@ -8,7 +8,7 @@ const MIN_NOTE_TICKS: f64 = 1.0;
 
 /// An edit of a group of notes.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum NoteEdit {
+pub enum NoteEdit {
     /// Set the velocity (1 to 127).
     Velocity(u8),
     /// Multiply the velocity by a factor.

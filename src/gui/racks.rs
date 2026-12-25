@@ -424,6 +424,7 @@ fn macro_row(
             let value = values.get(index).copied().unwrap_or(0.0);
             let name = rack.macro_name(index);
             let text = format!("{:.0} %", value * 100.0);
+            let wheel = super::params::wheel_hint(ui.ctx());
             let response = sounder_ui::knob::knob(
                 ui,
                 value,
@@ -435,16 +436,20 @@ fn macro_row(
                 false,
                 &sounder_ui::knob::KnobStyle::Ring,
             )
-            .hint(format!("{name}: a macro of the rack. Drag to change it, double-click for 0. Right-click a knob of the instrument to map it."));
+            .hint(format!("{name}: a macro of the rack. Drag{wheel} to change it, double-click for 0. Right-click a knob of the instrument to map it."));
             response.context_menu(|ui| {
                 let control = LearnTarget::Instrument(track, index);
                 automation_chooser::menu_item(ui, controller, Some(control), actions);
             });
+            let mut change = sounder_ui::wheel::turn(ui, &response, response.id);
+            if response.dragged() {
+                let fine = ui.input(|i| i.modifiers.shift);
+                change += sounder_ui::knob::drag_delta(&response, fine);
+            }
             if response.double_clicked() {
                 actions.push(Action::InstrumentParam(track, index, 0.0));
-            } else if response.dragged() {
-                let fine = ui.input(|i| i.modifiers.shift);
-                let next = (value + sounder_ui::knob::drag_delta(&response, fine)).clamp(0.0, 1.0);
+            } else if change != 0.0 {
+                let next = (value + change).clamp(0.0, 1.0);
                 if next != value {
                     actions.push(Action::InstrumentParam(track, index, next));
                 }

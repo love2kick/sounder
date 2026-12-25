@@ -24,6 +24,7 @@ use crate::mcp::{Answer, Call};
 use crate::settings::Theme;
 
 mod add_instrument;
+mod again;
 mod automation_chooser;
 mod automation_lanes;
 mod browser_walk;
@@ -39,6 +40,7 @@ mod eq_panel;
 mod grid_play;
 mod groups;
 mod keys_scale;
+mod knob_wheel;
 mod line_light;
 mod lines;
 mod mixer;
@@ -7456,7 +7458,7 @@ fn the_slot_rectangle_works_with_a_larger_interface() {
 /// room for the tracks then.
 fn scale_interface(harness: &mut Harness<'static, SounderApp>, zoom: f32) {
     harness.ctx.set_zoom_factor(zoom);
-    press_key(harness, Key::L, Modifiers::COMMAND | Modifiers::ALT);
+    press_key(harness, Key::D, Modifiers::COMMAND | Modifiers::SHIFT);
     frames(harness, 10);
 }
 

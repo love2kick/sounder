@@ -390,6 +390,7 @@ impl SettingsUi {
                 draft.play_steps = new.play_steps;
                 draft.heard_marks = new.heard_marks;
                 draft.show_last_work = new.show_last_work;
+                draft.wheel_knobs = new.wheel_knobs;
             }
         }
     }
@@ -710,6 +711,15 @@ impl SettingsUi {
                 "Show the last work in Notes",
             )
             .hint("The window \"Notes\" (F3) shows the last 5 edits before the last save");
+            ui.end_row();
+
+            ui.label("Mouse wheel");
+            ui.checkbox(&mut self.draft.wheel_knobs, "The mouse wheel turns knobs")
+                .hint(
+                    "Put the pointer on a knob, a slider or a handle of a graph, wait for a \
+                     moment, then turn the wheel: 1 % for each step, with Shift 0.1 %. A panel \
+                     that scrolls under the pointer changes no value. Off: the wheel only scrolls.",
+                );
             ui.end_row();
         });
     }

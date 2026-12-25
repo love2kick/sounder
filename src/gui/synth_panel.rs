@@ -37,9 +37,7 @@
 //! a knob gives "Modulate in the matrix" (a slot) and the rings of the routes. A drag
 //! of a source chip (above each page) onto a knob adds a route with 50 %.
 
-use eframe::egui::{
-    self, Button, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Slider, Ui, pos2, vec2,
-};
+use eframe::egui::{self, Button, ComboBox, Id, Rect, RichText, ScrollArea, Sense, Ui, pos2, vec2};
 use sounder_core::route::Node;
 use sounder_core::wave::WavePatch;
 use sounder_dsp::synth2::{self as s2, Modulation};
@@ -919,8 +917,8 @@ where
         let mut value = self.values[amount];
         ui.horizontal(|ui| {
             let text = signed_percent(value);
-            let slider = Slider::new(&mut value, -1.0..=1.0);
-            let slider = cell::slider_cell(ui, slider, &text, SIGNED_PERCENT_CHARS);
+            let range = -1.0..=1.0;
+            let slider = cell::slider_cell(ui, &mut value, range, &text, SIGNED_PERCENT_CHARS);
             if slider.changed() {
                 actions.push(Action::InstrumentParam(track, amount, value));
             }

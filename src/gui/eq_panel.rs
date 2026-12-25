@@ -21,6 +21,7 @@ use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
+use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::info::Hint;
@@ -426,7 +427,7 @@ impl Panel<'_> {
         if response.clicked() || response.secondary_clicked() || response.drag_started() {
             self.select(ui.ctx(), n);
         }
-        let wheel = handle::take_wheel(ui, &response);
+        let wheel = wheel::turn_points(ui, &response, response.id);
         if response.double_clicked() {
             actions.push(self.reset(n));
         } else if wheel != 0.0 {

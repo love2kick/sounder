@@ -831,7 +831,7 @@ fn area_titles(ui: &mut Ui, areas: [Rect; 3], actions: &mut Vec<Action>) {
         .put(rect, button)
         .hint(
             "Add a shared effect: a return track. Each track sends a part of its sound to it \
-             (Ctrl+Alt+T)",
+             (Ctrl+Shift+B)",
         )
         .clicked()
     {

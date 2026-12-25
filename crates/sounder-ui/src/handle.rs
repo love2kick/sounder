@@ -1,5 +1,5 @@
 //! The handles on the graphs of the devices: the box with a character, the
-//! text next to it, and the movement that a drag or the wheel gives.
+//! text next to it, and the movement that a drag gives.
 //!
 //! All graphs use these parts, so a handle looks and moves the same way: Shift
 //! gives fine steps, and the handle comes to the pointer at the start of a drag.
@@ -87,20 +87,6 @@ pub fn drag_place(ui: &Ui, response: &Response, at: Pos2) -> Option<Pos2> {
 /// the drag changes another value.
 pub fn keep_place(ui: &Ui, response: &Response, at: Pos2) {
     ui.data_mut(|d| d.insert_temp(place_id(response), at));
-}
-
-/// Take the movement of the mouse wheel over `response` in points, up is more
-/// than 0. Shift gives fine steps. The panel around it does not scroll.
-pub fn take_wheel(ui: &Ui, response: &Response) -> f32 {
-    if !response.hovered() {
-        return 0.0;
-    }
-    ui.input_mut(|input| {
-        // Some systems turn the wheel with Shift into a movement to the side.
-        let delta = std::mem::take(&mut input.smooth_scroll_delta);
-        let fine = if input.modifiers.shift { FINE } else { 1.0 };
-        (delta.x + delta.y) * fine
-    })
 }
 
 /// A text with a frame next to a handle: the name and the value.

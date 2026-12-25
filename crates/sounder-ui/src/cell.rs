@@ -16,9 +16,13 @@
 //! - A slider or a drag value that keeps its egui value box (to type a value)
 //!   gets a box of a fixed width ([`slider_box`], [`drag_box`]).
 
+use std::ops::RangeInclusive;
+
 use egui::{
     Align2, Color32, DragValue, FontId, Response, Sense, Slider, TextStyle, Ui, WidgetInfo, vec2,
 };
+
+use crate::wheel;
 
 /// The space on each side of the text in a fixed value box, in points.
 const BOX_PADDING: f32 = 4.0;
@@ -94,10 +98,33 @@ pub fn fixed_label(ui: &mut Ui, text: &str, widest: &str, color: Color32) -> Res
     cell_text(ui, text, width, (font, color), Align2::LEFT_CENTER)
 }
 
-/// Show `slider` without the egui value box and `text` in a value cell of
-/// `chars` characters after it. Give the response of the slider.
-pub fn slider_cell(ui: &mut Ui, slider: Slider<'_>, text: &str, chars: usize) -> Response {
-    let response = ui.add(slider.show_value(false));
+/// Show a slider for `value` in `range` without the egui value box. The mouse wheel
+/// turns it as it turns a knob (see [`wheel::turn`]). The response tells if the
+/// value changed.
+pub fn plain_slider(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>) -> Response {
+    let (min, max) = (*range.start(), *range.end());
+    let mut response = ui.add(Slider::new(value, range).show_value(false));
+    let turned = wheel::turn(ui, &response, response.id) * (max - min);
+    if turned != 0.0 {
+        let new = (*value + turned).clamp(min, max);
+        if new != *value {
+            *value = new;
+            response.mark_changed();
+        }
+    }
+    response
+}
+
+/// Show a [`plain_slider`] and `text` in a value cell of `chars` characters after
+/// it. Give the response of the slider.
+pub fn slider_cell(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    text: &str,
+    chars: usize,
+) -> Response {
+    let response = plain_slider(ui, value, range);
     value_text(ui, text, chars);
     response
 }
@@ -178,5 +205,42 @@ mod tests {
         };
         assert_eq!(width(1.0), width(-100.0));
         assert!(width(1.0) > 40.0);
+    }
+
+    #[test]
+    fn the_wheel_turns_a_slider_by_a_part_of_its_range() {
+        use egui::{Event, MouseWheelSource, MouseWheelUnit, TouchPhase};
+        let ctx = egui::Context::default();
+        let mut value = 0.0;
+        let mut changes = 0;
+        let mut at = egui::Pos2::ZERO;
+        let turn = Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(0.0, 1.0),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for frame in 0..8 {
+            let events = match frame {
+                2 => vec![Event::PointerMoved(at)],
+                5 | 6 => vec![turn.clone()],
+                _ => Vec::new(),
+            };
+            let input = egui::RawInput {
+                time: Some(f64::from(frame) * 0.2),
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                wheel::watch(ui.ctx(), true);
+                let response = slider_cell(ui, &mut value, -1.0..=1.0, "0 %", 6);
+                changes += usize::from(response.changed());
+                at = response.rect.center();
+            });
+            output.textures_delta.clear();
+        }
+        assert!((value - 0.04).abs() < 1e-4, "{value}");
+        assert_eq!(changes, 2);
     }
 }

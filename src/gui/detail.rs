@@ -274,7 +274,7 @@ impl SounderApp {
             let id = egui::Id::unique("hidden detail bar");
             let response = ui
                 .interact(rect, id, Sense::click())
-                .hint("Click to show the detail area (Ctrl+Alt+L)");
+                .hint("Click to show the detail area (Ctrl+Shift+D)");
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, "Show the detail area")
             });
@@ -284,7 +284,9 @@ impl SounderApp {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let text = |text: RichText| egui::Label::new(text).selectable(false);
-                ui.add(text(RichText::new("⏶ Click or Ctrl+Alt+L to show").small()));
+                ui.add(text(
+                    RichText::new("⏶ Click or Ctrl+Shift+D to show").small(),
+                ));
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     if let Some((color, _)) = &title {
                         devices::color_bar(ui, *color, BAR_HEIGHT - 10.0);
@@ -431,7 +433,7 @@ impl SounderApp {
                 if ui
                     .button("Hide")
                     .hint(
-                        "Show only the bar of the detail area (Ctrl+Alt+L, or a double-click on \
+                        "Show only the bar of the detail area (Ctrl+Shift+D, or a double-click on \
                          the top border). Each kind of view tab keeps its state.",
                     )
                     .clicked()

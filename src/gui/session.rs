@@ -284,6 +284,12 @@ impl SessionUi {
         self.anchor = None;
     }
 
+    /// Select one slot and scroll the grid to it.
+    pub fn show_slot(&mut self, cell: Cell) {
+        self.select(cell);
+        self.scroll_to_slot = Some(cell);
+    }
+
     /// Move the selection to the slot of the same scene of `track`, if a slot is selected.
     pub fn follow_track(&mut self, track: TrackId) {
         if let Some((_, scene)) = self.selected_slot {

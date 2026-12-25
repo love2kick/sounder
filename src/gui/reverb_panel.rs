@@ -20,6 +20,7 @@ use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::graphs::{self, FrequencyAxes, FrequencyPlot, TimeAxes, TimePlot};
 use sounder_ui::handle::{self, GRIP};
+use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::info::Hint;
@@ -603,7 +604,7 @@ impl Panel<'_> {
 
     /// Change the size with the wheel over `response`.
     fn turn_size(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
-        let wheel = handle::take_wheel(ui, response);
+        let wheel = wheel::turn_points(ui, response, self.part_id("wheel"));
         if wheel != 0.0 {
             let size = self.values[reverb::SIZE] + wheel * SIZE_PER_POINT;
             actions.push(self.set(reverb::SIZE, size));
