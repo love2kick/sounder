@@ -147,8 +147,8 @@ All pictures show Sounder with its demo songs. The analysis pictures for agents 
 ## Quick tour
 
 - `cargo run --release` opens the window with the demo project at the first
-  start, then with the last project. Press Space to play from the start marker, and
-  Shift+Space to continue from the last stop. Press F1 for the
+  start, then with the last project. Press Space to play and to pause. Shift+Space
+  goes to the start of the section, a second press to the start of the song. Press F1 for the
   keyboard shortcuts.
 - The window opens maximized at the first start, then as you left it. F11
   turns the full screen on or off. Ctrl+Alt+= and Ctrl+Alt+- change the

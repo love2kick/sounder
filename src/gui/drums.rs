@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use eframe::egui::{
     self, Align2, Button, Color32, ComboBox, CornerRadius, CursorIcon, DragValue, Id, Key,
-    Modifiers, PointerButton, Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind, Ui, Vec2,
+    Modifiers, PointerButton, Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind, TextStyle,
+    Ui, Vec2,
 };
 use sounder_core::midi::OffsetKind;
 use sounder_core::time::TICKS_PER_QUARTER;
@@ -14,7 +15,7 @@ use sounder_dsp::drums::{
 };
 use sounder_model::{
     ChainRef, InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Note, Step, StepSettings, TrackId,
-    euclid_row, fill_row, random_row, shift_row,
+    TrackModel, euclid_row, fill_row, random_row, shift_row,
 };
 use sounder_ui::{cell, wheel};
 
@@ -35,9 +36,19 @@ const PAD_SIZE: Vec2 = Vec2::new(72.0, 44.0);
 /// margins of the box and the scroll bar, in points.
 const PANEL_MARGIN: f32 = 28.0;
 
-/// The height of the rows above the pads in the box of the drum machine, with
-/// its margins, in points.
-const PANEL_ROWS: f32 = 74.0;
+/// The height of the title row above the pads in the box of the drum machine,
+/// with its margins, in points.
+const TITLE_ROW: f32 = 38.0;
+
+/// The height of the row with the routes and the kit buttons in points, when
+/// the title row has no room for them.
+const TOOLS_ROW: f32 = 24.0;
+
+/// The longest text of a note without a pad in characters: "C#-1: no pad".
+const LONE_NOTE_CHARS: usize = 12;
+
+/// The buttons of the kit files.
+const KIT_BUTTONS: [&str; 2] = ["Load kit…", "Save kit…"];
 
 /// The size of a pad button next to the step view and in a narrow device panel.
 const SMALL_PAD_SIZE: Vec2 = Vec2::new(36.0, 36.0);
@@ -279,22 +290,50 @@ fn selected_id(track: TrackId) -> Id {
     Id::unique(("drum-pad", track.0))
 }
 
-/// Show the buttons that load and save the kit of a drum machine.
-pub fn kit_buttons(ui: &mut Ui, track: TrackId, actions: &mut Vec<Action>) {
+/// Give the width of the MIDI routes and of [`kit_tools`] in points.
+pub fn tools_width(ui: &Ui, track: &TrackModel) -> f32 {
+    let kit = KIT_BUTTONS.map(|text| super::button_width(ui, text, TextStyle::Button));
+    let font = super::small_mono(ui.style());
+    let note = cell::chars_width(ui, &font, LONE_NOTE_CHARS);
+    super::routing::compact_width(ui, track)
+        + kit.iter().sum::<f32>()
+        + note
+        + 3.0 * ui.spacing().item_spacing.x
+}
+
+/// Tell if `width` more points fit into the title row `ui` of a drum machine
+/// without a scroll of the device panel.
+pub fn title_has_room(ui: &Ui, width: f32) -> bool {
+    let used = ui.min_rect().width() + ui.spacing().item_spacing.x;
+    used + width <= ui.clip_rect().width() - PANEL_MARGIN
+}
+
+/// Show the buttons that load and save the kit of a drum machine, and the last
+/// note that no pad plays.
+pub fn kit_tools(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &mut Vec<Action>) {
     if ui
-        .button("Load kit…")
+        .button(KIT_BUTTONS[0])
         .hint("Load the samples and the settings of all pads from a kit file")
         .clicked()
     {
         actions.push(Action::OpenKitDialog(track, false));
     }
     if ui
-        .button("Save kit…")
+        .button(KIT_BUTTONS[1])
         .hint("Save the samples and the settings of all pads to a kit file")
         .clicked()
     {
         actions.push(Action::OpenKitDialog(track, true));
     }
+    let lone = controller.note_without_pad(track);
+    if let Some((_, left)) = lone {
+        ui.ctx().request_repaint_after(left);
+    }
+    let text = lone.map_or_else(String::new, |(note, _)| {
+        format!("{}: no pad", sounder_dsp::param::note_name(note))
+    });
+    cell::small_value_text(ui, &text, LONE_NOTE_CHARS)
+        .hint("The last note that no pad plays. Set the note of a pad with its Note knob.");
 }
 
 /// Give the width of the pads of `size` in points.
@@ -307,11 +346,13 @@ fn pads_width(ui: &Ui, size: Vec2) -> f32 {
 /// pad. Add the actions of the user to `actions`.
 ///
 /// The pads are small in a narrow view: the editor gets the width.
+/// `tools_row` tells that the routes and the kit buttons have their own row.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
     track: TrackId,
     instrument: &InstrumentModel,
+    tools_row: bool,
     actions: &mut Vec<Action>,
 ) {
     let mut selected = ui
@@ -331,7 +372,8 @@ pub fn show(
     } else {
         SMALL_PAD_SIZE
     };
-    let room = Vec2::new(room(size), view.y - PANEL_ROWS);
+    let rows = TITLE_ROW + if tools_row { TOOLS_ROW } else { 0.0 };
+    let room = Vec2::new(room(size), view.y - rows);
     sounder_ui::widgets::parts_row(ui, |ui, lines| {
         ui.vertical(|ui| {
             let look = (size, &lights(ui, controller, track));

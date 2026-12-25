@@ -246,6 +246,14 @@ impl MidiClip {
         &self.hidden
     }
 
+    /// Tell if nothing is lost when the clip ends at `tick`: no note sounds and no
+    /// controller value comes from there on, and the clip has no own loop start.
+    fn is_empty_from(&self, tick: f64) -> bool {
+        self.loop_start == 0.0
+            && self.notes.iter().all(|note| note.end() <= tick)
+            && self.controls.iter().all(|point| point.tick < tick)
+    }
+
     /// Give a copy with another length in ticks.
     ///
     /// The notes that start at or after the new end move to the hidden
@@ -615,6 +623,19 @@ impl MidiArrangementClip {
         let start = self.clip.loop_start();
         (self.offset..end).contains(&tick)
             || (self.clip.looped && repeated > 0.0 && (start..start + repeated).contains(&tick))
+    }
+
+    /// Set the length on the timeline for a trim of the clip end.
+    ///
+    /// A clip that does not loop gets empty room in its content when it is longer
+    /// than the content, and gives empty room back when it gets shorter. The content
+    /// keeps the notes and the controller values that a shorter clip does not play.
+    pub fn trim_length(&mut self, length: f64) {
+        self.length = length;
+        let end = self.offset + length;
+        if !self.clip.looped && (end > self.clip.length() || self.clip.is_empty_from(end)) {
+            self.clip = Arc::new(self.clip.with_length(end));
+        }
     }
 }
 

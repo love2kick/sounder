@@ -37,6 +37,9 @@ pub const WAVE_SAMPLES: usize = 4096;
 /// The level under which the scope sees silence (about -90 dB).
 const SILENCE: f32 = 3.2e-5;
 
+/// The time that a drum machine shows a note without a pad.
+const LONE_NOTE_HOLD: Duration = Duration::from_millis(1_500);
+
 /// The longest time after a note end that the voice playheads keep the note:
 /// longer than the longest release of the synths. A silent instrument drops
 /// its ended notes at once.
@@ -155,6 +158,9 @@ pub(crate) struct Feedback {
     notes: HashMap<TrackId, Instant>,
     /// The notes of each MIDI track for the voice playheads.
     spans: HashMap<TrackId, Vec<NoteSpan>>,
+    /// The time of the last start of each pitch of a MIDI track, not older than
+    /// [`LONE_NOTE_HOLD`].
+    starts: HashMap<TrackId, Vec<(u8, Instant)>>,
     /// The last hits of the drum machine of each track, for the pad lights.
     pads: HashMap<TrackId, VecDeque<PadHits>>,
     /// The time of the last hit of each pad in nanoseconds, for the play line
@@ -188,6 +194,7 @@ impl Default for Feedback {
             instruments: HashMap::new(),
             notes: HashMap::new(),
             spans: HashMap::new(),
+            starts: HashMap::new(),
             pads: HashMap::new(),
             last_hits: HashMap::new(),
             scope: None,
@@ -247,6 +254,14 @@ impl Feedback {
     pub(crate) fn instrument(&mut self, track: TrackId, status: InstrumentStatus) {
         if status.notes {
             self.notes.insert(track, Instant::now());
+        }
+        if status.started != 0 {
+            let now = Instant::now();
+            let starts = self.starts.entry(track).or_default();
+            starts.retain(|(pitch, at)| {
+                status.started & (1 << pitch) == 0 && now.duration_since(*at) < LONE_NOTE_HOLD
+            });
+            starts.extend(pitches(status.started).map(|pitch| (pitch, now)));
         }
         if status.held | status.started != 0 || self.spans.contains_key(&track) {
             let spans = self.spans.entry(track).or_default();
@@ -324,6 +339,18 @@ impl Controller {
         };
         let latency = self.output_latency();
         PadLights::at(hits, latency, self.midi.clock().now())
+    }
+
+    /// Give the last note that the drum machine of `track` got and that no pad
+    /// plays, whatever sent it (a clip, a MIDI port, the keys), and the time until
+    /// the window hides it.
+    pub fn note_without_pad(&self, track: TrackId) -> Option<(u8, Duration)> {
+        let starts = self.feedback.starts.get(&track)?;
+        let pads = self.pad_notes(track)?;
+        let last = starts.iter().filter(|(pitch, _)| !pads.contains(pitch));
+        let (pitch, at) = last.max_by_key(|(_, at)| *at)?;
+        let left = LONE_NOTE_HOLD.checked_sub(at.elapsed())?;
+        Some((*pitch, left))
     }
 
     /// Give the time in seconds since the last hit of a drum pad was audible,

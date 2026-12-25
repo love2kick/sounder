@@ -1142,6 +1142,11 @@ impl Controller {
         self.timeline.input_device = id;
     }
 
+    /// The start of the last arrangement recording in ticks.
+    pub fn record_start(&self) -> f64 {
+        self.timeline.record_start
+    }
+
     /// Tell if the arrangement recording runs.
     pub fn is_arrangement_recording(&self) -> bool {
         self.timeline.recording

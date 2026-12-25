@@ -30,10 +30,12 @@ mod automation_lanes;
 mod browser_walk;
 mod candidates;
 mod cells;
+mod clip_edge;
 mod clip_envelope;
 mod delay_panel;
 mod distortion_panel;
 mod draw_lanes;
+mod drum_header;
 mod edge_scroll;
 mod edge_scroll_notes;
 mod eq_panel;
@@ -54,6 +56,7 @@ mod pad_handles;
 mod pad_lights;
 mod pad_mutes;
 mod pad_names;
+mod pause;
 mod pictures;
 #[cfg(target_os = "linux")]
 mod plugin_windows;
@@ -7076,11 +7079,15 @@ fn row_point(harness: &Harness<'static, SounderApp>, track: TrackId, tick: f64) 
     rect.expect("the track has a row").left_center()
 }
 
-/// A3: Space starts at the marker of the last click or of the time selection,
-/// Shift+Space goes on from the stop position. The setting gives the old way.
+/// A3: with the setting "Start marker" Space starts at the marker of the last click
+/// or of the time selection, and Shift+click on "Play" goes on from the stop position.
 #[test]
-fn space_starts_at_the_marker_and_shift_space_continues() {
+fn space_starts_at_the_marker_and_shift_click_continues() {
     let (mut harness, [a, _]) = midi_window();
+    let marker = crate::settings::SpaceStart::Marker;
+    harness
+        .state_mut()
+        .update_settings(move |s| s.space_starts_at = marker);
     let point = row_point(&harness, a, 2.0 * BAR);
     click_at(&mut harness, point, Modifiers::NONE);
     assert_eq!(marker_and_position(&harness), (2.0 * BAR, 0.0));
@@ -7088,7 +7095,8 @@ fn space_starts_at_the_marker_and_shift_space_continues() {
     assert_eq!(marker_and_position(&harness), (2.0 * BAR, 2.0 * BAR));
 
     stop_at(&mut harness, 5.0 * BAR);
-    press_key(&mut harness, Key::Space, Modifiers::SHIFT);
+    let play_button = rects_of(&harness, "▶ Play")[0].center();
+    click_at(&mut harness, play_button, Modifiers::SHIFT);
     assert_eq!(marker_and_position(&harness), (2.0 * BAR, 5.0 * BAR));
     click_exact(&mut harness, "▶ Play");
     assert_eq!(marker_and_position(&harness), (2.0 * BAR, 2.0 * BAR));
@@ -7124,15 +7132,6 @@ fn space_starts_at_the_marker_and_shift_space_continues() {
     harness.state_mut().view = View::Mixer;
     press_key(&mut harness, Key::Space, Modifiers::NONE);
     assert_eq!(marker_and_position(&harness), (0.0, 0.0));
-
-    harness.state_mut().view = View::Arrangement;
-    stop_at(&mut harness, 5.0 * BAR);
-    let old_way = crate::settings::SpaceStart::PlayPosition;
-    harness
-        .state_mut()
-        .update_settings(move |s| s.space_start = old_way);
-    press_key(&mut harness, Key::Space, Modifiers::NONE);
-    assert_eq!(marker_and_position(&harness), (0.0, 5.0 * BAR));
 }
 
 /// A3: each jump of the song moves the marker: the ruler, "Go to bar 1", a

@@ -8,6 +8,11 @@ use sounder_model::{
 
 use super::Controller;
 
+/// The time after the start of a section in which a second jump back goes to
+/// the start of the song. It is longer than the pause between two presses, and
+/// short enough to hear the start of a section again.
+const JUMP_SECONDS: f64 = 1.0;
+
 /// Tell if the values of an automation target hold between the points. A
 /// target that is gone does not hold.
 pub(super) fn holds(
@@ -38,6 +43,31 @@ impl Controller {
     /// [`sounder_model::Project::sections`]).
     pub fn sections(&self) -> Vec<Section> {
         self.project.sections(&self.tempo_timeline_48k())
+    }
+
+    /// Give the place of a jump back from `tick` (Shift+Space): the start of the
+    /// section there. At this start, and before the first section, give the start of
+    /// the song.
+    ///
+    /// `playing` tells that the song plays on: then a place less than
+    /// [`JUMP_SECONDS`] after the start counts as the start, for a second press.
+    pub fn jump_back(&self, tick: f64, playing: bool) -> f64 {
+        let sections = self.sections();
+        let Some(start) = sections
+            .iter()
+            .map(|section| section.start)
+            // The engine rounds a position to a sample: it can be before the start.
+            .rfind(|start| *start <= tick + 1.0)
+        else {
+            return 0.0;
+        };
+        let near = if playing {
+            let map = self.tempo_timeline_48k();
+            map.samples_to_ticks(map.ticks_to_samples(start) + JUMP_SECONDS * map.sample_rate())
+        } else {
+            start + 1.0
+        };
+        if tick < near { 0.0 } else { start }
     }
 
     /// Move the section `index` with all tracks, automation, tempo points and
@@ -180,6 +210,31 @@ mod tests {
 
     fn names(c: &Controller) -> Vec<String> {
         c.sections().into_iter().map(|s| s.name).collect()
+    }
+
+    #[test]
+    fn a_jump_back_goes_to_the_section_and_then_to_the_song_start() {
+        let (mut c, ..) = song();
+        // The Drop plays at 140 BPM: one second is 2240 ticks.
+        let drop = 2.0 * BAR;
+        c.add_locator(BAR, "Fill");
+        for (tick, playing, target) in [
+            (drop + 100.0, false, drop),
+            (drop, false, 0.0),
+            (drop + 2_200.0, true, 0.0),
+            (drop + 2_300.0, true, drop),
+            (9.0 * BAR, true, drop),
+            (drop - 0.5, false, 0.0),
+            (drop - 2.0, false, BAR),
+        ] {
+            assert_eq!(c.jump_back(tick, playing), target, "{tick} {playing}");
+        }
+        // The song starts before its first section.
+        c.remove_locator(0).unwrap();
+        assert_eq!(c.jump_back(BAR / 2.0, false), 0.0);
+        c.remove_locator(0).unwrap();
+        c.remove_locator(0).unwrap();
+        assert_eq!(c.jump_back(5.0 * BAR, false), 0.0);
     }
 
     #[test]

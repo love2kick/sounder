@@ -99,10 +99,10 @@ fn play_button(ui: &mut Ui, playing: bool, waits: bool) -> Response {
     } else {
         (
             RichText::new(PLAY),
-            "Play (Space). Arrangement view: the song from the start marker ▶, with Shift from \
-             the stop position (Shift+Space). Session view: only the clips of the grid, the \
-             ones that played last or the selected line. Other views: what played last. ▶ in a \
-             view tab shows what plays",
+            "Play (Space). Arrangement view: the song from the mark ▶ in the ruler, the place of \
+             the last stop or click. Shift+click: always from the last stop. Session view: only \
+             the clips of the grid, the ones that played last or the selected line. Other views: \
+             what played last. ▶ in a view tab shows what plays",
         )
     };
     let button = Button::new(text)

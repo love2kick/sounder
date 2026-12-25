@@ -24,6 +24,9 @@ use crate::gui::info::Hint;
 /// The size of the sample drop zone of the sampler in points.
 const DROP_SIZE: [f32; 2] = [260.0, 36.0];
 
+/// How to play the instrument with the computer keyboard.
+const KEYS_HINT: &str = "Press A to L to play (Z and X: octave) · Ctrl+Shift+K: keys off.";
+
 /// The characters of the voice count cell: `99 voices`.
 const VOICES_CHARS: usize = 9;
 
@@ -79,6 +82,8 @@ pub fn show(
     let owner = Owner::Instrument(track.id);
     let header = synth_header::has_header(controller, owner);
     let mut collapsed = false;
+    // The tools of a drum machine go into the title row if it has room.
+    let mut tools_row = instrument.kind == InstrumentKind::Drums;
     let status = controller.instrument_status(track.id);
     ui.horizontal(|ui| {
         collapsed = super::devices::collapse_toggle(
@@ -148,8 +153,20 @@ pub fn show(
         if header && !collapsed {
             keys_and_scope(ui, controller, track, instrument.kind, actions);
         }
+        if tools_row && !collapsed {
+            let width = super::drums::tools_width(ui, track);
+            tools_row = !super::drums::title_has_room(ui, width);
+            if !tools_row {
+                input_controls(ui, controller, track, actions);
+                super::drums::kit_tools(ui, controller, track.id, actions);
+            }
+        }
         if keys && !collapsed && controller.live_tracks().contains(&track.id) {
-            ui.weak("Press A to L to play (Z and X: octave) · Ctrl+Shift+K: keys off.");
+            // The hint must not make the box of a drum machine wider than the panel.
+            let width = super::button_width(ui, KEYS_HINT, egui::TextStyle::Body);
+            if instrument.kind != InstrumentKind::Drums || super::drums::title_has_room(ui, width) {
+                ui.weak(KEYS_HINT);
+            }
         }
     });
     if collapsed {
@@ -181,7 +198,17 @@ pub fn show(
     // The skin of a synth colors its header and its panel.
     let skin = shown_skin(ui, instrument);
     super::synth_skin::apply(ui, skin.as_ref(), |ui| {
-        body(ui, controller, track, header, preset_favorites, actions);
+        if tools_row {
+            ui.horizontal(|ui| {
+                input_controls(ui, controller, track, actions);
+                super::drums::kit_tools(ui, controller, track.id, actions);
+            });
+        }
+        if instrument.kind == InstrumentKind::Drums {
+            super::drums::show(ui, controller, track.id, instrument, tools_row, actions);
+        } else {
+            body(ui, controller, track, header, preset_favorites, actions);
+        }
     });
 }
 
@@ -227,15 +254,6 @@ fn body(
             ui.separator();
             input_controls(ui, controller, track, actions);
         });
-    } else if instrument.kind == InstrumentKind::Drums {
-        // One row: the pads and the pad editor get the height.
-        ui.horizontal(|ui| {
-            input_controls(ui, controller, track, actions);
-            super::drums::kit_buttons(ui, track.id, actions);
-            keys_and_scope(ui, controller, track, instrument.kind, actions);
-        });
-        super::drums::show(ui, controller, track.id, instrument, actions);
-        return;
     } else {
         input_controls(ui, controller, track, actions);
         ui.horizontal(|ui| keys_and_scope(ui, controller, track, instrument.kind, actions));

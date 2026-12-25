@@ -169,12 +169,20 @@ The text names the development phase that added or measured a function
   controller. The controller needs the engine, the model and the I/O crates.
   Thus `sounder-ui` stays small and easy to test.
 
+- A trim of the end of a MIDI clip without a loop changes the content length too
+  (`MidiArrangementClip::trim_length`): it adds empty room, and takes room without notes
+  away. A content with notes after the new end stays complete, so a longer clip shows
+  them again. The project file needs no new field. The window draws a drag of an edge with
+  the same trim (`draw_drag_preview`).
 - The start marker is window state (`ArrangementUi::start`), apart from the
   insert marker of the paste. The controller knows only the play position:
   `Controller::locate`, `locate_bar` and a second `stop` keep the last jump, and
   the window takes it each frame (`take_located`) and moves the marker. The
   actions `PlayStart` and `ArrangementRecord(true)` go to the marker first
-  (`SounderApp::go_to_start_marker`), not with `SpaceStart::PlayPosition`. The
+  (`SounderApp::go_to_start_marker`). With `SpaceStart::PlayPosition` (the default)
+  `ArrangementUi::follow_song` puts the marker at the place of each stop, or at the
+  start of the recording that the stop ended, so Space is a pause. Shift+Space sends
+  `Action::Locate` with `Controller::jump_back`. The
   Session view sends `PlayGrid` in its place (`SounderApp::play_action`). `Controller::play` does not know the marker, so the
   console and MCP start at the play position. A phase correction of the clock
   follow is not a jump.

@@ -28,7 +28,7 @@ use crate::wheel;
 const BOX_PADDING: f32 = 4.0;
 
 /// Give the width of `chars` characters of the monospace `font` in points.
-fn chars_width(ui: &Ui, font: &FontId, chars: usize) -> f32 {
+pub fn chars_width(ui: &Ui, font: &FontId, chars: usize) -> f32 {
     // A laid out text, not `glyph_width`: that gives 0 for a font face that
     // no text has used yet. egui keeps the galley in its cache.
     let digits = "0".repeat(chars);

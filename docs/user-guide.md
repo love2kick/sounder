@@ -346,7 +346,7 @@ Transport bar, from left to right:
 | Control          | Function                                                        |
 |------------------|-----------------------------------------------------------------|
 | ⏮               | Go to bar 1.                                                    |
-| Play             | Start to play, the same as Space. In the Arrangement view: the song from the start marker (see [Start marker](#start-marker)). In the Session view: the clips that played last (see [What plays](#what-plays)). In the Arrangement view, Shift+click continues from the stop position. While the transport plays, a click does nothing. The button is blue while the transport plays. "Wait" in orange: the engine did not start to play yet, because it is overloaded or the audio output starts. The song plays when the engine is ready. Stop or Space cancels it. |
+| Play             | Start to play, the same as Space. In the Arrangement view: the song from the last stop or your click (see [Start marker](#start-marker)). In the Session view: the clips that played last (see [What plays](#what-plays)). In the Arrangement view, Shift+click always continues from the last stop. While the transport plays, a click does nothing. The button is blue while the transport plays. "Wait" in orange: the engine did not start to play yet, because it is overloaded or the audio output starts. The song plays when the engine is ready. Stop or Space cancels it. |
 | Stop             | Stop. Click again to go to bar 1.                               |
 | Position         | The play position as bar.beat.tick. While the Session grid plays, it counts on from the song position of the launch. During a count-in it shows the beats that are left ("3…"). |
 | Time             | Two small lines: the play position and the song length (the end of the last clip) in min:sec. |
@@ -387,8 +387,8 @@ Other actions:
 
 - Drag audio files from a file manager onto the window to load them.
 - Press Space to play, or to stop (when no text field has the focus). In the
-  Arrangement view the song plays from the start marker, in the Session view the
-  clips play. In the Arrangement view, Shift+Space continues from the stop position. See
+  Arrangement view Space is a pause: the song continues from the same place. In the Session view the
+  clips play. Shift+Space goes to the start of the section, a second press to the start of the song. See
   [What plays](#what-plays), [Start marker](#start-marker), and [Keyboard shortcuts](#13-keyboard-shortcuts)
   for all keys.
 - Press Ctrl+Z to undo the last edit, Ctrl+Shift+Z or Ctrl+Y to redo it. Undo
@@ -1549,7 +1549,7 @@ The arrangement is silent.".
 | View | Space or "Play" from stop | Space while it plays |
 |------|---------------------------|----------------------|
 | Session view | Launches the cells that played last. Without them: the selected scene. | Stops at once. |
-| Arrangement view | Plays the song from the start marker. | Stops at once. |
+| Arrangement view | Plays the song from the last stop or your click (the start marker). | Stops at once, and the next Space continues there. |
 | Mixer and other tabs | Plays the one that played last. | Stops at once. |
 
 A change of the view does not change the sound.
@@ -1621,6 +1621,10 @@ Mouse:
 - Click a clip to select it. Drag a clip to move it, also to another track
   of the same kind (audio or MIDI). Drag the left or the right edge of a clip
   to trim it. The positions snap to the grid.
+- Drag the right edge of a MIDI clip to the right to make it longer. With "Loop" off the clip gets empty
+  bars, and the piano roll shows them: write notes there. With "Loop" on the content repeats. A
+  shorter clip hides its last notes, and a longer clip shows them again. An audio clip without "Loop"
+  stops at the end of its file.
 - Alt+drag the right edge of a clip to stretch it (see [Stretch a clip](#stretch-a-clip)).
 - Ctrl+drag a clip to copy it: the clip stays, and the copy goes to the drop
   place, also on another track of the same kind. The dragged clip shows "+".
@@ -1793,10 +1797,14 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 The start marker is the small "▶" in the ruler. In the Arrangement view, Space,
 "Play" and an arrangement recording from stop start the song there.
 
-![The start marker in the ruler](images/guide-arrangement-start-marker.png)
-*The song started at the "▶" in the ruler. The yellow line is the play head.*
+Space is a pause: it stops the song, and the marker goes to this place. Press Space again to
+continue from the same place. Click another place first to play from there. While the song plays, the
+ruler shows no "▶".
 
-These actions move it:
+![The start marker in the ruler](images/guide-arrangement-start-marker.png)
+*The song stopped at the yellow line. A click at bar 25 moved the "▶": the next Space plays from there.*
+
+These actions move it while the song is stopped:
 
 - A click on an empty part of a track: to the click (on the grid).
 - A time selection: to its start.
@@ -1806,18 +1814,28 @@ These actions move it:
   Ctrl+Left, "Go to bar 1" (Home), a second click on "Stop", and a jump by an AI
   agent, the console or a control surface.
 
-A stop does not move it: press Space to hear the same part again. Press
-Shift+Space (or Shift+click "Play") to continue from the stop position.
+Shift+Space goes back:
 
+- To the start of the section with the play head (see [Sections](#sections)). After a stop and a click
+  on another place, the section of this place counts.
+- A second press goes to the start of the song. While the song plays, press it in the first second of
+  the section.
+- Without sections, or before the first one, it goes to the start of the song.
+- A song that plays goes on from there. A stopped song stays stopped.
+- During a recording and a count-in it does nothing.
+
+More about the marker:
+
+- Shift+click "Play" continues from the last stop, also after a click on another place.
 - The Mixer and the tabs use the start marker too, when the arrangement played last.
   In the Session view, Space plays the grid: see [What plays](#what-plays).
 - With the loop on, the song starts at the marker and then stays in the loop. A
   marker after the loop end plays the song after the loop.
 - During a count-in, Space and "Stop" cancel the recording. No clip comes.
-- Space during a recording stops the song and ends the recording. The next Space
-  plays the take from its start.
-- Settings → General → "Space starts at" → "Play position" gives the old way: Space, "Play"
-  and a recording start at the play position, and the ruler shows no "▶".
+- Space during a recording stops the song and ends the recording. The marker goes to the start of the
+  recording: the next Space plays the take. The next recording from stop starts there too.
+- Settings → General → "Space starts at" → "Start marker ▶" gives the old way: a stop does not move the
+  marker, so Space plays the same part again.
 - The console command `play` and the MCP tools start at the play position.
 
 ### Stretch a clip
@@ -4046,7 +4064,9 @@ The pad view (device panel of a drum track):
   "Paste pad" (all parameters except the note, and the sample), "Voice" and "Map mute and solo".
 - "Load kit…" and "Save kit…" load and save all pads as a kit file
   (`.sounderkit`). The demo folder has a kit of CC0 samples:
-  `demo/drums.sounderkit`.
+  `demo/drums.sounderkit`. These buttons and the MIDI routes are in the title row of the box. In a
+  narrow window they have their own row under it.
+- A note that no pad plays shows next to "Save kit…" for a short time, for example "E7: no pad".
 - The factory presets "Industrial kit", "Hardcore kit", "Electro kit" and
   "Acoustic-ish kit" load the kits in `demo/kits`: the pad values and the
   samples of all pads. The samples load in the background.
@@ -4992,7 +5012,7 @@ The instrument box of a MIDI track has two rows under its title:
 - A piano strip of two octaves from the octave of the computer keyboard (`Z`
   and `X` change it). Click a key to play the instrument of this track. The
   keys that play now are colored: the mouse key, and the computer keys while
-  they play this track.
+  they play this track. The drum machine has no piano strip: its pads light.
 
 ![The keyboard of an instrument](images/guide-effects-play.png)
 *The held notes show on the small keyboard, next to the picture of the sound.*
@@ -6126,7 +6146,7 @@ Tab "General":
 | At start                 | The project that opens when the command line has no files: "Last project" (the default), "Default template", "Demo" or "Empty". Without a last project, the default template opens. Without a default template, the demo opens. A toast names the last project when it opens. |
 | Warp new loops           | An imported loop gets warp with its tempo and follows the project tempo. |
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
-| Space starts at          | "Start marker ▶" (default): Space and "Play" start at the mark in the ruler. "Play position": they continue from the last stop. See [Start marker](#start-marker). |
+| Space starts at          | "Play position" (default): Space is a pause, and the song continues from the last stop or your click. "Start marker ▶": a stop does not move the mark in the ruler, and Space plays the same part again. See [Start marker](#start-marker). |
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
 | Browser                  | "Mark the heard sounds" (on by default): a "✓" at each row of the browser that you heard in this run. |
 | Notes                    | "Show the last work in Notes" (on by default): the window "Notes" (F3) shows the last 5 edits before the last save. |
@@ -6240,8 +6260,8 @@ the focus. Ctrl+Shift+N also works there.
 
 | Keys           | Function                                         |
 |----------------|--------------------------------------------------|
-| Space          | Play from the start marker, or stop. In the Session view: play the clips that played last, else the selected scene. See [What plays](#what-plays). |
-| Shift+Space    | Continue from the stop position, or stop.        |
+| Space          | Pause, or play from the same place or from your click. In the Session view: play the clips that played last, else the selected scene. See [What plays](#what-plays). |
+| Shift+Space    | Go to the start of the section. A second press: to the start of the song. In the Session view: the same as Space. |
 | Home           | Go to the start.                                 |
 | Ctrl+R         | Session view: record into the selected cell. Other views: start or stop the arrangement recording. |
 | Ctrl+Shift+A   | Turn the automation recording on or off.         |

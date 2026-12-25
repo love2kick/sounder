@@ -250,6 +250,13 @@ fn parse_window_size(text: &str) -> Option<[f32; 2]> {
     Some([side(width)?, side(height)?])
 }
 
+/// Give the width of a button with `text` in points.
+fn button_width(ui: &Ui, text: &str, style: egui::TextStyle) -> f32 {
+    let font = style.resolve(ui.style());
+    let galley = (ui.painter()).layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    galley.size().x + 2.0 * ui.spacing().button_padding.x
+}
+
 /// Give the font of small painted labels: the size of the `Small` text
 /// style, so that "Larger text" makes the labels larger too.
 fn small_font(style: &egui::Style) -> egui::FontId {
@@ -3017,17 +3024,42 @@ impl SounderApp {
         })
     }
 
+    /// Give what Space plays in the shown view.
+    fn view_source(&self, controller: &Controller) -> Source {
+        match self.shown_view() {
+            Some(View::Arrangement) => Source::Arrangement,
+            Some(View::Session) => Source::Grid,
+            _ => controller.source(),
+        }
+    }
+
+    /// Go back to the start of the section or of the song (Shift+Space). The song
+    /// plays on from there, a stopped song stays stopped. A recording keeps its place.
+    fn jump_back(&mut self, controller: &Controller, actions: &mut Vec<Action>) {
+        if controller.is_arrangement_recording() || controller.count_in_beats() > 0 {
+            self.add_notice(Notice {
+                kind: NoticeKind::Info,
+                text: "Shift+Space goes to no other place during a recording. Space stops it."
+                    .into(),
+            });
+            return;
+        }
+        let position = controller.settings().position;
+        let plays = controller.settings().playing && controller.source() == Source::Arrangement;
+        let place = if plays {
+            position
+        } else {
+            (self.notes).stopped_place(self.arrangement.start_marker(), position)
+        };
+        actions.push(Action::Locate(controller.jump_back(place, plays)));
+    }
+
     /// Give the action of a play from stop (Space and "▶ Play") in the shown
     /// view: the Arrangement view plays the arrangement, the Session view the
     /// grid, and the other views what played last. `go_on` continues from the
     /// stop position (Shift).
     fn play_action(&self, controller: &mut Controller, go_on: bool) -> Action {
-        let source = match self.shown_view() {
-            Some(View::Arrangement) => Source::Arrangement,
-            Some(View::Session) => Source::Grid,
-            _ => controller.source(),
-        };
-        if source == Source::Grid {
+        if self.view_source(controller) == Source::Grid {
             return Action::PlayGrid;
         }
         if !go_on {
@@ -3042,19 +3074,13 @@ impl SounderApp {
         session::record_press(controller, &self.session, session)
     }
 
-    /// Tell if a play of the arrangement and a recording from stop use the
-    /// start marker of the timeline. The Session view does not show the
-    /// marker: there the song goes on from the song position.
-    fn uses_start_marker(&self) -> bool {
-        self.settings.saved().space_start == SpaceStart::Marker
-            && self.shown_view() != Some(View::Session)
-    }
-
-    /// Go to the start marker before a play or a recording from stop.
+    /// Go to the start marker before a play or a recording from stop. The Session view
+    /// does not show the marker: there the song goes on from the song position.
     fn go_to_start_marker(&self, controller: &mut Controller) {
         let stopped = !controller.wants_play() && controller.count_in_beats() == 0;
         let start = self.arrangement.start_marker();
-        if stopped && self.uses_start_marker() && start != controller.settings().position {
+        let shown = self.shown_view() != Some(View::Session);
+        if stopped && shown && start != controller.settings().position {
             controller.locate(start);
         }
     }
@@ -3071,13 +3097,14 @@ impl SounderApp {
         let settings = controller.settings();
         match shortcut {
             // During a count-in the engine does not play yet: a stop ends it.
-            Shortcut::PlayStop | Shortcut::Continue
-                if controller.wants_play() || controller.count_in_beats() > 0 =>
-            {
+            Shortcut::PlayStop if controller.wants_play() || controller.count_in_beats() > 0 => {
                 actions.push(Action::Stop);
             }
             Shortcut::PlayStop => actions.push(Action::PlayStart),
-            Shortcut::Continue => actions.push(Action::Continue),
+            Shortcut::JumpBack if self.view_source(controller) == Source::Grid => {
+                self.shortcut(ctx, Shortcut::PlayStop, controller, actions, file_request);
+            }
+            Shortcut::JumpBack => self.jump_back(controller, actions),
             Shortcut::ToStart => actions.push(Action::ToStart),
             Shortcut::Record => actions.push(Action::Record),
             Shortcut::AutomationWrite => {
@@ -4040,6 +4067,8 @@ impl eframe::App for SounderApp {
         if let Some(position) = controller.take_located() {
             self.arrangement.set_start_marker(position);
         }
+        let pauses = self.settings.saved().space_starts_at == SpaceStart::PlayPosition;
+        self.arrangement.follow_song(&controller, pauses);
         let (playing, marker) = (
             controller.settings().playing,
             self.arrangement.start_marker(),
@@ -4423,8 +4452,6 @@ impl eframe::App for SounderApp {
                 self.arrangement.dragged_cells = dragged.map_or(0, |cell| {
                     self.session.dragged_cells(&controller, *cell).len()
                 });
-                self.arrangement.show_start =
-                    self.settings.saved().space_start == SpaceStart::Marker;
                 arrangement::show(
                     ui,
                     &controller,

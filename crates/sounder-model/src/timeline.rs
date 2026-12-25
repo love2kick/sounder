@@ -669,8 +669,9 @@ impl TimelineClip {
 
     /// Move the clip end to `new_end` ticks. The start does not move.
     ///
-    /// The clip stays at least [`MIN_CLIP_TICKS`] long. A clip that is not
-    /// looped cannot end after its content end.
+    /// The clip stays at least [`MIN_CLIP_TICKS`] long. An audio clip that is not
+    /// looped cannot end after its file. A MIDI clip that is not looped gets empty
+    /// room after its content (see [`MidiArrangementClip::trim_length`]).
     pub fn trim_end(&mut self, new_end: f64, tempo: f64) {
         let length = (new_end - self.start()).max(MIN_CLIP_TICKS);
         match &mut self.content {
@@ -689,13 +690,7 @@ impl TimelineClip {
                     audio.clip.params.source_end = end.max(params.source_start + 1).min(frames);
                 }
             }
-            TimelineContent::Midi(midi) => {
-                midi.length = if midi.clip.looped {
-                    length
-                } else {
-                    length.min(midi.clip.length() - midi.offset)
-                };
-            }
+            TimelineContent::Midi(midi) => midi.trim_length(length),
         }
     }
 
@@ -1027,6 +1022,80 @@ mod tests {
         assert_eq!(clip.start(), 0.0);
         let one_time = midi(3_840.0, 0.0, false);
         assert_eq!(one_time.length(TEMPO), 960.0);
+    }
+
+    /// Give the content of a MIDI clip.
+    fn midi_of(clip: &TimelineClip) -> &MidiArrangementClip {
+        let TimelineContent::Midi(midi) = &clip.content else {
+            panic!("a MIDI clip")
+        };
+        midi
+    }
+
+    #[test]
+    fn a_midi_clip_gets_empty_room_and_keeps_its_notes() {
+        let mut clip = midi(960.0, 0.0, false);
+        let notes = midi_of(&clip).clip.notes().to_vec();
+        clip.trim_end(5_000.0, TEMPO);
+        assert_eq!(clip.end(TEMPO), 5_000.0);
+        assert_eq!(midi_of(&clip).clip.length(), 5_000.0);
+        assert_eq!(midi_of(&clip).clip.notes(), notes);
+        // The empty room goes away again, and a later loop repeats what shows.
+        clip.trim_end(1_920.0, TEMPO);
+        assert_eq!(midi_of(&clip).clip.length(), 1_920.0);
+
+        // A note and a part of a note after the end stay in the content.
+        let content = Arc::new(MidiClip::new(
+            vec![
+                Note::new(0.0, 960.0, 60, 100),
+                Note::new(3_000.0, 480.0, 62, 100),
+            ],
+            3_840.0,
+            false,
+        ));
+        let mut clip = midi(3_840.0, 960.0, false);
+        clip.content = TimelineContent::Midi(MidiArrangementClip {
+            clip: Arc::clone(&content),
+            start: 960.0,
+            length: 3_840.0,
+            offset: 0.0,
+        });
+        for end in [960.0 + 3_100.0, 960.0 + 480.0] {
+            clip.trim_end(end, TEMPO);
+            assert_eq!(clip.end(TEMPO), end);
+            assert_eq!(midi_of(&clip).clip, content);
+        }
+        // Longer than before, also after a trim of the start.
+        clip.trim_start(960.0 + 240.0, TEMPO);
+        clip.trim_end(960.0 + 7_680.0, TEMPO);
+        assert_eq!(clip.end(TEMPO), 960.0 + 7_680.0);
+        assert_eq!(midi_of(&clip).offset, 240.0);
+        assert_eq!(midi_of(&clip).clip.length(), 7_680.0);
+        assert_eq!(midi_of(&clip).clip.notes(), content.notes());
+    }
+
+    #[test]
+    fn a_trim_does_not_change_the_loop_of_a_midi_clip() {
+        let mut clip = midi(3_840.0, 0.0, true);
+        let content = Arc::clone(&midi_of(&clip).clip);
+        for end in [9_600.0, 480.0] {
+            clip.trim_end(end, TEMPO);
+            assert_eq!(clip.length(TEMPO), end);
+            assert_eq!(midi_of(&clip).clip, content);
+        }
+        // The loop start of a clip with "Loop" off stays for a later loop.
+        let mut looped = MidiClip::new(Vec::new(), 3_840.0, true).with_loop(1_920.0, 3_840.0);
+        looped.looped = false;
+        let looped = Arc::new(looped);
+        let mut clip = midi(3_840.0, 0.0, false);
+        clip.content = TimelineContent::Midi(MidiArrangementClip {
+            clip: Arc::clone(&looped),
+            start: 0.0,
+            length: 3_840.0,
+            offset: 0.0,
+        });
+        clip.trim_end(960.0, TEMPO);
+        assert_eq!(midi_of(&clip).clip, looped);
     }
 
     #[test]

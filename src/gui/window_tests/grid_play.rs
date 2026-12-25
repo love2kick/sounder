@@ -84,15 +84,16 @@ fn space_and_play_start_the_source_of_the_view() {
                 expected,
                 "{view:?} {last:?}"
             );
-            // From stop with Shift the song goes on, without a jump.
+            // From stop with Shift the button goes on without a jump. The key goes to
+            // the start of the section: here the start of the song.
             report(&mut harness, last, false);
             controller_mut(&mut harness).locate(0.0);
             controller_mut(&mut harness).take_located();
             let go_on = space(&mut harness, click, true);
-            let expected = if expected == song {
-                &song[1..]
-            } else {
-                expected
+            let expected = match (expected == song, click) {
+                (true, true) => &["Play"][..],
+                (true, false) => &["Locate(0.0)"],
+                _ => expected,
             };
             assert_eq!(go_on, expected, "Shift, {view:?} {last:?}");
             // While something plays, Space stops at once and the button does nothing.

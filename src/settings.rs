@@ -359,19 +359,19 @@ impl StartWith {
 /// Where Space and the Play button start the song.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SpaceStart {
-    /// The start marker "▶" of the timeline ruler. The Session view starts
-    /// at the play position.
+    /// The place of the last stop: Space pauses the song. A click or a jump
+    /// after the stop gives another place.
     #[default]
-    Marker,
-    /// The play position: the place of the last stop.
     PlayPosition,
+    /// The start marker "▶" of the timeline ruler: a stop does not move it.
+    Marker,
 }
 
 impl SpaceStart {
     /// All choices with their names in the Settings window.
     pub const ALL: [(SpaceStart, &str); 2] = [
-        (SpaceStart::Marker, "Start marker ▶"),
         (SpaceStart::PlayPosition, "Play position"),
+        (SpaceStart::Marker, "Start marker ▶"),
     ];
 }
 
@@ -617,8 +617,10 @@ pub struct Settings {
     pub browser_window_state: Option<WindowState>,
     /// What the window opens at the start without a file on the command line.
     pub start_with: StartWith,
-    /// Where Space and the Play button start the song.
-    pub space_start: SpaceStart,
+    /// Where Space and the Play button start the song. Older files have
+    /// `space_start`: they do not tell a choice from the old default, so
+    /// Sounder does not read it.
+    pub space_starts_at: SpaceStart,
     /// The track preset for new MIDI tracks, or `None` for the factory default.
     pub default_midi_track: Option<PathBuf>,
 }
@@ -775,7 +777,7 @@ impl Default for Settings {
             window: None,
             browser_window_state: None,
             start_with: StartWith::LastProject,
-            space_start: SpaceStart::Marker,
+            space_starts_at: SpaceStart::default(),
             default_midi_track: None,
         }
     }
@@ -1013,7 +1015,7 @@ mod tests {
                 follow_loudness: true,
                 strobe_allowed: true,
             },
-            space_start: SpaceStart::PlayPosition,
+            space_starts_at: SpaceStart::Marker,
             threads: 3,
             stream_threshold: 30.0,
             warp_new_loops: false,
@@ -1051,6 +1053,21 @@ mod tests {
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), Ok(settings));
         assert!(!path.with_extension("ron.tmp").exists());
+    }
+
+    /// The pause is the default also for a file with the old start marker.
+    #[test]
+    fn an_old_file_gets_the_pause_and_a_new_choice_stays() {
+        let path = temp_file("space.ron");
+        for old in ["Marker", "PlayPosition"] {
+            fs::write(&path, format!("(space_start: {old}, threads: 2)")).unwrap();
+            let settings = Settings::load(&path).unwrap();
+            assert_eq!(settings.space_starts_at, SpaceStart::PlayPosition);
+            assert_eq!(settings.threads, 2);
+        }
+        fs::write(&path, "(space_starts_at: Marker)").unwrap();
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!(settings.space_starts_at, SpaceStart::Marker);
     }
 
     #[test]

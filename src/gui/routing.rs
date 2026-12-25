@@ -1,6 +1,6 @@
 //! The MIDI controls of a MIDI track: arm, monitor, input route and output route.
 
-use eframe::egui::{Button, ComboBox, Label, RichText, Ui, vec2};
+use eframe::egui::{Button, ComboBox, Label, RichText, TextStyle, Ui, vec2};
 use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor, TrackId, TrackModel};
 
 use super::actions::Action;
@@ -83,6 +83,23 @@ pub fn summary(track: &TrackModel) -> String {
     format!("In: {port} · {channel} · Out: {output}")
 }
 
+/// Give the text of the routes button of [`compact`].
+fn compact_text(track: &TrackModel) -> String {
+    let monitor = match track.monitor {
+        Monitor::In => "Monitor In",
+        Monitor::Auto => "Monitor Auto",
+        Monitor::Off => "Monitor Off",
+    };
+    format!("{} · {monitor}", summary(track))
+}
+
+/// Give the width of [`compact`] in points.
+pub fn compact_width(ui: &Ui, track: &TrackModel) -> f32 {
+    super::button_width(ui, "●", TextStyle::Button)
+        + ui.spacing().item_spacing.x
+        + super::button_width(ui, &compact_text(track), TextStyle::Small)
+}
+
 /// Show the arm button and one button with the [`summary`] of the routes.
 /// The button opens the full controls of [`show`] in a popover.
 pub fn compact(ui: &mut Ui, track: &TrackModel, ports: &PortNames, actions: &mut Vec<Action>) {
@@ -94,15 +111,9 @@ pub fn compact(ui: &mut Ui, track: &TrackModel, ports: &PortNames, actions: &mut
         {
             actions.push(arm_action(ui, track));
         }
-        let monitor = match track.monitor {
-            Monitor::In => "Monitor In",
-            Monitor::Auto => "Monitor Auto",
-            Monitor::Off => "Monitor Off",
-        };
-        ui.menu_button(
-            RichText::new(format!("{} · {monitor}", summary(track))).small(),
-            |ui| show(ui, track, ports, 180.0, actions),
-        )
+        ui.menu_button(RichText::new(compact_text(track)).small(), |ui| {
+            show(ui, track, ports, 180.0, actions)
+        })
         .response
         .hint(
             "The MIDI input, the monitor and the MIDI output of the track. Click to change them.",

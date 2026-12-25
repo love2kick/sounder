@@ -171,8 +171,12 @@ pub(super) const PICTURES: &[Picture] = &[
         1.75,
         View::Arrangement,
         |w| {
-            w.state_mut().arrangement.set_start_marker(24.0 * BAR);
             play_from(w, 30, 2.0);
+            controller_mut(w).stop();
+            live(w, 0.3);
+            // The marker is at the stop now. A click on bar 25 moves it.
+            w.state_mut().arrangement.set_start_marker(24.0 * BAR);
+            live(w, 0.1);
             top(view_area(w), 260.0)
         },
     )

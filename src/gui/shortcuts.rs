@@ -11,8 +11,8 @@ use eframe::egui::{Event, InputState, Key, KeyboardShortcut, Modifiers};
 pub enum Shortcut {
     /// Play, or stop if the transport plays.
     PlayStop,
-    /// Play from the play position, or stop if the transport plays.
-    Continue,
+    /// Go to the start of the section, or to the start of the song.
+    JumpBack,
     /// Go to the start of the timeline.
     ToStart,
     /// Start or stop the arrangement recording.
@@ -192,16 +192,16 @@ pub const GLOBAL: &[Binding] = &[
     bind(
         SHIFT,
         Key::Space,
-        Shortcut::Continue,
+        Shortcut::JumpBack,
         "Shift+Space",
-        "Continue from the stop position, or stop",
+        "Go to the start of the section, a second press: to the start of the song (Session view: the same as Space)",
     ),
     bind(
         NONE,
         Key::Space,
         Shortcut::PlayStop,
         "Space",
-        "Play from the start marker (Session view: the clips that played last, or the selected scene), or stop",
+        "Pause, or play from the same place or from your click (Session view: the clips that played last, or the selected scene)",
     ),
     bind(
         NONE,
@@ -1221,7 +1221,7 @@ mod tests {
     fn every_action_has_a_shortcut() {
         let all = [
             Shortcut::PlayStop,
-            Shortcut::Continue,
+            Shortcut::JumpBack,
             Shortcut::ToStart,
             Shortcut::Record,
             Shortcut::AutomationWrite,

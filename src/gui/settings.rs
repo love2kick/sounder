@@ -384,7 +384,7 @@ impl SettingsUi {
             }
             Tab::General => {
                 draft.start_with = new.start_with;
-                draft.space_start = new.space_start;
+                draft.space_starts_at = new.space_starts_at;
                 draft.warp_new_loops = new.warp_new_loops;
                 draft.side_by_side = new.side_by_side;
                 draft.open_recorded_clip = new.open_recorded_clip;
@@ -703,13 +703,14 @@ impl SettingsUi {
             ui.label("Space starts at");
             ui.horizontal(|ui| {
                 for (start, name) in crate::settings::SpaceStart::ALL {
-                    ui.radio_value(&mut self.draft.space_start, start, name);
+                    ui.radio_value(&mut self.draft.space_starts_at, start, name);
                 }
             })
             .response
             .hint(
-                "Start marker: Space and Play start at the ▶ of the timeline ruler. Play position: \
-                 they continue from the last stop. Shift+Space always continues.",
+                "Play position: Space pauses the song and continues from the same place, or from \
+                 your click after the stop. Start marker: a stop does not move the ▶ of the \
+                 timeline ruler, and Space starts there again.",
             );
             ui.end_row();
 

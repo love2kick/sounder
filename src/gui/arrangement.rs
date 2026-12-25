@@ -57,7 +57,7 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::{
     MAX_TEMPO, MIN_TEMPO, MusicalPosition, TICKS_PER_QUARTER, TempoTimeline, TimeSignature,
 };
-use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, TrackId};
+use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, Source, TrackId};
 use sounder_model::{
     AutomationLane, AutomationOwner, AutomationTarget, ClipId, ClipParams, GrooveAmounts,
     MIN_CLIP_TICKS, Quantization, Section, TimelineClip, TimelineContent, TrackModel,
@@ -167,6 +167,17 @@ enum DragKind {
     TrimEnd,
     /// Alt+drag of the right edge: the content stretches with the clip.
     Stretch,
+}
+
+/// What the song did in a frame (see [`ArrangementUi::follow_song`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct SongState {
+    /// The transport runs.
+    runs: bool,
+    /// The transport runs and the tracks play the arrangement.
+    arrangement: bool,
+    /// An arrangement recording runs.
+    recording: bool,
 }
 
 /// A drag on a clip that is in progress.
@@ -346,11 +357,16 @@ pub struct ArrangementUi {
     /// play position.
     insert: Option<f64>,
     /// The start marker in ticks: Space and Play start here. It follows the
-    /// last click, the time selection, the selected clips and each jump of
-    /// the play position.
+    /// last click, the time selection, the selected clips, each jump of
+    /// the play position and, with the pause, each stop.
     start: f64,
-    /// Tells if the ruler shows the start marker: Space uses it.
-    pub(super) show_start: bool,
+    /// The start marker of the last stop: while `start` is the same, the user
+    /// chose no other place.
+    stopped_at: Option<f64>,
+    /// The song in the last frame.
+    song: SongState,
+    /// Tells if the ruler shows the start marker (see [`Self::follow_song`]).
+    show_start: bool,
     drag: Option<ClipDrag>,
     /// The start of a loop drag on the ruler, in ticks.
     loop_drag: Option<f64>,
@@ -501,6 +517,8 @@ impl Default for ArrangementUi {
             insert: None,
             start: 0.0,
             show_start: true,
+            stopped_at: None,
+            song: SongState::default(),
             fit_song: false,
             show_range: None,
             dragged_cells: 0,
@@ -659,6 +677,30 @@ impl ArrangementUi {
     /// Put the start marker at `tick`.
     pub fn set_start_marker(&mut self, tick: f64) {
         self.start = tick.max(0.0);
+    }
+
+    /// Follow the song in each frame. With `pauses` the start marker goes to the
+    /// place of a stop, so that Space continues there, and it hides while the
+    /// arrangement plays. A stop that ends a recording puts it at the start of
+    /// the recording: Space plays the take.
+    pub fn follow_song(&mut self, controller: &Controller, pauses: bool) {
+        let settings = controller.settings();
+        let now = SongState {
+            runs: settings.playing,
+            arrangement: settings.playing && controller.source() == Source::Arrangement,
+            recording: controller.is_arrangement_recording(),
+        };
+        let before = std::mem::replace(&mut self.song, now);
+        self.show_start = !(pauses && now.arrangement);
+        if !pauses {
+            self.stopped_at = None;
+        } else if before.recording && before.runs && !now.runs {
+            self.start = controller.record_start();
+            self.stopped_at = None;
+        } else if !now.arrangement && (before.arrangement || self.stopped_at == Some(self.start)) {
+            self.start = settings.position;
+            self.stopped_at = Some(self.start);
+        }
     }
 
     /// Put the start marker at the start of the first selected clip.
@@ -891,6 +933,8 @@ impl ArrangementUi {
         self.selected_track = None;
         self.insert = None;
         self.start = 0.0;
+        self.stopped_at = None;
+        self.song = SongState::default();
     }
 
     /// Zoom so that the full arrangement fills the view.
@@ -2956,7 +3000,7 @@ fn ruler(
             Sense::click_and_drag(),
         )
         .hint(
-            "Click: go to the position. The song starts at the mark ▶ (Space). Drag: set the \
+            "Click: go to the position. Space plays from the mark ▶. Drag: set the \
              loop range. Shift+drag: scrub (hear the audio under the pointer). Right-click: \
              add a locator or a time signature change.",
         );
@@ -4647,8 +4691,19 @@ fn draw_drag_preview(ui: &Ui, state: &ArrangementUi, controller: &Controller) {
     };
     let (start, end) = match drag.kind {
         DragKind::Move => (drag.value, drag.value + clip.length(tempo)),
-        DragKind::TrimStart => (drag.value.min(drag.end - 1.0), drag.end),
-        DragKind::TrimEnd | DragKind::Stretch => (drag.start, drag.value.max(drag.start + 1.0)),
+        DragKind::Stretch => (drag.start, drag.value.max(drag.start + 1.0)),
+        DragKind::TrimStart | DragKind::TrimEnd => {
+            // The same trim as the drop: an audio clip stops at the end of its file.
+            let map = controller.tempo_timeline_48k();
+            let mut trimmed = clip.clone();
+            let mean = clip.mean_tempo(&map, drag.value);
+            if drag.kind == DragKind::TrimEnd {
+                trimmed.trim_end(drag.value, mean);
+            } else {
+                trimmed.trim_start(drag.value, mean);
+            }
+            (trimmed.start(), trimmed.end(tempo))
+        }
     };
     let Some(index) = state.rows.iter().position(|(id, _)| *id == drag.track) else {
         return;

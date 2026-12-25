@@ -49,7 +49,8 @@ pub enum Action {
     /// [`crate::settings::SpaceStart`]), in the Session view the grid, in the other views
     /// what played last.
     PlayStart,
-    /// The same as [`Action::PlayStart`], but the arrangement goes on from its stop position.
+    /// The same as [`Action::PlayStart`], but the arrangement goes on from its stop
+    /// position, also after a click on another place.
     Continue,
     /// Play the grid of the Session view (see [`Controller::play_grid`]).
     PlayGrid,
