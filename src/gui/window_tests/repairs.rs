@@ -285,3 +285,101 @@ fn a_hint_has_the_contrast_of_a_text() {
         assert!(ratio >= 4.5, "{theme:?}: {ratio:.2}");
     }
 }
+
+/// A text of a knob: the text, the font size, and if it is cut.
+type KnobText = (String, f32, bool);
+
+/// The size of a knob cell and its texts.
+type Knob = (Vec2, Vec<KnobText>);
+
+/// Give the texts of the knob at `rect`, its name and its value: the text, the font size,
+/// and if it is cut.
+fn knob_texts(harness: &Window, rect: Rect) -> Vec<KnobText> {
+    // A text starts in the cell. The mark of a knob starts under the name.
+    let texts = sizes_in(harness, rect.expand(0.5));
+    assert!(texts.len() >= 2, "{rect:?}: {texts:?}");
+    texts
+}
+
+/// RP-23: the names and the values of the knobs follow "Larger text" in the open window, in
+/// the synths and in a device. A text that fits at the default size is not cut, and the
+/// cells keep their size.
+#[test]
+fn the_knob_texts_follow_larger_text() {
+    let mut large = crate::settings::Settings::default();
+    large.zoom = 1.25;
+    let default = large.clone();
+    large.larger_text = true;
+    let mut harness = window_with(|s| s.zoom = 1.25);
+    let mut between = 0;
+    each_synth(&mut harness, |harness, track, synth| {
+        // The home page of Workstation has no knobs.
+        if synth == sounder_workstation::ID {
+            synth_ui::set_plugin_page(&harness.ctx, track, 1);
+        }
+        let all = |harness: &Window| -> Vec<Knob> {
+            let knobs = panel_knobs(harness).into_iter();
+            knobs
+                .map(|rect| (rect.size(), knob_texts(harness, rect)))
+                .collect()
+        };
+        settings::apply_interface(&harness.ctx, &default);
+        frames(harness, 4);
+        let before = all(harness);
+        settings::apply_interface(&harness.ctx, &large);
+        frames(harness, 4);
+        let after = all(harness);
+        assert!(before.len() >= 4, "{synth}");
+        let mut larger = 0;
+        for (cell, texts) in &before {
+            // A larger text can move a knob to the part of the panel that scrolls.
+            let same = |new: &&Knob| (&new.1[0].0, &new.1[1].0) == (&texts[0].0, &texts[1].0);
+            let Some((new_cell, new)) = after.iter().find(same) else {
+                continue;
+            };
+            assert!((*new_cell - *cell).length() < 0.5, "{synth}: {texts:?}");
+            for (old, new) in texts.iter().zip(new).take(2) {
+                assert!(
+                    new.1 >= old.1 && new.1 <= old.1 + 2.0,
+                    "{synth}: {old:?} {new:?}"
+                );
+                assert_eq!(old.2, new.2, "{synth}: {old:?} {new:?}");
+            }
+            let extra = new[0].1 - texts[0].1;
+            larger += usize::from(extra > 1.2);
+            between += usize::from(extra > 0.0 && extra < 1.2);
+        }
+        // Eight of the knobs of FM6 are in the low cells of the level strip.
+        assert!(larger >= 3, "{synth}: {larger} of {}", before.len());
+    });
+    assert!(
+        between > 0,
+        "a name that fits only at a size between the two"
+    );
+}
+
+/// RP-23: a macro name that does not fit is cut, and the tooltip of the knob has all of it.
+#[test]
+fn the_tooltip_has_the_full_name_of_a_cut_knob() {
+    const NAME: &str = "A long name of a macro";
+    let mut harness = window_with(|s| {
+        s.zoom = 1.25;
+        s.larger_text = true;
+    });
+    let track = builtin_track(&mut harness, InstrumentKind::Rack);
+    let live = controller_mut(&mut harness);
+    let owner = sounder_model::RackOwner::Instrument(track);
+    live.rename_macro(owner, 0, NAME).unwrap();
+    frames(&mut harness, 3);
+    let rect = rects_of(&harness, NAME)[0];
+    let name = knob_texts(&harness, rect).swap_remove(0);
+    assert!(name.0 == NAME && name.2, "{name:?}");
+    let moved = Event::PointerMoved(rect.center());
+    harness.input_mut().events.push(moved);
+    wait_for(&mut harness, "the full name in the tooltip", |h| {
+        let texts = texts_in(h, h.ctx.content_rect());
+        texts
+            .iter()
+            .any(|(text, _)| text.starts_with(&format!("{NAME}: ")))
+    });
+}

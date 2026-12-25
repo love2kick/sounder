@@ -15,7 +15,7 @@ pub(super) const HOLD: usize = 12;
 
 /// Make a window with 30 MIDI tracks. Track 1 and track 21 have a timeline clip in
 /// bar 5, and track 1 has a slot clip in row 1.
-fn song(view: View) -> (Window, Vec<TrackId>, [ClipId; 2]) {
+pub(super) fn song(view: View) -> (Window, Vec<TrackId>, [ClipId; 2]) {
     let mut live = offline_controller();
     live.stop_autosave();
     let tracks: Vec<TrackId> = (0..30)
@@ -73,7 +73,7 @@ fn set_scroll(harness: &mut Window, time: f64, tracks: f32) {
     frames(harness, 2);
 }
 
-fn timeline(harness: &Window) -> Rect {
+pub(super) fn timeline(harness: &Window) -> Rect {
     harness.state().arrangement.timeline
 }
 
@@ -412,12 +412,12 @@ fn follow_waits_for_a_drag() {
     assert_eq!(scroll(&harness).0, 0.0, "Follow goes on");
 }
 
-fn depth(harness: &Window) -> usize {
+pub(super) fn depth(harness: &Window) -> usize {
     controller(harness).history_depth()
 }
 
 /// The volume lane of `track` with a point at bar 3 and at bar 5. Give its owner.
-fn volume_lane(harness: &mut Window, track: TrackId) -> AutomationOwner {
+pub(super) fn volume_lane(harness: &mut Window, track: TrackId) -> AutomationOwner {
     let owner = AutomationOwner::Track(track);
     let live = controller_mut(harness);
     for (bar, value) in [(2.0, 0.5), (4.0, 0.8)] {
@@ -429,7 +429,7 @@ fn volume_lane(harness: &mut Window, track: TrackId) -> AutomationOwner {
 }
 
 /// The tick and the value of each point of the volume lane of `track`.
-fn points(harness: &Window, owner: AutomationOwner) -> Vec<(f64, f32)> {
+pub(super) fn points(harness: &Window, owner: AutomationOwner) -> Vec<(f64, f32)> {
     let lanes = controller(harness).project().lanes(owner).unwrap();
     let points = lanes[0].envelope.points().iter();
     points.map(|p| (p.tick, p.value)).collect()

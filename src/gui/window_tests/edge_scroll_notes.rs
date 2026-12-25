@@ -12,7 +12,7 @@ use crate::controller::NewTrack;
 const BARS: f64 = 32.0;
 
 /// Open a clip of 32 bars with `notes` (start, length, pitch) in the piano roll.
-fn roll(notes: &[(f64, f64, u8)]) -> (Window, TrackId, ClipRef) {
+pub(super) fn roll(notes: &[(f64, f64, u8)]) -> (Window, TrackId, ClipRef) {
     let mut live = offline_controller();
     live.stop_autosave();
     let track = live.add_track(NewTrack::Midi(None), None).unwrap();
@@ -30,12 +30,12 @@ fn roll(notes: &[(f64, f64, u8)]) -> (Window, TrackId, ClipRef) {
     (harness, track, clip)
 }
 
-fn set_view(harness: &mut Window, scroll: f64) {
+pub(super) fn set_view(harness: &mut Window, scroll: f64) {
     harness.state_mut().editor.set_time_view((48.0, scroll));
     frames(harness, 2);
 }
 
-fn time(harness: &Window) -> f64 {
+pub(super) fn time(harness: &Window) -> f64 {
     harness.state().editor.time_view().1
 }
 
@@ -43,16 +43,16 @@ fn pitch_scroll(harness: &Window) -> f32 {
     harness.state().editor.pitch_view().0
 }
 
-fn area(harness: &Window) -> Rect {
+pub(super) fn area(harness: &Window) -> Rect {
     harness.state().editor.notes_rect.unwrap()
 }
 
-fn at(harness: &Window, tick: f64, pitch: u8) -> Pos2 {
+pub(super) fn at(harness: &Window, tick: f64, pitch: u8) -> Pos2 {
     harness.state().editor.note_point(tick, pitch)
 }
 
 /// The tick at `x` of the piano roll.
-fn tick_at(harness: &Window, x: f32) -> f64 {
+pub(super) fn tick_at(harness: &Window, x: f32) -> f64 {
     time(harness) + f64::from(x - area(harness).left()) / 48.0 * 960.0
 }
 

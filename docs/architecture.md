@@ -479,9 +479,10 @@ and these connections make a graph without loops:
    (`sounder-engine/src/workers.rs`) can do it on several threads:
    - The UI thread starts a fixed number of threads. The pool never
      allocates or locks after the start.
-   - The audio thread publishes a job with one atomic word (generation and
-     next track). Workers and the audio thread claim tracks with a
-     compare-and-swap. A claim of an old generation fails.
+   - The audio thread publishes a job with one atomic word (generation, number
+     of tracks and next track). Workers and the audio thread claim tracks with a
+     compare-and-swap. A claim of an old generation fails. The number is in the
+     word because a late worker must not use the number of the next job (phase 190).
    - An idle worker spins for 0.1 ms, then parks. At the end of each block
      the audio thread calls `WorkerPool::rest`: the idle workers then park
      at once, because no job comes before the next block. The audio thread

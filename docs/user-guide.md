@@ -146,7 +146,9 @@ monitor of the start. The browser window does the same.
   same items and shows the size. Settings → Appearance → "Interface size" sets
   the size too.
 - Settings → Appearance → "Larger text" makes all texts 1.5 points larger. The
-  controls keep their size.
+  controls keep their size. A name or a value of a knob that is then too wide gets a
+  smaller size. A name that does not fit at the standard size ends with "…". The tooltip
+  has the full name.
 - Settings → Appearance has three themes: "Dark", "Light" and "High contrast". The
   high contrast theme has a black background, white text, frames on all
   buttons and lines of 1.5 points. In each theme, labels, values and grey hints
@@ -2081,9 +2083,10 @@ Lanes below the notes:
   value shows next to the pointer during the drag.
 - Controller lane: a value holds until the next value. Double-click an empty
   place to add a value. Double-click or right-click a point to remove it.
-  Drag a point to move it. Drag an empty place to draw values on the grid.
-  Shift and a drag on an empty place draw a ramp: a straight line of values
-  from the press point to the pointer, one value each 1/64 note.
+  Drag a point to move it. Drag an empty place to draw values on the grid:
+  each grid step on the way gets a value. Draw back over the same place to replace the
+  values. Shift and a drag on an empty place draw a ramp: a straight line of values
+  from the press point to the pointer, one value each 1/64 note. Escape cancels a drag.
 - "Key pressure" in the lane menu shows the polyphonic aftertouch of one key.
   Set the key in the field next to it.
 - Drag the line between the notes and the lane to change the lane height.

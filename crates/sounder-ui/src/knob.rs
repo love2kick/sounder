@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use egui::epaint::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Color32, FontId, Galley, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, vec2,
+    Align2, Color32, FontFamily, FontId, Galley, Pos2, Rect, Response, Sense, Shape, Stroke,
+    TextStyle, Ui, Vec2, vec2,
 };
 
 /// The size of one knob cell (name, dial and value) in points.
@@ -110,7 +111,6 @@ pub fn knob_scaled(
     let painter = ui.painter_at(rect);
     let geometry = Geometry::of(rect);
     let (center, radius) = (geometry.center, geometry.radius);
-    let font = (11.0 * geometry.scale).max(9.0);
     let position = position.clamp(0.0, 1.0);
     let from = if centered { 0.5 } else { 0.0 };
     let (low, high) = if position < from {
@@ -120,26 +120,17 @@ pub fn knob_scaled(
     };
 
     // The name above the dial, or under it for a cap (a printed legend).
-    let name = fitted(
-        ui,
-        text.name,
-        FontId::proportional(font),
-        rect.width(),
-        text_color,
-    );
-    let value_font = match style {
-        KnobStyle::Slim => font + 1.0,
-        KnobStyle::Cap => font - 1.0,
-        _ => font,
+    let sizes = TextSizes::of(ui, geometry.scale);
+    let name_font = sizes.fit(ui, text.name, FontFamily::Proportional, rect.width());
+    let name = fitted(ui, text.name, name_font, rect.width(), text_color);
+    let value_sizes = match style {
+        KnobStyle::Slim => sizes.plus(1.0),
+        KnobStyle::Cap => sizes.plus(-1.0),
+        _ => sizes,
     };
     // Monospace digits: the value text does not jump while the knob turns.
-    let value = fitted(
-        ui,
-        text.value,
-        FontId::monospace(value_font),
-        rect.width(),
-        text_color,
-    );
+    let value_font = value_sizes.fit(ui, text.value, FontFamily::Monospace, rect.width());
+    let value = fitted(ui, text.value, value_font, rect.width(), text_color);
     let (top, bottom) = match style {
         KnobStyle::Cap => (value, name),
         _ => (name, value),
@@ -235,10 +226,10 @@ pub fn knob_scaled(
     }
     if !text.mark.is_empty() {
         painter.text(
-            rect.right_top() + vec2(0.0, 12.0 * geometry.scale),
+            rect.right_top() + vec2(0.0, 12.0 * geometry.scale + sizes.wish - sizes.least),
             Align2::RIGHT_TOP,
             text.mark,
-            egui::TextStyle::Small.resolve(ui.style()),
+            TextStyle::Small.resolve(ui.style()),
             visuals.warn_fg_color,
         );
     }
@@ -374,6 +365,65 @@ fn arc(center: Pos2, radius: f32, from: f32, to: f32, stroke: Stroke) -> Shape {
     Shape::line(points, stroke)
 }
 
+/// The font sizes of the texts of a knob cell in points.
+#[derive(Debug, Clone, Copy)]
+struct TextSizes {
+    /// The size at the default text size of the window. A smaller text is not readable.
+    least: f32,
+    /// The size at the text size of the window, as far as the cell has room over the dial.
+    wish: f32,
+}
+
+impl TextSizes {
+    /// Give the sizes for a cell of `scale`: 11 points at the default text size.
+    fn of(ui: &Ui, scale: f32) -> Self {
+        // The `Small` text style has 9 points at the default text size.
+        let small = TextStyle::Small.resolve(ui.style()).size;
+        let least = (11.0 * scale).max(9.0);
+        let wish = ((small + 2.0) * scale).max(small);
+        Self {
+            least,
+            wish: wish.min(LARGEST * scale).max(least),
+        }
+    }
+
+    /// Give the sizes `points` larger.
+    fn plus(self, points: f32) -> Self {
+        Self {
+            least: self.least + points,
+            wish: self.wish + points,
+        }
+    }
+
+    /// Give the font at which `text` fits into `width` points: the wished size, else a
+    /// smaller one. A text that is too long at the least size gets the least size.
+    fn fit(self, ui: &Ui, text: &str, family: FontFamily, width: f32) -> FontId {
+        let mut font = FontId::new(self.wish, family);
+        while font.size > self.least {
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
+            if galley.size().x <= width {
+                break;
+            }
+            font.size = (font.size - FIT_STEP).max(self.least);
+        }
+        font
+    }
+}
+
+/// The largest font size of a name in a cell of scale 1: its row ends at the dial.
+const LARGEST: f32 = 13.3;
+
+/// The difference between two font sizes that [`TextSizes::fit`] tries in points.
+const FIT_STEP: f32 = 0.5;
+
+/// Give the font of the name over a control in a cell of `width` points, the same as the
+/// name of a knob: it follows the text size of the window as far as `name` fits.
+pub fn name_font(ui: &Ui, name: &str, width: f32) -> FontId {
+    TextSizes::of(ui, 1.0).fit(ui, name, FontFamily::Proportional, width)
+}
+
 /// Lay out one line of text that is cut with `…` at `width`.
 fn fitted(ui: &Ui, text: &str, font: FontId, width: f32, color: Color32) -> Arc<Galley> {
     let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
@@ -393,6 +443,39 @@ mod tests {
         let up = Vec2::angled(angle(0.5));
         assert!(up.x.abs() < 1e-5 && (up.y + 1.0).abs() < 1e-5);
         assert_eq!(angle(2.0), angle(1.0));
+    }
+
+    /// Call `check` in a frame whose texts are `extra` points larger.
+    fn with_text(extra: f32, check: impl FnMut(&mut Ui)) {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| {
+            for font in style.text_styles.values_mut() {
+                font.size += extra;
+            }
+        });
+        let mut output = ctx.run_ui(egui::RawInput::default(), check);
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_sizes_follow_the_text_size_as_far_as_they_fit() {
+        let sizes = |ui: &Ui, scale| {
+            let sizes = TextSizes::of(ui, scale);
+            (sizes.least, sizes.wish)
+        };
+        with_text(0.0, |ui| {
+            for scale in [0.55, 0.9, 1.0, 1.15] {
+                let size = f32::max(11.0 * scale, 9.0);
+                assert_eq!(sizes(ui, scale), (size, size));
+            }
+            assert_eq!(name_font(ui, "Cutoff", 60.0).size, 11.0);
+        });
+        with_text(1.5, |ui| {
+            assert_eq!(sizes(ui, 1.0), (11.0, 12.5));
+            assert_eq!(sizes(ui, 0.55), (9.0, 9.0), "no room over the dial");
+            assert_eq!(name_font(ui, "Cutoff", 60.0).size, 12.5);
+            assert_eq!(name_font(ui, "A name that never fits", 60.0).size, 11.0);
+        });
     }
 
     #[test]

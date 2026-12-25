@@ -8,10 +8,11 @@
 //! - A drag on an empty place draws values on the grid.
 //! - Shift and a drag on an empty place draw a ramp: a straight line of values
 //!   from the press point to the pointer, one value each sixty-fourth note.
+//! - Escape cancels a drag.
 //!
 //! The edits apply when the mouse button is released. Each edit is one undo step.
 
-use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{Align2, Color32, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use sounder_core::midi::{BEND_CENTER, ControlKind, ControlPoint};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::MidiClip;
@@ -38,10 +39,9 @@ pub struct ControlDrag {
     points: Vec<ControlPoint>,
     /// The index in `points` of the point that moves, or `None` for a draw.
     moving: Option<usize>,
-    /// The tick of the draw start.
-    start: f64,
-    /// The value at the draw start.
-    start_value: u16,
+    /// The tick and the value where the next line of the draw starts: the press of a ramp,
+    /// or the last drawn value.
+    from: (f64, u16),
     /// Tells if the draw is a ramp (Shift at the press).
     ramp: bool,
 }
@@ -57,34 +57,12 @@ fn value_text(kind: ControlKind, value: u16) -> String {
     }
 }
 
-/// Give the points of the lane with a value for `tick` drawn over the range
-/// from `start` to `tick`: the points in the range go away.
-fn draw_over(
-    points: &[ControlPoint],
-    start: f64,
-    tick: f64,
-    new: ControlPoint,
-) -> Vec<ControlPoint> {
-    let (low, high) = if start <= tick {
-        (start, tick)
-    } else {
-        (tick, start)
-    };
-    let mut result: Vec<ControlPoint> = points
-        .iter()
-        .filter(|p| (p.tick < low - 1e-6 || p.tick > high + 1e-6) && p.tick != new.tick)
-        .copied()
-        .collect();
-    result.push(new);
-    result.sort_by(|a, b| a.tick.total_cmp(&b.tick));
-    result
-}
-
-/// Give the points of the lane with a ramp from (`start`, `from`) to (`tick`,
-/// `to`): one value each [`RAMP_STEP`], the points in the range go away.
-fn ramp_over(
+/// Give the points of the lane with a line from (`start`, `from`) to (`tick`,
+/// `to`): one value each `step` ticks, the points in the range go away.
+fn line_over(
     points: &[ControlPoint],
     kind: ControlKind,
+    step: f64,
     (start, from): (f64, u16),
     (tick, to): (f64, u16),
 ) -> Vec<ControlPoint> {
@@ -98,11 +76,14 @@ fn ramp_over(
         .filter(|p| p.tick < low - 1e-6 || p.tick > high + 1e-6)
         .copied()
         .collect();
-    let steps = ((high - low) / RAMP_STEP).round().max(1.0) as usize;
+    let steps = ((high - low) / step).round() as usize;
     for n in 0..=steps {
-        let part = n as f64 / steps as f64;
-        let at = start + (tick - start) * part;
-        let value = f64::from(from) + (f64::from(to) - f64::from(from)) * part;
+        // The end is always the new value, also for a line of one value.
+        let (n, steps) = if n == steps { (1, 1) } else { (n, steps) };
+        // The product first: a place on the grid stays an exact number.
+        let part = |way: f64| way * n as f64 / steps as f64;
+        let at = start + part(tick - start);
+        let value = f64::from(from) + part(f64::from(to) - f64::from(from));
         result.push(ControlPoint {
             tick: at,
             kind,
@@ -110,6 +91,18 @@ fn ramp_over(
         });
     }
     result.sort_by(|a, b| a.tick.total_cmp(&b.tick));
+    result
+}
+
+/// Give the points of the lane with a ramp (see [`line_over`]): a value that repeats the
+/// value before it goes away.
+fn ramp_over(
+    points: &[ControlPoint],
+    kind: ControlKind,
+    from: (f64, u16),
+    to: (f64, u16),
+) -> Vec<ControlPoint> {
+    let mut result = line_over(points, kind, RAMP_STEP, from, to);
     result.dedup_by(|a, b| a.value == b.value && a.tick > b.tick);
     result
 }
@@ -150,7 +143,14 @@ pub fn show(
     let points = drag.as_ref().map_or(&clip_points, |d| &d.points);
     let y_of = |value: u16| rect.bottom() - rect.height() * kind.normalized(value);
     let value_at = |y: f32| kind.from_normalized((rect.bottom() - y) / rect.height());
-    let tick_at = |x: f32| snap(axis.tick_of(x)).clamp(0.0, (midi.length() - 1.0).max(0.0));
+    let last_tick = (midi.length() - 1.0).max(0.0);
+    let tick_at = |x: f32| snap(axis.tick_of(x)).clamp(0.0, last_tick);
+    let draw_step = step.unwrap_or(f64::from(TICKS_PER_QUARTER) / 8.0);
+    // The start of the grid step under the pointer.
+    let step_at = |x: f32| {
+        let tick = axis.tick_of(x).clamp(0.0, last_tick);
+        (tick / draw_step).floor() * draw_step
+    };
 
     // The step line: the rest value until the first point, then each value until the next point.
     let mut x = rect.left();
@@ -236,13 +236,21 @@ pub fn show(
             .input(|i| i.pointer.press_origin())
             .or_else(|| response.interact_pointer_pos())
     {
+        let ramp = ui.input(|i| i.modifiers.shift);
+        let tick = if ramp {
+            tick_at(pointer.x)
+        } else {
+            step_at(pointer.x)
+        };
         *drag = Some(ControlDrag {
             points: clip_points.clone(),
             moving: hit(pointer),
-            start: tick_at(pointer.x),
-            start_value: value_at(pointer.y),
-            ramp: ui.input(|i| i.modifiers.shift),
+            from: (tick, value_at(pointer.y)),
+            ramp,
         });
+    }
+    if drag.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        *drag = None;
     }
     if response.dragged()
         && let (Some(state), Some(pointer)) = (drag.as_mut(), response.interact_pointer_pos())
@@ -258,20 +266,14 @@ pub fn show(
                 }
             }
             None if state.ramp => {
-                let tick = tick_at(pointer.x);
-                state.points = ramp_over(
-                    &clip_points,
-                    kind,
-                    (state.start, state.start_value),
-                    (tick, value),
-                );
+                let to = (tick_at(pointer.x), value);
+                state.points = ramp_over(&clip_points, kind, state.from, to);
             }
             None => {
-                let draw_step = step.unwrap_or(f64::from(TICKS_PER_QUARTER) / 8.0);
-                let tick = (axis.tick_of(pointer.x) / draw_step).floor() * draw_step;
-                let tick = tick.clamp(0.0, (midi.length() - 1.0).max(0.0));
-                let point = ControlPoint { tick, kind, value };
-                state.points = draw_over(&state.points, state.start, tick, point);
+                // From the last drawn value, so a quick move leaves no gap.
+                let to = (step_at(pointer.x), value);
+                state.points = line_over(&state.points, kind, draw_step, state.from, to);
+                state.from = to;
             }
         }
     }
@@ -302,25 +304,31 @@ mod tests {
     }
 
     #[test]
-    fn draw_replaces_the_points_of_the_range() {
+    fn a_line_replaces_the_points_of_the_range() {
         let points = [
             point(0.0, 1),
             point(100.0, 2),
-            point(200.0, 3),
+            point(230.0, 3),
             point(400.0, 4),
         ];
-        let result = draw_over(&points, 50.0, 240.0, point(240.0, 9));
-        assert_eq!(result, [point(0.0, 1), point(240.0, 9), point(400.0, 4)]);
-        // A draw to the left works the same way.
-        let result = draw_over(&points, 240.0, 100.0, point(100.0, 7));
-        assert_eq!(result, [point(0.0, 1), point(100.0, 7), point(400.0, 4)]);
+        let line = |from, to| line_over(&points, ControlKind::Cc(1), 120.0, from, to);
+        let result = line((120.0, 5), (240.0, 9));
+        let drawn = [point(120.0, 5), point(240.0, 9)];
+        assert_eq!(result, [&points[..2], &drawn, &points[3..]].concat());
+        // A line to the left works the same way.
+        assert_eq!(line((240.0, 9), (120.0, 5)), result);
+        // A line of one value has the new value.
+        let result = line((120.0, 5), (120.0, 9));
+        assert_eq!(result[2], point(120.0, 9));
+        assert_eq!(result.len(), 5);
     }
 
     #[test]
     fn ramp_draws_a_line_of_values() {
         let points = [point(0.0, 5), point(100.0, 9), point(2_000.0, 4)];
         let step = RAMP_STEP;
-        let result = ramp_over(&points, ControlKind::Cc(1), (0.0, 0), (step * 4.0, 100));
+        let to = (step * 4.0, 100);
+        let result = ramp_over(&points, ControlKind::Cc(1), (0.0, 0), to);
         let values: Vec<(f64, u16)> = result.iter().map(|p| (p.tick, p.value)).collect();
         assert_eq!(
             values,

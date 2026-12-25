@@ -84,7 +84,7 @@ enum LaneDrag {
     Band { from: f64, to: f64 },
     /// A bend of the segment after point `index`.
     Curve { index: usize, curve: f32 },
-    /// A drawn stroke: the points on the grid.
+    /// A drawn stroke: the points on the grid. The last one is under the pointer.
     Draw { points: Vec<(f64, f32)> },
 }
 
@@ -232,11 +232,11 @@ fn shown_points(lane: &LaneEdit<'_>, drag: Option<&LaneDrag>) -> Vec<(f64, f32, 
             }
         }
         Some(LaneDrag::Draw { points: drawn }) => {
-            if let (Some(first), Some(last)) = (drawn.first(), drawn.last()) {
-                let (low, high) = (first.0.min(last.0), first.0.max(last.0));
-                points.retain(|p| p.0 < low || p.0 > high);
-                points.extend(drawn.iter().map(|&(t, v)| (t, v, 0.0)));
-            }
+            let ticks = || drawn.iter().map(|p| p.0);
+            let low = ticks().fold(f64::INFINITY, f64::min);
+            let high = ticks().fold(f64::NEG_INFINITY, f64::max);
+            points.retain(|p| p.0 < low || p.0 > high);
+            points.extend(drawn.iter().map(|&(t, v)| (t, v, 0.0)));
         }
         Some(LaneDrag::Band { .. }) | None => {}
     }
@@ -482,6 +482,15 @@ fn value_label(painter: &egui::Painter, area: Rect, at: Pos2, text: &str) {
     painter.galley(frame.min + Vec2::new(4.0, 2.0), galley, Color32::WHITE);
 }
 
+/// Add `to` to a drawn stroke. The points of an older way between the last point and `to`
+/// go away: a stroke back over the same place replaces them.
+fn draw_to(points: &mut Vec<(f64, f32)>, to: (f64, f32)) {
+    let last = points.last().map_or(to.0, |p| p.0);
+    let (low, high) = (last.min(to.0), last.max(to.0));
+    points.retain(|p| p.0 != to.0 && (p.0 <= low || p.0 >= high));
+    points.push(to);
+}
+
 /// Handle the input on the lane background: add, band select, bend and draw.
 #[expect(
     clippy::too_many_arguments,
@@ -564,10 +573,7 @@ fn lane_background(
             LaneDrag::Draw { points } => {
                 let tick = snap(drag_tick(pointer)).max(0.0);
                 let value = value_at_y(rect, scale, pointer.y);
-                match points.iter_mut().find(|p| p.0 == tick) {
-                    Some(point) => point.1 = value,
-                    None => points.push((tick, value)),
-                }
+                draw_to(points, (tick, value));
             }
             LaneDrag::Curve { index, curve } => {
                 // Up bends to a fast start for a rising segment.
@@ -949,6 +955,43 @@ mod tests {
         assert_eq!(axis.x_of(960.0), 100.0);
         assert_eq!(axis.x_of(1_960.0), 200.0);
         assert_eq!(axis.tick_of(200.0), 1_960.0);
+    }
+
+    #[test]
+    fn a_stroke_back_replaces_its_points() {
+        let mut points = vec![(4.0, 0.1)];
+        for tick in [5.0, 6.0, 7.0] {
+            draw_to(&mut points, (tick, 0.2));
+        }
+        draw_to(&mut points, (7.0, 0.3));
+        assert_eq!(points, [(4.0, 0.1), (5.0, 0.2), (6.0, 0.2), (7.0, 0.3)]);
+        draw_to(&mut points, (5.0, 0.4));
+        assert_eq!(points, [(4.0, 0.1), (7.0, 0.3), (5.0, 0.4)]);
+        draw_to(&mut points, (2.0, 0.5));
+        assert_eq!(points, [(7.0, 0.3), (5.0, 0.4), (2.0, 0.5)]);
+    }
+
+    #[test]
+    fn the_line_of_a_stroke_hides_all_points_of_its_range() {
+        // The stroke went right to 8 and then left to 2: its first and last point are not
+        // the ends of its range.
+        let old = [1.0, 3.5, 7.5, 9.0].map(|tick| AutomationPoint::new(tick, 0.9));
+        let lane = LaneEdit {
+            owner: AutomationOwner::Master,
+            target: AutomationTarget::Volume,
+            points: &old,
+            scale: ValueScale::Pan,
+            overridden: false,
+            color: Color32::WHITE,
+            base: None,
+            signature: TimeSignature::default(),
+            cycle: None,
+            shape_values: &|_| None,
+        };
+        let points = vec![(4.0, 0.1), (8.0, 0.2), (2.0, 0.3)];
+        let shown = shown_points(&lane, Some(&LaneDrag::Draw { points }));
+        let ticks: Vec<f64> = shown.iter().map(|p| p.0).collect();
+        assert_eq!(ticks, [1.0, 2.0, 4.0, 8.0, 9.0]);
     }
 
     #[test]

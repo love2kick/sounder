@@ -1265,7 +1265,8 @@ fn cell(
             .layout(Layout::top_down(Align::Center)),
         |ui| {
             if !name.is_empty() {
-                ui.add(egui::Label::new(RichText::new(name).size(11.0)).truncate());
+                let font = knob::name_font(ui, name, size.x);
+                ui.add(egui::Label::new(RichText::new(name).font(font)).truncate());
                 ui.add_space(6.0);
             }
             contents(ui)

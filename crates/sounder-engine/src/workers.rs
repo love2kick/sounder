@@ -6,10 +6,11 @@
 //! for a sleeping worker. The steps of a job:
 //!
 //! 1. The audio thread writes the job data and then the claim word
-//!    (generation and next task index) with release order.
+//!    (generation, number of tasks and next task index) with release order.
 //! 2. Workers and the audio thread take tasks with a compare-and-swap on the
 //!    claim word. A claim of an old generation fails, so a late worker never
-//!    takes a task of the next job.
+//!    takes a task of the next job. The number of tasks is in the word too: a
+//!    late worker must not compare its old index with the number of the next job.
 //! 3. After each task, the done counter goes up, also after a panic of the
 //!    task. The audio thread waits until all tasks are done. After a panic on
 //!    a worker, the audio thread does all tasks of later jobs itself.
@@ -38,21 +39,23 @@ const MAX_RUN_TIME: Duration = Duration::from_millis(20);
 /// The length of the short sleep after [`MAX_RUN_TIME`].
 const SHORT_SLEEP: Duration = Duration::from_micros(20);
 
-/// The number of bits for the task index in the claim word.
-const INDEX_BITS: u32 = 32;
+/// The number of low bits of the claim word for the task index. The number of tasks
+/// has the same number of bits above it.
+const INDEX_BITS: u32 = 16;
 
-/// The mask of the task index in the claim word.
+/// The mask of the task index in the claim word, and the most tasks of a job.
 const INDEX_MASK: u64 = (1 << INDEX_BITS) - 1;
+
+/// The place of the generation in the claim word: the high half.
+const GENERATION_SHIFT: u32 = 2 * INDEX_BITS;
 
 /// The function that runs one task: `(data, task)`.
 pub(crate) type TaskFn = unsafe fn(*mut (), usize);
 
 /// The data of the pool that all threads share.
 struct Shared {
-    /// The generation (high bits) and the next task index (low bits).
+    /// The generation (high half), the number of tasks and the next task index (low bits).
     claim: AtomicU64,
-    /// The number of tasks of the current job.
-    count: AtomicUsize,
     /// The number of finished tasks of the current job.
     done: AtomicUsize,
     /// The job data. Valid while a task of the current generation is not done.
@@ -149,7 +152,6 @@ impl WorkerPool {
     ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             claim: AtomicU64::new(0),
-            count: AtomicUsize::new(0),
             done: AtomicUsize::new(0),
             data: AtomicPtr::new(std::ptr::null_mut()),
             run: AtomicUsize::new(0),
@@ -259,7 +261,8 @@ impl WorkerPool {
             return;
         }
         let shared = &*self.shared;
-        if shared.broken.load(Ordering::Relaxed) {
+        // No project has so many tracks: such a job is slower, not wrong.
+        if shared.broken.load(Ordering::Relaxed) || count as u64 > INDEX_MASK {
             for task in 0..count {
                 // SAFETY: the caller guarantees the job contract.
                 unsafe { run(data, task) };
@@ -267,13 +270,12 @@ impl WorkerPool {
             return;
         }
         // Generation 0 is the start value of the workers: skip it after a wrap.
-        let generation = (self.generation.load(Ordering::Relaxed) + 1) & INDEX_MASK;
+        let generation = (self.generation.load(Ordering::Relaxed) + 1) & u64::from(u32::MAX);
         let generation = generation.max(1);
         self.generation.store(generation, Ordering::Relaxed);
         shared.jobs.fetch_add(1, Ordering::Relaxed);
         shared.resting.store(false, Ordering::Relaxed);
         shared.done.store(0, Ordering::Relaxed);
-        shared.count.store(count, Ordering::Relaxed);
         shared.data.store(data, Ordering::Relaxed);
         shared.run.store(run as usize, Ordering::Relaxed);
         // Publish the job: the order makes the stores above visible to a
@@ -281,7 +283,7 @@ impl WorkerPool {
         // must not come before it, else a worker that parks now can miss the job.
         shared
             .claim
-            .store(generation << INDEX_BITS, Ordering::SeqCst);
+            .store(claim_word(generation, count), Ordering::SeqCst);
         for (parked, handle) in shared.parked.iter().zip(&self.handles) {
             if parked.load(Ordering::SeqCst) {
                 handle.unpark();
@@ -318,6 +320,11 @@ impl Drop for WorkerPool {
     }
 }
 
+/// Give the claim word of a new job with `count` tasks (at most [`INDEX_MASK`]).
+fn claim_word(generation: u64, count: usize) -> u64 {
+    (generation << GENERATION_SHIFT) | ((count as u64) << INDEX_BITS)
+}
+
 /// Claim and run tasks of `generation` until no task is left.
 ///
 /// # Safety
@@ -326,11 +333,11 @@ impl Drop for WorkerPool {
 unsafe fn work(shared: &Shared, generation: u64) {
     loop {
         let claim = shared.claim.load(Ordering::Acquire);
-        if claim >> INDEX_BITS != generation {
+        if claim >> GENERATION_SHIFT != generation {
             return;
         }
-        let task = (claim & INDEX_MASK) as usize;
-        if task >= shared.count.load(Ordering::Relaxed) {
+        let task = claim & INDEX_MASK;
+        if task >= (claim >> INDEX_BITS) & INDEX_MASK {
             return;
         }
         if shared
@@ -350,7 +357,7 @@ unsafe fn work(shared: &Shared, generation: u64) {
         let _done = TaskDone(shared);
         // SAFETY: the task index is claimed only once, so no other thread runs
         // this task; the caller of `WorkerPool::run` guarantees the rest.
-        unsafe { run(data, task) };
+        unsafe { run(data, task as usize) };
     }
 }
 
@@ -379,7 +386,7 @@ fn worker_loop(shared: &Shared, index: usize) {
             thread::sleep(SHORT_SLEEP);
             awake_since = Instant::now();
         }
-        let generation = shared.claim.load(Ordering::Acquire) >> INDEX_BITS;
+        let generation = shared.claim.load(Ordering::Acquire) >> GENERATION_SHIFT;
         if generation != seen {
             seen = generation;
             let started = Instant::now();
@@ -396,7 +403,7 @@ fn worker_loop(shared: &Shared, index: usize) {
         }
         shared.parked[index].store(true, Ordering::SeqCst);
         // Check again after the flag: a job that came before the flag gets no unpark.
-        if shared.claim.load(Ordering::SeqCst) >> INDEX_BITS == seen
+        if shared.claim.load(Ordering::SeqCst) >> GENERATION_SHIFT == seen
             && !shared.stop.load(Ordering::SeqCst)
         {
             thread::park();
@@ -428,6 +435,36 @@ mod tests {
             unsafe { pool.run(counters.len(), data, increment) };
         }
         assert!(counters.iter().all(|&c| c == 200));
+    }
+
+    #[test]
+    fn a_late_worker_takes_no_task_of_a_larger_next_job() {
+        // RP-22: the number of tasks was apart from the claim word. A worker with the word of a
+        // finished job of 2 tasks read the number of the next job, and one task ran twice.
+        let pool = WorkerPool::new(3).unwrap();
+        let mut counters = [0_u32; 16];
+        for job in 0..400_000 {
+            let count = if job % 2 == 0 { 2 } else { counters.len() };
+            counters.fill(0);
+            let data = counters.as_mut_ptr().cast::<()>();
+            // SAFETY: as above.
+            unsafe { pool.run(count, data, increment) };
+            let once = counters.iter().enumerate();
+            let once = once.fold(true, |all, (n, &c)| all && c == u32::from(n < count));
+            assert!(once, "job {job} of {count} tasks: {counters:?}");
+        }
+    }
+
+    #[test]
+    fn a_job_with_more_tasks_than_the_claim_word_runs_once() {
+        let pool = WorkerPool::new(2).unwrap();
+        for count in [INDEX_MASK as usize, INDEX_MASK as usize + 1] {
+            let mut counters = vec![0_u32; count];
+            let data = counters.as_mut_ptr().cast::<()>();
+            // SAFETY: as above.
+            unsafe { pool.run(count, data, increment) };
+            assert!(counters.iter().all(|&c| c == 1), "{count} tasks");
+        }
     }
 
     #[test]

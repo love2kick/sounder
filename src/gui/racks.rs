@@ -435,7 +435,7 @@ fn macro_row(
                 false,
                 &sounder_ui::knob::KnobStyle::Ring,
             )
-            .hint("A macro of the rack. Drag to change it, double-click for 0. Right-click a knob of the instrument to map it.");
+            .hint(format!("{name}: a macro of the rack. Drag to change it, double-click for 0. Right-click a knob of the instrument to map it."));
             response.context_menu(|ui| {
                 let control = LearnTarget::Instrument(track, index);
                 automation_chooser::menu_item(ui, controller, Some(control), actions);

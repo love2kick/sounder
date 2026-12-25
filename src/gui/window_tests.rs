@@ -30,6 +30,7 @@ mod cells;
 mod clip_envelope;
 mod delay_panel;
 mod distortion_panel;
+mod draw_lanes;
 mod edge_scroll;
 mod edge_scroll_notes;
 mod eq_panel;
