@@ -39,7 +39,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Button, CollapsingHeader, Color32, Frame, Key, Modifiers, Rect, Response,
+    self, Align, Button, CollapsingHeader, Color32, Frame, Key, Layout, Modifiers, Rect, Response,
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
 use sounder_engine::{ChannelTarget, TrackId};
@@ -645,11 +645,24 @@ pub fn show(
         scan_line(ui, controller.plugin_scan_progress());
     }
     save_preset_target(ui, controller, actions);
-    ui.horizontal(|ui| {
+    // The buttons come first, from the right: the search field takes the room that they
+    // leave. Their width depends on the symbol font of the system.
+    let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+        if ui
+            .small_button("⟳")
+            .hint("Read the folders and the presets again")
+            .clicked()
+        {
+            state.rescan();
+        }
+        if ui.small_button("✕").hint("Clear the search").clicked() {
+            state.set_search("");
+        }
         let search = ui.add(
             TextEdit::singleline(&mut state.search)
                 .hint_text("Search or tag (Ctrl+F)")
-                .desired_width(ui.available_width() - 70.0),
+                .desired_width(f32::INFINITY),
         );
         if std::mem::take(&mut state.focus_search) {
             search.request_focus();
@@ -676,16 +689,6 @@ pub fn show(
             state.hear_first = true;
             state.gave_keys = true;
         }
-        if ui.small_button("✕").hint("Clear the search").clicked() {
-            state.set_search("");
-        }
-        if ui
-            .small_button("⟳")
-            .hint("Read the folders and the presets again")
-            .clicked()
-        {
-            state.rescan();
-        }
     });
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.preview, "Preview").hint(
@@ -696,10 +699,9 @@ pub fn show(
             if ui.small_button("■").hint("Stop the preview").clicked() {
                 actions.push(Action::StopPreview);
             }
-            ui.weak(
-                file.file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-            );
+            // A long name ends with "…": it must not make the list wider.
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            ui.add(egui::Label::new(RichText::new(name).weak()).truncate());
         }
     });
     if let Some((_, name)) = &state.hot_swap {
@@ -1329,33 +1331,41 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         let shows = |index: &usize| selected.as_ref() == Some(&keys[*index]);
         // The headers open with an animation: the row has its place at the end of it.
         let mut opened = true;
-        let shown = CollapsingHeader::new(
-            RichText::new(format!("{} ({})", section.title, entries.len())).strong(),
-        )
-        .id_salt(("browser section", &section.salt, searching))
-        .default_open(section.open || searching)
-        .open(reveal.then_some(true))
-        .show(ui, |ui| {
-            for (group, rows) in groups {
-                if group.is_empty() {
-                    for index in rows {
-                        self.row(ui, &entries[index], &keys[index], shows(&index));
+        let (title, cut) = header_title(ui, &section.title, entries.len());
+        let shown = CollapsingHeader::new(RichText::new(title).strong())
+            .id_salt(("browser section", &section.salt, searching))
+            .default_open(section.open || searching)
+            .open(reveal.then_some(true))
+            .show(ui, |ui| {
+                for (group, rows) in groups {
+                    if group.is_empty() {
+                        for index in rows {
+                            self.row(ui, &entries[index], &keys[index], shows(&index));
+                        }
+                    } else {
+                        let holds = reveal && rows.iter().any(&shows);
+                        let count = rows.len();
+                        let (title, cut) = header_title(ui, group, count);
+                        let shown = CollapsingHeader::new(title)
+                            .id_salt(("browser group", &section.salt, group, searching))
+                            .default_open(searching)
+                            .open(holds.then_some(true))
+                            .show(ui, |ui| {
+                                for index in rows {
+                                    self.row(ui, &entries[index], &keys[index], shows(&index));
+                                }
+                            });
+                        opened &= !holds || shown.fully_open();
+                        if cut {
+                            shown.header_response.hint(format!("{group} ({count})"));
+                        }
                     }
-                } else {
-                    let holds = reveal && rows.iter().any(&shows);
-                    let shown = CollapsingHeader::new(format!("{group} ({})", rows.len()))
-                        .id_salt(("browser group", &section.salt, group, searching))
-                        .default_open(searching)
-                        .open(holds.then_some(true))
-                        .show(ui, |ui| {
-                            for index in rows {
-                                self.row(ui, &entries[index], &keys[index], shows(&index));
-                            }
-                        });
-                    opened &= !holds || shown.fully_open();
                 }
-            }
-        });
+            });
+        if cut {
+            let full = format!("{} ({})", section.title, entries.len());
+            shown.header_response.clone().hint(full);
+        }
         if section.candidates {
             let header = shown.header_response.rect;
             if candidates::header_buttons(ui, header, self.actions) {
@@ -1609,6 +1619,26 @@ fn mark_cell(ui: &mut Ui, cell: usize, mark: Option<(&str, &str)>) {
     ui.painter().text(rect.center(), place, mark, font, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, mark));
     response.hint(hint);
+}
+
+/// Give the title of a header with its `count`, and tell if it is cut. A name that
+/// is too long ends with "…": a wide header would push the marks of the rows out of view.
+fn header_title(ui: &Ui, name: &str, count: usize) -> (String, bool) {
+    let spacing = ui.spacing();
+    let room = ui.available_width() - spacing.indent - 2.0 * spacing.button_padding.x;
+    let fits = |text: &str| {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let galley = (ui.painter()).layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+        galley.size().x <= room
+    };
+    let full = format!("{name} ({count})");
+    if fits(&full) {
+        return (full, false);
+    }
+    let ends: Vec<usize> = name.char_indices().map(|(at, _)| at).collect();
+    let cut = |end: usize| format!("{}… ({count})", name[..end].trim_end());
+    let short = ends.partition_point(|&end| fits(&cut(end)));
+    (cut(short.checked_sub(1).map_or(0, |n| ends[n])), true)
 }
 
 /// Collect the entries by their group, in the order of the first entry of each group.

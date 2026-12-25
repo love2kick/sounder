@@ -39,6 +39,7 @@ mod envelope;
 mod eq_panel;
 mod file;
 mod fm_routing;
+mod fonts;
 mod frame_stats;
 mod groups;
 mod hardware;
@@ -224,6 +225,7 @@ pub fn run(
     let settings = SettingsUi::new(saved, settings_path);
     main_loop::run(options, |context| {
         settings::apply_look(&context.egui_ctx, settings.saved());
+        fonts::add_symbol_fonts(&context.egui_ctx);
         settings::apply_interface(&context.egui_ctx, settings.saved());
         watch_terminate(context.egui_ctx.clone());
         SounderApp::new(controller, settings)
@@ -4409,7 +4411,7 @@ impl eframe::App for SounderApp {
                 .resizable(true)
                 .default_size(BROWSER_WIDTH)
                 .size_range(MIN_BROWSER_WIDTH..=ctx.content_rect().width() * MAX_PANEL_PART);
-            let browser = line_light::show_panel(panel, ui, |ui| {
+            let browser = line_light::show_sized_panel(panel, ui, |ui| {
                 browser::show(
                     ui,
                     &controller,

@@ -215,7 +215,7 @@ unsafe fn stereo<'a>(
 /// A parameter that a controller shares with its view.
 pub(crate) struct Knob {
     /// Only the view reads the ID.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) id: ParamID,
     value: AtomicU64,
     handler: RefCell<Option<ComPtr<IComponentHandler>>>,
@@ -224,10 +224,10 @@ pub(crate) struct Knob {
 impl Knob {
     /// Make the parameter `id` with a normalized value.
     fn new(id: ParamID, value: f64) -> Rc<Self> {
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         let _ = id;
         Rc::new(Self {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             id,
             value: AtomicU64::new(value.to_bits()),
             handler: RefCell::new(None),
@@ -253,16 +253,16 @@ impl Knob {
         *self.handler.borrow_mut() = handler;
     }
 
-    /// Give a new view for the parameter: a slider window on Linux.
+    /// Give a new view for the parameter: a slider window on Linux and Windows.
     fn view(self: &Rc<Self>) -> *mut IPlugView {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         return crate::vst3_view::new_view(self);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         std::ptr::null_mut()
     }
 
     /// Call the handler of the host.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn tell(&self, call: impl FnOnce(&ComPtr<IComponentHandler>)) {
         if let Some(handler) = &*self.handler.borrow() {
             call(handler);

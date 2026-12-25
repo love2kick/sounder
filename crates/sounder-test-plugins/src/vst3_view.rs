@@ -14,16 +14,23 @@ use vst3::Steinberg::Vst::IComponentHandlerTrait;
 use vst3::Steinberg::{
     FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewContentScaleSupport,
     IPlugViewContentScaleSupport_::ScaleFactor, IPlugViewContentScaleSupportTrait, IPlugViewTrait,
-    TBool, ViewRect, char16, int16, kInvalidArgument, kPlatformTypeX11EmbedWindowID, kResultFalse,
-    kResultOk, kResultTrue, tresult,
+    TBool, ViewRect, char16, int16, kInvalidArgument, kResultFalse, kResultOk, kResultTrue,
+    tresult,
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
-use crate::slider_window::{BIG_SIZE, SMALL_SIZE, START_SIZE, SliderEvent, SliderWindow};
+use crate::slider_window::{BIG_SIZE, ParentId, SMALL_SIZE, START_SIZE, SliderEvent, SliderWindow};
 use crate::vst3_plugins::Knob;
 
 /// The time between two pictures in milliseconds.
 const PERIOD: u64 = 16;
+
+/// The window system of this view.
+#[cfg(windows)]
+const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeHWND;
+/// The window system of this view.
+#[cfg(target_os = "linux")]
+const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeX11EmbedWindowID;
 
 /// The parts that the view and its handlers share.
 struct Panel {
@@ -139,15 +146,18 @@ impl View {
         self.panel.frame.borrow().as_ref()?.cast()
     }
 
-    fn open(&self, parent: u32) -> Option<()> {
+    fn open(&self, parent: ParentId) -> Option<()> {
         let run_loop = self.run_loop()?;
         let window = SliderWindow::open(parent, self.panel.size.get())?;
-        let events = self.handler.as_com_ref::<IEventHandler>()?;
         let timer = self.handler.as_com_ref::<ITimerHandler>()?;
-        // SAFETY: valid handlers. The run loop takes its own references.
-        let registered = unsafe {
-            run_loop.registerEventHandler(events.as_ptr(), window.fd()) == kResultOk
-                && run_loop.registerTimer(timer.as_ptr(), PERIOD) == kResultOk
+        // SAFETY: a valid handler. The run loop takes its own reference.
+        let registered = unsafe { run_loop.registerTimer(timer.as_ptr(), PERIOD) } == kResultOk;
+        #[cfg(target_os = "linux")]
+        let registered = registered && {
+            let events = self.handler.as_com_ref::<IEventHandler>()?;
+            // SAFETY: see the timer.
+            let events = unsafe { run_loop.registerEventHandler(events.as_ptr(), window.fd()) };
+            events == kResultOk
         };
         *self.panel.window.borrow_mut() = Some(window);
         registered.then_some(())
@@ -166,15 +176,13 @@ fn rect((width, height): (u32, u32)) -> ViewRect {
 impl IPlugViewTrait for View {
     unsafe fn isPlatformTypeSupported(&self, r#type: FIDString) -> tresult {
         // SAFETY: the host gives a C string.
-        let same = unsafe {
-            std::ffi::CStr::from_ptr(r#type)
-                == std::ffi::CStr::from_ptr(kPlatformTypeX11EmbedWindowID)
-        };
+        let same =
+            unsafe { std::ffi::CStr::from_ptr(r#type) == std::ffi::CStr::from_ptr(PLATFORM) };
         if same { kResultTrue } else { kResultFalse }
     }
 
     unsafe fn attached(&self, parent: *mut c_void, _type: FIDString) -> tresult {
-        match self.open(parent as usize as u32) {
+        match self.open(parent as usize as ParentId) {
             Some(()) => kResultOk,
             None => kResultFalse,
         }

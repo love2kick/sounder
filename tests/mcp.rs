@@ -111,7 +111,7 @@ fn data_dir(home: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Sounder")
     } else if cfg!(windows) {
-        home.join("data/Sounder")
+        home.join("data").join("Sounder")
     } else {
         home.join("data/sounder")
     }

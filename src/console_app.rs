@@ -47,6 +47,7 @@ pub fn run(mut controller: Controller) {
     }
     let mut quit_warned = false;
     loop {
+        sounder_plugin::pump_messages();
         let tick = if controller.pump_plugin_windows().open {
             WINDOW_TICK
         } else {

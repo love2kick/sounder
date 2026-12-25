@@ -25,7 +25,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{
     Button, ComboBox, DragAndDrop, Frame, Id, Key, Modifiers, Popup, Rect, Response, RichText,
-    ScrollArea, Sense, Stroke, Ui, Vec2, pos2, vec2,
+    Role, ScrollArea, Sense, SetOpenCommand, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceId, TrackId, model_params};
 use sounder_model::{DeviceModel, PluginFormat, Project, RackOwner};
@@ -762,8 +762,16 @@ fn add_target(
                 actions,
             );
         };
-        Popup::menu(&button).show(|ui| items(ui, actions));
-        button.context_menu(|ui| items(ui, actions));
+        // One popup for both mouse buttons: `Popup::menu` and `context_menu` of one widget
+        // have the same ID, and the second one closes the popup that the first one opens.
+        let open = if button.secondary_clicked() {
+            Some(SetOpenCommand::Bool(true))
+        } else {
+            button.clicked().then_some(SetOpenCommand::Toggle)
+        };
+        Popup::menu(&button)
+            .open_memory(open)
+            .show(|ui| items(ui, actions));
     });
 }
 
@@ -893,13 +901,14 @@ pub(crate) fn device_box(
             actions,
         );
         let on = !device.bypass;
-        let power = RichText::new("⏻").color(if on {
+        let power = RichText::new(super::fonts::POWER).color(if on {
             ui.visuals().selection.stroke.color
         } else {
             ui.visuals().weak_text_color()
         });
-        if ui
-            .selectable_label(on, power)
+        let button = ui.selectable_label(on, power);
+        button.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "⏻"));
+        if button
             .hint(if on {
                 "The device is on. Click to turn it off (bypass)."
             } else {

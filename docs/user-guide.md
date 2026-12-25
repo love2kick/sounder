@@ -5155,9 +5155,11 @@ over the main window. The title names the track and the plugin, for example
   stops the window of Sounder: use "Run in own process" for such a plugin.
 - Space starts and stops the transport if the plugin does not take the key. Many
   plugins take all keys: click the main window first.
-- Plugin windows need Linux with X11. In a Wayland session they use XWayland.
-  On Windows and macOS, only the CLAP plugins that open a window of their own
-  show it.
+- Plugin windows work on Linux with X11 and on Windows. In a Wayland session they use
+  XWayland. On macOS, only the CLAP plugins that open a window of their own show it. Use the
+  knobs and the presets for the other plugins there.
+- On Windows, the window of a plugin in its own process does not stay over the main window:
+  a click on the main window can cover it. It has its own button in the task bar.
 
 ### VST3 plugins
 
@@ -6782,7 +6784,7 @@ Other:
 | The file dialog does not open. | The XDG desktop portal is missing. Install `xdg-desktop-portal`, or drop the files on the window. |
 | "Demo files not found". | The `demo` folder is not next to the program. Extract the full package, or start with `--no-demo`. |
 | A loop is out of time after a tempo change. | Clips without warp play at their original speed. Turn on "Warp" for the clip and set its original tempo. |
-| "Cannot open the window of …". | Plugin windows need an X server. In a Wayland session, install XWayland. Without it, use the knobs in the device panel. |
+| "Cannot open the window of …". | On Linux, plugin windows need an X server. In a Wayland session, install XWayland. Without it, use the knobs in the device panel. |
 | The window of a plugin stays empty or black. | The plugin draws with OpenGL: update the graphics driver. If the plugin crashes, turn on "Run in own process" in its right-click menu. |
 | Sounder ends at once when it loads a plugin in the console or as an MCP server. | Some plugins need an X display also without a window. Glitch 2 stops its process without one. Start Sounder in a desktop session, or give it a display with `Xvfb`. |
 | A CLAP plugin is "missing". | The plugin file is not in a CLAP folder, or it did not load. Settings → Plugins shows the folders and the files that failed. Add the folder there with "Add folder…". |

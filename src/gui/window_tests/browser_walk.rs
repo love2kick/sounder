@@ -92,6 +92,27 @@ pub(super) fn click_row(harness: &mut Window, name: &str) {
     click_at(harness, at, Modifiers::NONE);
 }
 
+/// A long name of a folder is cut in its header: the marks of the rows stay in view, and
+/// the number of the rows shows.
+#[test]
+fn a_long_folder_name_does_not_push_the_marks_out() {
+    let name = "a_folder_with_a_name_that_is_wider_than_the_browser";
+    let mut harness = hits_window(name, 2, |_| {});
+    let at = row(&harness, &row_name(name, 0));
+    let texts = texts_in(&harness, list(&harness));
+    let header = texts.iter().find(|(t, _)| t.ends_with("… (2)"));
+    let header = header.expect("the cut name with its number").1;
+    assert!(list(&harness).contains_rect(header));
+    click_at(
+        &mut harness,
+        at.expect("the row shows").center(),
+        Modifiers::NONE,
+    );
+    wait_for(&mut harness, "the mark", |h| marks(h).len() == 1);
+    let area = list(&harness);
+    assert!(marks(&harness).iter().all(|m| area.contains_rect(*m)));
+}
+
 /// Acceptance test 1: each press plays its row, and the row gets its mark.
 #[test]
 fn down_plays_each_row_and_marks_it() {
@@ -277,6 +298,7 @@ fn a_mark_has_its_own_cell_and_goes_away() {
         };
         // The first click also selects a row: the area at the bottom gets its height.
         click_row(&mut harness, &row_name("cell", 3));
+        wait_for(&mut harness, "the first mark", |h| marks(h).len() == 1);
         let before = rects(&harness);
         for n in 0..3 {
             click_row(&mut harness, &row_name("cell", n));
@@ -399,6 +421,8 @@ fn a_favorite_does_not_send_the_walk_back() {
         s.favorites = vec![format!("sample:{}", file.display())];
     });
     click_row(&mut harness, &row_name("twice", 0));
+    // A next row before the end of the load takes the place of this sound.
+    wait_starts(&mut harness, 1);
     for n in 1..4 {
         press_key(&mut harness, Key::ArrowDown, Modifiers::NONE);
         wait_starts(&mut harness, n + 1);

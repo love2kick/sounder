@@ -342,7 +342,7 @@ impl AgentsUi {
         let panel = egui::Panel::right("agent")
             .resizable(true)
             .default_size(300.0);
-        line_light::show_panel(panel, ui, |ui| {
+        line_light::show_sized_panel(panel, ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Agent");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

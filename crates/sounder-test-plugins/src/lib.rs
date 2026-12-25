@@ -10,7 +10,7 @@
 //!   all notes at a pitch in Hz that is the tempo of the host transport.
 //! - [`FAULT_ID`]: an effect that passes the signal through, and stops its
 //!   process or hangs on request ([`FAULT_PARAM_FAULT`]). Use it only in a
-//!   separate plugin process.
+//!   separate plugin process. On Windows it tells that it has an embedded window.
 //! - [`WINDOW_ID`](window_plugin::WINDOW_ID), only on Linux: an effect with a
 //!   small X11 window (see [`window_plugin`]).
 //!
@@ -49,12 +49,12 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod slider_window;
 pub mod vst3_plugins;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod vst3_view;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod window_plugin;
 
 pub use vst3_plugins::{
@@ -814,13 +814,17 @@ pub struct TestFactory {
     gain: PluginDescriptor,
     sine: PluginDescriptor,
     fault: PluginDescriptor,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     window: PluginDescriptor,
 }
 
 impl PluginFactoryImpl for TestFactory {
     fn plugin_count(&self) -> u32 {
-        if cfg!(target_os = "linux") { 4 } else { 3 }
+        if cfg!(any(target_os = "linux", windows)) {
+            4
+        } else {
+            3
+        }
     }
 
     fn plugin_descriptor(&self, index: u32) -> Option<&PluginDescriptor> {
@@ -828,7 +832,7 @@ impl PluginFactoryImpl for TestFactory {
             0 => Some(&self.gain),
             1 => Some(&self.sine),
             2 => Some(&self.fault),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             3 => Some(&self.window),
             _ => None,
         }
@@ -879,7 +883,7 @@ impl PluginFactoryImpl for TestFactory {
                 },
             ))
         } else {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             if plugin_id == self.window.id()? {
                 return Some(window_plugin::new(host_info, &self.window));
             }
@@ -912,7 +916,7 @@ impl Entry for TestEntry {
                 gain,
                 sine,
                 fault,
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 window: window_plugin::descriptor(),
             }),
         })

@@ -1,4 +1,4 @@
-//! A CLAP test effect with its own X11 window.
+//! A CLAP test effect with its own window.
 //!
 //! The window has one slider for the level (see [`slider_window`](crate::slider_window)).
 //! The plugin reports the press, the values and the release of a drag. The size
@@ -13,7 +13,7 @@ use std::ffi::CStr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::slider_window::{BIG_SIZE, SMALL_SIZE, START_SIZE, SliderEvent, SliderWindow};
+use crate::slider_window::{BIG_SIZE, ParentId, SMALL_SIZE, START_SIZE, SliderEvent, SliderWindow};
 use crate::{MainThread, ParamSpec, Params};
 use clack_extensions::audio_ports::{AudioPortInfoWriter, PluginAudioPorts, PluginAudioPortsImpl};
 use clack_extensions::gui::{
@@ -24,6 +24,7 @@ use clack_extensions::params::{
     ParamDisplayWriter, ParamInfoWriter, PluginAudioProcessorParams, PluginMainThreadParams,
     PluginParams,
 };
+#[cfg(target_os = "linux")]
 use clack_extensions::posix_fd::{FdFlags, HostPosixFd, PluginPosixFd, PluginPosixFdImpl};
 use clack_extensions::timer::{HostTimer, PluginTimer, PluginTimerImpl, TimerId};
 use clack_plugin::entry::prelude::*;
@@ -87,6 +88,13 @@ pub(crate) fn new<'a>(host: HostInfo<'a>, descriptor: &'a PluginDescriptor) -> P
     )
 }
 
+/// The window system of this plugin.
+#[cfg(windows)]
+const API: GuiApiType<'static> = GuiApiType::WIN32;
+/// The window system of this plugin.
+#[cfg(target_os = "linux")]
+const API: GuiApiType<'static> = GuiApiType::X11;
+
 /// The room for edits that wait for the audio thread.
 const EDITS: usize = 1024;
 
@@ -121,8 +129,9 @@ impl Plugin for WindowPlugin {
             .register::<PluginParams>()
             .register::<PluginLatency>()
             .register::<PluginGui>()
-            .register::<PluginTimer>()
-            .register::<PluginPosixFd>();
+            .register::<PluginTimer>();
+        #[cfg(target_os = "linux")]
+        builder.register::<PluginPosixFd>();
     }
 }
 
@@ -149,11 +158,14 @@ impl<'a> PluginMainThread<'a, WindowShared> for WindowMain<'a> {
 
 impl WindowMain<'_> {
     /// Open the window inside `parent`.
-    fn open_view(&self, parent: u32) -> Option<View> {
+    fn open_view(&self, parent: ParentId) -> Option<View> {
         let window = SliderWindow::open(parent, self.size.get())?;
-        let fds: HostPosixFd = self.host.get_extension()?;
-        fds.register_fd(&self.host, window.fd(), FdFlags::READ)
-            .ok()?;
+        #[cfg(target_os = "linux")]
+        {
+            let fds: HostPosixFd = self.host.get_extension()?;
+            fds.register_fd(&self.host, window.fd(), FdFlags::READ)
+                .ok()?;
+        }
         let timers: HostTimer = self.host.get_extension()?;
         let timer = timers.register_timer(&self.host, 16).ok()?;
         Some(View { window, timer })
@@ -221,12 +233,12 @@ impl WindowMain<'_> {
 
 impl PluginGuiImpl for WindowMain<'_> {
     fn is_api_supported(&self, configuration: GuiConfiguration) -> bool {
-        configuration.api_type == GuiApiType::X11 && !configuration.is_floating
+        configuration.api_type == API && !configuration.is_floating
     }
 
     fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
         Some(GuiConfiguration {
-            api_type: GuiApiType::X11,
+            api_type: API,
             is_floating: false,
         })
     }
@@ -239,9 +251,9 @@ impl PluginGuiImpl for WindowMain<'_> {
         let Some(view) = self.view.take() else {
             return;
         };
-        let fd = view.window.fd();
+        #[cfg(target_os = "linux")]
         if let Some(fds) = self.host.get_extension::<HostPosixFd>() {
-            let _ = fds.unregister_fd(&self.host, fd);
+            let _ = fds.unregister_fd(&self.host, view.window.fd());
         }
         if let Some(timers) = self.host.get_extension::<HostTimer>() {
             let _ = timers.unregister_timer(&self.host, view.timer);
@@ -277,9 +289,12 @@ impl PluginGuiImpl for WindowMain<'_> {
     }
 
     fn set_parent(&self, window: Window) -> Result<(), PluginError> {
-        let view = window
-            .as_x11_handle()
-            .and_then(|parent| self.open_view(parent as u32))
+        #[cfg(windows)]
+        let parent = window.as_win32_hwnd();
+        #[cfg(target_os = "linux")]
+        let parent = window.as_x11_handle().map(|parent| parent as ParentId);
+        let view = parent
+            .and_then(|parent| self.open_view(parent))
             .ok_or(PluginError::Message("the window does not open"))?;
         *self.view.borrow_mut() = Some(view);
         Ok(())
@@ -305,6 +320,7 @@ impl PluginTimerImpl for WindowMain<'_> {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl PluginPosixFdImpl for WindowMain<'_> {
     fn on_fd(&self, _fd: i32, _flags: FdFlags) {
         self.read();

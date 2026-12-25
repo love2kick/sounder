@@ -1,0 +1,136 @@
+//! Window tests with the fonts of the system, as in the real window: the panels keep
+//! their size (RR-1) and the symbols have a glyph. Also the menu of the "+" at the end of
+//! the device chain (RR-7).
+
+use std::sync::Arc;
+
+use egui_system_font_provider::SystemFontProvider;
+
+use super::mixer::Window;
+use super::*;
+
+/// Give the window at the display scale `scale` with the same fonts as the program: a
+/// symbol can be wider than in the fonts of `egui`.
+fn real_window(scale: f32) -> Window {
+    let harness = window_with(|saved| saved.zoom = scale);
+    fonts::add_symbol_fonts(&harness.ctx);
+    harness
+        .ctx
+        .add_font_provider(Arc::new(SystemFontProvider::new()));
+    harness
+}
+
+/// The width of the browser.
+fn browser_width(harness: &Window) -> f32 {
+    let rect = harness.state().browser.rect();
+    rect.expect("the browser shows").width()
+}
+
+/// RR-1: the browser got 1 point wider in each frame, because the search field left too
+/// little room for its two buttons.
+#[test]
+fn the_browser_keeps_its_width_at_each_scale() {
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        let mut harness = real_window(scale);
+        frames(&mut harness, 5);
+        let before = browser_width(&harness);
+        frames(&mut harness, 60);
+        let after = browser_width(&harness);
+        assert!((after - before).abs() < 0.1, "{scale}: {before} -> {after}");
+        let area = list(&harness);
+        for label in ["✕", "⟳"] {
+            let rects = rects_of(&harness, label);
+            assert!(rects.iter().any(|r| area.contains_rect(*r)), "{label}");
+        }
+    }
+}
+
+/// The place of the browser.
+fn list(harness: &Window) -> Rect {
+    harness.state().browser.rect().expect("the browser shows")
+}
+
+/// The agent panel and the devices next to the clip editor keep their width too.
+#[test]
+fn the_views_next_to_the_panels_keep_their_place() {
+    let mut harness = real_window(1.25);
+    harness.state_mut().agents.show_panel = true;
+    frames(&mut harness, 10);
+    let place = |h: &Window| h.state().layout_rects;
+    let before = place(&harness);
+    frames(&mut harness, 60);
+    assert_eq!(place(&harness), before);
+}
+
+/// Content that is too wide does not make a sized panel wider.
+#[test]
+fn wide_content_does_not_push_a_sized_panel() {
+    let ctx = egui::Context::default();
+    let mut widths = Vec::new();
+    for _ in 0..10 {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let panel = egui::Panel::left("wide")
+                .resizable(true)
+                .default_size(200.0);
+            let shown = crate::gui::line_light::show_sized_panel(panel, ui, |ui| {
+                let wide = Vec2::new(ui.available_width() + 5.0, 10.0);
+                ui.allocate_space(wide);
+            });
+            widths.push(shown.response.rect.width());
+        });
+        output.textures_delta.clear();
+    }
+    assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
+}
+
+/// Each symbol of the main buttons has a glyph. Windows had an empty box for some.
+#[cfg(windows)]
+#[test]
+fn the_symbols_of_the_buttons_have_a_glyph() {
+    let harness = window();
+    fonts::add_symbol_fonts(&harness.ctx);
+    let mut harness = harness;
+    frames(&mut harness, 2);
+    let font = egui::FontId::proportional(14.0);
+    for symbol in ["⏵", "⏶", "⏷", "☰", "▶", "◀", "⏮", "⟳", "✕", fonts::POWER] {
+        let symbol = symbol.chars().next().unwrap();
+        let found = harness.ctx.fonts_mut(|f| f.has_glyph(&font, symbol));
+        assert!(found, "{symbol:?}");
+    }
+}
+
+/// RR-7: a click and a right-click on the large "+" open the effect menu, and an effect of
+/// the menu goes to the end of the chain.
+#[test]
+fn the_plus_of_the_chain_opens_its_menu() {
+    for button in [PointerButton::Primary, PointerButton::Secondary] {
+        let mut harness = window_with(|saved| saved.show_browser = false);
+        frames(&mut harness, 5);
+        let plus = *rects_of(&harness, "+").last().expect("the chain has a +");
+        let steps = controller(&harness).history_depth();
+        play(
+            &mut harness,
+            ui_driver::click_events(plus.center(), button, Modifiers::NONE, 1),
+        );
+        frames(&mut harness, 5);
+        // One menu, not two on top of each other.
+        assert_eq!(rects_of(&harness, "Limiter").len(), 1, "{button:?}");
+        click_exact(&mut harness, "Limiter");
+        frames(&mut harness, 5);
+        assert_eq!(controller(&harness).history_depth(), steps + 1);
+        assert!(rects_of(&harness, "Auto pan").is_empty(), "the menu closes");
+    }
+}
+
+/// A second click on the "+" closes its menu.
+#[test]
+fn a_second_click_on_the_plus_closes_the_menu() {
+    let mut harness = window_with(|saved| saved.show_browser = false);
+    frames(&mut harness, 5);
+    let plus = *rects_of(&harness, "+").last().expect("the chain has a +");
+    for shown in [1, 0] {
+        click_at(&mut harness, plus.center(), Modifiers::NONE);
+        frames(&mut harness, 5);
+        assert_eq!(rects_of(&harness, "Limiter").len(), shown);
+    }
+}

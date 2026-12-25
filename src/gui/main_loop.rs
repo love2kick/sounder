@@ -51,7 +51,7 @@ pub(super) fn run(
             let mut app = create(context);
             app.open_plugin_windows_over(Some(Desktop {
                 display: None,
-                main_window: x11_window(context),
+                main_window: main_window_id(context),
             }));
             let app = Rc::new(RefCell::new(app));
             *filled.borrow_mut() = Some((context.egui_ctx.clone(), Rc::clone(&app)));
@@ -68,8 +68,9 @@ pub(super) fn run(
     Ok(())
 }
 
-/// Give the X11 ID of the main window, or `None` on another window system.
-fn x11_window(context: &eframe::CreationContext<'_>) -> Option<u32> {
+/// Give the X11 ID or the Windows handle of the main window, or `None` on another window
+/// system.
+fn main_window_id(context: &eframe::CreationContext<'_>) -> Option<u32> {
     match context.window_handle().ok()?.as_raw() {
         #[allow(
             clippy::useless_conversion,
@@ -77,6 +78,8 @@ fn x11_window(context: &eframe::CreationContext<'_>) -> Option<u32> {
         )]
         RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),
         RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+        // Windows uses only the low 32 bits of a window handle.
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as u32),
         _ => None,
     }
 }
