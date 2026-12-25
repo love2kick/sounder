@@ -19,6 +19,7 @@ use sounder_model::{
 };
 use sounder_plugin::Owner;
 
+use super::monitor::MonitorAction;
 use super::sound_chooser::SoundGoal;
 use crate::audio_edit::SliceMode;
 use crate::browser::BrowserItem;
@@ -795,6 +796,8 @@ pub enum Action {
     RestoreNotes(Vec<ProjectNote>),
     /// Go to the bar and the track of a note.
     GoToNote(u32),
+    /// Change what the person hears: "Dim", "Mono" or the reference.
+    Listen(MonitorAction),
     /// Insert a device into a chain of a rack or a drum pad (chain, position or `None` for the end).
     InsertChainDevice(ChainRef, Option<usize>, DeviceChoice),
     /// Put a device into a new rack at its place.
@@ -1077,6 +1080,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::RemoveDoneNotes
         | Action::RestoreNotes(_)
         | Action::GoToNote(_)
+        | Action::Listen(_)
         | Action::Agent(_) => {}
         Action::UseItem(item, place) => controller.use_item(&item, place)?,
         Action::PreviewItem(item) => controller.preview(&item)?,

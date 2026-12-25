@@ -319,6 +319,47 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             }
             Ok(())
         }
+        ConsoleCommand::Dim(on) => {
+            controller.set_dim(on);
+            say_dim(controller);
+            Ok(())
+        }
+        ConsoleCommand::DimLevel(db) => {
+            controller.set_dim_db(db);
+            controller.set_dim(true);
+            say_dim(controller);
+            Ok(())
+        }
+        ConsoleCommand::Mono(on) => {
+            controller.set_mono(on);
+            if on {
+                say!("You hear the sum of left and right on both sides.");
+            } else {
+                say!("You hear stereo.");
+            }
+            Ok(())
+        }
+        ConsoleCommand::ReferenceFile(path) => {
+            if path.is_file() {
+                say!("{} loads. `ref on` plays it.", path.display());
+                controller.choose_reference(path);
+                Ok(())
+            } else {
+                Err(format!("There is no file {}.", path.display()))
+            }
+        }
+        ConsoleCommand::Reference(on) => controller.hear_reference(on).map(|()| {
+            if on && controller.reference_loads() {
+                say!("The file loads. You hear the reference when it is ready.");
+            } else if on {
+                say!(
+                    "You hear the reference. {}",
+                    controller.reference_loudness_text()
+                );
+            } else {
+                say!("You hear the mix.");
+            }
+        }),
         ConsoleCommand::SceneSignature(scene, signature) => {
             controller.set_scene_signature(scene, signature)
         }
@@ -1534,6 +1575,16 @@ fn browse_item(controller: &Controller, number: usize) -> Result<browser::Browse
         .ok_or_else(|| format!("The browser has {} entries.", catalog.entries.len()))
 }
 
+/// Tell the state of "Dim".
+fn say_dim(controller: &Controller) {
+    if controller.dim() {
+        let level = -controller.monitor_choices().dim_db;
+        say!("The output is {level:.0} dB quieter. The meters and the export do not change.");
+    } else {
+        say!("The output has its full level.");
+    }
+}
+
 /// Give the key of a browser entry from its number (from 1) or its key.
 fn candidate_key(controller: &Controller, entry: &str) -> Result<String, String> {
     if let Ok(number @ 1..) = entry.parse() {
@@ -2660,6 +2711,25 @@ mod tests {
         assert!(run_window_line(&mut controller, "nosuchcommand").is_err());
         assert!(run_window_line(&mut controller, "tempo 5").is_err());
         controller.shutdown();
+    }
+
+    /// Phase 196: the monitor from the console. It makes no undo step.
+    #[test]
+    fn the_console_changes_what_the_person_hears() {
+        let mut c = offline_controller();
+        let mut run = |line: &str| run_window_line(&mut c, line);
+        assert!(run("dim 20").unwrap().contains("20 dB quieter"));
+        assert!(run("dim off").unwrap().contains("full level"));
+        assert!(run("mono on").unwrap().contains("both sides"));
+        assert!(run("ref on").unwrap_err().contains("Choose a reference"));
+        assert!(run("ref /nowhere/a.wav").unwrap_err().contains("no file"));
+        let song = concat!(env!("CARGO_MANIFEST_DIR"), "/demo/audio/vocal_word_up.wav");
+        assert!(run(&format!("ref {song}")).unwrap().contains("loads"));
+        assert!(run("ref on").unwrap().contains("ou hear the reference"));
+        assert!(c.hears_reference() && c.mono() && !c.dim());
+        assert_eq!(c.monitor_choices().dim_db, -20.0);
+        assert_eq!(c.history_depth(), 0);
+        c.shutdown();
     }
 
     /// LS-14: the candidates from the console. They make no undo step.

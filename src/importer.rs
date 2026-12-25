@@ -12,14 +12,20 @@ use std::thread;
 use std::time::SystemTime;
 
 use sounder_core::buffer::AudioBuffer;
+use sounder_dsp::loudness::LoudnessMeter;
 use sounder_engine::{ClipParams, ClipSource, TrackId};
 use sounder_io::disk::DiskStreamer;
 use sounder_io::import::{
     ImportError, ImportOptions, ImportedAudio, ImportedSource, import_audio_file,
+    import_into_memory,
 };
 use sounder_model::ClipModel;
 
+use crate::overview::Peaks;
 use crate::preview_level::PreviewLevel;
+
+/// The longest reference in seconds: 12 minutes. All of it stays in memory.
+pub const MAX_REFERENCE_SECONDS: u32 = 12 * 60;
 
 /// What to do with the result of an import.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +73,8 @@ pub enum ImportKind {
         /// The sample that the try replaces, to measure its loudness, or `None`.
         before: Option<Arc<AudioBuffer>>,
     },
+    /// Keep the audio in memory as the reference of the monitor.
+    Reference,
     /// Keep the audio as the impulse of the convolution reverbs with this file.
     Impulse,
     /// Put the render of a frozen or converted track onto its audio track,
@@ -129,8 +137,39 @@ impl ClipPlacement {
     }
 }
 
+/// A function that reads an audio file.
+type Decode = fn(&Path, &ImportOptions) -> Result<ImportedAudio, ImportError>;
+
+/// What the monitor shows of a reference.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReferenceFacts {
+    /// The integrated loudness in LUFS, or `None` for silence.
+    pub loudness: Option<f32>,
+    /// The overview of the full file.
+    pub peaks: Peaks,
+}
+
+impl ReferenceFacts {
+    /// Measure a buffer as the reference plays it: a mono file on both sides.
+    pub fn measure(buffer: &AudioBuffer) -> Self {
+        // The meter works in place: the other measures need a copy of the file.
+        let mut meter = LoudnessMeter::new(buffer.sample_rate() as f32);
+        for frame in 0..buffer.frames() {
+            let (left, right) = buffer.stereo_frame(frame);
+            meter.process(left, right);
+        }
+        let loudness = meter.loudness().integrated;
+        Self {
+            loudness: loudness.is_finite().then_some(loudness),
+            peaks: Peaks::new(buffer),
+        }
+    }
+}
+
 /// Import `path`, or give the buffer of an earlier import of the file at the
 /// same sample rate that is still in memory.
+///
+/// `decode` reads a file that is not in memory.
 ///
 /// With `measure`, audio in memory comes with its level for a preview. The table
 /// keeps the level with the buffer.
@@ -138,6 +177,7 @@ fn import_shared(
     path: &Path,
     options: &ImportOptions,
     shared: &SharedBuffers,
+    decode: Decode,
     measure: bool,
 ) -> Result<(ImportedAudio, Option<PreviewLevel>), ImportError> {
     // A file system without change times gives `None`: the length still tells most changes.
@@ -171,7 +211,7 @@ fn import_shared(
         };
         return Ok((audio, entry.level));
     }
-    let audio = import_audio_file(path, options)?;
+    let audio = decode(path, options)?;
     let mut level = None;
     if let ImportedSource::Memory(buffer) = &audio.source {
         level = measure.then(|| PreviewLevel::measure(buffer));
@@ -202,6 +242,8 @@ pub struct ImportDone {
     pub level: Option<PreviewLevel>,
     /// The level of the sample `before` of [`ImportKind::Try`].
     pub before_level: Option<PreviewLevel>,
+    /// The facts of the audio of [`ImportKind::Reference`].
+    pub reference: Option<ReferenceFacts>,
 }
 
 /// The key of a decoded file: the path, the engine sample rate in Hz, the
@@ -266,7 +308,12 @@ impl Importer {
 
     /// Start an import in a worker thread. [`Importer::poll`] gives the result.
     pub fn start(&mut self, path: PathBuf, kind: ImportKind, sample_rate: u32) {
-        let options = self.options(sample_rate);
+        let mut options = self.options(sample_rate);
+        let mut decode: Decode = import_audio_file;
+        if kind == ImportKind::Reference {
+            options.stream_threshold = u64::from(MAX_REFERENCE_SECONDS) * u64::from(sample_rate);
+            decode = import_into_memory;
+        }
         let done_tx = self.done_tx.clone();
         let shared = Arc::clone(&self.shared);
         self.pending += 1;
@@ -276,7 +323,7 @@ impl Importer {
                 ImportKind::Try { before, .. } => before.as_deref().map(PreviewLevel::measure),
                 _ => None,
             };
-            let (result, level) = match import_shared(&path, &options, &shared, measure) {
+            let (result, level) = match import_shared(&path, &options, &shared, decode, measure) {
                 Ok((audio, level)) => (Ok(audio), level),
                 Err(error) => (Err(error), None),
             };
@@ -301,6 +348,13 @@ impl Importer {
                 }
                 _ => None,
             };
+            let reference = match (&kind, &result) {
+                (ImportKind::Reference, Ok(audio)) => match &audio.source {
+                    ImportedSource::Memory(buffer) => Some(ReferenceFacts::measure(buffer)),
+                    ImportedSource::Stream(_) => None,
+                },
+                _ => None,
+            };
             // The receiver is gone only when Sounder stops.
             let _ = done_tx.send(ImportDone {
                 kind,
@@ -309,6 +363,7 @@ impl Importer {
                 loop_tempo,
                 level,
                 before_level,
+                reference,
             });
         });
     }

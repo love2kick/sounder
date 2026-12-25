@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use sounder_core::time::{TimeSignature, bar_to_ticks};
 use sounder_engine::{
@@ -65,6 +65,7 @@ mod midi_tools;
 mod mixing;
 pub mod mods;
 mod modulation;
+mod monitor;
 mod notes;
 mod pad_pictures;
 mod patches;
@@ -116,6 +117,7 @@ pub use mixing::{
     rest_project, stem_project,
 };
 pub use modulation::{MAP_AMOUNT, is_bipolar};
+pub use monitor::{DEFAULT_DIM, DIM_LEVELS, LoadedReference, MonitorChoices, REFERENCE_STEP};
 pub use notes::NotePlace;
 pub use patches::PatchOwner;
 pub use play_source::Heard;
@@ -339,6 +341,8 @@ pub struct Controller {
     device_clipboard: Option<DeviceModel>,
     feedback: feedback::Feedback,
     preview: browser::PreviewState,
+    /// What the person hears: "Dim", "Mono", the reference and the listening time.
+    monitor: monitor::MonitorControl,
     /// The browser items that the person or an agent put aside.
     candidates: Candidates,
     /// The sound that a person tries, and its phrase.
@@ -425,6 +429,7 @@ impl Controller {
             device_clipboard: None,
             feedback: feedback::Feedback::default(),
             preview: browser::PreviewState::default(),
+            monitor: monitor::MonitorControl::default(),
             candidates: Candidates::default(),
             trying: None,
             phrase: None,
@@ -464,6 +469,8 @@ impl Controller {
         self.plugins.collect(&[]);
         engine.set_graph(self.compile_graph(rate));
         engine.set_worker_pool(self.pool.clone());
+        // Before the first sample: a new device never plays louder than the old one.
+        engine.set_monitor(self.monitor_state(rate));
 
         // Clips with a different sample rate need a new import. They play when it is ready.
         let wrong_rate = |clip: &ClipModel| clip.sample_rate != rate;
@@ -575,6 +582,7 @@ impl Controller {
         }
         self.handle_warp_results();
         self.preview_tick();
+        self.monitor_tick();
         self.phrase_tick();
         self.autosave_tick();
         self.poll_export();
@@ -1690,7 +1698,11 @@ impl Controller {
         while let Some(status) = audio.engine.pop_status() {
             match status {
                 Status::ResampleStarted(position) => self.timeline.resample_start = Some(position),
-                Status::MasterLoudness(loudness) => self.meters.master_loudness = Some(loudness),
+                Status::MasterLoudness(loudness) => {
+                    self.monitor.note_mix(&loudness);
+                    self.meters.master_loudness = Some(loudness);
+                }
+                Status::Monitor(status) => self.monitor.note_output(status, SystemTime::now()),
                 Status::Block(block) => {
                     self.load.add_block(
                         block.load,
@@ -1840,7 +1852,12 @@ impl Controller {
             loop_tempo,
             level,
             before_level,
+            reference,
         } = done;
+        if kind == ImportKind::Reference {
+            self.finish_reference(path, result, reference);
+            return;
+        }
         if let ImportKind::Try { ticket, .. } = kind {
             self.finish_try_load(ticket, result, (level, before_level));
             return;
@@ -2089,6 +2106,7 @@ impl Controller {
             ImportKind::Sample(..)
             | ImportKind::ReloadSample(..)
             | ImportKind::Preview
+            | ImportKind::Reference
             | ImportKind::Try { .. }
             | ImportKind::Impulse => return,
         };

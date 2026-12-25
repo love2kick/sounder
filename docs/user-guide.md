@@ -606,6 +606,43 @@ through the text. "agent" marks the notes of an AI agent.
   limit is 200 notes, each with at most 500 characters.
 - Undo and redo change no note: an idea stays when you take music back.
 
+### Monitor: Dim, Mono and Ref
+
+The buttons "Dim", "Mono" and "Ref" at the right end of the top bar change only what you hear on the
+outputs 1 and 2. The meters, the project, a recording and an export do not change. All three are off at
+each start.
+
+| Button | Keys       | Function                                                                  |
+|--------|------------|---------------------------------------------------------------------------|
+| Dim    | Ctrl+Alt+Q | The output is 12 dB quieter. Right-click: -6, -12 or -20 dB. Sounder keeps this level. |
+| Mono   | Ctrl+Alt+M | Both sides play the sum of left and right, as a phone does. A sound that gets quiet has a phase problem. |
+| Ref    | Ctrl+Alt+R | You hear a reference (a song that you know) in place of the mix. The next press gives the mix back. |
+
+To compare your mix with a reference:
+
+1. Right-click "Ref". The window "Reference" opens. Click "Choose a file…" and select a WAV, FLAC or MP3
+   file of 1 second to 12 minutes. The window keeps the last 5 files.
+2. Play your song, then press Ctrl+Alt+R. The reference goes on from its last position. Your song goes on
+   without sound. The reference also plays while the song is stopped.
+3. Click the picture of the file to set the position. Left and Right move it by 10 seconds.
+
+- "Match the loudness" (on by default): each time you turn "Ref" on, the reference gets the loudness that the
+  mix had in the last 3 seconds. If the mix did not play yet, it gets -14 LUFS. The gain is never over 0 dB: a
+  quiet reference stays quieter than a loud mix. The line at the bottom shows the values.
+- At its end, the reference starts again from its start.
+- With "Ref" on, you do not hear the metronome, the count-in, the test tone and the notes that you play: they are
+  part of the mix. A preview of the browser sounds on top of the reference.
+- A try of a sound and a recording need the song. They turn "Ref" off, and a message tells it. "Stop all sound"
+  also turns it off.
+- "Dim" and "Mono" also change the reference, the metronome and the previews. They do not change the cue output
+  (outputs 3 and 4).
+- If Sounder cannot read the file, a message tells it and "Ref" goes off.
+
+**Listening time.** Ears get tired, and then a mix gets too loud and too bright. Sounder counts the time with sound.
+A silence of 5 minutes starts the time again. The hint of "Dim" always shows it. After 60 minutes, the time also shows
+next to "Dim", for example "1:12". Nothing else happens. Settings → Audio → "Show the listening time after" sets the
+time (45, 60 or 90 minutes) or "Off".
+
 ### Mappings: MIDI learn and key map
 
 Sounder connects MIDI controllers and computer keys to controls:
@@ -5670,6 +5707,7 @@ Tab "Audio":
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Cue output               | The browser preview plays on the outputs 3 and 4 (headphones), not in the master. The field is the cue volume in dB. The output device needs 4 or more channels: with 2 channels the preview stays in the master. The master strip of the Mixer view shows "Cue" with the volume while the cue output is on. |
 | Browser preview          | "Preview at equal loudness" (on by default): all browser previews have the same loudness (see [Browser](#browser)). Off: each file plays with its own level. |
+| Show the listening time after | After this time with sound and without a break of 5 minutes, the time shows next to "Dim": off, 45, 60 (default) or 90 minutes (see [Monitor](#monitor-dim-mono-and-ref)). |
 
 Tab "MIDI":
 
@@ -5907,6 +5945,9 @@ the focus. Ctrl+Shift+N also works there.
 | F2             | Show or hide the info view.                      |
 | Ctrl+Shift+N   | Park an idea: write a note with the place of your work (see [Notes](#notes)). |
 | F3             | Open or close the window "Notes".                |
+| Ctrl+Alt+Q     | Dim: the output is quieter, or not (see [Monitor](#monitor-dim-mono-and-ref)). |
+| Ctrl+Alt+M     | Mono: hear the sum of left and right, or stereo. |
+| Ctrl+Alt+R     | Hear the reference in place of the mix, or the mix. |
 | Esc            | Stop the wait of MIDI learn or of a key mapping. |
 | Delete         | Remove the selected device (see [Effects and plugins](#9-effects-and-plugins)). Else remove the selected track: in the Arrangement view only when no clip, time range, section or automation point is selected, in the Session view only when no slot is selected. |
 | Ctrl+D, Ctrl+C, Ctrl+V | With a selected device: duplicate, copy, paste the device. |
@@ -6072,6 +6113,10 @@ Session. `<SCENE>` is a scene number from 1:
 | `scenetempo <SCENE> <BPM>\|off`  | The tempo that a launch of the scene sets.                  |
 | `samplewarp <TRACK> on\|off\|<BPM>` | The first sample of a sampler follows the project tempo (on: its tempo from the name, the beat or the length). |
 | `cue on\|off\|<DB>`              | The browser preview plays on the outputs 3 and 4 with a volume in dB. |
+| `dim on\|off\|<DB>`              | Make the output quieter, or set how much (1 to 40 dB). The meters and an export do not change. |
+| `mono on\|off`                  | Hear the sum of left and right on both sides. |
+| `ref <FILE>`                     | Choose a reference: a WAV, FLAC or MP3 file of at most 12 minutes. |
+| `ref on\|off`                   | Hear the reference in place of the mix, at the loudness of the mix. |
 | `scenesig <SCENE> <N/D>\|off`    | The time signature that a launch of the scene sets.         |
 | `scenefollow <SCENE> <A> [B] [CHANCE%] [TIME]\|off` | The follow action of a scene. `A` and `B`: `none`, `stop`, `again`, `previous`, `next`, `first`, `last`, `any`, `other`. `CHANCE%`: the chance of A, for example `75%` (default 100 %). `TIME`: bars (default 1, for example `0.25` or `2`) or `linked`. |
 | `slotfollow <TRACK> <SCENE> <A> [B] [CHANCE%] [TIME]\|off` | The follow action of a slot clip. `linked` is the clip length. |

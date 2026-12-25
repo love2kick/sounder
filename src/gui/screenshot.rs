@@ -178,6 +178,8 @@ pub struct Startup {
     pub swap_pad: Option<(TrackId, usize)>,
     /// Tells if `SOUNDER_AGAIN` asks for an "Again" on the clip of `SOUNDER_CLIP`.
     pub again: bool,
+    /// The minutes of listening and the reference file of `SOUNDER_MONITOR`, or `None`.
+    pub monitor: Option<(u64, Option<PathBuf>)>,
     /// The oscillator (from 0) of `SOUNDER_WAVE_EDITOR`, or `None`.
     pub wave_editor: Option<usize>,
     /// Tells if `SOUNDER_VIEW=clip` asks for the clip of `SOUNDER_CLIP` as a tab.
@@ -206,8 +208,10 @@ impl Startup {
         let patch = std::env::var("SOUNDER_PATCH")
             .ok()
             .and_then(|text| parse_patch(&text));
+        let monitor = std::env::var("SOUNDER_MONITOR").ok();
+        let monitor = monitor.as_deref().and_then(parse_monitor);
         let any = clip.is_some() || play || synth_page.is_some() || browse.is_some();
-        (any || patch.is_some() || swap_pad.is_some()).then_some(Self {
+        (any || monitor.is_some() || patch.is_some() || swap_pad.is_some()).then_some(Self {
             clip,
             play,
             synth_page,
@@ -216,6 +220,7 @@ impl Startup {
             browse,
             swap_pad,
             again: std::env::var_os("SOUNDER_AGAIN").is_some(),
+            monitor,
             wave_editor,
             clip_tab,
             patch,
@@ -261,6 +266,15 @@ impl Startup {
     }
 }
 
+/// Read `72` or `72:/songs/a.wav`: the minutes of listening and the reference file.
+fn parse_monitor(text: &str) -> Option<(u64, Option<PathBuf>)> {
+    let (minutes, file) = match text.split_once(':') {
+        Some((minutes, file)) => (minutes, Some(PathBuf::from(file))),
+        None => (text, None),
+    };
+    Some((minutes.trim().parse().ok()?, file))
+}
+
 /// Write an image as an 8-bit RGBA PNG file.
 fn write_png(path: &Path, image: &ColorImage) -> Result<(), String> {
     let data = encode_png(image)?;
@@ -299,6 +313,16 @@ mod tests {
         assert_eq!(Exit::parse("discard"), Exit::Discard);
         assert_eq!(Exit::parse(" Discard "), Exit::Discard);
         assert_eq!(Exit::parse("1"), Exit::Close);
+    }
+
+    #[test]
+    fn a_monitor_is_minutes_and_a_file() {
+        assert_eq!(parse_monitor("72"), Some((72, None)));
+        assert_eq!(
+            parse_monitor("5:/songs/a:b.wav"),
+            Some((5, Some("/songs/a:b.wav".into())))
+        );
+        assert_eq!(parse_monitor("on"), None);
     }
 
     #[test]

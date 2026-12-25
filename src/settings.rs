@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sounder_plugin::PluginFolders;
 
 use crate::candidates::MAX_CANDIDATES;
+use crate::controller::MonitorChoices;
 
 /// The name of the settings file.
 const FILE_NAME: &str = "settings.ron";
@@ -509,6 +510,15 @@ pub struct Settings {
     pub cue_volume: f32,
     /// Tells if all browser previews play at one loudness.
     pub preview_loudness: bool,
+    /// The level of "Dim" in dB: -6, -12 or -20. The switch itself is off at each start.
+    pub dim_level: f32,
+    /// The last reference files, the newest first. The first one is the reference.
+    pub reference_files: Vec<PathBuf>,
+    /// Tells if the reference gets the loudness of the mix.
+    pub reference_match: bool,
+    /// The minutes of listening after which the top bar shows the time, or `None` for never
+    /// (see [`LISTENING_TIMES`]).
+    pub listening_time_after: Option<u32>,
     /// The folder for cache files, or `None` for a folder in the system temporary folder.
     pub cache_dir: Option<PathBuf>,
     /// The height of the detail area (devices or clip editor) in points for
@@ -663,6 +673,9 @@ pub struct SurfaceSetting {
 /// The default port of the MCP server.
 pub const DEFAULT_AGENT_PORT: u16 = 7_343;
 
+/// The choices of [`Settings::listening_time_after`] in minutes.
+pub const LISTENING_TIMES: [Option<u32>; 4] = [None, Some(45), Some(60), Some(90)];
+
 /// The largest number of items in the recent list of the browser.
 pub const MAX_RECENT: usize = 12;
 
@@ -715,6 +728,10 @@ impl Default for Settings {
             cue_output: false,
             cue_volume: 0.0,
             preview_loudness: true,
+            dim_level: crate::controller::DEFAULT_DIM,
+            reference_files: Vec::new(),
+            reference_match: true,
+            listening_time_after: Some(60),
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             detail_states: Vec::new(),
@@ -789,6 +806,22 @@ impl Settings {
         settings.mixer_strip_width = clamp_strip_width(settings.mixer_strip_width);
         settings.line_light = settings.line_light.checked();
         Ok(settings)
+    }
+
+    /// The choices of the monitor.
+    pub fn monitor_choices(&self) -> MonitorChoices {
+        MonitorChoices {
+            dim_db: self.dim_level,
+            match_loudness: self.reference_match,
+            files: self.reference_files.clone(),
+        }
+    }
+
+    /// Keep the choices of the monitor.
+    pub fn set_monitor_choices(&mut self, choices: &MonitorChoices) {
+        self.dim_level = choices.dim_db;
+        self.reference_match = choices.match_loudness;
+        self.reference_files.clone_from(&choices.files);
     }
 
     /// Put a browser item at the start of the recent list. The list keeps [`MAX_RECENT`] items.
@@ -1297,6 +1330,10 @@ mod tests {
             heard_marks: false,
             show_last_work: false,
             wheel_knobs: false,
+            dim_level: -20.0,
+            reference_files: vec!["/songs/a b.flac".into()],
+            reference_match: false,
+            listening_time_after: None,
             candidates: vec!["sample:/kicks/a.wav".into(), "effect:eq".into()],
             ..Settings::default()
         };
@@ -1307,6 +1344,8 @@ mod tests {
         assert!(old.preview_loudness && old.heard_marks && old.show_last_work && old.wheel_knobs);
         assert!(!old.browser_preview);
         assert!(old.candidates.is_empty());
+        assert_eq!(old.monitor_choices(), MonitorChoices::default());
+        assert_eq!(old.listening_time_after, Some(60));
         assert_eq!(
             (old.browser_search.as_str(), old.browser_selected),
             ("", None)

@@ -299,6 +299,7 @@ impl Controller {
         }
         self.end_clip_overdub();
         self.forget_slot_record(track);
+        self.leave_reference("a recording");
         Ok(())
     }
 

@@ -189,6 +189,7 @@ impl Controller {
             // The line of the grid has its own tempo.
             self.send(Command::NudgeTempo(self.play_tempo()));
         }
+        self.resync_monitor();
         self.send_clock_settings();
         self.keys.engine_restarted();
         self.rebuild_graph();
@@ -228,6 +229,8 @@ impl Controller {
     pub fn stop_all_sound(&mut self) {
         self.read_engine_status();
         self.stop_preview();
+        // An answer never fails for "off".
+        let _ = self.hear_reference(false);
         self.link = EngineLink::default();
         self.settings.playing = false;
         self.record.count_in_beats = 0;

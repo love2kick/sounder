@@ -282,6 +282,12 @@ impl NotesUi {
         });
     }
 
+    /// The place of the button in the last frame.
+    #[cfg(test)]
+    pub fn button_rect(&self) -> Option<Rect> {
+        self.button
+    }
+
     /// Show the button in its fixed cell.
     pub fn button(&mut self, ui: &mut Ui, controller: &Controller) {
         let font = TextStyle::Button.resolve(ui.style());

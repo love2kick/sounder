@@ -61,6 +61,7 @@ mod mod_card;
 mod mod_colors;
 mod mod_kit;
 mod modulators;
+mod monitor;
 mod notes;
 mod palette;
 mod params;
@@ -135,6 +136,7 @@ use info::Hint;
 use keyboard::{ComputerKeyboard, KeyNote};
 use midi::MidiPorts;
 use mixer::{MeterDisplay, MixerUi};
+use monitor::MonitorAction;
 use session::SessionUi;
 use settings::SettingsUi;
 use shortcuts::Shortcut;
@@ -388,6 +390,8 @@ enum DialogTarget {
     Slot(TrackId, usize),
     /// The sample of a sampler track (index 0) or of a drum pad.
     Sample(TrackId, usize),
+    /// The reference of the monitor. `true` also turns "Ref" on.
+    Reference(bool),
     /// The sample of the sampler of a rack chain (track, chain index).
     ChainSample(TrackId, usize),
     /// A folder of samples for the zones of a sampler.
@@ -617,6 +621,8 @@ struct SounderApp {
     show_history: bool,
     /// The notes: the button, the field and the window.
     notes: notes::NotesUi,
+    /// "Dim", "Mono", "Ref" and the window "Reference".
+    monitor: monitor::MonitorUi,
     /// The short message at the bottom right or next to the widget of the action.
     toast: Option<Toast>,
     /// The message that waits for the end of a toast with `hold`.
@@ -662,6 +668,7 @@ struct SounderApp {
 impl SounderApp {
     fn new(mut controller: Controller, mut settings: SettingsUi) -> Self {
         *controller.candidates_mut() = Candidates::new(settings.saved().candidates.clone());
+        controller.set_monitor_choices(settings.saved().monitor_choices());
         // The very first start (no title seen yet) shows no list of changes:
         // the demo and the info line are the welcome.
         let seen = &settings.saved().whats_new_seen;
@@ -744,6 +751,7 @@ impl SounderApp {
             show_mappings: window_from_env("mappings"),
             show_history: window_from_env("history"),
             notes: notes::NotesUi::with_open(window_from_env("notes")),
+            monitor: monitor::MonitorUi::with_open(window_from_env("reference")),
             toast: None,
             next_toast: None,
             last_click: None,
@@ -1049,6 +1057,7 @@ impl SounderApp {
             "Settings" => Some(&mut self.settings.open),
             "Undo history" => Some(&mut self.show_history),
             notes::TITLE => Some(&mut self.notes.open),
+            monitor::TITLE => Some(&mut self.monitor.open),
             "Mappings" => Some(&mut self.show_mappings),
             "MIDI" => Some(&mut self.show_midi),
             _ => None,
@@ -1659,7 +1668,9 @@ impl SounderApp {
         let browser_keys = self.browser.takes_keys() && !self.settings.saved().browser_window;
         key_owner(
             ctx.egui_wants_keyboard_input(),
-            self.window_focus == Some(notes::TITLE),
+            [notes::TITLE, monitor::TITLE]
+                .iter()
+                .any(|title| self.window_focus == Some(title)),
             browser_keys,
             self.editor.takes_keys(),
             self.devices.has_selection(),
@@ -1817,6 +1828,47 @@ impl SounderApp {
         let position = controller.settings().position;
         let stopped = self.notes.stopped_place(marker, position);
         controller.note_place((!grid).then_some(stopped), self.selected_track)
+    }
+
+    /// Run an action for the monitor. Nothing here is an edit of the project.
+    fn change_monitor(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &mut Controller,
+        action: MonitorAction,
+    ) {
+        match action {
+            MonitorAction::Dim(on) => controller.set_dim(on),
+            MonitorAction::DimLevel(db) => controller.set_dim_db(db),
+            MonitorAction::Mono(on) => controller.set_mono(on),
+            MonitorAction::Reference(true) if controller.reference_file().is_none() => {
+                self.open_file_dialog(ctx, DialogTarget::Reference(true));
+            }
+            MonitorAction::Reference(on) => {
+                if let Err(text) = controller.hear_reference(on) {
+                    self.add_notice(Notice {
+                        kind: NoticeKind::Info,
+                        text,
+                    });
+                }
+            }
+            MonitorAction::ChooseFile => {
+                self.open_file_dialog(ctx, DialogTarget::Reference(false));
+            }
+            MonitorAction::File(path) => controller.choose_reference(path),
+            MonitorAction::Load => controller.load_reference(),
+            MonitorAction::Seek(seconds) => controller.seek_reference(seconds),
+            MonitorAction::Match(on) => controller.set_reference_match(on),
+        }
+    }
+
+    /// Keep the choices of the monitor in the settings after a change, also from the
+    /// console line of the palette or from a file that loaded.
+    fn keep_monitor_choices(&mut self, controller: &Controller) {
+        let choices = controller.monitor_choices();
+        if *choices != self.settings.saved().monitor_choices() {
+            self.update_settings(|s| s.set_monitor_choices(choices));
+        }
     }
 
     /// Run an action for the notes of the project.
@@ -1986,6 +2038,11 @@ impl SounderApp {
                     }
                     .map(|file| vec![file])
                 }
+                DialogTarget::Reference(_) => rfd::FileDialog::new()
+                    .add_filter("Songs", &["wav", "flac", "mp3"])
+                    .set_title("Choose a reference song")
+                    .pick_file()
+                    .map(|file| vec![file]),
                 DialogTarget::Tracks => dialog.set_title("Load audio and MIDI files").pick_files(),
                 DialogTarget::ArrangementMidi => rfd::FileDialog::new()
                     .add_filter("MIDI file", &crate::midi_file::EXTENSIONS)
@@ -2082,6 +2139,13 @@ impl SounderApp {
             }
             DialogTarget::Sample(track, index) => {
                 actions.push(Action::LoadSample(first, track, index));
+                Ok(())
+            }
+            DialogTarget::Reference(hear) => {
+                actions.push(Action::Listen(MonitorAction::File(first)));
+                if hear {
+                    actions.push(Action::Listen(MonitorAction::Reference(true)));
+                }
                 Ok(())
             }
             DialogTarget::ChainSample(track, chain) => {
@@ -3057,6 +3121,14 @@ impl SounderApp {
             Shortcut::History => self.show_history = !self.show_history,
             Shortcut::ParkNote => self.notes.park(ctx, self.work_place(controller)),
             Shortcut::Notes => self.notes.open = !self.notes.open,
+            Shortcut::Dim => actions.push(Action::Listen(MonitorAction::Dim(!controller.dim()))),
+            Shortcut::Mono => {
+                actions.push(Action::Listen(MonitorAction::Mono(!controller.mono())));
+            }
+            Shortcut::Reference => {
+                let on = !controller.hears_reference();
+                actions.push(Action::Listen(MonitorAction::Reference(on)));
+            }
             Shortcut::AgentPanel => {
                 if self.tabs.contains(ViewTab::Agent) {
                     self.activate_tab(controller, ViewTab::Agent);
@@ -3664,12 +3736,13 @@ impl SounderApp {
 }
 
 /// The titles of the floating windows that Escape closes.
-const FLOATING_WINDOWS: [&str; 7] = [
+const FLOATING_WINDOWS: [&str; 8] = [
     "Help",
     "Messages",
     "Settings",
     "Undo history",
     notes::TITLE,
+    monitor::TITLE,
     "Mappings",
     "MIDI",
 ];
@@ -3929,6 +4002,7 @@ impl eframe::App for SounderApp {
             self.save_browser();
         }
         self.keep_candidates(&controller);
+        self.keep_monitor_choices(&controller);
 
         self.watch_close_and_title(&ctx, &mut controller);
         // A removed track (also by undo) is not selected.
@@ -3965,6 +4039,10 @@ impl eframe::App for SounderApp {
             if self.window_focus == Some(notes::TITLE) {
                 // Before the shortcuts: Space sets a note to done and starts no song.
                 self.notes.take_window_keys(&ctx, &controller, &mut actions);
+            }
+            if self.window_focus == Some(monitor::TITLE) {
+                self.monitor
+                    .take_window_keys(&ctx, &controller, &mut actions);
             }
             // Mapped keys and a waiting key mapping get the keys before the
             // shortcuts and the piano.
@@ -4036,6 +4114,8 @@ impl eframe::App for SounderApp {
                 view_choice = view_menu(ui, zoom, (fullscreen, detail_shown, light));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.notes.button(ui, &controller);
+                    self.monitor
+                        .buttons(ui, &controller, self.settings.saved(), &mut actions);
                     engine_load::show(ui, &controller, &mut self.engine_load, &mut actions);
                 });
             }) {
@@ -4102,6 +4182,13 @@ impl eframe::App for SounderApp {
                 self.again
                     .keep(again::Repeat::notes(clip_editor::NoteCommand::OCTAVE_UP));
                 self.run_again(&ctx, &mut controller, false);
+            }
+            if let Some((minutes, file)) = &startup.monitor {
+                controller.listen_for(*minutes);
+                controller.set_dim(true);
+                if let Some(file) = file {
+                    controller.choose_reference(file.clone());
+                }
             }
             if let Some(text) = &startup.browse {
                 let search = text.strip_suffix(":try");
@@ -4448,6 +4535,7 @@ impl eframe::App for SounderApp {
         let last = self.settings.saved().show_last_work;
         self.notes
             .window(&ctx, &controller, here, (last, keys), &mut actions);
+        self.monitor.window(&ctx, &controller, &mut actions);
         // The info view of the next frame: the text of the control under the
         // pointer, or the part of the window under the pointer.
         self.info_text = info::take(&ctx);
@@ -5008,6 +5096,10 @@ impl eframe::App for SounderApp {
                     self.change_notes(&ctx, &mut controller, action);
                     continue;
                 }
+                Action::Listen(step) => {
+                    self.change_monitor(&ctx, &mut controller, step);
+                    continue;
+                }
                 Action::FavoriteItem(key) => {
                     self.update_settings(move |s| s.toggle_favorite(key.clone()));
                     continue;
@@ -5155,7 +5247,9 @@ impl eframe::App for SounderApp {
         let falling = self.meters_move();
         // The light of the lines fades after a stop, and a count-in moves it.
         let glowing = self.light.is_fading() || counts_in;
-        let busy = controller.has_queued_actions() || self.dialog.is_some();
+        // The position of the reference moves in its open window.
+        let reference = self.monitor.open && controller.hears_reference();
+        let busy = controller.has_queued_actions() || self.dialog.is_some() || reference;
         // The paint of eframe comes after this code: the paint of the last
         // frame is the best guess for the paint of this frame.
         let ui_time = now.elapsed();

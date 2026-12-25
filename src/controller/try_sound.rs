@@ -306,6 +306,7 @@ impl Controller {
                 return Err(format!("{} is no instrument.", self.item_name(item)));
             }
         }
+        self.leave_reference("a try");
         if self.trying.as_ref().is_some_and(|t| t.request == request) {
             // The track has the sound: only the phrase plays again.
             self.end_phrase();

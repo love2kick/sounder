@@ -20,8 +20,8 @@ use sounder_io::midi::MidiPort;
 use crate::controller::{Controller, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
 use crate::settings::{
-    LineLight, MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, StartWith, SurfaceKind, SurfaceSetting,
-    Theme, clamp_zoom, suggested_threads,
+    LISTENING_TIMES, LineLight, MAX_THREADS, SIDE_BY_SIDE_WIDTH, Settings, StartWith, SurfaceKind,
+    SurfaceSetting, Theme, clamp_zoom, suggested_threads,
 };
 use sounder_model::PluginFormat;
 
@@ -344,6 +344,7 @@ impl SettingsUi {
                 draft.cue_output = new.cue_output;
                 draft.cue_volume = new.cue_volume;
                 draft.preview_loudness = new.preview_loudness;
+                draft.listening_time_after = new.listening_time_after;
             }
             Tab::Midi => {
                 draft.midi_inputs = new.midi_inputs;
@@ -612,6 +613,29 @@ impl SettingsUi {
                 "On: Sounder makes quiet files louder and loud files quieter, only for the \
                  preview. Off: each file plays with its own level.",
             );
+            ui.end_row();
+
+            ui.label("Show the listening time after");
+            let name = |after: Option<u32>| {
+                after.map_or_else(|| "Off".to_owned(), |minutes| format!("{minutes} minutes"))
+            };
+            ComboBox::from_id_salt("settings-listening")
+                .selected_text(name(self.draft.listening_time_after))
+                .show_ui(ui, |ui| {
+                    for after in LISTENING_TIMES {
+                        ui.selectable_value(
+                            &mut self.draft.listening_time_after,
+                            after,
+                            name(after),
+                        );
+                    }
+                })
+                .response
+                .hint(
+                    "After this time with sound, without a break of 5 minutes, the time shows \
+                     next to \"Dim\". Nothing else happens. The hint of \"Dim\" always has the \
+                     time.",
+                );
             ui.end_row();
         });
     }

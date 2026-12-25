@@ -57,6 +57,8 @@ The documentation uses these terms. Each term has one meaning.
 | Send       | A part of the track signal that goes to a return track.                 |
 | Pre-fader  | Before the volume, pan, mute and solo of a channel.                     |
 | Post-fader | After the volume, pan, mute and solo of a channel.                      |
+| Monitor (output) | The last stage before the outputs 1 and 2: "Dim", "Mono" and "Ref". It changes only what the person hears. Do not confuse it with the input monitoring of a track. |
+| Reference  | A known song that the person hears in place of the mix, to compare. |
 | Note (text) | An idea or an open point in the project, with a place in the song. The window "Notes" shows the text notes. Do not confuse it with a MIDI note. |
 | Latency    | The delay of a device in frames.                                        |
 | Band       | A part of the frequency range that a device processes on its own. The bands of the Distortion have numbers, from the low to the high frequencies. |

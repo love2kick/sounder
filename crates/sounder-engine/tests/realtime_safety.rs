@@ -17,8 +17,8 @@ use sounder_dsp::effects::{compressor, distortion, echo, eq, reverb};
 use sounder_dsp::param::defaults;
 use sounder_engine::{
     ChannelParam, ChannelTarget, ClipParams, ClipSource, Command, DeviceKind, Engine,
-    EngineSettings, LaunchMode, LoopRange, Quantization, Status, TrackId, WorkerPool, compile,
-    device_params,
+    EngineSettings, LaunchMode, LoopRange, Quantization, Reference, Status, TrackId, WorkerPool,
+    compile, device_params,
 };
 use sounder_model::{AutomationTarget, ClipModel, Project, SlotClip, SlotModel, TimelineContent};
 
@@ -68,12 +68,34 @@ fn process_does_not_allocate() {
     // The preview keeps a reference here, so the engine never frees the buffer.
     let preview = Arc::new(AudioBuffer::new(48_000, vec![vec![0.5; 40_000]]));
 
+    let references =
+        [40_000, 12_000].map(|n| Arc::new(AudioBuffer::new(48_000, vec![vec![0.4; n]])));
+
     let mut graphs_sent = 0;
     for i in 0..200 {
         if i % 7 == 0 {
             // A walk through a list: a new preview before the last one ends.
             let sound = (i % 35 != 0).then(|| (Arc::clone(&preview), i as f32 / 200.0));
             handle.send(Command::Preview(sound)).unwrap();
+        }
+        // The monitor stage: each block of 512 frames comes inside a fade of the last one.
+        let (gain, mono) = (0.25 + (i % 3) as f32 * 0.25, i % 5 == 0);
+        handle.send(Command::SetOutput { gain, mono }).unwrap();
+        let heard = (i % 11 != 0).then_some(gain);
+        handle.send(Command::HearReference(heard)).unwrap();
+        if i % 9 == 0 {
+            // A new file while the last one can still fade out: the end of the short one
+            // comes too.
+            let buffer = Arc::clone(&references[i / 9 % 2]);
+            let (frame, gain) = (i * 100, 0.5);
+            let reference = Reference {
+                buffer,
+                frame,
+                gain,
+            };
+            handle.send(Command::SetReference(reference)).unwrap();
+        } else if i % 4 == 0 {
+            handle.send(Command::SeekReference(i * 150)).unwrap();
         }
         handle
             .send(Command::SetFrequency(200.0 + i as f32))

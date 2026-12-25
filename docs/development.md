@@ -214,7 +214,7 @@ the question and loses the changes. `SOUNDER_VIEW=arrangement`
 `SOUNDER_CLIP` opens that clip as a view tab. `SOUNDER_WINDOWS=mappings,history`
 opens these windows at the start. The window names are `mappings`, `history`,
 `help`, `whats_new`, `palette`, `settings`, `agent` (the agent panel),
-`notes` and `messages`. `settings:plugins` opens the Settings window with this tab (the tab
+`notes`, `reference` and `messages`. `settings:plugins` opens the Settings window with this tab (the tab
 names are in lower case). `large:3` opens the large view of device 3.
 `SOUNDER_WINDOW_SIZE=1920x1080` sets the start size of the window in points
 (each side 320 to 8000), for screenshots of other sizes. It wins over the
@@ -231,6 +231,8 @@ result is selected, as Enter in the search does. `air pad:try` also starts its p
 result goes on the pad as a try.
 `SOUNDER_AGAIN=1` with `SOUNDER_CLIP=timeline` runs "Again" with "Octave up" on this clip, for its status text and its
 row in the palette.
+`SOUNDER_MONITOR=72:/songs/a.wav` turns "Dim" on, sets the listening time to 72 minutes and loads this reference
+file. The file is optional.
 `SOUNDER_AUTOMATION=3:cutoff` opens "Add automation" for the third track with this text
 in the search, in the Arrangement view. `3:cutoff:add` adds the first result.
 `SOUNDER_ADD_INSTRUMENT=3:pad` opens "Add instrument" for the third track with this text

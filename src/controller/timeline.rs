@@ -1294,6 +1294,7 @@ impl Controller {
     /// Start the capture of the session clips: the clips that play now, from
     /// the position of the transport.
     pub(super) fn start_capture(&mut self) {
+        self.leave_reference("a recording");
         self.timeline.recording = true;
         self.timeline.capture.clear();
         // From now on the song position is the position of the transport.

@@ -140,6 +140,7 @@ fn run() -> anyhow::Result<()> {
     controller.set_cue(settings.cue_output.then_some(settings.cue_volume));
     controller.set_preview_loudness(settings.preview_loudness);
     if !window {
+        controller.set_monitor_choices(saved.monitor_choices());
         // The window puts the list of its settings into the controller itself.
         *controller.candidates_mut() =
             candidates::Candidates::in_file(saved.candidates.clone(), settings_path.clone());

@@ -101,6 +101,10 @@ pub enum ImportError {
     /// The file has no audio frames.
     #[error("the file has no audio")]
     Empty,
+    /// The file is longer than the threshold and must not stream
+    /// (see [`import_into_memory`]).
+    #[error("the file is too long")]
+    TooLong,
     /// The sample rate conversion failed.
     #[error(transparent)]
     Resample(#[from] ResampleFailure),
@@ -115,6 +119,28 @@ pub enum ImportError {
 pub fn import_audio_file(
     path: &Path,
     options: &ImportOptions,
+) -> Result<ImportedAudio, ImportError> {
+    import(path, options, true)
+}
+
+/// Import an audio file like [`import_audio_file`], but only into memory. A file over
+/// the threshold gives [`ImportError::TooLong`] and writes no cache file.
+///
+/// # Errors
+///
+/// Gives an error if the file cannot be read or decoded, or if it is too long.
+pub fn import_into_memory(
+    path: &Path,
+    options: &ImportOptions,
+) -> Result<ImportedAudio, ImportError> {
+    import(path, options, false)
+}
+
+/// Import an audio file. `to_disk` tells if a long file can go into a cache file.
+fn import(
+    path: &Path,
+    options: &ImportOptions,
+    to_disk: bool,
 ) -> Result<ImportedAudio, ImportError> {
     let source = File::open(path)?;
     let mut hint = Hint::new();
@@ -145,6 +171,9 @@ pub fn import_audio_file(
     {
         let cache_path = cache_file_path(path, options, channels)?;
         if let Some(imported) = open_cache_file(&cache_path, channels, options)? {
+            if !to_disk && matches!(imported.source, ImportedSource::Stream(_)) {
+                return Err(ImportError::TooLong);
+            }
             return Ok(imported);
         }
     }
@@ -186,7 +215,7 @@ pub fn import_audio_file(
             None => {
                 let channels = planar.len().clamp(1, MAX_CHANNELS);
                 let cache_path = cache_file_path(path, options, channels)?;
-                pipeline.insert(Pipeline::new(rate, channels, cache_path, options)?)
+                pipeline.insert(Pipeline::new(rate, channels, cache_path, options, to_disk)?)
             }
         };
         let slices: Vec<&[f32]> = planar
@@ -195,6 +224,9 @@ pub fn import_audio_file(
             .map(|channel| &channel[..frames])
             .collect();
         pipeline.push(&slices)?;
+        if !to_disk && pipeline.sink.is_over() {
+            return Err(ImportError::TooLong);
+        }
     }
 
     let pipeline = pipeline.ok_or(ImportError::Empty)?;
@@ -214,6 +246,7 @@ impl Pipeline {
         channels: usize,
         cache_path: PathBuf,
         options: &ImportOptions,
+        to_disk: bool,
     ) -> Result<Self, ImportError> {
         let resampler = (source_rate != options.sample_rate)
             .then(|| StreamResampler::new(source_rate, options.sample_rate, channels))
@@ -221,7 +254,7 @@ impl Pipeline {
         Ok(Self {
             source_rate,
             resampler,
-            sink: Sink::new(channels, cache_path, options),
+            sink: Sink::new(channels, cache_path, options, to_disk),
         })
     }
 
@@ -238,6 +271,9 @@ impl Pipeline {
             let sink = &mut self.sink;
             resampler.finish(&mut |data, frames| sink.write(data, frames))?;
         }
+        if !self.sink.to_disk && self.sink.is_over() {
+            return Err(ImportError::TooLong);
+        }
         let mut imported = self.sink.finish()?;
         imported.source_rate = Some(self.source_rate);
         Ok(imported)
@@ -246,6 +282,8 @@ impl Pipeline {
 
 /// Collects the converted audio in memory. After the threshold, it moves to a cache file.
 struct Sink {
+    /// Tells if the audio can go to a cache file.
+    to_disk: bool,
     channels: usize,
     sample_rate: u32,
     threshold: u64,
@@ -257,8 +295,9 @@ struct Sink {
 }
 
 impl Sink {
-    fn new(channels: usize, cache_path: PathBuf, options: &ImportOptions) -> Self {
+    fn new(channels: usize, cache_path: PathBuf, options: &ImportOptions, to_disk: bool) -> Self {
         Self {
+            to_disk,
             channels,
             sample_rate: options.sample_rate,
             threshold: options.stream_threshold,
@@ -271,7 +310,7 @@ impl Sink {
     }
 
     fn write<C: AsRef<[f32]>>(&mut self, data: &[C], frames: usize) -> Result<(), ImportError> {
-        if self.file.is_none() && self.frames + frames as u64 > self.threshold {
+        if self.to_disk && self.file.is_none() && self.frames + frames as u64 > self.threshold {
             self.move_to_file()?;
         }
         match &mut self.file {
@@ -286,6 +325,11 @@ impl Sink {
         }
         self.frames += frames as u64;
         Ok(())
+    }
+
+    /// Tell if the audio is longer than the threshold.
+    fn is_over(&self) -> bool {
+        self.frames > self.threshold
     }
 
     /// Start the cache file and move the audio from memory into it.
@@ -629,5 +673,28 @@ pub(crate) mod tests {
                 assert!(audio.frames > 0, "{name}");
             }
         }
+    }
+
+    /// Phase 196: a reference stays in memory. A longer file fails, writes nothing, and
+    /// does not use the cache file of another import.
+    #[test]
+    fn an_import_into_memory_never_streams() {
+        let dir = test_dir("memory-only");
+        let path = write_sine_wav(&dir, 44_100, 2, 44_100);
+        let options = |stream_threshold| ImportOptions {
+            sample_rate: 48_000,
+            cache_dir: dir.join("cache"),
+            stream_threshold,
+        };
+        let audio = import_into_memory(&path, &options(48_010)).unwrap();
+        assert!(matches!(audio.source, ImportedSource::Memory(_)));
+        assert_eq!((audio.sample_rate, audio.channels), (48_000, 2));
+        let error = import_into_memory(&path, &options(20_000)).unwrap_err();
+        assert!(matches!(error, ImportError::TooLong));
+        assert!(!dir.join("cache").exists());
+        import_audio_file(&path, &options(20_000)).unwrap();
+        let error = import_into_memory(&path, &options(20_000)).unwrap_err();
+        assert!(matches!(error, ImportError::TooLong));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

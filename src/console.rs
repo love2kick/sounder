@@ -280,6 +280,11 @@ Racks (RACK is a rack device, for example `d3`, or a track with an instrument ra
   padmute <TRACK> <PAD> on|off   Mute or unmute a drum pad (1 to 16). `mixer` shows the pads.
   padsolo <TRACK> <PAD> on|off   Solo a drum pad: only the pads with a solo play.
   padclear <TRACK>    Turn off all mutes and solos of the drum pads of a track.
+Listening (changes only what you hear, not the meters, the project or an export):
+  dim on|off|<DB>     Make the output quieter, or set how much: 1 to 40 dB (12 at the start).
+  mono on|off         Hear the sum of left and right on both sides.
+  ref <FILE>          Choose a reference: a WAV, FLAC or MP3 file of at most 12 minutes.
+  ref on|off          Hear the reference in place of the mix, at the loudness of the mix.
 Browser (N is a number from `browse`):
   browse [WORDS]      Show the instruments, effects, plugins, presets, kits and samples that contain the words.
   additem <N> <TRACK>|new  Put entry N on a track (or on a new track): add, load or replace.
@@ -822,6 +827,16 @@ pub enum ConsoleCommand {
     SampleWarpOn(TrackId),
     /// Turn the cue output on with a volume in dB, or off (`None`).
     Cue(Option<f32>),
+    /// Turn "Dim" on or off.
+    Dim(bool),
+    /// Set the level of "Dim" in dB (under 0) and turn it on.
+    DimLevel(f32),
+    /// Turn "Mono" on or off.
+    Mono(bool),
+    /// Choose the reference file.
+    ReferenceFile(PathBuf),
+    /// Play the reference in place of the mix, or the mix.
+    Reference(bool),
     /// Set the time signature of a scene, or none.
     SceneSignature(usize, Option<TimeSignature>),
     /// Set the follow action of a scene, or none.
@@ -1157,6 +1172,14 @@ fn parse_project_command(line: &str) -> Option<Result<ConsoleCommand, String>> {
                 Ok(make(PathBuf::from(path)))
             });
         }
+    }
+    if let Some(rest) = path_after(line, "ref") {
+        return Some(match rest.as_str() {
+            "on" => Ok(ConsoleCommand::Reference(true)),
+            "off" => Ok(ConsoleCommand::Reference(false)),
+            "" => Err("Type `ref <FILE>`, `ref on` or `ref off`.".into()),
+            path => Ok(ConsoleCommand::ReferenceFile(PathBuf::from(path))),
+        });
     }
     // `note 60 100` plays a note of the keyboard: a text note has a word that is no number.
     if let Some(rest) = line.trim_start().strip_prefix("note ")
@@ -1929,6 +1952,17 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("samplewarp", [track, bpm]) => {
             ConsoleCommand::SampleWarp(parse_track(track)?, Some(parse_tempo(bpm)?))
         }
+        ("dim", ["on"]) => ConsoleCommand::Dim(true),
+        ("dim", ["off"]) => ConsoleCommand::Dim(false),
+        ("dim", [db]) => {
+            let db: f32 = parse_number(db.trim_end_matches("dB"))?;
+            if !(1.0..=40.0).contains(&db.abs()) {
+                return Err("Type `dim <DB>` with 1 to 40, for example `dim 12`.".into());
+            }
+            ConsoleCommand::DimLevel(-db.abs())
+        }
+        ("mono", ["on"]) => ConsoleCommand::Mono(true),
+        ("mono", ["off"]) => ConsoleCommand::Mono(false),
         ("cue", ["off"]) => ConsoleCommand::Cue(None),
         ("cue", ["on"]) => ConsoleCommand::Cue(Some(0.0)),
         ("cue", [db]) => ConsoleCommand::Cue(Some(parse_number(db.trim_end_matches("dB"))?)),
@@ -2186,7 +2220,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
             | "selscene" | "insertscene" | "dupscene" | "movescene" | "removescene"
             | "renamescene" | "capture" | "scenes" | "scenelength" | "scenerepeats" | "playlines" | "tosong" | "sectiontoscene" | "scenetempo" | "scenesig" | "scenefollow"
-            | "samplewarp" | "cue"
+            | "samplewarp" | "cue" | "dim" | "mono"
             | "slotfollow" | "slotgrid" | "slotlegato" | "slotvelocity" | "copyslot"
             | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
             | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff" | "notedone" | "notedel"
@@ -4712,6 +4746,19 @@ mod tests {
         );
         assert_eq!(parse("cue -6"), Ok(Some(C::Cue(Some(-6.0)))));
         assert_eq!(parse("cue off"), Ok(Some(C::Cue(None))));
+        assert_eq!(parse("dim on"), Ok(Some(C::Dim(true))));
+        assert_eq!(parse("dim 20"), Ok(Some(C::DimLevel(-20.0))));
+        assert_eq!(parse("dim -6dB"), Ok(Some(C::DimLevel(-6.0))));
+        assert_eq!(parse("mono off"), Ok(Some(C::Mono(false))));
+        assert_eq!(parse("ref on"), Ok(Some(C::Reference(true))));
+        let song = PathBuf::from("/songs/a b.flac");
+        assert_eq!(
+            parse("ref \"/songs/a b.flac\""),
+            Ok(Some(C::ReferenceFile(song)))
+        );
+        for wrong in ["dim", "dim 0", "dim 90", "dim NaN", "mono", "ref"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
         assert_eq!(
             parse("scenetempo 1 90"),
             Ok(Some(C::SceneTempo(0, Some(90.0))))

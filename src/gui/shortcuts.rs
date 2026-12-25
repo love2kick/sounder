@@ -124,6 +124,12 @@ pub enum Shortcut {
     ParkNote,
     /// Open or close the window "Notes".
     Notes,
+    /// Make the output quieter, or not.
+    Dim,
+    /// Play the sum of left and right on both sides, or not.
+    Mono,
+    /// Play the reference in place of the mix, or the mix.
+    Reference,
     /// Open the command palette.
     Palette,
     /// Show or hide the agent panel.
@@ -205,6 +211,13 @@ pub const GLOBAL: &[Binding] = &[
         "Go to the start",
     ),
     bind(
+        CMD_ALT,
+        Key::R,
+        Shortcut::Reference,
+        "Ctrl+Alt+R",
+        "Reference: hear a known song in place of the mix, or the mix",
+    ),
+    bind(
         CMD_SHIFT,
         Key::R,
         Shortcut::Export,
@@ -266,6 +279,20 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::KeysInScale,
         "Ctrl+Alt+K",
         "Keys in scale: the computer keys play only the notes of the project scale, or a piano",
+    ),
+    bind(
+        CMD_ALT,
+        Key::Q,
+        Shortcut::Dim,
+        "Ctrl+Alt+Q",
+        "Dim: the output is quieter, or not. The export does not change",
+    ),
+    bind(
+        CMD_ALT,
+        Key::M,
+        Shortcut::Mono,
+        "Ctrl+Alt+M",
+        "Mono: hear the sum of left and right on both sides, or stereo",
     ),
     bind(
         CMD_SHIFT,
@@ -1071,12 +1098,14 @@ pub fn listed() -> impl Iterator<Item = &'static Binding> {
 ///
 /// The keys of each pressed shortcut are consumed, so a view does not use them
 /// again. The shortcuts with the keys in `skip` stay for a view.
-/// A held key of "Again" runs its command once.
+/// A held key of "Again" or of the monitor (Ctrl+Alt+Q, M and R) works once.
 pub fn pressed(input: &mut InputState, skip: &[(Modifiers, Key)]) -> Vec<Shortcut> {
     input.events.retain(|event| {
         let again = matches!(event, Event::Key { key: Key::F4, repeat: true, modifiers, .. }
             if !modifiers.any() || modifiers.shift_only());
-        !again
+        let monitor = matches!(event, Event::Key { key: Key::Q | Key::M | Key::R, repeat: true, modifiers, .. }
+            if modifiers.command && modifiers.alt);
+        !(again || monitor)
     });
     GLOBAL
         .iter()
@@ -1241,6 +1270,9 @@ mod tests {
             Shortcut::History,
             Shortcut::ParkNote,
             Shortcut::Notes,
+            Shortcut::Dim,
+            Shortcut::Mono,
+            Shortcut::Reference,
             Shortcut::Palette,
             Shortcut::AgentPanel,
             Shortcut::FullScreen,

@@ -1293,6 +1293,23 @@ until the next graph.
   (`clip_editor::NoteCommand`), so F4 runs them with the same grid and amounts.
 - The desktop takes some keys before the window gets them (Ctrl+Alt with an arrow, L, T, D and more). The test
   `no_shortcut_has_keys_of_the_desktop` refuses them.
+- The monitor (phase 196, `crates/sounder-engine/src/monitor.rs`) is the last stage before the outputs 1 and 2: "Dim"
+  (a gain), "Mono" and the reference. `Engine::process_at` runs it after the limiter of the output. The meters, the
+  loudness meter, the resampler and the peak of the block read the mix before it. An export, the stems, a freeze and
+  the render tools make their own `Engine` and never set the monitor, so it changes no sample of them. The outputs 3 and
+  4 (cue) have no monitor.
+- Each change of the monitor has a ramp: 20 ms for "Dim" and "Mono", 30 ms for "Ref", for a new position, for a new
+  file and for the loop at the end of the file, 0.3 s for a new gain of a reference that sounds. A new position or file
+  during a fade waits for its end. `Engine::set_monitor` gives the state to a new engine before the stream starts,
+  so a change of the device makes no loud block.
+- `src/controller/monitor.rs` owns the switches, the reference and the listening time. The import thread reads the file
+  into memory and measures its loudness and its overview (`ImportKind::Reference`). The controller keeps each
+  buffer until the engine lets it go (`monitor_tick`), so the audio thread frees nothing. A new device
+  sample rate loads the file again.
+- The gain of the reference is the last short-term loudness of the mix less the integrated loudness of the file, never
+  over 0 dB (`reference_gain`). A mix under -50 LUFS does not change the last value.
+- A try and a recording call `leave_reference`: they need the song. The settings keep `dim_level`, `reference_files`,
+  `reference_match` and `listening_time_after`, not the switches.
 - The cue output (phase 77): with `Command::SetCue(Some(gain))` and an output
   device of 4 or more channels, the engine writes the preview to channels 3 and
   4 with the cue gain and not into the master. With 2 channels, or with the cue
@@ -2095,6 +2112,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/track_place.rs` | The place and the group of a new track |
 | `src/controller/try_sound.rs` | A try: hear a sound in the song, then keep it or drop it |
+| `src/controller/monitor.rs` | "Dim", "Mono", the reference and the listening time |
 | `src/controller/notes.rs` | The text notes of the project and the names of the last edits |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
@@ -2127,6 +2145,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/synth_panel.rs` | Panel of the synth: pages, pictures, modulation rings and badges, matrix table, scope, preset header with A/B compare |
 | `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
 | `src/gui/again.rs`    | "Again": the last command for another clip, track or device |
+| `src/gui/monitor.rs`  | The buttons "Dim", "Mono" and "Ref", the listening time and the window "Reference" |
 | `src/gui/notes.rs`    | The button, the field and the window of the text notes |
 | `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |

@@ -24,6 +24,7 @@ use crate::midi::{
 };
 use crate::midi_clock::{ClockOut, ClockSettings};
 use crate::mixer::{ChannelParam, MeterLevels};
+use crate::monitor::{Monitor as MonitorStage, MonitorState, MonitorStatus, Reference};
 use crate::preview::Preview;
 use crate::resample::{ResampleSet, Resampler};
 use crate::scenes::{
@@ -293,6 +294,23 @@ pub enum Command {
     /// the cue output on and an output device of 4 or more channels, the
     /// preview plays on channels 3 and 4, not in the master.
     SetCue(Option<f32>),
+    /// Set what the person hears on the outputs 1 and 2 after the master: a gain from
+    /// 0 to 1 ("Dim") and the sum of left and right on both sides ("Mono"). The meters
+    /// and the recordings do not change.
+    SetOutput {
+        /// The gain.
+        gain: f32,
+        /// Tells if the mono sum is on.
+        mono: bool,
+    },
+    /// Use another reference, or the same one from another frame. It sounds only after
+    /// [`Command::HearReference`].
+    SetReference(Reference),
+    /// Go to a frame of the reference.
+    SeekReference(usize),
+    /// Play the reference with a gain of at most 1 in place of the mix, or the mix
+    /// (`None`). Without a reference the mix plays.
+    HearReference(Option<f32>),
 }
 
 /// A status message from the engine to the UI thread.
@@ -332,6 +350,8 @@ pub enum Status {
     /// The loudness of the master output over the last meter interval. The
     /// meter runs while the transport plays and starts again at each play start.
     MasterLoudness(Loudness),
+    /// What the person heard over the last meter interval, after the monitor stage.
+    Monitor(MonitorStatus),
 }
 
 /// The hits of the drum machine of a track in one graph block (at most
@@ -611,6 +631,8 @@ pub struct Engine {
     preview: Preview,
     /// The gain of the cue output (channels 3 and 4), or `None` for off.
     cue: Option<f32>,
+    /// What the person hears: the last stage before the outputs 1 and 2.
+    monitor: MonitorStage,
     graph: Box<RenderGraph>,
     limiter: Limiter,
     limiter_enabled: bool,
@@ -716,6 +738,7 @@ impl Engine {
             tempo_news: false,
             preview: Preview::new(f64::from(sample_rate)),
             cue: None,
+            monitor: MonitorStage::new(sample_rate),
             graph: RenderGraph::empty(sample_rate as u32),
             limiter: Limiter::new(sample_rate, DEFAULT_CEILING),
             limiter_enabled: true,
@@ -827,6 +850,13 @@ impl Engine {
         self.limiter_enabled = enabled;
     }
 
+    /// Start with this state of the monitor stage, without a ramp: the first sample
+    /// already has it. Call this before the engine goes to the audio thread. The
+    /// offline render never calls it.
+    pub fn set_monitor(&mut self, state: MonitorState) {
+        self.monitor.start_with(state);
+    }
+
     /// The current render graph.
     pub fn graph(&self) -> &RenderGraph {
         &self.graph
@@ -842,7 +872,7 @@ impl Engine {
     ///
     /// The engine first applies all commands in the queue. Then it processes
     /// the render graph, adds the metronome and the test tone, and sends the
-    /// result through the output limiter. Channel 1 gets the left side,
+    /// result through the output limiter and the monitor stage. Channel 1 gets the left side,
     /// channel 2 gets the right side and other channels are silent. A mono
     /// device gets the mean of both sides. The length of `output` must be a
     /// multiple of `channels`.
@@ -1029,12 +1059,17 @@ impl Engine {
                 } else {
                     (mix_left, mix_right)
                 };
+                // The meters show the master, not what the person hears.
+                peak = peak.max(left.abs()).max(right.abs());
+                let (left, right) = self.monitor.next_frame((left, right), to_master);
                 write_frame(frame, left, right);
                 if let [_, _, cue_left, cue_right, ..] = frame {
                     *cue_left = to_cue.0.clamp(-1.0, 1.0);
                     *cue_right = to_cue.1.clamp(-1.0, 1.0);
                 }
-                peak = peak.max(left.abs()).max(right.abs());
+                for &sample in frame.iter().take(4) {
+                    self.monitor.note_peak(sample);
+                }
             }
             done += count;
         }
@@ -1120,6 +1155,7 @@ impl Engine {
                 news |= levels.peak[0].max(levels.peak[1]) > WAKE_LEVEL;
                 let _ = status.push(Status::Meter(target, levels));
             });
+            let _ = status.push(Status::Monitor(self.monitor.take_status()));
             if self.was_playing {
                 let _ = status.push(Status::MasterLoudness(self.master_loudness.loudness()));
             }
@@ -1285,6 +1321,10 @@ impl Engine {
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
                 Command::SetMetronome(enabled) => self.metronome.set_enabled(enabled),
                 Command::Preview(sound) => self.preview.play(sound),
+                Command::SetOutput { gain, mono } => self.monitor.set_output(gain, mono),
+                Command::SetReference(reference) => self.monitor.set_reference(reference),
+                Command::SeekReference(frame) => self.monitor.seek(frame),
+                Command::HearReference(gain) => self.monitor.hear_reference(gain),
                 Command::SetCue(gain) => self.cue = gain.map(|g| g.clamp(0.0, 4.0)),
                 Command::SwapGraph(mut graph) => {
                     graph.take_state_from(&mut self.graph);
