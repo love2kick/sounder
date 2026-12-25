@@ -49,6 +49,7 @@ sounder-fm6.workspace = true
 sounder-modkit.workspace = true
 sounder-workstation.workspace = true
 sounder-sketch.workspace = true
+sounder-test-dir.workspace = true
 sounder-test-plugins.workspace = true
 
 [lints]

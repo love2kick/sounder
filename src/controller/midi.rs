@@ -853,8 +853,7 @@ mod tests {
 
     #[test]
     fn learn_connections_go_into_the_project_file() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-learn-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("learn");
         let path = dir.join("learn.sounder");
         let mut controller = crate::controller::offline_controller();
         controller.add_scene("one");
@@ -873,6 +872,5 @@ mod tests {
                 ((2, 7), LearnTarget::Volume(ChannelTarget::Master))
             ]
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

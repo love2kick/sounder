@@ -219,8 +219,7 @@ mod tests {
 
     #[test]
     fn midi_file_goes_into_slot_timeline_and_back_out() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-midi-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("midi");
         let path = dir.join("riff.mid");
         let note = Note {
             start: 480.0,
@@ -263,8 +262,7 @@ mod tests {
 
     #[test]
     fn the_arrangement_goes_out_as_one_track_for_each_midi_track_with_the_tempo_map() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-song-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("song");
         let mut controller = offline_controller();
         assert!(
             controller
@@ -329,6 +327,5 @@ mod tests {
             .map(|n| (n.start, n.pitch))
             .collect();
         assert_eq!(starts, [(3_840.0, 36), (3_840.0, 72), (7_680.0, 36)]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

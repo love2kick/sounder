@@ -205,11 +205,9 @@ mod tests {
     }
 
     /// Write a raw stereo cache file of `frames` frames with a peak of 0.5
-    /// at `loud` and give its path.
-    fn raw_file(name: &str, frames: u64, loud: u64) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("sounder-overview-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(name);
+    /// at `loud` into `dir` and give its path.
+    fn raw_file(dir: &Path, frames: u64, loud: u64) -> PathBuf {
+        let path = dir.join("audio.raw");
         let mut bytes = Vec::with_capacity(frames as usize * 8);
         for frame in 0..frames {
             let value: f32 = if frame == loud { -0.5 } else { 0.01 };
@@ -217,7 +215,6 @@ mod tests {
             bytes.extend_from_slice(&(value / 2.0).to_le_bytes());
         }
         fs::write(&path, bytes).unwrap();
-        let _ = fs::remove_file(peaks_path(&path));
         path
     }
 
@@ -227,7 +224,8 @@ mod tests {
     fn a_streamed_file_gets_an_overview_and_a_reopen_uses_the_kept_one() {
         let frames = 48_000 * 90;
         let loud = 48_000 * 60;
-        let path = raw_file("long.raw", frames, loud);
+        let dir = sounder_test_dir::TestDir::new("overview");
+        let path = raw_file(&dir, frames, loud);
         let (peaks, kept) = stream_peaks(&path, 2, frames).unwrap();
         assert!(!kept, "the first open reads the audio");
         assert_eq!(peaks.blocks(), (frames as usize).div_ceil(PEAK_BLOCK));
@@ -242,7 +240,6 @@ mod tests {
         assert_eq!(again, peaks);
         // An overview for another length is not used.
         assert!(stream_peaks(&path, 2, frames + 1).is_err());
-        let _ = fs::remove_file(peaks_path(&path));
     }
 
     /// D94: a clip source that streams gives the overview of its cache file.
@@ -250,13 +247,12 @@ mod tests {
     fn a_stream_source_gives_the_overview_of_its_file() {
         use std::sync::Arc;
         let frames = 4_096;
-        let path = raw_file("source.raw", frames, 1_000);
+        let dir = sounder_test_dir::TestDir::new("overview");
+        let path = raw_file(&dir, frames, 1_000);
         let cache = sounder_core::stream::StreamCache::new(2, frames, 2).with_file(path.clone());
         let peaks = Peaks::of_source(&ClipSource::Stream(Arc::new(cache))).unwrap();
         assert_eq!(peaks.max(1_000, 1), 0.5);
         let bare = sounder_core::stream::StreamCache::new(2, frames, 2);
         assert!(Peaks::of_source(&ClipSource::Stream(Arc::new(bare))).is_err());
-        let _ = fs::remove_file(&path);
-        let _ = fs::remove_file(peaks_path(&path));
     }
 }

@@ -203,10 +203,8 @@ fn a_wrong_patch_gives_each_error_with_its_path_and_changes_nothing() {
 fn supernova_and_sounder_patch_states_are_read_and_written() {
     crate::controller::register_builtin_synths();
     let mut c = offline_controller();
-    let empty =
-        std::env::temp_dir().join(format!("sounder-test-synth-tools-{}", std::process::id()));
     c.set_plugin_catalog(sounder_plugin::catalog::scan(
-        &[empty],
+        &[],
         &sounder_plugin::catalog::Scanner::InProcess,
         None,
         false,
@@ -540,10 +538,9 @@ fn wavetable_make_makes_tables_from_formulas_harmonics_and_factory_names() {
 #[test]
 fn a_measured_loop_brings_a_dark_lead_closer_to_a_bright_sample() {
     let mut c = offline_controller();
-    let dir = std::env::temp_dir().join(format!("sounder-test-synth-loop-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = sounder_test_dir::TestDir::new("synth-loop");
     let mut agent = Agent::new(Roots {
-        allowed: vec![dir.clone()],
+        allowed: vec![dir.to_path_buf()],
     });
     let t = track(&mut agent, &mut c, "synth");
     let clip = json_of(call(
@@ -616,7 +613,6 @@ fn a_measured_loop_brings_a_dark_lead_closer_to_a_bright_sample() {
     let after = compare(&mut agent, &mut c);
     let near = after["difference"]["mfcc_distance"].as_f64().unwrap();
     assert!(near < far, "{far} -> {near}: {after}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -625,9 +621,8 @@ fn the_fm6_routing_is_read_and_written_by_operator_numbers() {
 
     crate::controller::register_builtin_synths();
     let mut c = offline_controller();
-    let empty = std::env::temp_dir().join(format!("sounder-test-fm6-tools-{}", std::process::id()));
     c.set_plugin_catalog(sounder_plugin::catalog::scan(
-        &[empty],
+        &[],
         &sounder_plugin::catalog::Scanner::InProcess,
         None,
         false,
@@ -706,9 +701,8 @@ fn the_fm6_routing_is_read_and_written_by_operator_numbers() {
 fn supernova_plays_in_legato_after_param_set() {
     crate::controller::register_builtin_synths();
     let mut c = offline_controller();
-    let empty = std::env::temp_dir().join(format!("sounder-test-legato-{}", std::process::id()));
     c.set_plugin_catalog(sounder_plugin::catalog::scan(
-        &[empty],
+        &[],
         &sounder_plugin::catalog::Scanner::InProcess,
         None,
         false,
@@ -764,12 +758,11 @@ fn supernova_plays_in_legato_after_param_set() {
 }
 
 /// Give an offline controller with the synth plugins of Sounder in its catalog.
-fn plugin_controller(name: &str) -> Controller {
+fn plugin_controller() -> Controller {
     crate::controller::register_builtin_synths();
     let mut c = offline_controller();
-    let empty = std::env::temp_dir().join(format!("sounder-test-{name}-{}", std::process::id()));
     c.set_plugin_catalog(sounder_plugin::catalog::scan(
-        &[empty],
+        &[],
         &sounder_plugin::catalog::Scanner::InProcess,
         None,
         false,
@@ -779,7 +772,7 @@ fn plugin_controller(name: &str) -> Controller {
 
 #[test]
 fn the_mono_sequencer_and_filter_2_are_read_and_written() {
-    let mut c = plugin_controller("mono-seq");
+    let mut c = plugin_controller();
     let mut agent = Agent::new(Roots::default());
     let mono = track(&mut agent, &mut c, &format!("plugin:{}", sounder_mono::ID));
     let read = json_of(call(
@@ -859,7 +852,7 @@ fn the_mono_sequencer_and_filter_2_are_read_and_written() {
 
 #[test]
 fn the_workstation_zones_are_read_and_written_with_allowed_files() {
-    let mut c = plugin_controller("ws-zones");
+    let mut c = plugin_controller();
     let drums = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums");
     let mut agent = Agent::new(Roots {
         allowed: vec![drums.clone()],
@@ -943,7 +936,7 @@ fn the_workstation_zones_are_read_and_written_with_allowed_files() {
 fn a_preset_for_another_instrument_names_the_new_track() {
     // D108: a Supernova preset on a Synth v2 track makes a new track, but
     // the answer named the old track and its device with 0 changes.
-    let mut c = plugin_controller("preset-track");
+    let mut c = plugin_controller();
     let mut agent = Agent::new(Roots::default());
     let t = track(&mut agent, &mut c, "synth");
     let path = crate::presets::factory_root()

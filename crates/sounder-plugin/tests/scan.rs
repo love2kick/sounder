@@ -13,12 +13,10 @@ use std::time::Duration;
 use sounder_model::PluginFormat;
 use sounder_plugin::catalog::{self, ScanRequest, Scanner};
 use sounder_plugin::folders::{FolderState, SearchFolder};
+use sounder_test_dir::TestDir;
 
-fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sounder-test-scan-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("the test folder can be made");
-    dir
+fn test_dir(name: &str) -> TestDir {
+    TestDir::new(&format!("scan-{name}"))
 }
 
 /// The lock of the tests that write and start scripts.
@@ -47,7 +45,7 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 fn broken_file_gives_scan_error_not_crash() {
     let dir = test_dir("broken");
     fs::write(dir.join("broken.clap"), "this is not a plugin").unwrap();
-    let catalog = catalog::scan(std::slice::from_ref(&dir), &Scanner::InProcess, None, false);
+    let catalog = catalog::scan(&[dir.to_path_buf()], &Scanner::InProcess, None, false);
     assert!(catalog.plugins().is_empty());
     assert_eq!(catalog.errors().len(), 1);
     assert_eq!(catalog.errors()[0].path, dir.join("broken.clap"));
@@ -64,7 +62,7 @@ fn crash_in_child_process_gives_scan_error() {
         program,
         timeout: Duration::from_secs(5),
     };
-    let catalog = catalog::scan(std::slice::from_ref(&dir), &scanner, None, false);
+    let catalog = catalog::scan(&[dir.to_path_buf()], &scanner, None, false);
     assert!(catalog.plugins().is_empty());
     assert!(
         catalog.errors()[0].message.contains("stopped"),
@@ -83,7 +81,7 @@ fn hanging_child_process_is_stopped() {
         program,
         timeout: Duration::from_millis(200),
     };
-    let catalog = catalog::scan(&[dir], &scanner, None, false);
+    let catalog = catalog::scan(&[dir.to_path_buf()], &scanner, None, false);
     assert!(
         catalog.errors()[0].message.contains("did not answer"),
         "{:?}",
@@ -245,7 +243,7 @@ fn a_long_child_result_does_not_hang() {
         program,
         timeout: Duration::from_secs(5),
     };
-    let catalog = catalog::scan(&[dir], &scanner, None, false);
+    let catalog = catalog::scan(&[dir.to_path_buf()], &scanner, None, false);
     assert!(catalog.errors().is_empty(), "{:?}", catalog.errors());
     assert_eq!(catalog.plugins().len(), 1_500);
 }
@@ -268,7 +266,7 @@ fn a_cancelled_scan_stops_and_keeps_its_results() {
         program,
         timeout: Duration::from_secs(30),
     };
-    let folders = [SearchFolder::own(dir.clone(), PluginFormat::Clap)];
+    let folders = [SearchFolder::own(dir.to_path_buf(), PluginFormat::Clap)];
     let cache = dir.join("cache.ron");
     let cancel = AtomicBool::new(false);
     let request = ScanRequest {

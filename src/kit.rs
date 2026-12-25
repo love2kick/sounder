@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn kit_file_keeps_params_and_relative_samples() {
-        let dir = std::env::temp_dir().join(format!("sounder-kit-{}", std::process::id()));
+        let dir = sounder_test_dir::TestDir::new("kit");
         std::fs::create_dir_all(dir.join("samples")).unwrap();
         let path = dir.join("test.sounderkit");
         let kit = Kit {
@@ -220,7 +220,6 @@ mod tests {
         assert_eq!(read_kit(&path).unwrap(), kit);
         std::fs::write(&path, "(format: \"other\", version: 1, params: [])").unwrap();
         assert!(read_kit(&path).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

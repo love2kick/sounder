@@ -1029,9 +1029,7 @@ mod tests {
 
         // P-2: a scan that takes 1 s for each file does not hold the start.
         register_builtin_synths();
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-start-scan-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = sounder_test_dir::TestDir::new("start-scan");
         let plugins = dir.join("plugins");
         std::fs::create_dir_all(&plugins).unwrap();
         for name in ["a.clap", "b.clap"] {
@@ -1086,15 +1084,12 @@ mod tests {
         let folders = controller.plugin_scan.search_list();
         let cached = catalog::cached(Some(&scan_cache_file(&cache)), &folders);
         assert_eq!(cached.errors().len(), 2);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn builtin_synths_are_in_the_catalog_and_play_without_plugin_files() {
         register_builtin_synths();
-        let empty =
-            std::env::temp_dir().join(format!("sounder-test-no-plugins-{}", std::process::id()));
-        let catalog = catalog::scan(&[empty], &Scanner::InProcess, None, false);
+        let catalog = catalog::scan(&[], &Scanner::InProcess, None, false);
         let mut host = PluginHost::new(catalog);
         for (index, (id, name)) in SYNTHS.into_iter().enumerate() {
             let info = host
@@ -1136,14 +1131,7 @@ mod tests {
         use sounder_model::{ChainInstrument, DeviceId, RackOwner};
 
         register_builtin_synths();
-        let empty =
-            std::env::temp_dir().join(format!("sounder-test-chain-plugin-{}", std::process::id()));
-        let mut host = PluginHost::new(catalog::scan(
-            std::slice::from_ref(&empty),
-            &Scanner::InProcess,
-            None,
-            false,
-        ));
+        let mut host = PluginHost::new(catalog::scan(&[], &Scanner::InProcess, None, false));
         let (plugin, params) = host.describe(sounder_mono::ID).unwrap();
         let chain = ChainInstrument {
             kind: InstrumentKind::Plugin,
@@ -1163,7 +1151,7 @@ mod tests {
         let mut controller = offline_controller();
         controller
             .plugins
-            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+            .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
         let rack = InstrumentChoice::Builtin(InstrumentKind::Rack);
         let track = controller
             .add_track(NewTrack::Midi(Some(rack)), None)
@@ -1202,12 +1190,10 @@ mod tests {
         use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
 
         register_builtin_synths();
-        let empty =
-            std::env::temp_dir().join(format!("sounder-test-defaults-{}", std::process::id()));
         let mut controller = offline_controller();
         controller
             .plugins
-            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+            .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
         let choice = InstrumentChoice::Plugin(sounder_mono::ID.into());
         let track = controller
             .add_track(NewTrack::Midi(Some(choice)), None)
@@ -1250,12 +1236,10 @@ mod tests {
         use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
 
         register_builtin_synths();
-        let empty =
-            std::env::temp_dir().join(format!("sounder-test-new-params-{}", std::process::id()));
         let mut controller = offline_controller();
         controller
             .plugins
-            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+            .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
         let choice = InstrumentChoice::Plugin(sounder_supernova::ID.into());
         let track = controller
             .add_track(NewTrack::Midi(Some(choice)), None)
@@ -1284,11 +1268,10 @@ mod tests {
         use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
 
         register_builtin_synths();
-        let empty = std::env::temp_dir().join(format!("sounder-test-sync-{}", std::process::id()));
         let mut controller = offline_controller();
         controller
             .plugins
-            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+            .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
         let choice = InstrumentChoice::Plugin(sounder_mono::ID.into());
         let track = controller
             .add_track(NewTrack::Midi(Some(choice)), None)

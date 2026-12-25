@@ -469,13 +469,10 @@ fn hound_error(error: hound::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sounder_test_dir::TestDir;
 
-    fn dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-export-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn dir(name: &str) -> TestDir {
+        TestDir::new(&format!("export-{name}"))
     }
 
     const SIGNAL: [f32; 6] = [0.0, 0.5, -0.5, 1.0, -1.5, 0.25];
@@ -555,7 +552,7 @@ mod tests {
     fn decode(path: &Path) -> (usize, Vec<f32>) {
         let options = crate::import::ImportOptions {
             sample_rate: 44_100,
-            cache_dir: std::env::temp_dir(),
+            cache_dir: sounder_test_dir::process_dir().join("cache"),
             stream_threshold: u64::MAX,
         };
         let audio = crate::import::import_audio_file(path, &options).unwrap();

@@ -676,7 +676,7 @@ mod tests {
     fn rendered_clicks(controller: &Controller) -> Vec<i64> {
         let options = ImportOptions {
             sample_rate: 48_000,
-            cache_dir: std::env::temp_dir().join("sounder-test-quantize-audio"),
+            cache_dir: sounder_test_dir::process_dir().join("cache"),
             stream_threshold: u64::MAX,
         };
         let (memory, warnings) =

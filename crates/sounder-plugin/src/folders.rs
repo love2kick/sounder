@@ -320,16 +320,11 @@ impl FolderContent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sounder_test_dir::TestDir;
 
     /// Make an empty folder for a test.
-    fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "sounder-test-folders-{}-{name}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn test_dir(name: &str) -> TestDir {
+        TestDir::new(&format!("folders-{name}"))
     }
 
     /// Search `folder` without a stop.
@@ -345,21 +340,23 @@ mod tests {
         fs::write(dir.join("a.clap"), "x").unwrap();
         fs::write(dir.join("b.CLAP"), "x").unwrap();
         fs::write(dir.join(format!("old.{VST2_EXTENSION}")), "x").unwrap();
-        let clap = search(&SearchFolder::own(dir.clone(), PluginFormat::Clap));
+        let clap = search(&SearchFolder::own(dir.to_path_buf(), PluginFormat::Clap));
         assert_eq!(clap.files, [dir.join("a.clap"), dir.join("b.CLAP")]);
         // The library in the VST3 bundle is not a VST2 file.
         assert_eq!((clap.other, clap.vst2), (1, 1));
-        let vst3 = search(&SearchFolder::own(dir.clone(), PluginFormat::Vst3));
+        let vst3 = search(&SearchFolder::own(dir.to_path_buf(), PluginFormat::Vst3));
         assert_eq!(vst3.files, [dir.join("sub/Verb.vst3")]);
         assert_eq!(vst3.other, 2);
         // A standard folder gives both, as before the lists.
-        let both = search(&SearchFolder::standard(dir.clone(), PluginFormat::Clap));
+        let both = search(&SearchFolder::standard(
+            dir.to_path_buf(),
+            PluginFormat::Clap,
+        ));
         assert_eq!((both.files.len(), both.other), (3, 0));
         // The dialog can select the bundle itself.
         let bundle = SearchFolder::own(dir.join("sub/Verb.vst3"), PluginFormat::Vst3);
         assert_eq!(search(&bundle).files, [dir.join("sub/Verb.vst3")]);
         assert!(bundle.covers(&dir.join("sub/Verb.vst3")));
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -372,7 +369,7 @@ mod tests {
             state(dir.join("file")),
             FolderState::Unreadable(_)
         ));
-        assert_eq!(state(dir.clone()), FolderState::Ok);
+        assert_eq!(state(dir.to_path_buf()), FolderState::Ok);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -380,12 +377,12 @@ mod tests {
             fs::create_dir(&closed).unwrap();
             fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
             // The administrator can read each folder: nothing to check then.
-            if fs::read_dir(&closed).is_err() {
-                assert!(matches!(state(closed.clone()), FolderState::Unreadable(_)));
-            }
+            let is_closed = fs::read_dir(&closed).is_err();
+            let found = state(closed.clone());
+            // Before the check: a failed test must be able to remove the folder.
             fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(!is_closed || matches!(found, FolderState::Unreadable(_)));
         }
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]
@@ -400,13 +397,11 @@ mod tests {
             std::os::unix::fs::symlink(&dir, dir.join(name)).unwrap();
         }
         std::os::unix::fs::symlink(&outside, dir.join("vendor")).unwrap();
-        let content = search(&SearchFolder::own(dir.clone(), PluginFormat::Clap));
+        let content = search(&SearchFolder::own(dir.to_path_buf(), PluginFormat::Clap));
         assert_eq!(
             content.files,
             [dir.join("a.clap"), dir.join("vendor/linked.clap")]
         );
-        let _ = fs::remove_dir_all(dir);
-        let _ = fs::remove_dir_all(outside);
     }
 
     #[test]
@@ -415,13 +410,12 @@ mod tests {
         for index in 0..30 {
             fs::write(dir.join(format!("{index}.txt")), "x").unwrap();
         }
-        let folder = SearchFolder::own(dir.clone(), PluginFormat::Clap);
+        let folder = SearchFolder::own(dir.to_path_buf(), PluginFormat::Clap);
         let go = AtomicBool::new(false);
         let content = folder.search_up_to(20, &go).unwrap();
         assert_eq!(content.state, FolderState::TooLarge);
         assert_eq!(folder.search_up_to(30, &go).unwrap().state, FolderState::Ok);
         assert_eq!(folder.search(&AtomicBool::new(true)), None);
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

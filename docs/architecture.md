@@ -87,6 +87,7 @@ The text names the development phase that added or measured a function
 | `sounder-dsp`    | Built-in devices: the synth, the classic synth, the sampler, the drum machine, the effects, filters and wavetables. |
 | `sounder-io`     | Audio driver, MIDI, file import, recording and WAV export.    |
 | `sounder-plugin` | CLAP and VST3 plugin host: plugin scan and catalog, plugin instances, the audio-thread processor, plugin processes. |
+| `sounder-test-dir` | Folders for the tests that remove themselves. The program does not link it. |
 | `sounder-test-plugins` | CLAP and VST3 test plugins for the tests and for a check by hand. |
 | `sounder-synths` | Shared code of the Sounder synth plugins: CLAP glue, parameters and state, voice allocation, MIDI expression, glide, arpeggiator, test harness. |
 | `sounder-sketch` | Sketch: a small subtractive synth plugin, the example of `sounder-synths`. |
@@ -2219,6 +2220,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`) |
 | `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
 | `crates/`             | Library crates of the workspace               |
+| `crates/sounder-test-dir/` | Folders for the tests that remove themselves (`TestDir`) |
 | `crates/sounder-test-plugins/` | CLAP and VST3 test plugins (gain effects, sine instruments, a fault effect) |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |
 | `rustfmt.toml`        | Format rules                                  |

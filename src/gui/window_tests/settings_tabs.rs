@@ -1,11 +1,12 @@
 //! Window tests of phase 142: the tabs of the Settings window, the plugin
 //! folders and the appearance.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sounder_engine::ChannelTarget;
 use sounder_model::PluginFormat;
 use sounder_plugin::{Owner, PluginStatus, Scanner};
+use sounder_test_dir::TestDir;
 use sounder_test_plugins::{GAIN_ID, library_file, link_library};
 #[cfg(not(target_os = "macos"))]
 use sounder_test_plugins::{VST3_GAIN_CID, add_vst3_bundle};
@@ -16,11 +17,8 @@ use crate::controller::DeviceChoice;
 use crate::settings::{Accent, Settings};
 
 /// Give an empty folder for a test.
-pub(super) fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sounder-w142-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+pub(super) fn test_dir(name: &str) -> TestDir {
+    TestDir::new(name)
 }
 
 /// Put the CLAP test plugins into `folder`.
@@ -289,7 +287,6 @@ fn plugin_folders_add_restart_and_remove() {
     let saved = Settings::load(&file).unwrap();
     assert!(saved.plugin_folders.clap.own.is_empty());
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// P-3, P-4: a folder with the files of the other list tells it and offers
@@ -329,7 +326,6 @@ fn a_plugin_folder_tells_its_problems() {
     assert!(shows_text(&harness, "⚠ The folder does not exist."));
     assert!(!has_plugin(&harness, GAIN_ID));
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// P-2: the check box of a standard folder leaves it out of the search.
@@ -338,7 +334,8 @@ fn a_standard_plugin_folder_can_be_off() {
     let dir = test_dir("standard");
     add_clap(&dir);
     let mut harness = window();
-    controller_mut(&mut harness).set_plugin_scan_source(vec![dir.clone()], Scanner::InProcess);
+    controller_mut(&mut harness)
+        .set_plugin_scan_source(vec![dir.to_path_buf()], Scanner::InProcess);
     controller_mut(&mut harness).start_plugin_scan(false);
     wait_scan(&mut harness);
     assert!(has_plugin(&harness, GAIN_ID));
@@ -352,7 +349,6 @@ fn a_standard_plugin_folder_can_be_off() {
         assert_eq!(off.is_empty(), on);
     }
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// P-5: a plugin of the project whose folder is removed stops and shows as
@@ -402,7 +398,6 @@ fn a_plugin_of_a_removed_folder_is_missing_and_keeps_its_state() {
     assert_eq!(compile(&mut harness), Some(PluginStatus::Running));
     assert_eq!(model(&harness), (state, 0.25));
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// P-3: a new folder during a long scan stops this scan and starts a new one.
@@ -445,7 +440,6 @@ fn a_new_folder_during_a_scan_is_searched() {
     let errors = controller(&harness).plugin_catalog().errors();
     assert_eq!(errors.len(), 2, "both folders: {errors:?}");
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// V-2: a click on an accent changes the selection color at once and stays in
@@ -471,7 +465,6 @@ fn an_accent_applies_at_once_and_stays() {
     let shown = harness.ctx.global_style().visuals.selection;
     assert_eq!(shown, light.selection);
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// V-3: a menu gives one synth the look of another one, "The look of the

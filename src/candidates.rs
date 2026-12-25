@@ -175,7 +175,7 @@ mod tests {
     /// that Sounder cannot read is not lost.
     #[test]
     fn a_run_without_a_window_writes_the_settings_file() {
-        let dir = std::env::temp_dir().join(format!("sounder-candidates-{}", std::process::id()));
+        let dir = sounder_test_dir::TestDir::new("candidates");
         let file = dir.join("settings.ron");
         let mut settings = Settings::default();
         "kick".clone_into(&mut settings.browser_search);
@@ -189,6 +189,5 @@ mod tests {
         assert!(list.clear().is_err());
         assert_eq!(list.keys(), keys(0..2));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "no settings");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

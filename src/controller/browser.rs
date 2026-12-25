@@ -753,8 +753,7 @@ mod tests {
     #[test]
     fn preset_loads_into_hot_swap_target_or_new_device() {
         let mut c = controller();
-        let root = std::env::temp_dir().join("sounder-test-browser-preset");
-        let _ = std::fs::remove_dir_all(&root);
+        let root = sounder_test_dir::TestDir::new("browser-preset");
         let preset = sounder_model::PluginPreset {
             plugin_id: presets::builtin_id("reverb"),
             name: "Big".into(),

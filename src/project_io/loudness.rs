@@ -269,8 +269,8 @@ mod tests {
 
     #[test]
     fn the_spool_gives_the_samples_back_and_removes_its_file() {
-        let folder = std::env::temp_dir();
-        let target = folder.join(format!("sounder-spool-{}.wav", std::process::id()));
+        let folder = sounder_test_dir::TestDir::new("spool");
+        let target = folder.join("mix.wav");
         let samples: Vec<f32> = (0..20_001).map(|n| (n as f32 * 0.1).sin()).collect();
         let mut spool = Spool::create(&target).unwrap();
         for part in samples.chunks(777) {

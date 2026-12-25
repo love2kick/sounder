@@ -1,9 +1,7 @@
 //! Window tests of the candidates of the browser (phase 193): put rows aside with Right,
 //! compare them with Shift+Right, throw the weaker ones out with Left.
 
-use super::browser_walk::{
-    click_row, hits_window, list, marks, playing, remove, row, row_name, starts,
-};
+use super::browser_walk::{click_row, hits_window, list, marks, playing, row, row_name, starts};
 use super::mixer::Window;
 use super::try_sample::{click_swap, key, swap_window, tells, tried, wait_try};
 use super::*;
@@ -88,7 +86,6 @@ fn right_puts_a_row_aside_and_left_takes_it_back() {
     assert_eq!(selected(&harness), Some(row_name("aside", 3)));
     assert_eq!(saved(&harness).len(), 1);
     assert_eq!(controller(&harness).history_depth(), 0);
-    remove("aside");
 }
 
 fn has_text(harness: &Window, text: &str) -> bool {
@@ -149,7 +146,6 @@ fn a_compare_goes_around_until_one_is_left() {
     assert_eq!(selected(&harness), Some(name(5)));
     compare(&mut harness);
     assert!(tells(&harness, "No candidates yet."));
-    remove("duel");
 }
 
 /// A held Left removes one row, not all.
@@ -171,7 +167,6 @@ fn a_held_left_removes_one_candidate() {
     );
     frames(&mut harness, 3);
     assert_eq!(candidates(&harness).len(), 2);
-    remove("held");
 }
 
 /// Acceptance test 3: the limit, "Clear" and "Undo". The menu adds and removes too.
@@ -228,7 +223,6 @@ fn the_limit_the_menu_and_clear_with_undo() {
     click_exact(&mut harness, "Compare");
     frames(&mut harness, 3);
     assert!(!harness.state().browser.compares());
-    remove("limit");
 }
 
 /// The search goes past the candidates, and a new search ends a compare.
@@ -247,7 +241,6 @@ fn a_search_does_not_filter_or_select_the_candidates() {
     press_key(&mut harness, Key::Enter, Modifiers::NONE);
     frames(&mut harness, 3);
     assert_eq!(selected(&harness), Some(row_name("seek", 1)));
-    remove("seek");
 }
 
 /// Acceptance test 4: a mark moves nothing, also in a list that is scrolled. The marks
@@ -315,7 +308,6 @@ fn the_marks_and_the_section_keep_the_grid() {
             let palette = theme::Palette::of_ctx(&harness.ctx);
             assert!(theme::contrast(palette.ok, palette.panel) >= 4.5);
         }
-        remove("grid");
     }
 }
 
@@ -323,7 +315,7 @@ fn the_marks_and_the_section_keep_the_grid() {
 /// samples, Enter keeps the last one, and Esc ends one thing at a time.
 #[test]
 fn a_hot_swap_compares_only_samples() {
-    let (mut harness, track, files) = swap_window("swapduel", InstrumentKind::Drums, |s| {
+    let (files, mut harness, track) = swap_window("swapduel", InstrumentKind::Drums, |s| {
         s.browser_preview = false;
         s.browser_search = "hit".into();
         s.candidates = vec!["effect:eq".into()];

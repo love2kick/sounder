@@ -896,7 +896,7 @@ fn env_path(name: &str) -> Option<PathBuf> {
 /// a test must never write into the folders of the user.
 #[cfg(test)]
 fn test_home() -> PathBuf {
-    std::env::temp_dir().join(format!("sounder-test-home-{}", std::process::id()))
+    sounder_test_dir::process_dir().join("home")
 }
 
 /// Give the home folder of the user: `HOME`, or `USERPROFILE` on Windows.
@@ -978,8 +978,7 @@ mod tests {
     use super::*;
 
     fn temp_file(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-settings-{}", std::process::id()));
+        let dir = sounder_test_dir::process_dir().join("settings");
         fs::create_dir_all(&dir).unwrap();
         dir.join(name)
     }
@@ -1320,7 +1319,7 @@ mod tests {
     /// Phase 191: the state of the browser and its two switches.
     #[test]
     fn the_browser_state_round_trips_and_old_files_get_defaults() {
-        let dir = std::env::temp_dir().join(format!("sounder-browser-{}", std::process::id()));
+        let dir = sounder_test_dir::TestDir::new("browser");
         let path = dir.join(FILE_NAME);
         let settings = Settings {
             browser_search: "kick".into(),
@@ -1350,6 +1349,5 @@ mod tests {
             (old.browser_search.as_str(), old.browser_selected),
             ("", None)
         );
-        fs::remove_dir_all(dir).unwrap();
     }
 }

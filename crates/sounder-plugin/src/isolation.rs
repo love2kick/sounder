@@ -1397,8 +1397,8 @@ mod tests {
 
     #[test]
     fn shared_block_starts_idle_and_removes_its_file() {
-        let path =
-            std::env::temp_dir().join(format!("sounder-test-block-{}.shm", std::process::id()));
+        let dir = sounder_test_dir::TestDir::new("block");
+        let path = dir.join("block.shm");
         let shared = SharedBlock::create(&path).unwrap();
         let other = SharedBlock::open(&path).unwrap();
         assert_eq!(shared.get().slots[0].state.load(Ordering::Acquire), IDLE);

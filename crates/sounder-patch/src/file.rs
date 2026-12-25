@@ -97,8 +97,7 @@ mod tests {
 
     #[test]
     fn factory_patches_round_trip_through_files() {
-        let dir = std::env::temp_dir().join("sounder-test-patch-files");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("patch-files");
         for patch in factory::all() {
             let path = dir.join(format!("{}.{EXTENSION}", patch.name));
             save(&patch, &path).unwrap();

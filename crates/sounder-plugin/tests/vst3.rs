@@ -21,6 +21,7 @@ use sounder_model::{
 };
 use sounder_plugin::isolation::lag_blocks;
 use sounder_plugin::{BLOCK_FRAMES, HostProgram, Owner, PluginHost, Scanner, catalog};
+use sounder_test_dir::{TestDir, WithDir};
 use sounder_test_plugins::{
     VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_SINE_CID, add_vst3_bundle, library_file,
 };
@@ -36,17 +37,16 @@ const GAIN: usize = 0;
 const MODE: usize = 1;
 
 /// Make a folder `name` with the bundle `SounderTest.vst3`. Give the folder.
-fn bundle_folder(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("sounder-vst3-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&folder);
+fn bundle_folder(name: &str) -> TestDir {
+    let folder = TestDir::new(&format!("vst3-{name}"));
     add_vst3_bundle(&library_file(), &folder).expect("the bundle can be made");
     folder
 }
 
 /// Make a host with the VST3 test plugins of the folder `name`.
-fn host(name: &str) -> PluginHost {
+fn host(name: &str) -> WithDir<PluginHost> {
     let folder = bundle_folder(name);
-    let catalog = catalog::scan(&[folder], &Scanner::InProcess, None, false);
+    let catalog = catalog::scan(&[folder.to_path_buf()], &Scanner::InProcess, None, false);
     assert!(catalog.errors().is_empty(), "{:?}", catalog.errors());
     let mut host = PluginHost::new(catalog);
     host.set_host_program(Some(HostProgram {
@@ -54,7 +54,7 @@ fn host(name: &str) -> PluginHost {
         args: Vec::new(),
     }));
     assert!(!host.set_audio_block(BLOCK_FRAMES as u32));
-    host
+    WithDir::new(host, folder)
 }
 
 fn device(host: &mut PluginHost, id: u32, isolated: bool) -> DeviceModel {
@@ -118,14 +118,9 @@ fn run_into(effect: &mut dyn Device, out: &mut [f32]) {
 #[test]
 fn scan_finds_effect_and_instrument_in_bundle() {
     let folder = bundle_folder("scan");
-    let in_process = catalog::scan(
-        std::slice::from_ref(&folder),
-        &Scanner::InProcess,
-        None,
-        false,
-    );
+    let in_process = catalog::scan(&[folder.to_path_buf()], &Scanner::InProcess, None, false);
     let isolated = catalog::scan(
-        &[folder],
+        &[folder.to_path_buf()],
         &Scanner::Isolated {
             program: PathBuf::from(env!("CARGO_BIN_EXE_sounder-plugin-host")),
             timeout: Duration::from_secs(10),
@@ -150,10 +145,9 @@ fn scan_finds_effect_and_instrument_in_bundle() {
 
 #[test]
 fn broken_bundle_is_a_scan_error() {
-    let folder = std::env::temp_dir().join(format!("sounder-vst3-broken-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&folder);
+    let folder = TestDir::new("vst3-broken");
     fs::create_dir_all(folder.join("Empty.vst3/Contents")).unwrap();
-    let catalog = catalog::scan(&[folder], &Scanner::InProcess, None, false);
+    let catalog = catalog::scan(&[folder.to_path_buf()], &Scanner::InProcess, None, false);
     assert!(catalog.plugins().is_empty());
     assert!(
         catalog.errors()[0].message.contains("no binary"),
@@ -271,7 +265,7 @@ fn state_round_trips_through_project_and_vstpreset() {
     let state = first.live_state(owner).expect("the plugin gives a state");
 
     // A preset file has the same state.
-    let file = std::env::temp_dir().join(format!("sounder-vst3-{}.vstpreset", std::process::id()));
+    let file = first.dir().join("gain.vstpreset");
     first.export_vstpreset(owner, &[0.75, 1.0], &file).unwrap();
     let bytes = fs::read(&file).unwrap();
     assert_eq!(&bytes[..4], b"VST3");
@@ -289,7 +283,6 @@ fn state_round_trips_through_project_and_vstpreset() {
     );
     model.plugin.as_mut().unwrap().state = Some(state);
     assert_eq!(other.import_vstpreset(owner2, &file).unwrap(), [0.75, 1.0]);
-    fs::remove_file(&file).unwrap();
     assert!(
         other
             .import_vstpreset(owner2, Path::new("/nonexistent.vstpreset"))
@@ -361,10 +354,7 @@ fn vstpreset_works_for_a_plugin_in_its_own_process() {
     assert!(host.is_isolated(owner));
     run(effect.as_mut(), 4 * BLOCK_FRAMES);
     assert!(host.wait_idle(owner, Duration::from_secs(5)));
-    let file = std::env::temp_dir().join(format!(
-        "sounder-vst3-isolated-{}.vstpreset",
-        std::process::id()
-    ));
+    let file = host.dir().join("gain.vstpreset");
     host.export_vstpreset(owner, &model.params, &file).unwrap();
     assert_eq!(&fs::read(&file).unwrap()[8..40], VST3_GAIN_CID.as_bytes());
 
@@ -373,7 +363,6 @@ fn vstpreset_works_for_a_plugin_in_its_own_process() {
     assert!(host.wait_idle(owner, Duration::from_secs(5)));
     let values = host.import_vstpreset(owner, &file).unwrap();
     assert_eq!(values[GAIN], 0.25);
-    fs::remove_file(&file).unwrap();
 }
 
 #[test]

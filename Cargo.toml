@@ -19,6 +19,7 @@ sounder-patch = { path = "crates/sounder-patch" }
 sounder-io = { path = "crates/sounder-io" }
 sounder-plugin = { path = "crates/sounder-plugin" }
 sounder-ui = { path = "crates/sounder-ui" }
+sounder-test-dir = { path = "crates/sounder-test-dir" }
 sounder-test-plugins = { path = "crates/sounder-test-plugins" }
 sounder-synths = { path = "crates/sounder-synths" }
 sounder-sketch = { path = "crates/sounder-sketch" }
@@ -145,6 +146,7 @@ winresource.workspace = true
 [dev-dependencies]
 clack-host = { workspace = true, features = ["clack-plugin"] }
 hound.workspace = true
+sounder-test-dir.workspace = true
 sounder-test-plugins.workspace = true
 egui_kittest = { version = "0.38.0", features = ["eframe"] }
 rmcp = { workspace = true, features = ["client", "transport-child-process"] }

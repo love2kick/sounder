@@ -147,8 +147,7 @@ fn make(track: &Track) -> (Controller, TrackId) {
 #[test]
 fn factory_track_files_match_the_table() {
     let write = std::env::var_os("SOUNDER_WRITE_PRESETS").is_some();
-    let scratch =
-        std::env::temp_dir().join(format!("sounder-factory-tracks-{}", std::process::id()));
+    let scratch = sounder_test_dir::TestDir::new("factory-tracks");
     for track in TRACKS {
         let (mut c, id) = make(track);
         if write {
@@ -168,7 +167,6 @@ fn factory_track_files_match_the_table() {
     }
     let files = presets::list_tracks(Some(&root()), None);
     assert_eq!(files.len(), TRACKS.len());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// Each factory track plays one bar at a level that fits into a mix.
@@ -203,11 +201,8 @@ fn factory_tracks_have_a_good_level() {
             .collect();
         c.set_notes(ClipRef::Timeline(clip), notes, "Notes")
             .unwrap();
-        let path = std::env::temp_dir().join(format!(
-            "sounder-level-{}-{}.wav",
-            track.name,
-            std::process::id()
-        ));
+        let dir = sounder_test_dir::TestDir::new("level");
+        let path = dir.join("track.wav");
         let request = crate::project_io::ExportRequest {
             path: path.clone(),
             file_type: sounder_io::export::FileType::Wav,
@@ -223,7 +218,6 @@ fn factory_tracks_have_a_good_level() {
         let mut reader = hound::WavReader::open(&path).unwrap();
         let rate = reader.spec().sample_rate as f32;
         let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
-        let _ = std::fs::remove_file(&path);
         let left: Vec<f32> = samples.iter().copied().step_by(2).collect();
         let right: Vec<f32> = samples.iter().copied().skip(1).step_by(2).collect();
         let loudness = LoudnessMeter::measure(&left, &right, rate);

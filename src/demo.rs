@@ -123,7 +123,7 @@ mod tests {
         let loaded = demo();
         let options = ImportOptions {
             sample_rate: 44_100,
-            cache_dir: std::env::temp_dir().join("sounder-test-demo"),
+            cache_dir: sounder_test_dir::process_dir().join("cache"),
             stream_threshold: u64::MAX,
         };
         // One bar of 4/4 at 120 BPM is 2 seconds.
@@ -150,7 +150,7 @@ mod tests {
         for rate in [44_100, 48_000] {
             let options = ImportOptions {
                 sample_rate: rate,
-                cache_dir: std::env::temp_dir().join("sounder-test-demo"),
+                cache_dir: sounder_test_dir::process_dir().join("cache"),
                 stream_threshold: u64::MAX,
             };
             for name in [
@@ -207,7 +207,7 @@ mod tests {
         }
         let options = ImportOptions {
             sample_rate: 48_000,
-            cache_dir: std::env::temp_dir().join("sounder-test-demo"),
+            cache_dir: sounder_test_dir::process_dir().join("cache"),
             stream_threshold: u64::MAX,
         };
         let (memory, warnings) =

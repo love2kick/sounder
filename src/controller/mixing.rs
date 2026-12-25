@@ -2297,8 +2297,8 @@ pub(super) mod tests {
     /// Render the mix of the arrangement of the controller to a 32-bit float
     /// WAV file and give its stereo samples.
     pub(super) fn mix_frames(c: &mut Controller, name: &str) -> Vec<f32> {
-        let path =
-            std::env::temp_dir().join(format!("sounder-freeze-{}-{name}.wav", std::process::id()));
+        let dir = sounder_test_dir::TestDir::new(name);
+        let path = dir.join("mix.wav");
         let request = ExportRequest {
             path: path.clone(),
             file_type: sounder_io::export::FileType::Wav,
@@ -2313,9 +2313,7 @@ pub(super) mod tests {
         let task = c.export_task(request, Arc::new(project_io::ExportProgress::default()));
         task().unwrap();
         let mut reader = hound::WavReader::open(&path).unwrap();
-        let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
-        let _ = std::fs::remove_file(&path);
-        samples
+        reader.samples::<f32>().map(Result::unwrap).collect()
     }
 
     /// D-4: an export and a freeze follow the pad mutes, and the export tells
@@ -2579,8 +2577,7 @@ pub(super) mod tests {
         let (mut c, a, _) = midi_setup();
         c.render_track(a, RenderMode::Freeze).unwrap();
         wait_render(&mut c);
-        let folder = std::env::temp_dir().join(format!("sounder-freeze-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sounder_test_dir::TestDir::new("freeze");
         let path = folder.join("frozen.sounder");
         c.save_project(Some(path.clone())).unwrap();
         c.open_project(&path).unwrap();
@@ -2606,7 +2603,6 @@ pub(super) mod tests {
             )
             .unwrap();
         assert!(!ids.contains(&new));
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

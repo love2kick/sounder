@@ -597,8 +597,7 @@ mod tests {
 
     #[test]
     fn a_wav_file_becomes_the_table_of_an_oscillator_with_undo() {
-        let folder = std::env::temp_dir().join(format!("sounder-wt-import-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sounder_test_dir::TestDir::new("wt-import");
         let path = folder.join("Glass.wav");
         write_table(&path, 4);
         let mut c = offline_controller();
@@ -654,7 +653,6 @@ mod tests {
             )
             .unwrap();
         assert!(c.waves(ModOwner::Track(classic)).is_err());
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -698,8 +696,7 @@ mod tests {
 
     #[test]
     fn remap_curves_and_presets_keep_the_tables() {
-        let folder = std::env::temp_dir().join(format!("sounder-wt-preset-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sounder_test_dir::TestDir::new("wt-preset");
         let path = folder.join("Two.wav");
         write_table(&path, 2);
         let mut c = offline_controller();
@@ -724,7 +721,6 @@ mod tests {
         c.set_wavetable(owner, 0, None).unwrap();
         assert!(c.waves(owner).unwrap().tables[0].is_none());
         assert!(!c.waves(owner).unwrap().is_empty());
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -839,11 +835,9 @@ mod tests {
         use sounder_supernova::{index, table::USER_TABLE};
 
         crate::controller::register_builtin_synths();
-        let empty =
-            std::env::temp_dir().join(format!("sounder-test-plugin-waves-{}", std::process::id()));
         let mut c = offline_controller();
         c.plugins
-            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+            .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
         let track = c
             .add_track(
                 NewTrack::Midi(Some(InstrumentChoice::Plugin(sounder_supernova::ID.into()))),

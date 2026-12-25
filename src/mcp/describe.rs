@@ -487,16 +487,14 @@ mod tests {
         };
         register_builtin_synths();
         let mut c = offline_controller();
-        let empty = std::env::temp_dir().join(format!("sounder-check-none-{}", std::process::id()));
         c.set_plugin_catalog(sounder_plugin::catalog::scan(
-            &[empty],
+            &[],
             &sounder_plugin::Scanner::InProcess,
             None,
             false,
         ));
         let root = presets::factory_root().unwrap();
-        let out = std::env::temp_dir().join(format!("sounder-check-{}", std::process::id()));
-        std::fs::create_dir_all(&out).unwrap();
+        let out = sounder_test_dir::TestDir::new("check");
         let options = c.import_options(48_000);
         let mut table = String::from("key\tcategory\tlufs\tpeak\tsustain\tcents\tproblem\n");
         let mut problems = Vec::new();
@@ -560,7 +558,6 @@ mod tests {
             }
         }
         std::fs::write(&out_file, table).unwrap();
-        let _ = std::fs::remove_dir_all(&out);
         assert!(
             problems.is_empty(),
             "{} problems: {problems:#?}",
@@ -577,17 +574,14 @@ mod tests {
         }
         register_builtin_synths();
         let mut c = offline_controller();
-        let empty =
-            std::env::temp_dir().join(format!("sounder-describe-none-{}", std::process::id()));
         c.set_plugin_catalog(sounder_plugin::catalog::scan(
-            &[empty],
+            &[],
             &sounder_plugin::Scanner::InProcess,
             None,
             false,
         ));
         let root = presets::factory_root().unwrap();
-        let out = std::env::temp_dir().join(format!("sounder-describe-{}", std::process::id()));
-        std::fs::create_dir_all(&out).unwrap();
+        let out = sounder_test_dir::TestDir::new("describe");
         let options = c.import_options(48_000);
         // The descriptions of the track presets are written by hand.
         let mut all: Descriptions = presets::descriptions()
@@ -660,6 +654,5 @@ mod tests {
         }
         let text = serde_json::to_string_pretty(&all).unwrap() + "\n";
         std::fs::write(root.join(presets::DESCRIPTIONS_FILE), text).unwrap();
-        let _ = std::fs::remove_dir_all(&out);
     }
 }

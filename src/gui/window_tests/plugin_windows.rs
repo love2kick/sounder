@@ -6,6 +6,7 @@
 use sounder_engine::ChannelTarget;
 use sounder_model::DeviceId;
 use sounder_plugin::{Desktop, Owner, Scanner};
+use sounder_test_dir::WithDir;
 use sounder_test_plugins::window_plugin::WINDOW_ID;
 use sounder_test_plugins::{GAIN_ID, VST3_GAIN_CID, VST3_WINDOW_CID};
 
@@ -19,7 +20,7 @@ type Window = Harness<'static, SounderApp>;
 const REQUEST: &str = "Cannot open the window of Bus · Sounder Test Window";
 
 /// Open a window that knows the test plugins, with one empty audio track "Bus".
-fn window_with_plugins(name: &str, view: View) -> (Window, TrackId, std::path::PathBuf) {
+fn window_with_plugins(name: &str, view: View) -> (WithDir<Window>, TrackId) {
     let dir = test_dir(name);
     add_clap(&dir);
     add_vst3(&dir);
@@ -27,13 +28,13 @@ fn window_with_plugins(name: &str, view: View) -> (Window, TrackId, std::path::P
     live.stop_autosave();
     let track = live.add_track(NewTrack::Audio, None).unwrap();
     live.rename_track(track, "Bus").unwrap();
-    live.set_plugin_scan_source(vec![dir.clone()], Scanner::InProcess);
+    live.set_plugin_scan_source(vec![dir.to_path_buf()], Scanner::InProcess);
     live.start_plugin_scan(false);
     let mut saved = crate::settings::Settings::default();
     whats_new_title().clone_into(&mut saved.whats_new_seen);
     let mut harness = open_window(live, saved, view);
     wait_scan(&mut harness);
-    (harness, track, dir)
+    (WithDir::new(harness, dir), track)
 }
 
 /// Add the effect `plugin` and start it. The offline tests have no audio
@@ -62,7 +63,7 @@ fn takes_request(harness: &mut Window) -> bool {
 /// plugin without a window has none.
 #[test]
 fn the_box_of_a_plugin_with_a_window_has_the_button() {
-    let (mut harness, track, dir) = window_with_plugins("box", View::Session);
+    let (mut harness, track) = window_with_plugins("box", View::Session);
     add(&mut harness, track, GAIN_ID);
     assert!(rects_of(&harness, "Open window").is_empty());
     let device = add(&mut harness, track, WINDOW_ID);
@@ -76,13 +77,12 @@ fn the_box_of_a_plugin_with_a_window_has_the_button() {
     frames(&mut harness, 2);
     assert!(takes_request(&mut harness));
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// V3-4: a VST3 plugin has the button if it makes a view.
 #[test]
 fn the_box_of_a_vst3_plugin_with_a_view_has_the_button() {
-    let (mut harness, track, dir) = window_with_plugins("vst3-box", View::Session);
+    let (mut harness, track) = window_with_plugins("vst3-box", View::Session);
     // No X server has this address: the plugin tells that it has a view, but
     // no window opens.
     controller_mut(&mut harness).set_plugin_desktop(Some(Desktop {
@@ -100,14 +100,13 @@ fn the_box_of_a_vst3_plugin_with_a_view_has_the_button() {
     let request = "Cannot open the window of Bus · Sounder Test VST3 Window";
     assert!(toast.text.starts_with(request), "{}", toast.text);
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// P-3: the line of the effect in the mixer has an icon that opens the window.
 /// The rest of the line shows the effect as before.
 #[test]
 fn the_effect_list_of_the_mixer_opens_the_window() {
-    let (mut harness, track, dir) = window_with_plugins("mixer", View::Mixer);
+    let (mut harness, track) = window_with_plugins("mixer", View::Mixer);
     add(&mut harness, track, GAIN_ID);
     let device = add(&mut harness, track, WINDOW_ID);
     harness.state_mut().set_detail_hidden(true);
@@ -125,7 +124,6 @@ fn the_effect_list_of_the_mixer_opens_the_window() {
         Some((ChannelTarget::Track(track), device))
     );
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// P-3: a plugin that the user adds opens its window. The check box in
@@ -133,7 +131,7 @@ fn the_effect_list_of_the_mixer_opens_the_window() {
 #[test]
 fn a_plugin_from_the_browser_opens_its_window_if_the_setting_is_on() {
     const SETTING: &str = "Open the window of a new plugin";
-    let (mut harness, track, dir) = window_with_plugins("new", View::Session);
+    let (mut harness, track) = window_with_plugins("new", View::Session);
     for on in [true, false] {
         if !on {
             open_tab(&mut harness, Tab::Plugins);
@@ -160,5 +158,4 @@ fn a_plugin_from_the_browser_opens_its_window_if_the_setting_is_on() {
         assert_eq!(takes_request(&mut harness), on, "setting: {on}");
     }
     drop(harness);
-    let _ = std::fs::remove_dir_all(dir);
 }

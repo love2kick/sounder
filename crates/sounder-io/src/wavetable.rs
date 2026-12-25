@@ -126,8 +126,7 @@ mod tests {
 
     #[test]
     fn reads_samples_and_the_clm_size() {
-        let folder = std::env::temp_dir().join(format!("sounder-wt-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sounder_test_dir::TestDir::new("wt");
         let path = folder.join("table.wav");
         let samples: Vec<i16> = (0..1024).map(|n| (n * 16) as i16).collect();
         std::fs::write(&path, wav(&samples, Some("<!>512 10000000 wavetable (x)"))).unwrap();
@@ -140,7 +139,6 @@ mod tests {
         assert_eq!(read_wavetable_file(&path).unwrap().clm_frame, None);
         std::fs::write(&path, b"not a wav").unwrap();
         assert!(read_wavetable_file(&path).is_err());
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

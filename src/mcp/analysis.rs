@@ -491,8 +491,7 @@ mod tests {
 
     #[test]
     fn a_big_file_is_refused_before_the_load() {
-        let dir = std::env::temp_dir().join("sounder-analysis-big");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("analysis-big");
         let file = dir.join("big.wav");
         // A sparse file: the size is large, the disk holds almost nothing.
         std::fs::File::create(&file)
@@ -501,11 +500,10 @@ mod tests {
             .unwrap();
         let options = ImportOptions {
             sample_rate: RATE,
-            cache_dir: dir.clone(),
+            cache_dir: dir.to_path_buf(),
             stream_threshold: u64::MAX,
         };
         let error = analyze_file(&file, &options).unwrap_err();
         assert!(error.contains("too large"), "{error}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

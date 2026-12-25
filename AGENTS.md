@@ -36,6 +36,7 @@ The root crate `sounder` is the program. The library crates are in `crates/`.
 | `sounder-synths` | Shared code of the Sounder synths: CLAP glue, parameters, state, voices, test harness (`testing`). |
 | `sounder-sketch`, `sounder-mono`, `sounder-supernova`, `sounder-fm6`, `sounder-workstation` | The Sounder synths (libraries). The program links them as built-in plugins. |
 | `sounder-<synth>-clap` | The `.clap` file of each synth for other hosts. Only `export_synth!`. |
+| `sounder-test-dir` | Folders for the tests that remove themselves (`TestDir`). Only a dev-dependency. |
 | `sounder-test-plugins` | CLAP and VST3 test plugins for the tests. |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -102,6 +103,8 @@ measurements. Details are in [docs/development.md](docs/development.md#checks).
 - Run the full check before each commit. All checks must pass with no
   warning.
 - Each fix and each new function has a test.
+- Tests make folders only with `sounder_test_dir::TestDir`, which removes them,
+  or in its `process_dir()` for shared data. A test checks this.
 - Each public item has a doc comment. The lint `missing_docs` checks it.
 - Do not use `unwrap` outside tests (clippy `unwrap_used`). No `dbg!`, no
   `todo!`. `unsafe_op_in_unsafe_fn` is an error.

@@ -199,14 +199,10 @@ mod tests {
     use crate::browser::BrowserItem;
     use crate::controller::browser::Place;
     use crate::controller::{DeviceChoice, offline_controller};
+    use sounder_test_dir::TestDir;
 
-    fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "sounder-track-preset-{name}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn folder(name: &str) -> TestDir {
+        TestDir::new(&format!("track-preset-{name}"))
     }
 
     /// B5: a saved track comes back in another project through the browser
@@ -257,7 +253,6 @@ mod tests {
         );
         other.undo().unwrap();
         assert_eq!(other.project().tracks().len(), 2);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// B5: a sampler track finds its sample file again: the preset has the
@@ -302,7 +297,6 @@ mod tests {
         // The test has no audio output: the import waits for its sample rate.
         other.start_waiting_imports(48_000);
         wait(&mut other, id);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// B5: the default MIDI track is the preset of the settings. A preset that
@@ -333,6 +327,5 @@ mod tests {
         let id = c.add_default_midi_track(None).unwrap();
         assert_eq!(kind(&c, id), InstrumentKind::Synth2);
         assert!(c.take_notices().iter().any(|n| n.kind == NoticeKind::Error));
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

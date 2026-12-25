@@ -1007,11 +1007,9 @@ mod tests {
         use sounder_plugin::catalog::{self, Scanner};
 
         crate::controller::register_builtin_synths();
-        let empty =
-            std::env::temp_dir().join(format!("sounder-test-plugin-kit-{}", std::process::id()));
         let mut c = offline_controller();
         c.plugins
-            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+            .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
         let track = c
             .add_track(
                 NewTrack::Midi(Some(InstrumentChoice::Plugin(sounder_supernova::ID.into()))),

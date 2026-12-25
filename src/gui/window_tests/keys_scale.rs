@@ -255,14 +255,14 @@ fn the_controls_stay_in_their_places() {
 /// B-4: the switch is in the settings file, and a new window has it.
 #[test]
 fn the_switch_stays_after_a_restart() {
-    let file = std::env::temp_dir().join(format!("sounder-keys-{}.ron", std::process::id()));
+    let dir = sounder_test_dir::TestDir::new("keys");
+    let file = dir.join("settings.ron");
     let (mut harness, _) = minor_window(View::Arrangement);
     let saved = harness.state().settings.saved().clone();
     harness.state_mut().settings = SettingsUi::new(saved, Some(file.clone()));
     toggle(&mut harness);
     drop(harness);
     let saved = Settings::load(&file).unwrap();
-    std::fs::remove_file(&file).unwrap();
     let mut c = offline_controller();
     c.stop_autosave();
     let synth = InstrumentChoice::Builtin(InstrumentKind::Synth2);

@@ -462,8 +462,7 @@ mod tests {
 
     #[test]
     fn writer_writes_channels_of_each_output_and_stops() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-record-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("record");
         let spec = |channels| hound::WavSpec {
             channels,
             sample_rate: 48_000,
@@ -507,12 +506,11 @@ mod tests {
         let third = samples(&mono);
         assert_eq!(third.len(), 100);
         assert_eq!(third[99], 2.099);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn queue_recorder_writes_the_queue_and_gives_it_back() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-queue-{}", std::process::id()));
+        let dir = sounder_test_dir::TestDir::new("queue");
         let path = dir.join("resample.wav");
         let (mut producer, consumer) = RingBuffer::new(1_000);
         producer.push(9.0).unwrap();
@@ -538,7 +536,6 @@ mod tests {
             .collect();
         assert_eq!(samples.len(), 100);
         assert_eq!(&samples[..2], &[200.0, 300.0], "the old sample is gone");
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

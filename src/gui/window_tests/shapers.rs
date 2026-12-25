@@ -165,9 +165,7 @@ fn a_pattern_from_the_menu_moves_no_control() {
 fn the_export_window_has_a_loudness_target() {
     let (mut harness, _) = midi_window();
     controller_mut(&mut harness).set_tempo(480.0);
-    let folder = std::env::temp_dir().join(format!("sounder-lufs-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = sounder_test_dir::TestDir::new("lufs-test");
     controller_mut(&mut harness)
         .save_project(Some(folder.join("beat.sounder")))
         .expect("the project saves");
@@ -211,5 +209,4 @@ fn the_export_window_has_a_loudness_target() {
     // Session clips have no target.
     harness.state_mut().file.export.content = crate::project_io::ExportContent::SessionClips;
     assert_eq!(harness.state().file.export.target(), None);
-    let _ = std::fs::remove_dir_all(&folder);
 }

@@ -241,9 +241,8 @@ mod tests {
     fn files_become_zones_in_one_undo_step_and_the_oscillator_plays_them() {
         crate::controller::register_builtin_synths();
         let mut c = offline_controller();
-        let empty = std::env::temp_dir().join(format!("sounder-test-zones-{}", std::process::id()));
         c.set_plugin_catalog(sounder_plugin::catalog::scan(
-            &[empty],
+            &[],
             &sounder_plugin::catalog::Scanner::InProcess,
             None,
             false,

@@ -3517,15 +3517,12 @@ mod tests {
 
     #[test]
     fn write_atomic_replaces_file_and_leaves_no_temp_file() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-atomic-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("atomic");
         let path = dir.join("song.sounder");
         write_atomic(&path, "one").unwrap();
         write_atomic(&path, "two").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         assert!(write_atomic(&dir.join("missing/x.sounder"), "x").is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use eframe::egui::{
-    self, Button, Color32, ComboBox, CornerRadius, CursorIcon, DragValue, Id, Key, Modifiers,
-    PointerButton, Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind, Ui, Vec2,
+    self, Align2, Button, Color32, ComboBox, CornerRadius, CursorIcon, DragValue, Id, Key,
+    Modifiers, PointerButton, Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind, Ui, Vec2,
 };
 use sounder_core::midi::OffsetKind;
 use sounder_core::time::TICKS_PER_QUARTER;
@@ -19,6 +19,7 @@ use sounder_model::{
 use sounder_ui::{cell, wheel};
 
 use super::actions::Action;
+use super::mixer::cut_text;
 use super::theme::{Palette, on_color};
 use super::track_controls::{MUTE_COLOR, SOLO_COLOR};
 use crate::controller::{ClipRef, Controller, LearnTarget, PadUse, Place};
@@ -41,8 +42,8 @@ const PANEL_ROWS: f32 = 74.0;
 /// The size of a pad button next to the step view and in a narrow device panel.
 const SMALL_PAD_SIZE: Vec2 = Vec2::new(36.0, 36.0);
 
-/// The width of one character of the pad name on a small pad, in points.
-const SMALL_CHAR_WIDTH: f32 = 5.5;
+/// The space between the edge of a pad and its two lines of text, in points.
+const PAD_TEXT_MARGIN: Vec2 = Vec2::new(4.0, 3.0);
 
 /// The height of the header row of the step grid, in points.
 const HEADER_HEIGHT: f32 = 14.0;
@@ -401,14 +402,6 @@ fn pads(
                 }
                 let name = pad_name(instrument, pad);
                 let note = sounder_dsp::param::note_name(notes[pad]);
-                let text = if small {
-                    // The number and the start of the name: the hover gives all of it.
-                    let room = ((size.x - 6.0) / SMALL_CHAR_WIDTH).max(1.0) as usize;
-                    let short: String = name.chars().take(room).collect();
-                    format!("{}\n{short}", pad + 1)
-                } else {
-                    format!("{} · {note}\n{name}", pad + 1)
-                };
                 let ink = if fill == palette.pad {
                     palette.pad_text
                 } else if fill == palette.pad_silent {
@@ -416,13 +409,7 @@ fn pads(
                 } else {
                     on_color(fill)
                 };
-                ui.painter().text(
-                    rect.left_top() + Vec2::new(4.0, 3.0),
-                    egui::Align2::LEFT_TOP,
-                    text,
-                    egui::FontId::proportional(11.0),
-                    ink,
-                );
+                pad_text(ui, rect, small, (pad, &note, &name), &mutes, ink);
                 let mark = MARK_SIZE[usize::from(small)];
                 // On a small pad the two marks have just the room after the number "16".
                 let corner = rect.right_top() + Vec2::new(-1.0, 2.0);
@@ -484,6 +471,39 @@ fn pads(
     });
 }
 
+/// Paint the two lines of a pad: its number with its `note`, and its `name`. A small pad has
+/// no room for the note. A line that is too long ends with "…": the hint has all of it.
+fn pad_text(
+    ui: &Ui,
+    rect: Rect,
+    small: bool,
+    (pad, note, name): (usize, &str, &str),
+    mutes: &PadMutes,
+    ink: Color32,
+) {
+    let mut font = super::label_font(ui.style());
+    let mut head = rect.shrink2(PAD_TEXT_MARGIN);
+    let number = if small {
+        (pad + 1).to_string()
+    } else {
+        font.size += 1.0;
+        // "S" is next to the corner, "M" is on its left.
+        let marks = match (mutes.muted[pad], mutes.soloed[pad]) {
+            (true, _) => 2.0,
+            (false, true) => 1.0,
+            (false, false) => 0.0,
+        };
+        head.max.x = head
+            .right()
+            .min(rect.right() - 1.0 - marks * (MARK_SIZE[0] + 1.0));
+        format!("{} · {note}", pad + 1)
+    };
+    let look = (font, ink);
+    let line = cut_text(ui, head, &number, look.clone(), Align2::LEFT_TOP);
+    let below = rect.shrink2(PAD_TEXT_MARGIN).with_min_y(line.bottom());
+    cut_text(ui, below, name, look, Align2::LEFT_TOP);
+}
+
 /// Paint the marks "M" (mute) and "S" (solo) of a pad: each mark has its own
 /// place to the left of `corner` (the top right corner), so no mark moves.
 fn mute_marks(painter: &egui::Painter, corner: Pos2, size: f32, mutes: &PadMutes, pad: usize) {
@@ -497,7 +517,7 @@ fn mute_marks(painter: &egui::Painter, corner: Pos2, size: f32, mutes: &PadMutes
             painter.rect_filled(rect, 2.0, color);
             painter.text(
                 rect.center(),
-                egui::Align2::CENTER_CENTER,
+                Align2::CENTER_CENTER,
                 text,
                 egui::FontId::proportional(size - 1.0),
                 Color32::BLACK,
@@ -1332,7 +1352,7 @@ fn bar_buttons(
         if bar.is_multiple_of(every) {
             painter.text(
                 Pos2::new(inner.left() + 4.0, inner.center().y - 1.0),
-                egui::Align2::LEFT_CENTER,
+                Align2::LEFT_CENTER,
                 (bar + 1).to_string(),
                 super::label_font(ui.style()),
                 palette.text,
@@ -1542,7 +1562,7 @@ fn step_numbers(ui: &Ui, header: Rect, left: f32, cells: &CellView<'_>) {
         }
         ui.painter().text(
             Pos2::new(left + column as f32 * cells.width + 2.0, header.center().y),
-            egui::Align2::LEFT_CENTER,
+            Align2::LEFT_CENTER,
             (index + 1).to_string(),
             super::label_font(ui.style()),
             text,
@@ -1578,7 +1598,7 @@ fn step_row(
         };
         let size = [cells.names - marks_width(), ROW_HEIGHT];
         let label = ui.add_sized(size, button.truncate()).hint(format!(
-            "{}Click to play the pad and select the row. Right-click for the row menu.",
+            "{name}. {}Click to play the pad and select the row. Right-click for the row menu.",
             silent_reason(&cells.mutes, pad)
                 .map_or_else(String::new, |reason| format!("{reason} "))
         ));
@@ -1811,7 +1831,7 @@ fn count_handle(ui: &mut Ui, cells: &CellView<'_>, grid: Rect, actions: &mut Vec
         painter.vline(x, grid.y_range(), Stroke::new(2.0, SELECTED_COLOR));
         painter.text(
             Pos2::new(x + 4.0, grid.top()),
-            egui::Align2::LEFT_TOP,
+            Align2::LEFT_TOP,
             format!("{new_count} steps"),
             egui::FontId::proportional(12.0),
             palette.strong,
@@ -1874,15 +1894,16 @@ fn step_lane(
     let y_of = |value: i8| lane.bottom() - lane.height() * kind.part_of(value);
     let painter = ui.painter();
     let palette = Palette::of_ui(ui);
-    painter
-        .with_clip_rect(row_rect.with_max_x(steps_left - COLUMN_GAP))
-        .text(
-            Pos2::new(left + 4.0, lane.bottom() - 2.0),
-            egui::Align2::LEFT_BOTTOM,
-            format!("{} · {name}", pad + 1),
-            super::label_font(ui.style()),
-            palette.text,
-        );
+    cut_text(
+        ui,
+        Rect::from_x_y_ranges(
+            left + 4.0..=steps_left - COLUMN_GAP,
+            lane.top()..=lane.bottom() - 2.0,
+        ),
+        &format!("{} · {name}", pad + 1),
+        (super::label_font(ui.style()), palette.text),
+        Align2::LEFT_BOTTOM,
+    );
     painter.rect_filled(lane, CornerRadius::same(2), palette.lane);
     let response = ui
         .interact(
@@ -1954,9 +1975,9 @@ fn step_lane(
         if shows {
             // The text of an offset is on the other side of the middle line, in the lane.
             let (y, align) = match kind {
-                StepLane::Velocity => (bar.top() - 1.0, egui::Align2::CENTER_BOTTOM),
-                StepLane::Offset(_) if value > 0 => (base + 2.0, egui::Align2::CENTER_TOP),
-                StepLane::Offset(_) => (base - 2.0, egui::Align2::CENTER_BOTTOM),
+                StepLane::Velocity => (bar.top() - 1.0, Align2::CENTER_BOTTOM),
+                StepLane::Offset(_) if value > 0 => (base + 2.0, Align2::CENTER_TOP),
+                StepLane::Offset(_) => (base - 2.0, Align2::CENTER_BOTTOM),
             };
             painter.text(
                 Pos2::new(center(index), y),
@@ -2072,7 +2093,7 @@ fn step_cell(
         if !marks.is_empty() {
             painter.text(
                 inner.center(),
-                egui::Align2::CENTER_CENTER,
+                Align2::CENTER_CENTER,
                 marks,
                 super::label_font(ui.style()),
                 ink,

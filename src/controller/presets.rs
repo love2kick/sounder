@@ -605,14 +605,10 @@ mod tests {
         use sounder_plugin::catalog::{self, Scanner};
 
         crate::controller::register_builtin_synths();
-        let empty = std::env::temp_dir().join(format!(
-            "sounder-test-preset-offline-{}",
-            std::process::id()
-        ));
         let mut controller = offline_controller();
         controller
             .plugins
-            .set_catalog(catalog::scan(&[empty], &Scanner::InProcess, None, false));
+            .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
         // D97: the presets of all four synth plugins, also with sample zones.
         for (id, preset) in [
             (sounder_supernova::ID, "Acid Saw"),
@@ -675,8 +671,7 @@ mod tests {
             rack: None,
             tags: Vec::new(),
         };
-        let root =
-            std::env::temp_dir().join(format!("sounder-test-kit-preset-{}", std::process::id()));
+        let root = sounder_test_dir::TestDir::new("kit-preset");
         let path = presets::save(&root, &preset).unwrap();
         controller
             .load_preset(Owner::Instrument(second), &path)
@@ -702,6 +697,5 @@ mod tests {
                 .unwrap()
                 .params
         );
-        std::fs::remove_dir_all(&root).ok();
     }
 }

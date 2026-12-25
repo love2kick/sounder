@@ -53,6 +53,7 @@ mod pad_editor;
 mod pad_handles;
 mod pad_lights;
 mod pad_mutes;
+mod pad_names;
 #[cfg(target_os = "linux")]
 mod plugin_windows;
 mod record_target;
@@ -592,13 +593,11 @@ fn browser_samples_show_no_text_over_text() {
 /// A long file name in the "Recent" list does not make the browser wider.
 #[test]
 fn a_long_recent_name_does_not_widen_the_browser() {
-    let dir = std::env::temp_dir().join(format!("sounder-test-long-name-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = sounder_test_dir::TestDir::new("long-name");
     let file = dir.join(format!("{}.wav", "a very long sample name ".repeat(8)));
     std::fs::write(&file, b"").unwrap();
     let key = format!("sample:{}", file.display());
-    let folder = dir.clone();
+    let folder = dir.to_path_buf();
     let mut harness = window_with(move |saved| {
         saved.user_folders = vec![folder];
         saved.recent = vec![key];
@@ -622,7 +621,6 @@ fn a_long_recent_name_does_not_widen_the_browser() {
         .expect("the browser shows")
         .width();
     assert!(width <= narrow + 1.0, "{narrow} -> {width}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// D14 and D15: an automation lane shows its target, its value, its scale and
@@ -2747,9 +2745,7 @@ fn export_writes_the_default_file_in_the_project_folder() {
     // debug build, and more than `WAIT_TIME` while all other tests run.
     let (mut harness, _) = midi_window();
     controller_mut(&mut harness).set_tempo(480.0);
-    let folder = std::env::temp_dir().join(format!("sounder-export-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = sounder_test_dir::TestDir::new("export-test");
     let project = folder.join("beat.sounder");
     controller_mut(&mut harness)
         .save_project(Some(project.clone()))
@@ -2773,7 +2769,6 @@ fn export_writes_the_default_file_in_the_project_folder() {
     frames(&mut harness, 2);
     assert!(folder.join("beat.wav").is_file());
     assert!(!rects_of(&harness, "Show in folder").is_empty());
-    let _ = std::fs::remove_dir_all(&folder);
 }
 
 /// P-2: the plugin scan runs in the background, and the status bar shows it.
@@ -2783,8 +2778,7 @@ fn the_status_bar_shows_the_plugin_scan() {
     use std::os::unix::fs::PermissionsExt;
 
     let mut harness = window();
-    let dir = std::env::temp_dir().join(format!("sounder-scan-bar-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = sounder_test_dir::TestDir::new("scan-bar");
     let plugins = dir.join("plugins");
     std::fs::create_dir_all(&plugins).unwrap();
     std::fs::write(plugins.join("slow.clap"), "x").unwrap();
@@ -2808,7 +2802,6 @@ fn the_status_bar_shows_the_plugin_scan() {
     });
     frames(&mut harness, 2);
     assert!(!shows_text(&harness, "Plugins: "));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// W-030: a mixer strip has no remove button. The track menu deletes the
@@ -3733,9 +3726,8 @@ fn supernova_shows_the_shared_synth_pages() {
     register_builtin_synths();
     let track = {
         let controller = controller_mut(&mut harness);
-        let empty = std::env::temp_dir().join(format!("sounder-w043-{}", std::process::id()));
         controller.set_plugin_catalog(sounder_plugin::catalog::scan(
-            &[empty],
+            &[],
             &sounder_plugin::Scanner::InProcess,
             None,
             false,
@@ -3781,9 +3773,8 @@ fn supernova_shows_the_shared_synth_pages() {
 /// Give `controller` the plugin catalog with the Sounder synths only.
 fn add_synth_plugins(controller: &mut Controller) {
     crate::controller::register_builtin_synths();
-    let empty = std::env::temp_dir().join(format!("sounder-w044-{}", std::process::id()));
     controller.set_plugin_catalog(sounder_plugin::catalog::scan(
-        &[empty],
+        &[],
         &sounder_plugin::Scanner::InProcess,
         None,
         false,
@@ -4918,8 +4909,7 @@ fn f11_sends_the_full_screen_command() {
 /// opens the project.
 #[test]
 fn a_recent_project_button_opens_the_project() {
-    let dir = std::env::temp_dir().join(format!("sounder-test-recent-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = sounder_test_dir::TestDir::new("recent");
     let path = dir.join("Recent song.sounder");
     let mut source = offline_controller();
     source.stop_autosave();
@@ -4942,7 +4932,6 @@ fn a_recent_project_button_opens_the_project() {
     }
     assert_eq!(controller(&harness).project_path(), Some(path.as_path()));
     assert_eq!(controller(&harness).project().tracks().len(), 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Give the first two tracks of the Session grid.
@@ -7150,8 +7139,7 @@ fn z_zooms_to_the_time_selection() {
 #[test]
 fn the_view_of_each_project_comes_back() {
     use crate::project_views::{ProjectView, ProjectViews};
-    let dir = std::env::temp_dir().join(format!("sounder-test-view-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = sounder_test_dir::TestDir::new("view");
     let mut source = offline_controller();
     source.stop_autosave();
     let mut tracks = Vec::new();
@@ -7241,7 +7229,6 @@ fn the_view_of_each_project_comes_back() {
     assert_eq!(state.active_tab(), ViewTab::Session);
     let (zoom, scroll, tracks) = state.arrangement.view_place();
     assert!(zoom.is_finite() && scroll.is_finite() && tracks.is_finite());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Make the Session window with two MIDI tracks and three scenes. The first two

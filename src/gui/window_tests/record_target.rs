@@ -6,6 +6,7 @@ use super::*;
 use crate::settings::Theme;
 use sounder_engine::{LaneStatus, Queued};
 use sounder_model::{AutomationOwner, AutomationTarget};
+use sounder_test_dir::{TestDir, WithDir};
 
 /// What "●" does now: its state, and its hint with the target.
 fn press(harness: &Harness<'static, SounderApp>) -> (bool, String) {
@@ -275,7 +276,7 @@ fn the_record_button_never_starts_a_surprise() {
 }
 
 /// A window with a line in the grid and an arrangement with a clip, automation and a locator.
-fn song_window() -> (Harness<'static, SounderApp>, TrackId) {
+fn song_window() -> (WithDir<Harness<'static, SounderApp>>, TrackId) {
     let (mut harness, [_, synth, _]) = cells_window();
     let live = controller_mut(&mut harness);
     put_clip(live, synth, 0);
@@ -284,14 +285,14 @@ fn song_window() -> (Harness<'static, SounderApp>, TrackId) {
         .unwrap();
     assert!(live.project().clip(clip).is_some());
     live.add_locator(9.0 * BAR, "Old part");
-    let dir = format!("sounder-song-{}-{synth:?}-{:p}", std::process::id(), live);
-    live.set_replace_copies_dir(std::env::temp_dir().join(dir));
+    let dir = TestDir::new("song-copies");
+    live.set_replace_copies_dir(dir.to_path_buf());
     let owner = AutomationOwner::Track(synth);
     let pan = AutomationTarget::Pan;
     live.add_automation_lane(owner, pan).unwrap();
     live.add_automation_point(owner, pan, BAR, 0.5).unwrap();
     frames(&mut harness, 2);
-    (harness, synth)
+    (WithDir::new(harness, dir), synth)
 }
 
 /// Replace the arrangement with "Make song", as a person does.
@@ -381,9 +382,8 @@ fn the_undo_of_the_message_goes_away_with_the_next_edit() {
 #[test]
 fn the_versions_window_opens_the_copy_from_before_a_replace() {
     let (mut harness, _) = song_window();
-    let dir = std::env::temp_dir().join(format!("sounder-versions-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    controller_mut(&mut harness).set_replace_copies_dir(dir.clone());
+    let dir = TestDir::new("versions");
+    controller_mut(&mut harness).set_replace_copies_dir(dir.to_path_buf());
     replace(&mut harness);
     click_exact(&mut harness, "File");
     frames(&mut harness, 3);
@@ -406,7 +406,6 @@ fn the_versions_window_opens_the_copy_from_before_a_replace() {
         locators.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
         ["Old part"]
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// R-3: a copy that cannot be written stops the Replace. The window asks again, Enter does not
@@ -414,7 +413,7 @@ fn the_versions_window_opens_the_copy_from_before_a_replace() {
 #[test]
 fn a_replace_without_its_copy_asks_again() {
     let (mut harness, _) = song_window();
-    let file = std::env::temp_dir().join(format!("sounder-no-copy-{}", std::process::id()));
+    let file = harness.dir().join("no-copy");
     std::fs::write(&file, "a file, not a folder").unwrap();
     controller_mut(&mut harness).set_replace_copies_dir(file.clone());
     let before = controller(&harness).project_file_text();
@@ -444,5 +443,4 @@ fn a_replace_without_its_copy_asks_again() {
     click_exact(&mut harness, "Undo");
     frames(&mut harness, 2);
     assert_eq!(controller(&harness).project_file_text(), before);
-    std::fs::remove_file(&file).unwrap();
 }

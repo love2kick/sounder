@@ -324,9 +324,7 @@ mod tests {
 
     #[test]
     fn a_folder_of_samples_maps_the_notes_in_one_undo_step() {
-        let folder =
-            std::env::temp_dir().join(format!("sounder-test-zones-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sounder_test_dir::TestDir::new("zones");
         for name in [
             "p_C3.wav",
             "p_E3_v60.wav",
@@ -378,7 +376,6 @@ mod tests {
         assert!(controller.load_sample_folder(track, &folder).is_err());
         let synth = track_with(&mut controller, InstrumentKind::Synth2);
         assert!(controller.load_sample_folder(synth, &folder).is_err());
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

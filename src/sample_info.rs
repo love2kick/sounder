@@ -372,8 +372,7 @@ mod tests {
 
     #[test]
     fn read_gives_length_rate_channels_and_waveform() {
-        let dir = std::env::temp_dir().join(format!("sounder-sample-info-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("sample-info");
         let path = dir.join("tone.wav");
         let samples: Vec<f32> = (0..44_100).map(|i| 0.5 * (i as f32 * 0.05).sin()).collect();
         crate::audio_edit::write_wav(
@@ -416,7 +415,6 @@ mod tests {
             short.summary()
         );
         assert!(read(&dir.join("missing.wav")).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -444,7 +442,7 @@ mod tests {
             .join(name);
         let options = ImportOptions {
             sample_rate: DECODE_RATE,
-            cache_dir: std::env::temp_dir().join("sounder-test-sample-info"),
+            cache_dir: sounder_test_dir::process_dir().join("cache"),
             stream_threshold: u64::MAX,
         };
         let ImportedSource::Memory(buffer) = import_audio_file(&path, &options).unwrap().source

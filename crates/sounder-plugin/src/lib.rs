@@ -166,8 +166,7 @@ mod tests {
     /// Some plugins have an optional function that this system does not have.
     #[test]
     fn a_library_with_a_missing_function_opens() {
-        let folder = std::env::temp_dir().join(format!("sounder-missing-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).expect("a folder for the test");
+        let folder = sounder_test_dir::TestDir::new("missing");
         let (code, library) = (folder.join("missing.c"), folder.join("missing.so"));
         let text = "int sounder_no_such_function(void);\n\
                     int works(void) { return 7; }\n\
@@ -188,6 +187,5 @@ mod tests {
         assert_eq!(works.expect("the function is there")(), 7);
         // SAFETY: no library is there, so no code runs.
         assert!(unsafe { open_library(&folder.join("none.so")) }.is_err());
-        let _ = std::fs::remove_dir_all(folder);
     }
 }

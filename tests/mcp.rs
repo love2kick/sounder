@@ -2,9 +2,10 @@
 //! `sounder --mcp --no-audio`, makes a song, renders it and reads the analysis.
 //! The safety limits are tested through the same client.
 
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
@@ -17,6 +18,7 @@ use rmcp::service::{NotificationContext, PeerRequestOptions, RunningService};
 use rmcp::transport::{ConfigureCommandExt, TokioChildProcess};
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
+use sounder_test_dir::TestDir;
 
 type Client = RunningService<RoleClient, ()>;
 
@@ -44,13 +46,65 @@ impl ProgressLog {
     }
 }
 
-/// Make an empty home folder for one test, so the test does not touch the user files.
-fn home(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sounder-mcp-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("make the home folder");
-    dir
+/// The home folder of one test, so the test does not touch the user files. The drop ends
+/// the servers that still run, for example after a panic, and then removes the folder.
+struct Home {
+    /// The process IDs of the servers that this test started.
+    servers: Mutex<Vec<u32>>,
+    dir: TestDir,
 }
+
+/// Make an empty home folder.
+fn home(name: &str) -> Home {
+    Home {
+        servers: Mutex::default(),
+        dir: TestDir::new(&format!("mcp-{name}")),
+    }
+}
+
+impl Deref for Home {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let servers = self.servers.get_mut();
+        for pid in servers.unwrap_or_else(PoisonError::into_inner) {
+            stop_server(*pid);
+        }
+    }
+}
+
+/// Kill the server `pid` and wait for its end, so that it writes no more files.
+///
+/// A panic drops the client, but the async runtime ends the server only after the drop of
+/// the folder.
+#[cfg(unix)]
+fn stop_server(pid: u32) {
+    /// Ask for the end of the child `pid`. `WNOWAIT` leaves the exit status to the runtime.
+    fn wait(pid: u32, options: libc::c_int) -> bool {
+        // SAFETY: `siginfo_t` is plain data, and zero is a valid value of it.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let options = libc::WEXITED | libc::WNOWAIT | options;
+        // SAFETY: `info` lives until the call returns.
+        unsafe { libc::waitid(libc::P_PID, pid, &raw mut info, options) == 0 }
+    }
+
+    // A server that ended is no child any more: another process can have its number now.
+    if wait(pid, libc::WNOHANG) {
+        // SAFETY: `pid` is a child of this process, and nothing took its exit status.
+        unsafe { libc::kill(pid.cast_signed(), libc::SIGKILL) };
+        wait(pid, 0);
+    }
+}
+
+/// The retries of [`TestDir`] wait for the server on this system.
+#[cfg(not(unix))]
+fn stop_server(_pid: u32) {}
 
 /// Give the data folder of Sounder in the home folder of a test.
 fn data_dir(home: &Path) -> PathBuf {
@@ -63,19 +117,21 @@ fn data_dir(home: &Path) -> PathBuf {
     }
 }
 
-async fn start(home: &Path) -> Client {
+async fn start(home: &Home) -> Client {
     start_with(home, ()).await
 }
 
-async fn start_with<H: ClientHandler>(home: &Path, handler: H) -> RunningService<RoleClient, H> {
+async fn start_with<H: ClientHandler>(home: &Home, handler: H) -> RunningService<RoleClient, H> {
     let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_sounder")).configure(|cmd| {
         cmd.args(["--mcp", "--no-audio"])
-            .env("HOME", home)
+            .env("HOME", &*home.dir)
             .env("XDG_DATA_HOME", home.join("data"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_STATE_HOME", home.join("state"))
             .env("APPDATA", home.join("config"))
             .env("LOCALAPPDATA", home.join("data"))
+            // The audio cache of Sounder is in the temporary folder.
+            .envs(["TMPDIR", "TMP", "TEMP"].map(|name| (name, &*home.dir)))
             .env("RUST_LOG", "warn")
             .env_remove("CLAP_PATH");
     });
@@ -83,6 +139,8 @@ async fn start_with<H: ClientHandler>(home: &Path, handler: H) -> RunningService
         .stderr(Stdio::null())
         .spawn()
         .expect("start sounder --mcp");
+    let server = transport.id().expect("the server runs");
+    home.servers.lock().expect("the servers").push(server);
     handler
         .serve(transport)
         .await
@@ -545,7 +603,6 @@ async fn agent_makes_renders_and_hears_a_song() {
     assert!(PathBuf::from(saved["saved"].as_str().unwrap()).is_file());
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -612,7 +669,6 @@ async fn safety_limits_hold() {
     assert!(strength.contains("0 to 100"), "{strength}");
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -713,7 +769,6 @@ async fn typed_tools_and_long_render_with_progress_and_cancel() {
     );
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -772,7 +827,6 @@ async fn a_midi_track_plays_another_track_and_new_kinds_add() {
     );
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Phase 152: a track next to a member of a group is in the group, or with
@@ -828,7 +882,6 @@ async fn track_add_puts_the_track_into_the_group_of_its_neighbour() {
     assert!(gone.contains("99"), "{gone}");
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -909,7 +962,6 @@ async fn modulators_move_parameters_of_their_track() {
     assert_eq!(targets.len(), 1);
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -950,7 +1002,6 @@ async fn scenes_set_their_tempo_and_samplers_need_a_sample_for_warp() {
     assert!(wrong.contains("no sample"), "{wrong}");
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// A frozen reverb holds its sound without an end. A render still ends after
@@ -989,7 +1040,6 @@ async fn a_render_with_a_frozen_reverb_ends() {
     };
     assert!((loudness(1) - loudness(2)).abs() < 1.0, "{render}");
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[tokio::test]
@@ -1102,7 +1152,6 @@ async fn an_agent_freezes_and_unfreezes_a_midi_track() {
     assert!(wrong.contains("no clips"), "{wrong}");
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[tokio::test]
@@ -1132,7 +1181,6 @@ async fn companion_tools_answer_without_a_person() {
     assert_eq!(text.trim(), "[]");
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Phase 134: the shapes, the clip stretch and the sections.
@@ -1212,7 +1260,6 @@ async fn an_agent_shapes_stretches_and_moves_sections() {
     assert_eq!(info["tracks"][0]["clips"].as_array().unwrap().len(), 2);
 
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Phase 194: an agent leaves its findings as notes, and they stay in the file.
@@ -1265,7 +1312,6 @@ async fn an_agent_leaves_and_reads_notes() {
     let left = ok(&client, "notes", json!({ "action": "remove", "note": 1 })).await;
     assert_eq!(left["items"], json!([]));
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// LS-14: an agent puts files aside for the person. The list is in the settings file, so
@@ -1359,5 +1405,4 @@ async fn an_agent_puts_candidates_aside() {
     let empty = ok(&client, "candidates", json!({ "action": "clear" })).await;
     assert_eq!(empty["items"], json!([]), "{empty}");
     client.cancel().await.unwrap();
-    let _ = std::fs::remove_dir_all(&home);
 }

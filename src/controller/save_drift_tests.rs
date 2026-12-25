@@ -23,8 +23,7 @@ fn controller() -> Controller {
     let path = Path::new("/sounder-tests/sounder-test.clap");
     let entry = PluginEntry::load_from_clack::<TestEntry>(c"/sounder-tests/sounder-test.clap")
         .expect("the test entry loads");
-    let empty = std::env::temp_dir().join(format!("sounder-test-drift-{}", std::process::id()));
-    let mut plugins = catalog::scan(&[empty], &Scanner::InProcess, None, false)
+    let mut plugins = catalog::scan(&[], &Scanner::InProcess, None, false)
         .plugins()
         .to_vec();
     plugins.extend(catalog::describe_entry(&entry, path).expect("the entry has plugins"));

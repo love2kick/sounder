@@ -362,7 +362,8 @@ fn undo_scrolls_to_the_track_that_comes_back() {
 /// B-10: "Mixer row" is in the settings file, and a new window shows it.
 #[test]
 fn the_mixer_row_stays_after_a_restart() {
-    let file = std::env::temp_dir().join(format!("sounder-mixer-row-{}.ron", std::process::id()));
+    let dir = sounder_test_dir::TestDir::new("mixer-row");
+    let file = dir.join("settings.ron");
     let (mut harness, _) = bus_window(View::Session);
     let saved = harness.state().settings.saved().clone();
     harness.state_mut().settings = SettingsUi::new(saved, Some(file.clone()));
@@ -377,7 +378,6 @@ fn the_mixer_row_stays_after_a_restart() {
     drop(harness);
 
     let saved = Settings::load(&file).unwrap();
-    std::fs::remove_file(&file).unwrap();
     assert!(saved.session_mixer_row);
     let mut c = offline_controller();
     c.stop_autosave();

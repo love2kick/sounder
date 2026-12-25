@@ -2272,8 +2272,7 @@ pub fn output_devices() -> anyhow::Result<Vec<audio::DeviceInfo>> {
 /// work, and no render graph goes anywhere.
 #[cfg(test)]
 pub(crate) fn offline_controller() -> Controller {
-    let cache =
-        std::env::temp_dir().join(format!("sounder-test-controller-{}", std::process::id()));
+    let cache = sounder_test_dir::process_dir().join("cache");
     let importer = Importer::new(cache, 60.0).expect("the disk thread starts");
     Controller::new(OutputRequest::default(), importer, None)
 }

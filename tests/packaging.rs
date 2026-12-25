@@ -2,17 +2,15 @@
 //! They write only into a scratch folder.
 #![cfg(target_os = "linux")]
 
+use sounder_test_dir::TestDir;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// Make an empty scratch folder for one test.
-fn scratch(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("sounder {name} {}", std::process::id()));
-    let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(&folder).expect("a scratch folder");
-    folder
+fn scratch(name: &str) -> TestDir {
+    TestDir::new(&format!("{name} folder"))
 }
 
 /// Give the command for a script of the source tree, with `home` as the home folder.
@@ -55,7 +53,6 @@ fn the_menu_entry_installs_for_the_user_and_goes_away() {
 
     assert!(install(Path::new("--remove")));
     assert!(files.iter().all(|file| !file.exists()));
-    fs::remove_dir_all(home).unwrap();
 }
 
 #[test]
@@ -66,7 +63,7 @@ fn the_macos_bundle_has_the_program_its_folders_and_the_icon() {
         fs::create_dir(stage.join(folder)).unwrap();
     }
     let mut command = script("macos-app.sh", &stage);
-    let status = command.arg(&stage).arg("1.2.3").status().unwrap();
+    let status = command.arg(&*stage).arg("1.2.3").status().unwrap();
     assert!(status.success());
     let contents = stage.join("Sounder.app/Contents");
     assert!(contents.join("MacOS/sounder").is_file());
@@ -80,5 +77,4 @@ fn the_macos_bundle_has_the_program_its_folders_and_the_icon() {
     assert!(!plist.contains('@'));
     assert!(plist.contains("<key>CFBundleIconFile</key>\n  <string>sounder</string>"));
     assert!(contents.join("Resources/sounder.icns").is_file());
-    fs::remove_dir_all(stage).unwrap();
 }

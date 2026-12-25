@@ -149,7 +149,7 @@ mod tests {
     #[test]
     #[ignore = "a timing test"]
     fn preview_measure_time() {
-        let dir = std::env::temp_dir().join(format!("sounder-level-{}", std::process::id()));
+        let dir = sounder_test_dir::TestDir::new("level");
         let mut seed = 1_u32;
         let mut noise = || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -158,14 +158,13 @@ mod tests {
         let long: Vec<f32> = (0..30 * 44_100).map(|_| noise()).collect();
         let long = AudioBuffer::new(44_100, vec![long.clone(), long]);
         let file = dir.join("long.wav");
-        std::fs::create_dir_all(&dir).unwrap();
         crate::audio_edit::write_wav(&file, &long).unwrap();
         let kick = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kick = kick.join("demo/audio/drums/kicks/kick_909.wav");
         for path in [kick, file] {
             let options = sounder_io::import::ImportOptions {
                 sample_rate: 48_000,
-                cache_dir: dir.clone(),
+                cache_dir: dir.to_path_buf(),
                 stream_threshold: u64::MAX,
             };
             let start = std::time::Instant::now();
@@ -179,6 +178,5 @@ mod tests {
             let (seconds, measure) = (buffer.frames() as f64 / 48_000.0, start.elapsed());
             println!("{seconds:.2} s: decode {decode:?}, measure {measure:?}, {level:?}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

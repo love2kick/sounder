@@ -11,6 +11,7 @@ use sounder_engine::PluginProvider;
 use sounder_model::{InstrumentKind, InstrumentModel, TrackId};
 use sounder_plugin::catalog::{self, Scanner};
 use sounder_plugin::{BuiltinPlugin, PluginHost, builtin};
+use sounder_test_dir::TestDir;
 use sounder_test_plugins::{TestEntry, library_file};
 
 /// The sample rate of the tests.
@@ -18,28 +19,23 @@ const RATE: u32 = 48_000;
 
 /// The plugin path of the built-in test plugins. No file is there.
 fn builtin_path() -> PathBuf {
-    std::env::temp_dir().join("sounder-test-builtin/plugins/Test.clap")
+    PathBuf::from("/sounder-tests/plugins/Test.clap")
 }
 
 fn register() {
     builtin::register(vec![BuiltinPlugin::new::<TestEntry>(builtin_path())]);
 }
 
-fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "sounder-test-builtin-{}-{name}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("the test folder can be made");
-    dir
+fn test_dir(name: &str) -> TestDir {
+    TestDir::new(&format!("builtin-{name}"))
 }
 
 #[test]
 fn scan_lists_builtin_plugins_without_files() {
     register();
     assert!(!builtin_path().exists());
-    let catalog = catalog::scan(&[test_dir("empty")], &Scanner::InProcess, None, false);
+    let dir = test_dir("empty");
+    let catalog = catalog::scan(&[dir.to_path_buf()], &Scanner::InProcess, None, false);
     assert!(catalog.errors().is_empty());
     assert!(catalog.duplicates().is_empty());
     let sine = catalog
@@ -82,7 +78,7 @@ fn file_with_builtin_ids_is_a_duplicate() {
     let dir = test_dir("duplicate");
     let copy = dir.join("Test.clap");
     fs::copy(library_file(), &copy).expect("the test plugin file can be copied");
-    let catalog = catalog::scan(std::slice::from_ref(&dir), &Scanner::InProcess, None, false);
+    let catalog = catalog::scan(&[dir.to_path_buf()], &Scanner::InProcess, None, false);
     assert_eq!(catalog.duplicates(), [copy]);
     // Each plugin is in the catalog one time, from the built-in entry.
     let sines: Vec<_> = catalog

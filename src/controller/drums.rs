@@ -713,8 +713,7 @@ mod tests {
         let instrument = preset.tracks()[0].instrument.as_ref().unwrap();
         assert_eq!(PadMutes::of(&instrument.params), mutes);
 
-        let folder = std::env::temp_dir().join(format!("sounder-mutes-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sounder_test_dir::TestDir::new("mutes");
         let path = folder.join("mine.sounderkit");
         c.save_kit(track, &path).unwrap();
         let saved = kit::read_kit(&path).unwrap().params;
@@ -729,7 +728,6 @@ mod tests {
         let state = String::from_utf8(state).unwrap();
         assert!(state.contains("Pad 2 Tune = ") && state.contains("Volume = "));
         assert!(!state.contains("Mute") && !state.contains("Solo"));
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Phase 163: a kit, a preset, a copied pad, MIDI learn, automation and
@@ -753,8 +751,7 @@ mod tests {
         c.undo().unwrap();
         assert_eq!(read(&c, 9), [1.0, 0.0, 0.1]);
 
-        let folder = std::env::temp_dir().join(format!("sounder-ends-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sounder_test_dir::TestDir::new("ends");
         let path = folder.join("mine.sounderkit");
         c.save_kit(track, &path).unwrap();
         let state = c
@@ -776,7 +773,6 @@ mod tests {
         kit::write_kit(&path, &kit).unwrap();
         c.load_kit(track, &path).unwrap();
         assert_eq!(read(&c, 2), [1.0, 0.0, 0.1]);
-        std::fs::remove_dir_all(folder).unwrap();
 
         let end = pad_param(2, END);
         c.apply_control(LearnTarget::Instrument(track, end), 0);

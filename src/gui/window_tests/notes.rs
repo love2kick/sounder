@@ -323,8 +323,7 @@ fn long_notes_show_no_text_over_text_in_all_themes() {
 /// The last work shows at the top of the window, and the setting hides it.
 #[test]
 fn the_window_shows_the_last_work_until_the_setting_hides_it() {
-    let dir = std::env::temp_dir().join(format!("sounder-window-notes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = sounder_test_dir::TestDir::new("window-notes");
     for show in [true, false] {
         let mut harness = window_with(|s| s.show_last_work = show);
         let c = controller_mut(&mut harness);
@@ -334,5 +333,4 @@ fn the_window_shows_the_last_work_until_the_setting_hides_it() {
         key(&mut harness, Key::F3);
         assert_eq!(shows_text(&harness, "Last work ("), show);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

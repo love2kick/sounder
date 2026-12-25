@@ -1915,15 +1915,10 @@ fn stem_path(mix: &Path, part: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sounder_test_dir::TestDir;
 
-    fn dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "sounder-test-project-io-{}-{name}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn dir(name: &str) -> TestDir {
+        TestDir::new(&format!("project-io-{name}"))
     }
 
     #[test]
@@ -2050,7 +2045,6 @@ mod tests {
     #[test]
     fn copies_before_replace_have_a_limit_and_leave_other_files() {
         let dir = dir("replace-copies");
-        let _ = fs::remove_dir_all(&dir);
         assert!(replace_copies(&dir).is_empty());
         let time = |seconds: u64| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
         let write = |name: &str, seconds| write_replace_copy(&dir, name, name, time(seconds));
@@ -2093,7 +2087,6 @@ mod tests {
         // The folder is a file: an error and no copy.
         let file = dir.join("untitled.sounder");
         assert!(write_replace_copy(&file, "Song", "", time(0)).is_err());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2200,7 +2193,7 @@ mod tests {
     fn demo_options() -> ImportOptions {
         ImportOptions {
             sample_rate: 48_000,
-            cache_dir: std::env::temp_dir().join("sounder-test-demo"),
+            cache_dir: sounder_test_dir::process_dir().join("cache"),
             stream_threshold: u64::MAX,
         }
     }
@@ -2268,7 +2261,6 @@ mod tests {
         assert_eq!(pooled.threads, 4.min(pooled.files.len()));
         assert!(one_bytes.len() > 4);
         assert!(one_bytes == pooled_bytes, "the stem bytes differ");
-        fs::remove_dir_all(out).unwrap();
     }
 
     /// A project with two tracks: a bass tone and short noise hits, in files of
@@ -2412,7 +2404,6 @@ mod tests {
             let sum: f32 = parts.iter().map(|p| p[n]).sum();
             assert!((sum - mix).abs() < 1e-5, "{n}: {sum} {mix}");
         }
-        fs::remove_dir_all(out).unwrap();
     }
 
     #[test]
@@ -2460,7 +2451,6 @@ mod tests {
         let cancelled = run(&request(ExportContent::Mix), &progress);
         assert_eq!(cancelled.unwrap_err(), EXPORT_CANCELLED);
         assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
-        fs::remove_dir_all(out).unwrap();
     }
 
     #[test]
@@ -2659,7 +2649,6 @@ mod tests {
 
         moved.delete_section(0).unwrap();
         assert!(bytes(&moved) == bytes(&song_in_order(&[1])), "delete");
-        fs::remove_dir_all(out).unwrap();
     }
 
     #[test]
@@ -2723,6 +2712,5 @@ mod tests {
             assert!((level(beat + 0.85) - 1.0).abs() < 0.02, "{beat}");
         }
         assert!((level(1.9) - 1.0).abs() < 1e-3 && (level(6.1) - 1.0).abs() < 1e-3);
-        fs::remove_dir_all(out).unwrap();
     }
 }

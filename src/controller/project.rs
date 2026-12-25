@@ -1478,14 +1478,11 @@ mod tests {
     fn the_default_export_file_is_the_project_name_in_its_folder() {
         let mut c = crate::controller::offline_controller();
         c.stop_autosave();
-        let folder =
-            std::env::temp_dir().join(format!("sounder-export-path-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sounder_test_dir::TestDir::new("export-path");
         c.set_project_file(Some(folder.join("my beat.sounder")));
         assert_eq!(c.default_export_path("wav"), folder.join("my beat.wav"));
         std::fs::write(folder.join("my beat.wav"), b"x").unwrap();
         assert_eq!(c.default_export_path("wav"), folder.join("my beat 2.wav"));
-        let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(sanitize_export_name(" a/b:c? ", false), "a_b_c?");
         assert_eq!(sanitize_export_name("a \"b\" <c>|*?", true), "a _b_ _c____");
         assert_eq!(sanitize_export_name("..", false), "export");
@@ -1607,9 +1604,7 @@ mod tests {
     /// lands in the file without a wait of the window.
     #[test]
     fn the_texts_of_the_check_and_the_autosave_come_from_a_worker() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-texts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("texts");
         let (mut c, ..) = saved_edit_project();
         let path = c.save_project(Some(dir.join("song"))).unwrap();
         let autosave = project_io::autosave_path(Some(&path));
@@ -1648,16 +1643,13 @@ mod tests {
         assert!(c.file.texts.autosave.is_none());
         c.remove_autosave_at_stop();
         assert!(!autosave.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Phase 83: the project opens at once and its audio comes later. A play,
     /// an edit and a save while the audio loads keep the clips of the file.
     #[test]
     fn a_play_an_edit_and_a_save_while_the_audio_loads_keep_the_clips() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-loading-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("loading");
         let demo = crate::demo::find_dir().expect("the source tree has the demo");
         let mut c = offline_controller();
         c.open_template(&demo.join(crate::demo::PROJECT_FILE), crate::demo::NAME)
@@ -1696,16 +1688,13 @@ mod tests {
             fs::read_to_string(&early).unwrap(),
             fs::read_to_string(&late).unwrap()
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Phase 194: the file keeps the notes and the names of the last edits. An open and a
     /// save without an edit change nothing, and a recovered autosave has the notes.
     #[test]
     fn the_notes_and_the_last_edits_go_through_the_files() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-notes-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("notes");
         let mut c = crate::controller::offline_controller();
         let track = c.add_track(NewTrack::Midi(None), None).unwrap();
         for bpm in [100.0, 101.0, 102.0, 103.0, 104.0] {
@@ -1770,15 +1759,12 @@ mod tests {
         c.new_default_project();
         assert!(c.notes().is_empty() && c.last_edits().is_none());
         c.stop_autosave();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// D72: a stop by `SIGTERM` keeps the autosave of unsaved changes.
     #[test]
     fn a_stop_by_sigterm_keeps_the_autosave_of_unsaved_changes() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-sigterm-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("sigterm");
         let (mut c, ..) = saved_edit_project();
         let path = c.save_project(Some(dir.join("song"))).unwrap();
         c.add_track(NewTrack::Audio, None).unwrap();
@@ -1787,15 +1773,11 @@ mod tests {
         assert!(autosave.is_file());
         c.shutdown();
         assert!(autosave.is_file(), "the stop deleted the autosave");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn each_save_makes_a_version_that_opens_as_a_copy() {
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-versions-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("versions");
         let (mut c, ..) = saved_edit_project();
         assert!(c.versions().is_empty());
         let path = c.save_project(Some(dir.join("song"))).unwrap();
@@ -1819,15 +1801,11 @@ mod tests {
             c.project_name()
         );
         assert!(path.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_project_open_in_another_sounder_opens_as_a_copy_or_stays() {
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-elsewhere-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("elsewhere");
         let (mut c, ..) = saved_edit_project();
         let path = c.save_project(Some(dir.join("song"))).unwrap();
         c.set_open_elsewhere(path.clone(), 4_194_303);
@@ -1840,7 +1818,6 @@ mod tests {
         c.set_open_elsewhere(path.clone(), 4_194_303);
         c.answer_open_elsewhere(false).unwrap();
         assert_eq!(c.project_path(), Some(path.as_path()));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// D83: a project that another running Sounder has open asks the question
@@ -1848,10 +1825,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn file_open_of_a_project_of_another_sounder_asks_and_keeps_its_autosave() {
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-open-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("open-lock");
         let (mut first, ..) = saved_edit_project();
         let path = first.save_project(Some(dir.join("song"))).unwrap();
         drop(first);
@@ -1881,16 +1855,12 @@ mod tests {
         let text = std::fs::read_to_string(&autosave);
         let _ = other.kill();
         let _ = other.wait();
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(text.unwrap(), "the autosave of the other Sounder");
     }
 
     #[test]
     fn a_version_that_cannot_be_written_does_not_stop_the_save() {
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-noversion-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("noversion");
         // A file with the name of the backups folder: the folder cannot exist.
         std::fs::write(dir.join("song.sounder.backups"), "mine").unwrap();
         let (mut c, ..) = saved_edit_project();
@@ -1902,7 +1872,6 @@ mod tests {
             std::fs::read_to_string(dir.join("song.sounder.backups")).unwrap(),
             "mine"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1985,8 +1954,7 @@ mod tests {
     #[test]
     fn cancel_stops_a_long_export_without_a_file() {
         let mut controller = offline_controller();
-        let dir = std::env::temp_dir().join(format!("sounder-test-cancel-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("cancel");
         let path = dir.join("long.wav");
         controller
             .start_export(ExportRequest {
@@ -2019,14 +1987,13 @@ mod tests {
             "{notices:?}"
         );
         assert!(!path.exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Read an exported file at 48 kHz and give its loudness and its frame count.
     fn file_loudness(path: &Path) -> (sounder_engine::Loudness, usize) {
         let options = ImportOptions {
             sample_rate: 48_000,
-            cache_dir: std::env::temp_dir(),
+            cache_dir: sounder_test_dir::process_dir().join("cache"),
             stream_threshold: u64::MAX,
         };
         let audio = sounder_io::import::import_audio_file(path, &options).unwrap();
@@ -2047,8 +2014,7 @@ mod tests {
             .unwrap()
             .join(crate::demo::PROJECT_FILE);
         controller.open_template(&demo, "Demo").unwrap();
-        let dir = std::env::temp_dir().join(format!("sounder-test-mp3-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("mp3");
         let mut export = |file_type, content, last_bar, margin_db| {
             let request = ExportRequest {
                 path: dir.join("mix"),
@@ -2097,7 +2063,6 @@ mod tests {
             assert_eq!(file.extension().unwrap(), "mp3");
             assert_eq!(file_loudness(file).1, wav_frames / 2 + 12_000);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -2107,9 +2072,7 @@ mod tests {
             .unwrap()
             .join(crate::demo::PROJECT_FILE);
         controller.open_template(&demo, "Demo").unwrap();
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-loudness-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("loudness");
         let path = dir.join("mix.wav");
         controller
             .start_export(ExportRequest {
@@ -2141,7 +2104,6 @@ mod tests {
             notices.iter().any(|n| n.text.contains("LUFS")),
             "{notices:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Give the byte ranges of the numbers with a decimal point outside the

@@ -303,13 +303,10 @@ mod tests {
     use symphonia::core::meta::{MetadataOptions, StandardTag};
 
     use super::*;
+    use sounder_test_dir::TestDir;
 
-    fn dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-mp3-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn dir(name: &str) -> TestDir {
+        TestDir::new(&format!("mp3-{name}"))
     }
 
     /// A stereo test signal: two tones and a beat of noise bursts.

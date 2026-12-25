@@ -862,11 +862,8 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("sounder-test-browser-{name}"));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        root
+    fn temp(name: &str) -> sounder_test_dir::TestDir {
+        sounder_test_dir::TestDir::new(&format!("browser-{name}"))
     }
 
     fn plugin(id: &str, name: &str, instrument: bool) -> PluginInfo {
@@ -975,7 +972,7 @@ mod tests {
         fs::write(root.join("Mine.sounderkit"), b"").unwrap();
         let catalog = scan(&ScanInput {
             impulses: None,
-            folders: vec![root.clone()],
+            folders: vec![root.to_path_buf()],
             ..ScanInput::default()
         });
         let names: Vec<(&str, &str)> = catalog
@@ -991,7 +988,7 @@ mod tests {
         // D109: a kit in two folders (the MCP roots can overlap) shows one time.
         let twice = scan(&ScanInput {
             impulses: None,
-            folders: vec![root.clone(), root.clone()],
+            folders: vec![root.to_path_buf(), root.to_path_buf()],
             ..ScanInput::default()
         });
         assert_eq!(twice.category(Category::Kits).count(), 1);

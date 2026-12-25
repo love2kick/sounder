@@ -113,11 +113,8 @@ fn real_path(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("sounder-mcp-paths-{name}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp(name: &str) -> sounder_test_dir::TestDir {
+        sounder_test_dir::TestDir::new(&format!("paths-{name}"))
     }
 
     #[test]
@@ -141,7 +138,7 @@ mod tests {
                 .is_err()
         );
         let roots = Roots {
-            allowed: vec![other.clone()],
+            allowed: vec![other.to_path_buf()],
         };
         assert!(
             roots
@@ -189,7 +186,8 @@ mod tests {
         let roots = Roots {
             allowed: vec![PathBuf::new(), PathBuf::from("music")],
         };
-        let project = temp("empty-allow").join("song.sounder");
+        let dir = temp("empty-allow");
+        let project = dir.join("song.sounder");
         assert!(roots.check("/etc/passwd", Some(&project)).is_err());
     }
 }

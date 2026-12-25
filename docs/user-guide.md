@@ -3770,6 +3770,7 @@ The pad view (device panel of a drum track):
   height of the click gives the velocity: the top edge plays 127, the
   bottom edge 1. Shift+click plays 127. The note ends at the release. The
   editor of the selected pad shows on the right.
+- A name that is too long for its pad ends with "…". Rest the pointer on the pad for the full name.
 - Drop an audio file on a pad to load it as the sample of the pad. A pad
   that gets its first sample plays it to the end (Sustain 100 %).
 - Right-click a pad: "Mute", "Solo", "Load sample…", "Clear sample", "Copy pad",
@@ -3893,8 +3894,8 @@ in the slot menu) makes an empty clip with the length of the line and opens it. 
 roll" above the editor change the view. Both views edit the same notes.
 
 The pads are on the left of the steps (pad 1 at the bottom left). Each pad
-shows its number and the start of its name: the hover text gives the full
-name. A header row above the steps names the columns: "Row" (the pad names),
+shows its number and its name. A name that is too long ends with "…": the hover
+text gives the full name. A header row above the steps names the columns: "Row" (the pad names),
 "Len" (the length of the row in steps) and the step numbers at each beat.
 
 - Right-click the name of a row for "Mute" and "Solo" of its pad (see "Drum

@@ -269,10 +269,10 @@ fn fit_all_is_a_switch_and_the_file_keeps_the_width() {
     frames(&mut harness, 2);
     assert_eq!(strip_width(&harness), own);
 
-    let path = std::env::temp_dir().join(format!("sounder-strips-{}.ron", std::process::id()));
+    let dir = sounder_test_dir::TestDir::new("strips");
+    let path = dir.join("settings.ron");
     harness.state().settings.saved().save(&path).unwrap();
     let loaded = Settings::load(&path).unwrap();
-    std::fs::remove_file(&path).unwrap();
     let mut live = offline_controller();
     live.stop_autosave();
     for _ in 0..3 {

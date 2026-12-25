@@ -3856,8 +3856,7 @@ pub(super) mod tests {
 
         // The console of a person: the export runs in the background, and
         // Sounder waits for its end before it stops.
-        let dir = std::env::temp_dir().join(format!("sounder-wait-export-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("wait-export");
         let file = dir.join("song.wav");
         let Ok(Some(ConsoleCommand::Export(request))) =
             console::parse(&format!("export {}", file.display()))
@@ -3869,7 +3868,6 @@ pub(super) mod tests {
         assert!(c.export_progress().is_none());
         assert!(file.is_file());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -4574,11 +4572,9 @@ pub(super) mod tests {
     #[test]
     fn reference_compare_gives_the_difference_and_two_curves() {
         let mut c = crate::controller::offline_controller();
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-reference-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("reference");
         let mut agent = Agent::new(Roots {
-            allowed: vec![dir.clone()],
+            allowed: vec![dir.to_path_buf()],
         });
         two_bar_song(&mut agent, &mut c);
         // The reference: the same song, 6 dB louder.
@@ -4624,16 +4620,14 @@ pub(super) mod tests {
         for band in value["difference"]["bands_db"].as_array().unwrap() {
             assert!(band["db"].as_f64().unwrap().abs() < 0.5, "{value}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn timbre_compare_measures_a_track_and_a_preset_against_a_sample() {
         let mut c = crate::controller::offline_controller();
-        let dir = std::env::temp_dir().join(format!("sounder-test-timbre-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("timbre");
         let mut agent = Agent::new(Roots {
-            allowed: vec![dir.clone()],
+            allowed: vec![dir.to_path_buf()],
         });
         two_bar_song(&mut agent, &mut c);
         // The sample: the render of track 1 alone.
@@ -4693,17 +4687,14 @@ pub(super) mod tests {
         );
         assert!(matches!(both, Answer::Error(_)), "{both:?}");
         assert_eq!(c.history_depth(), depth);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_profile_of_references_in_an_allowed_folder_measures_the_song() {
         let mut c = crate::controller::offline_controller();
-        let dir = std::env::temp_dir().join(format!("sounder-test-profile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("profile");
         let mut agent = Agent::new(Roots {
-            allowed: vec![dir.clone()],
+            allowed: vec![dir.to_path_buf()],
         });
         two_bar_song(&mut agent, &mut c);
         // Three references: 4 quiet seconds, then 8 loud seconds with a hit on each beat.
@@ -4760,7 +4751,7 @@ pub(super) mod tests {
         let built = json_of(build(
             &mut agent,
             &mut c,
-            json!({ "name": name, "folder": dir }),
+            json!({ "name": name, "folder": &*dir }),
         ));
         assert_eq!(built["references"].as_array().unwrap().len(), 3, "{built}");
         let file = std::path::PathBuf::from(built["file"].as_str().unwrap());
@@ -4795,7 +4786,6 @@ pub(super) mod tests {
         );
         assert_eq!(c.history_depth(), depth);
         let _ = std::fs::remove_file(&file);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4867,9 +4857,7 @@ pub(super) mod tests {
 
     #[test]
     fn an_agent_render_goes_to_the_agent_folder_and_changes_nothing_in_the_window() {
-        let dir = std::env::temp_dir().join(format!("sounder-agent-folder-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("agent-folder");
         let mut c = crate::controller::offline_controller();
         let mut agent = Agent::new(Roots::default());
         call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
@@ -4899,14 +4887,11 @@ pub(super) mod tests {
         assert!(c.project().track(track).unwrap().channel.solo);
         assert_eq!(c.settings().position, position);
         assert_eq!(agent.renders_running(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn old_renders_are_removed_and_other_files_stay() {
-        let dir = std::env::temp_dir().join("sounder-agent-renders");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("agent-renders");
         for n in 0..25 {
             std::fs::write(dir.join(format!("render-100-{n:02}.wav")), b"").unwrap();
         }
@@ -4932,7 +4917,6 @@ pub(super) mod tests {
         assert!(names.contains(&"my mix.wav".to_owned()));
         assert!(names.contains(&"render-100-24.wav".to_owned()));
         assert!(!names.contains(&"render-100-05.wav".to_owned()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

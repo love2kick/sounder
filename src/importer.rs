@@ -419,8 +419,7 @@ mod tests {
 
     #[test]
     fn clip_without_params_plays_full_file_at_start() {
-        let importer =
-            Importer::new(std::env::temp_dir().join("sounder-test-importer"), 60.0).unwrap();
+        let importer = Importer::new(sounder_test_dir::process_dir().join("cache"), 60.0).unwrap();
         let clip = importer.clip(&memory_audio(44_100, 1_000), None).unwrap();
         assert_eq!(clip.sample_rate, 44_100);
         assert_eq!(clip.params.start, 0.0);
@@ -486,7 +485,7 @@ mod tests {
     #[test]
     fn imports_of_one_file_share_one_buffer_while_a_clip_keeps_it() {
         let mut importer =
-            Importer::new(std::env::temp_dir().join("sounder-test-importer"), 60.0).unwrap();
+            Importer::new(sounder_test_dir::process_dir().join("cache"), 60.0).unwrap();
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/vocal_word_up.wav");
         let first = import(&mut importer, &path);
         let second = import(&mut importer, &path);
@@ -519,7 +518,7 @@ mod tests {
     #[test]
     fn a_preview_comes_with_its_level() {
         let mut importer =
-            Importer::new(std::env::temp_dir().join("sounder-test-importer"), 60.0).unwrap();
+            Importer::new(sounder_test_dir::process_dir().join("cache"), 60.0).unwrap();
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums/kick.wav");
         let (clip, none) = import_as(&mut importer, &path, ImportKind::NewTrack);
         assert_eq!(none, None);
@@ -536,8 +535,7 @@ mod tests {
 
     #[test]
     fn clip_keeps_given_params() {
-        let importer =
-            Importer::new(std::env::temp_dir().join("sounder-test-importer"), 60.0).unwrap();
+        let importer = Importer::new(sounder_test_dir::process_dir().join("cache"), 60.0).unwrap();
         let params = ClipParams {
             start: 960.0,
             ..ClipParams::full(500, 0.0, 48_000.0)

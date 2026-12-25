@@ -418,8 +418,7 @@ mod tests {
 
     #[test]
     fn write_wav_gives_a_file() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-edit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("edit");
         let path = dir.join("a.wav");
         write_wav(
             &path,
@@ -433,7 +432,6 @@ mod tests {
         };
         let read = sounder_io::import::import_audio_file(&path, &options).unwrap();
         assert_eq!(read.frames, 100);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -475,13 +475,11 @@ fn read_cache_file(path: &Path, channels: usize, sample_rate: u32) -> io::Result
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use sounder_test_dir::TestDir;
 
     /// Give a new empty folder for a test.
-    pub(crate) fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("sounder-test-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    pub(crate) fn test_dir(name: &str) -> TestDir {
+        TestDir::new(name)
     }
 
     /// Write a 16-bit WAV file with a sine on each channel. Give the path.
@@ -695,6 +693,5 @@ pub(crate) mod tests {
         import_audio_file(&path, &options(20_000)).unwrap();
         let error = import_into_memory(&path, &options(20_000)).unwrap_err();
         assert!(matches!(error, ImportError::TooLong));
-        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -144,14 +144,10 @@ fn write(file: &Path, entries: &[Entry]) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    fn views(name: &str) -> (PathBuf, ProjectViews) {
-        let dir =
-            std::env::temp_dir().join(format!("sounder-test-views-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        (
-            dir.clone(),
-            ProjectViews::at(dir.join("state").join(FILE_NAME)),
-        )
+    fn views(name: &str) -> (sounder_test_dir::TestDir, ProjectViews) {
+        let dir = sounder_test_dir::TestDir::new(&format!("views-{name}"));
+        let views = ProjectViews::at(dir.join("state").join(FILE_NAME));
+        (dir, views)
     }
 
     fn view(zoom: f32) -> ProjectView {
@@ -165,7 +161,7 @@ mod tests {
 
     #[test]
     fn each_project_keeps_its_view_and_the_list_has_a_limit() {
-        let (dir, views) = views("limit");
+        let (_dir, views) = views("limit");
         assert_eq!(views.get(Path::new("/a.sounder")), None);
         views.set(Path::new("/a.sounder"), view(10.0));
         views.set(Path::new("/b.sounder"), view(20.0));
@@ -178,12 +174,11 @@ mod tests {
         assert_eq!(views.read().len(), MAX_VIEWS);
         assert_eq!(views.get(Path::new("/b.sounder")), None, "the oldest goes");
         assert!(views.get(Path::new("/a.sounder")).is_some());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_damaged_or_old_file_gives_defaults_and_the_next_save_repairs_it() {
-        let (dir, views) = views("damaged");
+        let (_dir, views) = views("damaged");
         let file = views.file.clone().unwrap();
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         for damaged in [&b"[(path: \"/a.soun"[..], b"\xff\xfe\x00", b""] {
@@ -197,12 +192,14 @@ mod tests {
         fs::write(&file, format!("[(path: {path:?}, view: (zoom: 12.0))]")).unwrap();
         let old = views.get(Path::new("/a.sounder")).unwrap();
         assert_eq!((old.zoom, old.tab, old.track), (12.0, None, None));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_tests_use_no_folder_of_the_user() {
         let file = ProjectViews::new().file.unwrap();
-        assert!(file.starts_with(std::env::temp_dir()), "{file:?}");
+        assert!(
+            file.starts_with(sounder_test_dir::process_dir()),
+            "{file:?}"
+        );
     }
 }

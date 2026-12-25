@@ -1091,9 +1091,7 @@ mod tests {
 
     #[test]
     fn a_save_and_an_autosave_never_hold_a_try() {
-        let dir = std::env::temp_dir().join(format!("sounder-test-try-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("try");
         let (mut c, track) = song();
         let before = c.project_file_text();
         let try_it = |c: &mut Controller| {
@@ -1116,7 +1114,6 @@ mod tests {
         let saved = std::fs::read_to_string(&autosave).unwrap();
         assert!(saved.contains("Edited") && !saved.contains("Air pad"));
         c.shutdown();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1183,8 +1180,7 @@ mod tests {
         assert_eq!(c.project().tracks().len(), 1);
         c.try_sound(request(synth2("Air pad"), Place::After(track)))
             .unwrap();
-        let dir = std::env::temp_dir().join(format!("sounder-test-try-x-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("try-x");
         c.start_export(ExportRequest {
             path: dir.join("mix.wav"),
             file_type: FileType::Wav,
@@ -1204,7 +1200,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
             c.tick();
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1278,14 +1273,8 @@ mod tests {
     fn a_plugin_try_gives_the_old_plugin_back() {
         let (mut c, _) = song();
         crate::controller::register_builtin_synths();
-        let empty = std::env::temp_dir().join(format!("sounder-try-{}", std::process::id()));
         let scanner = sounder_plugin::Scanner::InProcess;
-        c.set_plugin_catalog(sounder_plugin::catalog::scan(
-            &[empty],
-            &scanner,
-            None,
-            false,
-        ));
+        c.set_plugin_catalog(sounder_plugin::catalog::scan(&[], &scanner, None, false));
         let mono = InstrumentChoice::Plugin(sounder_mono::ID.into());
         let track = c.add_track(NewTrack::Midi(Some(mono)), None).unwrap();
         c.set_instrument_param(track, 0, 0.25).unwrap();
@@ -1348,17 +1337,13 @@ mod tests {
     // --- Samples (phase 192) ---
 
     /// A folder with short tones that goes away at the end of the test.
-    struct Tones(PathBuf);
+    struct Tones(sounder_test_dir::TestDir);
 
     impl Tones {
         /// Write `count` tones of 0.1 s, `hit_0` to `hit_<count - 1>`: each one is 1 dB
         /// louder than the one before.
         fn new(name: &str, count: usize) -> Self {
-            let dir = format!("sounder-test-{name}-{}", std::process::id());
-            let dir = std::env::temp_dir().join(dir);
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            let tones = Self(dir);
+            let tones = Self(sounder_test_dir::TestDir::new(name));
             for n in 0..count {
                 let level = 0.02 * 10.0_f32.powf(n as f32 / 20.0);
                 let wave = (0..4_800).map(|i| (i as f32 * 0.05).sin() * level);
@@ -1375,12 +1360,6 @@ mod tests {
         /// Give the request of the browser for tone `n`.
         fn request(&self, n: usize, place: Place) -> TryRequest {
             sample_request(self.path(n), place)
-        }
-    }
-
-    impl Drop for Tones {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

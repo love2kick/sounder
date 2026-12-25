@@ -2,9 +2,8 @@
 //! the sound of a row, the marks "✓", the next row without a mark and the state of
 //! the browser after a restart.
 
-use std::path::PathBuf;
-
 use sounder_core::buffer::AudioBuffer;
+use sounder_test_dir::{TestDir, WithDir};
 
 use super::add_instrument::bus_window;
 use super::mixer::Window;
@@ -13,10 +12,8 @@ use crate::settings::Settings;
 
 /// Write `count` files `<name>_hit_<n>.wav` into a new folder: each one is a tone of
 /// 0.1 s, louder than the one before.
-pub(super) fn hits(name: &str, count: usize) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sounder-test-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+pub(super) fn hits(name: &str, count: usize) -> TestDir {
+    let dir = TestDir::new(name);
     for n in 0..count {
         let level = 0.05 + 0.9 * n as f32 / count as f32;
         let wave = (0..4_800).map(|i| (i as f32 * 0.05).sin() * level);
@@ -32,11 +29,16 @@ pub(super) fn row_name(name: &str, n: usize) -> String {
 }
 
 /// Open a window with the folder of [`hits`] and a search that shows its rows.
-pub(super) fn hits_window(name: &str, count: usize, change: impl FnOnce(&mut Settings)) -> Window {
+pub(super) fn hits_window(
+    name: &str,
+    count: usize,
+    change: impl FnOnce(&mut Settings),
+) -> WithDir<Window> {
     let dir = hits(name, count);
+    let folder = dir.to_path_buf();
     let search = format!("{name}_hit");
     let mut harness = window_with(move |saved| {
-        saved.user_folders = vec![dir];
+        saved.user_folders = vec![folder];
         saved.browser_search = search;
         saved.browser_preview = true;
         change(saved);
@@ -45,13 +47,7 @@ pub(super) fn hits_window(name: &str, count: usize, change: impl FnOnce(&mut Set
         row(h, &row_name(name, 0)).is_some()
     });
     frames(&mut harness, 2);
-    harness
-}
-
-/// Remove the folder of [`hits`].
-pub(super) fn remove(name: &str) {
-    let dir = std::env::temp_dir().join(format!("sounder-test-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(dir);
+    WithDir::new(harness, dir)
 }
 
 /// The place of the browser.
@@ -143,7 +139,6 @@ fn down_plays_each_row_and_marks_it() {
         .map(gain)
         .collect();
     assert!(gains[0] > gains[1] && gains[1] > gains[2], "{gains:?}");
-    remove("walk");
 }
 
 /// Acceptance test 1: a fast walk plays only the row where it rests. A held key also
@@ -202,7 +197,6 @@ fn a_fast_walk_plays_only_the_last_row() {
     wait_starts(&mut harness, 4);
     frame(&mut harness, 2_240.0, vec![down(true)]);
     assert_eq!(playing(&harness), Some(row_name("fast", 11)));
-    remove("fast");
 }
 
 /// With "Preview" off the keys are silent and Space plays. Enter adds the row, and the
@@ -230,7 +224,6 @@ fn without_preview_only_space_plays() {
     });
     frames(&mut harness, 10);
     assert_eq!(starts(&harness), 2);
-    remove("off");
 }
 
 /// Acceptance test 4: Ctrl+Down and Ctrl+Up jump over the heard rows.
@@ -262,7 +255,6 @@ fn ctrl_down_goes_to_the_next_row_without_a_mark() {
     // The next key takes the line away.
     press_key(&mut harness, Key::ArrowUp, Modifiers::NONE);
     assert!(!shows_text(&harness, "All 5 rows"));
-    remove("next");
 }
 
 /// Acceptance test 6: a mark moves nothing, in three themes and at 125 %. The menu and
@@ -320,14 +312,14 @@ fn a_mark_has_its_own_cell_and_goes_away() {
     press_key(&mut harness, Key::Enter, Modifiers::NONE);
     frames(&mut harness, 3);
     assert_eq!(marks(&harness), []);
-    remove("cell");
 }
 
 /// Acceptance test 5: the search, the row and the switch come back, with no sound.
 #[test]
 fn the_browser_comes_back_after_a_restart() {
     let mut harness = hits_window("back", 60, |_| {});
-    let file = std::env::temp_dir().join(format!("sounder-back-{}.ron", std::process::id()));
+    let dir = sounder_test_dir::TestDir::new("back-settings");
+    let file = dir.join("settings.ron");
     let saved = harness.state().settings.saved().clone();
     harness.state_mut().settings = SettingsUi::new(saved, Some(file.clone()));
     click_row(&mut harness, &row_name("back", 0));
@@ -371,7 +363,7 @@ fn the_browser_comes_back_after_a_restart() {
         });
     }
     // A row that is gone: no selection and no message.
-    remove("back");
+    std::fs::remove_dir_all(harness.dir()).unwrap();
     let mut harness = open(saved);
     wait_for(&mut harness, "the empty list", |h| {
         shows_text(h, "No item for")
@@ -379,7 +371,6 @@ fn the_browser_comes_back_after_a_restart() {
     frames(&mut harness, 5);
     assert!(shows_text(&harness, "Select an item"));
     assert!(harness.state().toast.is_none());
-    let _ = std::fs::remove_file(file);
 }
 
 /// Enter in the search goes to the first row. It does not add the row that was
@@ -397,7 +388,6 @@ fn enter_in_the_search_adds_nothing() {
         assert_eq!(playing(&harness), Some(row_name("enter", 0)));
         assert_eq!(controller(&harness).history_depth(), steps);
     }
-    remove("enter");
 }
 
 /// A row in "Favorites" and in its folder: the walk in the folder goes on.
@@ -414,7 +404,6 @@ fn a_favorite_does_not_send_the_walk_back() {
         wait_starts(&mut harness, n + 1);
         assert_eq!(playing(&harness), Some(row_name("twice", n)));
     }
-    remove("twice");
 }
 
 /// The keys try a preset of an instrument, as a click does. A preset of an effect has
@@ -474,7 +463,7 @@ fn large_folder_walk() {
         std::fs::hard_link(&first, dir.join(row_name("large", n) + ".wav")).unwrap();
     }
     let mut harness = window_with(|s| {
-        s.user_folders = vec![dir];
+        s.user_folders = vec![dir.to_path_buf()];
         s.browser_search = "large_hit".into();
         s.browser_preview = true;
     });
@@ -496,5 +485,4 @@ fn large_folder_walk() {
     times.sort_by(f64::total_cmp);
     println!("median {:.2} ms, worst {:.2} ms", times[150], times[299]);
     assert!(row(&harness, &row_name("large", 300)).is_some());
-    remove("large");
 }

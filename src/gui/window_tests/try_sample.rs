@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 
 use sounder_engine::ChannelTarget;
+use sounder_test_dir::TestDir;
 
-use super::browser_walk::{click_row, hits, list, marks, remove, row, row_name, starts};
+use super::browser_walk::{click_row, hits, list, marks, row, row_name, starts};
 use super::mixer::Window;
 use super::*;
 use crate::controller::{InstrumentChoice, NewTrack};
@@ -14,7 +15,7 @@ use crate::settings::Settings;
 /// The files of one test. The folder goes away at the end, also after a panic.
 pub(super) struct Files {
     name: &'static str,
-    dir: PathBuf,
+    dir: TestDir,
 }
 
 impl Files {
@@ -23,24 +24,19 @@ impl Files {
     }
 }
 
-impl Drop for Files {
-    fn drop(&mut self) {
-        remove(self.name);
-    }
-}
-
 /// Open a window with a track of `kind` whose first sample is the first of four files.
-/// The browser lists the files, and "Preview" is on.
+/// The browser lists the files, and "Preview" is on. The files come first:
+/// the window ends before them.
 pub(super) fn swap_window(
     name: &'static str,
     kind: InstrumentKind,
     change: impl FnOnce(&mut Settings),
-) -> (Window, TrackId, Files) {
+) -> (Files, Window, TrackId) {
     let files = Files {
         name,
         dir: hits(name, 4),
     };
-    let dir = files.dir.clone();
+    let dir = files.dir.to_path_buf();
     let mut harness = window_with(move |saved| {
         saved.user_folders = vec![dir];
         saved.browser_search = format!("{name}_hit");
@@ -60,7 +56,7 @@ pub(super) fn swap_window(
         row(h, &row_name(name, 3)).is_some()
     });
     frames(&mut harness, 2);
-    (harness, track, files)
+    (files, harness, track)
 }
 
 /// Click the button "⇄" next to the name of the pad in its editor.
@@ -106,7 +102,7 @@ pub(super) fn tells(harness: &Window, prefix: &str) -> bool {
 /// Acceptance test 3: the pad menu, Down, Down, Enter or Esc.
 #[test]
 fn the_pad_menu_down_and_enter_keep_a_sample_and_esc_goes_back() {
-    let (mut harness, track, files) = swap_window("swapmenu", InstrumentKind::Drums, |_| {});
+    let (files, mut harness, track) = swap_window("swapmenu", InstrumentKind::Drums, |_| {});
     let (before, depth) = (text(&harness), controller(&harness).history_depth());
     let place = format!("pad 1 of {track} ");
     let swap = |harness: &mut Window| {
@@ -168,7 +164,7 @@ fn the_pad_menu_down_and_enter_keep_a_sample_and_esc_goes_back() {
 /// Acceptance test 4: the transport goes on during the tries, from the button "⇄".
 #[test]
 fn the_transport_goes_on_during_the_tries() {
-    let (mut harness, _, files) = swap_window("swapplay", InstrumentKind::Drums, |_| {});
+    let (files, mut harness, _) = swap_window("swapplay", InstrumentKind::Drums, |_| {});
     click_swap(&mut harness);
     let c = controller_mut(&mut harness);
     c.report_source_for_tests(sounder_engine::Source::Arrangement, true, 960.0);
@@ -199,7 +195,7 @@ fn the_transport_goes_on_during_the_tries() {
 /// "Cancel" ends all.
 #[test]
 fn space_and_the_buttons_try_keep_and_go_back() {
-    let (mut harness, track, files) = swap_window("swapspace", InstrumentKind::Sampler, |s| {
+    let (files, mut harness, track) = swap_window("swapspace", InstrumentKind::Sampler, |s| {
         s.browser_preview = false
     });
     let before = text(&harness);
@@ -247,7 +243,7 @@ fn space_and_the_buttons_try_keep_and_go_back() {
 /// last tried sample stays. Another project ends the hot-swap.
 #[test]
 fn a_held_key_a_bad_file_and_another_project() {
-    let (mut harness, track, files) = swap_window("swapbad", InstrumentKind::Drums, |_| {});
+    let (files, mut harness, track) = swap_window("swapbad", InstrumentKind::Drums, |_| {});
     std::fs::write(files.path(3), "no audio").unwrap();
     click_swap(&mut harness);
     let presses = (0..2).flat_map(|_| ui_driver::key_events(Key::ArrowDown, Modifiers::NONE));
@@ -276,7 +272,7 @@ fn a_held_key_a_bad_file_and_another_project() {
 /// A double-click on a row is one undo step and ends the hot-swap.
 #[test]
 fn a_double_click_keeps_the_row_in_one_step() {
-    let (mut harness, track, files) = swap_window("swapdouble", InstrumentKind::Drums, |_| {});
+    let (files, mut harness, track) = swap_window("swapdouble", InstrumentKind::Drums, |_| {});
     let depth = controller(&harness).history_depth();
     click_swap(&mut harness);
     click_row(&mut harness, &row_name("swapdouble", 1));
@@ -302,7 +298,7 @@ fn a_double_click_keeps_the_row_in_one_step() {
 #[test]
 fn a_try_moves_no_control() {
     for zoom in [1.0, 1.25] {
-        let (mut harness, track, files) = swap_window("swapgrid", InstrumentKind::Drums, |s| {
+        let (files, mut harness, track) = swap_window("swapgrid", InstrumentKind::Drums, |s| {
             s.zoom = zoom;
         });
         let panel = pad_editor::panel(&harness);

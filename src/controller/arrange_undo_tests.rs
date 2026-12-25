@@ -286,8 +286,8 @@ fn a_frozen_track_stops_the_replace_and_nothing_changes() {
     c.freeze_all_midi().unwrap();
     super::mixing::tests::wait_render(&mut c);
     assert!(c.is_frozen(bass));
-    let dir = std::env::temp_dir().join(format!("sounder-frozen-{}", std::process::id()));
-    c.set_replace_copies_dir(dir);
+    let dir = sounder_test_dir::TestDir::new("frozen");
+    c.set_replace_copies_dir(dir.to_path_buf());
     let (before, steps) = (c.project_file_text(), c.history_depth());
     for place in [ArrangePlace::Replace, ArrangePlace::End] {
         let error = c
@@ -313,8 +313,8 @@ fn a_frozen_track_stops_the_replace_and_nothing_changes() {
 #[test]
 fn a_replace_keeps_a_copy_that_opens_with_the_old_arrangement() {
     let (mut c, ids) = rich();
-    let dir = std::env::temp_dir().join(format!("sounder-replace-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let temp = sounder_test_dir::TestDir::new("replace");
+    let dir = temp.join("copies");
     c.set_replace_copies_dir(dir.clone());
     let clips = clip_ids(&c).len();
     let steps = c.history_depth();
@@ -367,5 +367,4 @@ fn a_replace_keeps_a_copy_that_opens_with_the_old_arrangement() {
     assert_eq!(c.arrangement_content(), None);
     let made = c.copy_to_arrangement(&GridPart::AllLines, ArrangePlace::Replace);
     assert_eq!(made.unwrap().copy, None);
-    std::fs::remove_dir_all(&dir).unwrap();
 }

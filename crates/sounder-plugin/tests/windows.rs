@@ -211,9 +211,7 @@ struct Rig<'a> {
 /// Make a host with the VST3 test plugins in a bundle, like an installed plugin.
 fn vst3_host() -> PluginHost {
     static FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
-        let folder =
-            std::env::temp_dir().join(format!("sounder-vst3-windows-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
+        let folder = sounder_test_dir::process_dir().join("vst3");
         let arch = std::env::consts::ARCH;
         let binary = folder.join(format!("SounderTest.vst3/Contents/{arch}-linux"));
         std::fs::create_dir_all(&binary).unwrap();

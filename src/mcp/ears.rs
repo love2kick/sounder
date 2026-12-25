@@ -1101,7 +1101,7 @@ mod tests {
 
     #[test]
     fn two_answers_in_one_second_keep_both_pictures() {
-        let dir = std::env::temp_dir().join(format!("sounder-picture-test-{}", std::process::id()));
+        let dir = sounder_test_dir::TestDir::new("picture-test");
         let answer = |png: u8| finish(Ok((json!({}), vec![("tone".into(), vec![png])])), &dir);
         let files: Vec<PathBuf> = [1, 2]
             .into_iter()
@@ -1115,13 +1115,11 @@ mod tests {
         assert_ne!(files[0], files[1]);
         assert_eq!(std::fs::read(&files[0]).unwrap(), [1]);
         assert_eq!(std::fs::read(&files[1]).unwrap(), [2]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_cache_keeps_the_newest_files_under_the_size_limit() {
-        let dir = std::env::temp_dir().join(format!("sounder-cache-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sounder_test_dir::TestDir::new("cache-test");
         let start = SystemTime::now() - Duration::from_secs(100);
         for k in 0..4_u64 {
             let path = dir.join(format!("cache-{k}.wav"));
@@ -1138,6 +1136,5 @@ mod tests {
         // A clear removes only the cache files.
         trim_cache(&dir, 0, 0);
         assert!(!left("cache-3.wav") && left("other.wav"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

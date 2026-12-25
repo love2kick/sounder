@@ -77,6 +77,7 @@ use super::actions::Action;
 use super::control_lane::{self, ControlDrag};
 use super::edge_scroll::{self, in_view, shown_part};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
+use super::mixer::cut_text;
 use super::theme::{KEY_BLACK, KEY_WHITE, Palette, on_color};
 use crate::controller::{ClipRef, Controller, TargetInfo};
 use crate::gui::info::Hint;
@@ -3043,12 +3044,15 @@ fn keys(
                 (palette.pad, palette.pad_text)
             };
             painter.rect_filled(key, 1.0, fill);
-            painter.with_clip_rect(key.intersect(column)).text(
-                key.left_center() + Vec2::new(3.0, 0.0),
-                Align2::LEFT_CENTER,
+            let font = FontId::proportional((grid.row * 0.85).clamp(8.0, 12.0));
+            let mut names = ui.new_child(egui::UiBuilder::new());
+            names.set_clip_rect(key.intersect(painter.clip_rect()));
+            cut_text(
+                &names,
+                key.shrink2(Vec2::new(3.0, 0.0)),
                 &pads[pad].1,
-                FontId::proportional((grid.row * 0.85).clamp(8.0, 12.0)),
-                ink,
+                (font, ink),
+                Align2::LEFT_CENTER,
             );
             continue;
         }

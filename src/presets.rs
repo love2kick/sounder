@@ -388,10 +388,8 @@ pub fn all_tags(path: &Path, file_tags: Vec<String>) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn temp_root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("sounder-test-presets-{name}"));
-        let _ = fs::remove_dir_all(&root);
-        root
+    fn temp_root(name: &str) -> sounder_test_dir::TestDir {
+        sounder_test_dir::TestDir::new(&format!("presets-{name}"))
     }
 
     fn preset(name: &str) -> PluginPreset {

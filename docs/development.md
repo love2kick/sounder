@@ -162,6 +162,15 @@ click, drag and press keys like a person. `cargo test window_tests` runs only th
 `cargo test window_tests -- --ignored` runs the tests of known defects, which fail
 until their fix.
 
+Tests make their folders only with the crate `sounder-test-dir`:
+
+- `let dir = TestDir::new("name");` makes a new empty folder. Its drop removes the
+  folder, also when the test panics. Make it before the things that write into it:
+  Rust drops the last value first. A helper gives the `TestDir` itself, or it puts it
+  next to its value with `WithDir`.
+- `process_dir()` gives one folder for the test process, for statics and caches. The
+  end of the process removes it. A process that a signal kills leaves its folders.
+
 Build profiles for development (phase 122, i5-1145G7, 4 cores):
 
 - `cargo build --profile fast` makes `target/fast/sounder`: a release build with
