@@ -46,6 +46,8 @@ cp -R assets/icon "$stage/assets/icon"
 cp README.md LICENSE.md "$stage/"
 # Only the documents in git: the local documents stay out of the package.
 git ls-files -z 'docs/*.md' | tar --null -T - -cf - | tar -C "$stage" -xf -
+# The pictures of the documents and of README.md.
+cp -R docs/images "$stage/docs/images"
 case "$os" in
     linux)
         # The menu entry for the desktop: the user starts the script.

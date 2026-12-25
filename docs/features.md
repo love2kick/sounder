@@ -73,6 +73,77 @@ works inside.
   thread. A worker pool for the tracks. A warning with fixes when the engine
   is overloaded.
 
+## Pictures
+
+All pictures show Sounder with its demo songs. The analysis pictures for agents are in
+[mcp.md](mcp.md#what-the-agent-gets).
+
+### Views and clips
+
+| ![The Session view with clips in a grid](images/features-session.png) | ![The Arrangement view with clips on a timeline](images/features-arrangement.png) |
+|---|---|
+| *The Session view: clips, scenes and the playing line.* | *The Arrangement view: the section bar, the clips and the playhead.* |
+
+| ![A MIDI clip in the piano roll](images/features-piano-roll.png) | ![A drum clip in the step view](images/features-step-view.png) |
+|---|---|
+| *The piano roll with the notes and their velocity.* | *The step view of a drum clip, with the velocity of each step.* |
+
+| ![Automation lanes under a track](images/features-automation.png) | ![An audio clip in the clip editor](images/features-warp.png) |
+|---|---|
+| *Automation lanes under a track.* | *The clip editor of an audio clip with the warp settings.* |
+
+### Instruments
+
+| ![The panel of Synth v2](images/features-synth-v2.png) | ![The Supernova synth with green frames around its knobs](images/features-supernova.png) |
+|---|---|
+| *Synth v2: three oscillators, and the modulation sources at the left.* | *Supernova with the Mod kit. The green frames mark the controls that LFO 1 can move.* |
+
+| ![The drum machine with its pads](images/features-drum-machine.png) | ![A patch of modules and cables in Sounder Patch](images/features-patch.png) |
+|---|---|
+| *The drum machine with a kit on its pads.* | *Sounder Patch: modules and cables.* |
+
+### Effects and racks
+
+| ![The EQ with its curve and the spectrum](images/features-eq.png) | ![The distortion with its bands](images/features-distortion.png) |
+|---|---|
+| *The EQ: the points, the curve and the spectrum of the song.* | *The distortion with one curve for each band.* |
+
+| ![The reverb with its two pictures](images/features-reverb.png) | ![The delay with a picture of its repeats](images/features-delay.png) |
+|---|---|
+| *The reverb: the decay and the damping as pictures.* | *The delay with a picture of its repeats.* |
+
+![An audio effect rack with two chains](images/features-racks.png)
+
+*An audio effect rack: macros, and the chains "Dry" and "Squash".*
+
+### Mixer, plugins and export
+
+| ![The Mixer view with channel strips](images/features-mixer.png) | ![The Export window](images/features-export.png) |
+|---|---|
+| *The Mixer view with the meters, the sends and the groups.* | *The Export window.* |
+
+![Sounder with the separate window of a VST3 plugin](images/readme-plugin-window.png)
+
+*A VST3 plugin with its own window (the test plugin of this repository).*
+
+### Window and agents
+
+| ![The browser with a search](images/features-browser.png) | ![The command palette with a search](images/features-palette.png) |
+|---|---|
+| *The browser with a search.* | *The command palette.* |
+
+| ![The Notes window](images/features-notes.png) | ![The Reference window with the overview of a song](images/features-monitor.png) |
+|---|---|
+| *Notes: ideas with their bar and track.* | *Monitor: the window "Reference" plays another song at the loudness of the mix.* |
+
+![The same window in three themes](images/features-themes.png)
+
+*The themes Dark, Light and High contrast.*
+
+![The agent panel with a list of calls](images/mcp-agent-panel.png)
+
+*The agent panel: the last tool calls, with "Undo to here".*
+
 ## Quick tour
 
 - `cargo run --release` opens the window with the demo project at the first

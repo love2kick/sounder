@@ -249,3 +249,39 @@ in the search. `3:pad:try` also lets you hear the first result.
 `SOUNDER_PALETTE` is the text in the command
 palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
 only if `SOUNDER_WINDOWS` names it.
+
+## Pictures of the documentation
+
+The pictures of `README.md` and `docs/` are in `docs/images`. Two scripts make them again on Linux:
+
+```sh
+scripts/docs-pictures.sh                 # all pictures of the window and of the MCP session
+scripts/docs-pictures.sh mixer,mcp       # only the names with these parts
+scripts/docs-plugin-picture.py           # only readme-plugin-window.png
+```
+
+`docs-pictures.sh` runs the ignored test `docs_pictures`. It opens the real window with
+`egui_kittest` without a display, and draws it with `wgpu`. The engine plays into the ALSA
+device `null`, so the meters move and no sound plays. The script gives the test a home folder of
+its own (`target/docs-pictures`). It needs a Vulkan driver. The software driver of Mesa is enough.
+The meters and the times differ a little in each run: commit only the pictures that you want to change.
+
+The usual test run does not make pictures and needs no graphics driver. The dev-only feature
+`wgpu` of `egui_kittest` and `egui_system_font_provider` add no new crate to `Cargo.lock`: the
+window uses them too. The first build after this change builds the window crates again.
+
+To add a picture:
+
+1. Add a `Picture` to the list `PICTURES` in `src/gui/window_tests/pictures/features.rs`, or make a new
+   list in a new file and name it in `all()` in `src/gui/window_tests/pictures.rs`. A picture has a
+   name (`<area>-<name>`), a song, a window size in points, a view, and a function with the steps. The
+   function gives the area of the window to keep.
+2. Run `scripts/docs-pictures.sh <name>` and look at the file. It must have no cut text, no
+   tooltip and no data of a person. The tool stops when a label shows a path in a home folder.
+3. Link the file in a document. The test `tests/docs_images.rs` fails for a link without a file and for
+   a file without a link.
+
+`docs-plugin-picture.py` makes the picture with the window of a plugin, which is an X11 window
+of its own. It starts Sounder and the VST3 test plugin on a second X server, and takes the picture of that
+server only. It needs `xwd`, `metacity`, and `Xvfb` or `Xephyr`. `Xephyr` shows one window on your
+desktop for about 30 seconds.

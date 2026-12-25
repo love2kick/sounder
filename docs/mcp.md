@@ -23,6 +23,109 @@ sound.
 
 The tool schemas are in [`src/mcp/tools.snapshot.json`](../src/mcp/tools.snapshot.json).
 
+## One tool call, step by step
+
+This section shows a real session. The client `example-agent` works on the demo song
+"Neon Sakura Overdrive" through the HTTP server of the window. The tool for the pictures runs the
+session again each time (see [development.md](development.md#pictures-of-the-documentation)).
+
+```mermaid
+sequenceDiagram
+    participant C as Client (agent)
+    participant S as Server thread (rmcp, Tokio)
+    participant A as Controller thread (Agent)
+    participant P as Project and engine
+    C->>S: POST /mcp, tools/call with the token
+    S->>S: Check the token, the host and the input types
+    S->>A: mcp::Call through a channel
+    A->>A: Check the paths, the task level and the scope
+    A->>P: The same controller functions as the window
+    P-->>A: The steps of the call
+    A->>P: squash_history: one undo step "Agent: device_add"
+    A-->>S: Answer through a oneshot channel
+    S-->>C: Envelope: summary, result, messages
+```
+
+1. The client sends the tool name and the arguments:
+
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 6,
+     "method": "tools/call",
+     "params": {
+       "name": "device_add",
+       "arguments": { "track": 6, "key": "effect:eq", "position": 1 }
+     }
+   }
+   ```
+
+2. The server thread checks the request. It sends the call to the controller thread and
+   waits.
+3. The controller thread puts the EQ on the track, in the same way as a click in the
+   browser. The call becomes one undo step.
+4. The text of the answer is the envelope:
+
+   ```json
+   {
+     "summary": "device_add: new_devices: 1 items, new_tracks: 0 items",
+     "result": {
+       "new_devices": [{ "channel": "6", "device": 52, "name": "EQ" }],
+       "new_tracks": []
+     },
+     "messages": []
+   }
+   ```
+
+`messages` tells the agent about side effects. The volume of the bass has automation, so
+`track_set {"track": 6, "volume_db": -4.0}` gives this answer:
+
+```json
+{
+  "summary": "Done.",
+  "result": {},
+  "messages": ["The automation of Volume on track 6 is off now. Use \"Re-enable automation\" to turn it on."]
+}
+```
+
+### What the person sees
+
+![The Agents tab of the settings](images/mcp-settings.png)
+
+*Settings → Agents turns the server on. The window does not show the token.*
+
+![The agent panel with the list of calls](images/mcp-agent-panel.png)
+
+*The agent panel after the first six calls. Each call that changed the project has "Undo to here". The
+calls that only read or render have no such button.*
+
+![The window with the proposal of an agent](images/mcp-proposal.png)
+
+*A task with the level "Suggest". The person asked for a brighter saw layer. The agent sent
+`synth_patch_write {"track": 9, "patch": {"params": {"Filter 1 cutoff": "9 kHz"}}}`, and the answer was
+"Filter 1 cutoff 4.50 kHz → 9.00 kHz". The bar at the top compares A and B, keeps the proposal or throws it away.*
+
+### What the agent gets
+
+An agent cannot hear the song. The analysis tools give numbers and pictures. These are the
+unchanged pictures of the answers in the same session: `render` with the views of bars 33 to 40, and
+`arrangement_map` for the full song.
+
+| ![The spectrogram of bars 33 to 40](images/mcp-spectrogram.png) | ![The loudness of bars 33 to 40](images/mcp-loudness.png) |
+|---|---|
+| *`spectrogram`: the frequencies over the bars.* | *`loudness`: the level over the bars.* |
+
+| ![The low frequencies with note names](images/mcp-low-end.png) | ![One spectrogram strip for each stem](images/mcp-stem-panel.png) |
+|---|---|
+| *`low_end`: 20 to 300 Hz with the note names.* | *`stem_panel`: one strip for each stem.* |
+
+![The song map with the sections and the tracks](images/mcp-song-map.png)
+
+*`arrangement_map`: the form of the full song.*
+
+The numbers come as text. For example, `mix_audit` gave this summary for bars 33 to 40: "Bass
+is heard well (47.8 %). It loses the most in 2-4 kHz under Hook."
+
 ## How the server works
 
 The module `src/mcp` is an MCP server with `rmcp` (Apache-2.0, the official

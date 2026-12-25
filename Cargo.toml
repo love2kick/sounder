@@ -46,6 +46,8 @@ cpal = "0.18.2"
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 eframe = "0.38.0"
 egui = "0.38.0"
+# The symbol fonts of the system for the pictures of the documentation (tests only).
+egui_system_font_provider = "0.38.0"
 rfd = "0.18.0"
 png = "0.18.1"
 memmap2 = "0.9.12"
@@ -148,7 +150,8 @@ clack-host = { workspace = true, features = ["clack-plugin"] }
 hound.workspace = true
 sounder-test-dir.workspace = true
 sounder-test-plugins.workspace = true
-egui_kittest = { version = "0.38.0", features = ["eframe"] }
+egui_kittest = { version = "0.38.0", features = ["eframe", "wgpu"] }
+egui_system_font_provider.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 tokio = { workspace = true, features = ["rt", "macros", "process"] }
 

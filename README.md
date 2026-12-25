@@ -23,6 +23,10 @@ through the Model Context Protocol (MCP).
 > **Status:** all phases of the development plan are complete on Linux. The
 > macOS and Windows builds will be tested later.
 
+![The Sounder window: the Arrangement view of a song that plays, with the track list, the clips and the devices](docs/images/readme-main.png)
+
+*The demo song "Neon Sakura Overdrive" plays in the Arrangement view.*
+
 ## Key features
 
 - Session view with clips and scenes, Arrangement view with a timeline.
@@ -40,7 +44,16 @@ through the Model Context Protocol (MCP).
   cannot hear.
 - A real-time safe audio thread: no allocation, no lock and no file access.
 
-The full list is in [docs/features.md](docs/features.md).
+![Sounder with the separate window of a VST3 plugin in front of the Arrangement view](docs/images/readme-plugin-window.png)
+
+*A VST3 plugin shows its own window while the song plays. This is the small test plugin
+of this repository. Sounder contains no plugins of other makers.*
+
+| ![The panel of the Supernova synth](docs/images/features-supernova.png) | ![The Mixer view with channel strips](docs/images/features-mixer.png) |
+|---|---|
+| *Supernova, one of the five Sounder synths.* | *The Mixer view with the meters of the song.* |
+
+The full list, with pictures, is in [docs/features.md](docs/features.md).
 
 ## Requirements
 
@@ -110,7 +123,7 @@ renders and reads an analysis of the sound.
 | File | Contents |
 |------|----------|
 | [docs/user-guide.md](docs/user-guide.md) | The user guide: the window, the views, recording, effects and plugins, automation, projects and export, settings, keyboard shortcuts, the console commands, the agents and troubleshooting. |
-| [docs/features.md](docs/features.md) | The functions in short, and a quick tour. |
+| [docs/features.md](docs/features.md) | The functions in short with pictures, and a quick tour. |
 | [docs/architecture.md](docs/architecture.md) | How Sounder works inside: threads, data flow, crates, engine, devices, plugin host, project files, export, project structure. |
 | [docs/mcp.md](docs/mcp.md) | The MCP server for agents: modes, envelope, analysis tools, safety. |
 | [docs/development.md](docs/development.md) | Synth plugins, release package, checks, build profiles, window screenshots. |

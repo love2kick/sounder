@@ -54,6 +54,7 @@ mod pad_handles;
 mod pad_lights;
 mod pad_mutes;
 mod pad_names;
+mod pictures;
 #[cfg(target_os = "linux")]
 mod plugin_windows;
 mod record_target;
@@ -105,9 +106,19 @@ fn open_window(
     saved: crate::settings::Settings,
     view: View,
 ) -> Harness<'static, SounderApp> {
+    let builder = Harness::builder().with_size(SIZE);
+    build_window(builder, controller, saved, view)
+}
+
+/// Open the Sounder window with `builder`, which gives the size and the pixel ratio.
+fn build_window(
+    builder: egui_kittest::HarnessBuilder<SounderApp>,
+    controller: Controller,
+    saved: crate::settings::Settings,
+    view: View,
+) -> Harness<'static, SounderApp> {
     let look = saved.clone();
-    let mut harness = Harness::builder()
-        .with_size(SIZE)
+    let mut harness = builder
         .with_max_steps(WAIT_FRAMES as u64)
         .allow_missing_glyphs()
         .build_eframe(move |cc| {

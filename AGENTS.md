@@ -59,7 +59,8 @@ Other folders: `presets/` (factory presets), `demo/` (demo songs and their
 MCP build scripts), `impulses/` (reverb impulses), `assets/` (program icon,
 menu entry for Linux, `Info.plist` for macOS), `scripts/` (package, plugin
 builds, icon), `tests/mcp.rs` (MCP end-to-end tests),
-`tests/packaging.rs` (package scripts), `docs/`.
+`tests/packaging.rs` (package scripts), `tests/docs_images.rs` (picture
+links), `docs/`.
 
 The full file table is in [docs/architecture.md](docs/architecture.md#project-structure).
 
@@ -202,6 +203,9 @@ measurements. Details are in [docs/development.md](docs/development.md#checks).
 - For a screenshot of the window, use `SOUNDER_SCREENSHOT` (the window saves
   its own content). Do not capture the X11 screen: other windows can be in
   the picture. The variables are in [docs/development.md](docs/development.md#checks).
+- When a change makes a picture in `docs/images` wrong, make it again with
+  `scripts/docs-pictures.sh <name>` (see
+  [docs/development.md](docs/development.md#pictures-of-the-documentation)).
 
 ### Documentation rules
 

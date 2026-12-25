@@ -317,9 +317,10 @@ impl<'a> Rig<'a> {
     /// Drag the slider to 75 %. Give the edits that the host got.
     fn drag(&mut self, content: Window) -> Vec<ParamEdit> {
         self.changes.clear();
-        self.screen.button(content, 1, 100, true);
-        self.screen.motion(content, 150);
-        self.screen.button(content, 1, 150, false);
+        let width = START_SIZE.0 as i16;
+        self.screen.button(content, 1, width / 2, true);
+        self.screen.motion(content, width / 4 * 3);
+        self.screen.button(content, 1, width / 4 * 3, false);
         self.wait("end of the drag", |rig| {
             (rig.changes.last() == Some(&ParamEdit::End)).then_some(())
         });
