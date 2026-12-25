@@ -5,6 +5,7 @@ use sounder_model::{Note, TrackId};
 
 use super::*;
 use crate::controller::ClipRef;
+use crate::gui::again as commands;
 
 type Window = Harness<'static, SounderApp>;
 
@@ -61,7 +62,7 @@ fn quantize(harness: &mut Window, clip: ClipId) {
 fn f4_runs_the_last_command_for_another_clip() {
     let (mut harness, _, clips) = four_clips();
     press_key(&mut harness, Key::F4, Modifiers::NONE);
-    assert_eq!(status(&harness), "Again: no command yet.");
+    assert!(status(&harness).starts_with("Again: nothing to repeat yet."));
     let steps = controller(&harness).history_depth();
     quantize(&mut harness, clips[0]);
     select(&mut harness, clips[1]);
@@ -251,4 +252,158 @@ fn shift_f4_goes_down_the_column_of_the_session_view() {
     assert_eq!(harness.state().session.selected_slot(), Some((track, 2)));
     press_key(&mut harness, Key::F4, Modifiers::SHIFT);
     assert!(status(&harness).starts_with("No next clip on "));
+}
+
+/// Phase 198: a copied clip goes in again and again, each time after the last one, and on
+/// another track.
+#[test]
+fn f4_pastes_again_after_the_last_paste() {
+    let (mut harness, track, clips) = four_clips();
+    let other = controller(&harness).project().tracks()[1].id;
+    let starts = |h: &Window, track| -> Vec<f64> {
+        let clips = &controller(h).project().track(track).unwrap().clips;
+        clips.iter().map(|clip| clip.start()).collect()
+    };
+    let before = starts(&harness, track).len();
+    let depth = controller(&harness).history_depth();
+    select(&mut harness, clips[1]);
+    press_key(&mut harness, Key::C, Modifiers::COMMAND);
+    press_key(&mut harness, Key::V, Modifiers::COMMAND);
+    frames(&mut harness, 2);
+    assert_eq!(starts(&harness, track).len(), before + 1);
+    press_key(&mut harness, Key::F4, Modifiers::NONE);
+    press_key(&mut harness, Key::F4, Modifiers::NONE);
+    frames(&mut harness, 2);
+    let all = starts(&harness, track);
+    for bar in [4.0, 5.0, 6.0, 7.0] {
+        assert!(all.contains(&(bar * 3840.0)), "{bar}: {all:?}");
+    }
+    assert_eq!(controller(&harness).history_depth(), depth + 3);
+    let name = |h: &Window, id| commands::track_name(controller(h), id);
+    assert_eq!(
+        status(&harness),
+        format!("Again: Paste clips on {}", name(&harness, track))
+    );
+    let count = starts(&harness, other).len();
+    harness.state_mut().select_track(other);
+    frames(&mut harness, 2);
+    press_key(&mut harness, Key::F4, Modifiers::NONE);
+    assert_eq!(starts(&harness, other).len(), count + 1);
+    press_key(&mut harness, Key::F4, Modifiers::SHIFT);
+    assert!(status(&harness).starts_with("Click the next place first"));
+    // Another view has no insert position.
+    harness.state_mut().view = View::Mixer;
+    frames(&mut harness, 2);
+    press_key(&mut harness, Key::F4, Modifiers::NONE);
+    assert!(status(&harness).starts_with("Again: 'Paste clips' needs the Arrangement view"));
+    assert_eq!(starts(&harness, other).len(), count + 1);
+}
+
+/// Phase 198: a paste into an empty cell of the Session view.
+#[test]
+fn f4_pastes_into_the_selected_cell() {
+    let (mut harness, track, _) = four_clips();
+    let c = controller_mut(&mut harness);
+    while c.project().scenes().len() < 3 {
+        c.add_scene("");
+    }
+    c.insert_midi_clip(track, 0, None).unwrap();
+    harness.state_mut().view = View::Session;
+    frames(&mut harness, 3);
+    harness.state_mut().session.show_slot((track, 0));
+    frames(&mut harness, 2);
+    press_key(&mut harness, Key::C, Modifiers::COMMAND);
+    harness.state_mut().session.show_slot((track, 1));
+    frames(&mut harness, 2);
+    press_key(&mut harness, Key::V, Modifiers::COMMAND);
+    harness.state_mut().session.show_slot((track, 2));
+    frames(&mut harness, 2);
+    let full = |h: &Window, row| controller(h).project().slot(track, row).is_some();
+    assert!(full(&harness, 1) && !full(&harness, 2));
+    press_key(&mut harness, Key::F4, Modifiers::NONE);
+    assert!(full(&harness, 2));
+    assert_eq!(
+        status(&harness),
+        format!("Again: Paste clips on slot {track}:3")
+    );
+}
+
+/// Phase 198: "Duplicate" of several clips, a device for each track, and a color.
+#[test]
+fn f4_repeats_duplicates_devices_and_colors() {
+    use crate::controller::DeviceChoice;
+    let (mut harness, track, clips) = four_clips();
+    let count = |h: &Window| controller(h).project().track(track).unwrap().clips.len();
+    select(&mut harness, clips[0]);
+    let second = timeline_clip(&harness, clips[1]).center();
+    click_at(&mut harness, second, Modifiers::SHIFT);
+    frames(&mut harness, 2);
+    let selected = harness.state().arrangement.selection().len();
+    assert!(selected > 1);
+    let before = count(&harness);
+    press_key(&mut harness, Key::D, Modifiers::COMMAND);
+    frames(&mut harness, 2);
+    let again = harness.state().arrangement.selection().len();
+    press_key(&mut harness, Key::F4, Modifiers::NONE);
+    assert_eq!(count(&harness), before + selected + again);
+
+    let other = controller(&harness).project().tracks()[1].id;
+    let c = controller_mut(&mut harness);
+    let choice = DeviceChoice::Builtin(sounder_model::DeviceKind::Filter);
+    let device = c.insert_device(ChannelTarget::Track(track), None, &choice);
+    c.copy_device(device.unwrap()).unwrap();
+    harness.state_mut().select_track(track);
+    let again = &mut harness.state_mut().again;
+    again.keep(commands::Repeat::Track(commands::TrackCommand::PasteDevice));
+    frames(&mut harness, 2);
+    press_key(&mut harness, Key::F4, Modifiers::SHIFT);
+    let devices = |h: &Window| controller(h).project().track(other).unwrap().devices.len();
+    assert_eq!(devices(&harness), 1);
+
+    let color = commands::ClipCommand::Color(Some(3));
+    let again = &mut harness.state_mut().again;
+    again.keep(commands::Repeat::Clip(color));
+    select(&mut harness, clips[0]);
+    press_key(&mut harness, Key::F4, Modifiers::NONE);
+    let clip = controller(&harness).project().clip(clips[0]).unwrap().1;
+    assert_eq!(clip.color, Some(3));
+}
+
+/// Phase 198: the Edit menu names the command of F4 and lists all that it repeats.
+#[test]
+fn the_edit_menu_names_the_command_of_f4() {
+    let (mut harness, _, clips) = four_clips();
+    let open = |harness: &mut Window| {
+        click_exact(harness, "Edit");
+        frames(harness, 2);
+    };
+    open(&mut harness);
+    assert!(shows_text(&harness, "Again: nothing yet"));
+    press_key(&mut harness, Key::Escape, Modifiers::NONE);
+    quantize(&mut harness, clips[0]);
+    select(&mut harness, clips[1]);
+    open(&mut harness);
+    click_label(&mut harness, "What F4 repeats");
+    frames(&mut harness, 3);
+    assert!(shows_text(&harness, "Paste, duplicate"));
+    click_label(&mut harness, "Again: Quantize");
+    frames(&mut harness, 3);
+    assert_eq!(start_of(&harness, clips[1]), 240.0);
+}
+
+/// Phase 198: the clip of the editor with the keys, not the clips that the view has selected.
+#[test]
+fn f4_duplicates_the_clip_of_the_editor() {
+    let (mut harness, track, clips) = four_clips();
+    select(&mut harness, clips[0]);
+    let editor = &mut harness.state_mut().editor;
+    editor.open(ClipRef::Timeline(clips[3]));
+    editor.set_focus(true);
+    let last = commands::Repeat::Clip(commands::ClipCommand::Duplicate);
+    harness.state_mut().again.keep(last);
+    press_key(&mut harness, Key::F4, Modifiers::NONE);
+    assert_eq!(status(&harness), "Again: Duplicate the clip on clip Amen 4");
+    let clips = &controller(&harness).project().track(track).unwrap().clips;
+    assert_eq!(clips.len(), 5);
+    assert_eq!(clips[4].start(), 81.0 * 3840.0);
 }

@@ -33,6 +33,9 @@ const WINDOW_SIZE: [f32; 2] = [480.0, 420.0];
 /// The width of the cell with the place of a note, in points.
 const PLACE_WIDTH: f32 = 150.0;
 
+/// The width of the button that removes a note, in points.
+const REMOVE_WIDTH: f32 = 22.0;
+
 /// The space between the parts of a row, in points.
 const GAP: f32 = 6.0;
 
@@ -437,7 +440,7 @@ impl NotesUi {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let done = notes.iter().any(|n| n.done);
             if ui
-                .add_enabled(done, Button::new("Remove the done notes"))
+                .add_enabled(done, Button::new("Delete all done notes"))
                 .why("No note is done. Space, or a click on its box, sets a note to done")
                 .hint("Remove all notes with a line through the text")
                 .clicked()
@@ -506,8 +509,9 @@ impl NotesUi {
         let mut row = ui.new_child(UiBuilder::new().id_salt(("note", note.id)).max_rect(rect));
         let inner = rect.shrink2(vec2(GAP, 4.0));
         let check = Rect::from_min_size(inner.min, vec2(ui.spacing().icon_width, inner.height()));
-        let place_left = inner.right() - PLACE_WIDTH;
-        let place = Rect::from_min_max(pos2(place_left, inner.top()), inner.right_bottom());
+        let remove = inner.with_min_x(inner.right() - REMOVE_WIDTH);
+        let place_right = remove.left() - GAP;
+        let place = Rect::from_x_y_ranges(place_right - PLACE_WIDTH..=place_right, inner.y_range());
         let text = Rect::from_x_y_ranges(check.right() + GAP..=place.left() - GAP, inner.y_range());
         if selected {
             // Without the keys, the frame is as quiet as a line of the grid.
@@ -525,6 +529,14 @@ impl NotesUi {
         if response_check.hint("Done or open (Space)").clicked() {
             self.selected = Some(note.id);
             actions.push(Action::NoteDone(note.id, done));
+        }
+
+        let label = format!("Delete the note: {}", note.text);
+        let response_remove = row.put(remove, Button::new("✕").frame(false));
+        response_remove.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+        let hint = "Delete this note, open or done (Delete). The message has \"Undo\"";
+        if response_remove.hint(hint).clicked() {
+            actions.push(Action::RemoveNote(note.id));
         }
 
         if self.edit.as_ref().is_some_and(|e| e.id == note.id) {
@@ -569,6 +581,7 @@ impl NotesUi {
             if response.double_clicked() {
                 self.start_edit(note);
             }
+            response.context_menu(|ui| self.row_menu(ui, note, actions));
         }
 
         let at = controller.place_of_note(note);
@@ -587,6 +600,33 @@ impl NotesUi {
             let align = egui::Align2::LEFT_CENTER;
             ui.painter()
                 .text(lower.left_center(), align, "agent", small, palette.hint);
+        }
+    }
+
+    /// Show the menu of a note.
+    fn row_menu(&mut self, ui: &mut Ui, note: &ProjectNote, actions: &mut Vec<Action>) {
+        self.selected = Some(note.id);
+        let item = |ui: &mut Ui, text: &str, keys: &str| {
+            let clicked = ui.add(Button::new(text).shortcut_text(keys)).clicked();
+            if clicked {
+                ui.close();
+            }
+            clicked
+        };
+        if item(ui, "Edit the text", "Shift+Enter") {
+            self.start_edit(note);
+        }
+        let done = if note.done {
+            "Set to open"
+        } else {
+            "Set to done"
+        };
+        if item(ui, done, "Space") {
+            actions.push(Action::NoteDone(note.id, !note.done));
+        }
+        ui.separator();
+        if item(ui, "Delete the note", "Delete") {
+            actions.push(Action::RemoveNote(note.id));
         }
     }
 

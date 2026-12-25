@@ -246,7 +246,7 @@ fn clicks_set_notes_to_done_and_the_field_adds_some() {
     type_text(&mut harness, "!");
     key(&mut harness, Key::Enter);
     assert_eq!(notes(&harness), ["one", "three!", "two"]);
-    click_exact(&mut harness, "Remove the done notes");
+    click_exact(&mut harness, "Delete all done notes");
     frames(&mut harness, 2);
     assert_eq!(notes(&harness), ["one", "three!"]);
     assert!(shows_text(&harness, "Note removed"));
@@ -310,7 +310,7 @@ fn long_notes_show_no_text_over_text_in_all_themes() {
         let own: Vec<_> = texts
             .into_iter()
             .filter(|(t, _)| {
-                ["Хэт", "short", "done", "bar ", "Remove"]
+                ["Хэт", "short", "done", "bar ", "Delete"]
                     .iter()
                     .any(|p| t.starts_with(p))
             })
@@ -333,4 +333,26 @@ fn the_window_shows_the_last_work_until_the_setting_hides_it() {
         key(&mut harness, Key::F3);
         assert_eq!(shows_text(&harness, "Last work ("), show);
     }
+}
+
+/// Phase 198: an open note goes away with its button or its menu, and comes back with "Undo".
+#[test]
+fn an_open_note_has_a_button_and_a_menu_to_delete_it() {
+    let (mut harness, _) = midi_window();
+    for text in ["one", "two", "three"] {
+        add(&mut harness, text, None, None);
+    }
+    key(&mut harness, Key::F3);
+    click_exact(&mut harness, "Delete the note: two");
+    frames(&mut harness, 2);
+    assert_eq!(notes(&harness), ["one", "three"]);
+    assert!(controller(&harness).notes().iter().all(|n| !n.done));
+    click_exact(&mut harness, "Undo");
+    frames(&mut harness, 2);
+    assert_eq!(notes(&harness), ["one", "two", "three"]);
+    let row = rects_of(&harness, "three")[0].center();
+    right_click(&mut harness, row);
+    click_label(&mut harness, "Delete the note Delete");
+    frames(&mut harness, 2);
+    assert_eq!(notes(&harness), ["one", "two"]);
 }

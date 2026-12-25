@@ -418,16 +418,33 @@ A command that you did once goes to the next object with one key:
 
 Each run is one undo step.
 
-- F4 also repeats the commands of a track (arm, duplicate, freeze) and of a
-  device (duplicate, group into a rack), and the last console line of the
-  command palette. Shift+F4 goes to the next track. For a device, select the
-  next device, then press F4.
-- Again does not repeat commands that delete something, and no commands of the
-  transport, the views, the windows and the files.
+The Edit menu shows the command that F4 repeats now, for example "Again: Paste clips". Its item
+"What F4 repeats" has this list:
+
+| Object | Commands that F4 repeats |
+|--------|--------------------------|
+| Clips | Paste, duplicate, copy with Ctrl+drag, split, consolidate, crop, duplicate the loop, put on the timeline, gain, transpose, reverse, fades, warp, warp mode, color, quantize audio |
+| Notes of a clip | Quantize, humanize, and the commands of the menu "Transform" |
+| Tracks | Paste a device, duplicate, arm, freeze, color, convert to the new synth |
+| Devices | Duplicate, group into a rack |
+| Command palette | The last console line |
+
+Examples:
+
+- **Fill bars with one clip:** copy a clip and paste it (Ctrl+C, Ctrl+V). Each F4 puts the next copy after
+  the last one.
+- **One gain for many clips:** set the gain of an audio clip. Press Shift+F4 for each next clip of the track.
+- **One effect for many tracks:** copy a device and paste it on a track. Press Shift+F4 for each next track.
+
+- F4 does not repeat: move, delete, copy, and the commands of the transport, the views, the
+  windows and the files. After one of these, F4 still repeats the command before it.
+- A paste goes to the insert marker of the selected track. In the Session view it goes to the selected
+  cell. To paste at another place, click there, then press F4.
+- For a device, select the next device, then press F4.
 - If the command does not fit the selection, the status bar tells what it needs,
   for example "Again: 'Quantize' needs a MIDI clip.", and nothing changes.
-- With more than one selected clip, the command runs for the main clip: the clip
-  whose name the toolbar shows.
+- With more than one selected clip, "Duplicate" and the copy with Ctrl+drag use all of them. The other
+  commands run for the main clip: the clip whose name the toolbar shows.
 - Ctrl+Shift+Right and Ctrl+Shift+Left select the next and the previous clip of
   the track in the Arrangement view. With no selected clip, they select the first
   clip of the selected track after the play position.
@@ -593,12 +610,14 @@ through the text. "agent" marks the notes of an AI agent.
 | Space                     | Set the note to done, or to open again.      |
 | Enter                     | Go to the place of the note. A click on the place does the same. |
 | Shift+Enter, double-click | Edit the text. Enter keeps it, Esc leaves the old text. |
-| Delete                    | Remove the note. "Undo" in the message brings it back. |
+| Delete, or the button "✕" of the note | Delete the note, open or done. "Undo" in the message brings it back. |
 | Esc                       | Close the window.                            |
 
+- A right-click on a note has the menu: edit the text, set it to done, delete it.
 - The place selects the track. While the song does not play, the play position goes to the bar. The
   Arrangement scrolls to the bar and the track. The view does not change.
-- The field "Add a note…" at the bottom adds more notes. "Remove the done notes" removes them all.
+- The field "Add a note…" at the bottom adds more notes. "Delete all done notes" removes
+  all notes with a line through the text.
 - The top of the window shows "Last work": the names of the last 5 edits before the last save, the
   newest first. Settings → General → "Show the last work in Notes" turns this line off.
 - When you open a project with open notes, the message tells their number: "3 open notes".

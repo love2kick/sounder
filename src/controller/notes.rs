@@ -201,7 +201,7 @@ impl Controller {
     fn check_note_room(&self, count: usize) -> Result<(), String> {
         if self.notes.list.len() + count > MAX_NOTES {
             return Err(format!(
-                "The project has {} notes. Remove the done notes.",
+                "The project has {} notes. Delete some of them first.",
                 self.notes.list.len()
             ));
         }
@@ -391,7 +391,10 @@ mod tests {
                 .unwrap();
         }
         let full = c.add_note("more", NotePlace::default()).unwrap_err();
-        assert_eq!(full, "The project has 200 notes. Remove the done notes.");
+        assert_eq!(
+            full,
+            "The project has 200 notes. Delete some of them first."
+        );
         c.set_note_done(3, true).unwrap();
         let removed = c.remove_done_notes();
         assert_eq!(removed.len(), 1);

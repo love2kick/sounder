@@ -1,6 +1,6 @@
 Sounder 0.5.0 (2026-12-23)
 Monitor: "Dim" (Ctrl+Alt+Q) makes the output quieter, "Mono" (Ctrl+Alt+M) plays both sides as one. Right-click "Ref" and choose a song that you know: Ctrl+Alt+R then changes between your mix and this song at the same loudness. An export never changes.
-Again: do a command on one clip, for example "Quantize" or a transform, select another clip and press F4. Shift+F4 goes to the next clip or track and does it there. Ctrl+Shift+Right and Ctrl+Shift+Left select the next and the previous clip.
+Again: do a command on one clip, for example "Quantize" or a transform, select another clip and press F4. Shift+F4 goes to the next clip or track and does it there. Ctrl+Shift+Right and Ctrl+Shift+Left select the next and the previous clip. F4 also repeats paste, gain, transpose, fades, warp and color. Edit → "What F4 repeats" has the list.
 Knobs: rest the pointer on a knob or a slider, then turn the mouse wheel. Shift gives fine steps. A panel that you scroll changes no value. Settings → General turns this off.
 New keys, because many desktops take the old ones: Ctrl+Shift+D hides the detail area (it was Ctrl+Alt+L), Ctrl+Shift+B adds a return track (it was Ctrl+Alt+T).
 Notes: press Ctrl+Shift+N at any time, type the idea and press Enter. The song goes on, and the note keeps the bar and the track. "Notes" at the top right (F3) shows all notes and the last work. Enter goes to the place of a note.

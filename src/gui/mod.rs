@@ -1343,6 +1343,9 @@ impl SounderApp {
                 Err("A console line has no next object. F4 runs the line again.".into())
             }
             again::Repeat::Device(_) => Err("Select the next device first.".into()),
+            again::Repeat::PasteClips | again::Repeat::PasteSlots => {
+                Err("Click the next place first, then press F4 to paste there.".into())
+            }
             again::Repeat::Track(_) => {
                 let track = self.selected_track.ok_or("Select a track first.")?;
                 let next = again::track_below(controller, track).ok_or_else(|| {
@@ -1391,11 +1394,78 @@ impl SounderApp {
         }
     }
 
+    /// Paste clips on the timeline or copy them as Ctrl+drag does, and select the new clips.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the clips cannot go there.
+    fn put_copies(&mut self, controller: &mut Controller, action: &Action) -> Result<(), String> {
+        match *action {
+            Action::CopyClipsBy(ref clips, ticks, rows) => {
+                let ids = controller.copy_clips_by(clips, ticks, rows)?;
+                self.arrangement.select_copies(controller, &ids);
+                let count = clips_word(ids.len());
+                self.show_done(controller, format!("{count} copied."));
+            }
+            Action::PasteClip(track, at) => {
+                let ids = controller.paste_clip(track, at)?;
+                let settings = controller.settings();
+                let places: Vec<_> = ids
+                    .iter()
+                    .filter_map(|id| controller.project().clip(*id))
+                    .map(|(track, clip)| (track, clip.id, clip.start(), clip.end(settings.tempo)))
+                    .collect();
+                self.arrangement.select_pasted(&places);
+                if let Some(&first) = ids.first() {
+                    self.editor.open(ClipRef::Timeline(first));
+                    let bar = sounder_core::time::MusicalPosition::from_ticks(
+                        at,
+                        settings.time_signature,
+                    )
+                    .bar;
+                    let what = if ids.len() == 1 {
+                        String::from("Pasted")
+                    } else {
+                        format!("Pasted {} clips", ids.len())
+                    };
+                    self.show_toast(format!("{what} at bar {bar}"), ClipRef::Timeline(first));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The object of `repeat` in the selection of the window.
+    fn again_object(
+        &self,
+        controller: &Controller,
+        repeat: &again::Repeat,
+    ) -> Option<again::Object> {
+        match repeat {
+            again::Repeat::Clip(_) => self.work_clip(controller).map(again::Object::Clip),
+            again::Repeat::Track(_) => self.selected_track.map(again::Object::Track),
+            again::Repeat::Device(_) => again::device_object(self.devices.selected_device()),
+            again::Repeat::PasteClips => {
+                let shown = self.shown_view() == Some(View::Arrangement);
+                let play = controller.settings().position;
+                let place = self.arrangement.paste_place(play).filter(|_| shown);
+                place.map(|(track, at)| again::Object::Insert(track, at))
+            }
+            again::Repeat::PasteSlots => {
+                let shown = self.shown_view() == Some(View::Session);
+                let (track, scene) = self.session.selected_slot().filter(|_| shown)?;
+                Some(again::Object::Cell(track, scene))
+            }
+            again::Repeat::Console(_) => None,
+        }
+    }
+
     /// Run the last command again for the selected object, or select the next object
     /// (`next`) and run it there. The status bar tells what ran, or why nothing ran.
     fn run_again(&mut self, ctx: &egui::Context, controller: &mut Controller, next: bool) {
         let Some(repeat) = self.again.last().cloned() else {
-            self.tell(ctx, "Again: no command yet.".into(), true);
+            self.tell(ctx, again::NOTHING_YET.into(), true);
             return;
         };
         let object = if next {
@@ -1407,12 +1477,7 @@ impl SounderApp {
                 }
             }
         } else {
-            match repeat {
-                again::Repeat::Clip(_) => self.work_clip(controller).map(again::Object::Clip),
-                again::Repeat::Track(_) => self.selected_track.map(again::Object::Track),
-                again::Repeat::Device(_) => again::device_object(self.devices.selected_device()),
-                again::Repeat::Console(_) => None,
-            }
+            self.again_object(controller, &repeat)
         };
         let step = match repeat.step(controller, object) {
             Ok(step) => step,
@@ -1440,9 +1505,23 @@ impl SounderApp {
             }
             again::Step::Nothing => None,
         };
+        // All selected clips, as the first run did. The clip of the editor can be another one.
+        let all = self.arrangement.selection();
+        let action = match action {
+            Some(Action::DuplicateClip(id)) if all.contains(&id) => {
+                Some(Action::DuplicateClips(all))
+            }
+            Some(Action::CopyClipsBy(ids, ticks, rows)) if all.contains(&ids[0]) => {
+                Some(Action::CopyClipsBy(all, ticks, rows))
+            }
+            action => action,
+        };
         let result = match (&repeat, action) {
             (again::Repeat::Console(line), _) => {
                 crate::console_app::run_window_line(controller, line).map(|_| ())
+            }
+            (_, Some(action @ (Action::PasteClip(..) | Action::CopyClipsBy(..)))) => {
+                self.put_copies(controller, &action)
             }
             (_, Some(action)) => actions::apply(controller, action),
             (_, None) => Ok(()),
@@ -4110,7 +4189,7 @@ impl eframe::App for SounderApp {
             let light = self.settings.saved().line_light.mode != LightMode::Off;
             let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
             if let Some(request) = file::menu(ui, &mut self.file, |ui| {
-                menu_keys = edit_menu(ui, &mut actions);
+                menu_keys = edit_menu(ui, self.again.last(), &mut actions);
                 view_choice = view_menu(ui, zoom, (fullscreen, detail_shown, light));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.notes.button(ui, &controller);
@@ -4769,50 +4848,11 @@ impl eframe::App for SounderApp {
                     }
                     continue;
                 }
-                Action::CopyClipsBy(ref clips, ticks, rows) => {
-                    match controller.copy_clips_by(clips, ticks, rows) {
-                        Ok(ids) => {
-                            self.arrangement.select_copies(&controller, &ids);
-                            let count = clips_word(ids.len());
-                            self.show_done(&controller, format!("{count} copied."));
-                        }
-                        Err(text) => self.add_notice(Notice {
-                            kind: NoticeKind::Error,
-                            text,
-                        }),
-                    }
-                    continue;
-                }
-                Action::PasteClip(track, at) => {
-                    match controller.paste_clip(track, at) {
-                        Ok(ids) => {
-                            let tempo = controller.settings().tempo;
-                            let places: Vec<(TrackId, sounder_model::ClipId, f64, f64)> = ids
-                                .iter()
-                                .filter_map(|id| controller.project().clip(*id))
-                                .map(|(track, clip)| {
-                                    (track, clip.id, clip.start(), clip.end(tempo))
-                                })
-                                .collect();
-                            self.arrangement.select_pasted(&places);
-                            if let Some(&first) = ids.first() {
-                                self.editor.open(ClipRef::Timeline(first));
-                                let bar = sounder_core::time::MusicalPosition::from_ticks(
-                                    at,
-                                    controller.settings().time_signature,
-                                )
-                                .bar;
-                                let what = if ids.len() == 1 {
-                                    String::from("Pasted")
-                                } else {
-                                    format!("Pasted {} clips", ids.len())
-                                };
-                                self.show_toast(
-                                    format!("{what} at bar {bar}"),
-                                    ClipRef::Timeline(first),
-                                );
-                            }
-                        }
+                Action::CopyClipsBy(..) | Action::PasteClip(..) => {
+                    let repeat = again::repeat_of(&controller, &action);
+                    match self.put_copies(&mut controller, &action) {
+                        Ok(()) if self.agent_input => {}
+                        Ok(()) => self.again.last_is(repeat),
                         Err(text) => self.add_notice(Notice {
                             kind: NoticeKind::Error,
                             text,
@@ -5307,7 +5347,12 @@ fn track_ids(controller: &Controller) -> Vec<TrackId> {
 
 /// Show the Edit menu. Give the key presses of the chosen item: the place
 /// that has the edit keys (see the status bar) handles them in the next frame.
-fn edit_menu(ui: &mut Ui, actions: &mut Vec<Action>) -> Vec<egui::Event> {
+/// `last` is the command that "Again" repeats.
+fn edit_menu(
+    ui: &mut Ui,
+    last: Option<&again::Repeat>,
+    actions: &mut Vec<Action>,
+) -> Vec<egui::Event> {
     const ITEMS: [(&str, &str, Key, bool); 7] = [
         ("Undo", "Ctrl+Z", Key::Z, false),
         ("Redo", "Ctrl+Shift+Z", Key::Z, true),
@@ -5329,6 +5374,8 @@ fn edit_menu(ui: &mut Ui, actions: &mut Vec<Action>) -> Vec<egui::Event> {
             }
         }
         ui.separator();
+        again_items(ui, last, actions);
+        ui.separator();
         if ui
             .button("Freeze all MIDI tracks")
             .hint("Render each MIDI track into audio to save CPU, as one undo step")
@@ -5341,6 +5388,47 @@ fn edit_menu(ui: &mut Ui, actions: &mut Vec<Action>) -> Vec<egui::Event> {
     .response
     .hint("Undo, copy and paste. They act on the place that has the edit keys (status bar).");
     events
+}
+
+/// Show the items of "Again" in the Edit menu: the command that F4 repeats, and the list of
+/// all commands that it can repeat.
+fn again_items(ui: &mut Ui, last: Option<&again::Repeat>, actions: &mut Vec<Action>) {
+    let name = last.map_or("nothing yet", again::Repeat::name);
+    let items = [
+        (
+            format!("Again: {name}"),
+            "F4",
+            false,
+            "Do the last command again, for the clip, the track or the device that you select",
+        ),
+        (
+            "Again on the next".to_owned(),
+            "Shift+F4",
+            true,
+            "Select the next clip or track, and do the last command there",
+        ),
+    ];
+    for (text, keys, next, hint) in items {
+        let button = egui::Button::new(text).shortcut_text(keys);
+        if ui
+            .add_enabled(last.is_some(), button)
+            .hint(hint)
+            .why(again::NOTHING_YET)
+            .clicked()
+        {
+            actions.push(Action::Again(next));
+            ui.close();
+        }
+    }
+    ui.menu_button("What F4 repeats", |ui| {
+        ui.set_width(340.0);
+        for (object, commands) in again::REPEATS {
+            ui.strong(object);
+            ui.label(commands);
+        }
+        ui.separator();
+        ui.label("F4 does not repeat: move, delete, copy, play, and the commands of the views and files.");
+    });
 }
 
 /// Show the View menu: the full screen and the interface size. Give the

@@ -8,7 +8,7 @@
 
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
-use sounder_model::ClipId;
+use sounder_model::{ClipId, WarpMode};
 
 use super::actions::{Action, EditAction, RoutingAction};
 use super::audio_panel;
@@ -16,6 +16,29 @@ use super::clip_editor::{NoteCommand, clip_label};
 use super::commands::{Command, Run, console_entries};
 use super::shortcuts::Shortcut;
 use crate::controller::{ClipRef, Controller, RenderMode};
+
+/// What "Again" can repeat, for the Edit menu: the object, and its commands.
+pub const REPEATS: [(&str, &str); 4] = [
+    (
+        "Clips",
+        "Paste, duplicate, copy with Ctrl+drag, split, consolidate, crop, duplicate the loop, \
+         put on the timeline, gain, transpose, reverse, fades, warp, warp mode, color, \
+         quantize audio",
+    ),
+    (
+        "Notes of a clip",
+        "Quantize, humanize, and the commands of the menu \"Transform\"",
+    ),
+    (
+        "Tracks",
+        "Paste a device, duplicate, arm, freeze, color, convert to the new synth",
+    ),
+    ("Devices", "Duplicate, group into a rack"),
+];
+
+/// The answer of "Again" before the first command.
+pub const NOTHING_YET: &str = "Again: nothing to repeat yet. Do a command once, for example \
+     paste, duplicate or quantize. Edit → \"What F4 repeats\" has the list.";
 
 /// A command for a clip.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,6 +61,20 @@ pub enum ClipCommand {
     Crop,
     /// Repeat its loop one time.
     DuplicateLoop,
+    /// Put a copy this many ticks later and this many tracks lower, as Ctrl+drag does.
+    CopyBy(f64, isize),
+    /// Set the gain in dB.
+    Gain(f32),
+    /// Set the transpose in semitones.
+    Transpose(f32),
+    /// Play backwards or forwards.
+    Reverse(bool),
+    /// Set the fade in and the fade out in milliseconds.
+    Fades(f32, f32),
+    /// Set the warp mode.
+    WarpMode(WarpMode),
+    /// Set the color, or the color of the track (`None`).
+    Color(Option<u8>),
     /// A command for the notes of a MIDI clip.
     Notes(NoteCommand),
 }
@@ -53,6 +90,10 @@ pub enum TrackCommand {
     Freeze,
     /// Change its classic synth into the new synth.
     ConvertSynth,
+    /// Set the color, or the color of its position (`None`).
+    Color(Option<u8>),
+    /// Put the copied device at the end of its chain.
+    PasteDevice,
 }
 
 /// A command for a device.
@@ -73,6 +114,10 @@ pub enum Repeat {
     Track(TrackCommand),
     /// A command for a device.
     Device(DeviceCommand),
+    /// Paste the copied clips on the timeline.
+    PasteClips,
+    /// Paste the copied clips into the grid of the Session view.
+    PasteSlots,
     /// A console line of the palette. The line names its object.
     Console(String),
 }
@@ -86,6 +131,10 @@ pub enum Object {
     Track(TrackId),
     /// A device.
     Device(DeviceId),
+    /// The insert position in ticks on a track of the timeline.
+    Insert(TrackId, f64),
+    /// A cell of the Session view (track, scene index), also an empty one.
+    Cell(TrackId, usize),
 }
 
 /// What "Again" does for an object.
@@ -117,6 +166,13 @@ impl Again {
     /// Keep a command.
     pub fn keep(&mut self, repeat: Repeat) {
         self.last = Some(repeat);
+    }
+
+    /// Keep a command, if there is one.
+    pub fn last_is(&mut self, repeat: Option<Repeat>) {
+        if repeat.is_some() {
+            self.last = repeat;
+        }
     }
 
     /// Keep the place of the clip of the command that runs now.
@@ -165,7 +221,7 @@ impl Repeat {
     /// The group of the command in the palette.
     pub fn group(&self) -> &'static str {
         match self {
-            Self::Clip(_) => "Clip",
+            Self::Clip(_) | Self::PasteClips | Self::PasteSlots => "Clip",
             Self::Track(_) => "Track",
             Self::Device(_) => "Device",
             Self::Console(_) => "Console",
@@ -186,6 +242,14 @@ impl Repeat {
                 ClipCommand::Warp(false) => "Warp off",
                 ClipCommand::Crop => "Crop to the loop",
                 ClipCommand::DuplicateLoop => "Duplicate the loop",
+                ClipCommand::CopyBy(..) => "Copy by the same distance",
+                ClipCommand::Gain(_) => "Set the clip gain",
+                ClipCommand::Transpose(_) => "Set the clip transpose",
+                ClipCommand::Reverse(true) => "Reverse the clip",
+                ClipCommand::Reverse(false) => "Play the clip forwards",
+                ClipCommand::Fades(..) => "Set the clip fades",
+                ClipCommand::WarpMode(_) => "Set the warp mode",
+                ClipCommand::Color(_) => "Set the clip color",
                 ClipCommand::Notes(command) => command.label(),
             },
             Self::Track(command) => match command {
@@ -194,11 +258,14 @@ impl Repeat {
                 TrackCommand::Duplicate => "Duplicate the track",
                 TrackCommand::Freeze => "Freeze the track to audio",
                 TrackCommand::ConvertSynth => "Convert to the new synth",
+                TrackCommand::Color(_) => "Set the track color",
+                TrackCommand::PasteDevice => "Paste the device",
             },
             Self::Device(command) => match command {
                 DeviceCommand::Duplicate => "Duplicate the device",
                 DeviceCommand::GroupIntoRack => "Group the device into a rack",
             },
+            Self::PasteClips | Self::PasteSlots => "Paste clips",
             Self::Console(line) => line,
         }
     }
@@ -243,6 +310,18 @@ impl Repeat {
                     DeviceCommand::Duplicate => Action::DuplicateDevice(device),
                     DeviceCommand::GroupIntoRack => Action::GroupIntoRack(device),
                 }))
+            }
+            Self::PasteClips => {
+                let Some(Object::Insert(track, at)) = object else {
+                    return Err("the Arrangement view and a selected track");
+                };
+                Ok(Step::Action(Action::PasteClip(track, at)))
+            }
+            Self::PasteSlots => {
+                let Some(Object::Cell(track, scene)) = object else {
+                    return Err("a selected cell in the Session view");
+                };
+                Ok(Step::Action(Action::PasteSlot(track, scene)))
             }
             Self::Console(_) => Ok(Step::Nothing),
         }
@@ -304,6 +383,28 @@ fn clip_step(
             }
             audio_panel::warp_action(clip, on)
         }
+        ClipCommand::CopyBy(ticks, rows) => Action::CopyClipsBy(vec![timeline()?.0], ticks, rows),
+        ClipCommand::Gain(db) => match audio()?.0 {
+            ClipRef::Timeline(id) => Action::Edit(EditAction::Gain(id, db)),
+            ClipRef::Slot(track, scene) => Action::SlotGain(track, scene, db),
+        },
+        ClipCommand::Transpose(semitones) => match audio()?.0 {
+            ClipRef::Timeline(id) => Action::Edit(EditAction::Transpose(id, semitones)),
+            ClipRef::Slot(track, scene) => Action::SlotTranspose(track, scene, semitones),
+        },
+        ClipCommand::Reverse(on) => match audio()?.0 {
+            ClipRef::Timeline(id) => Action::Edit(EditAction::Reverse(id, on)),
+            ClipRef::Slot(track, scene) => Action::SlotReverse(track, scene, on),
+        },
+        ClipCommand::Fades(fade_in, fade_out) => match audio()?.0 {
+            ClipRef::Timeline(id) => Action::Edit(EditAction::Fades(id, fade_in, fade_out)),
+            ClipRef::Slot(track, scene) => Action::SlotFades(track, scene, fade_in, fade_out),
+        },
+        ClipCommand::WarpMode(mode) => match audio()?.0 {
+            ClipRef::Timeline(id) => Action::Edit(EditAction::WarpMode(id, mode)),
+            ClipRef::Slot(track, scene) => Action::SlotWarpMode(track, scene, mode),
+        },
+        ClipCommand::Color(color) => Action::ClipColor(clip.ok_or("a clip")?, color),
         ClipCommand::Crop => Action::CropMidiClip(midi()?),
         ClipCommand::DuplicateLoop => Action::DuplicateMidiLoop(midi()?),
         ClipCommand::Notes(command) => return Ok(Step::Notes(midi()?, command)),
@@ -334,6 +435,8 @@ fn track_step(
             }
             Action::ConvertSynth(track)
         }
+        TrackCommand::Color(color) => Action::TrackColor(track, color),
+        TrackCommand::PasteDevice => Action::PasteDevice(ChannelTarget::Track(track), None),
     }))
 }
 
@@ -365,6 +468,26 @@ pub fn repeat_of(controller: &Controller, action: &Action) -> Option<Repeat> {
         Action::WarpClips(_, on) => clip(ClipCommand::Warp(*on)),
         Action::CropMidiClip(_) => clip(ClipCommand::Crop),
         Action::DuplicateMidiLoop(_) => clip(ClipCommand::DuplicateLoop),
+        Action::CopyClipsBy(_, ticks, rows) => clip(ClipCommand::CopyBy(*ticks, *rows)),
+        Action::Edit(EditAction::Gain(_, db)) | Action::SlotGain(_, _, db) => {
+            clip(ClipCommand::Gain(*db))
+        }
+        Action::Edit(EditAction::Transpose(_, semitones))
+        | Action::SlotTranspose(_, _, semitones) => clip(ClipCommand::Transpose(*semitones)),
+        Action::Edit(EditAction::Reverse(_, on)) | Action::SlotReverse(_, _, on) => {
+            clip(ClipCommand::Reverse(*on))
+        }
+        Action::Edit(EditAction::Fades(_, a, b)) | Action::SlotFades(_, _, a, b) => {
+            clip(ClipCommand::Fades(*a, *b))
+        }
+        Action::Edit(EditAction::WarpMode(_, mode)) | Action::SlotWarpMode(_, _, mode) => {
+            clip(ClipCommand::WarpMode(*mode))
+        }
+        Action::ClipColor(_, color) => clip(ClipCommand::Color(*color)),
+        Action::PasteClip(..) => Some(Repeat::PasteClips),
+        Action::PasteSlot(..) => Some(Repeat::PasteSlots),
+        Action::TrackColor(_, color) => track(TrackCommand::Color(*color)),
+        Action::PasteDevice(ChannelTarget::Track(_), _) => track(TrackCommand::PasteDevice),
         Action::Arm(_, on) => track(TrackCommand::Arm(*on)),
         Action::DuplicateTrack(_) => track(TrackCommand::Duplicate),
         Action::ConvertSynth(_) => track(TrackCommand::ConvertSynth),
@@ -420,7 +543,8 @@ pub fn object_name(controller: &Controller, object: Object) -> String {
             let label = clip_label(controller, clip);
             format!("clip {}", label.unwrap_or_default())
         }
-        Object::Track(track) => track_name(controller, track),
+        Object::Track(track) | Object::Insert(track, _) => track_name(controller, track),
+        Object::Cell(track, scene) => format!("slot {track}:{}", scene + 1),
         Object::Device(device) => {
             let device = controller.project().device(device);
             device.map_or_else(String::new, |device| device.name().into_owned())

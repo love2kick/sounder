@@ -725,6 +725,11 @@ impl ArrangementUi {
         }
     }
 
+    /// The track and the position in ticks of the next paste.
+    pub fn paste_place(&self, play: f64) -> Option<(TrackId, f64)> {
+        Some((self.selected_track?, self.paste_position(play)))
+    }
+
     /// The position of the next paste: the insert position, else `play`.
     fn paste_position(&self, play: f64) -> f64 {
         self.insert.unwrap_or(play)
