@@ -124,7 +124,7 @@ All pictures show Sounder with its demo songs. The analysis pictures for agents 
 
 ![Sounder with the separate window of a VST3 plugin](images/readme-plugin-window.png)
 
-*A VST3 plugin with its own window (the test plugin of this repository).*
+*A VST3 plugin with its own window, here Glitch2. It is not part of Sounder.*
 
 ### Window and agents
 

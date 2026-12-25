@@ -4,21 +4,23 @@
 A plugin window is an X11 window of its own, so docs-pictures.sh cannot show it. This
 script starts a second X server (Xvfb, else Xephyr, which opens one window on your
 desktop for about 30 seconds), a window manager and Sounder with a home folder of its
-own. The VST3 plugin is the test plugin of this repository. The picture shows only the
-second X server.
+own. The picture shows only the second X server.
 
-Usage: scripts/docs-plugin-picture.py [FILE]
+Usage: scripts/docs-plugin-picture.py [--plugin BUNDLE.vst3] [FILE]
+
+Without --plugin, the picture shows the test plugin of this repository. With it, the
+script uses a copy of an effect that is on this computer. The plugin gets the empty home folder.
 
 It needs Linux, Python 3, `xwd`, `metacity`, and `Xvfb` or `Xephyr`.
 """
 
+import argparse
 import ctypes
 import json
 import os
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.request
@@ -117,14 +119,17 @@ def server_command(display):
             "-nolisten", "tcp"]
 
 
-def prepare(home):
-    """Build the programs, and put the test plugin and the settings into `home`."""
+def prepare(home, plugin):
+    """Build the programs, and put the plugin and the settings into `home`."""
     subprocess.run(["cargo", "build", "--release", "--bin", "sounder"], cwd=ROOT, check=True)
-    subprocess.run(["cargo", "build", "-p", "sounder-test-plugins"], cwd=ROOT, check=True)
-    bundle = os.path.join(home, ".vst3/SounderTest.vst3/Contents", f"{os.uname().machine}-linux")
-    os.makedirs(bundle)
-    library = os.path.join(ROOT, "target/debug/libsounder_test_plugins.so")
-    shutil.copy(library, os.path.join(bundle, "SounderTest.so"))
+    if plugin:
+        shutil.copytree(plugin, os.path.join(home, ".vst3", os.path.basename(plugin)))
+    else:
+        subprocess.run(["cargo", "build", "-p", "sounder-test-plugins"], cwd=ROOT, check=True)
+        bundle = os.path.join(home, ".vst3/SounderTest.vst3/Contents", f"{os.uname().machine}-linux")
+        os.makedirs(bundle)
+        library = os.path.join(ROOT, "target/debug/libsounder_test_plugins.so")
+        shutil.copy(library, os.path.join(bundle, "SounderTest.so"))
     # A copy of the song: Sounder writes its lock file and its autosave next to it.
     shutil.copytree(os.path.join(ROOT, "demo/audio"), os.path.join(home, "demo/audio"))
     os.makedirs(os.path.join(home, "demo/jcore"))
@@ -147,14 +152,18 @@ def move_pointer(name):
     x11.XCloseDisplay(display)
 
 
-def take_picture(client, path, env):
+def take_picture(client, path, env, plugin):
     """Bring the window to the state of the picture and write the file."""
     tracks = client.call("project_info")["tracks"]
     bus = next(t for t in tracks if t["name"] == "Drum bus")
-    items = client.call("browser_search", query="VST3 Window")["items"]
+    query = os.path.splitext(os.path.basename(plugin))[0] if plugin else "VST3 Window"
+    items = client.call("browser_search", query=query)["items"]
+    if not items:
+        raise RuntimeError(f"Sounder does not find the plugin {query}")
     added = client.call("device_add", track=bus["track"], key=items[0]["key"])
     device = added["new_devices"][0]["device"]
-    client.call("param_set", device=device, param="1", value=0.7)
+    if not plugin:
+        client.call("param_set", device=device, param="1", value=0.7)
     client.call("ui_click", target={"label": "Open window"})
     client.call("transport", action="play", bar=25)
     move_pointer(env["DISPLAY"])
@@ -165,11 +174,16 @@ def take_picture(client, path, env):
 
 def main():
     default = os.path.join(ROOT, "docs/images/readme-plugin-window.png")
-    path = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else default
+    parser = argparse.ArgumentParser(description="Make the picture of a plugin window.")
+    parser.add_argument("--plugin", metavar="BUNDLE.vst3", help="an effect on this computer")
+    parser.add_argument("file", nargs="?", default=default)
+    options = parser.parse_args()
+    path = os.path.abspath(options.file)
+    plugin = os.path.abspath(options.plugin) if options.plugin else None
     display = next(f":{n}" for n in range(90, 120) if not os.path.exists(f"/tmp/.X11-unix/X{n}"))
     os.makedirs(os.path.join(ROOT, "target/docs-pictures"), exist_ok=True)
     home = tempfile.mkdtemp(prefix="plugin-", dir=os.path.join(ROOT, "target/docs-pictures"))
-    prepare(home)
+    prepare(home, plugin)
     env = environment(home, display)
     server = subprocess.Popen(server_command(display), stderr=subprocess.DEVNULL)
     running = [server]
@@ -183,7 +197,7 @@ def main():
                 running.append(subprocess.Popen(command, env=env, stdout=log, stderr=log, cwd=home))
                 time.sleep(1)
             time.sleep(6)
-            take_picture(Client(), path, env)
+            take_picture(Client(), path, env, plugin)
     finally:
         # Only the processes of this script, the last one first.
         for process in reversed(running):

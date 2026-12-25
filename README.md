@@ -50,8 +50,8 @@ through the Model Context Protocol (MCP).
 
 ![Sounder with the separate window of a VST3 plugin in front of the Arrangement view](docs/images/readme-plugin-window.png)
 
-*A VST3 plugin shows its own window while the song plays. This is the small test plugin
-of this repository. Sounder contains no plugins of other makers.*
+*A VST3 plugin, here Glitch2, shows its own window while the song plays. Sounder contains no
+plugins of other makers: install them yourself.*
 
 | ![The panel of the Supernova synth](docs/images/features-supernova.png) | ![The Mixer view with channel strips](docs/images/features-mixer.png) |
 |---|---|

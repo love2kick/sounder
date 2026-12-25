@@ -38,7 +38,9 @@ const PRESETS: [([f32; 7], u64); 6] = [
     ),
 ];
 
-/// The hash of the samples of [`moving`] without and with Ping-pong.
+/// The hash of the samples of [`moving`] without and with Ping-pong, on Linux.
+/// The filters take `tan` from the math library of the system. Its last bit can
+/// differ on macOS and Windows, and the moving cutoffs use many values of it.
 const MOVING: [u64; 2] = [0xe70d_2cf1_2f2d_4da3, 0xc6d1_dcdb_c8a2_906c];
 
 /// The sizes of the calls: they do not change the samples.
@@ -105,8 +107,14 @@ fn a_delay_without_the_new_functions_gives_the_samples_of_the_old_one() {
         for (ping_pong, hash) in [0.0, 1.0].into_iter().zip(MOVING) {
             let mut values = PRESETS[0].0;
             values[PING_PONG] = ping_pong;
-            let mut echo = Echo::new(RATE, &full(&values));
-            assert_eq!(moving(&mut echo, size), hash, "{ping_pong} {size}");
+            let samples = |size| moving(&mut Echo::new(RATE, &full(&values)), size);
+            // The size of the calls does not matter on any system.
+            let hash = if cfg!(target_os = "linux") {
+                hash
+            } else {
+                samples(SIZES[0])
+            };
+            assert_eq!(samples(size), hash, "{ping_pong} {size}");
         }
     }
 }

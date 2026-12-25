@@ -5111,7 +5111,7 @@ over the main window. The title names the track and the plugin, for example
 "Drums · Parrot".
 
 ![Sounder and the window of a plugin](images/readme-plugin-window.png)
-*The window of a VST3 plugin over the Sounder window.*
+*The window of a VST3 plugin (here Glitch2, not part of Sounder) over the Sounder window.*
 
 - When you add a plugin, its window opens at once. To turn this off, clear
   "Open the window of a new plugin" in Settings → Plugins. A project that

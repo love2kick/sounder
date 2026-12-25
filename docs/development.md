@@ -329,6 +329,7 @@ To add a picture:
    link: the MCP resource `sounder://user-guide` leaves out both lines.
 
 `docs-plugin-picture.py` makes the picture with the window of a plugin, which is an X11 window
-of its own. It starts Sounder and the VST3 test plugin on a second X server, and takes the picture of that
-server only. It needs `xwd`, `metacity`, and `Xvfb` or `Xephyr`. `Xephyr` shows one window on your
+of its own. It starts Sounder and a VST3 plugin on a second X server, and takes the picture of that
+server only. The picture in the repository shows Glitch2: use `--plugin <folder>/glitch2.vst3` with
+your own copy. Without `--plugin`, the script uses the test plugin of this repository. It needs `xwd`, `metacity`, and `Xvfb` or `Xephyr`. `Xephyr` shows one window on your
 desktop for about 30 seconds.
