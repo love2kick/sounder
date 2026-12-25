@@ -225,7 +225,9 @@ frame rate, mean, 95th percentile and maximum of the Sounder code time and of
 the full frame CPU time). It also shows the frame rate in the info view, like
 the setting "Frame times".
 `SOUNDER_BROWSE` is the text in the browser search at the start. The first
-result is selected, as Enter in the search does. `air pad:try` also starts the preview of a preset.
+result is selected, as Enter in the search does. `air pad:try` also starts its preview.
+`SOUNDER_SWAP_PAD=3:1` starts the hot-swap of pad 1 of the track with the ID 3. With `SOUNDER_BROWSE=kick:try`, the first
+result goes on the pad as a try.
 `SOUNDER_AUTOMATION=3:cutoff` opens "Add automation" for the third track with this text
 in the search, in the Arrangement view. `3:cutoff:add` adds the first result.
 `SOUNDER_ADD_INSTRUMENT=3:pad` opens "Add instrument" for the third track with this text

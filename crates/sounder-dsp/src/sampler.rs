@@ -127,6 +127,9 @@ struct SamplerVoice {
     /// The last pitch offset in semitones and its read step: the power
     /// function runs only when the pitch moves.
     step: (f64, f64),
+    /// Tells if the voice fades out after a sample change: it plays a zone of
+    /// [`Sampler::leaving`].
+    leaving: bool,
 }
 
 impl Voice for SamplerVoice {
@@ -141,6 +144,7 @@ impl Voice for SamplerVoice {
     fn reset(&mut self) {
         self.position = 0.0;
         self.zone = self.next_zone;
+        self.leaving = false;
     }
 
     const RETRIGGER_IN_PLACE: bool = false;
@@ -149,6 +153,8 @@ impl Voice for SamplerVoice {
 /// The sampler. See the module documentation.
 pub struct Sampler {
     zones: Vec<Zone>,
+    /// The last zones, for the voices that fade out after a change.
+    leaving: Vec<Zone>,
     /// Tells if the zones come from the zone list. Else zone 0 is the one sample
     /// on all keys with the root of the parameter.
     zoned: bool,
@@ -203,11 +209,13 @@ impl Sampler {
             zone: 0,
             next_zone: 0,
             step: (f64::NAN, 0.0),
+            leaving: false,
         };
         let ramp = SmoothedValue::ramp_samples_for(VOLUME_RAMP_SECONDS, sample_rate);
         let turns = vec![0; zones.len()].into_boxed_slice();
         Self {
             zones,
+            leaving: Vec::new(),
             zoned,
             turns,
             voices: [voice; VOICES],
@@ -217,6 +225,45 @@ impl Sampler {
             expression: Expression::new(sample_rate),
             params,
         }
+    }
+
+    /// Continue the state of `old` with the samples and the values of this sampler. The
+    /// voices fade out in a few milliseconds with the old samples. Gives `false` if only
+    /// one of the two has a zone list: then nothing changes.
+    ///
+    /// The contents only change places: this neither allocates nor frees memory. The old
+    /// samples stay here until the next call.
+    pub fn take_state_from(&mut self, old: &mut Self) -> bool {
+        if self.zoned != old.zoned {
+            return false;
+        }
+        std::mem::swap(self, old);
+        let fresh = old;
+        // The values first: a new release time must not make the fade longer.
+        crate::device::load_params(self, &fresh.params);
+        std::mem::swap(&mut self.zones, &mut fresh.zones);
+        std::mem::swap(&mut self.turns, &mut fresh.turns);
+        let mut playing = self.voices.iter().filter(|v| !v.state.amp.is_idle());
+        if playing.clone().any(|v| v.leaving) && playing.all(|v| v.leaving) {
+            // Two changes at once: no voice plays the samples between them.
+            return true;
+        }
+        std::mem::swap(&mut self.leaving, &mut fresh.zones);
+        for voice in &mut self.voices {
+            if voice.state.amp.is_idle() {
+                continue;
+            }
+            if voice.leaving {
+                // The sample of this voice goes away. It is almost silent.
+                voice.state.amp.reset();
+            } else {
+                voice.leaving = true;
+                voice.state.amp.kill();
+            }
+            voice.state.held = false;
+            voice.state.sustained = false;
+        }
+        true
     }
 
     /// The current parameter values in index order.
@@ -254,6 +301,10 @@ impl Instrument for Sampler {
         instrument::release_all(&mut self.voices);
     }
 
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn control(&mut self, kind: ControlKind, value: u16) {
         if self.expression.control(kind, value) {
             instrument::release_sustained(&mut self.voices);
@@ -262,7 +313,7 @@ impl Instrument for Sampler {
 
     fn next_frame(&mut self) -> (f32, f32) {
         let volume = self.volume.next_value();
-        if self.zones.is_empty() {
+        if self.zones.is_empty() && self.leaving.is_empty() {
             return (0.0, 0.0);
         }
         let tune = f64::from(self.params[TUNE]) / 100.0;
@@ -274,7 +325,17 @@ impl Instrument for Sampler {
             if voice.state.amp.is_idle() {
                 continue;
             }
-            let zone = &self.zones[voice.zone.min(self.zones.len() - 1)];
+            let zones = if voice.leaving {
+                &self.leaving
+            } else {
+                &self.zones
+            };
+            let Some(zone) = zones.get(voice.zone).or(zones.last()) else {
+                // The note waited for a voice, and its sample is gone.
+                voice.state.amp.reset();
+                voice.state.held = false;
+                continue;
+            };
             let sample = &zone.sample;
             let frames = sample.frames() as f64;
             let root = if self.zoned {
@@ -498,6 +559,46 @@ mod tests {
         sampler.note_on(40, 100);
         assert_eq!(sampler.active_voices(), 0);
         assert!(render(&mut sampler, 1_000).iter().all(|&s| s == 0.0));
+    }
+
+    /// A new sample fades the notes out without a click. The next note plays it.
+    #[test]
+    fn a_new_sample_ends_the_notes_without_a_click() {
+        let (old, new) = (sine(100.0), sine(40.0));
+        let mut values = defaults(&PARAMS);
+        values[RELEASE] = 5.0;
+        let make = |sample: &Arc<AudioBuffer>| Sampler::new(RATE, &values, Some(sample.clone()));
+        let mut running = make(&old);
+        running.note_on(60, 127);
+        let before = render(&mut running, 1_010);
+        let mut fresh = make(&new);
+        assert!(fresh.take_state_from(&mut running));
+        drop(running);
+        let mut running = fresh;
+        let after = render(&mut running, 2_000);
+        let steps = [before[1_009], after[0]];
+        assert!((steps[0] - steps[1]).abs() < 0.1, "{steps:?}");
+        let step = after.windows(2).map(|w| (w[1] - w[0]).abs());
+        assert!(step.fold(0.0, f32::max) < 0.1);
+        assert!(after[0].abs() > 0.01, "the old note fades");
+        assert!(after[1_000..].iter().all(|x| x.abs() < 1e-3));
+        assert_eq!(running.active_voices(), 0);
+        running.note_on(60, 127);
+        assert!(render(&mut running, 480).iter().any(|x| x.abs() > 0.3));
+        // The next change takes the old sample along.
+        let mut next = make(&new);
+        assert!(next.take_state_from(&mut running));
+        drop(running);
+        assert_eq!(Arc::strong_count(&old), 1);
+        // A sampler with zones has another kind of samples.
+        let mut zoned = Sampler::with_zones(RATE, &values, Vec::new());
+        assert!(!zoned.take_state_from(&mut next));
+        // Without a sample the notes end too.
+        let mut empty = Sampler::new(RATE, &values, None);
+        next.note_on(60, 127);
+        assert!(empty.take_state_from(&mut next));
+        render(&mut empty, 2_000);
+        assert_eq!(empty.active_voices(), 0);
     }
 
     #[test]

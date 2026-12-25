@@ -135,6 +135,15 @@ impl Screenshot {
     }
 }
 
+/// Read `<track ID>:<pad>` of `SOUNDER_SWAP_PAD`. The first pad is 1.
+fn parse_pad(text: &str) -> Option<(TrackId, usize)> {
+    let (track, pad) = text.split_once(':')?;
+    Some((
+        TrackId(track.parse().ok()?),
+        pad.parse::<usize>().ok()?.checked_sub(1)?,
+    ))
+}
+
 /// Read `<track>:<view>[:tab]` of `SOUNDER_PATCH`, for example `1:graph:tab`.
 fn parse_patch(text: &str) -> Option<(TrackId, super::patch_editor::View, bool)> {
     use super::patch_editor::View;
@@ -163,6 +172,9 @@ pub struct Startup {
     pub presets: Option<String>,
     /// The browser search of `SOUNDER_BROWSE`, or `None`.
     pub browse: Option<String>,
+    /// The drum pad whose hot-swap starts (`SOUNDER_SWAP_PAD`, a track ID and a pad
+    /// number, for example `3:1`).
+    pub swap_pad: Option<(TrackId, usize)>,
     /// The oscillator (from 0) of `SOUNDER_WAVE_EDITOR`, or `None`.
     pub wave_editor: Option<usize>,
     /// Tells if `SOUNDER_VIEW=clip` asks for the clip of `SOUNDER_CLIP` as a tab.
@@ -180,6 +192,8 @@ impl Startup {
             .ok()
             .and_then(|page| page.parse().ok());
         let browse = std::env::var("SOUNDER_BROWSE").ok();
+        let swap_pad = std::env::var("SOUNDER_SWAP_PAD").ok();
+        let swap_pad = swap_pad.as_deref().and_then(parse_pad);
         let presets = std::env::var("SOUNDER_PRESETS").ok();
         let kit_rail = std::env::var("SOUNDER_KIT_RAIL").ok();
         let wave_editor = std::env::var("SOUNDER_WAVE_EDITOR")
@@ -190,13 +204,14 @@ impl Startup {
             .ok()
             .and_then(|text| parse_patch(&text));
         let any = clip.is_some() || play || synth_page.is_some() || browse.is_some();
-        (any || patch.is_some()).then_some(Self {
+        (any || patch.is_some() || swap_pad.is_some()).then_some(Self {
             clip,
             play,
             synth_page,
             kit_rail,
             presets,
             browse,
+            swap_pad,
             wave_editor,
             clip_tab,
             patch,
@@ -280,5 +295,12 @@ mod tests {
         assert_eq!(Exit::parse("discard"), Exit::Discard);
         assert_eq!(Exit::parse(" Discard "), Exit::Discard);
         assert_eq!(Exit::parse("1"), Exit::Close);
+    }
+
+    #[test]
+    fn a_pad_is_a_track_and_a_number_from_one() {
+        assert_eq!(parse_pad("3:1"), Some((TrackId(3), 0)));
+        assert_eq!(parse_pad("3:0"), None);
+        assert_eq!(parse_pad("3"), None);
     }
 }

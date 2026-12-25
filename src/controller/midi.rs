@@ -295,7 +295,7 @@ impl Controller {
     }
 
     /// Check that a track has a sample with this index: index 0 of a sampler or a drum machine pad.
-    fn check_sample_index(&self, track: TrackId, index: usize) -> Result<(), String> {
+    pub(super) fn check_sample_index(&self, track: TrackId, index: usize) -> Result<(), String> {
         let kind = self
             .project
             .track(track)
@@ -647,7 +647,7 @@ impl Controller {
 
 /// Give a drum pad that gets its first sample the voice "Sample" and full
 /// sustain: a new sample plays to its end. A pad that plays a sample keeps its values.
-fn sample_voice(instrument: &mut InstrumentModel, index: usize) {
+pub(super) fn sample_voice(instrument: &mut InstrumentModel, index: usize) {
     use sounder_dsp::drums::{SUSTAIN, VOICE, Voice, pad_param};
     if instrument.kind != InstrumentKind::Drums {
         return;

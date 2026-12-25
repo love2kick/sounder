@@ -13,8 +13,8 @@ use sounder_dsp::drums::{
     PADS, PadMutes, VOICE, VOICE_NAMES, Voice, mute_param, pad_of_param, pad_param, solo_param,
 };
 use sounder_model::{
-    InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Note, Step, StepSettings, TrackId, euclid_row,
-    fill_row, random_row, shift_row,
+    ChainRef, InstrumentModel, MAX_NUDGE, MAX_SWING, MidiClip, Note, Step, StepSettings, TrackId,
+    euclid_row, fill_row, random_row, shift_row,
 };
 use sounder_ui::cell;
 
@@ -571,13 +571,11 @@ fn pad_menu(
     }
     if ui
         .button("Hot-swap sample")
-        .hint("Double-click a sample in the browser to load it into this pad")
+        .hint(super::browser::SAMPLE_SWAP_HINT)
         .clicked()
     {
-        actions.push(Action::HotSwap(
-            Place::Pad(track, pad),
-            format!("pad {}", pad + 1),
-        ));
+        let name = controller.chain_name(ChainRef::Pad(track, pad));
+        actions.push(Action::HotSwap(Place::Pad(track, pad), name));
         ui.close();
     }
     ui.separator();

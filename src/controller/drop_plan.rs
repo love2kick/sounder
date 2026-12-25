@@ -415,7 +415,7 @@ impl Controller {
     }
 
     /// The name of a chain for people: "3 Bass", "Master", "chain 2 of Rack", "pad 5 of 2 Drums".
-    fn chain_name(&self, chain: ChainRef) -> String {
+    pub fn chain_name(&self, chain: ChainRef) -> String {
         match chain {
             ChainRef::Channel(ChannelTarget::Track(track)) => self.track_name(track),
             ChainRef::Channel(ChannelTarget::Return(id)) => self

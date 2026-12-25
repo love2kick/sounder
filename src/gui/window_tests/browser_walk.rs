@@ -13,7 +13,7 @@ use crate::settings::Settings;
 
 /// Write `count` files `<name>_hit_<n>.wav` into a new folder: each one is a tone of
 /// 0.1 s, louder than the one before.
-fn hits(name: &str, count: usize) -> PathBuf {
+pub(super) fn hits(name: &str, count: usize) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sounder-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -27,7 +27,7 @@ fn hits(name: &str, count: usize) -> PathBuf {
 }
 
 /// Give the name of the row `n` (from 0) of the folder of [`hits`].
-fn row_name(name: &str, n: usize) -> String {
+pub(super) fn row_name(name: &str, n: usize) -> String {
     format!("{name}_hit_{n:05}")
 }
 
@@ -49,31 +49,31 @@ fn hits_window(name: &str, count: usize, change: impl FnOnce(&mut Settings)) -> 
 }
 
 /// Remove the folder of [`hits`].
-fn remove(name: &str) {
+pub(super) fn remove(name: &str) {
     let dir = std::env::temp_dir().join(format!("sounder-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(dir);
 }
 
 /// The place of the browser.
-fn list(harness: &Window) -> Rect {
+pub(super) fn list(harness: &Window) -> Rect {
     harness.state().browser.rect().expect("the browser shows")
 }
 
 /// The rectangle of the row `name`, or `None`.
-fn row(harness: &Window, name: &str) -> Option<Rect> {
+pub(super) fn row(harness: &Window, name: &str) -> Option<Rect> {
     let list = list(harness);
     let mut rows = rects_of(harness, name).into_iter();
     rows.find(|r| list.contains(r.center()))
 }
 
 /// The marks "✓" in the browser.
-fn marks(harness: &Window) -> Vec<Rect> {
+pub(super) fn marks(harness: &Window) -> Vec<Rect> {
     let texts = texts_in(harness, list(harness)).into_iter();
     texts.filter(|(t, _)| t == "✓").map(|(_, r)| r).collect()
 }
 
 /// The number of previews that started.
-fn starts(harness: &Window) -> usize {
+pub(super) fn starts(harness: &Window) -> usize {
     let sent = controller(harness).sent.iter();
     sent.filter(|s| s.starts_with("Preview(Some")).count()
 }
@@ -91,7 +91,7 @@ fn wait_starts(harness: &mut Window, count: usize) {
     assert_eq!(starts(harness), count);
 }
 
-fn click_row(harness: &mut Window, name: &str) {
+pub(super) fn click_row(harness: &mut Window, name: &str) {
     let at = row(harness, name).expect("the row shows").center();
     click_at(harness, at, Modifiers::NONE);
 }

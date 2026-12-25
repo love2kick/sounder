@@ -548,6 +548,9 @@ struct DrumVoice {
     speed: f32,
     /// The left and right gain from the level and the pan of the pad and the pan change of the note.
     gains: (f32, f32),
+    /// The voice type of a hit that fades out after a sample change: it plays the
+    /// sample in [`DrumMachine::leaving`]. `None` for a hit of the current sample.
+    leaving: Option<Voice>,
 }
 
 /// A small white noise generator (xorshift32).
@@ -574,6 +577,8 @@ pub struct DrumMachine {
     /// The pads whose notes do not sound (see [`PadMutes::silent`]).
     silent: [bool; PADS],
     samples: [Option<Arc<AudioBuffer>>; PADS],
+    /// The last sample of each pad, for the hits that fade out after a change.
+    leaving: [Option<Arc<AudioBuffer>>; PADS],
     /// The pad of each MIDI note, or `None`.
     note_map: [Option<u8>; 128],
     voices: [DrumVoice; VOICES],
@@ -618,6 +623,7 @@ impl DrumMachine {
             offsets: NoteOffsets::default(),
             speed: 1.0,
             gains: (0.0, 0.0),
+            leaving: None,
         };
         let ramp = SmoothedValue::ramp_samples_for(VOLUME_RAMP_SECONDS, sample_rate);
         let mut machine = Self {
@@ -625,6 +631,7 @@ impl DrumMachine {
             pads: std::array::from_fn(|pad| Pad::new(&pad_values(&params, pad))),
             silent: PadMutes::of(&params).silent(),
             samples,
+            leaving: Default::default(),
             note_map: [None; 128],
             voices: [voice; VOICES],
             clock: 0,
@@ -675,6 +682,45 @@ impl DrumMachine {
         self.silent = silent;
     }
 
+    /// Take the samples of `fresh`, a machine of the same kit after a change, and give
+    /// it the old ones. The hits of a changed pad fade out in a few milliseconds with
+    /// the old sample. The other pads play on.
+    ///
+    /// The samples only change places: this neither allocates nor frees memory. One old
+    /// sample for each pad stays here until the next call.
+    pub fn take_samples_from(&mut self, fresh: &mut Self) {
+        let address = |sample: &Option<Arc<AudioBuffer>>| sample.as_ref().map(Arc::as_ptr);
+        for pad in 0..PADS {
+            let sounds = |leaving: bool| {
+                let hit = |v: &DrumVoice| v.pad == pad && !v.amp.is_idle();
+                let mut voices = self.voices.iter();
+                voices.any(|v| hit(v) && v.leaving.is_some() == leaving)
+            };
+            let (fades, plays) = (sounds(true), sounds(false));
+            if address(&self.samples[pad]) == address(&fresh.samples[pad]) {
+                if !fades {
+                    std::mem::swap(&mut self.leaving[pad], &mut fresh.leaving[pad]);
+                }
+                continue;
+            }
+            std::mem::swap(&mut self.samples[pad], &mut fresh.samples[pad]);
+            if fades && !plays {
+                // Two changes at once: no hit plays the sample between them.
+                continue;
+            }
+            std::mem::swap(&mut self.leaving[pad], &mut fresh.samples[pad]);
+            for voice in self.voices.iter_mut().filter(|v| v.pad == pad) {
+                if voice.leaving.is_some() {
+                    // The sample of this hit goes away. It is almost silent.
+                    voice.amp.reset();
+                } else if !voice.amp.is_idle() {
+                    voice.leaving = Some(self.pads[pad].voice);
+                    voice.amp.kill();
+                }
+            }
+        }
+    }
+
     /// Start a voice of `pad` with the changes `offsets` of the note.
     fn trigger(&mut self, pad: usize, velocity: u8, offsets: NoteOffsets) {
         let settings = self.pads[pad];
@@ -711,6 +757,7 @@ impl DrumMachine {
         let end = f64::from(p[START].max(p[END])) * frames;
         let voice = &mut self.voices[index];
         voice.pad = pad;
+        voice.leaving = None;
         voice.offsets = offsets;
         voice.speed = (f32::from(offsets.pitch) / 12.0).exp2();
         voice.gains = settings.gains(offsets.pan);
@@ -857,7 +904,8 @@ impl DrumMachine {
                 continue;
             }
             let pad = &self.pads[voice.pad];
-            if !pad.gate && pad.voice != Voice::Sample && voice.amp.stage() == Stage::Sustain {
+            let kind = voice.leaving.unwrap_or(pad.voice);
+            if !pad.gate && kind != Voice::Sample && voice.amp.stage() == Stage::Sustain {
                 // A one-shot pad ignores the note end. A synthesized voice has no
                 // end, so its release starts after the decay. A sample plays to its end.
                 voice.amp.gate_off();
@@ -870,8 +918,12 @@ impl DrumMachine {
                     voice.bend = 0.0;
                 }
             }
-            let (mut left, mut right) = if pad.voice == Voice::Sample {
-                let Some(sample) = &self.samples[voice.pad] else {
+            let (mut left, mut right) = if kind == Voice::Sample {
+                let samples = match voice.leaving {
+                    Some(_) => &self.leaving,
+                    None => &self.samples,
+                };
+                let Some(sample) = &samples[voice.pad] else {
                     voice.amp.reset();
                     continue;
                 };
@@ -898,7 +950,7 @@ impl DrumMachine {
                 )
             } else {
                 let state = &mut voice.synth;
-                let mono = Self::synth_sample(state, pad.voice, pad, speed, &mut self.noise, rate);
+                let mono = Self::synth_sample(state, kind, pad, speed, &mut self.noise, rate);
                 (mono, mono)
             };
             if pad.drive > 1.0 {
@@ -1269,6 +1321,89 @@ mod tests {
         machine.note_on(36, 127);
         let reverse: Vec<f32> = (0..1_000).map(|_| machine.next_frame().0).collect();
         assert!(reverse[100] > reverse[500]);
+    }
+
+    /// A new sample of pad 1 fades its hit out without a click, and pad 2 plays on.
+    #[test]
+    fn a_new_sample_ends_only_the_hits_of_its_pad() {
+        let tone = |step: f32| {
+            let wave = (0..48_000).map(|n| (n as f32 * step).sin() * 0.5);
+            Arc::new(AudioBuffer::new(RATE as u32, vec![wave.collect()]))
+        };
+        let values = crate::param::defaults(params());
+        let second = tone(0.02);
+        let machine = |values: &[f32], first: Option<&Arc<AudioBuffer>>| {
+            let mut samples: [Option<Arc<AudioBuffer>>; PADS] = Default::default();
+            samples[0] = first.cloned();
+            samples[1] = Some(Arc::clone(&second));
+            DrumMachine::new(RATE, values, samples)
+        };
+        // Pad 1 has a sample, or a synthesized voice and then its first sample.
+        for (voice, old) in [(Voice::Sample, Some(tone(0.03))), (Voice::Kick, None)] {
+            let [before, after] = [voice, Voice::Sample].map(|voice| {
+                let mut values = values.clone();
+                values[pad_param(0, VOICE)] = voice.value();
+                values[pad_param(1, VOICE)] = Voice::Sample.value();
+                values[pad_param(0, SUSTAIN)] = 1.0;
+                values[pad_param(1, SUSTAIN)] = 1.0;
+                values
+            });
+            let mut running = machine(&before, old.as_ref());
+            let mut alone = machine(&before, old.as_ref());
+            running.note_on(note(0), 127);
+            for m in [&mut running, &mut alone] {
+                m.note_on(note(1), 127);
+                render(m, 700);
+            }
+            let new = tone(0.05);
+            running.take_samples_from(&mut machine(&after, Some(&new)));
+            crate::device::load_params(&mut running, &after);
+            let (left, _) = render(&mut running, 4_800);
+            let (other, _) = render(&mut alone, 4_800);
+            let hit: Vec<f32> = left.iter().zip(&other).map(|(a, b)| a - b).collect();
+            let steps = hit.windows(2).map(|w| (w[1] - w[0]).abs());
+            let step = steps.fold(0.0, f32::max);
+            assert!(step < 0.05, "{voice:?}: a click of {step}");
+            assert!(hit[0].abs() > 0.0, "{voice:?}: the old hit plays");
+            let rest = hit[1_000..].iter().fold(0.0_f32, |p, x| p.max(x.abs()));
+            assert!(rest < 1e-4, "{voice:?}: the old hit still plays: {rest}");
+            // The next hit plays the new sample.
+            running.note_on(note(0), 127);
+            assert!(peak(&mut running, 480) > 0.2);
+            assert_eq!(Arc::strong_count(&new), 2);
+        }
+    }
+
+    /// Two changes in one block: the hit fades with its own sample, and each old sample
+    /// leaves the machine at one of the next changes.
+    #[test]
+    fn old_samples_leave_the_machine() {
+        let sample = || {
+            let wave = vec![0.5; 48_000];
+            Arc::new(AudioBuffer::new(RATE as u32, vec![wave]))
+        };
+        let mut values = crate::param::defaults(params());
+        values[pad_param(0, VOICE)] = Voice::Sample.value();
+        values[pad_param(0, SUSTAIN)] = 1.0;
+        let make = |sample: &Arc<AudioBuffer>| {
+            let mut samples: [Option<Arc<AudioBuffer>>; PADS] = Default::default();
+            samples[0] = Some(Arc::clone(sample));
+            DrumMachine::new(RATE, &values, samples)
+        };
+        let [a, b, c] = [sample(), sample(), sample()];
+        let mut running = make(&a);
+        running.note_on(note(0), 127);
+        let level = render(&mut running, 500).0[499];
+        running.take_samples_from(&mut make(&b));
+        running.take_samples_from(&mut make(&c));
+        assert_eq!(Arc::strong_count(&b), 1, "nobody heard it");
+        let next = render(&mut running, 1).0[0];
+        assert!((next - level).abs() < 0.06 * level, "{level} {next}");
+        render(&mut running, 4_800);
+        // A change of something else takes the last old sample along.
+        running.take_samples_from(&mut make(&c));
+        assert_eq!(Arc::strong_count(&a), 1);
+        assert_eq!(Arc::strong_count(&c), 2);
     }
 
     #[test]

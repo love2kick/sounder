@@ -60,6 +60,13 @@ pub enum ImportKind {
     ReloadSample(TrackId, usize),
     /// Play the audio once through the preview voice of the engine (the browser).
     Preview,
+    /// Try the audio at a pad or in a sampler (see [`crate::controller::Try`]).
+    Try {
+        /// The number of the request: only the newest one counts.
+        ticket: u64,
+        /// The sample that the try replaces, to measure its loudness, or `None`.
+        before: Option<Arc<AudioBuffer>>,
+    },
     /// Keep the audio as the impulse of the convolution reverbs with this file.
     Impulse,
     /// Put the render of a frozen or converted track onto its audio track,
@@ -190,9 +197,11 @@ pub struct ImportDone {
     /// The tempo of a loop in BPM for an import onto the timeline or into a slot (see
     /// [`crate::sample_info::loop_tempo`]), or `None`.
     pub loop_tempo: Option<f64>,
-    /// The level of the audio for [`ImportKind::Preview`], or `None` for the other
-    /// kinds and for audio that streams from disk.
+    /// The level of the audio for [`ImportKind::Preview`] and [`ImportKind::Try`], or
+    /// `None` for the other kinds and for audio that streams from disk.
     pub level: Option<PreviewLevel>,
+    /// The level of the sample `before` of [`ImportKind::Try`].
+    pub before_level: Option<PreviewLevel>,
 }
 
 /// The key of a decoded file: the path, the engine sample rate in Hz, the
@@ -262,7 +271,11 @@ impl Importer {
         let shared = Arc::clone(&self.shared);
         self.pending += 1;
         thread::spawn(move || {
-            let measure = kind == ImportKind::Preview;
+            let measure = matches!(kind, ImportKind::Preview | ImportKind::Try { .. });
+            let before_level = match &kind {
+                ImportKind::Try { before, .. } => before.as_deref().map(PreviewLevel::measure),
+                _ => None,
+            };
             let (result, level) = match import_shared(&path, &options, &shared, measure) {
                 Ok((audio, level)) => (Ok(audio), level),
                 Err(error) => (Err(error), None),
@@ -295,6 +308,7 @@ impl Importer {
                 result,
                 loop_tempo,
                 level,
+                before_level,
             });
         });
     }

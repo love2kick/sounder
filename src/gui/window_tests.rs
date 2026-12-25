@@ -56,6 +56,7 @@ mod reverb_panel;
 mod settings_tabs;
 mod shapers;
 mod space;
+mod try_sample;
 mod try_sound;
 mod value_texts;
 mod workflow;

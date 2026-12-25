@@ -8,6 +8,9 @@
 //! - A search for a tag (for example `bass`) finds the presets with that tag.
 //! - A double-click adds the item to the selected track (an effect or a preset
 //!   to the channel of the device panel), or replaces the device of a hot-swap.
+//! - During the hot-swap of a drum pad or of the Sampler, a sample does not play as a
+//!   preview: it takes its place in the song as a try. Enter keeps it, and Esc gives
+//!   the old sample back. A second Esc ends the hot-swap.
 //! - Drag an item to a track header, a place in the device chain, a clip slot,
 //!   a drum pad or the empty area of a view (a new track).
 //! - A right-click opens a menu: add, preview, favorite.
@@ -39,7 +42,7 @@ use sounder_engine::{ChannelTarget, TrackId};
 
 use super::actions::Action;
 use crate::browser::{self, BrowserItem, Catalog, Category, Entry, Kind, ScanInput};
-use crate::controller::{Controller, Place, TryRequest, TrySound, TryView};
+use crate::controller::{Controller, Place, TriedSample, TryRequest, TrySound, TryView};
 use crate::gui::info::Hint;
 use crate::job_queue::JobQueue;
 use crate::sample_info::{self, SampleInfo};
@@ -70,6 +73,10 @@ const HEARD_CELL: usize = 0;
 
 /// The time in seconds between a change of the browser and its save in the settings.
 const SAVE_DELAY: f64 = 1.0;
+
+/// The hint of the hot-swap of a sample.
+pub(super) const SAMPLE_SWAP_HINT: &str = "Hot-swap: walk through the samples in the browser \
+     with Up and Down and hear each one in this place. Enter keeps it, Esc goes back";
 
 /// The payload of a drag from the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +113,9 @@ pub struct BrowserUi {
     unsaved: Option<f64>,
     /// The device that a double-click replaces, and its name for people.
     hot_swap: Option<(Place, String)>,
+    /// The number of the open project (see [`Controller::project_loads`]): the place of a
+    /// hot-swap belongs to it.
+    project_loads: u64,
     /// Tells if a click on a row, or the selection with the keys, plays it.
     preview: bool,
     /// Tells if the list has Up, Down, Enter, Space and Esc.
@@ -388,9 +398,43 @@ impl BrowserUi {
         self.focus_search = true;
     }
 
-    /// Choose the device that the next double-click replaces.
-    pub fn set_hot_swap(&mut self, place: Place, name: String) {
+    /// Choose the device that the next double-click replaces, in the project with the
+    /// number `project_loads`.
+    pub fn set_hot_swap(&mut self, place: Place, name: String, project_loads: u64) {
         self.hot_swap = Some((place, name));
+        self.project_loads = project_loads;
+        self.note = None;
+    }
+
+    /// End the hot-swap: the next item goes to its usual place.
+    pub fn end_hot_swap(&mut self) {
+        self.hot_swap = None;
+    }
+
+    /// Give the keys to the list for a walk through the samples. The walk goes on at the
+    /// selected sample, else it starts at `file`, the sample that plays now.
+    pub fn walk_samples(&mut self, file: Option<&Path>) {
+        self.keys = true;
+        let selected = self.selected_entry();
+        let on_sample = selected.is_some_and(|e| matches!(e.item, BrowserItem::Sample(_)))
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|key| self.visible.contains(key));
+        let Some(file) = file.filter(|_| !on_sample) else {
+            return;
+        };
+        let key = BrowserItem::Sample(file.to_owned()).key();
+        // Before the first scan nobody knows the files: the scan drops an unknown row.
+        if self.generation == 0 || self.find(&key).is_some() {
+            self.selected = Some(key);
+            self.reveal = true;
+        }
+    }
+
+    /// Show `text` in the line at the bottom until the next key or click.
+    pub fn tell(&mut self, text: String) {
+        self.note = Some(text);
     }
 
     /// Select the first result of the list when the list has rows, and give the keys to it.
@@ -496,7 +540,20 @@ pub fn show(
         state.heard.seen = count;
         state.heard.add(item.key());
     }
-    let preset_target = PresetTarget {
+    if state.project_loads != controller.project_loads() {
+        // The track of the hot-swap was in another project.
+        state.project_loads = controller.project_loads();
+        state.hot_swap = None;
+    }
+    let place = state.hot_swap.as_ref().map(|(place, _)| *place);
+    let sample_swap = place.filter(|&place| controller.sample_place(place).is_some());
+    if matches!(place, Some(Place::Pad(..))) && sample_swap.is_none() {
+        // The drum machine is gone.
+        state.hot_swap = None;
+    }
+    let mut preset_target = PresetTarget {
+        sample_swap,
+        tried: browser_try(controller),
         track,
         device: track
             .and_then(|track| controller.preset_id(sounder_plugin::Owner::Instrument(track))),
@@ -584,11 +641,26 @@ pub fn show(
             .stroke(Stroke::new(1.0, ui.visuals().selection.stroke.color))
             .show(ui, |ui| {
                 ui.label(RichText::new(format!("Hot-swap: {name}")).strong());
-                ui.weak("Double-click an item to replace it.");
-                cancel = ui.small_button("Cancel").clicked();
+                let text = match (sample_swap, state.keys, state.preview) {
+                    (None, ..) => "Double-click an item to replace it.",
+                    (_, false, true) => "Click a sample to hear it there.",
+                    (_, false, false) => "Click a sample, then press Space.",
+                    (_, true, true) => "Up, Down: try · Enter: keep · Esc: back",
+                    (_, true, false) => "Space: try · Enter: keep · Esc: back",
+                };
+                ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
+                let hint = match sample_swap {
+                    Some(_) => "End the hot-swap: the old sample stays in its place",
+                    None => "End the hot-swap",
+                };
+                cancel = ui.small_button("Cancel").hint(hint).clicked();
             });
         if cancel {
             state.hot_swap = None;
+            preset_target.sample_swap = None;
+            if sample_swap.is_some() {
+                actions.push(Action::DropTry);
+            }
         }
     }
     let place = |item: &BrowserItem, hot_swap: &Option<(Place, String)>| {
@@ -633,9 +705,8 @@ pub fn show(
     }
     super::line_light::separator(ui);
     if state.keys && !ui.ctx().egui_wants_keyboard_input() {
-        let tried = browser_try(controller);
         let context = (controller, settings);
-        list_keys(ui, context, state, &place, (&preset_target, tried), actions);
+        list_keys(ui, context, state, &place, &preset_target, actions);
     }
     rest_step(ui, controller, state, &preset_target, actions);
     // The info box folds to one line until a row is selected: the list takes the room.
@@ -697,7 +768,7 @@ pub fn show(
         if std::mem::take(&mut state.try_first)
             && let Some(entry) = state.selected_entry()
         {
-            preview_preset(&preset_target, entry, actions);
+            hear(&preset_target, entry, actions);
         }
         if std::mem::take(&mut state.hear_first) {
             state.wait_for_rest(ui);
@@ -776,14 +847,15 @@ impl BrowserUi {
 
 /// Use the keys of the list: Up and Down move the selection, Ctrl+Up and Ctrl+Down go
 /// to the next row that the person did not hear, Enter adds the item, Space plays a
-/// preview, Esc gives the keys back to the views. During the preview of a preset
-/// (`tried`), Enter on its row keeps it and Esc ends it.
+/// preview, Esc gives the keys back to the views. During the try of a sound, Enter on
+/// its row keeps it and Esc ends it. During the hot-swap of a sample, the next Esc ends
+/// the hot-swap.
 fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     ui: &Ui,
     (controller, settings): (&Controller, &Settings),
     state: &mut BrowserUi,
     place: &F,
-    (preset_target, tried): (&PresetTarget, Option<&TryRequest>),
+    target: &PresetTarget,
     actions: &mut Vec<Action>,
 ) {
     // A slow frame can have many presses of a held key: each one is a step.
@@ -811,9 +883,12 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     if escape {
         state.rest.cancel();
         state.note = None;
-        match tried {
-            Some(_) => actions.push(Action::DropTry),
-            None => state.keys = false,
+        if target.tried.is_some() || controller.try_loads() {
+            actions.push(Action::DropTry);
+        } else if target.sample_swap.is_some() {
+            state.hot_swap = None;
+        } else {
+            state.keys = false;
         }
         return;
     }
@@ -833,18 +908,14 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     let Some(entry) = state.selected_entry().cloned() else {
         return;
     };
-    let hears = tried.is_some_and(|t| t.sound == TrySound::Item(entry.item.clone()));
-    if enter && hears && state.hot_swap.is_none() {
+    if enter && target.hears(&entry) && state.hot_swap.is_none() {
         actions.push(Action::KeepTry);
     } else if enter {
-        actions.push(Action::UseItem(
-            entry.item.clone(),
-            place(&entry.item, &state.hot_swap),
-        ));
-        state.hot_swap = None;
+        let place = place(&entry.item, &state.hot_swap);
+        state.use_entry(target, &entry, place, actions);
     }
     if space {
-        hear(preset_target, &entry, actions);
+        hear(target, &entry, actions);
     }
 }
 
@@ -867,7 +938,16 @@ fn rest_step(
     let Some(entry) = entry else {
         return;
     };
-    if has_sound(controller, entry) {
+    let swaps = preset_target.sample_swap.is_some() && matches!(entry.item, BrowserItem::Sample(_));
+    if swaps
+        && preset_target.hears(entry)
+        && controller.settings().playing
+        && !controller.try_loads()
+    {
+        // The person came back to the row that the pattern plays.
+        return;
+    }
+    if swaps || has_sound(controller, entry) {
         hear(preset_target, entry, actions);
     } else if controller.preview_file().is_some() {
         // The sound of another row must not seem to be the sound of this one.
@@ -883,8 +963,19 @@ fn has_sound(controller: &Controller, entry: &Entry) -> bool {
     }
 }
 
-/// Start the sound of a row: the preview of a sample or a kit, the try of a preset.
+/// Start the sound of a row: the preview of a sample or a kit, the try of a preset, or
+/// the try of a sample at the place of a hot-swap.
 fn hear(target: &PresetTarget, entry: &Entry, actions: &mut Vec<Action>) {
+    if let (Some(place), BrowserItem::Sample(_)) = (target.sample_swap, &entry.item) {
+        actions.push(Action::TrySound(TryRequest {
+            sound: TrySound::Item(entry.item.clone()),
+            name: entry.name.clone(),
+            place,
+            view: TryView::Browser,
+            chord: false,
+        }));
+        return;
+    }
     if entry.item.can_preview() {
         actions.push(Action::PreviewItem(entry.item.clone()));
     }
@@ -995,11 +1086,48 @@ fn save_preset_target(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Ac
     }
 }
 
-/// The selected track, for the preview of presets.
-struct PresetTarget {
+/// The places where the rows of the browser sound.
+struct PresetTarget<'a> {
+    /// The place of a hot-swap that takes a sample: a drum pad or the Sampler.
+    sample_swap: Option<Place>,
+    /// The sound that the person tries now from the browser.
+    tried: Option<&'a TryRequest>,
+    /// The selected track, for the preview of presets.
     track: Option<TrackId>,
     /// The preset ID of its instrument.
     device: Option<String>,
+}
+
+impl PresetTarget<'_> {
+    /// Tell if the person tries the sound of a row now.
+    fn hears(&self, entry: &Entry) -> bool {
+        let sound = self.tried.map(|t| &t.sound);
+        matches!(sound, Some(TrySound::Item(item)) if *item == entry.item)
+    }
+}
+
+impl BrowserUi {
+    /// Put an item at `place` for good, and end the hot-swap. A sample that the person
+    /// tries there stays.
+    fn use_entry(
+        &mut self,
+        target: &PresetTarget,
+        entry: &Entry,
+        place: Place,
+        actions: &mut Vec<Action>,
+    ) {
+        if target.sample_swap.is_some() && entry.kind() == Kind::MidiFile {
+            self.tell(format!("{} is a MIDI file. It has no sound.", entry.name));
+            return;
+        }
+        let sample = matches!(entry.item, BrowserItem::Sample(_));
+        if sample && target.sample_swap.is_some() && target.hears(entry) {
+            actions.push(Action::KeepTry);
+        } else {
+            actions.push(Action::UseItem(entry.item.clone(), place));
+        }
+        self.hot_swap = None;
+    }
 }
 
 /// The rows of the browser and what they need.
@@ -1008,7 +1136,7 @@ struct Rows<'a, F> {
     settings: &'a Settings,
     actions: &'a mut Vec<Action>,
     place: &'a F,
-    preset_target: &'a PresetTarget,
+    preset_target: &'a PresetTarget<'a>,
 }
 
 impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
@@ -1168,16 +1296,14 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         }
         if response.double_clicked() {
             let place = (self.place)(&entry.item, &self.state.hot_swap);
-            self.actions
-                .push(Action::UseItem(entry.item.clone(), place));
-            self.state.hot_swap = None;
+            self.state
+                .use_entry(self.preset_target, entry, place, self.actions);
         }
         response.context_menu(|ui| {
             let place = (self.place)(&entry.item, &self.state.hot_swap);
             if ui.button(add_text(place)).clicked() {
-                self.actions
-                    .push(Action::UseItem(entry.item.clone(), place));
-                self.state.hot_swap = None;
+                self.state
+                    .use_entry(self.preset_target, entry, place, self.actions);
                 ui.close();
             }
             if let BrowserItem::Sample(path) = &entry.item {
@@ -1362,28 +1488,40 @@ fn browser_try(controller: &Controller) -> Option<&TryRequest> {
     (tried.view == TryView::Browser).then_some(tried)
 }
 
-/// Show the preset that a person hears, with the buttons to keep it or to go back.
-/// A note of the list takes the place of the name.
+/// Show the sound that a person hears, with the buttons to keep it or to go back. A
+/// sample also shows the old one and the difference of the loudness. A note of the list
+/// takes the place of the name.
 fn try_line(ui: &mut Ui, controller: &Controller, state: &BrowserUi, actions: &mut Vec<Action>) {
     let Some(tried) = controller.trying() else {
         return;
     };
-    let track = controller.project().track(tried.track());
-    let track = track.map_or_else(String::new, |t| format!("{} {}", t.id, t.name));
-    let new = if tried.adds() { "the new track " } else { "" };
     let name = &tried.request().name;
-    let text = match &state.note {
-        Some(note) => note.clone(),
-        None => format!("Trying {name} on {new}{track}."),
+    let text = match (&state.note, tried.sample()) {
+        (Some(note), _) => note.clone(),
+        (None, Some(sample)) => format!("Trying {name} on {}.", sample.place),
+        (None, None) => {
+            let track = controller.project().track(tried.track());
+            let track = track.map_or_else(String::new, |t| format!("{} {}", t.id, t.name));
+            let new = if tried.adds() { "the new track " } else { "" };
+            format!("Trying {name} on {new}{track}.")
+        }
     };
     ui.add(egui::Label::new(RichText::new(text).small().strong()).truncate());
+    if let Some(sample) = tried.sample() {
+        let text = RichText::new(level_text(sample)).small();
+        ui.add(egui::Label::new(text).truncate())
+            .hint("The loudness against the old sound. Sounder does not change the level.");
+    }
     ui.horizontal(|ui| {
         let keep = ui.small_button("Keep");
         if keep.hint("Keep this sound: one undo step").clicked() {
             actions.push(Action::KeepTry);
         }
         let back = ui.small_button("Back");
-        let hint = "The sound from before the first preview comes back";
+        let hint = match tried.sample() {
+            Some(sample) => format!("Back to {}", sample.before),
+            None => "The sound from before the first preview comes back".to_owned(),
+        };
         if back.hint(hint).clicked() {
             actions.push(Action::DropTry);
         }
@@ -1392,6 +1530,18 @@ fn try_line(ui: &mut Ui, controller: &Controller, state: &BrowserUi, actions: &m
             ui.add(egui::Label::new(text).truncate());
         }
     });
+}
+
+/// Tell what a tried sample replaces and how much louder it is, for example "3.2 dB
+/// louder than kick_01".
+fn level_text(sample: &TriedSample) -> String {
+    let before = &sample.before;
+    match sample.louder_db {
+        None => format!("Before: {before}"),
+        Some(db) if db.abs() < 0.05 => format!("As loud as {before}"),
+        Some(db) if db > 0.0 => format!("{db:.1} dB louder than {before}"),
+        Some(db) => format!("{:.1} dB quieter than {before}", -db),
+    }
 }
 
 /// Give the place of a double-click: the hot-swap target, else the channel of
@@ -1488,14 +1638,21 @@ pub fn accept_instrument_drop(
     fits && accept_drop(ui, response, controller, place, actions)
 }
 
-/// Show the hot-swap button of a device: it selects the device as the target
-/// of the next double-click in the browser.
-pub fn hot_swap_button(ui: &mut Ui, place: Place, name: &str, actions: &mut Vec<Action>) {
-    if ui
-        .add(Button::new("⇄").frame(false))
-        .hint("Hot-swap: double-click an item in the browser to replace this")
-        .clicked()
-    {
+/// Show the hot-swap button of a device or a pad: it selects it as the target
+/// of the browser. `sample` tells if the place takes samples.
+pub fn hot_swap_button(
+    ui: &mut Ui,
+    place: Place,
+    name: &str,
+    sample: bool,
+    actions: &mut Vec<Action>,
+) {
+    let hint = if sample {
+        SAMPLE_SWAP_HINT
+    } else {
+        "Hot-swap: double-click an item in the browser to replace this"
+    };
+    if ui.add(Button::new("⇄").frame(false)).hint(hint).clicked() {
         actions.push(Action::HotSwap(place, name.to_owned()));
     }
 }

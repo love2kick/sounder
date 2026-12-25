@@ -1158,6 +1158,11 @@ fn rack_of(node: &mut InstrumentNode) -> Option<&mut Rack> {
     node.instrument.as_any_mut()?.downcast_mut::<Rack>()
 }
 
+/// The sampler of an instrument node, or `None` for another kind.
+fn sampler_of(node: &mut InstrumentNode) -> Option<&mut Sampler> {
+    node.instrument.as_any_mut()?.downcast_mut::<Sampler>()
+}
+
 /// Tell if an instrument of `kind` gives its sound in [`Instrument::render_block`]
 /// (its frames give silence): a rack, a drum machine or a Sounder Patch.
 fn renders_blocks(kind: InstrumentKind) -> bool {
@@ -1457,8 +1462,9 @@ impl RenderGraph {
     /// delay lines and meters.
     ///
     /// The audio thread calls this on a graph swap. It does not allocate. An
-    /// instrument of the same kind (and the same sample) moves from `old` to
-    /// this graph with its voices, and gets the new parameter values. The
+    /// instrument of the same kind moves from `old` to
+    /// this graph with its voices, and gets the new parameter values. The voices of
+    /// another sample fade out: one drum pad does not stop the others. The
     /// instrument of this graph goes to `old`, which the UI thread frees.
     pub(crate) fn take_state_from(&mut self, old: &mut RenderGraph) {
         self.source = old.source;
@@ -1474,10 +1480,9 @@ impl RenderGraph {
                 }
             }
             let mut moved = false;
-            // A rack compares the sample of each chain sampler itself.
+            // A rack compares the sample of each chain sampler or pad itself.
             if let (Some(node), Some(old_node)) = (&mut track.instrument, &mut previous.instrument)
                 && node.kind == old_node.kind
-                && (node.kind == InstrumentKind::Rack || node.samples == old_node.samples)
                 && let (Some(rack), Some(old_rack)) = (rack_of(node), rack_of(old_node))
             {
                 rack.take_state_from(old_rack);
@@ -1508,6 +1513,12 @@ impl RenderGraph {
                 }
                 node.instrument.set_params(&node.params);
                 moved = true;
+            } else if let (Some(node), Some(old_node)) =
+                (&mut track.instrument, &mut previous.instrument)
+                && let (Some(sampler), Some(old_sampler)) = (sampler_of(node), sampler_of(old_node))
+            {
+                // Other samples: the notes that sound fade out without a click.
+                moved = sampler.take_state_from(old_sampler);
             }
             let mut kept_notes = true;
             for (old_id, old_player) in &previous.midi_players {

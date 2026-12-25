@@ -393,6 +393,7 @@ The text names the development phase that added or measured a function
    old graph to the new graph: clip voices, instrument voices, devices with
    the same ID (with their reverb and delay tails), ramps, delay lines and
    meters.
+   A drum machine and a Sampler go on with a new sample too (see [Try a sound](#try-a-sound)).
    Thus a graph swap does not restart or click the playback.
 5. The engine sends the old graph back through the return queue. The UI
    thread frees it.
@@ -1192,6 +1193,29 @@ preview of presets in the browser.
   try, and the old plugin starts with its saved state. A preset for the plugin that runs keeps the instance.
 - `Phrase` has the notes. `tick` sends them, and `next_due` wakes the window. The phrase of a kit waits until its
   samples have audio, at most 3 s. The end of a try ends its notes.
+
+A sample is a try too, at the places of `sample_place`: a pad of a drum machine, or sample 0 of the Sampler
+(`TrySound::Item(BrowserItem::Sample)`).
+
+- `try_sound` starts an import `ImportKind::Try` with a ticket. The project and the last try do not change until
+  `finish_try_load` has the audio. A newer request, `keep_try` and `drop_try` forget the ticket, so a late load does
+  nothing. Thus one new graph goes to the engine for each sample, and the old sample plays until then.
+- A file that streams or does not load gives a text (`take_try_problem`) for the line of the browser.
+- The worker measures the new sample, and with the first try also the old one (`preview_level`). `TriedSample` has
+  the place, the name of the old sample and the difference in dB.
+- A tried sample starts no phrase while the transport plays, and it leaves the keys track as it is.
+- A load at the same place (a double-click, a drop) ends the try when its audio is ready (`end_try_of_sample`), so it
+  is one step from the project before the try.
+- The base of the try is not in the imports of a new sample rate. Thus `drop_try` loads the old sample again if its
+  rate is wrong.
+- The browser has the state of the hot-swap (`BrowserUi::hot_swap`). `PresetTarget::sample_swap` tells if its place
+  takes a sample. Then `hear` starts a try in the place of a preview.
+
+In the engine, a graph with another sample of a pad moves the running drum machine to the new graph
+(`DrumMachine::take_samples_from`): the hits of this pad fade out in 3 ms with their old sample (`leaving`), and the
+other pads, the pad chains and the notes go on. The Sampler does the same (`Sampler::take_state_from`). The old
+samples only change places with those of the graph that goes back to the UI thread. One old sample for each pad stays
+until the next graph.
 
 ## Browser and preview
 

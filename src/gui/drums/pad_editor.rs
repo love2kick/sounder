@@ -25,7 +25,7 @@ use super::super::actions::Action;
 use super::super::params::{self, Knobs, ParamTarget, Section};
 use super::super::theme::Palette;
 use super::super::track_controls::{MUTE_COLOR, SOLO_COLOR};
-use super::super::{dnd, label_font, label_mono, layouts, racks};
+use super::super::{browser, dnd, label_font, label_mono, layouts, racks};
 use super::pad_handles::{self, Handles, STRIP_MARGIN};
 use crate::controller::{Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -463,7 +463,7 @@ impl Editor<'_> {
         Button::new("Load sample…")
     }
 
-    /// Show the header: the play button, the name, the voice, mute, solo and
+    /// Show the header: the play button, the name, the hot-swap, the voice, mute, solo and
     /// "Load sample…". `voice` shows the menu of the voice.
     fn header(
         &self,
@@ -498,6 +498,9 @@ impl Editor<'_> {
         // A child, so a long or a short name does not move the controls.
         ui.new_child(UiBuilder::new().max_rect(rect).layout(layout))
             .add(egui::Label::new(text).truncate());
+        let place = Place::Pad(track, pad);
+        let target = self.controller.chain_name(ChainRef::Pad(track, pad));
+        browser::hot_swap_button(ui, place, &target, true, actions);
         voice(ui, actions);
 
         let mutes = PadMutes::of(&self.instrument.params);

@@ -131,7 +131,7 @@ pub use shapes::{AutomationShape, ScaleFrom, ShapeEdit};
 pub use surfaces::open_surface_index;
 pub use track_place::NewPlace;
 pub use tracks::{InstrumentChoice, NewTrack};
-pub use try_sound::{Try, TryRequest, TrySound, TryView};
+pub use try_sound::{TriedSample, Try, TryRequest, TrySound, TryView};
 
 /// The time between two tries to open the output again after a device loss.
 const RESTART_INTERVAL: Duration = Duration::from_secs(2);
@@ -337,6 +337,7 @@ pub struct Controller {
     /// The sound that a person tries, and its phrase.
     trying: Option<Try>,
     phrase: Option<try_sound::Phrase>,
+    try_loads: try_sound::TryLoads,
     /// The renders and the frozen tracks.
     mix: mixing::MixState,
     edits: edits::EditState,
@@ -419,6 +420,7 @@ impl Controller {
             preview: browser::PreviewState::default(),
             trying: None,
             phrase: None,
+            try_loads: try_sound::TryLoads::default(),
             mix: mixing::MixState::default(),
             edits: edits::EditState::default(),
             note_repeat: None,
@@ -1828,7 +1830,12 @@ impl Controller {
             result,
             loop_tempo,
             level,
+            before_level,
         } = done;
+        if let ImportKind::Try { ticket, .. } = kind {
+            self.finish_try_load(ticket, result, (level, before_level));
+            return;
+        }
         let audio = match result {
             Ok(audio) => audio,
             Err(error) => {
@@ -1874,6 +1881,9 @@ impl Controller {
         }
         if let ImportKind::Sample(track, index) | ImportKind::ReloadSample(track, index) = kind {
             let user = matches!(kind, ImportKind::Sample(..));
+            if user {
+                self.end_try_of_sample(track, index);
+            }
             self.set_sample(track, index, path, audio, user);
             return;
         }
@@ -2070,6 +2080,7 @@ impl Controller {
             ImportKind::Sample(..)
             | ImportKind::ReloadSample(..)
             | ImportKind::Preview
+            | ImportKind::Try { .. }
             | ImportKind::Impulse => return,
         };
 

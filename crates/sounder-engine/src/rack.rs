@@ -489,11 +489,13 @@ impl Rack {
     /// Continue the state of `old`: the voices, the chain devices and the delays.
     ///
     /// Chains match by their index. A chain instrument of the same kind moves
-    /// with its voices. A drum machine moves with its voices. Does not
+    /// with its voices. A drum machine moves with its voices: only the hits of a pad
+    /// with another sample fade out. Does not
     /// allocate: the instances swap, and the UI thread frees `old`.
     pub(crate) fn take_state_from(&mut self, old: &mut Rack) {
         if let (Source::Drums(new), Source::Drums(previous)) = (&mut self.source, &mut old.source) {
             std::mem::swap(new, previous);
+            new.take_samples_from(previous);
             sounder_dsp::load_params(new.as_mut(), previous.params());
         }
         for (index, chain) in self.chains.iter_mut().enumerate() {

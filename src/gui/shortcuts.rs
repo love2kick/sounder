@@ -572,6 +572,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Add the selected item, play it, give the keys back to the views",
     ),
     (
+        "Browser list, hot-swap of a sample",
+        "Enter, Space, Esc",
+        "Keep the sample, try it in its place, go back to the old one (Esc again: end the hot-swap)",
+    ),
+    (
         "Device panel",
         "Delete",
         "Remove the selected device (click a device box to select it)",

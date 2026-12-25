@@ -109,7 +109,9 @@ pub fn show(
         {
             actions.push(Action::ChooseSound(SoundGoal::Replace(track.id)));
         }
-        super::browser::hot_swap_button(ui, Place::Replace(owner), instrument.name(), actions);
+        let place = Place::Replace(owner);
+        let sample = controller.sample_place(place).is_some();
+        super::browser::hot_swap_button(ui, place, instrument.name(), sample, actions);
         if ui
             .small_button("✎ Notes")
             .hint(

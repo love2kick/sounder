@@ -11,6 +11,11 @@
 //! the redo steps equal. A save, an autosave and the unsaved mark use the project
 //! from before the try ([`Controller::saved_project`]).
 //!
+//! A sample can also be a try, in the place of the sample of a drum pad or of the
+//! Sampler. Only the file changes. The file loads on a worker thread, and the old
+//! sample plays until the new one is in memory. The newest request wins. While the
+//! transport plays, no phrase starts: the pattern plays the new sample.
+//!
 //! No way leaves a try behind:
 //!
 //! - A save, an export, a render, a recording, an undo, another project and an
@@ -20,15 +25,22 @@
 //! - The window drops a try whose view is gone.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sounder_core::buffer::AudioBuffer;
+use sounder_dsp::drums::{PADS, VOICE, VOICE_NAMES, Voice, pad_param};
 use sounder_engine::{InstrumentKind, Queued, TrackId};
-use sounder_model::Project;
+use sounder_io::import::{ImportError, ImportedAudio, ImportedSource};
+use sounder_model::{ChainRef, InstrumentModel, Project, SamplerSample};
 use sounder_plugin::Owner;
 
 use super::browser::place_track;
+use super::midi::sample_voice;
 use super::{Controller, LearnTarget, NoticeKind, Place};
 use crate::browser::BrowserItem;
+use crate::importer::ImportKind;
+use crate::preview_level::PreviewLevel;
 
 /// The longest time that the phrase waits for the samples of a kit.
 const SAMPLE_WAIT: Duration = Duration::from_secs(3);
@@ -53,7 +65,8 @@ pub enum TryView {
 pub enum TrySound {
     /// The default MIDI track.
     Default,
-    /// An instrument, a preset of an instrument, a track preset or a kit.
+    /// An instrument, a preset of an instrument, a track preset, a kit, or a sample for
+    /// a place of [`Controller::sample_place`].
     Item(BrowserItem),
 }
 
@@ -84,6 +97,44 @@ struct Base {
 /// message after it, and the MIDI learn connections of the old instrument.
 type Placed = (TrackId, (String, String), Vec<LearnTarget>);
 
+/// A sample in memory for a try, with its level and the level of the sample that it
+/// replaces.
+type LoadedSample = (Arc<AudioBuffer>, Option<PreviewLevel>, Option<PreviewLevel>);
+
+/// The facts of a try of a sample.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TriedSample {
+    /// The place for people, for example "pad 1 of 3 Drums".
+    pub place: String,
+    /// What comes back without the try: the name of the old sample, the voice of the
+    /// pad, or "the empty pad".
+    pub before: String,
+    /// The loudness against the old sample in dB, or `None` without two loudness values.
+    pub louder_db: Option<f32>,
+    /// The track and the index of the sample.
+    target: (TrackId, usize),
+    /// The level of the old sample.
+    before_level: Option<PreviewLevel>,
+}
+
+/// A sample that loads for a try.
+#[derive(Debug)]
+pub(super) struct TryLoad {
+    ticket: u64,
+    request: TryRequest,
+}
+
+/// The samples on their way to a try.
+#[derive(Debug, Default)]
+pub(super) struct TryLoads {
+    /// The newest request, until its file is in memory.
+    waiting: Option<TryLoad>,
+    /// The number of the last request.
+    ticket: u64,
+    /// Why the last sample gives no try, until the browser takes it.
+    problem: Option<String>,
+}
+
 /// A try that runs.
 #[derive(Debug)]
 pub struct Try {
@@ -97,6 +148,8 @@ pub struct Try {
     base: Base,
     /// The MIDI learn connections that go away with the old instrument.
     unlearned: Vec<LearnTarget>,
+    /// The facts of a sample, or `None` for another sound.
+    sample: Option<TriedSample>,
 }
 
 impl Try {
@@ -113,6 +166,11 @@ impl Try {
     /// Tell if the try made its track.
     pub fn adds(&self) -> bool {
         self.adds
+    }
+
+    /// The facts of the try of a sample, or `None` for another sound.
+    pub fn sample(&self) -> Option<&TriedSample> {
+        self.sample.as_ref()
     }
 }
 
@@ -225,7 +283,9 @@ impl Controller {
     ///
     /// Gives a message during a recording, for an item that is no sound, and if the
     /// sound does not load. Then the last sound of the try stays, or nothing changes.
+    /// A sample loads after this call: [`Controller::take_try_problem`] has its message.
     pub fn try_sound(&mut self, request: TryRequest) -> Result<(), String> {
+        self.try_loads.waiting = None;
         if self.records_now() {
             return Err("Stop the recording to try sounds.".into());
         }
@@ -234,6 +294,14 @@ impl Controller {
             TrySound::Item(BrowserItem::Track(_) | BrowserItem::Kit(_)) => {}
             TrySound::Item(BrowserItem::Preset { device, .. })
                 if self.is_instrument_preset(device) => {}
+            TrySound::Item(BrowserItem::Sample(path))
+                if self.sample_place(request.place).is_some() =>
+            {
+                if crate::midi_file::is_midi_file(path) {
+                    let name = &request.name;
+                    return Err(format!("{name} is a MIDI file. It has no sound to try."));
+                }
+            }
             TrySound::Item(item) => {
                 return Err(format!("{} is no instrument.", self.item_name(item)));
             }
@@ -241,7 +309,7 @@ impl Controller {
         if self.trying.as_ref().is_some_and(|t| t.request == request) {
             // The track has the sound: only the phrase plays again.
             self.end_phrase();
-            self.start_phrase();
+            self.start_phrase(true);
             return Ok(());
         }
         let same = |t: &Try| {
@@ -251,6 +319,112 @@ impl Controller {
         if !self.trying.as_ref().is_some_and(same) {
             self.drop_try();
         }
+        if matches!(request.sound, TrySound::Item(BrowserItem::Sample(_))) {
+            self.load_try(request);
+            return Ok(());
+        }
+        self.place_try(request, None)
+    }
+
+    /// Give the track and the index of the sample that a try at `place` replaces: a
+    /// pad of a drum machine, or the sample of the Sampler. `None` for other places.
+    pub fn sample_place(&self, place: Place) -> Option<(TrackId, usize)> {
+        let kind = |track| Some(self.project.track(track)?.instrument.as_ref()?.kind);
+        match place {
+            Place::Pad(track, pad) if pad < PADS => {
+                (kind(track) == Some(InstrumentKind::Drums)).then_some((track, pad))
+            }
+            Place::Replace(Owner::Instrument(track)) => {
+                (kind(track) == Some(InstrumentKind::Sampler)).then_some((track, 0))
+            }
+            _ => None,
+        }
+    }
+
+    /// Tell if a sample loads for a try.
+    pub fn try_loads(&self) -> bool {
+        self.try_loads.waiting.is_some()
+    }
+
+    /// Give one time why the last sample gave no try, for example a file that is too long.
+    pub fn take_try_problem(&mut self) -> Option<String> {
+        self.try_loads.problem.take()
+    }
+
+    /// Load the sample of `request`. [`Controller::finish_try_load`] goes on with it.
+    fn load_try(&mut self, request: TryRequest) {
+        let TrySound::Item(BrowserItem::Sample(path)) = &request.sound else {
+            return;
+        };
+        let known = self.trying.as_ref().and_then(Try::sample);
+        // The worker measures the old sample one time, with the first new one.
+        let before = match (known, self.sample_place(request.place)) {
+            (None, Some((track, index))) => self.sample_of(track, index),
+            _ => None,
+        };
+        let before = before.map(|sample| Arc::clone(&sample.buffer));
+        let path = path.clone();
+        self.try_loads.ticket += 1;
+        let ticket = self.try_loads.ticket;
+        self.try_loads.waiting = Some(TryLoad { ticket, request });
+        self.try_loads.problem = None;
+        let rate = self.import_rate();
+        self.importer
+            .start(path, ImportKind::Try { ticket, before }, rate);
+    }
+
+    /// The sample `index` of the instrument of a track, or `None`.
+    fn sample_of(&self, track: TrackId, index: usize) -> Option<&SamplerSample> {
+        self.project
+            .track(track)?
+            .instrument
+            .as_ref()?
+            .sample(index)
+    }
+
+    /// Put a sample that is in memory now into the song, if it is the newest request.
+    /// `levels` are the levels of the sample and of the one that it replaces.
+    pub(super) fn finish_try_load(
+        &mut self,
+        ticket: u64,
+        result: Result<ImportedAudio, ImportError>,
+        levels: (Option<PreviewLevel>, Option<PreviewLevel>),
+    ) {
+        let Some(TryLoad { request, .. }) = self.try_loads.waiting.take_if(|l| l.ticket == ticket)
+        else {
+            return;
+        };
+        let name = request.name.clone();
+        let done = match result {
+            Err(error) => Err(format!("Cannot load {name}: {error}.")),
+            Ok(_) if self.records_now() => Err("Stop the recording to try sounds.".into()),
+            Ok(audio) => match audio.source {
+                ImportedSource::Stream(_) => {
+                    Err(format!("{name} is too long to try: it streams from disk."))
+                }
+                ImportedSource::Memory(_) if audio.sample_rate != self.import_rate() => {
+                    // The output got another sample rate during the load.
+                    self.load_try(request);
+                    Ok(())
+                }
+                ImportedSource::Memory(buffer) => {
+                    // The try has the place of a preview that still plays.
+                    if self.preview_file().is_some() {
+                        self.stop_preview();
+                    }
+                    self.place_try(request, Some((buffer, levels.0, levels.1)))
+                }
+            },
+        };
+        self.try_loads.problem = done.err();
+    }
+
+    /// Put the sound of `request` into the song: `sample` for a sample, else the item.
+    fn place_try(
+        &mut self,
+        request: TryRequest,
+        sample: Option<LoadedSample>,
+    ) -> Result<(), String> {
         self.end_phrase();
         let last = self.trying.take();
         let keys = self.keys.track;
@@ -265,7 +439,13 @@ impl Controller {
             }
             None => self.base_of_try(request.place),
         };
-        match self.put_try(&request) {
+        // The facts come from the project before the try.
+        let facts = sample.as_ref().and_then(|(_, level, before)| {
+            let known = last.as_ref().and_then(Try::sample);
+            let before = known.map_or(*before, |s| s.before_level);
+            self.tried_sample(request.place, (*level, before))
+        });
+        match self.put_try(&request, sample.map(|(buffer, ..)| buffer)) {
             Ok((track, texts, unlearned)) => {
                 self.trying = Some(Try {
                     request,
@@ -274,8 +454,9 @@ impl Controller {
                     texts,
                     base,
                     unlearned,
+                    sample: facts,
                 });
-                self.start_phrase();
+                self.start_phrase(false);
                 Ok(())
             }
             Err(message) => {
@@ -287,6 +468,34 @@ impl Controller {
                 Err(message)
             }
         }
+    }
+
+    /// Give the facts of a sample at `place` from the project before the try. `levels`
+    /// are the levels of the new and of the old sample.
+    fn tried_sample(
+        &self,
+        place: Place,
+        levels: (Option<PreviewLevel>, Option<PreviewLevel>),
+    ) -> Option<TriedSample> {
+        let target @ (track, index) = self.sample_place(place)?;
+        let instrument = self.project.track(track)?.instrument.as_ref()?;
+        let loudness = |level: Option<PreviewLevel>| level.and_then(|l| l.loudness);
+        let (new, old) = (loudness(levels.0), loudness(levels.1));
+        let before = before_text(instrument, index);
+        Some(TriedSample {
+            place: match place {
+                Place::Pad(..) => self.chain_name(ChainRef::Pad(track, index)),
+                _ => format!("the Sampler of {}", self.track_name(track)),
+            },
+            // A synthesized voice has a sample in memory that nobody hears.
+            louder_db: new
+                .zip(old)
+                .filter(|_| plays_sample(instrument, index))
+                .map(|(new, old)| new - old),
+            before,
+            target,
+            before_level: levels.1,
+        })
     }
 
     /// Give the state of now for a try at `place`.
@@ -304,17 +513,56 @@ impl Controller {
         }
     }
 
-    /// Put the sound of `request` into the project. Give its track, the texts of the
+    /// Put a tried sample at its place. Only the file changes: a pad with a synthesized
+    /// voice also gets the voice "Sample". Give the texts of the undo step.
+    fn put_sample(
+        &mut self,
+        request: &TryRequest,
+        buffer: Arc<AudioBuffer>,
+    ) -> Result<(String, String), String> {
+        let TrySound::Item(BrowserItem::Sample(path)) = &request.sound else {
+            return Err("The sound is no sample.".into());
+        };
+        let facts = self.tried_sample(request.place, (None, None));
+        let TriedSample { place, target, .. } = facts.ok_or("The place takes no sample now.")?;
+        let track = self.project.track_mut(target.0);
+        let instrument = track
+            .and_then(|t| t.instrument.as_mut())
+            .ok_or("The track has no instrument.")?;
+        let sample = SamplerSample {
+            buffer,
+            file: Some(path.clone()),
+            warp: None,
+            render: None,
+        };
+        instrument.set_sample(target.1, Some(sample));
+        sample_voice(instrument, target.1);
+        self.rebuild_graph();
+        let name = &request.name;
+        Ok((
+            format!("Sample {name} on {place}"),
+            format!("{name} is on {place}"),
+        ))
+    }
+
+    /// Put the sound of `request` (`sample` for a sample) into the project. Give its
+    /// track, the texts of the
     /// undo step and the MIDI learn connections of the old instrument. The undo
     /// history, the connections and the agent marks stay as they are.
-    fn put_try(&mut self, request: &TryRequest) -> Result<Placed, String> {
+    fn put_try(
+        &mut self,
+        request: &TryRequest,
+        sample: Option<Arc<AudioBuffer>>,
+    ) -> Result<Placed, String> {
+        let is_sample = sample.is_some();
         let old: Vec<TrackId> = self.project.tracks().iter().map(|t| t.id).collect();
         let revision = self.project.revision();
         let history = std::mem::take(&mut self.history);
         let marks = std::mem::take(&mut self.agent_marks);
         let map = self.learn.map.clone();
-        let result = match &request.sound {
-            TrySound::Default => {
+        let result = match (&request.sound, sample) {
+            (_, Some(buffer)) => self.put_sample(request, buffer),
+            (TrySound::Default, None) => {
                 let after = place_track(request.place);
                 let place = self.place_next_to(after).map(|p| self.place_text(&p));
                 self.add_default_midi_track(after).and_then(|id| {
@@ -322,7 +570,7 @@ impl Controller {
                     Ok(("Add MIDI track".into(), format!("{name} added {}", place?)))
                 })
             }
-            TrySound::Item(item) => {
+            (TrySound::Item(item), None) => {
                 let plan = self.plan_item_drop(item, request.place);
                 plan.and_then(|plan| {
                     self.put_item(item, request.place)?;
@@ -348,8 +596,11 @@ impl Controller {
             // The track had this sound already: the engine still has the last one.
             self.rebuild_graph();
         }
-        // An audio track does not take the keys.
-        let _ = self.set_keys_track(track);
+        // A sample leaves the keys to the track that the person selected.
+        if !is_sample {
+            // An audio track does not take the keys.
+            let _ = self.set_keys_track(track);
+        }
         Ok((track, texts, unlearned))
     }
 
@@ -396,6 +647,7 @@ impl Controller {
     /// Keep the sound of the try as one undo step. Give what the person kept, or
     /// `None` if no try runs.
     pub fn keep_try(&mut self) -> Option<Kept> {
+        self.try_loads.waiting = None;
         let tried = self.trying.take()?;
         if self.project.revision() != tried.base.project.revision() {
             self.history
@@ -427,6 +679,7 @@ impl Controller {
     /// End the try and put back the project from before it. The undo history, the
     /// keys track and the preset names are as before. Gives `false` if no try runs.
     pub fn drop_try(&mut self) -> bool {
+        self.try_loads.waiting = None;
         let Some(tried) = self.trying.take() else {
             return false;
         };
@@ -438,12 +691,36 @@ impl Controller {
         let before = tried.base.project.clone();
         self.put_project(before, &tried.base, Some(tried.track), None);
         self.preset_names = tried.base.preset_names;
-        if self.keys.track == Some(tried.track) {
+        if tried.sample.is_none() && self.keys.track == Some(tried.track) {
             self.keys.track = tried.base.keys;
+        }
+        if let Some((track, index)) = tried.sample.map(|s| s.target) {
+            self.reload_at_rate(track, index);
         }
         self.rebuild_graph();
         self.sync_plugin_kits();
         true
+    }
+
+    /// Load a sample again if the output got another sample rate during its try.
+    fn reload_at_rate(&mut self, track: TrackId, index: usize) {
+        let rate = self.import_rate();
+        let sample = self.sample_of(track, index);
+        let wrong = sample.filter(|s| s.buffer.frames() > 0 && s.buffer.sample_rate() != rate);
+        if let Some(file) = wrong.and_then(|s| s.file.clone()) {
+            self.importer
+                .start(file, ImportKind::ReloadSample(track, index), rate);
+        }
+    }
+
+    /// End the try of a sample before another file goes to the same place, for example
+    /// with a double-click: the person chose the other one.
+    pub(super) fn end_try_of_sample(&mut self, track: TrackId, index: usize) {
+        self.try_loads.waiting = None;
+        let target = self.trying.as_ref().and_then(Try::sample).map(|s| s.target);
+        if target == Some((track, index)) {
+            self.drop_try();
+        }
     }
 
     /// End the try for "Undo". Give its name, or `None` if no try runs.
@@ -473,9 +750,15 @@ impl Controller {
     }
 
     /// End the try before `item` goes to `place`: the person chose another sound. An
-    /// effect or a sample is an edit that keeps the try, and so is an item for the
-    /// track of the try.
+    /// effect or a sample for another place is an edit that keeps the try, and so is an
+    /// item for the track of the try.
     pub fn end_try_before(&mut self, item: &BrowserItem, place: Place) {
+        if matches!(item, BrowserItem::Sample(_))
+            && let Some((track, index)) = self.sample_place(place)
+        {
+            self.end_try_of_sample(track, index);
+            return;
+        }
         let sound = match item {
             BrowserItem::Preset { device, .. } => self.is_instrument_preset(device),
             BrowserItem::Instrument(_) | BrowserItem::Track(_) | BrowserItem::Kit(_) => true,
@@ -508,8 +791,10 @@ impl Controller {
 
     // --- The phrase ---
 
-    /// Start the phrase of the try. A drum machine waits for its samples.
-    fn start_phrase(&mut self) {
+    /// Start the phrase of the try. A drum machine waits for its samples. A sample plays
+    /// one hit, and `again` tells that the person asks for it: else the pattern plays the
+    /// sample while the transport plays.
+    fn start_phrase(&mut self, again: bool) {
         let Some(tried) = &self.trying else {
             return;
         };
@@ -518,18 +803,31 @@ impl Controller {
             .project
             .track(track)
             .is_some_and(|t| t.instrument.is_some());
+        let hit = tried.sample.as_ref().map(|s| s.target.1);
+        if hit.is_some() && self.settings.playing && !again {
+            if let TrySound::Item(item) = &tried.request.sound {
+                let item = item.clone();
+                self.note_heard(item);
+            }
+            return;
+        }
         if plays {
             let pads = self.pad_notes(track);
             let beat = 60.0 / self.settings.tempo.max(1.0);
+            // The pad of a tried sample plays alone.
+            let notes = match hit.and_then(|pad| pads.as_ref()?.get(pad).copied()) {
+                Some(note) => vec![(0.0, note, VELOCITY), (beat, note, 0)],
+                None => {
+                    let pads = pads.as_ref().map(<[u8; _]>::as_slice);
+                    phrase_notes(pads, tried.request.chord, beat)
+                }
+            };
             self.phrase = Some(Phrase {
                 track,
-                notes: phrase_notes(
-                    pads.as_ref().map(<[u8; _]>::as_slice),
-                    tried.request.chord,
-                    beat,
-                ),
+                notes,
                 sent: 0,
-                start: None,
+                // A tried sample is in memory.
+                start: hit.map(|_| Instant::now()),
                 asked: Instant::now(),
             });
             if let TrySound::Item(item) = &tried.request.sound
@@ -589,6 +887,30 @@ impl Controller {
     }
 }
 
+/// Tell if an instrument plays its sample `index`: a sampler, or a pad with the voice
+/// "Sample".
+fn plays_sample(instrument: &InstrumentModel, index: usize) -> bool {
+    let voice = instrument.params.get(pad_param(index, VOICE));
+    instrument.kind != InstrumentKind::Drums
+        || voice.is_some_and(|v| Voice::from_value(*v) == Voice::Sample)
+}
+
+/// Give what the sample `index` of an instrument plays, for people.
+fn before_text(instrument: &InstrumentModel, index: usize) -> String {
+    if !plays_sample(instrument, index) {
+        let voice = instrument.params.get(pad_param(index, VOICE));
+        let voice = Voice::from_value(voice.copied().unwrap_or(0.0));
+        return format!("the voice {}", VOICE_NAMES[voice.value() as usize]);
+    }
+    let file = instrument.sample(index).and_then(|s| s.file.as_ref());
+    match file.and_then(|f| f.file_stem()) {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None if instrument.sample(index).is_some() => "the old sample".into(),
+        None if instrument.kind == InstrumentKind::Drums => "the empty pad".into(),
+        None => "the empty Sampler".into(),
+    }
+}
+
 /// Tell if the plugin `owner` belongs to a try: the instrument of its `track`, or a
 /// plugin that the project before the try does not have.
 fn is_tried(base: &Base, track: Option<TrackId>, owner: Owner) -> bool {
@@ -604,6 +926,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
+    use sounder_dsp::drums::{LEVEL, TUNE};
     use sounder_io::export::{FileType, WavFormat};
 
     use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
@@ -1014,5 +1337,352 @@ mod tests {
         let starts = pads.iter().filter(|n| n.2 > 0).map(|n| n.1);
         assert_eq!(starts.collect::<Vec<_>>(), [36, 38, 36]);
         assert_eq!(pads[1], (0.5, 36, 0), "the end comes before the next start");
+    }
+
+    // --- Samples (phase 192) ---
+
+    /// A folder with short tones that goes away at the end of the test.
+    struct Tones(PathBuf);
+
+    impl Tones {
+        /// Write `count` tones of 0.1 s, `hit_0` to `hit_<count - 1>`: each one is 1 dB
+        /// louder than the one before.
+        fn new(name: &str, count: usize) -> Self {
+            let dir = format!("sounder-test-{name}-{}", std::process::id());
+            let dir = std::env::temp_dir().join(dir);
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let tones = Self(dir);
+            for n in 0..count {
+                let level = 0.02 * 10.0_f32.powf(n as f32 / 20.0);
+                let wave = (0..4_800).map(|i| (i as f32 * 0.05).sin() * level);
+                let buffer = AudioBuffer::new(48_000, vec![wave.collect()]);
+                crate::audio_edit::write_wav(&tones.path(n), &buffer).unwrap();
+            }
+            tones
+        }
+
+        fn path(&self, n: usize) -> PathBuf {
+            self.0.join(format!("hit_{n}.wav"))
+        }
+
+        /// Give the request of the browser for tone `n`.
+        fn request(&self, n: usize, place: Place) -> TryRequest {
+            sample_request(self.path(n), place)
+        }
+    }
+
+    impl Drop for Tones {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sample_request(path: PathBuf, place: Place) -> TryRequest {
+        TryRequest {
+            name: path.file_stem().unwrap().to_string_lossy().into_owned(),
+            sound: TrySound::Item(BrowserItem::Sample(path)),
+            place,
+            view: TryView::Browser,
+            chord: false,
+        }
+    }
+
+    fn wait(c: &mut Controller) {
+        assert!(c.wait_for_imports(Duration::from_secs(20)));
+    }
+
+    /// Give a song with a drum machine: pad 1 has tone 0 with its own level and tune. It
+    /// has undo steps, a redo step and no unsaved change.
+    fn drum_song(tones: &Tones) -> (Controller, TrackId) {
+        let (mut c, _) = song();
+        let drums = NewTrack::Midi(Some(builtin(InstrumentKind::Drums)));
+        let track = c.add_track(drums, None).unwrap();
+        c.load_sample(track, 0, tones.path(0)).unwrap();
+        wait(&mut c);
+        for (param, value) in [(LEVEL, -7.0), (TUNE, 3.0)] {
+            c.set_instrument_param(track, pad_param(0, param), value)
+                .unwrap();
+        }
+        c.rename_track(track, "Drums").unwrap();
+        c.rename_track(track, "Redo").unwrap();
+        c.undo().unwrap();
+        c.set_project_file(None);
+        (c, track)
+    }
+
+    fn try_it(c: &mut Controller, request: TryRequest) {
+        c.try_sound(request).unwrap();
+        wait(c);
+    }
+
+    /// Acceptance test 1 of phase 192, with 30 tries and the acts between them.
+    #[test]
+    fn tries_of_a_sample_leave_nothing_or_one_step() {
+        let tones = Tones::new("try-pad", 6);
+        let (mut c, track) = drum_song(&tones);
+        let before = state(&mut c);
+        let place = Place::Pad(track, 0);
+        for round in 0..6 {
+            for n in 1..6 {
+                try_it(&mut c, tones.request(n, place));
+                assert_eq!(c.sample_file(track, 0), Some(tones.path(n).as_path()));
+                assert_eq!(c.history_depth(), before.1);
+                assert!(!c.is_dirty(), "a try is no unsaved change");
+                assert_eq!(c.project_file_text(), before.0, "a save has no try");
+            }
+            // The transport and the selected track do not end the try.
+            match round {
+                0 => c.play(),
+                1 => c.stop(),
+                2 => c.set_keys_track(TrackId(1)).unwrap(),
+                _ => {}
+            }
+        }
+        c.set_keys_track(track).unwrap();
+        c.set_keys_track(before.3.unwrap()).unwrap();
+        assert!(c.drop_try());
+        assert_eq!(state(&mut c), before);
+        for n in 1..6 {
+            try_it(&mut c, tones.request(n, place));
+        }
+        let kept = c.keep_try().unwrap();
+        assert_eq!(kept.done, format!("hit_5 is on pad 1 of {track} Drums"));
+        assert_eq!(c.history_depth(), before.1 + 1);
+        let label = format!("Sample hit_5 on pad 1 of {track} Drums");
+        assert_eq!(c.undo_label(), Some(label.as_str()));
+        assert_eq!(c.sample_file(track, 0), Some(tones.path(5).as_path()));
+        let params = &c.project().track(track).unwrap().instrument.as_ref();
+        let params = &params.unwrap().params;
+        assert_eq!(params[pad_param(0, LEVEL)], -7.0);
+        assert_eq!(params[pad_param(0, TUNE)], 3.0);
+        c.undo().unwrap();
+        assert_eq!(c.project_file_text(), before.0);
+    }
+
+    /// Acceptance test 2: the old sample plays until the new one is ready, and the
+    /// newest request wins.
+    #[test]
+    fn the_old_sample_stays_until_the_newest_one_is_in_memory() {
+        let tones = Tones::new("try-load", 4);
+        let (mut c, track) = drum_song(&tones);
+        let place = Place::Pad(track, 0);
+        let old = tones.path(0);
+        for n in 1..4 {
+            c.try_sound(tones.request(n, place)).unwrap();
+            assert!(c.try_loads() && c.trying().is_none());
+            assert_eq!(c.sample_file(track, 0), Some(old.as_path()));
+        }
+        while let Some(done) = {
+            let pending = c.importer.pending() > 0;
+            std::thread::sleep(Duration::from_millis(5));
+            pending.then(|| c.importer.poll())
+        } {
+            if let Some(done) = done {
+                c.handle_import(done);
+            }
+            let file = c.sample_file(track, 0).unwrap();
+            assert!(file == old || file == tones.path(3), "{}", file.display());
+        }
+        assert_eq!(c.sample_file(track, 0), Some(tones.path(3).as_path()));
+        // Esc, a kept edit or an agent before the end of a load: the sample does not come.
+        c.try_sound(tones.request(1, place)).unwrap();
+        c.stop_try();
+        assert!(!c.try_loads());
+        wait(&mut c);
+        assert!(c.trying().is_none());
+        assert_eq!(c.sample_file(track, 0), Some(old.as_path()));
+    }
+
+    /// Acceptance test 5, and the other files without a sound.
+    #[test]
+    fn a_file_without_a_sound_tells_the_reason_and_the_last_try_stays() {
+        let tones = Tones::new("try-reason", 2);
+        let (mut c, track) = drum_song(&tones);
+        let place = Place::Pad(track, 0);
+        let long = tones.0.join("long.wav");
+        let wave = vec![0.1; 48_000];
+        crate::audio_edit::write_wav(&long, &AudioBuffer::new(48_000, vec![wave])).unwrap();
+        c.set_stream_threshold(0.5);
+        c.try_sound(sample_request(long.clone(), place)).unwrap();
+        wait(&mut c);
+        let problem = c.take_try_problem().unwrap();
+        assert_eq!(problem, "long is too long to try: it streams from disk.");
+        assert!(c.trying().is_none() && c.take_try_problem().is_none());
+        try_it(&mut c, tones.request(1, place));
+        for (path, text) in [(long, "too long"), (tones.0.join("no.wav"), "Cannot load")] {
+            try_it(&mut c, sample_request(path, place));
+            assert!(c.take_try_problem().unwrap().contains(text));
+            assert_eq!(c.sample_file(track, 0), Some(tones.path(1).as_path()));
+        }
+        let midi = sample_request(tones.0.join("beat.mid"), place);
+        assert!(c.try_sound(midi).unwrap_err().contains("MIDI file"));
+        // Other places take no sample as a try.
+        for place in [Place::Track(track), Place::Pad(track, PADS)] {
+            c.try_sound(tones.request(1, place)).unwrap_err();
+        }
+        assert!(c.trying().is_some());
+        c.set_overdub(true);
+        let error = c.try_sound(tones.request(1, place)).unwrap_err();
+        assert_eq!(error, "Stop the recording to try sounds.");
+    }
+
+    /// LS-8: one hit while the transport stops, nothing by itself while it plays.
+    #[test]
+    fn a_tried_sample_plays_one_hit_only_without_the_pattern() {
+        let tones = Tones::new("try-hit", 3);
+        let (mut c, track) = drum_song(&tones);
+        let place = Place::Pad(track, 0);
+        let play = |c: &mut Controller| {
+            while c.phrase.is_some() {
+                c.tick();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        c.sent.clear();
+        try_it(&mut c, tones.request(1, place));
+        play(&mut c);
+        assert_eq!(notes(&c), 2, "one start and one end: {:?}", c.sent);
+        assert!(held(&c).is_empty());
+        assert!(c.sent.iter().any(|s| s.ends_with(", 36, 100)")));
+        assert_eq!(c.heard_item().unwrap().0, 1);
+        c.settings.playing = true;
+        c.sent.clear();
+        try_it(&mut c, tones.request(2, place));
+        assert_eq!(notes(&c), 0);
+        assert_eq!(c.heard_item().unwrap().0, 2, "the pattern plays it");
+        // Space asks for a hit.
+        try_it(&mut c, tones.request(2, place));
+        assert!(notes(&c) > 0);
+        let transport = ["Play", "Stop", "Locate", "Seek"];
+        let moves = |s: &&String| transport.iter().any(|t| s.starts_with(t));
+        assert_eq!(c.sent.iter().find(moves), None);
+    }
+
+    /// The facts of the try line, and the ways back to a voice and to an empty pad.
+    #[test]
+    fn a_try_tells_what_it_replaces_and_the_difference_of_the_loudness() {
+        let tones = Tones::new("try-facts", 5);
+        let (mut c, track) = drum_song(&tones);
+        for (n, db) in [(3, 3.0), (4, 4.0), (0, 0.0)] {
+            try_it(&mut c, tones.request(n, Place::Pad(track, 0)));
+            let sample = c.trying().unwrap().sample().unwrap();
+            assert_eq!(sample.place, format!("pad 1 of {track} Drums"));
+            assert_eq!(sample.before, "hit_0");
+            let louder = sample.louder_db.unwrap();
+            assert!((louder - db).abs() < 0.1, "{louder}");
+        }
+        c.drop_try();
+        // Pad 2 has a synthesized voice, and pad 3 has nothing.
+        let voice = pad_param(2, VOICE);
+        c.set_instrument_param(track, voice, Voice::Sample.value())
+            .unwrap();
+        let before = c.project_file_text();
+        for (pad, text) in [(1, "the voice "), (2, "the empty pad")] {
+            try_it(&mut c, tones.request(1, Place::Pad(track, pad)));
+            let sample = c.trying().unwrap().sample().unwrap();
+            assert!(sample.before.starts_with(text), "{}", sample.before);
+            assert_eq!(sample.louder_db, None);
+            assert!(!c.try_is_silent());
+            let instrument = c.project().track(track).unwrap().instrument.as_ref();
+            assert!(plays_sample(instrument.unwrap(), pad));
+            c.drop_try();
+            assert_eq!(c.project_file_text(), before);
+        }
+    }
+
+    /// A double-click or a drop on the pad of the try is one step from the song before it.
+    #[test]
+    fn a_load_at_the_place_of_the_try_is_one_step() {
+        let tones = Tones::new("try-choose", 4);
+        let (mut c, track) = drum_song(&tones);
+        let before = state(&mut c);
+        let place = Place::Pad(track, 0);
+        try_it(&mut c, tones.request(1, place));
+        // The first click of the double-click starts a try, too.
+        c.try_sound(tones.request(2, place)).unwrap();
+        let item = BrowserItem::Sample(tones.path(2));
+        c.end_try_before(&item, place);
+        c.use_item(&item, place).unwrap();
+        wait(&mut c);
+        assert!(c.trying().is_none() && !c.try_loads());
+        assert_eq!(c.sample_file(track, 0), Some(tones.path(2).as_path()));
+        assert_eq!(c.history_depth(), before.1 + 1);
+        c.undo().unwrap();
+        assert_eq!(c.project_file_text(), before.0);
+        // An edit during the try keeps the sample as its own step.
+        let depth = c.history_depth();
+        try_it(&mut c, tones.request(3, place));
+        c.set_instrument_param(track, pad_param(0, LEVEL), -3.0)
+            .unwrap();
+        assert!(c.trying().is_none());
+        assert_eq!(c.history_depth(), depth + 2);
+        assert_eq!(c.sample_file(track, 0), Some(tones.path(3).as_path()));
+    }
+
+    /// A walk over many samples keeps the old one and the last one in memory.
+    #[test]
+    fn a_walk_frees_the_samples_that_the_person_left() {
+        let tones = Tones::new("try-memory", 40);
+        let (mut c, track) = drum_song(&tones);
+        let place = Place::Pad(track, 0);
+        let mut buffers = Vec::new();
+        for n in 1..40 {
+            try_it(&mut c, tones.request(n, place));
+            buffers.push(Arc::downgrade(&c.sample_of(track, 0).unwrap().buffer));
+            let live = buffers.iter().filter(|b| b.strong_count() > 0).count();
+            assert_eq!(live, 1, "after sample {n}");
+        }
+        c.drop_try();
+        assert!(buffers.iter().all(|b| b.strong_count() == 0));
+    }
+
+    #[test]
+    fn the_sampler_tries_a_sample_and_a_saved_file_never_has_it() {
+        let tones = Tones::new("try-sampler", 3);
+        let (mut c, track) = song();
+        c.set_instrument(track, Some(builtin(InstrumentKind::Sampler)))
+            .unwrap();
+        c.load_sample(track, 0, tones.path(0)).unwrap();
+        wait(&mut c);
+        let place = Place::Replace(Owner::Instrument(track));
+        assert_eq!(c.sample_place(place), Some((track, 0)));
+        let before = c.project_file_text();
+        try_it(&mut c, tones.request(1, place));
+        let sample = c.trying().unwrap().sample().unwrap();
+        assert_eq!(sample.place, format!("the Sampler of {track} Bass"));
+        // The stop of the program during a try.
+        let path = c.save_project(Some(tones.0.join("song"))).unwrap();
+        c.rename_track(track, "Edited").unwrap();
+        try_it(&mut c, tones.request(2, place));
+        c.autosave_now();
+        let autosave = crate::project_io::autosave_path(Some(&path));
+        for file in [&path, &autosave] {
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(text.contains("hit_0") && !text.contains("hit_1"));
+            assert!(!text.contains("hit_2"));
+        }
+        assert!(before.contains("hit_0"));
+        c.shutdown();
+        let _ = std::fs::remove_file(autosave);
+    }
+
+    /// The output got another rate during the try: the old sample loads again.
+    #[test]
+    fn the_old_sample_comes_back_at_the_rate_of_the_output() {
+        let tones = Tones::new("try-rate", 2);
+        let (mut c, track) = drum_song(&tones);
+        let instrument = c.project.track_mut(track).unwrap().instrument.as_mut();
+        let old = SamplerSample {
+            buffer: Arc::new(AudioBuffer::new(44_100, vec![vec![0.1; 4_410]])),
+            ..instrument.as_ref().unwrap().sample(0).unwrap().clone()
+        };
+        instrument.unwrap().set_sample(0, Some(old));
+        try_it(&mut c, tones.request(1, Place::Pad(track, 0)));
+        c.drop_try();
+        wait(&mut c);
+        let sample = c.sample_of(track, 0).unwrap();
+        assert_eq!(sample.file, Some(tones.path(0)));
+        assert_eq!(sample.buffer.sample_rate(), 48_000);
     }
 }

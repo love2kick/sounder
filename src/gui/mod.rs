@@ -1136,7 +1136,26 @@ impl SounderApp {
             plugins.retain(|(o, _)| *o != sounder_plugin::Owner::Instrument(kept.track));
             controller.open_new_plugin_window(&plugins);
         }
+        if matches!(kept.request.sound, TrySound::Item(BrowserItem::Sample(_))) {
+            self.browser.end_hot_swap();
+        }
         self.show_done(controller, kept.done);
+    }
+
+    /// Select the device or the pad at `place` for the next item of the browser. For a
+    /// sample, the list gets the keys: Up and Down try the samples at the place.
+    fn hot_swap(&mut self, controller: &mut Controller, place: Place, name: String) {
+        let other = |t: &crate::controller::Try| t.sample().is_some() && t.request().place != place;
+        if controller.trying().is_some_and(other) {
+            controller.stop_try();
+        }
+        self.update_settings(|s| s.show_browser = true);
+        self.browser
+            .set_hot_swap(place, name, controller.project_loads());
+        if let Some((track, index)) = controller.sample_place(place) {
+            self.browser
+                .walk_samples(controller.sample_file(track, index));
+        }
     }
 
     /// End a try whose view is gone: the window closed, or the browser is hidden.
@@ -3645,6 +3664,14 @@ impl eframe::App for SounderApp {
             );
         }
         if let Some(startup) = self.startup.take() {
+            if let Some((track, pad)) = startup.swap_pad {
+                let place = Place::Pad(track, pad);
+                let name = controller.chain_name(sounder_model::ChainRef::Pad(track, pad));
+                self.devices
+                    .show_channel(sounder_engine::ChannelTarget::Track(track));
+                self.show_detail(DetailTab::Devices);
+                self.hot_swap(&mut controller, place, name);
+            }
             if let Some(text) = &startup.browse {
                 let search = text.strip_suffix(":try");
                 if search.is_some() {
@@ -3730,6 +3757,9 @@ impl eframe::App for SounderApp {
             if !in_browser && !self.settings.saved().browser_window {
                 self.browser.set_keys(false);
             }
+        }
+        if let Some(text) = controller.take_try_problem() {
+            self.browser.tell(text);
         }
         // The browser takes the full height at the left: the list
         // shows more rows, and the detail area starts at its right side.
@@ -4495,8 +4525,7 @@ impl eframe::App for SounderApp {
                     continue;
                 }
                 Action::HotSwap(place, name) => {
-                    self.update_settings(|s| s.show_browser = true);
-                    self.browser.set_hot_swap(place, name);
+                    self.hot_swap(&mut controller, place, name);
                     continue;
                 }
                 Action::ClearHeardMarks => {
@@ -4512,13 +4541,15 @@ impl eframe::App for SounderApp {
                         && !controller.is_instrument_preset(device)
                     {
                         controller.explain_preset(&request.name, device);
-                    } else if let Err(text) = controller.try_sound(request.clone())
-                        && !self.sounds.refuse(&text)
-                    {
-                        self.add_notice(Notice {
-                            kind: NoticeKind::Error,
-                            text,
-                        });
+                    } else if let Err(text) = controller.try_sound(request.clone()) {
+                        if matches!(request.sound, TrySound::Item(BrowserItem::Sample(_))) {
+                            self.browser.tell(text);
+                        } else if !self.sounds.refuse(&text) {
+                            self.add_notice(Notice {
+                                kind: NoticeKind::Error,
+                                text,
+                            });
+                        }
                     }
                     continue;
                 }

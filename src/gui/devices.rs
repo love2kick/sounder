@@ -960,6 +960,7 @@ pub(crate) fn device_box(
                 ui,
                 Place::Replace(Owner::Device(device.id)),
                 &device.name(),
+                false,
                 actions,
             );
             output_meter(ui, peak, status.map_or(0.0, |s| s.load));

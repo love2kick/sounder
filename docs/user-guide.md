@@ -854,8 +854,34 @@ Hot-swap:
 - Click "⇄" in the title bar of a device or of the instrument. The browser
   shows "Hot-swap: <name>". The next double-click replaces the device, or
   loads a preset of the same device into it. "Cancel" stops the hot-swap.
-- In the right-click menu of a drum pad, "Hot-swap sample" selects the pad:
-  the next double-click on a sample loads it into the pad.
+- For a drum pad and for the Sampler, the hot-swap tries samples in the song (see below).
+
+Try samples on a drum pad while the song plays:
+
+1. Click "⇄" next to the name of the pad in the pad editor, or right-click the pad →
+   "Hot-swap sample". For the Sampler, click "⇄" in its title bar. The browser shows
+   "Hot-swap: pad 1 of 3 Drums", and the list gets the keys. The walk starts at the
+   selected sample. If no sample is selected, the list goes to the sample of the pad.
+2. Press Down and Up. With "Preview" on, each sample goes into the pad when the selection
+   rests on it for 0.15 s. Without "Preview", press Space.
+3. The pattern plays the new sample from the next hit. The transport, the other pads and
+   the effects go on. A hit of the old sample that still sounds ends with a short fade.
+   While the transport stops, you hear one hit. Space plays the hit again.
+4. Press Enter, or click "Keep", to keep the sample: one undo step, for example "Sample
+   amen_kick_03 on pad 1 of 3 Drums". This also ends the hot-swap.
+5. Press Esc, or click "Back", to get the old sample back. The hot-swap stays on for
+   another walk. Press Esc again, or click "Cancel", to end it.
+
+- Only the file changes. The level, the tune, the envelope, the choke group and the
+  effects of the pad stay. A pad with a synthesized voice gets the voice "Sample", and Esc
+  gives the voice back.
+- The area under the list shows the sample, the pad, and the difference of the loudness,
+  for example "3.2 dB louder than kick_01". Sounder does not change the level of the pad:
+  a louder sample often seems better.
+- A MIDI file, a file that does not load, and a file that streams from disk give no try.
+  The area under the list tells the reason, and the last sample stays.
+- You can select another track during the hot-swap. The rules of a try apply (see the
+  table in [Add an instrument](#add-an-instrument)): a save has the old sample.
 
 ## 4. Session view
 
@@ -3636,7 +3662,9 @@ The pad view (device panel of a drum track):
 The pad editor shows the sound of the selected pad and its controls:
 
 - The row at the top has "▶" (play the pad), the name, the voice, "M" (mute), "S" (solo) and
-  "Load sample…". The step view and the device panel have the same selected pad.
+  "Load sample…". "⇄" next to the name tries samples of the browser on the pad (see
+  "Hot-swap" in the section of the browser). The step view and the device panel have the
+  same selected pad.
 - The two pictures show one hit of the pad with the velocity 100, from the left to the right. The
   upper picture is the waveform. The lower picture is the spectrogram: low frequencies are at the
   bottom, high frequencies at the top, and a strong color is a loud part. The numbers at the bottom are
