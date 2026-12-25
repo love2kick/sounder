@@ -1189,22 +1189,8 @@ pub fn window_hint(open: bool) -> &'static str {
     }
 }
 
-/// Tell if the window of a running plugin cannot show because this system has no plugin
-/// windows yet. The synths of Sounder have their panel, not a window.
-fn misses_window(controller: &Controller, owner: Owner) -> bool {
-    let foreign = || {
-        let plugin = controller.plugin_ref(owner)?;
-        let info = controller.plugin_catalog().find(&plugin.id)?;
-        Some(!sounder_plugin::builtin::is_builtin(&info.path))
-    };
-    !sounder_plugin::EMBEDDED_WINDOWS
-        && matches!(controller.plugin_status(owner), Some(PluginStatus::Running))
-        && foreign() == Some(true)
-}
-
 /// Show the button "Open window" for a running plugin that has its own window.
-/// While the window is open, the button is lit. On a system without plugin windows, a
-/// text tells it.
+/// While the window is open, the button is lit.
 pub fn window_button(
     ui: &mut Ui,
     controller: &Controller,
@@ -1212,12 +1198,6 @@ pub fn window_button(
     actions: &mut Vec<Action>,
 ) {
     if !controller.plugin_can_open_window(owner) {
-        if misses_window(controller, owner) {
-            ui.weak("no window").hint(
-                "Sounder shows the windows of plugins only on Linux. Use the knobs here. \
-                 Presets of the plugin work too.",
-            );
-        }
         return;
     }
     let open = controller.plugin_window_open(owner);

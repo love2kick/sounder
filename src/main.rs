@@ -83,6 +83,7 @@ fn run() -> anyhow::Result<()> {
         // A plugin process: the standard output carries the replies, so no logs.
         return sounder_plugin::isolation::run_child(file).map_err(anyhow::Error::msg);
     }
+    sounder_plugin::prepare_process();
     init_logging();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Sounder starts");
 

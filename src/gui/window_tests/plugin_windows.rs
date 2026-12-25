@@ -83,7 +83,7 @@ fn the_box_of_a_plugin_with_a_window_has_the_button() {
 #[test]
 fn the_box_of_a_vst3_plugin_with_a_view_has_the_button() {
     let (mut harness, track) = window_with_plugins("vst3-box", View::Session);
-    // No X server has this address: the plugin tells that it has a view, but
+    // No X server and no desktop of Windows has this name: the plugin tells that it has a view, but
     // no window opens.
     controller_mut(&mut harness).set_plugin_desktop(Some(Desktop {
         display: Some("/no/such/socket:0".into()),

@@ -8,9 +8,9 @@ use std::cell::{Cell, RefCell};
 use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::{IEditController, IEditControllerTrait, ViewType};
 use vst3::Steinberg::{
-    IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewContentScaleSupport,
-    IPlugViewContentScaleSupportTrait, IPlugViewTrait, ViewRect, kInvalidArgument,
-    kPlatformTypeX11EmbedWindowID, kResultFalse, kResultOk, kResultTrue, tresult,
+    FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewContentScaleSupport,
+    IPlugViewContentScaleSupportTrait, IPlugViewTrait, ViewRect, kInvalidArgument, kResultFalse,
+    kResultOk, kResultTrue, tresult,
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
@@ -18,8 +18,15 @@ use super::run_loop::{HostRunLoop, forward_run_loop};
 use crate::PluginError;
 use crate::window::{
     DEFAULT_SIZE, EMBEDDED_WINDOWS, MAX_SIDE, ParentWindow, ResizeRule, SizeKeeper, WindowEvent,
-    WindowNews, WindowRequest, WindowSpec, WindowSystem,
+    WindowNews, WindowRequest, WindowSpec, WindowSystem, raw_handle,
 };
+
+/// The window system of the parent window, for the plugin.
+#[cfg(windows)]
+const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeHWND;
+/// The window system of the parent window, for the plugin.
+#[cfg(not(windows))]
+const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeX11EmbedWindowID;
 
 /// The frame of a plugin window. The plugin asks it for another size and for
 /// the run loop.
@@ -91,7 +98,7 @@ fn create_view(controller: &ComPtr<IEditController>) -> Option<ComPtr<IPlugView>
     // reference for the host, or null.
     unsafe {
         let view = ComPtr::from_raw(controller.createView(ViewType::kEditor))?;
-        (view.isPlatformTypeSupported(kPlatformTypeX11EmbedWindowID) == kResultTrue).then_some(view)
+        (view.isPlatformTypeSupported(PLATFORM) == kResultTrue).then_some(view)
     }
 }
 
@@ -162,10 +169,9 @@ impl Vst3Window {
         *frame.size.borrow_mut() = SizeKeeper::new(size);
         *frame.window.borrow_mut() = Some(parent);
 
-        // SAFETY: the X11 ID of a window that lives until the view is removed.
-        // The VST3 API takes the ID as a pointer.
-        let attached =
-            unsafe { view.attached(id as usize as *mut _, kPlatformTypeX11EmbedWindowID) };
+        // SAFETY: a window that lives until the view is removed. The VST3 API takes
+        // an X11 ID as a pointer too.
+        let attached = unsafe { view.attached(raw_handle(id), PLATFORM) };
         if attached != kResultOk {
             return Err(PluginError::Window(
                 "the plugin did not open its window".into(),

@@ -41,7 +41,7 @@ pub use folders::PluginFolders;
 pub use host::{Owner, OwnerChange, PluginHost, PluginStatus, PumpResult, SounderHost};
 pub use isolation::{HostProgram, PLUGIN_HOST_FLAG, RemoteProcessor};
 pub use processor::{BLOCK_FRAMES, ParamChange, ParamEdit, PluginProcessor, Role};
-pub use window::{Desktop, EMBEDDED_WINDOWS};
+pub use window::{Desktop, prepare_process, pump_messages};
 
 /// An error of the plugin host.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

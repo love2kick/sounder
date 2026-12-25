@@ -7,26 +7,59 @@
 //! format.
 //!
 //! The windows work with X11 on Linux (also with XWayland in a Wayland
-//! session). On other systems [`WindowSystem::connect`] gives an error with
-//! a text for the user.
+//! session) and with Win32 on Windows. On other systems [`WindowSystem::connect`]
+//! gives an error with a text for the user.
 
 #[cfg(target_os = "linux")]
 mod x11;
 #[cfg(target_os = "linux")]
 pub(crate) use x11::{ParentWindow, WindowSystem};
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod win32;
+#[cfg(windows)]
+pub(crate) use win32::{ParentWindow, WindowSystem};
+
+#[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) use unsupported::{ParentWindow, WindowSystem};
 
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-/// Tells if Sounder makes windows for plugins on this system. If not, only a CLAP
-/// plugin that opens a window of its own shows one.
-pub const EMBEDDED_WINDOWS: bool = cfg!(target_os = "linux");
+/// Tells if Sounder makes windows for plugins on this system. Without them, only a plugin
+/// that makes a full window itself (a floating window) can show it.
+pub(crate) const EMBEDDED_WINDOWS: bool = cfg!(any(target_os = "linux", windows));
+
+/// Give the waiting messages of this thread to its windows, on Windows. Does not wait.
+///
+/// A program without an event loop (the console, a plugin process) calls it again and
+/// again while a plugin runs. The thread of the main window has its own loop.
+pub fn pump_messages() {
+    #[cfg(windows)]
+    win32::pump_messages();
+}
+
+/// Prepare the process for the windows of plugins. Call it at the start of the program,
+/// before the first plugin loads. On Windows, the process then draws with the real pixels
+/// of each screen.
+pub fn prepare_process() {
+    #[cfg(windows)]
+    win32::use_real_pixels();
+}
+
+/// Give the window `id` of [`Desktop::main_window`] or `ParentWindow::id` in the form of
+/// the plugin formats: the X11 ID as a pointer, or the window handle of Windows. Only
+/// the low 32 bits of a window handle count, and the sign fills the others.
+pub(crate) fn raw_handle(id: u32) -> *mut std::ffi::c_void {
+    if cfg!(windows) {
+        id.cast_signed() as isize as *mut _
+    } else {
+        id as usize as *mut _
+    }
+}
 
 /// The size of a window whose plugin tells none.
 pub(crate) const DEFAULT_SIZE: (u32, u32) = (640, 480);
@@ -45,10 +78,12 @@ pub(crate) const MAX_SIDE: u32 = 16_384;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Desktop {
     /// The X display, for example `:97`. `None` is the display of the
-    /// environment (`DISPLAY`). Tests use it.
+    /// environment (`DISPLAY`). On Windows, the name of a desktop of the user session:
+    /// `None` is the desktop that the user sees. Tests use it.
     pub display: Option<String>,
-    /// The X11 ID of the main window of Sounder. The plugin windows stay over
-    /// it. `None` if Sounder is not an X11 window.
+    /// The X11 ID of the main window of Sounder, or the low 32 bits of its window
+    /// handle on Windows. The plugin windows stay over it. `None` on another
+    /// window system.
     pub main_window: Option<u32>,
 }
 
@@ -122,7 +157,7 @@ pub(crate) enum ResizeRule {
 /// A window to open.
 #[derive(Debug, Clone)]
 #[cfg_attr(
-    not(target_os = "linux"),
+    not(any(target_os = "linux", windows)),
     expect(dead_code, reason = "no plugin windows on this system")
 )]
 pub(crate) struct WindowSpec<'a> {
@@ -140,7 +175,7 @@ pub(crate) struct WindowSpec<'a> {
 /// An event of a [`ParentWindow`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
-    not(target_os = "linux"),
+    not(any(target_os = "linux", windows)),
     expect(dead_code, reason = "no plugin windows on this system")
 )]
 pub(crate) enum WindowEvent {

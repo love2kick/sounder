@@ -1061,6 +1061,7 @@ fn no_answer() -> PluginError {
 ///
 /// Gives an error if the shared memory file does not open.
 pub fn run_child(path: &Path) -> Result<(), String> {
+    crate::window::prepare_process();
     let shared = Arc::new(SharedBlock::open(path).map_err(|e| e.to_string())?);
     let (tx, requests) = mpsc::channel();
     thread::spawn(move || {
@@ -1115,6 +1116,7 @@ pub fn run_child(path: &Path) -> Result<(), String> {
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
+        crate::window::pump_messages();
         if let Some(host) = &mut child.host {
             let (changes, restarts) = host.poll();
             for change in changes {

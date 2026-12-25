@@ -57,8 +57,8 @@ mod pad_names;
 mod panel_sizes;
 mod pictures;
 #[cfg(windows)]
-mod plugin_no_window;
-#[cfg(target_os = "linux")]
+mod plugin_real_window;
+#[cfg(any(target_os = "linux", windows))]
 mod plugin_windows;
 mod record_target;
 mod repairs;

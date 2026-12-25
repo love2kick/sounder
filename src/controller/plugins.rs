@@ -1001,7 +1001,7 @@ impl Controller {
 }
 
 #[cfg(test)]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod window_tests;
 
 #[cfg(test)]

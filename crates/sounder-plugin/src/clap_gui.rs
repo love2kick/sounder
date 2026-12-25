@@ -16,6 +16,8 @@ use clack_host::prelude::*;
 
 use crate::PluginError;
 use crate::host::{SounderHost, extensions};
+#[cfg(windows)]
+use crate::window::raw_handle;
 use crate::window::{
     DEFAULT_SIZE, EMBEDDED_WINDOWS, ParentWindow, ResizeRule, SizeKeeper, WindowEvent, WindowNews,
     WindowRequest, WindowSpec, WindowSystem, checked_size,
@@ -77,12 +79,20 @@ pub(crate) fn open(
     opened.inspect_err(|_| gui.destroy(&handle))
 }
 
+/// Give the CLAP form of the window `id` (see [`raw_handle`]).
+#[cfg(windows)]
+fn clap_window(id: u32) -> ClapWindow<'static, 'static> {
+    // SAFETY: a window of Sounder. The windows of plugins close before it.
+    unsafe { ClapWindow::from_win32_hwnd(raw_handle(id)) }
+}
+
 /// Give the CLAP form of the X11 window `id`.
+#[cfg(not(windows))]
 #[allow(
     clippy::useless_conversion,
-    reason = "the C type of the handle has 32 bits on Windows and 64 bits on Linux"
+    reason = "the C type of the handle has 32 or 64 bits"
 )]
-fn x11_window(id: u32) -> ClapWindow<'static, 'static> {
+fn clap_window(id: u32) -> ClapWindow<'static, 'static> {
     ClapWindow::from_x11_handle(id.into())
 }
 
@@ -92,7 +102,7 @@ fn open_floating(
     request: &WindowRequest<'_>,
 ) -> Result<ClapWindowState, PluginError> {
     if let Some(main) = request.desktop.main_window {
-        let main = x11_window(main);
+        let main = clap_window(main);
         // SAFETY: the main window of Sounder lives longer than its plugins. A
         // plugin that does not support it says so: the window then has its own place.
         let _ = unsafe { gui.set_transient(handle, main) };
@@ -129,7 +139,7 @@ fn open_embedded(
     })?;
     // SAFETY: the window lives until `close`, and `close` destroys the window
     // of the plugin first. The host closes each window before it drops a record.
-    unsafe { gui.set_parent(handle, x11_window(parent.id())) }
+    unsafe { gui.set_parent(handle, clap_window(parent.id())) }
         .map_err(|e| PluginError::Window(e.to_string()))?;
     // Some plugins know their size only inside the parent.
     let shown = plugin_size(gui, handle).unwrap_or(size);

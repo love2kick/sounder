@@ -242,7 +242,10 @@ test and does not run with the other tests:
 cargo test --release -- --ignored frame_budget --nocapture
 ```
 
-The tests of the plugin windows (`crates/sounder-plugin/tests/windows.rs`) need an
+On Windows, the tests of the plugin windows (`crates/sounder-plugin/tests/windows_win32.rs`)
+make a hidden desktop. They open no window on the screen and need no setup.
+
+On Linux, the tests of the plugin windows (`crates/sounder-plugin/tests/windows.rs`) need an
 X server of their own. Without it they print `SKIPPED` and pass. They never use
 the display in `DISPLAY`:
 
