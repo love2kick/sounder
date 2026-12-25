@@ -272,14 +272,17 @@ window uses them too. The first build after this change builds the window crates
 
 To add a picture:
 
-1. Add a `Picture` to the list `PICTURES` in `src/gui/window_tests/pictures/features.rs`, or make a new
-   list in a new file and name it in `all()` in `src/gui/window_tests/pictures.rs`. A picture has a
+1. Add a `Picture` to a list `PICTURES`: in `src/gui/window_tests/pictures/features.rs`, or in
+   `src/gui/window_tests/pictures/guide/` for the user guide. `all()` in
+   `src/gui/window_tests/pictures.rs` names the lists. A picture has a
    name (`<area>-<name>`), a song, a window size in points, a view, and a function with the steps. The
-   function gives the area of the window to keep.
+   function gives the area of the window to keep. `with_pointer` keeps the pointer in the window, for a
+   drag or a tooltip.
 2. Run `scripts/docs-pictures.sh <name>` and look at the file. It must have no cut text, no
    tooltip and no data of a person. The tool stops when a label shows a path in a home folder.
 3. Link the file in a document. The test `tests/docs_images.rs` fails for a link without a file and for
-   a file without a link.
+   a file without a link. In the user guide, put the caption `*One sentence.*` on the line after the
+   link: the MCP resource `sounder://user-guide` leaves out both lines.
 
 `docs-plugin-picture.py` makes the picture with the window of a plugin, which is an X11 window
 of its own. It starts Sounder and the VST3 test plugin on a second X server, and takes the picture of that

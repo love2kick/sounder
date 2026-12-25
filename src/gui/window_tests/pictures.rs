@@ -12,10 +12,13 @@
 
 mod agent;
 mod features;
+mod guide;
 mod png_file;
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
+use egui_system_font_provider::SystemFontProvider;
 use sounder_engine::DeviceKind;
 use sounder_model::{ChannelTarget, DeviceId};
 use sounder_plugin::{Owner, Scanner};
@@ -38,7 +41,6 @@ const FOLDER: &str = "SOUNDER_PICTURES_DIR";
 #[derive(Clone, Copy, PartialEq)]
 enum Song {
     /// An empty project.
-    #[expect(dead_code, reason = "for the pictures of the user guide")]
     Empty,
     /// The demo project of the first start.
     Demo,
@@ -76,6 +78,8 @@ struct Picture {
     view: View,
     /// Change the settings before the window opens.
     settings: fn(&mut Settings),
+    /// Tell if the pointer stays where the steps put it, for a drag or a hint.
+    pointer: bool,
     /// Bring the window to its state and give the part that the picture shows.
     steps: fn(&mut Window) -> Rect,
 }
@@ -97,6 +101,7 @@ impl Picture {
             scale,
             view,
             settings: |_| {},
+            pointer: false,
             steps,
         }
     }
@@ -107,11 +112,21 @@ impl Picture {
         self
     }
 
+    /// Keep the pointer in the window: the picture shows a drag or a hint.
+    const fn with_pointer(mut self) -> Self {
+        self.pointer = true;
+        self
+    }
+
     /// Open the window, do the steps and take the picture.
     fn take(&self) -> Pixels {
         let mut harness = open(self);
         let area = (self.steps)(&mut harness);
-        take(&mut harness, area)
+        if self.pointer {
+            shoot(&mut harness, area)
+        } else {
+            take(&mut harness, area)
+        }
     }
 }
 
@@ -148,7 +163,7 @@ fn docs_pictures() {
 
 /// All pictures with a definition.
 fn all() -> Vec<&'static Picture> {
-    features::PICTURES.iter().collect()
+    features::PICTURES.iter().chain(guide::all()).collect()
 }
 
 /// Two pictures with one name overwrite each other.
@@ -192,10 +207,16 @@ fn open(picture: &Picture) -> Window {
         .with_step_dt(1.0 / 30.0);
     let mut harness = build_window(builder, controller, saved, picture.view);
     // `eframe` adds the fonts of the system: they have the symbols of the buttons.
-    let fonts = egui_system_font_provider::SystemFontProvider::new();
-    harness.ctx.add_font_provider(std::sync::Arc::new(fonts));
+    harness.ctx.add_font_provider(system_fonts());
     live(&mut harness, 0.5);
     harness
+}
+
+/// The fonts of the system. All windows share them: they take much memory.
+fn system_fonts() -> Arc<SystemFontProvider> {
+    static FONTS: OnceLock<Arc<SystemFontProvider>> = OnceLock::new();
+    let fonts = FONTS.get_or_init(|| Arc::new(SystemFontProvider::new()));
+    Arc::clone(fonts)
 }
 
 /// Run the window for `seconds` in real time: the engine plays with the clock.
@@ -341,12 +362,17 @@ impl Pixels {
 }
 
 /// Take the picture of `area`. The pointer is outside, so that no tooltip shows.
+fn take(harness: &mut Window, area: Rect) -> Pixels {
+    harness.input_mut().events.push(Event::PointerGone);
+    shoot(harness, area)
+}
+
+/// Take the picture of `area` with the pointer where it is.
 ///
 /// # Panics
 ///
 /// Panics if the picture shows a private text (see [`private_text`]).
-fn take(harness: &mut Window, area: Rect) -> Pixels {
-    harness.input_mut().events.push(Event::PointerGone);
+fn shoot(harness: &mut Window, area: Rect) -> Pixels {
     live(harness, 0.4);
     let area = area.intersect(full(harness));
     for (text, _) in texts_in(harness, area) {

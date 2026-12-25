@@ -35,6 +35,17 @@ This guide tells you how to install and use Sounder. The file
 2. Go into the folder: `cd sounder-<version>-linux-x86_64`.
 3. Start Sounder: `./sounder`.
 
+These are the commands and the files of version 0.5.0:
+
+```text
+$ tar -xzf sounder-0.5.0-linux-x86_64.tar.gz
+$ cd sounder-0.5.0-linux-x86_64
+$ ls
+assets  demo  docs  impulses  LICENSE.md  plugins  presets  README.md  scripts  sounder
+$ ./sounder --version
+sounder 0.5.0
+```
+
 The folder has the program, the `demo`, `plugins` and `presets` folders and
 this guide. Keep these folders next to the program: Sounder finds the demo
 project, the factory presets and the samples of the Workstation synth
@@ -45,6 +56,17 @@ To add Sounder to the application menu of your desktop, run this script one time
 
 ```sh
 scripts/install-desktop.sh
+```
+
+The script writes a menu entry with these lines (the full path of the program is in `Exec`):
+
+```text
+Name=Sounder
+GenericName=Digital audio workstation
+Comment=Make music with clips, synths and a mixer
+Icon=sounder
+Categories=AudioVideo;Audio;Music;
+MimeType=application/x-sounder-project;
 ```
 
 - The menu entry has the Sounder icon. A double-click on a `.sounder` file
@@ -115,6 +137,9 @@ project. Thus Sounder loads the demo project (see "At start" in
   (a "Synth: Cutoff" lane). The chord clip in the scene "Full" has a clip
   envelope: its cutoff opens and closes with each pass of the clip.
 
+![The Sounder window with the demo song](images/guide-start-demo.png)
+*The demo plays in the Arrangement view.*
+
 Push Play (or the space bar) to hear the arrangement. Click a scene button
 (for example "▶ 2 Groove") to launch the clips of a scene at the next bar.
 The tracks show "Loading..." until their files are ready.
@@ -160,6 +185,9 @@ monitor of the start. The browser window does the same.
   same command ("Moving lines: on or off"). See [Moving lines](#moving-lines).
 
 The window has six parts:
+
+![The window with the numbers 1 to 6 on its parts](images/guide-window-parts.png)
+*The numbers are the parts of the list below.*
 
 1. The transport bar at the top.
 2. The browser at the left, from the transport bar to the status bar:
@@ -354,6 +382,9 @@ The active tab has the color of the view under it. The other tabs are dim.
 The hover text of a tab shows its keys. A ▶ in the tab "Session" or
 "Arrangement" shows which of the two plays now.
 
+![The tab bar with five tabs](images/guide-window-tabs.png)
+*The tabs of a device chain and of a clip are open. The arrangement plays.*
+
 - "Session", "Arrangement" and "Mixer" are always open. They have no close
   mark.
 - You can open more tabs. A tab has a close mark (×):
@@ -418,6 +449,9 @@ A command that you did once goes to the next object with one key:
 
 Each run is one undo step.
 
+![The Edit menu with the command that F4 repeats](images/guide-window-again.png)
+*The Edit menu names the command of F4. "What F4 repeats" is open.*
+
 The Edit menu shows the command that F4 repeats now, for example "Again: Paste clips". Its item
 "What F4 repeats" has this list:
 
@@ -454,6 +488,9 @@ Examples:
 Press Ctrl+Shift+P, or click "Commands" in the status bar, to find a command
 by its name:
 
+![The command palette with a search text](images/features-palette.png)
+*The palette shows the commands that have all words.*
+
 1. Type words of the command, for example `consol` or `export midi`. The list
    shows the commands that have all words, with their keys on the right.
 2. Press Up or Down to select a command. Press Enter, or click the command,
@@ -482,6 +519,9 @@ A toast is a short message in the view, above the device panel. It tells the
 result of an action: a quantize ("Quantize: 12 notes moved"), a capture, a
 put on the timeline, a saved preset or kit, an export, an imported MIDI file,
 or an error. Errors are red and stay longer.
+
+![A toast under the button Quantize](images/guide-window-toast.png)
+*The toast of a quantize shows next to the button.*
 
 - Click "Open" in a toast to open its clip in the clip editor.
 - Click a toast without "Open" to see all messages.
@@ -521,6 +561,9 @@ block size, the hover text gives the device, the format and the channels), the
 CPU load, the underruns, the computer keyboard ("Keys"), the current tool, the
 selected object, and the buttons for the windows.
 
+![The left part of the status bar under the info view](images/guide-window-status.png)
+*The left part of the status bar. The line above it is the info view.*
+
 A short message (a toast) shows in the view, above the device panel, the info view
 and the status bar. It never covers them.
 
@@ -554,6 +597,9 @@ close it. It opens again only after the next update. The very first start
 shows no "What's new": the demo and the info line are the welcome. To see the
 list again, open the Help window (F1) and click "What's new".
 
+![The window What's new](images/guide-window-whats-new.png)
+*"More…" shows all changes.*
+
 ### Info view
 
 The info view is the line above the status bar. It tells what the control
@@ -561,6 +607,9 @@ under the pointer does: the same text as the tooltip. A knob also shows its
 value and the mouse gestures. Without a control under the pointer, the info
 view tells what the part of the window under the pointer does (transport
 bar, browser, view, device panel, status bar).
+
+![A knob under the pointer, its tooltip and the info view](images/guide-window-info.png)
+*The info view at the bottom has the same text as the tooltip.*
 
 The info view is always one line, so the views above it do not move. A text of
 more lines shows its lines in one line with " · " between them. A long text ends
@@ -579,6 +628,9 @@ The window "Undo history" (Ctrl+H, or "History" in the status bar) lists
 the edits of the project, the oldest first. The selected entry is the
 current state. Edits in gray and italics are redo steps.
 
+![The window Undo history](images/guide-window-history.png)
+*The blue entry is the current state. "Tempo" is a redo step.*
+
 - Click an entry to go back or forward to the state after that edit. Sounder
   does the undo or redo steps one after the other.
 - Click "Start" to go back to the state of the opened project.
@@ -596,6 +648,9 @@ Write an idea down in a few seconds and go on with the work. After a break, see 
    place where you stopped the song) and the selected track.
 2. Type the idea and press Enter. The field closes, and the keys go back to where they were. A
    song that plays goes on.
+
+![The window Notes with open notes](images/features-notes.png)
+*The window "Notes" with the places of the notes.*
 
 - Ctrl+Enter saves the note without the place. Esc closes the field without a note.
 - In the Session view, a note has no bar while the clips play: the clips have no place in the song.
@@ -638,6 +693,9 @@ each start.
 | Ref    | Ctrl+Alt+R | You hear a reference (a song that you know) in place of the mix. The next press gives the mix back. |
 
 To compare your mix with a reference:
+
+![The window Reference](images/features-monitor.png)
+*The window "Reference" with the picture of the file.*
 
 1. Right-click "Ref". The window "Reference" opens. Click "Choose a file…" and select a WAV, FLAC or MP3
    file of 1 second to 12 minutes. The window keeps the last 5 files.
@@ -690,6 +748,9 @@ A mapped key goes to its mapping first: the shortcuts and the computer
 keyboard piano do not get it. Thus a mapping for the key A stops the piano
 note of that key.
 
+![The window Mappings with three keys](images/guide-window-mappings.png)
+*Three keys have a target. Sounder waits for a MIDI controller for a volume.*
+
 The knobs show their connections under the name, for example `CC 74` or
 `Key Q`. The window "Mappings" (Ctrl+Shift+M, or "Mappings" in the status
 bar) lists all MIDI connections and key mappings with their targets. Click
@@ -705,9 +766,12 @@ Use the right mouse button to add and remove tracks, instruments and effects.
 The menus are the same in the Session view, the Arrangement view and the
 mixer. Each change is one undo step: Ctrl+Z puts it back.
 
+![The menu of a track header](images/guide-window-track-menu.png)
+*The menu of the track "Kick" in the Arrangement view.*
+
 | Right-click on                  | Menu                                                     |
 |---------------------------------|----------------------------------------------------------|
-| A track header or a track strip | Add an instrument or an audio track next to this track (see [Add an instrument](#add-an-instrument)), duplicate the track, rename it, save it as a preset, select its color, move it to a group ("Routing"), show its instrument (MIDI track), delete the track. |
+| A track header or a track strip | Add automation (Arrangement view), add an instrument or an audio track next to this track (see [Add an instrument](#add-an-instrument)), duplicate the track, rename it, save it as a preset, select its color, move it to a group ("Routing"), show its instrument, freeze it or bounce it to a new track (MIDI track), open its devices as a tab, ask the agent, delete the track. |
 | The name of the instrument (track header, mixer strip) | Show the instrument, replace it, add another instrument on a new track. |
 | The empty area of a view        | Add an instrument, an audio track or a return track at the end. In the Session view and the mixer, this is the area right of and below the tracks. In the Arrangement view, it is the area below the last track. The button "+ Track" has the same menu. |
 | The instrument box (device panel) | Replace the instrument, remove it, copy it to another MIDI track ("Copy instrument to": the copy has the same sound, samples and racks), show the plugin window. |
@@ -757,6 +821,9 @@ To hear a sound in the song before you choose it (a **try**):
 4. Press Enter to keep the sound of the row: one undo step. Press Esc, or click outside, to take the sound
    back: the project, the undo steps and the redo steps are as before.
 
+![The window Add instrument during a try](images/guide-window-add-instrument.png)
+*A try of the sound "Warm Pad": the title names it.*
+
 In the window "Replace instrument", a try changes the instrument of the track, and Esc gives the old
 instrument back. A try is not a part of the project until you keep it:
 
@@ -805,6 +872,9 @@ The browser shows all things that you can add, in one list with a search
 field. Drag its right edge to make it wider. The browser takes the full height
 of the window at the left. The line at its bottom tells where an item goes.
 While no row is selected, the line is one line, so the list gets the room.
+
+![The browser with a search](images/features-browser.png)
+*A search in the browser. The line at the bottom tells what a double-click does.*
 
 | Section       | Items                                                              |
 |---------------|--------------------------------------------------------------------|
@@ -985,6 +1055,9 @@ Candidates: put the good sounds aside, then decide among a few:
 5. Press Enter to use the row. This also ends the compare. Esc, or Shift+Right again, ends
    the compare without a choice. The full list comes back with the row from before.
 
+![Two candidates in the browser](images/guide-window-candidates.png)
+*"Compare" shows only the two candidates. The mark "✓" shows a sound that you heard.*
+
 - Each item of the browser can be a candidate. The limit is 32.
 - The candidates are not in the project. They stay after a restart and in each project,
   until you remove them. "Clear" removes all. The message then has an "Undo".
@@ -1025,6 +1098,9 @@ Try samples on a drum pad while the song plays:
 6. To decide among a few samples, press Right on each good one and then Shift+Right (see
    "Candidates" above).
 
+![The hot-swap of a drum pad](images/guide-window-hot-swap.png)
+*The hot-swap tries "ride" on the first pad. "Keep" uses it.*
+
 - During this hot-swap the browser and its search show only samples.
 - Only the file changes. The level, the tune, the envelope, the choke group and the
   effects of the pad stay. A pad with a synthesized voice gets the voice "Sample", and Esc
@@ -1042,6 +1118,9 @@ Try samples on a drum pad while the song plays:
 The Session view is a grid. The tracks are the columns, the scenes are the
 rows. Each cell is a clip slot. The first column has the scene buttons. The
 last row has a stop button (■) for each track.
+
+![The Session view with clips that play](images/features-session.png)
+*The Session view: tracks in columns, scenes in rows.*
 
 A project with tracks always shows at least 8 rows. The rows under the last
 scene are free rows: their scene button shows only the row number. A free
@@ -1139,7 +1218,11 @@ The menu of a full slot:
 | Copy, Paste | The clipboard of the slots. |
 | Duplicate to line N | Put a copy into the next line that has a free slot there. The text names the line. "Duplicate to new line N" adds a line at the end. It replaces no clip and moves no line. |
 | Delete | Empty the slot. |
-| More | Launch mode, "Launch settings…", MIDI learn, warp, "Open as a tab", "Copy to the arrangement at the play head", "Put on timeline" (MIDI), "Copy from the Arrangement", "Load another file…" and "Cut". |
+| To the arrangement, at the end or at the play head | Copy the clip to the timeline (see [Into the arrangement](#into-the-arrangement)). |
+| More | Launch mode, "Launch settings…", MIDI learn, "Map computer key", warp (audio), "Open as a tab", "Ask the agent…", "Freeze track to audio" and "Put on timeline" (MIDI), "Copy from the Arrangement", "Load another file…" and "Cut". |
+
+![The menu of a clip slot](images/guide-session-slot-menu.png)
+*The menu of a MIDI clip. "More" is open.*
 
 The menu of an empty slot: "New clip", "● Record 4 bars", "Load sample or MIDI file…", "Paste", and
 under "More": "Record without a length", "Capture MIDI here" and "Copy from the
@@ -1172,6 +1255,9 @@ Colors and marks of a slot:
 | Orange, ■               | Playing. The clip stops at the next grid step. |
 | Red, ●                  | Recording.                                     |
 
+![Slots that play, stop and wait](images/guide-session-slots.png)
+*Green clips play, the orange clips stop at the next grid step, the yellow clip waits.*
+
 After the clip name: [G] or [R] is the launch mode Gate or Repeat, ↻ is a follow action.
 
 Launch modes:
@@ -1201,6 +1287,9 @@ have ("Trigger" in most of them). A copy of a clip keeps its mode.
   audio track, or a place outside the grid), no clip moves and a message tells
   why. A move is one undo step.
 
+![A rectangle of selected slots](images/guide-session-select.png)
+*Shift+drag selects the slots with a white frame.*
+
 ### Clip launch settings
 
 Open them with "More" → "Launch settings…" in the slot menu.
@@ -1211,6 +1300,9 @@ Open them with "More" → "Launch settings…" in the slot menu.
 | Legato         | The clip starts at the play position of the clip that it replaces on the track, not at its own start. |
 | Velocity       | How much the launch velocity sets the clip volume. 0 %: no change. 100 %: velocity 64 gives half the volume. The mouse launches with full velocity. A learned MIDI button gives its value as the velocity. On a MIDI clip, the note velocities change. |
 | Follow action  | See [Follow actions](#follow-actions).                        |
+
+![The window Launch settings](images/guide-session-launch-settings.png)
+*The launch settings of one clip.*
 
 ### Scenes
 
@@ -1230,6 +1322,9 @@ Chorus, Drop, Break and Outro, and "Other name…" for your own text. A name tha
 has gets a number: "Verse 2". The names go to the locators of the song.
 
 The scene menu:
+
+![The scene menu with Length and repeats](images/guide-session-scene-menu.png)
+*The scene menu. "Length and repeats" is open.*
 
 | Item | Function |
 |------|----------|
@@ -1273,6 +1368,9 @@ song:
 
 **In order.** The line that plays shows its pass ("2/4"), and the line after it shows "next".
 
+![The lines play in order](images/guide-session-in-order.png)
+*"In order" is on: line 1 plays its second pass, line 2 is next.*
+
 - While a line plays, a click on "▶ In order" goes on in order from this line. From stop, the
   order starts at the first line. "Play in order from here" in the scene menu starts at a line.
 - A second click ends the order, and the music does not stop: the line goes on in a loop.
@@ -1286,6 +1384,9 @@ line also brings its tempo and its time signature. If the arrangement is not emp
 - "At the end" (the default): the lines come after the last clip.
 - "Replace the arrangement": the window tells what goes away. Ctrl+Z brings back all of it: the
   clips, the takes, the automation, the tempo, the time signatures and the locators.
+
+![The window Make the song from the lines](images/guide-session-make-song.png)
+*The window tells what "Replace the arrangement" removes.*
 
 After "Replace the arrangement":
 
@@ -1332,6 +1433,9 @@ automation of a track becomes the envelopes of its clip. The arrangement does no
 
 A follow action launches another clip or another scene by itself after a
 time. Clips and scenes have the same settings:
+
+![The scene settings with a follow action](images/guide-session-follow.png)
+*The settings of a scene with a follow action.*
 
 | Setting      | Function                                                       |
 |--------------|----------------------------------------------------------------|
@@ -1407,6 +1511,9 @@ You see it in each view: the tab that plays has a ▶. In the Arrangement view t
 clips are dim, the play line is hollow, and a line tells "The Session grid plays.
 The arrangement is silent.".
 
+![The Arrangement view while the Session grid plays](images/guide-session-grid-plays.png)
+*The grid plays: the clips of the arrangement are dim.*
+
 | View | Space or "Play" from stop | Space while it plays |
 |------|---------------------------|----------------------|
 | Session view | Launches the cells that played last. Without them: the selected scene. | Stops at once. |
@@ -1453,6 +1560,9 @@ into the song.
 
 The Arrangement view shows the timeline: a ruler, the track headers on the
 left and the clips of each track.
+
+![The Arrangement view with a song](images/features-arrangement.png)
+*The Arrangement view: the section bar, the ruler and the clips.*
 
 Toolbar, from left to right:
 
@@ -1582,6 +1692,9 @@ Keys (when no text field has the focus):
 | Ctrl+E          | Split the selected clip at the play position.                  |
 | S               | Split, like Ctrl+E. S works only when the computer keyboard does not play notes. |
 
+![A time selection on three tracks](images/guide-arrangement-range.png)
+*A time selection on three tracks. Its start sets the start marker.*
+
 Clip loop and warp:
 
 - "Loop" repeats the clip content in the clip length. Drag the right edge to
@@ -1648,6 +1761,9 @@ Arrangement recording ("● Rec" or `rec on` in the console):
 The start marker is the small "▶" in the ruler. In the Arrangement view, Space,
 "Play" and an arrangement recording from stop start the song there.
 
+![The start marker in the ruler](images/guide-arrangement-start-marker.png)
+*The song started at the "▶" in the ruler. The yellow line is the play head.*
+
 These actions move it:
 
 - A click on an empty part of a track: to the click (on the grid).
@@ -1677,6 +1793,9 @@ Shift+Space (or Shift+click "Play") to continue from the stop position.
 Hold Alt and drag the right edge of a clip. The start stays, and the content gets longer
 or shorter with the clip. A label shows the factor, for example "× 0.5".
 
+![A clip during a stretch](images/guide-arrangement-stretch.png)
+*Alt+drag makes the bass clip shorter. The label shows the factor.*
+
 - The edge holds at × 0.5, 0.667, 0.75, 1, 1.5 and 2 of the old length. Between them it
   goes to the grid (Snap).
 - A MIDI clip stretches its notes, its controller values, its loop and its clip envelopes.
@@ -1702,6 +1821,9 @@ block for each section. Without locators the bar tells how to add them.
 - Right-click a block for "Loop this", "Duplicate section", "Delete section" and "To the Session"
   (a line of the Session from the section, see [Into the arrangement](#into-the-arrangement)).
 
+![A drag of a block in the section bar](images/guide-arrangement-sections.png)
+*A drag of the section "Build 2" shows its new place.*
+
 Each edit is one undo step. All content of the time range moves: the clips and the take lanes of all
 tracks (also of folded and hidden tracks), the automation of the tracks, the return tracks and the master, the
 tempo points, the time signature changes and the locators. The Session view does not change.
@@ -1724,6 +1846,9 @@ tempo points, the time signature changes and the locators. The Session view does
   rename or remove it.
 - Ctrl+Right and Ctrl+Left go to the next and the previous locator. The
   ruler menu has MIDI learn for these jumps.
+
+![The menu of the ruler](images/guide-arrangement-locators.png)
+*The menu of the ruler adds locators, tempo points and time signatures.*
 
 ### Tempo map and time signature changes
 
@@ -1748,6 +1873,9 @@ tempo points, the time signature changes and the locators. The Session view does
   clip editor of a timeline clip shows the bar lines of each time signature
   and snaps to them. A slot clip uses the time signature of the project.
 
+![The tempo lane with a ramp](images/guide-arrangement-tempo.png)
+*The tempo lane under the ruler has a ramp between two points.*
+
 ### Capture MIDI
 
 Select a MIDI track and play while the transport runs, with no recording. It
@@ -1758,6 +1886,9 @@ last note. With the loop on, the last pass of the loop goes into the clip.
 The clips get the names "Capture 1", "Capture 2" and so on. A message at the
 bottom right names the clip and its place, for example "Clip 'Capture 3' on
 Lead at bar 9". Click "Open" in the message to open the clip in the editor.
+
+![A captured clip and its message](images/guide-arrangement-capture.png)
+*The clip "Capture 1" on the track "Chords", and the message with "Open".*
 
 To put the notes into a slot instead, right-click an empty slot of the track
 and select "Capture MIDI here". The slot gets a looped clip of whole bars.
@@ -1774,6 +1905,9 @@ and select "Capture MIDI here". The slot gets a looped clip of whole bars.
   notes in the editor do not change. "No groove" removes it. The clip keeps
   a copy of the groove: a later change of the pool does not change the clip.
 
+![The groove pool with the factory grooves](images/guide-arrangement-groove.png)
+*The groove pool. "Add a factory groove" is open.*
+
 ### Audio clip edits
 
 Select an audio clip in the Arrangement view. The bar above the timeline shows
@@ -1783,6 +1917,9 @@ the clip menu (Split, Duplicate, Delete, Loop) and the warp of the clip: "W
 Ctrl+Shift+W, to open the clip panel in the Clip tab. The hover text of a clip
 (in the Arrangement view and of a slot in the Session view) also gives the
 warp, and "render in progress" while the render for the tempo runs.
+
+![The clip panel and the warp view](images/guide-arrangement-clip-panel.png)
+*The clip panel at the left and the warp view of the clip at the right.*
 
 The clip panel at the left of the Clip tab has all settings of the clip with
 labels. The audio clip of a slot has the same panel, without the Quantize row:
@@ -1845,6 +1982,9 @@ the warp tempo. A looped clip shows the loop content as a blue brace in the
 ruler. With "Snap" on (the default), a moved marker goes to the nearest 1/16
 step of the ruler.
 
+![Warp markers in the warp view](images/features-warp.png)
+*The warp view with markers on the waveform.*
+
 1. Double-click near a transient to add a warp marker there.
 2. Drag the handle of a marker to another beat. The audio between the markers
    plays faster or slower.
@@ -1881,11 +2021,17 @@ While the clip plays, a green line shows the play position on the waveform.
   most 4 tracks resample at the same time. A track that resamples the master
   does not play it, so there is no feedback.
 
+![Three take lanes under a track](images/guide-arrangement-takes.png)
+*The track "Drums" has three take lanes.*
+
 ## 6. Mixer
 
 The Mixer view has three areas: "Tracks", "Shared effects (returns)" and
 "Master". The return tracks and the master keep their place while the tracks
 scroll. If there are many return tracks, their area scrolls too.
+
+![The Mixer view](images/features-mixer.png)
+*The Mixer view of a song with groups and returns.*
 
 **Width and scroll.** The tab bar has the controls while the Mixer shows:
 
@@ -1916,6 +2062,9 @@ All strips have the same parts in the same lines, from the top:
 | M, S, ● | Mute, solo and arm. A group track, a return track and the master have no ●. |
 | Fader and meter | The volume and the level. The two short marks at the fader are its 0 dB. Double-click the fader: 0 dB. The numbers at the right belong to the meter, from -48 dB to +6 dB. |
 | Values | The volume and the held peak in dB. The peak is red over 0 dB, and the meter then has a red mark at the top. A click on the peak clears it, a double-click clears the peaks of all channels. |
+
+![Five strips of the mixer](images/guide-mixer-strips.png)
+*The strips of a group and its tracks.*
 
 - A return track names the tracks that send to it ("from Snare, Amen"). When you
   select a return track or put the pointer on it, the sends that go to it get a
@@ -2002,6 +2151,9 @@ Right-click a track header or a mixer strip, then open **Routing**:
 | Monitor | When an audio track plays its input channels: In, Auto or Off. |
 | Crossfader | Put the track on side A or side B of the crossfader. |
 
+![The mixer with the routing rows](images/guide-mixer-routing.png)
+*The routing rows of the strips show the inputs and the outputs.*
+
 - A group track has no clips. The outputs of its tracks go into it, then
   through its device chain and its channel.
 - Mute of a group silences all its tracks. Solo of a group keeps all its
@@ -2032,6 +2184,9 @@ or after that track, and into the same group.
 | On the first half of a group track | The track goes before the group. It is not in the group. |
 | On a track without a group | The track goes out of its group. |
 | On the free area after the last track | The track goes to the end, out of its group. |
+
+![A track goes into a group](images/guide-mixer-group-drag.png)
+*A drag of the track "Bass" into the group "Drum bus".*
 
 For a place that does not show, hold the drag at the edge of the view: the tracks scroll.
 
@@ -2171,6 +2326,9 @@ The clip editor is the "Clip" tab of the detail area at the bottom of the
 window. It shows the notes of a MIDI clip, the step view of a clip on a drum
 track, the warp markers of an audio clip on the timeline, or the clip
 envelopes of a slot clip.
+
+![The piano roll of a MIDI clip](images/features-piano-roll.png)
+*The clip editor shows the notes and the velocities of a clip.*
 
 - Click the name of a clip (a slot or a timeline clip) to select it. The
   "Clip" tab shows the selected clip.
@@ -2329,6 +2487,9 @@ The "Transform" menu changes the selected notes, or all notes without a
 selection. Each change is one undo step. The tools with a value have a field
 next to them: set the value first, then click the tool.
 
+![The menu Transform](images/guide-clip-transform.png)
+*The "Transform" menu with its values.*
+
 | Tool              | Result                                                        |
 |-------------------|---------------------------------------------------------------|
 | Legato            | Each note ends at the start of the next note.                 |
@@ -2357,6 +2518,9 @@ Click "Generate…" (or right-click an empty place). The window fills the loop
 of the clip with new notes. If notes are selected, it fills the range of the
 selection. "Replace the notes in the range" removes the old notes there first.
 
+![The window Generate notes](images/guide-clip-generate.png)
+*The settings of the generator "Melody".*
+
 | Generator | Settings                                                           |
 |-----------|--------------------------------------------------------------------|
 | Rhythm    | Steps, hits and rotation of a Euclidean rhythm (the hits spread as evenly as possible on the steps), the note and the step length in ticks (240 is a 1/16 note). |
@@ -2368,6 +2532,9 @@ selection. "Replace the notes in the range" removes the old notes there first.
 
 Step input puts notes into the clip one grid step at a time while the
 transport stops.
+
+![The insert marker of the step input](images/guide-clip-step-input.png)
+*"Step" is on: the yellow area shows the step of the next note.*
 
 1. Select the track of the clip, or another MIDI track with your keyboard. If
    the keys play the track of the clip, only its notes go in. Else the notes of
@@ -2397,7 +2564,10 @@ The "…" menu has these operations of the clip:
   later notes one bar later or earlier. The clip gets one bar longer or
   shorter.
 
-To split a timeline clip, use the Arrangement view (phase 9). To make one clip
+![The menu with the clip operations](images/guide-clip-operations.png)
+*The "…" menu of the clip editor.*
+
+To split a timeline clip, use the Arrangement view. To make one clip
 of several timeline clips, use "Consolidate".
 
 ### Project scale
@@ -2406,6 +2576,9 @@ The project has one scale, or no scale. Set it in the transport bar (the
 button after the time signature: "Key" for no scale, "Key Am" for A minor,
 "Key D dor" for D dorian), or in the "Scale" menu of the piano roll. The piano roll, the
 tool "Scale step" and the generators use it.
+
+![The menu Scale of the clip editor](images/guide-clip-scale.png)
+*The menu of the scale A major in the clip editor.*
 
 ## 8. MIDI, instruments and recording
 
@@ -2459,6 +2632,9 @@ Each MIDI track has these MIDI settings (instrument box of the device panel, and
   A file with notes on two or more channels from 2 to 16 and a pitch bend on
   such a channel reads as MPE.
 
+![The MIDI settings of a track](images/guide-midi-routes.png)
+*A click on the line "In: …" opens the MIDI settings of the track.*
+
 Open more than one MIDI port in the MIDI window or in the Settings. A click
 on a port name opens or closes it. "Clock" sends the MIDI clock, start, stop
 and the song position to an output port. "Follow clock" makes Sounder follow
@@ -2492,6 +2668,9 @@ Settings → MIDI: "+ Add a controller", then select the protocol, the
 input port ("In") and the output port ("Out"). Do not also select these ports
 in "MIDI inputs". "Test" lights all lights for two seconds.
 
+![A controller in the MIDI settings](images/guide-midi-surfaces.png)
+*A new controller in Settings → MIDI. Select its ports.*
+
 A Mackie Control surface (MCU, or a surface in its MCU mode) shows 8 tracks:
 
 | Control               | Function                                                   |
@@ -2522,6 +2701,9 @@ for a clip that plays, orange flashes for a clip that stops, red pulses for a
 recording. When the surface closes, a Launchpad goes back to its own mode.
 
 The computer keyboard (on by default, see the MIDI window):
+
+![The Keys button in the status bar](images/guide-midi-keys.png)
+*The button "Keys" shows the scale, the octave, the velocity and the track.*
 
 | Keys                            | Function                                  |
 |---------------------------------|-------------------------------------------|
@@ -2565,6 +2747,9 @@ example "Record into 6 Bass, line 2 (4 bars)".
 To record into the arrangement from the Session view, click "● Record to the arrangement" in
 the toolbar or in the "Record ⏷" menu.
 
+![The menu of Record](images/guide-arrangement-record-menu.png)
+*The menu "Record ⏷" of the transport bar.*
+
 Recording into a clip slot:
 
 1. Click the word "Empty" in a slot of a MIDI track, then click "●" in the transport bar. Or press
@@ -2576,6 +2761,9 @@ Recording into a clip slot:
 3. Play notes. The slot shows the bar and the length: "● bar 2 / 4".
 4. The recording ends by itself at the length of the line. The new clip
    plays on in a loop without a gap.
+
+![A slot that records](images/guide-midi-record-slot.png)
+*The red slot records. It shows the bar and the length.*
 
 - **The line plays already:** the recording starts at the next pass of the line, so
   bar 1 of your take is bar 1 of the line. The slot shows the beats that are left.
@@ -2629,6 +2817,9 @@ values as MIDI on channel 1.
 ### Synth
 
 The synth is the built-in instrument of new MIDI tracks.
+
+![The panel of the synth](images/features-synth-v2.png)
+*The panel of the synth.*
 
 The instrument box of the synth has these rows:
 
@@ -2742,6 +2933,9 @@ knobs:
   Each "Mutate" is one undo step: Ctrl+Z goes back.
 - FM6 also has "Import .syx…" and "Export .syx…".
 
+![The preset browser of a synth](images/guide-synth-presets.png)
+*The preset browser with the categories and the search.*
+
 #### One window style for all synths
 
 The Sounder synth plugins use the same window style as Synth v2:
@@ -2843,6 +3037,9 @@ Synth v2, Supernova and Mono have the Mod kit: one modulation system that
 the Sounder synths share. The 16 slots of the Synth v2 matrix stay. In
 addition, the synth keeps a list of routes. The list has no slots: it holds
 up to 256 routes.
+
+![The modulation card of a knob](images/guide-synth-card.png)
+*LFO 1 moves the cutoff. The card sets the depth.*
 
 A route has:
 
@@ -3069,6 +3266,9 @@ the user table of that oscillator. An oscillator without a table gets a new
 table at the first edit. Each edit is one undo step (Ctrl+Z). The synth
 makes the band-limited copies again after each edit: notes that play stop.
 
+![The wavetable editor](images/guide-synth-waves.png)
+*The wavetable editor with a table from a formula.*
+
 - **Frame.** The arrows and the number select the frame that the canvas and
   the bars edit. A click on the 3D view selects a frame too. "Add" puts a
   sine frame after the frame, "Copy" puts a copy after it, "Remove" removes
@@ -3281,6 +3481,9 @@ The Route page shows the route as a graph. The sources (Osc 1 to 3, Sub,
 Noise, Ring) are on the left, then Filter 1 and Filter 2, the inserts FX 1 to
 FX 4 and Out.
 
+![The Route page of the synth](images/guide-synth-route.png)
+*The Route page with drawn links.*
+
 - **Link.** Drag from the dot on the right edge of a box (its output) to
   another box. The new link has the level 100 %. A link that exists keeps its
   level.
@@ -3302,7 +3505,7 @@ FX 4 and Out.
 Each change is one undo step ("Voice route"). Without links the page shows
 the links of the fixed flow, and the first change starts from them.
 
-Example (the stop condition of phase 106): drag Osc 1 → Filter 1, Filter 1
+Example: drag Osc 1 → Filter 1, Filter 1
 → FX 1, FX 1 → Filter 2, Filter 2 → Out, Osc 2 → FX 2 and FX 2 → Out. Remove
 the other links with a right-click on their levels. Set FX 1 to "Fold" and FX
 2 to "Comb".
@@ -3392,6 +3595,9 @@ The classic synth has the same preset header as the synth. Its envelope
 shapes have handles too: drag the points to change the times and the
 sustain.
 
+![The panel of the classic synth](images/guide-synth-classic.png)
+*The panel of the classic synth.*
+
 The classic synth is the synth of Sounder before version 4. Projects that use
 it keep it and sound the same. Right-click the instrument box → "Convert to
 the new synth" changes it into the synth with the same settings. The
@@ -3409,6 +3615,9 @@ oldest voice) after a 3 ms fade.
 Sampler parameters: Root, Tune, Attack, Decay, Sustain, Release, Volume. The
 sampler has 16 voices. The sample plays one time. A sample longer than the
 stream threshold is not accepted.
+
+![The panel of the sampler](images/guide-midi-sampler.png)
+*The panel of the sampler with one sample.*
 
 Sampler zones: one sampler can play many samples. Click "Load folder…" in the
 sampler box, or drop a folder from the file manager on its sample zone. The file
@@ -3452,6 +3661,9 @@ instrument with `miditrack patch` (or "Add instrument…"). Add the effect
 with `addfx <CHANNEL> patchfx` (or the effect menu). A new instrument plays
 the "Init" patch: a saw through a low pass with an envelope. A new effect
 lets its input through.
+
+![The graph of a Sounder Patch](images/features-patch.png)
+*The modules and the cables of a patch.*
 
 The device panel shows a Sounder Patch with three views. Click the buttons
 above the device:
@@ -3754,6 +3966,9 @@ notes go out through the MIDI output of the track ("Out" in the track routing).
 The sound of the synth comes back on the audio input: "Input" is the first
 channel (0 is channel 1), "Channels" is Mono or Stereo, "Gain" sets the level.
 
+![The panel of the external instrument](images/guide-midi-external.png)
+*The panel of the external instrument.*
+
 "Latency" is the delay of the hardware in milliseconds: Sounder delays the other
 tracks by it, so the synth plays in time. To measure it, connect a cable from
 the audio output to the input channels of the instrument and click "Measure":
@@ -3776,6 +3991,9 @@ The drum machine is a built-in instrument with 16 pads. Add it with
 a MIDI track with it ("Replace…" in the instrument box). The demo project has
 a drum machine track ("Drum machine") with clips in the scenes "Groove" and
 "Full".
+
+![The drum machine](images/features-drum-machine.png)
+*The pads and the pad editor of the drum machine.*
 
 Each pad has a MIDI note. The default notes follow the General MIDI drum map:
 pad 1 is C2 (note 36, the kick), pad 16 is D#3 (note 51). A pad plays a
@@ -3912,6 +4130,9 @@ click on "+ 4 bars" in an empty slot of the drum track (or "New clip"
 in the slot menu) makes an empty clip with the length of the line and opens it. "Steps" and "Piano
 roll" above the editor change the view. Both views edit the same notes.
 
+![The step view of a drum clip](images/features-step-view.png)
+*The step view of a drum clip.*
+
 The pads are on the left of the steps (pad 1 at the bottom left). Each pad
 shows its number and its name. A name that is too long ends with "…": the hover
 text gives the full name. A header row above the steps names the columns: "Row" (the pad names),
@@ -4023,6 +4244,9 @@ Each track, each return track and the master track has a device chain. The
 signal goes through the devices from left to right, before the channel
 (volume, pan, mute, solo). On a MIDI track, the MIDI effects come first,
 then the instrument, then the audio effects.
+
+![The device chain of the master](images/guide-effects-chain.png)
+*The device chain of the master track.*
 
 MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 
@@ -4172,6 +4396,9 @@ mixer strips of MIDI tracks, also have the MIDI activity mark.
 The EQ shows the sound on a picture, with a numbered handle for each point.
 It can have 8 points. A new EQ has 5 flat points.
 
+![The EQ](images/features-eq.png)
+*The EQ with its points and the spectrum.*
+
 | Action | Result |
 |--------|--------|
 | Double-click a free place of the picture, or click a "+" in the first row | Add a point. |
@@ -4207,6 +4434,9 @@ frequency limits. The hint of the handle gives the limits.
 #### Reverb
 
 The Reverb has five types. A new Reverb is a Hall with a decay of 2 s.
+
+![The reverb](images/features-reverb.png)
+*The two pictures of the reverb.*
 
 | Type | Sound |
 |------|-------|
@@ -4280,6 +4510,9 @@ differences: a change of Ping-pong while the sound plays has a fade of 10 ms, so
 has no click. After a stop, and in the tail of an export, a long echo now plays to
 its end: older versions cut it in the silence between two repeats.
 
+![The delay](images/features-delay.png)
+*The two pictures of the delay.*
+
 The left picture shows the repeats of a short sound. The left side is over the
 centre line, the right side is under it. Each repeat is a bar. A long bar is loud
 (0 to -60 dB, with the Mix). A weak color is a dull sound. The thin line at the start is
@@ -4337,6 +4570,9 @@ CPU in this time.
 The Distortion divides the sound into 1 to 4 bands and gives each band its
 own distortion. A new Distortion has 2 bands with a split at 150 Hz: the low
 band is clean, the high band has a soft drive.
+
+![The distortion](images/features-distortion.png)
+*The bands of the distortion.*
 
 | Action | Result |
 |--------|--------|
@@ -4511,6 +4747,9 @@ Move and copy devices with the mouse:
 A rack holds chains in parallel. All chains get the same input, and the
 rack adds their outputs. Three kinds:
 
+![A rack with chains](images/features-racks.png)
+*A rack with its macros and its chains.*
+
 | Rack               | Where                           | Chains                                    |
 |--------------------|---------------------------------|-------------------------------------------|
 | Audio effect rack  | Audio effects                   | Audio effects. The Mix knob fades from the input (0 %) to the chains (100 %). A rack without chains lets the input pass. |
@@ -4611,6 +4850,9 @@ The items are in the menu of the knobs of the devices and of the instrument. A
 knob of an instrument in a rack chain shows "New LFO on this knob" disabled:
 map the knob to a macro of the rack, then modulate the macro.
 
+![The modulation card of an effect knob](images/guide-effects-modulator.png)
+*A new LFO moves the cutoff of a filter. The card sets the depth.*
+
 Start from the modulator:
 
 - Click "Map" in the modulator box. A banner in the title row of the device
@@ -4670,6 +4912,9 @@ place in the chain. The audio goes through it with no change. The box shows:
 | True peak   | The highest peak since the reset, from a 4 times oversampled signal (dBTP). |
 | Range       | The loudness range (LRA) since the reset, in LU. |
 
+![The loudness meter](images/guide-effects-loudness.png)
+*The loudness meter with the preset "Streaming -14".*
+
 "Reset" starts the integrated value, the range and the true peak again. The
 presets set the target: "Streaming -14", "Broadcast -23", "Loud master -9".
 
@@ -4696,6 +4941,9 @@ device, or drag an audio file from the browser on it. "Samples → impulses" in
 the browser has the factory spaces as files. "Use the factory space" removes the
 file. The impulse can be 10 s long at most.
 
+![The convolution reverb](images/guide-effects-convolution.png)
+*The convolution reverb before a reverb on a return track.*
+
 Parameters: Space, Pre-delay (0 to 250 ms before the reverb), Dry and Wet. The
 device delays its output by 512 frames, and Sounder compensates it like the
 lookahead of a compressor. A change of the Space knob or of the file starts the
@@ -4714,9 +4962,15 @@ The instrument box of a MIDI track has two rows under its title:
   keys that play now are colored: the mouse key, and the computer keys while
   they play this track.
 
+![The keyboard of an instrument](images/guide-effects-play.png)
+*The held notes show on the small keyboard, next to the picture of the sound.*
+
 ### Plugin folders
 
 Settings → Plugins has two lists: "VST3 folders" and "CLAP folders".
+
+![The tab Plugins of the settings](images/guide-plugins-folders.png)
+*The two lists in Settings → Plugins.*
 
 1. Click "Add folder…" in the list of your plugin type and select the folder.
    You can also type the path (`~` is your home folder) and press Enter.
@@ -4823,6 +5077,9 @@ In the window:
 Many plugins have a panel of their own. Sounder shows it in a separate window
 over the main window. The title names the track and the plugin, for example
 "Drums · Parrot".
+
+![Sounder and the window of a plugin](images/readme-plugin-window.png)
+*The window of a VST3 plugin over the Sounder window.*
 
 - When you add a plugin, its window opens at once. To turn this off, clear
   "Open the window of a new plugin" in Settings → Plugins. A project that
@@ -4971,6 +5228,9 @@ More synth plugins come in the next versions (see the plan).
 Mono plays one note at a time. The signal goes from the oscillator mixer
 through the drive and the filter to the amplifier.
 
+![The panel of Mono](images/guide-synth-mono.png)
+*The panel of Mono with its sequencer lane at the bottom.*
+
 - **Oscillator mixer.** Set the level of each source:
   - "Saw". "Ultrasaw" adds two copies of the saw that move slowly against
     it. The sound becomes thick and moves. "Ultrasaw rate" sets the speed.
@@ -5043,6 +5303,9 @@ Supernova is a polyphonic synth of the virtual analog type. Its main sound
 is the supersaw: seven saws with a small detune against each other. The
 signal goes from the two oscillators through the filter to the amplifier,
 then through the chorus and the delay.
+
+![The panel of Supernova](images/features-supernova.png)
+*The panel of Supernova.*
 
 - **Oscillator 1.** "Osc 1 wave" selects the wave. "Osc 1 control 1" and
   "Osc 1 control 2" change it:
@@ -5141,6 +5404,9 @@ oscillator with its own envelope. A modulator changes the phase of the
 operator below it: this makes the harmonics. A carrier goes to the output.
 The algorithm sets which operators are modulators and which are carriers.
 
+![The panel of FM6](images/guide-synth-fm6.png)
+*The panel of FM6 with the operators and the matrix.*
+
 - **Algorithm.** "Algorithm" has 32 steps. The step name shows the routing:
   "2>1" means operator 2 modulates operator 1, "6>5>4>3" is a chain, "fb6"
   is the feedback of operator 6 to itself, and "fb4>6" (algorithm 4) is a
@@ -5232,6 +5498,9 @@ Workstation is a sample-based synth. Its sounds come from multisamples:
 recordings of an instrument at different keys (and for the piano, at two
 velocities), and synthesized sounds. A program plays one or two multisamples
 through a filter and envelopes. A combi plays up to 8 programs together.
+
+![The panel of Workstation](images/guide-synth-workstation.png)
+*The panel of Workstation with the programs and the zone map.*
 
 **Multisamples.** "Osc 1 sample" and "Osc 2 sample" have 20 steps: Piano,
 Strings, Cello, Trumpet, Horn, Flute, Harp, Marimba, Glockenspiel, Organ,
@@ -5363,6 +5632,9 @@ the pan, the mute, a send, a parameter of an effect device on the track, or a
 parameter of the instrument. A parameter that changes the latency (the
 lookahead of the compressor) has no automation.
 
+![Automation lanes in the Arrangement view](images/features-automation.png)
+*Automation lanes under the clips of the tracks.*
+
 Add automation, for example a fade of the volume:
 
 1. In the Arrangement view, right-click a track header and click "Add automation…". The
@@ -5387,6 +5659,9 @@ The window "Add automation" finds each parameter of the track:
   goes to the lane.
 - A frozen track has only the mixer part. The effects in drum pad chains have no automation. The
   window tells you when this is so, and when the Session plays, because lanes do not play then.
+
+![The window Add automation](images/guide-automation-add.png)
+*The text "cut" finds the cutoff parameters.*
 
 From a knob: right-click a knob, a fader or a send in any view, "Add automation". Sounder opens the
 Arrangement at the new lane. "Show automation" goes to the lane that exists. A knob that cannot have
@@ -5441,6 +5716,9 @@ Arrangement lanes (Arrangement view):
 - The lanes play while the arrangement plays. While the Session grid plays, no
   lane plays, also not on the returns and the master: see [What plays](#what-plays).
 
+![The shapes for a range of an automation lane](images/guide-automation-shape.png)
+*The menu "Shape" for a time range on the volume lane of the track "Hats".*
+
 Clip envelopes (clip editor of a slot or of a timeline clip):
 
 - Click the button after "Clip envelope" to find the parameter. The window is the same as for
@@ -5456,6 +5734,9 @@ Clip envelopes (clip editor of a slot or of a timeline clip):
   track. After the end of a timeline clip, the lanes of the track play again.
 - Click "Envelope" in the clip header to show the clip envelopes of a timeline
   clip: under the notes of a MIDI clip, under the warp view of an audio clip.
+
+![A clip envelope under the notes](images/guide-automation-envelope.png)
+*The clip envelope of the cutoff under the notes of a clip.*
 
 Override:
 
@@ -5522,6 +5803,9 @@ it in a text editor.
   A crash during a save never damages the project file.
 
 The File menu (in the window) and the shortcuts:
+
+![The File menu](images/guide-project-file-menu.png)
+*The File menu.*
 
 | Item                | Shortcut     | Function |
 |---------------------|--------------|----------|
@@ -5605,6 +5889,9 @@ Templates:
   folder.
 
 Export:
+
+![The window Export](images/features-export.png)
+*The export window with its settings.*
 
 - The export renders offline, through its own engine, faster than real time
   (about 20 times for the demo). It does not use the audio device and does
@@ -5741,6 +6028,9 @@ Tab "Plugins": the VST3 folders, the CLAP folders and the plugin scan. See
 [Plugin folders](#plugin-folders).
 
 Tab "Appearance":
+
+![The tab Appearance of the settings](images/guide-settings-appearance.png)
+*The tab "Appearance" with the three themes.*
 
 | Setting                  | Function                                                       |
 |--------------------------|----------------------------------------------------------------|
@@ -5896,6 +6186,9 @@ Real-time priority:
 - In the console, `cpu` shows the same values, and for each device its load,
   its output peak and the gain reduction.
 
+![The window Make the song lighter](images/guide-settings-cpu.png)
+*A click on "Fix…" shows the tracks with the largest load.*
+
 ## 13. Keyboard shortcuts
 
 Press F1 (or click "Help" in the status bar) to see this list in the window.
@@ -5909,6 +6202,9 @@ Help, Messages, Settings, Undo history, Notes, Mappings and MIDI. After a click 
 the views, Escape goes to the views again.
 "Ctrl" is "Cmd" on macOS. The shortcuts do not work while a text field has
 the focus. Ctrl+Shift+N also works there.
+
+![The Help window](images/guide-help.png)
+*The Help window with the groups and the search.*
 
 | Keys           | Function                                         |
 |----------------|--------------------------------------------------|
@@ -6037,6 +6333,23 @@ Start Sounder with `--console` to use text commands instead of the window.
 
 When Sounder starts, the transport is stopped at bar 1. The metronome is on.
 The test tone is off. Type these commands in the console.
+
+Example: the answers of the console to the commands `tempo 128`, `pos`, `scenes`, `undo` and
+`quit`, with the demo project:
+
+```text
+Type `help` to see the commands.
+Position:  1.1.000 (stopped)
+Tempo:     128 BPM, 4/4
+Loop:      1.1.000 to 20.1.000 (on)
+Metronome: off
+Selected scene: 1. Playing: none. Queued: none.
+1   Intro             bars 4 auto   tempo -         sig -     follow -
+2   Groove            bars 4 auto   tempo -         sig -     follow -
+3   Full              bars 4 auto   tempo -         sig -     follow -
+Undo: Tempo.
+The project has unsaved changes. Type `save`, or `quit` again to stop without a save.
+```
 
 Transport:
 
@@ -6395,6 +6708,9 @@ Other:
 
 ### Transport
 
+![The transport bar](images/guide-window-transport.png)
+*The transport bar. The Session grid plays.*
+
 - The metronome clicks on each beat. The first beat of a bar has a higher and
   louder click.
 - The beat is the note value of the time signature denominator. In 6/8, the
@@ -6423,6 +6739,9 @@ Other:
 | The settings file has an error. | Sounder starts with the default settings and writes a warning to the log. Change a setting in the Settings window to write a new file. |
 | An agent cannot connect to Sounder. | Settings → Agents shows the state of the server. "Cannot use the port" means that another program uses the port: set another port. Check the token in the agent configuration. |
 | An agent gets "does not let agents use". | The file is outside the allowed folders. Save the project first, or allow the folder (Settings → Agents, or `--allow-path`). |
+
+![The window Missing files](images/guide-trouble-missing.png)
+*A sample of the project is missing. Its clip shows "file is missing".*
 
 ### Logs
 
@@ -6467,6 +6786,9 @@ in the window.
 
 **With the window.** You see what the agent does, and you can undo it.
 
+![The tab Agents of the settings](images/mcp-settings.png)
+*Settings → Agents with the MCP server.*
+
 1. Open Settings → Agents.
 2. Select "Allow MCP connections". Sounder makes a token and starts a server
    on `http://127.0.0.1:7343/mcp`. The server accepts connections only from
@@ -6486,6 +6808,9 @@ token. "New token" disconnects all agents that have the old token.
 The status bar shows the agent while the server runs, for example "● Agent ·
 3 calls". The text is white for one second after each call.
 Click it, or press Ctrl+Shift+G, to open the agent panel at the right side:
+
+![The agent panel](images/mcp-agent-panel.png)
+*The agent panel with the calls of an agent.*
 
 - The first line shows the agent program and the time of its last call.
 - "Pause agent" blocks new tool calls. The agent gets the message that you
@@ -6756,9 +7081,15 @@ and calls no AI model itself.
    and the finished tasks of a project go to `Agent/tasks.jsonl` in the
    project folder.
 
+![The form Ask the agent](images/guide-agent-ask.png)
+*A task for the track "Bass".*
+
 Keep or throw away a proposal before you edit the same project: after your
 own edit, A and B are no longer two undo states, and Undo removes the steps
 one by one.
+
+![A proposal of an agent](images/mcp-proposal.png)
+*A proposal of an agent. Keep it or throw it away.*
 
 ### Test Sounder with Claude Code
 

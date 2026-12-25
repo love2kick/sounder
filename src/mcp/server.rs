@@ -59,6 +59,22 @@ const TASKS_URI: &str = "sounder://tasks";
 /// The user guide, for the guide resource.
 const USER_GUIDE: &str = include_str!("../../docs/user-guide.md");
 
+/// Give a guide without its pictures: an agent cannot open them. A picture is one
+/// line, and the line after it is its caption in `*…*`.
+fn without_pictures(guide: &str) -> String {
+    let mut text = String::with_capacity(guide.len());
+    let mut lines = guide.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if !line.starts_with("![") {
+            text.push_str(line);
+            continue;
+        }
+        lines.next_if(|caption| caption.starts_with('*') && caption.trim_end().ends_with('*'));
+        lines.next_if(|empty| empty.trim().is_empty());
+    }
+    text
+}
+
 /// The prompts: name, description and text.
 const PROMPTS: [(&str, &str, &str); 3] = [
     (
@@ -270,7 +286,7 @@ impl ServerHandler for SounderServer {
     ) -> Result<ReadResourceResponse, ErrorData> {
         let text = match request.uri.as_str() {
             CONSOLE_HELP_URI => crate::console::HELP.to_owned(),
-            GUIDE_URI => USER_GUIDE.to_owned(),
+            GUIDE_URI => without_pictures(USER_GUIDE),
             uri @ (PROJECT_URI | TASKS_URI) => match self
                 .call(
                     if uri == TASKS_URI {
@@ -601,6 +617,24 @@ fn getrandom(bytes: &mut [u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_guide_of_agents_has_no_pictures() {
+        let guide = "Text.\n\n![A view](images/a.png)\n*The view.*\n\n- List\n*x* text\n";
+        assert_eq!(without_pictures(guide), "Text.\n\n- List\n*x* text\n");
+        let text = without_pictures(USER_GUIDE);
+        assert!(USER_GUIDE.contains("](images/") && !text.contains("](images/"));
+        let captions = |text: &str| {
+            text.lines()
+                .filter(|l| l.starts_with('*') && l.ends_with(".*"))
+                .count()
+        };
+        assert_eq!(captions(&text), 0);
+        assert_eq!(
+            text.matches("\n#").count(),
+            USER_GUIDE.matches("\n#").count()
+        );
+    }
 
     #[test]
     fn token_check() {

@@ -1,0 +1,358 @@
+//! The pictures of the sections from "Effects and plugins" to the end of the guide.
+
+use sounder_model::AutomationTarget;
+
+use super::*;
+
+const SYNTH: (f32, f32) = (1160.0, 570.0);
+
+pub(super) const PICTURES: &[Picture] = &[
+    Picture::new(
+        "guide-effects-chain",
+        Song::Neon,
+        (1300.0, 700.0),
+        1.25,
+        View::Arrangement,
+        |w| {
+            show_master(w);
+            play_from(w, 25, 2.0);
+            content(w, view_area(w))
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-modulator",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Arrangement,
+        |w| {
+            open_devices(w, "Amen");
+            // The button of the device in the overview goes to its box.
+            go_to_box(w, "● Filter");
+            let knob = text_rect(w, "Cutoff").center_bottom() + vec2(0.0, 22.0);
+            open_menu(w, knob, &["New LFO on this knob"]);
+            play_from(w, 57, 1.0);
+            let card = popups(w);
+            let end = text_rect(w, "Resonance").bottom() + 60.0;
+            view_area(w).with_min_x(card.left() - 20.0).with_max_y(end)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-loudness",
+        Song::Neon,
+        VIEW,
+        1.5,
+        View::Mixer,
+        |w| {
+            add_effect(
+                w,
+                ChannelTarget::Master,
+                DeviceKind::Loudness,
+                "Streaming -14",
+            );
+            show_master(w);
+            play_from(w, 30, 6.0);
+            go_to_box(w, "● Loudness meter");
+            let title = text_rect(w, "Loudness meter").left_top();
+            Rect::from_min_size(title - vec2(62.0, 16.0), vec2(582.0, 190.0))
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-convolution",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let reverb = controller(w).project().returns()[0].id;
+            let channel = ChannelTarget::Return(reverb);
+            let choice = DeviceChoice::Builtin(DeviceKind::Convolution);
+            let live_song = controller_mut(w);
+            live_song.insert_device(channel, Some(0), &choice).unwrap();
+            show_channel(w, channel);
+            view_area(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-play",
+        Song::Neon,
+        SYNTH,
+        1.75,
+        View::Arrangement,
+        |w| {
+            let id = open_devices(w, "Bass");
+            play_notes(w, id);
+            view_area(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-plugins-folders",
+        Song::Demo,
+        VIEW,
+        1.75,
+        View::Arrangement,
+        |w| {
+            w.state_mut().settings.open = true;
+            w.state_mut().settings.tab = settings::Tab::Plugins;
+            live(w, 0.6);
+            top(window_area(w, "Settings"), 270.0)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-synth-mono",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Arrangement,
+        |w| {
+            open_devices(w, "Mono arp");
+            play_from(w, 25, 2.0);
+            view_area(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-synth-fm6",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Arrangement,
+        |w| {
+            open_devices(w, "FM bells");
+            play_from(w, 57, 2.0);
+            view_area(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-synth-workstation",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Arrangement,
+        |w| {
+            open_devices(w, "Piano");
+            play_from(w, 57, 2.0);
+            view_area(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-automation-add",
+        Song::Neon,
+        VIEW,
+        1.5,
+        View::Arrangement,
+        |w| {
+            select(w, "Hook");
+            press_key(w, Key::A, Modifiers::COMMAND | Modifiers::ALT);
+            live(w, 0.3);
+            type_text(w, "cut");
+            live(w, 0.3);
+            automation_chooser::chooser(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-automation-shape",
+        Song::Neon,
+        VIEW,
+        1.5,
+        View::Arrangement,
+        |w| {
+            let id = track(w, "Hats");
+            let owner = sounder_model::AutomationOwner::Track(id);
+            controller_mut(w)
+                .add_automation_lane(owner, AutomationTarget::Volume)
+                .unwrap();
+            w.state_mut()
+                .arrangement
+                .reveal_lane(owner, AutomationTarget::Volume);
+            live(w, 0.4);
+            let id = track(w, "Hats");
+            for (bar, level) in [(57.0, -7.0), (65.0, -16.0), (73.0, -2.0), (89.0, -7.0)] {
+                let target = AutomationTarget::Volume;
+                controller_mut(w)
+                    .add_automation_point(owner, target, (bar - 1.0) * 3840.0, level)
+                    .unwrap();
+            }
+            live(w, 0.2);
+            let (from, to) = (lane_place(w, id, 57.0), lane_place(w, id, 73.0));
+            play(w, ui_driver::drag_events(from, to, Modifiers::SHIFT));
+            open_menu(w, from.lerp(to, 0.4), &["Shape"]);
+            view_area(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-automation-envelope",
+        Song::Demo,
+        VIEW,
+        1.5,
+        View::Session,
+        |w| {
+            let clip = ClipRef::Slot(select(w, "Chords"), 2);
+            w.state_mut().editor.open(clip);
+            w.state_mut().tabs.set_active(tabs::clip_tab(clip), false);
+            live(w, 0.3);
+            pick(w, "Envelope");
+            view_area(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-project-file-menu",
+        Song::Neon,
+        VIEW,
+        1.5,
+        View::Arrangement,
+        |w| {
+            click_exact(w, "File");
+            live(w, 0.3);
+            around(&[popups(w), rects_of(w, "View")[0]], 12.0)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-settings-appearance",
+        Song::Demo,
+        VIEW,
+        1.5,
+        View::Session,
+        |w| {
+            w.state_mut().settings.open = true;
+            w.state_mut().settings.tab = settings::Tab::Appearance;
+            live(w, 0.5);
+            window_area(w, "Settings")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-settings-cpu",
+        Song::Neon,
+        VIEW,
+        1.75,
+        View::Arrangement,
+        |w| {
+            load_engine(w, 1.26);
+            let now = Instant::now();
+            for (name, load) in [("Hook", 0.42), ("Saw layer", 0.31), ("Piano", 0.18)] {
+                let id = track(w, name);
+                for ms in [0, 500, 1_000, 1_500, 2_000] {
+                    let time = now + Duration::from_millis(ms);
+                    controller_mut(w).cpu_load_mut().add_track(id, load, time);
+                }
+            }
+            frames(w, 2);
+            click_label(w, "Overloaded 126 %");
+            frames(w, 3);
+            let title =
+                Rect::from_center_size(popups(w).center_top() - vec2(0.0, 20.0), vec2(60.0, 20.0));
+            let last = text_rect(w, "■ Stop all sound").bottom() + 12.0;
+            around(&[popups(w), title], 14.0).with_max_y(last)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-help",
+        Song::Neon,
+        (1300.0, 760.0),
+        1.25,
+        View::Arrangement,
+        |w| {
+            press_key(w, Key::F1, Modifiers::NONE);
+            live(w, 0.3);
+            window_area(w, "Help")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-trouble-missing",
+        Song::Empty,
+        VIEW,
+        1.5,
+        View::Arrangement,
+        |w| {
+            open_with_missing_file(w);
+            let clip = text_rect(w, "file is missing");
+            around(&[window_area(w, "Missing files"), clip], 40.0)
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-agent-ask",
+        Song::Neon,
+        (1500.0, 840.0),
+        1.5,
+        View::Arrangement,
+        |w| {
+            open_menu(w, header_place(w, "Bass"), &["Ask the agent…"]);
+            let field = text_rect(w, "For example: master");
+            click_at(w, field.center(), Modifiers::NONE);
+            type_text(w, "Make the bass 2 dB quieter in the breakdown");
+            live(w, 0.3);
+            let title = text_rect(w, "Ask the agent");
+            let right = full(w).right();
+            Rect::from_x_y_ranges(
+                title.left() - 14.0..=right,
+                title.top() - 14.0..=title.top() + 162.0,
+            )
+        },
+    )
+    .with(wide),
+];
+
+/// Show the device chain of `channel` as a tab.
+fn show_channel(harness: &mut Window, channel: ChannelTarget) {
+    let app = harness.state_mut();
+    app.devices.show_channel(channel);
+    app.tabs.set_active(ViewTab::Devices(channel), false);
+    live(harness, 0.4);
+}
+
+fn show_master(harness: &mut Window) {
+    show_channel(harness, ChannelTarget::Master);
+}
+
+/// Open a copy of the demo with a sample on a disk that is not there.
+fn open_with_missing_file(harness: &mut Window) {
+    let demo = crate::demo::find_dir().unwrap();
+    let text = std::fs::read_to_string(demo.join(crate::demo::PROJECT_FILE)).unwrap();
+    let text = text
+        .replace(
+            "audio/drums_main_120.wav",
+            "/media/samples/drums_main_120.wav",
+        )
+        .replace("\"audio/", &format!("\"{}/audio/", demo.display()));
+    let folder = sounder_test_dir::TestDir::new("missing_picture");
+    let file = folder.join("Song.sounder");
+    std::fs::write(&file, text).unwrap();
+    controller_mut(harness)
+        .open_template(&file, "Song")
+        .unwrap();
+    live(harness, 1.5);
+}
+
+/// The place of the bar `bar` in the automation lane under the track `id`.
+fn lane_place(harness: &Window, id: TrackId, bar: f64) -> Pos2 {
+    let row = harness
+        .state()
+        .arrangement
+        .row_rect(id)
+        .expect("the track shows");
+    let x = row_point(harness, id, (bar - 1.0) * 3840.0).x;
+    Pos2::new(x, row.bottom() + 20.0)
+}
+
+/// Click a device in the overview over the chain: the chain scrolls to its box.
+fn go_to_box(harness: &mut Window, name: &str) {
+    let chip = text_rect(harness, name).center();
+    click_at(harness, chip, Modifiers::NONE);
+    live(harness, 0.5);
+}
