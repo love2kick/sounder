@@ -540,6 +540,42 @@ current state. Edits in gray and italics are redo steps.
   [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)).
 - The history has at most 200 steps. Opening a project clears it.
 
+### Notes
+
+Write an idea down in a few seconds and go on with the work. After a break, see what is open.
+
+1. Press Ctrl+Shift+N at any time. A small field opens at the top right. It shows the place of
+   your work, for example "At bar 33 · 5 Bass": the bar that plays (else the start marker, or the
+   place where you stopped the song) and the selected track.
+2. Type the idea and press Enter. The field closes, and the keys go back to where they were. A
+   song that plays goes on.
+
+- Ctrl+Enter saves the note without the place. Esc closes the field without a note.
+- In the Session view, a note has no bar while the clips play: the clips have no place in the song.
+
+The button "Notes · 3" at the right end of the top bar shows the number of open notes. Click it, or
+press F3, to open the window "Notes". The open notes come first, then the done notes with a line
+through the text. "agent" marks the notes of an AI agent.
+
+| Keys                      | Function                                     |
+|---------------------------|----------------------------------------------|
+| Up, Down                  | Select a note.                               |
+| Space                     | Set the note to done, or to open again.      |
+| Enter                     | Go to the place of the note. A click on the place does the same. |
+| Shift+Enter, double-click | Edit the text. Enter keeps it, Esc leaves the old text. |
+| Delete                    | Remove the note. "Undo" in the message brings it back. |
+| Esc                       | Close the window.                            |
+
+- The place selects the track. While the song does not play, the play position goes to the bar. The
+  Arrangement scrolls to the bar and the track. The view does not change.
+- The field "Add a note…" at the bottom adds more notes. "Remove the done notes" removes them all.
+- The top of the window shows "Last work": the names of the last 5 edits before the last save, the
+  newest first. Settings → General → "Show the last work in Notes" turns this line off.
+- When you open a project with open notes, the message tells their number: "3 open notes".
+- The notes are in the project file, also in its copies and versions. A template has no notes. The
+  limit is 200 notes, each with at most 500 characters.
+- Undo and redo change no note: an idea stays when you take music back.
+
 ### Mappings: MIDI learn and key map
 
 Sounder connects MIDI controllers and computer keys to controls:
@@ -5379,7 +5415,7 @@ it in a text editor.
 - The file keeps the tracks, the timeline clips, the clip slots, the scenes,
   the MIDI clips, the devices, the automation, the mixer and the transport
   settings (tempo, time signature, loop, metronome, launch grid, warp).
-- The file also keeps the MIDI learn connections and the key mappings.
+- The file also keeps the MIDI learn connections, the key mappings and the [notes](#notes).
 - The file does not keep the audio, the undo history or the play position.
 - Each audio clip and each drum or sampler sample keeps the path of its
   file. A file in the project folder (or in a folder below it) gets a
@@ -5682,6 +5718,7 @@ Tab "General":
 | Space starts at          | "Start marker ▶" (default): Space and "Play" start at the mark in the ruler. "Play position": they continue from the last stop. See [Start marker](#start-marker). |
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
 | Browser                  | "Mark the heard sounds" (on by default): a "✓" at each row of the browser that you heard in this run. |
+| Notes                    | "Show the last work in Notes" (on by default): the window "Notes" (F3) shows the last 5 edits before the last save. |
 
 - A change of the output device, the block size, the sample rate or the
   worker threads starts the audio output again. The transport continues at
@@ -5778,10 +5815,10 @@ console commands. Type words into "Search" to filter the lists. Click the keys
 of a global shortcut to run it. Press Ctrl+Shift+P to find any command by its
 name (see [Command palette](#command-palette)).
 Escape closes the floating window that opened last or that got the last click:
-Help, Messages, Settings, Undo history, Mappings and MIDI. After a click in
+Help, Messages, Settings, Undo history, Notes, Mappings and MIDI. After a click in
 the views, Escape goes to the views again.
 "Ctrl" is "Cmd" on macOS. The shortcuts do not work while a text field has
-the focus.
+the focus. Ctrl+Shift+N also works there.
 
 | Keys           | Function                                         |
 |----------------|--------------------------------------------------|
@@ -5833,6 +5870,8 @@ the focus.
 | Ctrl+H         | Open the undo history.                           |
 | Ctrl+Shift+G   | Show or hide the agent panel.                    |
 | F2             | Show or hide the info view.                      |
+| Ctrl+Shift+N   | Park an idea: write a note with the place of your work (see [Notes](#notes)). |
+| F3             | Open or close the window "Notes".                |
 | Esc            | Stop the wait of MIDI learn or of a key mapping. |
 | Delete         | Remove the selected device (see [Effects and plugins](#9-effects-and-plugins)). Else remove the selected track: in the Arrangement view only when no clip, time range, section or automation point is selected, in the Session view only when no slot is selected. |
 | Ctrl+D, Ctrl+C, Ctrl+V | With a selected device: duplicate, copy, paste the device. |
@@ -6195,6 +6234,10 @@ Project:
 | Command                    | Function                                                  |
 |----------------------------|-----------------------------------------------------------|
 | `project`                  | Show the project file and tell if there are unsaved changes. |
+| `note <TEXT>`              | Park an idea: add a text note. With numbers only (`note 60 100`), it plays a note. |
+| `notes`                    | Show the text notes with their numbers, and the last work. |
+| `notedone <N>`             | Set text note N to done.                                  |
+| `notedel <N>`              | Remove text note N.                                       |
 | `save`, `save <PATH>`      | Save the project, or save it to a new file. The path can have spaces. |
 | `open <PATH>`              | Open a project file.                                      |
 | `new`                      | Start a new project: from the template `Default` if it exists, else empty. |
@@ -6390,6 +6433,7 @@ during the call. The description of each tool names the main fields of
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. `in_order: true` plays the scenes in order, from `scene` on, and `in_order: false` ends the order. A launch makes the arrangement silent on all tracks. `transport` with `play` plays the arrangement again. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |
 | `candidates` | Show (`list`), `add`, `remove` or `clear` the candidates of the browser: `paths` of files in the allowed folders, or browser `keys`, at most 32. The person compares them with Shift+Right. It changes no project and makes no undo step. `in_browser` is false for a file outside the folders of the browser: it shows no row there. |
+| `notes` | Show (`list`), `add` (`text`, `bar`, `track`), set to `done` or `remove` the text notes of the project (`note` is the number). They are not MIDI notes. Ask an agent to leave the findings of `mix_audit` as notes, then work through the list (F3). The tool makes no undo step. An agent cannot remove your open notes. |
 | `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`, `50 %`). For an amount, the texts `50 %`, `50` and `0.5` are 50 %, and a number is the part (0.5). `idle` tells why a parameter does nothing now, for example of a Distortion band that does not run. For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
 | `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |
 | `clip_stretch` | Stretch a timeline clip with its content by `factor` (0.5 is half as long). An audio clip without warp gets warp (`warp_turned_on`). |
@@ -6629,7 +6673,7 @@ a request in words to a project that plays.
    ```
 
 3. Start Claude Code in an empty folder and type `/mcp`. Make sure that
-   `sounder` shows as connected with 84 tools.
+   `sounder` shows as connected with 85 tools.
 4. Ask: "Make a 4-bar song at 100 BPM in A minor with drums, a bass line and
    chords. Render it and tell me the loudness."
 5. Make sure that the agent calls `scale_set`, `track_add`, `clip_create`,

@@ -44,6 +44,7 @@ mod lines;
 mod mixer;
 mod mixer_width;
 mod names;
+mod notes;
 mod notes_editor;
 mod pad_editor;
 mod pad_handles;
@@ -6736,7 +6737,7 @@ fn the_fix_popup_freezes_a_heavy_track() {
     click_label(&mut harness, "Overloaded 126 %");
     frames(&mut harness, 3);
     let popup = |h: &Harness<'static, SounderApp>, name: &str| {
-        let area = Rect::from_min_max(Pos2::new(SIZE.x - 360.0, 30.0), Pos2::new(SIZE.x, 300.0));
+        let area = Rect::from_min_max(Pos2::new(SIZE.x - 480.0, 30.0), Pos2::new(SIZE.x, 300.0));
         let texts = texts_in(h, area);
         texts
             .into_iter()

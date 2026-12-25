@@ -652,6 +652,11 @@ impl Controller {
         if self.project.revision() != tried.base.project.revision() {
             self.history
                 .record(&tried.texts.0, None, &tried.base.project);
+            if tried.adds {
+                // The number of the new track can be that of a track whose add was undone.
+                self.forget_note_tracks(&[tried.track]);
+            }
+            self.notes_after_step();
             self.person_edit();
             self.project.touch();
         }

@@ -155,6 +155,12 @@ impl History {
             .map(|step| &mut step.project)
     }
 
+    /// All stored project states, to read.
+    pub fn states(&self) -> impl Iterator<Item = &Project> {
+        let steps = self.undo.iter().chain(self.redo.iter());
+        steps.map(|step| &step.project)
+    }
+
     /// The number of undo steps.
     pub fn len(&self) -> usize {
         self.undo.len()

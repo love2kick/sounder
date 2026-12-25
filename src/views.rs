@@ -90,6 +90,29 @@ pub fn print_session(controller: &Controller) {
     }
 }
 
+/// Print the text notes of the project with their numbers, and the last work.
+pub fn print_text_notes(controller: &Controller) {
+    if let Some(last) = controller.last_edits() {
+        say!("{}", crate::project_io::last_work_text(last));
+    }
+    let notes = controller.notes();
+    if notes.is_empty() {
+        say!("No notes. `note <TEXT>` parks an idea.");
+    }
+    for note in notes {
+        let mark = if note.done { "x" } else { " " };
+        let place = controller.note_place_text(controller.place_of_note(note), true);
+        let agent = if note.by_agent { "agent" } else { "" };
+        let mut end = String::new();
+        for part in [place.as_str(), agent] {
+            if !part.is_empty() {
+                end.push_str(&format!(" · {part}"));
+            }
+        }
+        say!("  {:>3} [{mark}] {}{end}", note.id, note.text);
+    }
+}
+
 /// Show the scenes with their settings, and the clip launch settings that
 /// are not the defaults.
 pub fn print_scenes(controller: &Controller) {

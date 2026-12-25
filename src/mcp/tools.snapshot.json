@@ -965,6 +965,87 @@
     }
   },
   {
+    "name": "notes",
+    "description": "Show or change the text notes of the project: at most 200 ideas and open points of the person and of agents (not MIDI notes: see `notes_read`). Read them at the start of the work on a song. Use `add` to leave a finding that you do not fix now, for example \"the bass covers the kick\", with its `bar` and `track`. A note makes no undo step, and an undo changes no note. `done` sets a note to done. You cannot remove an open note of the person. `last_edits` has the names of the last edits before the last save. Answer `result`: `items` (list of `note`, `text`, `done`, `bar`, `track`, `by_agent`), `added`, `last_edits`.",
+    "inputSchema": {
+      "$defs": {
+        "NotesAction": {
+          "description": "What `notes` does.",
+          "oneOf": [
+            {
+              "const": "list",
+              "description": "Show the notes.",
+              "type": "string"
+            },
+            {
+              "const": "add",
+              "description": "Add a note.",
+              "type": "string"
+            },
+            {
+              "const": "done",
+              "description": "Set a note to done.",
+              "type": "string"
+            },
+            {
+              "const": "remove",
+              "description": "Remove a note.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `notes`.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/NotesAction",
+          "description": "`list`, `add`, `done` or `remove`."
+        },
+        "bar": {
+          "description": "For `add`: the bar of the song that the note is about, from 1.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "For `done` and `remove`: the number of the note.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "For `add`: the text, at most 500 characters. Line breaks become spaces.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "For `add`: the track that the note is about.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "NotesArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "device_add",
     "description": "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20). A preset for another instrument goes to a new track: `preset` names the new track and the changes from the start values, and `note` tells it. Answer `result`: `new_devices` (list of `device`, `name`), `new_tracks`, `preset`, `note`.",
     "inputSchema": {

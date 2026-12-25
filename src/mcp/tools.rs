@@ -324,6 +324,36 @@ pub struct CandidatesArgs {
     pub keys: Vec<String>,
 }
 
+/// What `notes` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotesAction {
+    /// Show the notes.
+    List,
+    /// Add a note.
+    Add,
+    /// Set a note to done.
+    Done,
+    /// Remove a note.
+    Remove,
+}
+
+/// The input of `notes`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotesArgs {
+    /// `list`, `add`, `done` or `remove`.
+    pub action: NotesAction,
+    /// For `add`: the text, at most 500 characters. Line breaks become spaces.
+    pub text: Option<String>,
+    /// For `add`: the bar of the song that the note is about, from 1.
+    pub bar: Option<u64>,
+    /// For `add`: the track that the note is about.
+    pub track: Option<u32>,
+    /// For `done` and `remove`: the number of the note.
+    pub note: Option<u32>,
+}
+
 /// The input of `device_add`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1537,7 +1567,7 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
 
 /// The main fields of the `result` of each tool that gives more than a
 /// summary text. Each answer is `{"summary", "result", "messages"}`.
-const ANSWER_FIELDS: [(&str, &str); 54] = [
+const ANSWER_FIELDS: [(&str, &str); 55] = [
     (
         "project_info",
         "`source`, `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`",
@@ -1569,6 +1599,10 @@ const ANSWER_FIELDS: [(&str, &str); 54] = [
     (
         "candidates",
         "`items` (list of `key`, `name`, `in_browser`), `limit`",
+    ),
+    (
+        "notes",
+        "`items` (list of `note`, `text`, `done`, `bar`, `track`, `by_agent`), `added`, `last_edits`",
     ),
     (
         "device_add",
@@ -1871,6 +1905,10 @@ pub fn definitions() -> Vec<Tool> {
         tool::<CandidatesArgs>(
             "candidates",
             "Show or change the candidates: at most 32 browser items that wait for a choice of the person. Use it when the person asks for a few sounds, for example \"five kicks that fit this bass\": add them here and do not choose for the person. In the browser of the window, the person hears them one after the other (Shift+Right) and keeps one. It changes no project and makes no undo step. `in_browser` is false for a file outside the folders of the browser: it shows no row there. The person can add the folder in the browser.",
+        ),
+        tool::<NotesArgs>(
+            "notes",
+            "Show or change the text notes of the project: at most 200 ideas and open points of the person and of agents (not MIDI notes: see `notes_read`). Read them at the start of the work on a song. Use `add` to leave a finding that you do not fix now, for example \"the bass covers the kick\", with its `bar` and `track`. A note makes no undo step, and an undo changes no note. `done` sets a note to done. You cannot remove an open note of the person. `last_edits` has the names of the last edits before the last save.",
         ),
         tool::<DeviceAddArgs>(
             "device_add",

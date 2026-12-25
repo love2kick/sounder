@@ -50,6 +50,11 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    `candidates` changes `Controller::candidates`, not the project: it makes no undo step
    and, unlike the other tools, it does not end the try of the person. A path goes through
    `Roots::check`. A key must be in the catalog of `browser_search`.
+   `notes` changes the text notes of the project (`Controller::add_note`). This is an
+   exception from "one tool call is one undo step": the notes are not in the undo history,
+   so the tool makes no undo step, and an undo changes no note. The unsaved mark shows the
+   change. The tool does not end the try of the person, and a read-only task can use it. A note of an
+   agent has `by_agent`. An agent cannot remove an open note of the person.
 3. `render` takes `Controller::export_task_of` (the same export as the window,
    on a copy of the project) and runs it with the analysis (`mcp::analysis`)
    in a worker thread, so the window does not wait. The loudness is

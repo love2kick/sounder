@@ -12,7 +12,7 @@ the sound.
 
 Reference files:
 
-- [references/mcp-tools.md](references/mcp-tools.md): all 84 tools with
+- [references/mcp-tools.md](references/mcp-tools.md): all 85 tools with
   their arguments and answer fields.
 - [references/workflow.md](references/workflow.md): a client in Python, the
   console commands for agents, the demo build scripts as worked examples,
@@ -101,6 +101,9 @@ Each call that changes the project is one undo step "Agent: <tool>".
    If the person wants to choose ("five kicks that fit this bass"), put your picks aside
    with `candidates` (`action: "add"`, `paths` or `keys`). The person compares them in the
    browser with Shift+Right. Tell the person when an item has `in_browser: false`.
+   Read the text notes of the project at the start (`notes`, `action: "list"`): they have the open
+   points of the person. Leave a finding that you do not fix as a note with its place
+   (`action: "add"`, `text`, `bar`, `track`), for example from `mix_audit`.
    `track_preset_load` adds a full track (`browser_search` with `category:
    "tracks"`, for example "Hardcore kick" or "Breakbeat bus"), and `track_preset_save` saves one.
 3. **Clips and notes**: `clip_create` (`track`, `bar`, `bars`) on the

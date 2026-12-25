@@ -1,6 +1,6 @@
 # Sounder MCP tools
 
-This list comes from `src/mcp/tools.snapshot.json` (84 tools). An argument with `*` is required.
+This list comes from `src/mcp/tools.snapshot.json` (85 tools). An argument with `*` is required.
 The full description and the schema of each tool come from the server (`tools/list`).
 Numbers of tracks, scenes, clips, devices and bars start at 1.
 
@@ -68,6 +68,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 |------|-----------|----------|----------|
 | `browser_search` | `category`, `limit`, `query` | Find instruments, effects, plugins, presets, track presets, kits and samples. | `items` (list of `key`, `name`, `category`). |
 | `candidates` | `action`*, `keys`, `paths` | Show or change the candidates (`list`, `add`, `remove`, `clear`): at most 32 browser items that wait for a choice of the person. No undo step. | `items` (list of `key`, `name`, `in_browser`), `limit`. |
+| `notes` | `action`*, `bar`, `note`, `text`, `track` | Show or change the text notes of the project (`list`, `add`, `done`, `remove`): at most 200 ideas and open points of the person and of agents, not MIDI notes. No undo step, and an undo changes no note. An open note of the person cannot be removed. | `items` (list of `note`, `text`, `done`, `bar`, `track`, `by_agent`), `added`, `last_edits`. |
 | `device_add` | `channel`, `key`*, `pad`, `position`, `replace_device`, `scene`, `track` | Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. | `new_devices` (list of `device`, `name`), `new_tracks`, `preset`, `note`. |
 | `device_remove` | `bypass`, `device`* | Remove a device. | a `summary` text only (`result` is empty). |
 | `device_bypass` | `bypass`, `device`* | Turn the bypass of a device on or off. | a `summary` text only (`result` is empty). |

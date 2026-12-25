@@ -866,6 +866,15 @@ impl ArrangementUi {
         self.reveal_track(track);
     }
 
+    /// Scroll the time to `tick` if it is not in the view.
+    pub fn reveal_tick(&mut self, tick: f64) {
+        let visible = f64::from(self.timeline.width()) / self.points_per_tick();
+        // A tick at the right edge shows nothing of its bar.
+        if visible > 0.0 && (tick < self.scroll || tick > self.scroll + visible * 0.9) {
+            self.scroll = (tick - visible / 8.0).max(0.0);
+        }
+    }
+
     /// Scroll to `track` in the next frame.
     pub fn reveal_track(&mut self, track: TrackId) {
         self.reveal_track = Some(track);

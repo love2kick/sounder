@@ -57,6 +57,7 @@ The documentation uses these terms. Each term has one meaning.
 | Send       | A part of the track signal that goes to a return track.                 |
 | Pre-fader  | Before the volume, pan, mute and solo of a channel.                     |
 | Post-fader | After the volume, pan, mute and solo of a channel.                      |
+| Note (text) | An idea or an open point in the project, with a place in the song. The window "Notes" shows the text notes. Do not confuse it with a MIDI note. |
 | Latency    | The delay of a device in frames.                                        |
 | Band       | A part of the frequency range that a device processes on its own. The bands of the Distortion have numbers, from the low to the high frequencies. |
 | Split      | The frequency between two bands next to each other. |

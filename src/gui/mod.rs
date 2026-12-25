@@ -60,6 +60,7 @@ mod mod_card;
 mod mod_colors;
 mod mod_kit;
 mod modulators;
+mod notes;
 mod palette;
 mod params;
 mod patch_editor;
@@ -117,8 +118,8 @@ use sounder_ui::level::METER_MIN_DB;
 use crate::browser::BrowserItem;
 use crate::candidates::Candidates;
 use crate::controller::{
-    ArrangeError, ArrangePlace, ClipRef, Controller, GridPart, NewTrack, Notice, NoticeKind, Place,
-    TrySound, TryView, bars_text, clips_word, percent,
+    ArrangeError, ArrangePlace, ClipRef, Controller, GridPart, NewTrack, NotePlace, Notice,
+    NoticeKind, Place, TrySound, TryView, bars_text, clips_word, percent,
 };
 use crate::project_io::{ExportContent, ExportRequest};
 use crate::project_views::ProjectViews;
@@ -177,6 +178,9 @@ const TOAST_BUTTONS: f32 = 90.0;
 
 /// The seconds that a toast with information stays.
 const INFO_TOAST_SECONDS: f64 = 4.0;
+
+/// The time that "Note saved" shows, in seconds: the person goes on with the work.
+const NOTE_TOAST_SECONDS: f64 = 2.0;
 
 /// The "What's new" text: the first line names the version, each other line is one change.
 const WHATS_NEW: &str = include_str!("whats_new.txt");
@@ -450,6 +454,8 @@ enum ToastUndo {
     Edit(u64),
     /// The removal of these candidates of the browser. It is not an edit of the project.
     Candidates(Vec<String>),
+    /// The removal of these notes. The undo history has no notes.
+    Notes(Vec<sounder_model::ProjectNote>),
 }
 
 impl ToastUndo {
@@ -458,6 +464,7 @@ impl ToastUndo {
         match self {
             Self::Edit(edit) => Action::UndoEdit(edit),
             Self::Candidates(keys) => Action::RestoreCandidates(keys),
+            Self::Notes(notes) => Action::RestoreNotes(notes),
         }
     }
 }
@@ -606,6 +613,8 @@ struct SounderApp {
     show_mappings: bool,
     /// Tells if the undo history window is open.
     show_history: bool,
+    /// The notes: the button, the field and the window.
+    notes: notes::NotesUi,
     /// The short message at the bottom right or next to the widget of the action.
     toast: Option<Toast>,
     /// The message that waits for the end of a toast with `hold`.
@@ -730,6 +739,7 @@ impl SounderApp {
             whats_new_all: false,
             show_mappings: window_from_env("mappings"),
             show_history: window_from_env("history"),
+            notes: notes::NotesUi::with_open(window_from_env("notes")),
             toast: None,
             next_toast: None,
             last_click: None,
@@ -1033,6 +1043,7 @@ impl SounderApp {
             "Messages" => Some(&mut self.show_log),
             "Settings" => Some(&mut self.settings.open),
             "Undo history" => Some(&mut self.show_history),
+            notes::TITLE => Some(&mut self.notes.open),
             "Mappings" => Some(&mut self.show_mappings),
             "MIDI" => Some(&mut self.show_midi),
             _ => None,
@@ -1056,8 +1067,12 @@ impl SounderApp {
                 .then(|| i.pointer.interact_pos())
                 .flatten()
         });
-        if let Some(position) = press {
-            let layer = ctx.layer_id_at(position);
+        // "Undo" in a message is an answer to the window: its keys must not go to a view.
+        let toast = egui::Id::unique("toast");
+        if let Some(position) = press
+            && let layer = ctx.layer_id_at(position)
+            && layer.is_none_or(|l| l.id != toast)
+        {
             self.window_focus = open
                 .iter()
                 .copied()
@@ -1429,6 +1444,7 @@ impl SounderApp {
         let browser_keys = self.browser.takes_keys() && !self.settings.saved().browser_window;
         key_owner(
             ctx.egui_wants_keyboard_input(),
+            self.window_focus == Some(notes::TITLE),
             browser_keys,
             self.editor.takes_keys(),
             self.devices.has_selection(),
@@ -1574,6 +1590,91 @@ impl SounderApp {
             self.browser.tell(text);
         }
         self.keep_candidates(controller);
+    }
+
+    /// The place of the work now, for a new note: the position that plays, else the start
+    /// marker or the stop position, and the selected track. The grid of the Session view
+    /// has no place in the song.
+    fn work_place(&self, controller: &Controller) -> NotePlace {
+        let grid =
+            controller.source() == Source::Grid && self.shown_view() != Some(View::Arrangement);
+        let marker = self.arrangement.start_marker();
+        let position = controller.settings().position;
+        let stopped = self.notes.stopped_place(marker, position);
+        controller.note_place((!grid).then_some(stopped), self.selected_track)
+    }
+
+    /// Run an action for the notes of the project.
+    fn change_notes(&mut self, ctx: &egui::Context, controller: &mut Controller, action: Action) {
+        let result = match action {
+            Action::AddNote(text, mut place) => {
+                // The track can go away while the person types.
+                place.track = place
+                    .track
+                    .filter(|id| controller.project().track(*id).is_some());
+                controller.add_note(&text, place).map(|_| {
+                    if self.notes.saved(ctx, &text) {
+                        self.put_toast(Toast {
+                            text: "Note saved".into(),
+                            kind: NoticeKind::Info,
+                            clip: None,
+                            undo: None,
+                            hold: false,
+                            until: Some(ctx.input(|i| i.time) + NOTE_TOAST_SECONDS),
+                            near: None,
+                        });
+                    }
+                })
+            }
+            Action::NoteDone(id, done) => controller.set_note_done(id, done),
+            Action::NoteText(id, text) => controller.set_note_text(id, &text),
+            Action::RemoveNote(id) => controller
+                .remove_note(id)
+                .map(|note| self.show_removed_notes(vec![note])),
+            Action::RemoveDoneNotes => {
+                let removed = controller.remove_done_notes();
+                self.show_removed_notes(removed);
+                Ok(())
+            }
+            Action::RestoreNotes(notes) => controller.restore_notes(notes),
+            Action::GoToNote(id) => controller.go_to_note(id).map(|place| {
+                if let Some(track) = place.track {
+                    self.select_with_keys(controller, track);
+                }
+                if self.shown_view() == Some(View::Arrangement) {
+                    if let Some(tick) = place.position {
+                        self.arrangement.reveal_tick(tick);
+                    }
+                    if let Some(track) = place.track {
+                        self.arrangement.reveal_track(track);
+                    }
+                }
+            }),
+            _ => Ok(()),
+        };
+        if let Err(text) = result {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
+        }
+    }
+
+    /// Tell that notes are gone, with an "Undo": the undo history has no notes.
+    fn show_removed_notes(&mut self, notes: Vec<sounder_model::ProjectNote>) {
+        let text = match notes.len() {
+            1 => "Note removed".to_owned(),
+            count => format!("{count} notes removed"),
+        };
+        self.put_toast(Toast {
+            text,
+            kind: NoticeKind::Info,
+            clip: None,
+            undo: Some(ToastUndo::Notes(notes)),
+            hold: false,
+            until: None,
+            near: None,
+        });
     }
 
     /// Put changed candidates into the settings: a person, an agent or the console
@@ -2725,6 +2826,8 @@ impl SounderApp {
             }
             Shortcut::Mappings => self.show_mappings = !self.show_mappings,
             Shortcut::History => self.show_history = !self.show_history,
+            Shortcut::ParkNote => self.notes.park(ctx, self.work_place(controller)),
+            Shortcut::Notes => self.notes.open = !self.notes.open,
             Shortcut::AgentPanel => {
                 if self.tabs.contains(ViewTab::Agent) {
                     self.activate_tab(controller, ViewTab::Agent);
@@ -3332,11 +3435,12 @@ impl SounderApp {
 }
 
 /// The titles of the floating windows that Escape closes.
-const FLOATING_WINDOWS: [&str; 6] = [
+const FLOATING_WINDOWS: [&str; 7] = [
     "Help",
     "Messages",
     "Settings",
     "Undo history",
+    notes::TITLE,
     "Mappings",
     "MIDI",
 ];
@@ -3503,6 +3607,7 @@ impl eframe::App for SounderApp {
         {
             ctx.input_mut(|input| input.events.append(&mut keys));
         }
+        self.notes.take_field_keys(&ctx);
         self.automation.take_keys(&ctx);
         self.sounds.take_keys(&ctx);
         track_name::take_escape(&ctx);
@@ -3553,9 +3658,19 @@ impl eframe::App for SounderApp {
         if let Some(position) = controller.take_located() {
             self.arrangement.set_start_marker(position);
         }
+        let (playing, marker) = (
+            controller.settings().playing,
+            self.arrangement.start_marker(),
+        );
+        self.notes.follow_marker(playing, marker);
         if loaded {
             self.added.clear();
             track_name::close(&ctx);
+            self.notes.new_project();
+            // An "Undo" must not put the notes of the old project into this one.
+            for toast in [&mut self.toast, &mut self.next_toast] {
+                toast.take_if(|t| matches!(t.undo, Some(ToastUndo::Notes(_))));
+            }
         }
         self.follow_new_tracks(&mut controller);
         // The window tools act like the mouse: an agent must not change the
@@ -3609,7 +3724,17 @@ impl eframe::App for SounderApp {
                 .collect();
             (files, input.pointer.latest_pos())
         });
+        // An idea comes at any time, also while another text field has the keys.
+        if ctx.egui_wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_shortcut(&shortcuts::PARK_NOTE))
+        {
+            self.notes.park(&ctx, self.work_place(&controller));
+        }
         if !ctx.egui_wants_keyboard_input() {
+            if self.window_focus == Some(notes::TITLE) {
+                // Before the shortcuts: Space sets a note to done and starts no song.
+                self.notes.take_window_keys(&ctx, &controller, &mut actions);
+            }
             // Mapped keys and a waiting key mapping get the keys before the
             // shortcuts and the piano.
             for key in mapped_keys(&ctx, &controller) {
@@ -3679,6 +3804,7 @@ impl eframe::App for SounderApp {
                 menu_keys = edit_menu(ui, &mut actions);
                 view_choice = view_menu(ui, zoom, (fullscreen, detail_shown, light));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.notes.button(ui, &controller);
                     engine_load::show(ui, &controller, &mut self.engine_load, &mut actions);
                 });
             }) {
@@ -3715,6 +3841,7 @@ impl eframe::App for SounderApp {
         })
         .response
         .rect;
+        self.notes.show_park(&ctx, &controller, &mut actions);
         let status = line_light::show_panel(egui::Panel::bottom("status"), ui, |ui| {
             self.status_bar(ui, &mut controller);
         });
@@ -3812,6 +3939,7 @@ impl eframe::App for SounderApp {
                 .primary_pressed()
                 .then(|| i.pointer.interact_pos())
                 .flatten()
+                .filter(|position| !self.notes.park_covers(*position))
         });
         // A click gives the keys to the clip editor or to the other views.
         // The editor uses the keys before the views in this frame.
@@ -4076,6 +4204,11 @@ impl eframe::App for SounderApp {
         }
         tools::mappings_window(&ctx, &mut self.show_mappings, &controller, &mut actions);
         tools::history_window(&ctx, &mut self.show_history, &controller, &mut actions);
+        let here = self.work_place(&controller);
+        let keys = self.window_focus == Some(notes::TITLE);
+        let last = self.settings.saved().show_last_work;
+        self.notes
+            .window(&ctx, &controller, here, (last, keys), &mut actions);
         // The info view of the next frame: the text of the control under the
         // pointer, or the part of the window under the pointer.
         self.info_text = info::take(&ctx);
@@ -4609,6 +4742,16 @@ impl eframe::App for SounderApp {
                     self.change_candidates(&mut controller, action);
                     continue;
                 }
+                Action::AddNote(..)
+                | Action::NoteDone(..)
+                | Action::NoteText(..)
+                | Action::RemoveNote(_)
+                | Action::RemoveDoneNotes
+                | Action::RestoreNotes(_)
+                | Action::GoToNote(_) => {
+                    self.change_notes(&ctx, &mut controller, action);
+                    continue;
+                }
                 Action::FavoriteItem(key) => {
                     self.update_settings(move |s| s.toggle_favorite(key.clone()));
                     continue;
@@ -5042,11 +5185,20 @@ fn status_spinner(ui: &mut Ui) {
 }
 
 /// The name of the place that gets the edit keys (Delete, Ctrl+C, Ctrl+V):
-/// a text field, the browser list (Up, Down, Enter, Space), the clip editor,
+/// a text field, the window "Notes", the browser list (Up, Down, Enter, Space), the clip editor,
 /// the device panel, or the view.
-fn key_owner(text: bool, browser: bool, editor: bool, device: bool, view: View) -> &'static str {
+fn key_owner(
+    text: bool,
+    notes: bool,
+    browser: bool,
+    editor: bool,
+    device: bool,
+    view: View,
+) -> &'static str {
     if text {
         "text field"
+    } else if notes {
+        "notes"
     } else if browser {
         "browser"
     } else if editor {
@@ -5446,20 +5598,23 @@ mod tests {
     #[test]
     fn edit_keys_go_to_the_place_of_the_last_click() {
         assert_eq!(
-            key_owner(true, true, true, true, View::Session),
+            key_owner(true, true, true, true, true, View::Session),
             "text field"
         );
-        assert_eq!(key_owner(false, true, true, true, View::Session), "browser");
+        let notes = key_owner(false, true, true, true, true, View::Session);
+        assert_eq!(notes, "notes");
+        let browser = key_owner(false, false, true, true, true, View::Session);
+        assert_eq!(browser, "browser");
         assert_eq!(
-            key_owner(false, false, true, true, View::Session),
+            key_owner(false, false, false, true, true, View::Session),
             "clip editor"
         );
         assert_eq!(
-            key_owner(false, false, false, true, View::Session),
+            key_owner(false, false, false, false, true, View::Session),
             "device"
         );
         assert_eq!(
-            key_owner(false, false, false, false, View::Arrangement),
+            key_owner(false, false, false, false, false, View::Arrangement),
             "Arrangement"
         );
     }

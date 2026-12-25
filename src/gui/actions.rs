@@ -15,7 +15,7 @@ use sounder_engine::{
 use sounder_model::{
     AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, ExternalInput, FollowAction,
     GrooveAmounts, InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note,
-    RackOwner, Section, StepSettings, WarpMode,
+    ProjectNote, RackOwner, Section, StepSettings, WarpMode,
 };
 use sounder_plugin::Owner;
 
@@ -25,7 +25,7 @@ use crate::browser::BrowserItem;
 use crate::controller::mods::ModOwner;
 use crate::controller::{
     ArrangePlace, ChainChange, ClipRef, Controller, DeviceChoice, GridPart, InstrumentChoice,
-    LearnTarget, NewTrack, Place, ScaleFrom, ShapeEdit, TrackDrop,
+    LearnTarget, NewTrack, NotePlace, Place, ScaleFrom, ShapeEdit, TrackDrop,
 };
 
 /// The file name extensions for the file dialog.
@@ -778,6 +778,20 @@ pub enum Action {
     RestoreCandidates(Vec<String>),
     /// Remove the marks of the heard rows of the browser.
     ClearHeardMarks,
+    /// Add a note of the project (text and place).
+    AddNote(String, NotePlace),
+    /// Set a note to done (`true`) or open (number of the note).
+    NoteDone(u32, bool),
+    /// Change the text of a note.
+    NoteText(u32, String),
+    /// Remove a note. The message has an "Undo".
+    RemoveNote(u32),
+    /// Remove all done notes. The message has an "Undo".
+    RemoveDoneNotes,
+    /// Put back the notes that the actions above removed.
+    RestoreNotes(Vec<ProjectNote>),
+    /// Go to the bar and the track of a note.
+    GoToNote(u32),
     /// Insert a device into a chain of a rack or a drum pad (chain, position or `None` for the end).
     InsertChainDevice(ChainRef, Option<usize>, DeviceChoice),
     /// Put a device into a new rack at its place.
@@ -1053,6 +1067,13 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::RemoveCandidate(_)
         | Action::ClearCandidates
         | Action::RestoreCandidates(_)
+        | Action::AddNote(..)
+        | Action::NoteDone(..)
+        | Action::NoteText(..)
+        | Action::RemoveNote(_)
+        | Action::RemoveDoneNotes
+        | Action::RestoreNotes(_)
+        | Action::GoToNote(_)
         | Action::Agent(_) => {}
         Action::UseItem(item, place) => controller.use_item(&item, place)?,
         Action::PreviewItem(item) => controller.preview(&item)?,

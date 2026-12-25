@@ -65,6 +65,7 @@ mod midi_tools;
 mod mixing;
 pub mod mods;
 mod modulation;
+mod notes;
 mod pad_pictures;
 mod patches;
 mod play_source;
@@ -115,6 +116,7 @@ pub use mixing::{
     rest_project, stem_project,
 };
 pub use modulation::{MAP_AMOUNT, is_bipolar};
+pub use notes::NotePlace;
 pub use patches::PatchOwner;
 pub use play_source::Heard;
 pub use plugins::{
@@ -318,6 +320,8 @@ pub struct Controller {
     automation: automation::AutomationState,
     /// The project file, the autosave and the export.
     file: project::ProjectState,
+    /// The notes of the project and the names of the last edits.
+    notes: notes::ProjectNotes,
     /// The plugin instances of the project.
     plugins: PluginHost,
     plugin_scan: plugins::PluginScan,
@@ -427,6 +431,7 @@ impl Controller {
             try_loads: try_sound::TryLoads::default(),
             mix: mixing::MixState::default(),
             edits: edits::EditState::default(),
+            notes: notes::ProjectNotes::default(),
             note_repeat: None,
             hardware: hardware::HardwareState::default(),
         };

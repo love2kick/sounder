@@ -127,6 +127,11 @@
 //! 36. Delay: 11 values for the time of the right side and the functions of
 //!     the loop, after the 7 old ones. A Delay of an older file has the
 //!     defaults: all of them are off, with the same sound.
+//! 37. The number and the color of each modulator (`modulator`). An older file
+//!     gets them in the order of the chain, with the same sound.
+//! 38. The notes of the project (`notes`) and the names of the last edits
+//!     before the save (`last_edits`). An older file has none. The new fields
+//!     have defaults.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -145,6 +150,7 @@ use crate::midi::{
     InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SampleWarp, SampleZone,
     SamplerSample,
 };
+use crate::notes::{LastEdits, MAX_LAST_EDITS, ProjectNote, checked_notes};
 use crate::plugin::PluginRef;
 use crate::project::{
     ChannelModel, MidiInputRoute, MidiOutputRoute, Monitor, Project, ReturnModel, SendModel,
@@ -165,7 +171,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 37;
+pub const FORMAT_VERSION: u32 = 38;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -517,6 +523,12 @@ pub struct ProjectFile {
     /// tracks. An unfreeze puts an original back. Older files: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub frozen: Vec<TrackFile>,
+    /// The notes of the project (version 38 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<ProjectNote>,
+    /// The names of the last edits before the save (version 38 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_edits: Option<LastEdits>,
 }
 
 fn is_zero_count(value: &u32) -> bool {
@@ -558,6 +570,10 @@ pub struct LoadedProject {
     pub midi_map: Vec<MidiMapping>,
     /// The key mappings.
     pub key_map: Vec<KeyMapping>,
+    /// The notes of the project.
+    pub notes: Vec<ProjectNote>,
+    /// The names of the last edits before the save, or `None`.
+    pub last_edits: Option<LastEdits>,
 }
 
 impl ProjectFile {
@@ -713,6 +729,8 @@ impl ProjectFile {
             captures: project.song().captures,
             collapsed: project.song().collapsed.clone(),
             frozen,
+            notes: Vec::new(),
+            last_edits: None,
         };
         (file, warnings)
     }
@@ -951,6 +969,11 @@ impl ProjectFile {
         song.collapsed = self.collapsed;
         song.scale = self.scale;
         song.sort();
+        let notes = checked_notes(self.notes, |id| project.track(id).is_some());
+        let last_edits = self.last_edits.map(|mut last| {
+            last.names.truncate(MAX_LAST_EDITS);
+            last
+        });
         LoadedProject {
             project,
             transport: self.transport,
@@ -958,6 +981,8 @@ impl ProjectFile {
             samples,
             midi_map: self.midi_map,
             key_map: self.key_map,
+            notes,
+            last_edits,
         }
     }
 }
@@ -2945,6 +2970,51 @@ mod tests {
         let loaded = read.into_project(None);
         let devices = &loaded.project.tracks()[0].devices;
         assert!(devices[0].modulation.is_empty());
+    }
+
+    /// LS-15: the notes and the last edits are in the file. A version 37 file has none, and
+    /// a file without them has the same text as before.
+    #[test]
+    fn notes_round_trip_and_version_37_files_have_none() {
+        let mut project = Project::new();
+        let track = project.add_track("Bass");
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        let plain = file.to_text().unwrap();
+        assert!(!plain.contains("notes:") && !plain.contains("last_edits"));
+        let old = plain.replace(&format!("version: {FORMAT_VERSION}"), "version: 37");
+        assert_ne!(old, plain);
+        let read = ProjectFile::from_text(&old).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let loaded = read.into_project(None);
+        assert!(loaded.notes.is_empty() && loaded.last_edits.is_none());
+
+        let note = ProjectNote {
+            id: 1,
+            text: "хэт \"inf\" слишком громко, NaN \\".into(),
+            done: false,
+            position: Some(122_880.0),
+            track: Some(track),
+            time: 1_766_617_800,
+            by_agent: true,
+        };
+        let done = ProjectNote {
+            id: 2,
+            done: true,
+            position: None,
+            track: None,
+            by_agent: false,
+            ..note.clone()
+        };
+        file.notes = vec![note, done];
+        file.last_edits = Some(LastEdits {
+            time: 1_766_617_800,
+            names: vec!["Quantize clip Amen".into(), "Move clip".into()],
+        });
+        let read = ProjectFile::from_text(&file.to_text().unwrap()).unwrap();
+        assert_eq!(read, file);
+        let loaded = read.into_project(None);
+        assert_eq!(loaded.notes, file.notes);
+        assert_eq!(loaded.last_edits, file.last_edits);
     }
 
     /// RP-9: the marks of the modulators are in the file. A version 36 file gets

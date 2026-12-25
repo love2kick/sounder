@@ -389,6 +389,7 @@ impl SettingsUi {
                 draft.open_recorded_clip = new.open_recorded_clip;
                 draft.play_steps = new.play_steps;
                 draft.heard_marks = new.heard_marks;
+                draft.show_last_work = new.show_last_work;
             }
         }
     }
@@ -701,6 +702,14 @@ impl SettingsUi {
             ui.label("Browser");
             ui.checkbox(&mut self.draft.heard_marks, "Mark the heard sounds")
                 .hint("A sound that you heard in this run gets a ✓ at the right end of its row");
+            ui.end_row();
+
+            ui.label("Notes");
+            ui.checkbox(
+                &mut self.draft.show_last_work,
+                "Show the last work in Notes",
+            )
+            .hint("The window \"Notes\" (F3) shows the last 5 edits before the last save");
             ui.end_row();
         });
     }

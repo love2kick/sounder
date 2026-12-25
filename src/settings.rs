@@ -560,6 +560,8 @@ pub struct Settings {
     pub browser_preview: bool,
     /// Tells if the browser marks the sounds that the person heard in this run.
     pub heard_marks: bool,
+    /// Tells if the window "Notes" shows the last work of the project.
+    pub show_last_work: bool,
     /// Tells if the info view under the window shows what the control under the pointer does.
     pub show_info: bool,
     /// Tells if the info view shows the frame rate and the frame time of the window.
@@ -732,6 +734,7 @@ impl Default for Settings {
             browser_selected: None,
             browser_preview: false,
             heard_marks: true,
+            show_last_work: true,
             show_info: true,
             show_frame_times: false,
             user_folders: Vec::new(),
@@ -1288,6 +1291,7 @@ mod tests {
             browser_preview: true,
             preview_loudness: false,
             heard_marks: false,
+            show_last_work: false,
             candidates: vec!["sample:/kicks/a.wav".into(), "effect:eq".into()],
             ..Settings::default()
         };
@@ -1295,7 +1299,9 @@ mod tests {
         assert_eq!(Settings::load(&path).unwrap(), settings);
         fs::write(&path, "(show_browser: true)").unwrap();
         let old = Settings::load(&path).unwrap();
-        assert!(old.preview_loudness && old.heard_marks && !old.browser_preview);
+        assert!(
+            old.preview_loudness && old.heard_marks && old.show_last_work && !old.browser_preview
+        );
         assert!(old.candidates.is_empty());
         assert_eq!(
             (old.browser_search.as_str(), old.browser_selected),

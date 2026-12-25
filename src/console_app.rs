@@ -1134,6 +1134,30 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             say!("Project: {} ({file}), {state}.", controller.project_name());
             Ok(())
         }
+        ConsoleCommand::AddTextNote(text) => {
+            // The start of the song is no place that a person chose.
+            let position = controller.settings().position;
+            let song = controller.source() == sounder_engine::Source::Arrangement;
+            let stopped = (song && position > 0.0).then_some(position);
+            let place = controller.note_place(stopped, None);
+            let id = controller.add_note(&text, place)?;
+            say!("Note {id} added.");
+            Ok(())
+        }
+        ConsoleCommand::TextNotes => {
+            views::print_text_notes(controller);
+            Ok(())
+        }
+        ConsoleCommand::TextNoteDone(id) => {
+            controller.set_note_done(id, true)?;
+            say!("Note {id} is done.");
+            Ok(())
+        }
+        ConsoleCommand::RemoveTextNote(id) => {
+            controller.remove_note(id)?;
+            say!("Note {id} removed.");
+            Ok(())
+        }
         ConsoleCommand::Save(path) => controller.save_project(path).map(|_| ()),
         ConsoleCommand::Open(path) => controller.open_project(&path),
         ConsoleCommand::New => {
@@ -2397,6 +2421,29 @@ fn run_patch(
 mod tests {
     use super::*;
     use crate::controller::offline_controller;
+
+    /// Acceptance test 6 of phase 194: the console commands of the text notes.
+    #[test]
+    fn the_console_adds_shows_and_removes_text_notes() {
+        let mut c = crate::controller::offline_controller();
+        let mut run = |line: &str| run_window_line(&mut c, line);
+        assert!(run("notes").unwrap().contains("No notes"));
+        assert_eq!(run("note hat too loud").unwrap().trim(), "Note 1 added.");
+        run("goto 5").unwrap();
+        run("note 4 bars too long").unwrap();
+        run("notedone 1").unwrap();
+        let list = run("notes").unwrap();
+        let lines: Vec<&str> = list.lines().map(str::trim).collect();
+        assert_eq!(
+            lines,
+            ["2 [ ] 4 bars too long · bar 5", "1 [x] hat too loud"]
+        );
+        run("notedel 1").unwrap();
+        assert!(run("notedel 1").is_err());
+        assert_eq!(c.notes().len(), 1);
+        assert_eq!(c.history_depth(), 0);
+        c.stop_autosave();
+    }
 
     #[test]
     fn patch_sample_answers_when_the_sample_is_ready() {

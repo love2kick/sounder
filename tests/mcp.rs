@@ -1215,6 +1215,59 @@ async fn an_agent_shapes_stretches_and_moves_sections() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Phase 194: an agent leaves its findings as notes, and they stay in the file.
+#[tokio::test]
+async fn an_agent_leaves_and_reads_notes() {
+    let home = home("notes");
+    let client = start(&home).await;
+    ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let song = data_dir(&home).join("notes.sounder");
+    ok(&client, "project_save", json!({ "path": song })).await;
+    let add = json!({ "action": "add", "text": "the bass covers\nthe kick", "bar": 9, "track": 1 });
+    let added = ok(&client, "notes", add).await;
+    assert_eq!(added["added"], 1, "{added}");
+    let note = &added["items"][0];
+    assert_eq!(note["text"], "the bass covers the kick");
+    assert_eq!((&note["bar"], &note["track"]), (&json!(9), &json!(1)));
+    assert_eq!(note["by_agent"], true);
+    // A note is no undo step: the undo takes the track away, and the note stays.
+    ok(&client, "undo", json!({})).await;
+    let list = ok(&client, "notes", json!({ "action": "list" })).await;
+    assert_eq!(list["items"][0]["text"], "the bass covers the kick");
+    assert_eq!(list["items"][0]["track"], json!(null), "{list}");
+    ok(&client, "redo", json!({})).await;
+    ok(&client, "notes", json!({ "action": "done", "note": 1 })).await;
+    ok(&client, "project_save", json!({})).await;
+    ok(&client, "project_new", json!({})).await;
+    let none = ok(&client, "notes", json!({ "action": "list" })).await;
+    assert_eq!(none["items"], json!([]));
+    ok(&client, "project_open", json!({ "path": song })).await;
+    let list = ok(&client, "notes", json!({ "action": "list" })).await;
+    assert_eq!(list["items"][0]["done"], true, "{list}");
+    assert_eq!(list["items"][0]["track"], 1);
+    for (args, reason) in [
+        (json!({ "action": "add" }), "Give `text`"),
+        (json!({ "action": "add", "text": " " }), "no text"),
+        (
+            json!({ "action": "add", "text": "x", "bar": 0 }),
+            "`bar` must be",
+        ),
+        (
+            json!({ "action": "add", "text": "x", "track": 7 }),
+            "does not exist",
+        ),
+        (json!({ "action": "done" }), "Give `note`"),
+        (json!({ "action": "remove", "note": 5 }), "no note 5"),
+    ] {
+        let text = fails(&client, "notes", args).await;
+        assert!(text.contains(reason), "{text}");
+    }
+    let left = ok(&client, "notes", json!({ "action": "remove", "note": 1 })).await;
+    assert_eq!(left["items"], json!([]));
+    client.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// LS-14: an agent puts files aside for the person. The list is in the settings file, so
 /// the next run has it. A path outside the allowed folders is an error.
 #[tokio::test(flavor = "current_thread")]

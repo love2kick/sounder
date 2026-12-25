@@ -1270,6 +1270,16 @@ until the next graph.
 - The settings keep `browser_search`, `browser_selected`, `browser_preview` and `candidates`. The
   window writes them one second after a change and at the end. At the start,
   `reveal_section` opens the section of the row.
+- The text notes (phase 194, `src/controller/notes.rs`) are in the project file, but not in `Project`: they belong to
+  the file, as the MIDI connections do. Thus no undo, no dropped try and no undone agent task can take a note away. A
+  note makes no undo step. `DocumentKey` has their revision, so a change sets the unsaved mark. A new project from a
+  template has no notes. A note loses its track when no undo step has this track (`notes_after_step`), because a new
+  track can get the same number.
+- `src/gui/notes.rs` has the button, the field and the window. The keys of the field and of the window come out of the
+  input before the shortcuts and the views (`take_field_keys`, `take_window_keys`). The field keeps the widget that
+  had the focus and gives the focus back.
+- `save_project` writes `last_edits`. A save without a new undo step keeps the old names and time. An autosave has the
+  `last_edits` of the last save.
 - The cue output (phase 77): with `Command::SetCue(Some(gain))` and an output
   device of 4 or more channels, the engine writes the preview to channels 3 and
   4 with the cue gain and not into the master. With 2 channels, or with the cue
@@ -1904,6 +1914,9 @@ the test program `sounder-plugin-host`.
   (`ModulatorMark`). A modulator of an older file gets them in the order of the chain, so "LFO 2" keeps its name and
   "LFO" becomes "LFO 1". The first color of a chain is another one than before. The sound does not change. A version 36
   build cannot open a version 37 file.
+- Version 38 (phase 194) adds `notes` (the text notes of the project) and `last_edits` (the names of the last 5 undo
+  steps and the time of the save). An older file has no notes and no last edits. The sound does not change. A
+  version 37 build cannot open a version 38 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2068,6 +2081,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/track_place.rs` | The place and the group of a new track |
 | `src/controller/try_sound.rs` | A try: hear a sound in the song, then keep it or drop it |
+| `src/controller/notes.rs` | The text notes of the project and the names of the last edits |
 | `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
 | `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |
@@ -2098,6 +2112,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |
 | `src/gui/synth_panel.rs` | Panel of the synth: pages, pictures, modulation rings and badges, matrix table, scope, preset header with A/B compare |
 | `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
+| `src/gui/notes.rs`    | The button, the field and the window of the text notes |
 | `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
 | `src/controller/midi_tools.rs` | Note tools and generators of a clip, the clip loop, crop, duplicate loop, insert and delete time, the project scale |

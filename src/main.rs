@@ -387,8 +387,12 @@ fn open_start(controller: &mut Controller, start: StartProject, last: bool) -> b
         StartProject::Project(path) => match controller.open_project(&path) {
             Ok(()) => {
                 if last {
+                    // This message takes the place of the message of the open.
+                    let notes = controller.open_notes_text();
+                    let notes = notes.map_or_else(String::new, |n| format!("{n}. "));
                     controller.start_notice(format!(
-                        "Opened the last project {}. Settings → General → At start changes this.",
+                        "{notes}Opened the last project {}. Settings → General → At start changes \
+                         this.",
                         path.file_stem().unwrap_or_default().to_string_lossy()
                     ));
                 }

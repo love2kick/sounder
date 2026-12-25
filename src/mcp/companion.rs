@@ -285,8 +285,8 @@ pub const TOOLS: [&str; 8] = [
     "task_list",
 ];
 
-/// The tools that never edit the project: no level or scope check.
-const READ_TOOLS: [&str; 8] = [
+/// The tools that never edit the music and make no undo step: no level or scope check.
+const READ_TOOLS: [&str; 9] = [
     "project_info",
     "synth_patch_read",
     "notes_read",
@@ -294,6 +294,7 @@ const READ_TOOLS: [&str; 8] = [
     "automation_read",
     "browser_search",
     "candidates",
+    "notes",
     "preset_info",
 ];
 

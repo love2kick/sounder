@@ -146,6 +146,7 @@ impl Controller {
     pub(super) fn checkpoint(&mut self, label: &str, merge: Option<&str>) {
         self.keep_try_for_edit();
         self.history.record(label, merge, &self.project);
+        self.notes_after_step();
         self.person_edit();
         // The edit after the checkpoint is a change for the unsaved mark,
         // also through a method of the model that does not count it. The

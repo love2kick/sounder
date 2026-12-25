@@ -112,6 +112,10 @@ pub enum Shortcut {
     Mappings,
     /// Open or close the undo history.
     History,
+    /// Open the field that writes a note, at the place of the work.
+    ParkNote,
+    /// Open or close the window "Notes".
+    Notes,
     /// Open the command palette.
     Palette,
     /// Show or hide the agent panel.
@@ -164,6 +168,9 @@ const CMD_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 const CMD_ALT: Modifiers = Modifiers::COMMAND.plus(Modifiers::ALT);
 const SHIFT: Modifiers = Modifiers::SHIFT;
 const ALT: Modifiers = Modifiers::ALT;
+
+/// Ctrl+Shift+N. It also works while a text field has the keys.
+pub const PARK_NOTE: KeyboardShortcut = KeyboardShortcut::new(CMD_SHIFT, Key::N);
 
 /// The global shortcuts. The order is the order of the Help list. A
 /// shortcut with more modifiers comes first, so it wins over a shorter one.
@@ -362,6 +369,13 @@ pub const GLOBAL: &[Binding] = &[
     bind(CMD_SHIFT, Key::Z, Shortcut::Redo, "Ctrl+Shift+Z", "Redo"),
     bind(CMD, Key::Z, Shortcut::Undo, "Ctrl+Z", "Undo"),
     bind(CMD, Key::Y, Shortcut::Redo, "Ctrl+Y", "Redo"),
+    bind(
+        CMD_SHIFT,
+        Key::N,
+        Shortcut::ParkNote,
+        "Ctrl+Shift+N",
+        "Park an idea: write a note with the bar and the track, and go on",
+    ),
     bind(CMD, Key::N, Shortcut::New, "Ctrl+N", "New project"),
     bind(CMD, Key::O, Shortcut::Open, "Ctrl+O", "Open a project"),
     bind(
@@ -537,6 +551,13 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::InfoView,
         "F2",
         "Show or hide the info view",
+    ),
+    bind(
+        NONE,
+        Key::F3,
+        Shortcut::Notes,
+        "F3",
+        "Notes of the project: the open notes and the last work",
     ),
     bind(
         NONE,
@@ -966,6 +987,21 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Play the selected MIDI track and the armed tracks (Ctrl+Shift+K: keyboard on or off)",
     ),
     (
+        "Field for a note (Ctrl+Shift+N)",
+        "Enter, Ctrl+Enter, Esc",
+        "Save the note, save it without a place, close the field without a note",
+    ),
+    (
+        "Notes",
+        "Up, Down, Space, Enter",
+        "Select a note, set it to done or open, go to its place",
+    ),
+    (
+        "Notes",
+        "Shift+Enter or double-click, Delete",
+        "Edit the text of the selected note, remove the note",
+    ),
+    (
         "Device panel",
         "Alt+drag on a knob",
         "Change the depth of the newest modulation of the knob",
@@ -1118,6 +1154,8 @@ mod tests {
             Shortcut::InfoView,
             Shortcut::Mappings,
             Shortcut::History,
+            Shortcut::ParkNote,
+            Shortcut::Notes,
             Shortcut::Palette,
             Shortcut::AgentPanel,
             Shortcut::FullScreen,

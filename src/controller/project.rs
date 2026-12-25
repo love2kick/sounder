@@ -47,6 +47,8 @@ struct DocumentKey {
     /// A hash of the MIDI and key mappings and of the file path: the window
     /// asks for the key in each frame, and a hash needs no copy of them.
     mappings: u64,
+    /// The number of changes of the notes.
+    notes: u64,
 }
 
 /// The name of a project without a file.
@@ -309,10 +311,13 @@ impl Controller {
         let base = base.map(Path::to_owned);
         let midi_map = self.midi_map();
         let key_map = self.key_map();
+        let (notes, last_edits) = self.notes.for_file();
         Box::new(move || {
             let (mut file, _) = ProjectFile::new(&project, transport, base.as_deref());
             file.midi_map = midi_map;
             file.key_map = key_map;
+            file.notes = notes;
+            file.last_edits = last_edits;
             file.to_text().map_err(|e| e.to_string())
         })
     }
@@ -328,6 +333,7 @@ impl Controller {
             revision: self.saved_project().revision(),
             transport: transport_file(&self.settings),
             mappings: hasher.finish(),
+            notes: self.notes.revision(),
         }
     }
 
@@ -374,9 +380,22 @@ impl Controller {
                 .ok_or("The project has no file. Give a path.")?,
         };
         self.store_plugin_states();
+        let last_edits = self.last_edits_now();
+        let old_edits = self.notes.replace_last_edits(last_edits);
         let (file, warnings) = self.document(path.parent());
-        let text = file.to_text().map_err(|e| e.to_string())?;
-        write_atomic(&path, &text).map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+        let written = file.to_text().map_err(|e| e.to_string()).and_then(|text| {
+            write_atomic(&path, &text)
+                .map(|()| text)
+                .map_err(|e| format!("Cannot save {}: {e}", path.display()))
+        });
+        let text = match written {
+            Ok(text) => text,
+            Err(message) => {
+                self.notes.replace_last_edits(old_edits);
+                return Err(message);
+            }
+        };
+        self.notes.saved();
         for warning in warnings {
             self.notice(NoticeKind::Error, warning);
         }
@@ -478,7 +497,12 @@ impl Controller {
         self.apply_loaded(loaded);
         self.set_project_file(Some(path.to_owned()));
         add_recent_project(path);
-        self.notice(NoticeKind::Info, format!("Opened {}.", path.display()));
+        // The open notes come first: the status bar cuts a long path.
+        let text = match self.open_notes_text() {
+            Some(notes) => format!("{notes}. Opened {}.", path.display()),
+            None => format!("Opened {}.", path.display()),
+        };
+        self.notice(NoticeKind::Info, text);
         Ok(())
     }
 
@@ -508,7 +532,7 @@ impl Controller {
         let dir = project_io::templates_dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
         self.store_plugin_states();
-        let (file, warnings) = self.document(Some(&dir));
+        let (file, warnings) = self.template_document(&dir);
         let text = file.to_text().map_err(|e| e.to_string())?;
         write_atomic(&path, &text).map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
         for warning in warnings {
@@ -519,6 +543,15 @@ impl Controller {
             format!("Saved the template {}.", path.display()),
         );
         Ok(path)
+    }
+
+    /// Give the document for a template in the folder `dir`.
+    fn template_document(&self, dir: &Path) -> (ProjectFile, Vec<String>) {
+        let (mut file, warnings) = self.document(Some(dir));
+        // The notes and the last edits are about this song, not about the next ones.
+        file.notes.clear();
+        file.last_edits = None;
+        (file, warnings)
     }
 
     /// Start a new project from a template file. The project has no file.
@@ -562,6 +595,8 @@ impl Controller {
             samples: Vec::new(),
             midi_map: Vec::new(),
             key_map: Vec::new(),
+            notes: Vec::new(),
+            last_edits: None,
         });
         self.remove_autosave();
         self.set_project_file(None);
@@ -819,6 +854,7 @@ impl Controller {
         );
         file.midi_map = self.midi_map();
         file.key_map = self.key_map();
+        (file.notes, file.last_edits) = self.notes.for_file();
         (file, warnings)
     }
 
@@ -890,6 +926,8 @@ impl Controller {
             samples,
             midi_map,
             key_map,
+            notes,
+            last_edits,
         } = loaded;
         if self.settings.playing {
             self.send(Command::Stop);
@@ -911,6 +949,7 @@ impl Controller {
         self.keys.clear();
         self.set_midi_map(&midi_map);
         self.set_key_map(&key_map);
+        self.notes.load(notes, last_edits);
         self.automation.touches.clear();
         self.automation.moved.clear();
         self.file.missing.clear();
@@ -1657,6 +1696,80 @@ mod tests {
             fs::read_to_string(&early).unwrap(),
             fs::read_to_string(&late).unwrap()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Phase 194: the file keeps the notes and the names of the last edits. An open and a
+    /// save without an edit change nothing, and a recovered autosave has the notes.
+    #[test]
+    fn the_notes_and_the_last_edits_go_through_the_files() {
+        let dir = std::env::temp_dir().join(format!("sounder-test-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = crate::controller::offline_controller();
+        let track = c.add_track(NewTrack::Midi(None), None).unwrap();
+        for bpm in [100.0, 101.0, 102.0, 103.0, 104.0] {
+            c.set_tempo(bpm);
+            c.rename_track(track, &format!("Bass {bpm}")).unwrap();
+        }
+        let place = c.note_place(Some(3840.0 * 32.0), Some(track));
+        c.add_note("hat too loud", place).unwrap();
+        let labels: Vec<String> = c.history.undo_labels().map(Into::into).collect();
+        let labels: Vec<String> = labels.into_iter().rev().take(5).collect();
+        assert_eq!(labels.len(), 5);
+        let path = c.save_project(Some(dir.join("song"))).unwrap();
+        assert!(!c.is_dirty(), "the save has the names of the last edits");
+        assert_eq!(c.last_edits().unwrap().names, labels);
+
+        // A new note alone is a change. The file on the disk stays.
+        c.add_note("a second idea", crate::controller::NotePlace::default())
+            .unwrap();
+        assert!(c.is_dirty());
+        c.autosave_now();
+        c.open_project(&path).unwrap();
+        assert!(!c.is_dirty(), "an open is no change");
+        assert_eq!(c.open_notes(), 1);
+        let messages: Vec<String> = c.take_notices().into_iter().map(|n| n.text).collect();
+        let told = messages
+            .iter()
+            .any(|m| m.starts_with("1 open note. Opened"));
+        assert!(told, "{messages:?}");
+        assert_eq!(
+            c.note_place_text(c.place_of_note(c.notes()[0]), false),
+            "bar 33 · Bass 104"
+        );
+
+        // A save without an edit keeps the names and their time.
+        let old = sounder_model::LastEdits {
+            time: 7,
+            names: labels,
+        };
+        c.notes.replace_last_edits(Some(old.clone()));
+        let last = Some(old);
+        c.set_note_done(1, true).unwrap();
+        c.save_project(None).unwrap();
+        assert_eq!(c.last_edits(), last.as_ref());
+
+        // A copy has the notes. A template has none.
+        c.save_project(Some(dir.join("copy"))).unwrap();
+        assert_eq!(c.notes().len(), 1);
+        let (template, _) = c.template_document(&dir);
+        assert!(template.notes.is_empty() && template.last_edits.is_none());
+
+        // A recovery has the notes of the autosave.
+        c.add_note("lost?", crate::controller::NotePlace::default())
+            .unwrap();
+        c.autosave_now();
+        let autosave = project_io::autosave_path(c.project_path());
+        let mut other = crate::controller::offline_controller();
+        other.file.recovery = Some(autosave);
+        other.recover().unwrap();
+        let texts: Vec<&str> = other.notes().iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(texts, ["lost?", "hat too loud"]);
+        other.stop_autosave();
+        c.new_default_project();
+        assert!(c.notes().is_empty() && c.last_edits().is_none());
+        c.stop_autosave();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -11,6 +11,7 @@ pub mod history;
 pub mod lines;
 pub mod mapping;
 pub mod midi;
+pub mod notes;
 pub mod plugin;
 pub mod project;
 pub mod project_file;
@@ -40,6 +41,9 @@ pub use midi::{
     MidiArrangementClip, MidiClip, Note, Random, RecordedEvent, SampleRender, SampleWarp,
     SampleZone, SamplerSample, controls_from_recording, early_notes_at_start, humanize_notes,
     legato_notes, notes_from_recording, quantize_notes,
+};
+pub use notes::{
+    LastEdits, MAX_LAST_EDITS, MAX_NOTE_CHARS, MAX_NOTES, ProjectNote, checked_notes, note_text,
 };
 pub use plugin::{PRESET_EXTENSION, PluginFormat, PluginParam, PluginPreset, PluginRef};
 pub use project::{

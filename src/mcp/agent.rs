@@ -40,7 +40,7 @@ use crate::candidates::MAX_CANDIDATES;
 use crate::console::{self, ConsoleCommand};
 use crate::controller::{
     ArrangePlace, AutomationShape, ClipRef, Controller, Generator, GridPart, InstrumentChoice,
-    NewTrack, NoteTool, Notice, NoticeKind, Place, ShapeEdit,
+    NewTrack, NotePlace, NoteTool, Notice, NoticeKind, Place, ShapeEdit,
 };
 use crate::project_io::{ExportContent, ExportProgress, ExportRange, range_ticks};
 
@@ -266,8 +266,8 @@ impl Agent {
             };
         }
         // An agent reads and changes the song, not the sound that a person tries. The
-        // candidates are not in the song: a compare of the person goes on.
-        if call.tool != "candidates" {
+        // candidates and the text notes are not in the song: a compare of the person goes on.
+        if !matches!(call.tool.as_str(), "candidates" | "notes") {
             controller.stop_try();
         }
         let guard = match self.companion.before_call(controller, &call.tool) {
@@ -506,6 +506,7 @@ impl Agent {
             }
             "browser_search" => self.browser_search(c, input(args)?),
             "candidates" => self.candidates(c, &input(args)?),
+            "notes" => text_notes(c, &input(args)?),
             "device_add" => self.device_add(c, input(args)?),
             "device_remove" => {
                 c.remove_device(DeviceId(input::<DeviceArgs>(args)?.device))?;
@@ -2309,6 +2310,59 @@ fn plain_path(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
+/// Show or change the text notes of the project.
+fn text_notes(c: &mut Controller, args: &NotesArgs) -> Result<Value, String> {
+    let number = || args.note.ok_or("Give `note`: the number of the note.");
+    let mut added = None;
+    let mut summary = String::new();
+    match args.action {
+        NotesAction::List => {}
+        NotesAction::Add => {
+            let text = args.text.as_deref().ok_or("Give `text`.")?;
+            if args.bar.is_some_and(|bar| !(1..=MAX_BARS).contains(&bar)) {
+                return Err(format!("`bar` must be from 1 to {MAX_BARS}."));
+            }
+            let position = args.bar.map(|bar| c.tempo_timeline_48k().bar_tick(bar));
+            let place = NotePlace {
+                position,
+                track: args.track.map(TrackId),
+            };
+            let id = c.add_note(text, place)?;
+            added = Some(id);
+            summary = format!("Note {id} added. ");
+        }
+        NotesAction::Done => {
+            let id = number()?;
+            c.set_note_done(id, true)?;
+            summary = format!("Note {id} is done. ");
+        }
+        NotesAction::Remove => {
+            let id = number()?;
+            c.remove_note(id)?;
+            summary = format!("Note {id} removed. ");
+        }
+    }
+    let notes = c.notes();
+    let items: Vec<Value> = notes
+        .iter()
+        .map(|note| {
+            let place = c.place_of_note(note);
+            json!({
+                "note": note.id,
+                "text": note.text,
+                "done": note.done,
+                "bar": place.position.map(|p| c.tick_bar(p)),
+                "track": place.track.map(|id| id.0),
+                "by_agent": note.by_agent,
+            })
+        })
+        .collect();
+    let (open, all) = (c.open_notes(), items.len());
+    summary.push_str(&format!("{open} open of {all} notes."));
+    let last = c.last_edits().map(|last| &last.names);
+    Ok(json!({ "summary": summary, "items": items, "added": added, "last_edits": last }))
+}
+
 /// Give the candidates for an agent. An item without a row in the browser is marked: the
 /// browser shows only the files of its folders.
 fn candidates_answer(c: &Controller) -> Value {
@@ -3022,6 +3076,13 @@ pub(super) mod tests {
         let add = json!({ "action": "add", "keys": ["effect:eq"] });
         call(&mut agent, &mut c, "candidates", add);
         assert_eq!(c.candidates().keys(), ["effect:eq"]);
+        // The text notes are not in the song either. The track of the try has no note.
+        let add = json!({ "action": "add", "text": "too loud", "track": 1 });
+        let answer = call(&mut agent, &mut c, "notes", add);
+        assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
+        let add = json!({ "action": "add", "text": "too loud", "bar": 3 });
+        call(&mut agent, &mut c, "notes", add);
+        assert_eq!(c.open_notes(), 1);
         assert!(c.trying().is_some());
         call(&mut agent, &mut c, "track_add", json!({ "kind": "audio" }));
         assert!(c.trying().is_none());

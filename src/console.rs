@@ -465,6 +465,11 @@ Test tone:
   vol <DB>db          Set the tone volume in dB, for example `vol -12db`.
 Project (a project file has the extension .sounder):
   project             Show the project file and tell if there are unsaved changes.
+  note <TEXT>         Park an idea: add a text note to the project. With numbers only, `note` plays
+                      a note (see MIDI).
+  notes               Show the text notes of the project with their numbers, and the last work.
+  notedone <N>        Set text note N to done.
+  notedel <N>         Remove text note N.
   save [PATH]         Save the project, or save it to a new file.
   open <PATH>         Open a project file.
   new                 Start a new empty project.
@@ -1002,6 +1007,14 @@ pub enum ConsoleCommand {
     Devices,
     /// Show the project file and the unsaved state.
     ProjectInfo,
+    /// Add a text note to the project.
+    AddTextNote(String),
+    /// Show the text notes of the project.
+    TextNotes,
+    /// Set a text note to done.
+    TextNoteDone(u32),
+    /// Remove a text note.
+    RemoveTextNote(u32),
     /// Save the project, to its file (`None`) or to a new file.
     Save(Option<PathBuf>),
     /// Open a project file.
@@ -1144,6 +1157,14 @@ fn parse_project_command(line: &str) -> Option<Result<ConsoleCommand, String>> {
                 Ok(make(PathBuf::from(path)))
             });
         }
+    }
+    // `note 60 100` plays a note of the keyboard: a text note has a word that is no number.
+    if let Some(rest) = line.trim_start().strip_prefix("note ")
+        && rest
+            .split_whitespace()
+            .any(|word| word.parse::<f64>().is_err())
+    {
+        return Some(Ok(ConsoleCommand::AddTextNote(rest.trim().to_owned())));
     }
     if let Some(rest) = path_after(line, "relink") {
         let message = "Type `relink <N> <PATH>`. `missing` shows the numbers.";
@@ -2138,6 +2159,9 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("cpu", []) => ConsoleCommand::Cpu,
         ("devices", []) => ConsoleCommand::Devices,
         ("project", []) => ConsoleCommand::ProjectInfo,
+        ("notes", []) => ConsoleCommand::TextNotes,
+        ("notedone", [number]) => ConsoleCommand::TextNoteDone(parse_text_note(number)?),
+        ("notedel", [number]) => ConsoleCommand::RemoveTextNote(parse_text_note(number)?),
         ("new", []) => ConsoleCommand::New,
         ("missing", []) => ConsoleCommand::Missing,
         ("skip", []) => ConsoleCommand::Skip,
@@ -2165,7 +2189,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "samplewarp" | "cue"
             | "slotfollow" | "slotgrid" | "slotlegato" | "slotvelocity" | "copyslot"
             | "pasteslot" | "dupslot" | "moveslot" | "learnscene"
-            | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff"
+            | "mididevices" | "midiin" | "midiout" | "arm" | "sendout" | "note" | "noteoff" | "notedone" | "notedel"
             | "monitor" | "midiroute" | "clock" | "follow" | "bend" | "cc" | "overdub" | "legato"
             | "humanize" | "transform" | "generate" | "scale" | "midiloop" | "cropclip"
             | "duploop" | "inserttime" | "deletetime" | "captureslot" | "recslot" | "cancelrec" | "overdubclip" | "keystrack" | "exportmidi" | "exportsong" | "kit" | "savekit" | "newclip" | "step" | "steps" | "noterepeat"
@@ -2602,6 +2626,12 @@ fn parse_plugin_owner(text: &str) -> Result<PluginOwner, String> {
     } else {
         parse_track(text).map(PluginOwner::Instrument)
     }
+}
+
+/// Read the number of a text note.
+fn parse_text_note(text: &str) -> Result<u32, String> {
+    let number = text.parse().ok().filter(|n| *n > 0);
+    number.ok_or_else(|| format!("{text} is not a number from 1."))
 }
 
 /// Read a list number from 1.
@@ -4616,6 +4646,24 @@ mod tests {
         assert!(parse("note 128").is_err());
         assert!(parse("note 60 0").is_err());
         assert_eq!(parse("noteoff 60"), Ok(Some(ConsoleCommand::NoteOff(60))));
+        // A text note: its first word can be a number, and quotes and spaces stay.
+        for text in [
+            "hat too loud here",
+            "4 bars too long",
+            "the \"big\"  drop",
+            "бас тише",
+        ] {
+            let command = ConsoleCommand::AddTextNote(text.into());
+            assert_eq!(parse(&format!(" note  {text} ")), Ok(Some(command)));
+        }
+        assert!(parse("note").is_err());
+        assert_eq!(parse("notes"), Ok(Some(ConsoleCommand::TextNotes)));
+        let done = ConsoleCommand::TextNoteDone(3);
+        assert_eq!(parse("notedone 3"), Ok(Some(done)));
+        let remove = ConsoleCommand::RemoveTextNote(3);
+        assert_eq!(parse("notedel 3"), Ok(Some(remove)));
+        assert!(parse("notedone 0").is_err());
+        assert!(parse("notedel").is_err());
         assert_eq!(
             parse("record 2 1"),
             Ok(Some(ConsoleCommand::Record(
