@@ -285,6 +285,7 @@ Browser (N is a number from `browse`):
   additem <N> <TRACK>|new  Put entry N on a track (or on a new track): add, load or replace.
   previewitem <N>     Play a sample or the first sample of a kit once.
   stoppreview         Stop the preview.
+  preview loudness on|off  Play all previews at one loudness, or each file with its own level.
 CLAP and VST3 plugins (PLUGIN is a number from `plugins` or a plugin ID):
   plugins             Show the found plugins.
   pluginfolders       Show the VST3 folders and the CLAP folders with the number of plugins. Settings → Plugins changes them.
@@ -690,6 +691,8 @@ pub enum ConsoleCommand {
     PreviewItem(usize),
     /// Stop the preview.
     StopPreview,
+    /// Play all previews at one loudness, or each file with its own level.
+    PreviewLoudness(bool),
     /// Show the mixer.
     Mixer,
     /// Show the meters.
@@ -1607,6 +1610,8 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         }
         ("previewitem", [number]) => ConsoleCommand::PreviewItem(parse_list_number(number)?),
         ("stoppreview", []) => ConsoleCommand::StopPreview,
+        ("preview", ["loudness", "on"]) => ConsoleCommand::PreviewLoudness(true),
+        ("preview", ["loudness", "off"]) => ConsoleCommand::PreviewLoudness(false),
         ("plugins", []) => ConsoleCommand::Plugins,
         ("pluginfolders", []) => ConsoleCommand::PluginFolders,
         ("rescan", []) => ConsoleCommand::Rescan,
@@ -2129,7 +2134,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
             | "chaininst" | "chainsample"
             | "removechain" | "chainfx" | "chainzone" | "chainvol" | "macro" | "group" | "padfx" | "padmute" | "padsolo" | "padclear"
             | "rescan" | "addplugin" | "plugintrack" | "window" | "presets" | "isolate" | "restartplugin" | "dropouts" | "preset" | "savepreset"
-            | "importsyx" | "exportsyx" | "vstpreset" | "additem" | "previewitem" | "stoppreview"
+            | "importsyx" | "exportsyx" | "vstpreset" | "additem" | "previewitem" | "stoppreview" | "preview"
             | "mixer" | "meters" | "move" | "cliploop" | "freq" | "vol" | "peak" | "info" | "cpu"
             | "devices" | "help" | "quit" | "exit" | "session" | "launch" | "release" | "scene"
             | "stopclip" | "arrangement" | "quant" | "slotmode" | "slotloop" | "miditrack"
@@ -4361,6 +4366,13 @@ mod tests {
             Ok(Some(ConsoleCommand::PreviewItem(7)))
         );
         assert_eq!(parse("stoppreview"), Ok(Some(ConsoleCommand::StopPreview)));
+        for (text, on) in [("on", true), ("off", false)] {
+            assert_eq!(
+                parse(&format!("preview loudness {text}")),
+                Ok(Some(ConsoleCommand::PreviewLoudness(on)))
+            );
+        }
+        assert!(parse("preview loudness").is_err());
         assert_eq!(
             parse("presets d4"),
             Ok(Some(ConsoleCommand::Presets(PluginOwner::Device(

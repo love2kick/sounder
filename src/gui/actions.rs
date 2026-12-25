@@ -768,6 +768,8 @@ pub enum Action {
     HotSwap(Place, String),
     /// Add a browser item to the favorites, or remove it (item key).
     FavoriteItem(String),
+    /// Remove the marks of the heard rows of the browser.
+    ClearHeardMarks,
     /// Insert a device into a chain of a rack or a drum pad (chain, position or `None` for the end).
     InsertChainDevice(ChainRef, Option<usize>, DeviceChoice),
     /// Put a device into a new rack at its place.
@@ -1036,6 +1038,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::SelectDevice(..)
         | Action::ShowBrowser(_)
         | Action::BrowserWindow(_)
+        | Action::ClearHeardMarks
         | Action::HotSwap(..)
         | Action::FavoriteItem(_)
         | Action::Agent(_) => {}

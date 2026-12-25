@@ -65,8 +65,16 @@ fn process_does_not_allocate() {
     engine.set_graph(compile(&project, 48_000));
     handle.send(Command::Play).unwrap();
 
+    // The preview keeps a reference here, so the engine never frees the buffer.
+    let preview = Arc::new(AudioBuffer::new(48_000, vec![vec![0.5; 40_000]]));
+
     let mut graphs_sent = 0;
     for i in 0..200 {
+        if i % 7 == 0 {
+            // A walk through a list: a new preview before the last one ends.
+            let sound = (i % 35 != 0).then(|| (Arc::clone(&preview), i as f32 / 200.0));
+            handle.send(Command::Preview(sound)).unwrap();
+        }
         handle
             .send(Command::SetFrequency(200.0 + i as f32))
             .unwrap();

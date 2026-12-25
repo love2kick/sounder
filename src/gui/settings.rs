@@ -343,6 +343,7 @@ impl SettingsUi {
                 draft.stream_threshold = new.stream_threshold;
                 draft.cue_output = new.cue_output;
                 draft.cue_volume = new.cue_volume;
+                draft.preview_loudness = new.preview_loudness;
             }
             Tab::Midi => {
                 draft.midi_inputs = new.midi_inputs;
@@ -387,6 +388,7 @@ impl SettingsUi {
                 draft.side_by_side = new.side_by_side;
                 draft.open_recorded_clip = new.open_recorded_clip;
                 draft.play_steps = new.play_steps;
+                draft.heard_marks = new.heard_marks;
             }
         }
     }
@@ -598,6 +600,17 @@ impl SettingsUi {
                 .hint("The volume of the cue output");
             });
             ui.end_row();
+
+            ui.label("Browser preview");
+            ui.checkbox(
+                &mut self.draft.preview_loudness,
+                "Preview at equal loudness",
+            )
+            .hint(
+                "On: Sounder makes quiet files louder and loud files quieter, only for the \
+                 preview. Off: each file plays with its own level.",
+            );
+            ui.end_row();
         });
     }
 
@@ -683,6 +696,11 @@ impl SettingsUi {
                 ui.checkbox(&mut self.draft.play_steps, "Play steps on click")
                     .hint("A click that sets a step in the step view also plays the pad");
             });
+            ui.end_row();
+
+            ui.label("Browser");
+            ui.checkbox(&mut self.draft.heard_marks, "Mark the heard sounds")
+                .hint("A sound that you heard in this run gets a ✓ at the right end of its row");
             ui.end_row();
         });
     }
@@ -1000,6 +1018,7 @@ impl SettingsUi {
         controller.set_stream_threshold(draft.stream_threshold);
         controller.set_warp_new_loops(draft.warp_new_loops);
         controller.set_cue(draft.cue_output.then_some(draft.cue_volume));
+        controller.set_preview_loudness(draft.preview_loudness);
         controller.set_plugin_folders(draft.plugin_folders.clone());
         apply_look(ctx, &draft);
         apply_interface(ctx, &draft);

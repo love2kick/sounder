@@ -77,6 +77,12 @@ pub fn all(controller: &Controller, selection: Selection) -> Vec<Command> {
         "",
         Run::Action(Action::FreezeAllMidi),
     ));
+    list.push(Command::new(
+        "Browser",
+        "Clear the heard marks",
+        "",
+        Run::Action(Action::ClearHeardMarks),
+    ));
     list.extend(global_commands());
     list.extend(console_commands());
     list

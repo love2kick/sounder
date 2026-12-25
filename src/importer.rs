@@ -19,6 +19,8 @@ use sounder_io::import::{
 };
 use sounder_model::ClipModel;
 
+use crate::preview_level::PreviewLevel;
+
 /// What to do with the result of an import.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImportKind {
@@ -122,11 +124,15 @@ impl ClipPlacement {
 
 /// Import `path`, or give the buffer of an earlier import of the file at the
 /// same sample rate that is still in memory.
+///
+/// With `measure`, audio in memory comes with its level for a preview. The table
+/// keeps the level with the buffer.
 fn import_shared(
     path: &Path,
     options: &ImportOptions,
     shared: &SharedBuffers,
-) -> Result<ImportedAudio, ImportError> {
+    measure: bool,
+) -> Result<(ImportedAudio, Option<PreviewLevel>), ImportError> {
     // A file system without change times gives `None`: the length still tells most changes.
     let metadata = std::fs::metadata(path).ok();
     let modified = metadata.as_ref().and_then(|m| m.modified().ok());
@@ -146,24 +152,31 @@ fn import_shared(
     if let Some(buffer) = entry.buffer.upgrade()
         && buffer.frames() as u64 <= options.stream_threshold
     {
-        return Ok(ImportedAudio {
+        if measure && entry.level.is_none() {
+            entry.level = Some(PreviewLevel::measure(&buffer));
+        }
+        let audio = ImportedAudio {
             source_rate: entry.source_rate,
             sample_rate: entry.sample_rate,
             channels: entry.channels,
             frames: buffer.frames() as u64,
             source: ImportedSource::Memory(buffer),
-        });
+        };
+        return Ok((audio, entry.level));
     }
     let audio = import_audio_file(path, options)?;
+    let mut level = None;
     if let ImportedSource::Memory(buffer) = &audio.source {
+        level = measure.then(|| PreviewLevel::measure(buffer));
         *entry = SharedBuffer {
+            level,
             buffer: Arc::downgrade(buffer),
             source_rate: audio.source_rate,
             sample_rate: audio.sample_rate,
             channels: audio.channels,
         };
     }
-    Ok(audio)
+    Ok((audio, level))
 }
 
 /// A finished import.
@@ -177,6 +190,9 @@ pub struct ImportDone {
     /// The tempo of a loop in BPM for an import onto the timeline or into a slot (see
     /// [`crate::sample_info::loop_tempo`]), or `None`.
     pub loop_tempo: Option<f64>,
+    /// The level of the audio for [`ImportKind::Preview`], or `None` for the other
+    /// kinds and for audio that streams from disk.
+    pub level: Option<PreviewLevel>,
 }
 
 /// The key of a decoded file: the path, the engine sample rate in Hz, the
@@ -191,6 +207,8 @@ struct SharedBuffer {
     source_rate: Option<u32>,
     sample_rate: u32,
     channels: usize,
+    /// The level for a preview, from the first preview of the file.
+    level: Option<PreviewLevel>,
 }
 
 /// The decoded files in memory by key. A worker locks the entry of its key
@@ -244,7 +262,11 @@ impl Importer {
         let shared = Arc::clone(&self.shared);
         self.pending += 1;
         thread::spawn(move || {
-            let result = import_shared(&path, &options, &shared);
+            let measure = kind == ImportKind::Preview;
+            let (result, level) = match import_shared(&path, &options, &shared, measure) {
+                Ok((audio, level)) => (Ok(audio), level),
+                Err(error) => (Err(error), None),
+            };
             let new_clip = matches!(
                 kind,
                 ImportKind::NewTrack
@@ -272,6 +294,7 @@ impl Importer {
                 path,
                 result,
                 loop_tempo,
+                level,
             });
         });
     }
@@ -364,11 +387,20 @@ mod tests {
 
     /// Import `path` at 48 kHz and give the result.
     fn import(importer: &mut Importer, path: &Path) -> ImportedAudio {
-        importer.start(path.to_owned(), ImportKind::Preview, 48_000);
+        import_as(importer, path, ImportKind::Preview).0
+    }
+
+    /// Import `path` at 48 kHz for `kind` and give the result with the level.
+    fn import_as(
+        importer: &mut Importer,
+        path: &Path,
+        kind: ImportKind,
+    ) -> (ImportedAudio, Option<PreviewLevel>) {
+        importer.start(path.to_owned(), kind, 48_000);
         let start = std::time::Instant::now();
         loop {
             if let Some(done) = importer.poll() {
-                return done.result.unwrap();
+                return (done.result.unwrap(), done.level);
             }
             assert!(start.elapsed().as_secs() < 20, "the import hangs");
             thread::sleep(std::time::Duration::from_millis(5));
@@ -412,6 +444,25 @@ mod tests {
         assert_eq!(Arc::strong_count(buffer(&again)), 1);
         let entries = importer.shared.lock().unwrap().len();
         assert_eq!(entries, 1);
+    }
+
+    /// LS-2: only a preview measures its audio, also when a clip has the buffer.
+    #[test]
+    fn a_preview_comes_with_its_level() {
+        let mut importer =
+            Importer::new(std::env::temp_dir().join("sounder-test-importer"), 60.0).unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums/kick.wav");
+        let (clip, none) = import_as(&mut importer, &path, ImportKind::NewTrack);
+        assert_eq!(none, None);
+        let (preview, level) = import_as(&mut importer, &path, ImportKind::Preview);
+        assert!(Arc::ptr_eq(buffer(&clip), buffer(&preview)));
+        assert_eq!(level, Some(PreviewLevel::measure(buffer(&clip))));
+        drop((clip, preview));
+        let (_, again) = import_as(&mut importer, &path, ImportKind::Preview);
+        assert_eq!(again, level);
+        importer.set_stream_threshold(0.01);
+        let (_, stream) = import_as(&mut importer, &path, ImportKind::Preview);
+        assert_eq!(stream, None);
     }
 
     #[test]

@@ -1220,7 +1220,22 @@ preview of presets in the browser.
   `Command::Preview` and keeps its own `Arc`, so the audio thread only
   decrements the count. `Controller::tick` drops the buffers that the engine
   let go. The engine plays the buffer once with a 5 ms fade in and out,
-  before the output limiter, at about -3 dB.
+  before the output limiter, with the gain of the command.
+- The gain of a preview (`crate::preview_level`): the import thread measures the
+  loudest 400 ms (`max_momentary_loudness`) and the peak of the buffer. The gain
+  brings the file to -16 LUFS, from -24 to +18 dB, with a peak of at most 0.7. The
+  measure takes 0.3 ms for a kick and 50 ms for 30 s of stereo. `SharedBuffers` keeps it
+  with the buffer. Without equal loudness the gain is 0.7.
+- `src/gui/browser/walk.rs` has the walk with the keys. `Rest` gives a row one time
+  when the selection rested on it for 150 ms, and `hear` in `src/gui/browser.rs` is the one
+  place that starts the sound of a row (click, Space, rest). `Controller::heard_item`
+  gives the item whose sound started last with a count: the browser adds the mark
+  "✓" to its key (`Heard`, at most 5000 keys, only in memory). Thus a file that
+  streams or does not load has no mark. `mark_cell` paints the marks in fixed cells at the
+  right end of a row (`MARK_CELLS`).
+- The settings keep `browser_search`, `browser_selected` and `browser_preview`. The
+  window writes them one second after a change and at the end. At the start,
+  `reveal_section` opens the section of the row.
 - The cue output (phase 77): with `Command::SetCue(Some(gain))` and an output
   device of 4 or more channels, the engine writes the preview to channels 3 and
   4 with the cue gain and not into the master. With 2 channels, or with the cue
@@ -2042,7 +2057,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/factory_presets.rs` | The factory presets of the built-in devices (test that writes and checks the files) |
 | `src/browser.rs`      | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
-| `src/gui/browser.rs`  | Browser panel: sections, search, double-click, drag and drop, hot-swap |
+| `src/gui/browser.rs`, `src/gui/browser/walk.rs` | Browser panel: sections, search, double-click, drag and drop, hot-swap, the walk with the keys, the marks |
+| `src/preview_level.rs` | The loudness, the peak and the gain of a preview |
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
 | `src/gui/engine_load.rs` | The load warning at the top right, the "Fix…" popup, the CPU cell of a track header |
 | `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |

@@ -1,4 +1,6 @@
 Sounder 0.5.0 (2026-12-23)
+Browser: turn on "Preview", click a sound and press Down: each press plays the next row. Hold Down to scroll without sound. All previews have the same loudness.
+Browser: a "✓" marks each sound that you heard. Ctrl+Down goes to the next sound without a mark. The search and the selected row come back at the next start.
 Distortion: a new effect with up to 4 bands. Each band has its own type (10 types), drive, filter and level. Double-click the picture to split a band, drag the lines and the numbers, turn the wheel for the drive. The Overdrive stays.
 Distortion: the new page "Dynamics" has a gate, dynamics (thick or sharp), feedback with a tone, and width for each band. "Solo" stays on until you click it again.
 Reverb: four new types (Room, Hall, Plate, Ambience) with the decay time in seconds, damping, cuts, ducking and Freeze. Drag the handles on the two pictures, turn the wheel for the size. Reverbs of older projects are the type "Classic" and sound the same.

@@ -557,6 +557,21 @@ pub const GLOBAL: &[Binding] = &[
 /// The shortcuts of the views, for the Help list only: (place, keys, function).
 pub const LOCAL: &[(&str, &str, &str)] = &[
     (
+        "Browser list",
+        "Up, Down",
+        "Select the row before or after. With \"Preview\" on, the row plays",
+    ),
+    (
+        "Browser list",
+        "Ctrl+Up, Ctrl+Down",
+        "Go to the next row without a ✓: a sound that you did not hear in this run",
+    ),
+    (
+        "Browser list",
+        "Enter, Space, Esc",
+        "Add the selected item, play it, give the keys back to the views",
+    ),
+    (
         "Device panel",
         "Delete",
         "Remove the selected device (click a device box to select it)",

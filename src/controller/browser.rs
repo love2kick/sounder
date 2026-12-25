@@ -18,6 +18,7 @@ use super::{Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind};
 use crate::browser::BrowserItem;
 use crate::importer::ImportKind;
 use crate::presets;
+use crate::preview_level::{FIXED_GAIN, PreviewLevel};
 
 /// Where the user puts a browser item.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,12 +57,29 @@ pub(super) enum InstrumentPlace {
 }
 
 /// The state of the preview.
-#[derive(Default)]
 pub(super) struct PreviewState {
     /// The file of the last preview request. A finished import of another file does not play.
     file: Option<PathBuf>,
+    /// The item of the last preview request, until its sound starts.
+    waiting: Option<BrowserItem>,
+    /// Tells if all files play at one loudness (see [`PreviewLevel::gain`]).
+    equal_loudness: bool,
+    /// The item whose sound started last, with the number of starts.
+    heard: Option<(u64, BrowserItem)>,
     /// The buffers that the engine got. The UI thread frees each one after the engine let it go.
     buffers: Vec<Arc<AudioBuffer>>,
+}
+
+impl Default for PreviewState {
+    fn default() -> Self {
+        Self {
+            file: None,
+            waiting: None,
+            equal_loudness: true,
+            heard: None,
+            buffers: Vec::new(),
+        }
+    }
 }
 
 /// Give the track of a place that takes a wavetable: a track or its instrument.
@@ -442,10 +460,13 @@ impl Controller {
                 .ok_or("The kit has no sample to play.")?,
             _ => return Err("Only samples and kits have a preview.".into()),
         };
+        // The tests have no audio output.
         let rate = self
             .sample_rate()
+            .or(cfg!(test).then_some(48_000))
             .ok_or("The audio output does not run. Try again later.")?;
         self.preview.file = Some(path.clone());
+        self.preview.waiting = Some(item.clone());
         self.importer.start(path, ImportKind::Preview, rate);
         Ok(())
     }
@@ -456,17 +477,44 @@ impl Controller {
         self.send(Command::Preview(None));
     }
 
+    /// Play all previews at one loudness (`true`), or each file with the same gain.
+    /// The next preview uses the change.
+    pub fn set_preview_loudness(&mut self, equal: bool) {
+        self.preview.equal_loudness = equal;
+    }
+
+    /// The browser item whose sound started last (a preview or a try), with the
+    /// number of starts so far. `None` before the first sound.
+    pub fn heard_item(&self) -> Option<(u64, &BrowserItem)> {
+        self.preview.heard.as_ref().map(|(n, item)| (*n, item))
+    }
+
+    /// Keep an item whose sound starts now for [`Controller::heard_item`].
+    pub(super) fn note_heard(&mut self, item: BrowserItem) {
+        let count = self.preview.heard.as_ref().map_or(0, |(n, _)| *n);
+        self.preview.heard = Some((count + 1, item));
+    }
+
     /// The file that the preview plays or loads now, or `None`.
     pub fn preview_file(&self) -> Option<&Path> {
         self.preview.file.as_deref()
     }
 
     /// Play the audio of a finished preview import, if it is still the file that the user asked for.
-    pub(super) fn play_preview(&mut self, path: &Path, buffer: Option<Arc<AudioBuffer>>) {
+    /// `sound` is `None` for a file that streams from disk.
+    pub(super) fn play_preview(
+        &mut self,
+        path: &Path,
+        sound: Option<(Arc<AudioBuffer>, PreviewLevel)>,
+    ) {
         if self.preview.file.as_deref() != Some(path) {
             return;
         }
-        let Some(buffer) = buffer else {
+        // Two requests of one file (away and back) start its sound one time.
+        let Some(item) = self.preview.waiting.take() else {
+            return;
+        };
+        let Some((buffer, level)) = sound else {
             self.preview.file = None;
             self.notice(
                 NoticeKind::Info,
@@ -475,7 +523,13 @@ impl Controller {
             return;
         };
         self.preview.buffers.push(Arc::clone(&buffer));
-        self.send(Command::Preview(Some(buffer)));
+        let gain = if self.preview.equal_loudness {
+            level.gain()
+        } else {
+            FIXED_GAIN
+        };
+        self.send(Command::Preview(Some((buffer, gain))));
+        self.note_heard(item);
     }
 
     /// Free the preview buffers that the engine does not use any more.
@@ -490,6 +544,42 @@ impl Controller {
 mod tests {
     use super::*;
     use crate::controller::offline_controller as controller;
+
+    /// LS-2 and LS-3: the gain follows the switch, and only a sound that starts is heard.
+    #[test]
+    fn a_preview_has_its_gain_and_is_heard_when_it_starts() {
+        let mut c = controller();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums/kick.wav");
+        let item = BrowserItem::Sample(path.clone());
+        let wave = vec![vec![0.01; 48_000]];
+        let buffer = Arc::new(AudioBuffer::new(48_000, wave));
+        let level = PreviewLevel {
+            loudness: Some(-22.0),
+            peak: 0.01,
+        };
+        let sound = || Some((Arc::clone(&buffer), level));
+        // Nobody asked for the file.
+        c.play_preview(&path, sound());
+        assert!(c.heard_item().is_none() && c.sent.is_empty());
+        for (equal, gain, count) in [(true, level.gain(), 1), (false, 0.7, 2)] {
+            c.set_preview_loudness(equal);
+            c.preview(&item).unwrap();
+            assert_eq!(c.heard_item().map_or(0, |(n, _)| n), count - 1, "it loads");
+            c.play_preview(&path, sound());
+            // A second result for the same request does not start the sound again.
+            c.play_preview(&path, sound());
+            assert_eq!(c.heard_item(), Some((count, &item)));
+            assert_eq!(c.sent.len() as u64, count);
+            let sent = c.sent.last().unwrap();
+            assert!(sent.ends_with(&format!(", {gain:?})))")), "{sent}");
+        }
+        assert!((level.gain() - 1.995).abs() < 0.01);
+        // A file that streams from disk is not heard.
+        c.preview(&item).unwrap();
+        c.play_preview(&path, None);
+        assert_eq!(c.heard_item(), Some((2, &item)));
+        assert_eq!(c.preview_file(), None);
+    }
 
     /// D71 review: a preset of another instrument makes a new track with it and
     /// keeps the instrument of the selected track.

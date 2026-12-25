@@ -706,6 +706,15 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             controller.stop_preview();
             Ok(())
         }
+        ConsoleCommand::PreviewLoudness(equal) => {
+            controller.set_preview_loudness(equal);
+            if equal {
+                say!("All previews play at one loudness.");
+            } else {
+                say!("Each preview plays with its own level.");
+            }
+            Ok(())
+        }
         ConsoleCommand::Plugins => {
             views::print_plugins(controller.plugin_catalog());
             Ok(())

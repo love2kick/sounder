@@ -532,6 +532,12 @@ impl Controller {
                 start: None,
                 asked: Instant::now(),
             });
+            if let TrySound::Item(item) = &tried.request.sound
+                && !self.try_is_silent()
+            {
+                let item = item.clone();
+                self.note_heard(item);
+            }
         }
         self.phrase_tick();
     }

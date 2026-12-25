@@ -12,15 +12,14 @@ use sounder_core::buffer::AudioBuffer;
 /// The length of the fade in and out in seconds.
 const FADE_SECONDS: f32 = 0.005;
 
-/// The gain of the preview: a bit below the mix, so a loud file is not a shock.
-const GAIN: f32 = 0.7;
-
 /// One playing buffer and its position.
 struct Voice {
     buffer: Arc<AudioBuffer>,
     frame: usize,
     /// The gain of the fade, from 0 to 1.
     level: f32,
+    /// The gain of the file from the UI thread.
+    gain: f32,
 }
 
 /// The preview voice of the engine.
@@ -43,14 +42,16 @@ impl Preview {
         }
     }
 
-    /// Play a buffer from its start, or stop (`None`). The buffer that played fades out.
-    pub(crate) fn play(&mut self, buffer: Option<Arc<AudioBuffer>>) {
+    /// Play a buffer from its start with a gain, or stop (`None`). The buffer that
+    /// played fades out with its own gain.
+    pub(crate) fn play(&mut self, sound: Option<(Arc<AudioBuffer>, f32)>) {
         // A buffer that still fades out stops at once: two fades are enough.
         self.ending = self.current.take();
-        self.current = buffer.map(|buffer| Voice {
+        self.current = sound.map(|(buffer, gain)| Voice {
             buffer,
             frame: 0,
             level: 0.0,
+            gain,
         });
     }
 
@@ -60,7 +61,8 @@ impl Preview {
         if let Some(voice) = &mut self.current {
             voice.level = (voice.level + self.step).min(1.0);
             let (left, right) = voice.buffer.stereo_frame(voice.frame);
-            out = (left * voice.level, right * voice.level);
+            let gain = voice.level * voice.gain;
+            out = (left * gain, right * gain);
             voice.frame += 1;
             if voice.frame >= voice.buffer.frames() {
                 self.current = None;
@@ -69,14 +71,15 @@ impl Preview {
         if let Some(voice) = &mut self.ending {
             voice.level -= self.step;
             let (left, right) = voice.buffer.stereo_frame(voice.frame);
-            out.0 += left * voice.level.max(0.0);
-            out.1 += right * voice.level.max(0.0);
+            let gain = voice.level.max(0.0) * voice.gain;
+            out.0 += left * gain;
+            out.1 += right * gain;
             voice.frame += 1;
             if voice.level <= 0.0 || voice.frame >= voice.buffer.frames() {
                 self.ending = None;
             }
         }
-        (out.0 * GAIN, out.1 * GAIN)
+        out
     }
 }
 
@@ -91,11 +94,11 @@ mod tests {
     #[test]
     fn plays_once_with_a_fade_in_then_stops() {
         let mut preview = Preview::new(48_000.0);
-        preview.play(Some(buffer(1_000, 1.0)));
+        preview.play(Some((buffer(1_000, 1.0), 0.25)));
         let frames: Vec<f32> = (0..1_200).map(|_| preview.next_frame().0).collect();
         assert!(frames[0] > 0.0 && frames[0] < 0.01);
         // 5 ms at 48 kHz: full level after 240 frames.
-        assert!((frames[300] - GAIN).abs() < 1e-6);
+        assert!((frames[300] - 0.25).abs() < 1e-6);
         assert_eq!(frames[1_000], 0.0);
     }
 
@@ -103,11 +106,11 @@ mod tests {
     fn stop_and_new_file_fade_out_without_a_jump() {
         let mut preview = Preview::new(48_000.0);
         let old = buffer(10_000, 1.0);
-        preview.play(Some(Arc::clone(&old)));
+        preview.play(Some((Arc::clone(&old), 0.7)));
         for _ in 0..500 {
             preview.next_frame();
         }
-        preview.play(Some(buffer(10_000, -1.0)));
+        preview.play(Some((buffer(10_000, -1.0), 0.5)));
         let mut last = preview.next_frame().0;
         assert!(last > 0.6, "{last}");
         for _ in 0..500 {

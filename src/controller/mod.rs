@@ -1827,6 +1827,7 @@ impl Controller {
             path,
             result,
             loop_tempo,
+            level,
         } = done;
         let audio = match result {
             Ok(audio) => audio,
@@ -1881,11 +1882,11 @@ impl Controller {
             return;
         }
         if let ImportKind::Preview = kind {
-            let buffer = match audio.source {
-                sounder_io::import::ImportedSource::Memory(buffer) => Some(buffer),
+            let sound = match audio.source {
+                sounder_io::import::ImportedSource::Memory(buffer) => level.map(|l| (buffer, l)),
                 sounder_io::import::ImportedSource::Stream(_) => None,
             };
-            self.play_preview(&path, buffer);
+            self.play_preview(&path, sound);
             return;
         }
         let Some(clip) = self.import_clip(&audio, &path) else {

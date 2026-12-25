@@ -23,6 +23,7 @@ mod midi_io;
 mod overview;
 mod pad_picture;
 mod presets;
+mod preview_level;
 mod program_folder;
 mod project_io;
 mod project_views;
@@ -136,6 +137,7 @@ fn run() -> anyhow::Result<()> {
     controller.set_eq_start_points(settings.eq_start_points);
     controller.set_default_midi_track(settings.default_midi_track.clone());
     controller.set_cue(settings.cue_output.then_some(settings.cue_volume));
+    controller.set_preview_loudness(settings.preview_loudness);
     if let Err(message) = controller.set_threads(settings.threads) {
         tracing::warn!(message, "Tracks run on the audio thread only");
     }

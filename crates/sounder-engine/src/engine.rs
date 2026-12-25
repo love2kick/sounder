@@ -285,10 +285,10 @@ pub enum Command {
     /// Set the note repeat of a track: the step length in ticks, 0 for off.
     /// The held live notes play again at each step while the transport plays.
     NoteRepeat(TrackId, f64),
-    /// Play an audio buffer once on top of the mix, or stop the preview
-    /// (`None`). The buffer must have the engine sample rate. Keep a
+    /// Play an audio buffer once with a gain on top of the mix, or stop the
+    /// preview (`None`). The buffer must have the engine sample rate. Keep a
     /// reference in the UI thread: the engine must not free the buffer.
-    Preview(Option<Arc<AudioBuffer>>),
+    Preview(Option<(Arc<AudioBuffer>, f32)>),
     /// Turn the cue output on with a volume (a gain), or off (`None`). With
     /// the cue output on and an output device of 4 or more channels, the
     /// preview plays on channels 3 and 4, not in the master.
@@ -1284,7 +1284,7 @@ impl Engine {
                 Command::SetLoopRange(range) => self.transport.set_loop_range(range),
                 Command::SetLoopEnabled(enabled) => self.transport.set_loop_enabled(enabled),
                 Command::SetMetronome(enabled) => self.metronome.set_enabled(enabled),
-                Command::Preview(buffer) => self.preview.play(buffer),
+                Command::Preview(sound) => self.preview.play(sound),
                 Command::SetCue(gain) => self.cue = gain.map(|g| g.clamp(0.0, 4.0)),
                 Command::SwapGraph(mut graph) => {
                     graph.take_state_from(&mut self.graph);
@@ -1972,7 +1972,7 @@ mod tests {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &quiet);
         handle.send(Command::SetCue(Some(0.5))).unwrap();
         handle
-            .send(Command::Preview(Some(Arc::clone(&preview))))
+            .send(Command::Preview(Some((Arc::clone(&preview), 0.7))))
             .unwrap();
         let mut block = vec![0.0; BLOCK_FRAMES * 4];
         engine.process(&mut block, 4);
@@ -1987,7 +1987,7 @@ mod tests {
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &quiet);
         handle.send(Command::SetCue(Some(0.5))).unwrap();
         handle
-            .send(Command::Preview(Some(Arc::clone(&preview))))
+            .send(Command::Preview(Some((Arc::clone(&preview), 0.7))))
             .unwrap();
         let mut block = vec![0.0; BLOCK_FRAMES * 2];
         engine.process(&mut block, 2);
@@ -1996,7 +1996,7 @@ mod tests {
 
         // Cue off with a 4-channel device: the preview is in the master, 3 and 4 are silent.
         let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &quiet);
-        handle.send(Command::Preview(Some(preview))).unwrap();
+        handle.send(Command::Preview(Some((preview, 0.7)))).unwrap();
         let mut block = vec![0.0; BLOCK_FRAMES * 4];
         engine.process(&mut block, 4);
         engine.process(&mut block, 4);
@@ -4084,7 +4084,7 @@ mod tests {
             SAMPLE_RATE as u32,
             vec![vec![0.5; 4_800]; 2],
         ));
-        handle.send(Command::Preview(Some(preview))).unwrap();
+        handle.send(Command::Preview(Some((preview, 0.7)))).unwrap();
         assert!(peak_of_blocks(&mut engine, 4_000, 5) > 0.1);
         handle.send(Command::Preview(None)).unwrap();
         peak_of_blocks(&mut engine, 4_050, 400);

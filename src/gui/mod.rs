@@ -650,6 +650,7 @@ impl SounderApp {
         let window_watch =
             window_state::WindowWatch::new(window_size_from_env().is_none(), saved.window, true);
         let mixer = MixerUi::new(saved);
+        let browser = browser::BrowserUi::new(saved);
         let mut session = SessionUi::default();
         session.recent_projects = recent_buttons();
         session.mixer_row = saved.session_mixer_row;
@@ -715,7 +716,7 @@ impl SounderApp {
             status_note: None,
             info_text: None,
             info_area: None,
-            browser: browser::BrowserUi::default(),
+            browser,
             screenshot: screenshot::Screenshot::from_env(),
             frame_stats: frame_stats::FrameStats::from_env(),
             frame_meter: frame_stats::FrameMeter::default(),
@@ -1487,6 +1488,18 @@ impl SounderApp {
             near: None,
         });
         self.log.push(notice);
+    }
+
+    /// Keep the search, the selected row and the "Preview" switch of the browser in
+    /// the settings, for the next start.
+    fn save_browser(&mut self) {
+        let result = self.settings.update(|s| self.browser.save(s));
+        if let Err(text) = result {
+            self.add_notice(Notice {
+                kind: NoticeKind::Error,
+                text,
+            });
+        }
     }
 
     /// Change the saved settings (browser state) and show an error if the file cannot be written.
@@ -3483,6 +3496,9 @@ impl eframe::App for SounderApp {
         if let Some(state) = self.window_watch.update(&ctx) {
             self.update_settings(move |s| s.window = Some(state));
         }
+        if self.browser.save_due(&ctx, self.settings.saved()) {
+            self.save_browser();
+        }
 
         self.watch_close_and_title(&ctx, &mut controller);
         // A removed track (also by undo) is not selected.
@@ -4483,6 +4499,10 @@ impl eframe::App for SounderApp {
                     self.browser.set_hot_swap(place, name);
                     continue;
                 }
+                Action::ClearHeardMarks => {
+                    self.browser.clear_heard();
+                    continue;
+                }
                 Action::FavoriteItem(key) => {
                     self.update_settings(move |s| s.toggle_favorite(key.clone()));
                     continue;
@@ -4652,6 +4672,9 @@ impl eframe::App for SounderApp {
 
     fn on_exit(&mut self) {
         self.save_project_view();
+        if self.browser.is_unsaved(self.settings.saved()) {
+            self.save_browser();
+        }
         if let Some(state) = self.window_watch.take_unsaved() {
             self.update_settings(move |s| s.window = Some(state));
         }

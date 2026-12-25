@@ -12,12 +12,16 @@
 //!   a drum pad or the empty area of a view (a new track).
 //! - A right-click opens a menu: add, preview, favorite.
 //! - Keys after a click in the list, or Enter or Down in the search field: Up
-//!   and Down move the selection, Enter adds the item, Space plays a preview,
-//!   Esc gives the keys back to the views.
+//!   and Down move the selection, Ctrl+Up and Ctrl+Down go to the next row that
+//!   the person did not hear, Enter adds the item, Space plays a preview,
+//!   Esc gives the keys back to the views. With "Preview" on, a row plays when
+//!   the selection rests on it (see [`walk::Rest`]).
+//! - A row whose sound started in this run has the mark "✓" at its right end.
 //! - The pointer on a sample or a preset for 0.5 s shows a card: the length,
 //!   the rate, a tempo guess and a waveform, or the device and the tags.
 //! - The line at the bottom says what a double-click does with the selected item.
 //! - The browser can show in its own window ("Window", and "Dock" puts it back).
+//! - The settings keep the search text, the selected row and the "Preview" switch.
 //!
 //! The catalog comes from [`crate::browser::scan`] in a worker thread. A new
 //! scan starts when the folders or the plugins change, and after "Rescan".
@@ -25,10 +29,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use eframe::egui::{
-    self, Button, CollapsingHeader, Color32, Frame, Key, Modifiers, Rect, Response, RichText,
-    ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
+    self, Align, Button, CollapsingHeader, Color32, Frame, Key, Modifiers, Rect, Response,
+    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
 };
 use sounder_engine::{ChannelTarget, TrackId};
 
@@ -39,6 +44,8 @@ use crate::gui::info::Hint;
 use crate::job_queue::JobQueue;
 use crate::sample_info::{self, SampleInfo};
 use crate::settings::Settings;
+
+mod walk;
 
 /// The keys that the browser list takes before the global shortcuts while it has the keys.
 pub const OWN_KEYS: [(Modifiers, Key); 1] = [(Modifiers::NONE, Key::Space)];
@@ -52,6 +59,18 @@ pub(super) const FOOTER_HEIGHT: f32 = 64.0;
 /// The height of the line at the bottom of the browser while no row is selected.
 pub(super) const FOLDED_FOOTER_HEIGHT: f32 = 22.0;
 
+/// The width of the cell of one mark at the right end of a row in points.
+const MARK_WIDTH: f32 = 16.0;
+
+/// The mark cells of a row, from the right: "✓".
+const MARK_CELLS: usize = 1;
+
+/// The cell of the mark "✓", counted from the right end of the row.
+const HEARD_CELL: usize = 0;
+
+/// The time in seconds between a change of the browser and its save in the settings.
+const SAVE_DELAY: f64 = 1.0;
+
 /// The payload of a drag from the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserDrag(pub BrowserItem);
@@ -63,15 +82,31 @@ pub struct BrowserUi {
     /// Tells if the search field gets the focus in the next frame.
     focus_search: bool,
     catalog: Catalog,
+    /// The index of each entry of the catalog by its key.
+    index: HashMap<String, usize>,
     /// The catalog that a worker thread makes now.
     scan: Option<Receiver<Catalog>>,
     /// The folders and the revision of the plugin catalog of the last scan. A change starts a new scan.
     scanned: Option<(Vec<PathBuf>, u64)>,
     /// The key of the selected item.
     selected: Option<String>,
+    /// The place of the selected row in `visible`: an item can have two rows.
+    selected_at: usize,
+    /// The row that plays when the selection rests on it.
+    rest: walk::Rest,
+    /// The rows that the person heard.
+    heard: walk::Heard,
+    /// The line at the bottom until the next key or click, for example
+    /// "All 48 rows are heard."
+    note: Option<String>,
+    /// Tells if the list opens the section of the selected row and scrolls to it:
+    /// the row comes from the settings.
+    reveal: bool,
+    /// The time in seconds since when the settings do not have the state of the browser.
+    unsaved: Option<f64>,
     /// The device that a double-click replaces, and its name for people.
     hot_swap: Option<(Place, String)>,
-    /// Tells if a click on a sample or a kit plays it.
+    /// Tells if a click on a row, or the selection with the keys, plays it.
     preview: bool,
     /// Tells if the list has Up, Down, Enter, Space and Esc.
     keys: bool,
@@ -87,13 +122,17 @@ pub struct BrowserUi {
     samples: SampleCache,
     /// Tells if the first row gets the selection when the list has rows.
     select_first: bool,
+    /// Tells if the first row then plays as a row that the person selected.
+    hear_first: bool,
+    /// Tells if the search field gave the keys to the list in the last frame.
+    gave_keys: bool,
     /// Tells if the first row starts a preview then, for a screenshot.
     try_first: bool,
     /// The count of catalogs that a scan made: a new catalog makes the lists again.
     generation: u64,
-    /// The size of a row of the last frame: a row out of the visible part
+    /// The height of a row of the last frame: a row out of the visible part
     /// takes its place without its widgets.
-    row_size: Option<egui::Vec2>,
+    row_height: Option<f32>,
     /// The sections of the last frame. They change only with the catalog,
     /// the search, the favorites or the recent items.
     lists: Option<Lists>,
@@ -102,6 +141,8 @@ pub struct BrowserUi {
 /// The sections of the browser with the entries that match the search.
 struct Lists {
     key: ListsKey,
+    /// The number of items that match the search (0 without a search).
+    count: usize,
     sections: Vec<Section>,
 }
 
@@ -173,7 +214,16 @@ impl Lists {
         for section in &mut sections {
             section.keys = section.entries.iter().map(|e| e.item.key()).collect();
         }
-        Self { key, sections }
+        let count = if query.is_empty() {
+            0
+        } else {
+            catalog.count_matching(query)
+        };
+        Self {
+            count,
+            sections,
+            key,
+        }
     }
 }
 
@@ -241,6 +291,88 @@ impl SampleCache {
 }
 
 impl BrowserUi {
+    /// Make the browser with the search, the selected row and the "Preview" switch of
+    /// the last run. No sound plays before a key or a click.
+    pub fn new(settings: &Settings) -> Self {
+        Self {
+            search: settings.browser_search.clone(),
+            selected: settings.browser_selected.clone(),
+            reveal: settings.browser_selected.is_some(),
+            preview: settings.browser_preview,
+            ..Self::default()
+        }
+    }
+
+    /// Tell if `settings` have another state of the browser.
+    pub fn is_unsaved(&self, settings: &Settings) -> bool {
+        settings.browser_search != self.search
+            || settings.browser_selected != self.selected
+            || settings.browser_preview != self.preview
+    }
+
+    /// Tell if the settings need the state of the browser now: [`SAVE_DELAY`] after the
+    /// first change, so a walk or a typed word does not write the file for each step.
+    pub fn save_due(&mut self, ctx: &egui::Context, settings: &Settings) -> bool {
+        if !self.is_unsaved(settings) {
+            self.unsaved = None;
+            return false;
+        }
+        let now = ctx.input(|i| i.time);
+        let left = *self.unsaved.get_or_insert(now) + SAVE_DELAY - now;
+        if left > 0.0 {
+            ctx.request_repaint_after(Duration::from_secs_f64(left));
+        }
+        left <= 0.0
+    }
+
+    /// Put the state of the browser into the settings.
+    pub fn save(&self, settings: &mut Settings) {
+        settings.browser_search.clone_from(&self.search);
+        settings.browser_selected.clone_from(&self.selected);
+        settings.browser_preview = self.preview;
+    }
+
+    /// Remove the marks of the heard rows.
+    pub fn clear_heard(&mut self) {
+        self.heard.clear();
+    }
+
+    /// Find the entry with this key. [`Catalog::find`] makes the key of each entry:
+    /// that is too slow for each frame with thousands of files.
+    fn find(&self, key: &str) -> Option<&Entry> {
+        self.catalog.entries.get(*self.index.get(key)?)
+    }
+
+    /// The entry of the selected row, or `None`.
+    fn selected_entry(&self) -> Option<&Entry> {
+        self.find(self.selected.as_deref()?)
+    }
+
+    /// Select the row at `index` of the last frame, and show it.
+    fn select(&mut self, index: usize) {
+        self.selected = self.visible.get(index).cloned();
+        self.selected_at = index;
+        self.scroll_to_selected = true;
+        self.note = None;
+    }
+
+    /// Take the finished catalog of a scan.
+    fn take_catalog(&mut self, catalog: Catalog) {
+        self.index.clear();
+        for (index, entry) in catalog.entries.iter().enumerate() {
+            // The first entry counts, as in `Catalog::find`.
+            self.index.entry(entry.item.key()).or_insert(index);
+        }
+        self.catalog = catalog;
+        self.generation += 1;
+        self.scan = None;
+        if self.reveal && self.selected_entry().is_none() {
+            // The file or the folder of the last run is gone.
+            self.selected = None;
+            self.reveal = false;
+        }
+    }
+
     /// Read the folders again at the next frame, for example after a preset save.
     pub fn rescan(&mut self) {
         self.scanned = None;
@@ -300,9 +432,7 @@ impl BrowserUi {
         settings: &Settings,
     ) {
         if let Some(catalog) = self.scan.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.catalog = catalog;
-            self.generation += 1;
-            self.scan = None;
+            self.take_catalog(catalog);
         }
         // A copy of the plugin list only for a new scan: this runs in each frame.
         let catalog = controller.plugin_catalog();
@@ -360,6 +490,12 @@ pub fn show(
 ) {
     state.rect = Some(ui.max_rect());
     state.update_catalog(ui.ctx(), controller, settings);
+    if let Some((count, item)) = controller.heard_item()
+        && count != state.heard.seen
+    {
+        state.heard.seen = count;
+        state.heard.add(item.key());
+    }
     let preset_target = PresetTarget {
         track,
         device: track
@@ -398,16 +534,23 @@ pub fn show(
         if std::mem::take(&mut state.focus_search) {
             search.request_focus();
         }
-        if search.has_focus() || search.lost_focus() {
+        // The field tells the lost focus also in the frame after Enter: the list keeps
+        // the keys that Enter gave to it.
+        let gave_keys = std::mem::take(&mut state.gave_keys);
+        if search.has_focus() || (search.lost_focus() && !gave_keys) {
             // Esc in the search field leaves the field: it does not end a preview.
             state.keys = false;
         }
         // Down or Enter in the search field gives the keys to the result list.
-        let down = search.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown));
-        let enter = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        // The key ends here: the list must not use it for the row from before the search.
+        let take = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        let down = search.has_focus() && take(Key::ArrowDown);
+        let enter = search.lost_focus() && take(Key::Enter);
         if down || enter {
             search.surrender_focus();
             state.select_first();
+            state.hear_first = true;
+            state.gave_keys = true;
         }
         if ui.small_button("✕").hint("Clear the search").clicked() {
             state.search.clear();
@@ -422,8 +565,8 @@ pub fn show(
     });
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.preview, "Preview").hint(
-            "A click on a sample or a kit plays it once. A click on a preset of an \
-             instrument lets you hear it in the song. Then keep it, or go back.",
+            "A click on a row, or Up and Down, plays it: a sample or a kit once, a preset \
+             of an instrument in the song. Then keep the preset, or go back.",
         );
         if let Some(file) = controller.preview_file() {
             if ui.small_button("■").hint("Stop the preview").clicked() {
@@ -453,42 +596,6 @@ pub fn show(
     };
     let query = state.search.trim().to_owned();
     let searching = !query.is_empty();
-    if searching {
-        let count = state.catalog.count_matching(&query);
-        if count == 0 {
-            ui.label(
-                RichText::new(browser::no_result_text(
-                    &query,
-                    &state.catalog.frequent_tags(5),
-                ))
-                .weak(),
-            );
-        } else {
-            let noun = if count == 1 { "result" } else { "results" };
-            ui.weak(format!("{count} {noun} · Enter or Down: go to the list"));
-        }
-    }
-    super::line_light::separator(ui);
-    if state.keys && !ui.ctx().egui_wants_keyboard_input() {
-        let tried = browser_try(controller);
-        list_keys(ui, state, &place, (&preset_target, tried), actions);
-    }
-    // The info box folds to one line until a row is selected: the list takes the room.
-    let footer = if state.selected.is_some() || browser_try(controller).is_some() {
-        FOOTER_HEIGHT
-    } else {
-        FOLDED_FOOTER_HEIGHT
-    };
-    let panel = egui::Panel::bottom("browser where")
-        .resizable(false)
-        .exact_size(footer);
-    super::line_light::show_panel(panel, ui, |ui| {
-        if browser_try(controller).is_some() {
-            try_line(ui, controller, state.keys, actions);
-        } else {
-            where_line(ui, controller, state, &place);
-        }
-    });
     // Compare by reference: the clones of the key only for a new list.
     let lists = match state.lists.take() {
         Some(lists)
@@ -509,6 +616,45 @@ pub fn show(
             },
         ),
     };
+    if searching {
+        let count = lists.count;
+        if count == 0 {
+            ui.label(
+                RichText::new(browser::no_result_text(
+                    &query,
+                    &state.catalog.frequent_tags(5),
+                ))
+                .weak(),
+            );
+        } else {
+            let noun = if count == 1 { "result" } else { "results" };
+            ui.weak(format!("{count} {noun} · Enter or Down: go to the list"));
+        }
+    }
+    super::line_light::separator(ui);
+    if state.keys && !ui.ctx().egui_wants_keyboard_input() {
+        let tried = browser_try(controller);
+        let context = (controller, settings);
+        list_keys(ui, context, state, &place, (&preset_target, tried), actions);
+    }
+    rest_step(ui, controller, state, &preset_target, actions);
+    // The info box folds to one line until a row is selected: the list takes the room.
+    let footer = if state.selected.is_some() || browser_try(controller).is_some() {
+        FOOTER_HEIGHT
+    } else {
+        FOLDED_FOOTER_HEIGHT
+    };
+    let panel = egui::Panel::bottom("browser where")
+        .resizable(false)
+        .exact_size(footer);
+    super::line_light::show_panel(panel, ui, |ui| {
+        if browser_try(controller).is_some() {
+            try_line(ui, controller, state, actions);
+        } else {
+            where_line(ui, controller, state, &place);
+        }
+    });
+    let reveal = state.reveal.then(|| reveal_section(&lists.sections, state));
     ScrollArea::vertical()
         .id_salt(if searching {
             "browser results"
@@ -524,8 +670,8 @@ pub fn show(
                 place: &place,
                 preset_target: &preset_target,
             };
-            for section in &lists.sections {
-                rows.section(ui, section, searching);
+            for (index, section) in lists.sections.iter().enumerate() {
+                rows.section(ui, section, searching, reveal == Some(Some(index)));
             }
             if rows.settings.user_folders.is_empty() {
                 ui.add_space(8.0);
@@ -546,55 +692,145 @@ pub fn show(
     state.scroll_to_selected = false;
     if state.select_first && !state.visible.is_empty() {
         state.select_first = false;
-        state.selected = state.visible.first().cloned();
-        state.scroll_to_selected = true;
-        let first = state.selected.as_deref();
+        state.reveal = false;
+        state.select(0);
         if std::mem::take(&mut state.try_first)
-            && let Some(entry) = first.and_then(|key| state.catalog.find(key))
+            && let Some(entry) = state.selected_entry()
         {
             preview_preset(&preset_target, entry, actions);
+        }
+        if std::mem::take(&mut state.hear_first) {
+            state.wait_for_rest(ui);
         }
         ui.ctx().request_repaint();
     }
 }
 
-/// Use the keys of the list: Up and Down move the selection, Enter adds the
-/// item, Space plays a preview, Esc gives the keys back to the views. During the
-/// preview of a preset (`tried`), Enter on its row keeps it and Esc ends it.
+/// Give the section that shows the selected row of the last run: its own section, else
+/// "Favorites" or "Recent". `None` if the search hides the row.
+fn reveal_section(sections: &[Section], state: &mut BrowserUi) -> Option<usize> {
+    if state.generation == 0 {
+        // The first scan runs.
+        return None;
+    }
+    let key = state.selected.as_ref()?;
+    let holds = |section: &Section| section.keys.contains(key);
+    let own = |section: &Section| !matches!(section.salt.as_str(), "fav" | "recent");
+    let found = sections
+        .iter()
+        .position(|s| own(s) && holds(s))
+        .or_else(|| sections.iter().position(holds));
+    state.reveal = found.is_some();
+    found
+}
+
+impl BrowserUi {
+    /// Let the selected row play when the selection rests on it.
+    fn wait_for_rest(&mut self, ui: &Ui) {
+        self.rest.cancel();
+        if let Some(key) = self.selected.as_deref().filter(|_| self.preview) {
+            self.rest.start(key, ui.input(|i| i.time));
+        }
+    }
+
+    /// Go `steps` rows down (up with a negative number). Tell if the row changed.
+    fn walk(&mut self, ui: &Ui, steps: isize) -> bool {
+        let at = walk::position(&self.visible, self.selected.as_deref(), self.selected_at);
+        let Some(next) = walk::step(self.visible.len(), at, steps) else {
+            return false;
+        };
+        self.select(next);
+        let moved = at != Some(next);
+        if moved {
+            self.wait_for_rest(ui);
+        }
+        moved
+    }
+
+    /// Go to the next row (`down`) or the row before that has a sound and no mark, or
+    /// tell that there is none. Tell if the row changed.
+    fn walk_unheard(&mut self, ui: &Ui, controller: &Controller, marks: bool, down: bool) -> bool {
+        let rows = &self.visible;
+        let sounds: Vec<bool> = rows
+            .iter()
+            .map(|key| self.find(key).is_some_and(|e| has_sound(controller, e)))
+            .collect();
+        let heard = |i: usize| marks && self.heard.has(&rows[i]);
+        let at = walk::position(rows, self.selected.as_deref(), self.selected_at);
+        match walk::next_where(rows.len(), at, down, |i| sounds[i] && !heard(i)) {
+            Some(next) => {
+                self.select(next);
+                self.wait_for_rest(ui);
+                true
+            }
+            None => {
+                let all = (0..rows.len()).filter(|&i| sounds[i]);
+                let count = all.clone().count();
+                let done = all.filter(|&i| heard(i)).count();
+                self.note = Some(walk::no_next_text(count, done, down));
+                false
+            }
+        }
+    }
+}
+
+/// Use the keys of the list: Up and Down move the selection, Ctrl+Up and Ctrl+Down go
+/// to the next row that the person did not hear, Enter adds the item, Space plays a
+/// preview, Esc gives the keys back to the views. During the preview of a preset
+/// (`tried`), Enter on its row keeps it and Esc ends it.
 fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     ui: &Ui,
+    (controller, settings): (&Controller, &Settings),
     state: &mut BrowserUi,
     place: &F,
     (preset_target, tried): (&PresetTarget, Option<&TryRequest>),
     actions: &mut Vec<Action>,
 ) {
-    let [down, up, enter, space, escape] = ui.input_mut(|i| {
-        [
-            Key::ArrowDown,
-            Key::ArrowUp,
-            Key::Enter,
-            Key::Space,
-            Key::Escape,
-        ]
-        .map(|key| i.consume_key(Modifiers::NONE, key))
+    // A slow frame can have many presses of a held key: each one is a step.
+    let (steps, held, unheard) = ui.input_mut(|i| {
+        let held = i.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: Key::ArrowDown | Key::ArrowUp,
+                    pressed: true,
+                    repeat: true,
+                    ..
+                }
+            )
+        });
+        let mut count = |modifiers, key| i.count_and_consume_key(modifiers, key) as isize;
+        let steps = count(Modifiers::NONE, Key::ArrowDown) - count(Modifiers::NONE, Key::ArrowUp);
+        let down = count(Modifiers::COMMAND, Key::ArrowDown) > 0;
+        let up = count(Modifiers::COMMAND, Key::ArrowUp) > 0;
+        (steps, held, (down != up).then_some(down))
+    });
+    let [enter, space, escape] = ui.input_mut(|i| {
+        [Key::Enter, Key::Space, Key::Escape].map(|key| i.consume_key(Modifiers::NONE, key))
     });
     if escape {
+        state.rest.cancel();
+        state.note = None;
         match tried {
             Some(_) => actions.push(Action::DropTry),
             None => state.keys = false,
         }
         return;
     }
-    if down || up {
-        state.selected = step_selection(&state.visible, state.selected.as_deref(), down);
-        state.scroll_to_selected = true;
+    let moved = match unheard {
+        Some(down) => state.walk_unheard(ui, controller, settings.heard_marks, down),
+        None => steps != 0 && state.walk(ui, steps),
+    };
+    if enter || space {
+        // The key decides about the row: it does not play by itself after that.
+        state.rest.cancel();
+        state.note = None;
     }
-    let Some(entry) = state
-        .selected
-        .as_deref()
-        .and_then(|key| state.catalog.find(key))
-        .cloned()
-    else {
+    if held && moved && state.preview && controller.preview_file().is_some() {
+        // A held key scrolls without sound, also without the sound of its first row.
+        actions.push(Action::StopPreview);
+    }
+    let Some(entry) = state.selected_entry().cloned() else {
         return;
     };
     let hears = tried.is_some_and(|t| t.sound == TrySound::Item(entry.item.clone()));
@@ -608,23 +844,51 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
         state.hot_swap = None;
     }
     if space {
-        if entry.item.can_preview() {
-            actions.push(Action::PreviewItem(entry.item.clone()));
-        }
-        preview_preset(preset_target, &entry, actions);
+        hear(preset_target, &entry, actions);
     }
 }
 
-/// Give the row after (`down`) or before the selected row, or the first row
-/// if no row is selected. The selection stays at the first and the last row.
-fn step_selection(visible: &[String], selected: Option<&str>, down: bool) -> Option<String> {
-    let index = selected.and_then(|key| visible.iter().position(|k| k == key));
-    let next = match (index, down) {
-        (None, _) => 0,
-        (Some(i), true) => (i + 1).min(visible.len().saturating_sub(1)),
-        (Some(i), false) => i.saturating_sub(1),
+/// Start the sound of the selected row when the selection rested on it. The list must
+/// have the keys and "Preview" must be on, so no sound starts without a key.
+fn rest_step(
+    ui: &Ui,
+    controller: &Controller,
+    state: &mut BrowserUi,
+    preset_target: &PresetTarget,
+    actions: &mut Vec<Action>,
+) {
+    if !(state.keys && state.preview) {
+        state.rest.cancel();
+    }
+    let Some(key) = state.rest.ready(ui.ctx()) else {
+        return;
     };
-    visible.get(next).cloned()
+    let entry = state.selected_entry().filter(|e| e.item.key() == key);
+    let Some(entry) = entry else {
+        return;
+    };
+    if has_sound(controller, entry) {
+        hear(preset_target, entry, actions);
+    } else if controller.preview_file().is_some() {
+        // The sound of another row must not seem to be the sound of this one.
+        actions.push(Action::StopPreview);
+    }
+}
+
+/// Tell if a row has a sound: a sample, a kit or a preset of an instrument.
+fn has_sound(controller: &Controller, entry: &Entry) -> bool {
+    match &entry.item {
+        BrowserItem::Preset { device, .. } => controller.is_instrument_preset(device),
+        item => item.can_preview(),
+    }
+}
+
+/// Start the sound of a row: the preview of a sample or a kit, the try of a preset.
+fn hear(target: &PresetTarget, entry: &Entry, actions: &mut Vec<Action>) {
+    if entry.item.can_preview() {
+        actions.push(Action::PreviewItem(entry.item.clone()));
+    }
+    preview_preset(target, entry, actions);
 }
 
 /// Show what a double-click or Enter does with the selected item, and the
@@ -635,12 +899,7 @@ fn where_line<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     state: &mut BrowserUi,
     place: &F,
 ) {
-    let Some(entry) = state
-        .selected
-        .as_deref()
-        .and_then(|key| state.catalog.find(key))
-        .cloned()
-    else {
+    let Some(entry) = state.selected_entry().cloned() else {
         ui.add(
             egui::Label::new(RichText::new("Select an item to see where it goes.").weak())
                 .truncate(),
@@ -655,14 +914,16 @@ fn where_line<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
         ),
         Err(reason) => format!("Double-click: {reason} Drag it to a place that takes it."),
     };
+    let text = state.note.clone().unwrap_or(text);
     ui.add(egui::Label::new(RichText::new(text).small()).wrap());
     if let (Kind::Sample, BrowserItem::Sample(path)) = (entry.kind(), &entry.item) {
-        sample_facts(ui, &mut state.samples, path, ui.available_width());
+        sample_facts(ui, &mut state.samples, path, ui.available_width(), false);
     }
 }
 
-/// Show the facts and the waveform of an audio file, or "Reading…".
-fn sample_facts(ui: &mut Ui, samples: &mut SampleCache, path: &Path, width: f32) {
+/// Show the facts and the waveform of an audio file, or "Reading…". With `loudness`,
+/// a second line has the loudness.
+fn sample_facts(ui: &mut Ui, samples: &mut SampleCache, path: &Path, width: f32, loudness: bool) {
     match samples.get(ui.ctx(), path) {
         None => {
             ui.weak("Reading the file…");
@@ -675,6 +936,9 @@ fn sample_facts(ui: &mut Ui, samples: &mut SampleCache, path: &Path, width: f32)
                 draw_peaks(ui, &info.peaks, vec2((width * 0.45).min(120.0), 18.0));
                 ui.label(RichText::new(info.summary()).small());
             });
+            if loudness {
+                ui.label(RichText::new(info.level.text()).small());
+            }
         }
     }
 }
@@ -752,42 +1016,62 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
     ///
     /// An empty section is not shown. During a search all sections start
     /// open. The search has its own open state, so the folders of the tree
-    /// stay as the user left them.
-    fn section(&mut self, ui: &mut Ui, section: &Section, searching: bool) {
+    /// stay as the user left them. With `reveal`, the section and the subgroup of the
+    /// selected row open, and the list scrolls to the row.
+    fn section(&mut self, ui: &mut Ui, section: &Section, searching: bool, reveal: bool) {
         let (entries, keys) = (&section.entries, &section.keys);
         if entries.is_empty() {
             return;
         }
-        CollapsingHeader::new(
+        let selected = reveal.then(|| self.state.selected.clone()).flatten();
+        let shows = |index: &usize| selected.as_ref() == Some(&keys[*index]);
+        // The headers open with an animation: the row has its place at the end of it.
+        let mut opened = true;
+        let shown = CollapsingHeader::new(
             RichText::new(format!("{} ({})", section.title, entries.len())).strong(),
         )
         .id_salt(("browser section", &section.salt, searching))
         .default_open(section.open || searching)
+        .open(reveal.then_some(true))
         .show(ui, |ui| {
             for (group, rows) in groups(entries) {
                 if group.is_empty() {
                     for index in rows {
-                        self.row(ui, &entries[index], &keys[index]);
+                        self.row(ui, &entries[index], &keys[index], shows(&index));
                     }
                 } else {
-                    CollapsingHeader::new(format!("{group} ({})", rows.len()))
+                    let holds = reveal && rows.iter().any(&shows);
+                    let shown = CollapsingHeader::new(format!("{group} ({})", rows.len()))
                         .id_salt(("browser group", &section.salt, group, searching))
                         .default_open(searching)
+                        .open(holds.then_some(true))
                         .show(ui, |ui| {
                             for index in rows {
-                                self.row(ui, &entries[index], &keys[index]);
+                                self.row(ui, &entries[index], &keys[index], shows(&index));
                             }
                         });
+                    opened &= !holds || shown.fully_open();
                 }
             }
         });
+        if reveal {
+            self.state.reveal = !(opened && shown.fully_open());
+            ui.ctx().request_repaint();
+        }
     }
 
-    /// Show one item: click, double-click, drag and its menu.
-    fn row(&mut self, ui: &mut Ui, entry: &Entry, key: &str) {
+    /// Show one item: click, double-click, drag, its marks and its menu. With `reveal`,
+    /// the list scrolls to the row.
+    fn row(&mut self, ui: &mut Ui, entry: &Entry, key: &str, reveal: bool) {
         let selected = self.state.selected.as_deref() == Some(key);
-        if let Some(size) = self.state.row_size
-            && !(selected && self.state.scroll_to_selected)
+        let at = self.state.next_visible.len();
+        if reveal {
+            self.state.selected_at = at;
+        }
+        let scrolls = selected && self.state.scroll_to_selected && self.state.selected_at == at;
+        if let Some(height) = self.state.row_height
+            && !(scrolls || reveal)
+            && let size = vec2(ui.available_width(), height)
             && !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size))
         {
             ui.allocate_exact_size(size, Sense::hover());
@@ -804,6 +1088,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             text = format!("{text}  [{}]", entry.badge);
         }
         let kind = entry.kind();
+        let heard = self.settings.heard_marks && self.state.heard.has(key);
         // One widget that takes clicks and drags: in egui 0.38 a widget inside
         // `dnd_drag_source` gets no click (D17 in the plan).
         // A stable ID for each row: the rows outside the view take no IDs,
@@ -818,14 +1103,22 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                         .background_color(kind_color(kind)),
                 );
                 // A long name ends with "…": the panel keeps its width. The hover shows the name.
-                ui.add(
-                    Button::selectable(selected, text)
-                        .truncate()
-                        .sense(Sense::click_and_drag()),
-                )
+                // The cells of the marks have their room in each row: a mark moves nothing.
+                let marks = MARK_CELLS as f32 * MARK_WIDTH + ui.spacing().item_spacing.x;
+                let width = (ui.available_width() - marks).max(0.0);
+                let name = ui.scope(|ui| {
+                    ui.set_max_width(width);
+                    ui.add(
+                        Button::selectable(selected, text)
+                            .truncate()
+                            .sense(Sense::click_and_drag()),
+                    )
+                });
+                mark_cell(ui, HEARD_CELL, heard.then_some(("✓", "Heard in this run")));
+                name.inner
             })
         });
-        self.state.row_size = Some(row.response.rect.size());
+        self.state.row_height = Some(row.response.rect.height());
         let response = row.inner.inner;
         // The payload only for a drag: a copy of the item for each row and
         // frame costs an allocation for nothing.
@@ -839,8 +1132,10 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             egui::DragAndDrop::set_payload(ui.ctx(), BrowserDrag(entry.item.clone()));
         }
         self.state.next_visible.push(key.to_owned());
-        if selected && self.state.scroll_to_selected {
-            response.scroll_to_me(None);
+        if scrolls || reveal {
+            // Without an animation: a held key must not run out of the view.
+            let align = reveal.then_some(Align::Center);
+            response.scroll_to_me_animation(align, egui::style::ScrollAnimation::none());
         }
         let response = self.hover(entry, response);
         // The window tools of agents press the center of the bounds: give
@@ -863,12 +1158,12 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         }
         if response.clicked() {
             self.state.selected = Some(key.to_owned());
+            self.state.selected_at = at;
             self.state.keys = true;
-            if self.state.preview && entry.item.can_preview() {
-                self.actions.push(Action::PreviewItem(entry.item.clone()));
-            }
+            self.state.rest.cancel();
+            self.state.note = None;
             if self.state.preview {
-                preview_preset(self.preset_target, entry, self.actions);
+                hear(self.preset_target, entry, self.actions);
             }
         }
         if response.double_clicked() {
@@ -923,6 +1218,17 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                 self.actions.push(Action::FavoriteItem(key.to_owned()));
                 ui.close();
             }
+            let marks = self.state.heard.len();
+            if self.settings.heard_marks
+                && marks > 0
+                && ui
+                    .button(format!("Clear the heard marks ({marks})"))
+                    .hint("Remove the ✓ of all rows")
+                    .clicked()
+            {
+                self.actions.push(Action::ClearHeardMarks);
+                ui.close();
+            }
         });
     }
 }
@@ -944,7 +1250,7 @@ impl<F> Rows<'_, F> {
                 let samples = &mut self.state.samples;
                 response.on_hover_ui(|ui| {
                     ui.label(RichText::new(&entry.name).strong());
-                    sample_facts(ui, samples, path, 220.0);
+                    sample_facts(ui, samples, path, 220.0, true);
                     ui.weak("Double-click: add. Drag: a track, a slot or a pad.");
                 })
             }
@@ -961,6 +1267,23 @@ impl<F> Rows<'_, F> {
             _ => response.hint(text),
         }
     }
+}
+
+/// Show the cell `cell` of the marks at the right end of a row (0 is the last one),
+/// with a mark and its hint, or empty. The cell has the same place in both cases.
+fn mark_cell(ui: &mut Ui, cell: usize, mark: Option<(&str, &str)>) {
+    let right = ui.max_rect().right() - cell as f32 * MARK_WIDTH;
+    let rect = Rect::from_x_y_ranges(right - MARK_WIDTH..=right, ui.min_rect().y_range());
+    let response = ui.allocate_rect(rect, Sense::hover());
+    let Some((mark, hint)) = mark else {
+        return;
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = super::theme::Palette::of(ui.visuals()).ok;
+    let place = egui::Align2::CENTER_CENTER;
+    ui.painter().text(rect.center(), place, mark, font, color);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, mark));
+    response.hint(hint);
 }
 
 /// Collect the entries by their group, in the order of the first entry of each group.
@@ -1040,8 +1363,8 @@ fn browser_try(controller: &Controller) -> Option<&TryRequest> {
 }
 
 /// Show the preset that a person hears, with the buttons to keep it or to go back.
-/// `keys` tells if the list has Enter and Esc.
-fn try_line(ui: &mut Ui, controller: &Controller, keys: bool, actions: &mut Vec<Action>) {
+/// A note of the list takes the place of the name.
+fn try_line(ui: &mut Ui, controller: &Controller, state: &BrowserUi, actions: &mut Vec<Action>) {
     let Some(tried) = controller.trying() else {
         return;
     };
@@ -1049,7 +1372,10 @@ fn try_line(ui: &mut Ui, controller: &Controller, keys: bool, actions: &mut Vec<
     let track = track.map_or_else(String::new, |t| format!("{} {}", t.id, t.name));
     let new = if tried.adds() { "the new track " } else { "" };
     let name = &tried.request().name;
-    let text = format!("Trying {name} on {new}{track}.");
+    let text = match &state.note {
+        Some(note) => note.clone(),
+        None => format!("Trying {name} on {new}{track}."),
+    };
     ui.add(egui::Label::new(RichText::new(text).small().strong()).truncate());
     ui.horizontal(|ui| {
         let keep = ui.small_button("Keep");
@@ -1061,7 +1387,7 @@ fn try_line(ui: &mut Ui, controller: &Controller, keys: bool, actions: &mut Vec<
         if back.hint(hint).clicked() {
             actions.push(Action::DropTry);
         }
-        if keys {
+        if state.keys {
             let text = RichText::new("Enter: keep · Esc: back").small();
             ui.add(egui::Label::new(text).truncate());
         }
@@ -1209,27 +1535,6 @@ mod tests {
 
     use super::*;
     use crate::controller::DeviceChoice;
-
-    #[test]
-    fn up_and_down_step_through_the_rows_and_stop_at_the_ends() {
-        let rows: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
-        assert_eq!(step_selection(&rows, None, true).as_deref(), Some("a"));
-        assert_eq!(step_selection(&rows, Some("a"), true).as_deref(), Some("b"));
-        assert_eq!(step_selection(&rows, Some("c"), true).as_deref(), Some("c"));
-        assert_eq!(
-            step_selection(&rows, Some("b"), false).as_deref(),
-            Some("a")
-        );
-        assert_eq!(
-            step_selection(&rows, Some("a"), false).as_deref(),
-            Some("a")
-        );
-        assert_eq!(
-            step_selection(&rows, Some("gone"), true).as_deref(),
-            Some("a")
-        );
-        assert_eq!(step_selection(&[], None, true), None);
-    }
 
     #[test]
     fn double_click_goes_to_hot_swap_then_channel_then_track() {

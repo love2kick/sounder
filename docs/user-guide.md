@@ -762,7 +762,8 @@ Use an item:
   (MIDI effect), FX (audio effect), PRE (preset), TRK (track preset), KIT (drum kit), WAV (audio
   file), MID (MIDI file).
 - Hold the pointer on an audio file for 0.5 s: a card shows its length, its
-  sample rate, mono or stereo, a tempo guess and a waveform. Sounder reads
+  sample rate, mono or stereo, a tempo guess, a waveform and its loudness (the
+  loudest 0.4 s, in LUFS). Sounder reads
   the file in the background (files up to 64 MB). On a preset, the card
   shows the device, the tags and who made it (Sounder or you).
 - The line at the bottom of the browser tells what a double-click (or Enter)
@@ -770,6 +771,9 @@ Use an item:
   Supernova". For a selected audio file it also shows the waveform.
 - The search and the folder tree keep their own open sections and scroll
   position, so a search does not open all your folders.
+- The search text, the selected row and the "Preview" switch come back at the
+  next start: the list scrolls to the row, and no sound plays. A row whose file is
+  gone gives no selection.
 
 #### Track presets
 
@@ -800,7 +804,8 @@ Keys of the browser:
 |-----------------------------|--------------------------------------------------------|
 | Ctrl+F                      | Go to the search field.                                |
 | Enter or Down in the search | Select the first result and give the keys to the list. |
-| Up, Down                    | Select the row before or after.                        |
+| Up, Down                    | Select the row before or after. With "Preview" on, the row plays. |
+| Ctrl+Up, Ctrl+Down          | Go to the next row without a "✓": a sound that you did not hear. |
 | Enter                       | Add the selected item (the same as a double-click).    |
 | Space                       | Play a sample or a kit, or load a preset and play a note. |
 | Esc                         | Give the keys back to the views (Space plays again).   |
@@ -821,6 +826,24 @@ Preview:
 - Turn "Preview" on. Then a click on a sample plays it once, and a click on a
   kit plays its first sample. The preview goes to the master output, a bit
   quieter than the mix, and does not change the project.
+- Go through a list with one key for each sound: click the first row, then press
+  Down. The new row plays when the selection rests on it for 0.15 s. Hold Down
+  to scroll without sound: the row where you stop plays. A preset of an
+  instrument plays as after a click (see "Preview of presets" above). At the end
+  of a search, Enter or Down in the search field plays the first result.
+- All previews have the same loudness, so a loud file does not seem better than a
+  quiet one. Sounder measures the loudest 0.4 s of each file and changes the level
+  of the preview by -24 to +18 dB. The peak is at most 0.7 of full scale, so a
+  file with one high peak can be quieter than the others. The file and a loaded
+  sample do not change. Off: Settings → Audio → "Preview at equal loudness", or
+  `preview loudness off` in the console. A preset keeps its own level.
+- A "✓" at the right end of a row marks a sound that you heard in this run of
+  Sounder. Ctrl+Down and Ctrl+Up go to the next row without a mark. With no such
+  row, the line at the bottom tells it, for example "All 48 rows are heard.", and the
+  selection stays. To remove the marks, right-click a row → "Clear the heard
+  marks", or use the command "Clear the heard marks" of the command palette
+  (Ctrl+Shift+P). Settings → General → "Mark the heard sounds" turns the marks off:
+  then Ctrl+Down stops at each row with a sound.
 - "■" stops the preview. A new preview stops the last one with a short fade.
 - A file that streams from disk (longer than the stream setting) has no preview.
 
@@ -5519,6 +5542,7 @@ Tab "Audio":
 | Real-time priority       | On (default): Sounder asks the system for real-time priority for the audio thread and the worker threads. |
 | Stream from disk above   | Audio files longer than this stream from disk.                 |
 | Cue output               | The browser preview plays on the outputs 3 and 4 (headphones), not in the master. The field is the cue volume in dB. The output device needs 4 or more channels: with 2 channels the preview stays in the master. The master strip of the Mixer view shows "Cue" with the volume while the cue output is on. |
+| Browser preview          | "Preview at equal loudness" (on by default): all browser previews have the same loudness (see [Browser](#browser)). Off: each file plays with its own level. |
 
 Tab "MIDI":
 
@@ -5597,6 +5621,7 @@ Tab "General":
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
 | Space starts at          | "Start marker ▶" (default): Space and "Play" start at the mark in the ruler. "Play position": they continue from the last stop. See [Start marker](#start-marker). |
 | Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
+| Browser                  | "Mark the heard sounds" (on by default): a "✓" at each row of the browser that you heard in this run. |
 
 - A change of the output device, the block size, the sample rate or the
   worker threads starts the audio output again. The transport continues at
@@ -5996,6 +6021,7 @@ these names:
 | `browse [WORDS]`                 | Show the browser entries that contain the words, with numbers. |
 | `additem <N> <TRACK>`, `additem <N> new` | Put browser entry N on a track or on a new track. On a track, an instrument replaces the old one. |
 | `previewitem <N>`                | Play a sample or the first sample of a kit once.  |
+| `preview loudness on\|off`       | Play all previews at one loudness, or each file with its own level. |
 | `stoppreview`                    | Stop the preview.                                  |
 | `importsyx <TRACK> <FILE>` | Import a SysEx voice or a bank of 32 voices as FM6 presets. Load the first voice. |
 | `exportsyx <TRACK> <FILE>` | Save the voice of the FM6 plugin of a track as a SysEx file. |

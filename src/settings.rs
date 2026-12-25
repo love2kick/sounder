@@ -505,6 +505,8 @@ pub struct Settings {
     /// The volume of the cue output in dB.
     #[serde(default)]
     pub cue_volume: f32,
+    /// Tells if all browser previews play at one loudness.
+    pub preview_loudness: bool,
     /// The folder for cache files, or `None` for a folder in the system temporary folder.
     pub cache_dir: Option<PathBuf>,
     /// The height of the detail area (devices or clip editor) in points for
@@ -548,6 +550,14 @@ pub struct Settings {
     pub show_browser: bool,
     /// Tells if the browser shows in its own window, for example on a second screen.
     pub browser_window: bool,
+    /// The text in the search field of the browser.
+    pub browser_search: String,
+    /// The selected row of the browser (see `BrowserItem::key`), or `None`.
+    pub browser_selected: Option<String>,
+    /// Tells if "Preview" is on in the browser.
+    pub browser_preview: bool,
+    /// Tells if the browser marks the sounds that the person heard in this run.
+    pub heard_marks: bool,
     /// Tells if the info view under the window shows what the control under the pointer does.
     pub show_info: bool,
     /// Tells if the info view shows the frame rate and the frame time of the window.
@@ -695,6 +705,7 @@ impl Default for Settings {
             warp_new_loops: true,
             cue_output: false,
             cue_volume: 0.0,
+            preview_loudness: true,
             cache_dir: None,
             device_panel_height: DEFAULT_PANEL_HEIGHT,
             detail_states: Vec::new(),
@@ -713,6 +724,10 @@ impl Default for Settings {
             lane_height: DEFAULT_LANE_HEIGHT,
             show_browser: true,
             browser_window: false,
+            browser_search: String::new(),
+            browser_selected: None,
+            browser_preview: false,
+            heard_marks: true,
             show_info: true,
             show_frame_times: false,
             user_folders: Vec::new(),
@@ -1254,5 +1269,30 @@ mod tests {
         let read: Settings = ron::from_str(&text).unwrap();
         assert_eq!(read.detail_states, [(TabKind::Mixer, state)]);
         assert!(read.detail_state(TabKind::Clip).hidden);
+    }
+
+    /// Phase 191: the state of the browser and its two switches.
+    #[test]
+    fn the_browser_state_round_trips_and_old_files_get_defaults() {
+        let dir = std::env::temp_dir().join(format!("sounder-browser-{}", std::process::id()));
+        let path = dir.join(FILE_NAME);
+        let settings = Settings {
+            browser_search: "kick".into(),
+            browser_selected: Some("sample:/kicks/a.wav".into()),
+            browser_preview: true,
+            preview_loudness: false,
+            heard_marks: false,
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), settings);
+        fs::write(&path, "(show_browser: true)").unwrap();
+        let old = Settings::load(&path).unwrap();
+        assert!(old.preview_loudness && old.heard_marks && !old.browser_preview);
+        assert_eq!(
+            (old.browser_search.as_str(), old.browser_selected),
+            ("", None)
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }

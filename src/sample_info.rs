@@ -8,6 +8,8 @@ use std::path::Path;
 use sounder_core::buffer::AudioBuffer;
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
 
+use crate::preview_level::PreviewLevel;
+
 /// The number of points of the waveform.
 pub const PEAKS: usize = 96;
 
@@ -50,6 +52,8 @@ pub struct SampleInfo {
     pub tempo: Option<f64>,
     /// The highest level of each part of the file, from 0 to 1, [`PEAKS`] values.
     pub peaks: Vec<f32>,
+    /// The loudness and the peak, as the preview measures them.
+    pub level: PreviewLevel,
 }
 
 impl SampleInfo {
@@ -113,6 +117,7 @@ pub fn read(path: &Path) -> Result<SampleInfo, String> {
         channels: imported.channels,
         tempo,
         peaks: peaks(&buffer, PEAKS),
+        level: PreviewLevel::measure(&buffer),
     })
 }
 

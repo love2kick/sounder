@@ -146,6 +146,7 @@ fn the_tabs_have_all_settings_and_the_window_keeps_its_size() {
                 "Audio thread and worker threads",
                 "Stream from disk above",
                 "Preview on channels 3 and 4",
+                "Preview at equal loudness",
             ],
         ),
         (
@@ -187,6 +188,7 @@ fn the_tabs_have_all_settings_and_the_window_keeps_its_size() {
                 "Space starts at",
                 "Open the clip after a slot recording",
                 "Play steps on click",
+                "Mark the heard sounds",
             ],
         ),
     ];
