@@ -104,7 +104,8 @@ the artifacts) or with a version tag (`v*`, it also makes a draft release).
    date in the first line of `src/gui/whats_new.txt`: a test compares the version. The factory track presets
    have the version too: `SOUNDER_WRITE_PRESETS=1 cargo test --bin sounder factory_track_files`.
 2. Write the release notes in `docs/release-notes/<version>.md`. The workflow and a test stop if
-   the file is missing. Name the project format, the known limits and what is not tested.
+   the file is missing. Use the sections of the last notes: Features, Downloads,
+   Platform support, Known issues, License. Update the status and its link in `README.md`.
 3. Make the pictures with the version again: `scripts/docs-pictures.sh guide-help,guide-window-whats-new`.
    Update the text blocks in section 1 of the user guide from a real package.
 4. Run the full check (see [AGENTS.md](../AGENTS.md#commands)). Commit, and merge into `master`.
@@ -161,7 +162,7 @@ scripts/make-icon.py --check    # fail if a file differs from the shapes
 
 ## Other systems
 
-Linux is the tested system. The code and the tests also compile for Windows
+Linux is the main platform. The release workflow also runs the tests on Windows
 and macOS. Check the types for these systems on Linux, without a linker:
 
 ```sh

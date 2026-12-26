@@ -12,6 +12,8 @@ to work with sound.
   professional program.
 - **It is free for noncommercial use only.** See [License](#license).
 
+*If you find any issues or have any feature requests please file a [bug report](https://github.com/love2kick/sounder/issues/new/choose).* Thank you!
+
 ## Overview
 
 Sounder is an audio sequencer and digital audio workstation (DAW) in Rust.
@@ -20,16 +22,18 @@ Arrangement view with a timeline, tracks, devices and a mixer. You control
 Sounder in a window, with text commands in a console, or with an AI agent
 through the Model Context Protocol (MCP).
 
-> **Status:** all phases of the development plan are complete on Linux. The
-> macOS and Windows builds will be tested later.
+> **Status:** beta. Linux is the main platform. Windows works, but expect some bugs. On macOS,
+> VST3 plugins and most plugin windows do not work yet. See the
+> [known issues](docs/release-notes/0.6.0.md#known-issues) of version 0.6.0.
 
 ![The Sounder window: the Arrangement view of a song that plays, with the track list, the clips and the devices](docs/images/readme-main.png)
 
 *The demo song "Neon Sakura Overdrive" plays in the Arrangement view.*
 
 **Download:** the packages for Linux, macOS and Windows are on the page
-[Releases](https://github.com/love2kick/sounder/releases). If it has no release yet,
-[build Sounder](#build-and-run). How to install: [user guide, section 1](docs/user-guide.md#1-install).
+[Releases](https://github.com/love2kick/sounder/releases). How to install:
+[user guide, section 1](docs/user-guide.md#1-install). You can also [build Sounder](#build-and-run) from the
+source code.
 
 ## Key features
 
@@ -59,7 +63,7 @@ plugins of other makers: install them yourself.*
 
 The full list, with pictures, is in [docs/features.md](docs/features.md).
 
-## Requirements
+## Build requirements
 
 - Rust 1.95 or later (edition 2024). The window library `egui` 0.38 needs 1.95.
 - An x86-64 build needs a CPU with SSE4.2 (level `x86-64-v2`, about 2009 or
@@ -75,6 +79,8 @@ The full list, with pictures, is in [docs/features.md](docs/features.md).
 ## Build and run
 
 ```sh
+git clone https://github.com/love2kick/sounder.git
+cd sounder
 cargo build --release
 cargo run --release                              # the window with the last project (first start: the demo)
 cargo run --release -- --no-demo                 # the window without the last project and the demo
@@ -135,6 +141,10 @@ renders and reads an analysis of the sound.
 | [AGENTS.md](AGENTS.md) | The development rules and the commands for developers and coding agents. |
 
 ## Contributing
+
+Report bugs and request features on the page
+[Issues](https://github.com/love2kick/sounder/issues). For a bug, give the version of Sounder, your system and
+the steps that show the problem.
 
 Read [AGENTS.md](AGENTS.md) before a change. It has the development rules,
 the workspace layout and the checks. Run the checks before each commit:

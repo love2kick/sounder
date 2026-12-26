@@ -38,7 +38,7 @@ The packages for Linux, macOS and Windows are on the page
 | macOS, Apple silicon | `sounder-<version>-macos-arm64.tar.gz` |
 | Windows, x86-64 | `sounder-<version>-windows-x86_64.zip` |
 
-If the page has no release yet, [build Sounder from the source code](#build-from-the-source-code).
+You can also [build Sounder from the source code](#build-from-the-source-code).
 
 ### Check a package
 
@@ -118,12 +118,13 @@ The program needs these system libraries. Most desktops have them:
 1. Install Rust 1.95 or later (<https://rustup.rs>).
 2. On Debian or Ubuntu, install the development files:
    `sudo apt install libasound2-dev libwayland-dev`.
-3. Build and start: `cargo run --release`.
-4. The synths of Sounder (Sketch, Mono, Supernova, FM6 and Workstation) are
+3. Get the source code: `git clone https://github.com/love2kick/sounder.git`. Go into the folder `sounder`.
+4. Build and start: `cargo run --release`.
+5. The synths of Sounder (Sketch, Mono, Supernova, FM6 and Workstation) are
    part of the program. No extra build step is necessary. To use them in
    another host, build the `.clap` files: `scripts/build-plugins.sh release`.
    The script puts them into `target/release/plugins`.
-5. For the application menu on Linux, run `cargo build --release` and then
+6. For the application menu on Linux, run `cargo build --release` and then
    `scripts/install-desktop.sh` (see [Linux package](#linux-package)).
 
 To make a package like the release package, run `scripts/package.sh`. The
@@ -131,8 +132,9 @@ package is in `target/package`.
 
 ### macOS and Windows
 
-The release workflow of the project builds packages for macOS and Windows.
-They have fewer tests by hand than the Linux package. If you find a problem, report it.
+The macOS and Windows packages have less manual testing than the Linux package. If you find a bug,
+[report it](https://github.com/love2kick/sounder/issues). The release notes on the page
+[Releases](https://github.com/love2kick/sounder/releases) list the known issues.
 
 On Windows, extract the full `.zip` file, then start `sounder.exe` in the folder. The
 program does not find its demo, presets and samples if you start it inside the `.zip` file. The program

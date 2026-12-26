@@ -17,7 +17,7 @@ Sounder is a DAW in Rust with a Session view, an Arrangement view, tracks,
 devices and a mixer. It has an `egui`/`eframe` 0.38 window, a
 console mode, a real-time audio engine, its own synths, a CLAP and VST3
 plugin host and an MCP server for AI agents. Linux is the main
-platform. Windows and macOS have fewer tests by hand. On macOS, VST3 plugins and most
+platform. Windows and macOS have less manual testing. On macOS, VST3 plugins and most
 plugin windows do not work yet.
 
 ## Workspace layout
@@ -216,6 +216,8 @@ measurements. Details are in [docs/development.md](docs/development.md#checks).
 - Write all documentation in ASD-STE100 Simplified Technical English: short
   sentences, active voice, one term for one thing (see
   [docs/terms.md](docs/terms.md)), no filler words.
+- Use the common terms of software projects, also in headings: "Known issues", "Features",
+  "Platform support", "manual testing". Do not make new names for them.
 - Write all code comments in English.
 - Doc comments: the first line is one sentence that tells what the item does.
   Then the details, and `# Errors` and `# Panics` sections where they apply.
