@@ -194,6 +194,10 @@ written here.
   `Damping` and `High freq` make the high sound shorter, `Low decay` and `Low freq` the low sound.
   `Low cut`, `High cut` and `Ducking` act on the wet sound. On a return track set `Mix` to `100 %`.
   `Freeze` `On` holds the tail: turn it on after the sound starts (automation). A render ends after its tail time.
+- A Convolution reverb (`effect:convolution`): `Space` is `Room`, `Plate` or `Hall`. `Start`, `Length`,
+  `Fade in`, `Fade out` and `Stretch` (`0.5` to `2`) shape the impulse: `Length` `12 %` with `Hall` is a gated
+  reverb. These 6 parameters take no automation. `Low gain`, `High gain`, `Low cut`, `High cut`, `Width` and
+  `Ducking` act on the wet sound. On a return track set `Dry` to `0 %` and `Wet` to `100 %`.
 - A Delay (`effect:delay`): `Sync` and `Triplet` set the note value. With `Sync` `Off`, `Time` sets the
   time. `Right time` `150 %` with `Sync` `1/8` gives 1/8 left and 1/8 dotted right. `Character` is `Tape` or
   `Digital`. `Feedback` goes to 95 %. `Reverse` `On` has no modulation and no diffusion. `Freeze` `On` holds the loop: turn it on

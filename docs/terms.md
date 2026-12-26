@@ -69,6 +69,8 @@ The documentation uses these terms. Each term has one meaning.
 | Early reflections | The first echoes of a reverb. They come from the walls and tell the size of the room. |
 | Tail       | The dense sound of a reverb after the early reflections. |
 | Pre-delay  | The time between the dry sound and the first sound of a reverb. |
+| Impulse    | The sound of a space or of a device after one very short click. The convolution reverb plays each sound through it. |
+| Stretch (impulse) | The impulse plays slower or faster: the space sounds larger and darker, or smaller and brighter. |
 | Diffusion  | How much a reverb or a delay spreads each echo in the time. More diffusion gives softer echoes. |
 | Damping    | The faster decay of the high sound in a reverb. |
 | Ducking    | The wet sound goes down while the input is loud, and comes back after it. |

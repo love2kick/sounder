@@ -580,7 +580,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
             "Room, hall, plate and ambience with decay time, damping, ducking and freeze"
         }
         DeviceKind::Patch => "A modular effect: build it from modules and cables",
-        DeviceKind::Convolution => "Reverb from an impulse file or a factory space",
+        DeviceKind::Convolution => {
+            "Reverb from an impulse file or a factory space: cut, fade, stretch, shelves, ducking"
+        }
         DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
         DeviceKind::Utility => "Gain, pan and stereo width",
         DeviceKind::Limiter => "Keeps the peaks below a ceiling, with lookahead",

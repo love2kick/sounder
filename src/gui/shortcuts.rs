@@ -703,6 +703,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on a Convolution reverb)",
+        "Length of the impulse, wet level and pre-delay (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Delay)",
         "Note value or time, mix, feedback and freeze (Shift: fine steps)",
     ),

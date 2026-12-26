@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Vocal space",
+    state: Some("U3BhY2UgPSAxClByZS1kZWxheSA9IDMwCkhpZ2ggZ2FpbiA9IC02CkhpZ2ggZnJlcSA9IDUwMDAKTG93IGN1dCA9IDE4MApEdWNraW5nID0gMC41CldldCA9IDAuMzUK"),
+)

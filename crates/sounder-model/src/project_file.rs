@@ -132,6 +132,9 @@
 //! 38. The notes of the project (`notes`) and the names of the last edits
 //!     before the save (`last_edits`). An older file has none. The new fields
 //!     have defaults.
+//! 39. Convolution reverb: 13 values for the shape of the impulse and for the
+//!     tone, the width and the ducking of the wet sound, after the 4 old ones. A
+//!     Convolution reverb of an older file has the defaults, with the same sound.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -171,7 +174,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 38;
+pub const FORMAT_VERSION: u32 = 39;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2502,6 +2505,54 @@ mod tests {
         }];
         let text = file.to_text().unwrap();
         let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 35");
+        assert_ne!(earlier, text);
+        for text in [text, earlier] {
+            let read = ProjectFile::from_text(&text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            assert_eq!(read.midi_map, file.midi_map);
+            let read = read.into_project(None).project;
+            let devices = read.devices(master).unwrap();
+            assert_eq!(devices, project.devices(master).unwrap());
+            assert_eq!(devices[0].params, old_values);
+            let lanes = &read.song().master_automation;
+            assert_eq!(lanes, &project.song().master_automation);
+        }
+    }
+
+    /// Version 39 adds the shape of the impulse and the tone to the convolution
+    /// reverb: one of version 38 keeps its 4 values and its file. The automation of
+    /// Wet, the modulator of Pre-delay and the controller of Dry keep their
+    /// place and their range.
+    #[test]
+    fn a_convolution_reverb_of_version_38_keeps_its_values_and_its_controls() {
+        use crate::automation::AutomationLane;
+        let master = ChannelTarget::Master;
+        let old_values = vec![1.0, 40.0, 0.8, 0.5];
+        let mut new_values = old_values.clone();
+        new_values.extend([
+            0.1, 0.6, 0.05, 0.3, 1.5, -6.0, 200.0, 3.0, 5e3, 80.0, 9e3, 0.7, 0.4,
+        ]);
+        let mut project = Project::new();
+        let [old, _] = [&old_values, &new_values].map(|values| {
+            (project.add_device(master, DeviceKind::Convolution, values.clone())).unwrap()
+        });
+        project.device_mut(old).unwrap().impulse = Some(PathBuf::from("/ir/hall.wav"));
+        let lfo = (project.add_device(master, DeviceKind::Lfo, Vec::new())).unwrap();
+        let pre_delay = AutomationTarget::Device(old, 1);
+        project.set_modulation(lfo, pre_delay, Some(0.3)).unwrap();
+        let points = [(0.0, 0.2), (960.0, 0.9)];
+        let points = points.map(|(tick, value)| AutomationPoint::new(tick, value));
+        let mut lane = AutomationLane::new(AutomationTarget::Device(old, 3));
+        lane.envelope = Envelope::new(points.to_vec());
+        project.song_mut().master_automation.push(lane);
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = vec![MidiMapping {
+            channel: 0,
+            controller: 20,
+            target: crate::LearnTarget::Device(old, 2),
+        }];
+        let text = file.to_text().unwrap();
+        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 38");
         assert_ne!(earlier, text);
         for text in [text, earlier] {
             let read = ProjectFile::from_text(&text).unwrap();

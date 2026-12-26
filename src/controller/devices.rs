@@ -578,11 +578,16 @@ impl Controller {
         if device.plugin.is_some() {
             self.plugins.sync_param(Owner::Device(id), index, value);
         }
-        if param_changes_latency(kind, index) {
+        if kind == DeviceKind::Convolution && param_changes_latency(kind, index) {
+            self.change_impulse(id);
+        } else if param_changes_latency(kind, index) {
             // A new latency needs a new delay compensation: a new render graph.
             self.rebuild_graph();
         } else {
             self.send(Command::SetDeviceParam(id, index, value));
+        }
+        if kind.is_rack() {
+            self.change_impulses_of_macro(sounder_model::RackOwner::Device(id), index);
         }
         if let Some(channel) = self.project.device_channel(id) {
             self.touch_parameter(channel, AutomationTarget::Device(id, index), value);

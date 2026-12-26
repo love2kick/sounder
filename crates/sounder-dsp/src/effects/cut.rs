@@ -1,9 +1,11 @@
-//! The cut filters after the tail.
+//! The cut filters of a wet sound (reverb, convolution reverb).
 
-use super::Stereo;
 use crate::filter::{Svf, SvfCoefficients};
 use crate::oversample::PART;
 use crate::smoothed::{Glide, Switch};
+
+/// The samples of both channels of a part of a block.
+pub(super) type Stereo = [[f32; PART]; 2];
 
 /// The largest factor of the frequency of a cut for each part: 10 octaves in 20 ms at 48 kHz.
 const SWEEP: f32 = 1.26;

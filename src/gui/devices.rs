@@ -1048,6 +1048,10 @@ pub(crate) fn device_box(
         super::delay_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if device.kind == sounder_engine::DeviceKind::Convolution {
+        super::convolution_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if curves::has_curve(device.kind) {
         curves::show(ui, controller, device, actions);
     }

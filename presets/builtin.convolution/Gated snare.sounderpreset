@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Gated snare",
+    state: Some("U3BhY2UgPSAyCkxlbmd0aCA9IDAuMTIKRmFkZSBvdXQgPSAwLjE1CkhpZ2ggZ2FpbiA9IDMKTG93IGN1dCA9IDIwMApXZXQgPSAwLjQ1Cg=="),
+)

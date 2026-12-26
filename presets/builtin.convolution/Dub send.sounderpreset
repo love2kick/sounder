@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Dub send",
+    state: Some("U3BhY2UgPSAyCkxlbmd0aCA9IDAuOApGYWRlIG91dCA9IDAuMwpMb3cgY3V0ID0gMzAwCkhpZ2ggY3V0ID0gNDAwMApEdWNraW5nID0gMC42CkRyeSA9IDAKV2V0ID0gMQo="),
+)

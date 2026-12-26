@@ -2,7 +2,7 @@
 //!
 //! A graph swap moves the state of a device with the same ID into the new
 //! graph. The convolution reverb must not keep the old impulse when its space
-//! or its impulse file changes (D59).
+//! or its impulse file changes (D59). It fades to the new one, and the sound goes on.
 
 use std::sync::Arc;
 
@@ -113,4 +113,47 @@ fn a_reverb_sounds_after_its_impulse_file_loads() {
         .insert((file, RATE), Arc::new(hall));
     let loaded = late_energy_of(before_load, Some(compile(&opened, RATE)));
     assert!(loaded > 0.1, "after the load {loaded}");
+}
+
+/// A change of the impulse while the tail sounds does not cut it.
+#[test]
+fn the_tail_goes_on_when_the_impulse_changes() {
+    use sounder_dsp::effects::convolution::{FADE_OUT, PARAMS};
+    let project = |fade_out: f32| {
+        let mut project = project(2.0);
+        let device = &mut project.tracks()[0].devices[0].clone();
+        let mut params = sounder_dsp::param::defaults(&PARAMS);
+        params[..4].copy_from_slice(&device.params);
+        params[FADE_OUT] = fade_out;
+        project.device_mut(device.id).unwrap().params = params;
+        project
+    };
+    let play = |swap: bool| {
+        let (mut engine, mut handle) = Engine::new(RATE as f32, &EngineSettings::default());
+        let mut out = vec![0.0_f32; BLOCK * 2];
+        let _ = handle.send(Command::SetMetronome(false));
+        let first = if swap { 0.9 } else { 0.0 };
+        let _ = handle.send(Command::SwapGraph(compile(&project(first), RATE)));
+        let _ = handle.send(Command::Play);
+        // The burst ends in block 4. After one second only the tail sounds.
+        let mut sound = Vec::new();
+        for block in 0..RATE as usize * 2 / BLOCK {
+            if swap && block == RATE as usize / BLOCK {
+                let _ = handle.send(Command::SwapGraph(compile(&project(0.0), RATE)));
+            }
+            engine.process(&mut out, 2);
+            sound.extend(out.iter().step_by(2).copied());
+        }
+        sound
+    };
+    let (always, swapped) = (play(false), play(true));
+    // The exchange takes less than 0.3 s.
+    let from = RATE as usize * 13 / 10;
+    let loudest = always[from..]
+        .iter()
+        .fold(0.0, |peak: f32, x| peak.max(x.abs()));
+    assert!(loudest > 1e-3, "{loudest}");
+    for (a, b) in always[from..].iter().zip(&swapped[from..]) {
+        assert!((a - b).abs() < loudest * 1e-3, "{a}, {b}");
+    }
 }

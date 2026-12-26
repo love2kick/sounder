@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Dark cavern",
+    state: Some("U3BhY2UgPSAyClN0cmV0Y2ggPSAxLjgKUHJlLWRlbGF5ID0gNDAKSGlnaCBnYWluID0gLTEyCkhpZ2ggZnJlcSA9IDI1MDAKTG93IGN1dCA9IDYwCldldCA9IDAuMzUK"),
+)

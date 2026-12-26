@@ -13,6 +13,7 @@ pub mod clipper;
 pub mod compressor;
 pub mod convolution;
 pub mod crossover;
+mod cut;
 pub mod distortion;
 pub mod echo;
 pub mod ensemble;

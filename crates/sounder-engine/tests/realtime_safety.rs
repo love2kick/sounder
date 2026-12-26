@@ -1399,6 +1399,41 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
     }
 }
 
+/// The exchange of the impulse of a convolution reverb that plays: a new
+/// space, a short impulse without a tail, a long one, and a change during an exchange.
+#[test]
+fn a_new_impulse_needs_no_allocation() {
+    use sounder_dsp::effects::convolution::{DUCKING, LENGTH, LOW_CUT, SPACE, STRETCH};
+    let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());
+    let mut block = vec![0.0_f32; 256 * 2];
+    let mut project = timeline_project();
+    let params = defaults(device_params(DeviceKind::Convolution));
+    let id = project
+        .add_device(ChannelTarget::Master, DeviceKind::Convolution, params)
+        .unwrap();
+    engine.set_graph(compile(&project, 48_000));
+    handle.send(Command::Play).unwrap();
+    for (index, value, blocks) in [
+        (SPACE, 0.0, 100),
+        (LENGTH, 0.05, 100),
+        (LENGTH, 1.0, 5),
+        (STRETCH, 2.0, 5),
+        (SPACE, 1.0, 100),
+        (LOW_CUT, 200.0, 20),
+        (DUCKING, 1.0, 20),
+    ] {
+        project.device_mut(id).unwrap().params[index] = value;
+        handle
+            .send(Command::SwapGraph(compile(&project, 48_000)))
+            .unwrap();
+        for _ in 0..blocks {
+            assert_no_alloc(|| engine.process(&mut block, 2));
+        }
+        // The old graphs and the old impulses end here.
+        while handle.pop_returned().is_some() {}
+    }
+}
+
 #[test]
 fn racks_need_no_allocation() {
     let (mut engine, mut handle) = Engine::new(SAMPLE_RATE, &EngineSettings::default());

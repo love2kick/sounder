@@ -20,6 +20,7 @@ mod clip;
 mod devices;
 mod engine;
 mod graph;
+mod impulse;
 mod input;
 mod metronome;
 mod midi;
@@ -43,14 +44,13 @@ mod workers;
 
 pub use automation::instrument_params;
 pub use clip::{ClipPlayer, TransportFrame};
-pub use devices::{
-    IdleParam, Impulse, device_latency, device_params, idle_param, impulses, param_changes_latency,
-};
+pub use devices::{IdleParam, device_latency, device_params, idle_param, param_changes_latency};
 pub use engine::{
     BlockStatus, Command, DeviceStatus, Engine, EngineHandle, EngineSettings, InstrumentStatus,
     MAX_FREQUENCY, MIN_FREQUENCY, PadHits, Status, ToneParams,
 };
 pub use graph::{KeysInput, RenderGraph, compile, compile_with};
+pub use impulse::{Impulse, ImpulseKey, impulses, prepare_impulse};
 pub use input::InputStats;
 pub use midi::{
     ALL_PORTS, MidiBytes, MidiClock, MidiMessage, MpeInput, MpeOutput, NO_PORT, TimedMidi,

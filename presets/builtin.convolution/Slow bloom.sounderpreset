@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Slow bloom",
+    state: Some("U3BhY2UgPSAyCkZhZGUgaW4gPSAwLjM1CkZhZGUgb3V0ID0gMC40CkxvdyBjdXQgPSAyNTAKV2V0ID0gMQo="),
+)

@@ -1,69 +1,15 @@
-//! The window parts of phase 72: the impulse of a convolution reverb, the zone
+//! The window parts of phase 72: the zone
 //! map of the sampler and the latency measure of an external instrument.
 
-use eframe::egui::{self, Align2, Button, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
-use sounder_dsp::effects::convolution;
-use sounder_model::{DeviceModel, InstrumentModel, SampleZone, TrackId};
-use sounder_plugin::Owner;
+use eframe::egui::{self, Button, Color32, Rect, Sense, Ui, pos2, vec2};
+use sounder_model::{InstrumentModel, SampleZone, TrackId};
 
 use super::actions::Action;
-use super::browser;
-use crate::controller::{Controller, Place};
+use crate::controller::Controller;
 use crate::gui::info::Hint;
 
-/// The size of the impulse row and of the zone map in points.
-const ROW: [f32; 2] = [220.0, 26.0];
+/// The size of the zone map in points.
 const MAP: [f32; 2] = [256.0, 64.0];
-
-/// Show the impulse of a convolution reverb: the file or the factory space. A
-/// click loads a file, and an audio file from the browser drops on it.
-pub fn impulse(
-    ui: &mut Ui,
-    controller: &Controller,
-    device: &DeviceModel,
-    actions: &mut Vec<Action>,
-) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ROW[0], ROW[1]), Sense::click());
-    let visuals = ui.visuals();
-    let painter = ui.painter();
-    painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
-    let space = device
-        .params
-        .get(convolution::SPACE)
-        .map_or(2, |v| v.round().clamp(0.0, 2.0) as usize);
-    let text = match device.impulse.as_ref().and_then(|f| f.file_name()) {
-        Some(name) => format!("Impulse: {}", name.to_string_lossy()),
-        None => format!("Factory space: {}", convolution::SPACES[space]),
-    };
-    painter.text(
-        rect.left_center() + vec2(6.0, 0.0),
-        Align2::LEFT_CENTER,
-        text,
-        FontId::proportional(12.0),
-        visuals.text_color(),
-    );
-    let response = response.hint(
-        "Click to load an impulse file (WAV, FLAC), or drop an audio file from the browser here",
-    );
-    if response.clicked() {
-        actions.push(Action::OpenImpulseDialog(device.id));
-    }
-    browser::accept_drop(
-        ui,
-        &response,
-        controller,
-        Place::Replace(Owner::Device(device.id)),
-        actions,
-    );
-    if device.impulse.is_some()
-        && ui
-            .add(Button::new("Use the factory space").small())
-            .hint("Remove the impulse file: the Space knob selects the sound")
-            .clicked()
-    {
-        actions.push(Action::Impulse(device.id, None));
-    }
-}
 
 /// Show the zones of a sampler: keys from left to right, velocities from the
 /// bottom to the top. The hover of a zone names its sample. The buttons load

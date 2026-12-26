@@ -1,7 +1,7 @@
 //! The numbers of a reverb for the window. They come from the tables, the
 //! gains and the filters that the engine uses, for the target values.
 
-use super::output::cut_filter;
+use super::super::cut::cut_filter;
 use super::shape::{self, Decay, Geometry, INJECT, LINES, Loss};
 use super::{
     BALANCE, COUNT, Classic, DIFFUSION, HIGH_CUT, Kind, LOW_CUT, PARAMS, PRE_DELAY, SIZE, TYPE,

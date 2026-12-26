@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.convolution",
+    name: "Tight drum room",
+    state: Some("U3BhY2UgPSAwClN0cmV0Y2ggPSAwLjYKRmFkZSBvdXQgPSAwLjYKTG93IGN1dCA9IDEyMApXZXQgPSAwLjI1Cg=="),
+)

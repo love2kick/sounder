@@ -53,6 +53,7 @@ mod engine_link;
 pub mod eq;
 mod feedback;
 mod hardware;
+mod impulse_jobs;
 mod keys;
 mod lines;
 mod load;
@@ -274,6 +275,8 @@ pub struct Controller {
     wake: sounder_core::wake::Wake,
     /// The pictures of the drum pads (see [`Controller::pad_picture`]).
     pad_pictures: std::cell::RefCell<pad_pictures::PadPictures>,
+    /// The impulses that a worker thread makes (see [`Controller::impulse_picture`]).
+    impulse_jobs: std::cell::RefCell<impulse_jobs::ImpulseJobs>,
     /// The last tempo map at 48 kHz and its key (see [`Controller::tempo_timeline_48k`]).
     tempo_cache: std::sync::Mutex<Option<(TempoKey, Arc<sounder_core::time::TempoTimeline>)>>,
     notices: Vec<Notice>,
@@ -391,6 +394,7 @@ impl Controller {
             next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
             importer,
             pad_pictures: pad_pictures::PadPictures::new(wake.clone()).into(),
+            impulse_jobs: impulse_jobs::ImpulseJobs::new(wake.clone()).into(),
             wake: wake.clone(),
             tempo_cache: std::sync::Mutex::new(None),
             notices: Vec::new(),
@@ -581,6 +585,7 @@ impl Controller {
             self.handle_import(done);
         }
         self.handle_warp_results();
+        self.impulse_tick();
         self.preview_tick();
         self.monitor_tick();
         self.phrase_tick();

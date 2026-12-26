@@ -12,6 +12,7 @@
 //! steps are at fixed frames after the first sound, so the size of the calls
 //! does not change the samples.
 
+use super::cut::{Cut, Stereo};
 use super::ducker::Ducker;
 use super::line::{self, CROSS_SECONDS, Line, silence_after};
 use super::{Ramps, level_db, mix, process_sides, shown_peak};
@@ -20,12 +21,10 @@ use crate::oversample::PART;
 use crate::param::{ParamInfo, Unit};
 use crate::silence::is_silent;
 use crate::smoothed::{Glide, Switch};
-use output::Cut;
 use shape::{Decay, Geometry, Loss};
 use tank::{Tank, Tone};
 
 mod classic;
-mod output;
 mod response;
 mod shape;
 mod tank;
@@ -167,9 +166,6 @@ pub fn start_values() -> Vec<f32> {
 
 /// The lengths of a type, with a cross-fade.
 type Crossing = super::line::Crossing<Geometry>;
-
-/// The samples of both channels of a part of a block.
-type Stereo = [[f32; PART]; 2];
 
 /// A bit for each parameter that moved.
 type Changes = u32;

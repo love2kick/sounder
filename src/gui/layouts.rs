@@ -152,8 +152,6 @@ const TUNER: Layout = &[("", &["Reference"])];
 
 const LOUDNESS: Layout = &[("", &["Target"])];
 
-const CONVOLUTION: Layout = &[("Space", &["Space", "Pre-delay"]), ("", &["Dry", "Wet"])];
-
 const EXTERNAL: Layout = &[
     ("Audio input", &["Input", "Channels", "Gain"]),
     ("Hardware", &["Latency"]),
@@ -250,9 +248,9 @@ const RACK: Layout = &[
 ];
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
-/// EQ, the distortion, the reverb and the delay, which have a panel of their own
+/// EQ, the distortion, the reverbs and the delay, which have a panel of their own
 /// ([`super::eq_panel`], [`super::distortion_panel`], [`super::reverb_panel`],
-/// [`super::delay_panel`]).
+/// [`super::convolution_panel`], [`super::delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Compressor => COMPRESSOR,
@@ -278,7 +276,6 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Spectrum => SPECTRUM,
         DeviceKind::Tuner => TUNER,
         DeviceKind::Loudness => LOUDNESS,
-        DeviceKind::Convolution => CONVOLUTION,
         DeviceKind::Arpeggiator => ARPEGGIATOR,
         DeviceKind::Chord => CHORD,
         DeviceKind::Scale => SCALE,
@@ -294,6 +291,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Eq
         | DeviceKind::Distortion
         | DeviceKind::Reverb
+        | DeviceKind::Convolution
         | DeviceKind::Delay
         | DeviceKind::Plugin => return None,
     })

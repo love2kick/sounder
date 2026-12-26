@@ -1042,6 +1042,42 @@ async fn a_render_with_a_frozen_reverb_ends() {
     client.cancel().await.unwrap();
 }
 
+/// An agent shapes the impulse of a convolution reverb by the names of the
+/// parameters. A shorter impulse gives a shorter tail in the render.
+#[tokio::test]
+async fn an_agent_shapes_the_impulse_of_a_convolution_reverb() {
+    let home = home("impulse_shape");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let notes = notes(&[(60, 0.0, 0.25)]);
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes });
+    ok(&client, "notes_write", clip).await;
+    let key = json!({ "key": "effect:convolution", "track": track });
+    let added = ok(&client, "device_add", key).await;
+    let device = added["new_devices"][0]["device"].clone();
+    let params = ok(&client, "params_read", json!({ "device": device })).await;
+    let items = params.as_array().unwrap();
+    let index = |name: &str| {
+        let item = items.iter().find(|item| item["name"] == json!(name));
+        item.unwrap_or_else(|| panic!("no {name}"))["param"].clone()
+    };
+    let (length, wet) = (index("Length"), index("Wet"));
+    let range = json!({ "range": "1-1", "tail_seconds": 3.0 });
+    let set = |param: &serde_json::Value, value: &str| json!({ "device": device, "param": param.to_string(), "value": value });
+    ok(&client, "param_set", set(&wet, "100 %")).await;
+    let mut ends = Vec::new();
+    for value in ["100 %", "10 %"] {
+        ok(&client, "param_set", set(&length, value)).await;
+        let render = ok(&client, "render", range.clone()).await;
+        let end = &render["files"][0]["analysis"]["sound_end_seconds"];
+        ends.push(end.as_f64().unwrap());
+    }
+    assert!(ends[1] < ends[0] - 0.5, "{ends:?}");
+    client.cancel().await.unwrap();
+}
+
 #[tokio::test]
 async fn an_agent_freezes_and_unfreezes_a_midi_track() {
     let home = home("freeze");

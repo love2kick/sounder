@@ -26,6 +26,7 @@ mod chooser;
 mod clip_editor;
 mod commands;
 mod control_lane;
+mod convolution_panel;
 mod curves;
 mod delay_panel;
 mod detail;

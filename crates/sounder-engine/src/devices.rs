@@ -27,9 +27,6 @@ use sounder_dsp::{
     PassThrough, Phaser, RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator,
     TimeShaper, TransportInfo, Utility, Vocoder,
 };
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use rtrb::Producer;
@@ -103,14 +100,14 @@ pub fn device_latency(kind: DeviceKind, params: &[f32], sample_rate: u32) -> u32
 }
 
 /// Tell if a parameter changes the latency of the device, or another part that
-/// the device makes at its start (the factory space of a convolution reverb).
+/// the device makes at its start (the impulse of a convolution reverb).
 /// A change needs a new render graph.
 pub fn param_changes_latency(kind: DeviceKind, index: usize) -> bool {
     match kind {
         DeviceKind::Compressor => index == compressor::LOOKAHEAD,
         DeviceKind::Limiter => index == limiter::LOOKAHEAD || index == limiter::TRUE_PEAK,
         DeviceKind::Clipper => index == clipper::OVERSAMPLING,
-        DeviceKind::Convolution => index == convolution::SPACE,
+        DeviceKind::Convolution => convolution::changes_impulse(index),
         _ => false,
     }
 }
@@ -166,37 +163,14 @@ pub fn idle_param(kind: DeviceKind, params: &[f32], index: usize) -> Option<Idle
     }
 }
 
-/// The impulse of a convolution reverb: the left and the right side at the engine rate.
-pub type Impulse = Arc<[Vec<f32>; 2]>;
-
-/// The impulse files that the application loaded, by file and sample rate.
-///
-/// The application puts an impulse here after its import, then makes a new
-/// render graph. A convolution reverb with a file that is not here is silent.
-pub fn impulses() -> &'static Mutex<HashMap<(PathBuf, u32), Impulse>> {
-    static IMPULSES: OnceLock<Mutex<HashMap<(PathBuf, u32), Impulse>>> = OnceLock::new();
-    IMPULSES.get_or_init(Mutex::default)
-}
-
-/// Make a convolution reverb for a device model. Call this in the UI thread.
-fn convolution_device(model: &DeviceModel, sample_rate: u32) -> Convolution {
-    let rate = sample_rate as f32;
-    let Some(file) = &model.impulse else {
-        return Convolution::new(rate, &model.params, None);
-    };
-    let impulse = impulses()
-        .lock()
-        .ok()
-        .and_then(|store| store.get(&(file.clone(), sample_rate)).cloned());
-    match impulse {
-        Some(sides) => Convolution::new(rate, &model.params, Some([&sides[0], &sides[1]])),
-        None => Convolution::new(rate, &model.params, Some([&[], &[]])),
-    }
-}
-
 /// The patch of a device: a Sounder Patch effect.
 fn patch_effect(device: &mut dyn Device) -> Option<&mut PatchEffect> {
     device.device_any_mut()?.downcast_mut::<PatchEffect>()
+}
+
+/// The convolution reverb of a device.
+fn convolution_reverb(device: &mut dyn Device) -> Option<&mut Convolution> {
+    device.device_any_mut()?.downcast_mut::<Convolution>()
 }
 
 /// The processing instance of a device: a device or an audio effect rack.
@@ -286,7 +260,7 @@ fn create_device(
         DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params)),
         DeviceKind::Spectrum | DeviceKind::Tuner => Box::new(PassThrough),
         DeviceKind::Loudness => Box::new(LoudnessDevice::new(rate)),
-        DeviceKind::Convolution => Box::new(convolution_device(model, sample_rate)),
+        DeviceKind::Convolution => Box::new(crate::impulse::convolution_device(model, sample_rate)),
         DeviceKind::Lfo => Box::new(LfoModulator::new(rate, params)),
         DeviceKind::EnvelopeFollower => Box::new(EnvelopeFollower::new(rate, params)),
         DeviceKind::StepModulator => Box::new(StepModulator::new(rate, params)),
@@ -371,6 +345,15 @@ impl DeviceNode {
             patch_effect(self.device.device_mut()),
             patch_effect(previous.device.device_mut()),
         ) {
+            running.take_from(fresh);
+        }
+        // A running reverb fades to the impulse of the new one.
+        if self.device.device().instance_key() != previous.device.device().instance_key()
+            && let (Some(running), Some(fresh)) = (
+                convolution_reverb(self.device.device_mut()),
+                convolution_reverb(previous.device.device_mut()),
+            )
+        {
             running.take_from(fresh);
         }
         self.device.device_mut().set_params(&self.params);
@@ -773,9 +756,12 @@ impl DeviceChain {
                 continue;
             }
             // A device with a new latency (a new lookahead) starts new.
-            // A new plugin instance must not get the old instance.
-            if previous.device.device().latency() != node.device.device().latency()
-                || previous.device.device().instance_key() != node.device.device().instance_key()
+            // A new plugin instance must not get the old instance. A convolution
+            // reverb goes on and takes the new impulse.
+            let (new, running) = (node.device.device(), previous.device.device());
+            if running.latency() != new.latency()
+                || node.kind != DeviceKind::Convolution
+                    && running.instance_key() != new.instance_key()
             {
                 continue;
             }

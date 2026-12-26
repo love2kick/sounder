@@ -220,6 +220,7 @@ impl Controller {
             self.rebuild_graph();
         }
         self.send(Command::SetInstrumentParam(track, index, value));
+        self.change_impulses_of_macro(sounder_model::RackOwner::Instrument(track), index);
         self.touch_parameter(
             sounder_engine::ChannelTarget::Track(track),
             AutomationTarget::Instrument(index),

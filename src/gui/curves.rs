@@ -48,7 +48,6 @@ pub fn has_curve(kind: DeviceKind) -> bool {
             | DeviceKind::Spectrum
             | DeviceKind::Tuner
             | DeviceKind::Loudness
-            | DeviceKind::Convolution
             | DeviceKind::Clipper
             | DeviceKind::TimeShaper
     )
@@ -125,7 +124,6 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
         }
         DeviceKind::Clipper => super::shapers::clipper(ui, controller, device),
         DeviceKind::TimeShaper => super::shapers::time_shaper(ui, controller, device, actions),
-        DeviceKind::Convolution => super::hardware::impulse(ui, controller, device, actions),
         _ => {}
     }
 }

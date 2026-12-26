@@ -267,6 +267,31 @@
       "convolution"
     ]
   },
+  "builtin.convolution/Dark cavern": {
+    "description": "For pads and effects: a very long and dark space.",
+    "tags": [
+      "convolution",
+      "dark",
+      "ambient"
+    ]
+  },
+  "builtin.convolution/Dub send": {
+    "description": "For a return track with stabs and snares: a dark hall under the dry sound.",
+    "tags": [
+      "convolution",
+      "dub",
+      "send"
+    ]
+  },
+  "builtin.convolution/Gated snare": {
+    "description": "For a snare: a loud hall that stops after 0.4 s.",
+    "tags": [
+      "convolution",
+      "gated",
+      "snare",
+      "drums"
+    ]
+  },
   "builtin.convolution/Init": {
     "description": "Convolution with the default values.",
     "tags": [
@@ -279,16 +304,40 @@
       "convolution"
     ]
   },
+  "builtin.convolution/Slow bloom": {
+    "description": "For pads and guitars: the reverb swells up after each sound.",
+    "tags": [
+      "convolution",
+      "ambient",
+      "pad"
+    ]
+  },
   "builtin.convolution/Small room": {
     "description": "Convolution: Space Room, Wet 25 %.",
     "tags": [
       "convolution"
     ]
   },
+  "builtin.convolution/Tight drum room": {
+    "description": "For drums: a small bright room that ends fast.",
+    "tags": [
+      "convolution",
+      "room",
+      "drums"
+    ]
+  },
   "builtin.convolution/Vocal plate": {
     "description": "Convolution: Space Plate, Pre-delay 20.0 ms.",
     "tags": [
       "convolution"
+    ]
+  },
+  "builtin.convolution/Vocal space": {
+    "description": "For a vocal: a soft plate that goes down while the voice sings.",
+    "tags": [
+      "convolution",
+      "plate",
+      "vocal"
     ]
   },
   "builtin.delay/Ambient wash": {

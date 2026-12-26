@@ -1249,6 +1249,74 @@ const CONVOLUTION: &[Preset] = &[
         "Send (full wet)",
         &[("Space", 2.0), ("Dry", 0.0), ("Wet", 1.0)],
     ),
+    (
+        "Gated snare",
+        &[
+            ("Space", 2.0),
+            ("Length", 0.12),
+            ("Fade out", 0.15),
+            ("High gain", 3.0),
+            ("Low cut", 200.0),
+            ("Wet", 0.45),
+        ],
+    ),
+    (
+        "Tight drum room",
+        &[
+            ("Space", 0.0),
+            ("Stretch", 0.6),
+            ("Fade out", 0.6),
+            ("Low cut", 120.0),
+            ("Wet", 0.25),
+        ],
+    ),
+    (
+        "Vocal space",
+        &[
+            ("Space", 1.0),
+            ("Pre-delay", 30.0),
+            ("High gain", -6.0),
+            ("High freq", 5_000.0),
+            ("Low cut", 180.0),
+            ("Ducking", 0.5),
+            ("Wet", 0.35),
+        ],
+    ),
+    (
+        "Dark cavern",
+        &[
+            ("Space", 2.0),
+            ("Stretch", 1.8),
+            ("Pre-delay", 40.0),
+            ("High gain", -12.0),
+            ("High freq", 2_500.0),
+            ("Low cut", 60.0),
+            ("Wet", 0.35),
+        ],
+    ),
+    (
+        "Slow bloom",
+        &[
+            ("Space", 2.0),
+            ("Fade in", 0.35),
+            ("Fade out", 0.4),
+            ("Low cut", 250.0),
+            ("Wet", 1.0),
+        ],
+    ),
+    (
+        "Dub send",
+        &[
+            ("Space", 2.0),
+            ("Length", 0.8),
+            ("Fade out", 0.3),
+            ("Low cut", 300.0),
+            ("High cut", 4_000.0),
+            ("Ducking", 0.6),
+            ("Dry", 0.0),
+            ("Wet", 1.0),
+        ],
+    ),
 ];
 
 const EXTERNAL: &[Preset] = &[
@@ -1829,6 +1897,34 @@ fn the_reverb_presets_keep_the_level() {
             peak = peak.max(left.abs()).max(right.abs());
         }
         assert!(peak > 0.02 && (n < 5 || peak < 2.0), "{name}: {peak}");
+    }
+}
+
+/// Each preset of the convolution reverb gives a finite wet signal under +6 dB
+/// for a noise at -6 dB. The older ones have no new value.
+#[test]
+fn the_convolution_presets_keep_the_level() {
+    use sounder_dsp::Device;
+    use sounder_dsp::effects::convolution::{DRY, PARAMS, START};
+    for (n, (name, changes)) in CONVOLUTION.iter().enumerate() {
+        let mut values: Vec<f32> = PARAMS.iter().map(|info| info.default).collect();
+        for (param, value) in *changes {
+            let index = PARAMS.iter().position(|info| info.name == *param);
+            values[index.unwrap()] = *value;
+        }
+        let is_new = (START..PARAMS.len()).any(|i| values[i] != PARAMS[i].default);
+        assert_eq!(n >= 5, is_new, "{name}");
+        values[DRY] = 0.0;
+        let mut device = sounder_dsp::Convolution::new(48_000.0, &values, None);
+        let (mut peak, mut seed) = (0.0_f32, 1_u32);
+        for _ in 0..240_000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let x = 0.5 * (seed as f32 / u32::MAX as f32 * 2.0 - 1.0);
+            let (left, right) = device.process(x, x);
+            assert!(left.is_finite() && right.is_finite(), "{name}");
+            peak = peak.max(left.abs()).max(right.abs());
+        }
+        assert!(peak > 0.02 && peak < 2.0, "{name}: {peak}");
     }
 }
 

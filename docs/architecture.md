@@ -1032,6 +1032,19 @@ and panics. `assets/macos/Info.plist` declares the file type.
     uses about 0.5 % of one core in a release build (phase 81). The controller imports impulse files into
     `sounder_engine::impulses()` at the engine rate, then makes a new graph.
     A device with a file that is not loaded yet is silent.
+    - A `Kernel` has the spectra of an impulse. It never changes, and devices share it (`Arc`).
+      `convolution::prepare` cuts, stretches and fades the impulse (`Shape`), then makes the kernel and the
+      picture from the same samples. With the default values the impulse goes through with no change.
+      `sounder_engine::prepare_impulse` keeps weak references to the kernels by content (`ImpulseKey`): a new
+      graph with the same impulse makes no FFT.
+    - A change of an impulse value (`convolution::changes_impulse`) goes to the worker thread of
+      `Controller::change_impulse`. A new job of a device replaces its job that waits. When the newest impulse is ready,
+      `impulse_tick` makes a new graph. An undo, a load or an export makes a missing kernel on its own thread.
+    - After the graph swap the running device stays and takes the kernel of the new one (`take_from`). It keeps the spectra
+      of its input, so the new impulse has its full tail at once. The head fades to it over one part, then the
+      tail over one of its parts (`Exchange`). A newer impulse waits for the end of the exchange. The old kernels go back with the
+      old graph.
+    - The shelves, the cuts, the width and the ducking (`Tone`) act on the wet sound. With the default values they do not run.
 - A copy of a device (duplicate, paste, a move to another channel) is a new
   device with a new ID: the plugin host starts a new instance with the saved
   state. A graph swap moves a device state only inside the same chain, so a
@@ -2041,6 +2054,10 @@ the test program `sounder-plugin-host`.
 - Version 38 (phase 194) adds `notes` (the text notes of the project) and `last_edits` (the names of the last 5 undo
   steps and the time of the save). An older file has no notes and no last edits. The sound does not change. A
   version 37 build cannot open a version 38 file.
+- Version 39 (phase 168) adds 13 values to the `params` of a `Convolution`, after the 4 old ones, which keep their
+  index and their range: the shape of the impulse (start, length, fades, stretch), the shelves and the cuts, the
+  width and the ducking. A Convolution of an older file gets the defaults: all new functions are off, with the same
+  samples. A version 38 build cannot open a version 39 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2191,7 +2208,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy, solo and watch a band |
 | `src/gui/reverb_panel.rs` | The panel of the reverb with the pictures of the time and of the frequency |
 | `src/gui/delay_panel.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
-| `src/gui/picture.rs` | The common parts of the panels of the reverb and of the delay: handles, live bars and keys |
+| `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
+| `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
 | `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text and drag |
@@ -2215,6 +2233,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/arrange_lines.rs` | The lines in order, a part of the grid into the arrangement, a section into the grid |
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
+| `src/controller/impulse_jobs.rs` | The impulses of the convolution reverbs: worker, new graph, pictures |
 | `src/controller/pad_pictures.rs`, `src/pad_picture.rs` | The pictures of the drum pads: worker, cache, waveform and spectrogram |
 | `src/gui/drums.rs`, `src/gui/drums/pad_editor.rs` | The pads and the step view, the editor of the selected pad |
 | `src/gui/drums/pad_handles.rs` | The handles on the pictures of the pad: sample part, envelope, cutoff |
@@ -2285,8 +2304,10 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
 | `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs`, `distortion/dynamics.rs` | Distortion with up to 4 bands: the bands, the curves of its 10 types, and the gate, the dynamics, the feedback and the width |
 | `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
-| `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,output,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, the cuts with the ducking, and the numbers of the pictures |
+| `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, and the numbers of the pictures |
 | `crates/sounder-dsp/src/effects/echo.rs`, `echo/{full,shape,movement,blur,windows,response}.rs` | Delay: the device with the plain path, the full path, the formulas, the modulation, the diffusion, the reverse windows, and the numbers of the pictures |
+| `crates/sounder-dsp/src/effects/convolution.rs`, `convolution/{kernel,segment,exchange,device,shape,wet,picture}.rs`, `crates/sounder-engine/src/impulse.rs` | Convolution reverb: the parameters, the spectra, the two segments, the exchange of the impulse, the device, the shape, the tone, the picture, and the store of the impulses |
+| `crates/sounder-dsp/src/effects/cut.rs` | The cuts of the wet sound of the two reverbs |
 | `crates/sounder-dsp/src/effects/line.rs`, `ducker.rs` | Common parts of the reverb and the delay: read positions with a cross-fade, allpass filters, ducking |
 | `crates/sounder-dsp/src/effects/redux.rs` | Bit depth and sample rate reduction |
 | `crates/sounder-dsp/src/effects/auto_filter.rs` | Filter with LFO and envelope follower, tempo sync |

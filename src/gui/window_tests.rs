@@ -32,6 +32,7 @@ mod candidates;
 mod cells;
 mod clip_edge;
 mod clip_envelope;
+mod convolution_panel;
 mod delay_panel;
 mod distortion_panel;
 mod draw_lanes;
@@ -1114,7 +1115,7 @@ fn a_narrow_window_puts_the_last_tabs_into_the_overflow_menu() {
     );
 }
 
-/// W-023: the device panel shows the impulse row of a convolution reverb and
+/// W-023: the device panel shows the impulse file of a convolution reverb and
 /// the measure of an external instrument.
 #[test]
 fn device_panel_shows_the_impulse_and_the_measure() {
@@ -1142,7 +1143,7 @@ fn device_panel_shows_the_impulse_and_the_measure() {
         .devices
         .show_channel(sounder_engine::ChannelTarget::Track(track));
     frames(&mut harness, 4);
-    assert!(shows_text(&harness, "Factory space: Hall"));
+    assert!(!rects_of(&harness, "Load impulse…").is_empty());
     assert!(!rects_of(&harness, "Measure").is_empty());
 }
 

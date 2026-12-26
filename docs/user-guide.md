@@ -4993,21 +4993,58 @@ peak: the true peak can be some tenths of a dB higher.
 
 ### Convolution reverb
 
-The convolution reverb plays the signal through an impulse response: the sound
-of a real room, a plate or a hall. Without a file the "Space" knob selects a
-factory space (Room, Plate, Hall). To use a file, click the impulse row of the
-device, or drag an audio file from the browser on it. "Samples → impulses" in
-the browser has the factory spaces as files. "Use the factory space" removes the
-file. The impulse can be 10 s long at most.
+The convolution reverb plays the signal through an impulse: the sound of a
+real room, a plate or a hall. The buttons "Room", "Plate" and "Hall" select a
+factory space. To use a file, click "Load impulse…", or drag an audio file from
+the browser on this button or on the picture. "Samples → impulses" in the
+browser has the factory spaces as files. "✕" removes the file: the factory
+space plays again. The impulse can be 10 s long at most.
 
 ![The convolution reverb](images/guide-effects-convolution.png)
 *The convolution reverb before a reverb on a return track.*
 
-Parameters: Space, Pre-delay (0 to 250 ms before the reverb), Dry and Wet. The
-device delays its output by 512 frames, and Sounder compensates it like the
-lookahead of a compressor. A change of the Space knob or of the file starts the
-device again: the tail stops. The project keeps the path of an impulse file. A
-collect does not copy it.
+The left picture shows the impulse. The left side goes up from the middle
+line, the right side goes down. The strong part sounds, the weak part does not.
+The bars at the sides show the wet level and the ducking while the song plays.
+
+| Handle | Parameter | Function |
+|--------|-----------|----------|
+| "S" | Start | Cuts the first part of the impulse. The end stays |
+| "E" | Length | Cuts the end of the impulse |
+| "I" | Fade in | The impulse starts soft: the reverb swells up |
+| "O" | Fade out | The impulse ends soft |
+| "T" | Stretch | 0.5 to 2 times the length. Longer is a larger and darker space, shorter is a smaller and brighter one |
+
+The right picture shows the tone of the wet sound:
+
+| Handle | Parameters | Function |
+|--------|------------|----------|
+| "L" | Low gain, Low freq | The level under a frequency |
+| "H" | High gain, High freq | The level above a frequency |
+| "<", ">" | Low cut, High cut | Removes the low and the high sound. At the edge of the picture the cut is off |
+
+Drag a handle to change its values. Shift gives fine steps, and a double-click
+sets the default. One drag is one undo step. The mouse wheel on the left
+picture changes Stretch. Right-click a picture for "Whole impulse" and "Flat
+tone", which set the default values. "Large" opens a large window. While the
+pointer is on the panel, Left and Right change Length, Up and Down change Wet,
+and Page Up and Page Down change Pre-delay.
+
+The other knobs:
+
+- Pre-delay: 0 to 250 ms before the reverb.
+- Dry and Wet: the levels. On a return track set Dry to 0 %.
+- Width: 0 % is a mono reverb.
+- Ducking: the wet sound goes down while the input is loud.
+
+Space, Start, Length, the fades and Stretch make a new impulse. Sounder makes it
+in the background, and the reverb changes to it without a gap: a tail that
+sounds goes on. These parameters take no automation and no modulator. You can
+map them to a MIDI controller or to a macro. All other parameters take automation and modulators.
+
+The device delays its output by 512 frames, and Sounder compensates it like the
+lookahead of a compressor. The project keeps the path of an impulse file. A
+collect does not copy it. Reverbs of older projects sound the same.
 
 ### Play an instrument
 
