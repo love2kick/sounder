@@ -26,6 +26,13 @@ tracing.workspace = true
 libc.workspace = true
 zbus.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+mach2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [dev-dependencies]
 sounder-test-dir.workspace = true
 

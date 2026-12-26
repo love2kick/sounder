@@ -69,6 +69,7 @@ mod reverb_panel;
 mod settings_tabs;
 mod shapers;
 mod space;
+mod system_events;
 mod try_sample;
 mod try_sound;
 mod value_texts;

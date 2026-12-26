@@ -78,6 +78,11 @@ fn the_macos_bundle_has_the_program_its_folders_and_the_icon() {
     assert!(!plist.contains('@'));
     assert!(plist.contains("<key>CFBundleIconFile</key>\n  <string>sounder</string>"));
     assert!(contents.join("Resources/sounder.icns").is_file());
+    // Finder opens a project with Sounder: the file type and its declaration.
+    let project_type = "<string>org.sounder.project</string>";
+    assert_eq!(plist.matches(project_type).count(), 2);
+    assert!(plist.contains("<key>public.filename-extension</key>"));
+    assert!(plist.contains("<string>sounder</string>\n        </array>"));
 }
 
 /// The version of this build. The release has the tag `v<VERSION>`.

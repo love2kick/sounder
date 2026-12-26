@@ -5,6 +5,7 @@
 
 pub mod buffer;
 pub mod denormal;
+pub mod file_name;
 pub mod input;
 pub mod level;
 pub mod midi;

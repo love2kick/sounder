@@ -18,7 +18,7 @@ devices and a mixer. It has an `egui`/`eframe` 0.38 window, a
 console mode, a real-time audio engine, its own synths, a CLAP and VST3
 plugin host and an MCP server for AI agents. Linux is the main
 platform. Windows and macOS have less manual testing. On macOS, VST3 plugins and
-plugin windows are new and are not tested with real plugins.
+plugin windows are new: one person tested them with real plugins on Apple silicon.
 
 ## Workspace layout
 
@@ -55,6 +55,7 @@ Modules of the program (`src/`):
 | `project_io.rs`, `importer.rs`, `overview.rs` | Data folders, autosave, templates, export jobs, background import, waveform overviews. |
 | `browser.rs`, `presets.rs`, `factory_presets.rs`, `kit.rs` | Browser catalog, preset files, factory presets, drum kits. |
 | `program_folder.rs` | Finds the folders that come with the program (demo, presets, impulses, plugins). |
+| `process_mark.rs`, `stop_watch.rs`, `windows_console.rs` | Lock files, the stop by the system, the console window on Windows. |
 | `settings.rs`, `midi_io.rs`, `midi_file.rs`, `warp_render.rs`, `audio_edit.rs` | Settings file, MIDI ports, MIDI files, warp renders, audio edits. |
 
 Other folders: `presets/` (factory presets), `demo/` (demo songs and their

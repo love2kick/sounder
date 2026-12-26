@@ -140,11 +140,16 @@ On Windows, extract the full `.zip` file, then start `sounder.exe` in the folder
 program does not find its demo, presets and samples if you start it inside the `.zip` file. The program
 has no signature: Windows can show a warning at the first start. Click "More info" and then "Run anyway".
 
+On Windows, a double-click opens only the window of Sounder. On systems before Windows 11 24H2,
+a console window can show for a moment. To read the log, start `sounder.exe` in a command prompt or in
+PowerShell. The console mode and the command line flags work there too.
+
 On macOS, the package has `Sounder.app` with the program and its folders
 inside. For the console mode and the agents, use the program file
 `Sounder.app/Contents/MacOS/sounder`. The `.clap` files for other hosts are in
 `Sounder.app/Contents/Resources/plugins`. The bundle has no signature: macOS can
 stop the first start. Allow it in System Settings → Privacy & Security.
+After the first start, a double-click on a `.sounder` file in Finder opens the project.
 
 ## 2. First start with the demo
 
@@ -5159,8 +5164,8 @@ over the main window. The title names the track and the plugin, for example
   plugins take all keys: click the main window first.
 - Plugin windows work on Linux with X11, on Windows and on macOS. In a Wayland session they
   use XWayland.
-- The plugin windows on macOS are new and are not tested with real plugins. If a window does
-  not open, use the knobs and the presets, and send us a log (see [Logs](#logs)).
+- The plugin windows on macOS are new. Version 0.6.0 does not have them. One person tested them
+  with real plugins on Apple silicon. If a window does not open, use the knobs and the presets, and send us a log (see [Logs](#logs)).
 - On Windows, the window of a plugin in its own process does not stay over the main window:
   a click on the main window can cover it. It has its own button in the task bar.
 - On macOS, the window of a plugin moves with the main window. The window of a plugin in its
@@ -5175,7 +5180,8 @@ process".
 
 - Sounder searches the VST3 folders and their sub-folders for `.vst3` bundles
   and files (see [Plugin folders](#plugin-folders)).
-- VST3 on macOS is new and is not tested with real plugins.
+- VST3 on macOS is new. It does not work in version 0.6.0. One person tested it with real plugins on
+  Apple silicon.
 - On a Mac with Apple silicon, a plugin must have code for Apple silicon. A CLAP or VST3
   plugin that has only Intel code does not load, and the scan tells it. Install a universal
   version or a version for Apple silicon.
@@ -5916,6 +5922,19 @@ Autosave and recovery:
   it here too" (both windows then save to the same file). After a crash, the
   lock file stays, but its program does not run: the next start offers the
   recovery.
+- If the system stops Sounder, unsaved changes go into the autosave first and no
+  question shows: at a log off, a restart or a shutdown, with "Quit" in the application
+  menu on macOS (Cmd+Q), with a closed terminal, and with a stop signal on Linux and
+  macOS. The next start offers the recovery. Windows gives a program about 5 seconds: if
+  the autosave needs longer, the last autosave stays.
+
+File names:
+
+- A name that Sounder makes from a name in the project (exports, voices of a SysEx
+  file, copies of "Collect", templates) is correct on Linux, macOS and Windows: `/ \ : * ? " < > |` become
+  `_` or `-`, and a name that Windows keeps for a device gets a `_` (`CON` becomes `CON_`).
+- On Windows, a save or an export with such a name in the path gives a message. Files
+  with these names still open on Linux and macOS.
 
 Versions:
 
@@ -6201,17 +6220,20 @@ Real-time priority:
 
 - With real-time priority, other programs cannot stop the audio thread and
   the worker threads. This gives fewer gaps on a busy system.
-- Sounder asks the system directly. If the system refuses (a normal user on
+- On Linux, Sounder asks the system directly. If the system refuses (a normal user on
   most Linux systems), Sounder asks RTKit, the real-time service of the
   desktop. If both refuse, the threads keep their normal priority and the
   log shows one warning.
-- A real-time thread must pause regularly. If a thread runs longer than
+- On Windows, the threads go into the class "Pro Audio" of the system.
+- On macOS, the system always gives the audio thread real-time priority. The setting changes
+  only the worker threads.
+- On Linux, a real-time thread must pause regularly. If a thread runs longer than
   0.1 s without a pause, Sounder gives all threads their normal priority
   back and the log shows a warning. Example: an output device that never
   waits, like `alsa:null`, or a hang in a plugin in the Sounder process.
 - The console command `info` shows the state, for example
   `Real-time: on (audio thread: yes, workers: 3 of 3)`.
-- Only Linux. On macOS and Windows the setting has no effect.
+- A change of the setting reaches the audio thread at the next start of the audio output.
 
 ### CPU load
 

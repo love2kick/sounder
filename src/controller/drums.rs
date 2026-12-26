@@ -300,6 +300,7 @@ impl Controller {
     ///
     /// Gives a message if the track has no drum machine or the file cannot be written.
     pub fn save_kit(&mut self, track: TrackId, path: &Path) -> Result<(), String> {
+        sounder_core::file_name::check_path(path)?;
         self.pad_notes(track)
             .ok_or_else(|| format!("Track {track} has no drum machine."))?;
         let instrument = self

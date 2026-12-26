@@ -15,7 +15,20 @@
 //! end of each block, so only a hang or an output device that never waits
 //! (for example `alsa:null`) reaches the soft limit.
 //!
-//! On other systems the functions give an error and change nothing.
+//! On Windows (MMCSS) and macOS (time constraint policy) a thread raises only its own
+//! priority. The workers do it at their start, and the audio thread does it in a callback after a
+//! request of the UI thread ([`OwnPriority`]). These systems have no CPU time limit.
+//! On all other systems the functions give an error and change nothing.
+
+#[cfg(any(target_os = "macos", test))]
+mod constraint;
+#[cfg(target_os = "macos")]
+mod macos;
+mod own;
+#[cfg(windows)]
+mod windows;
+
+pub use own::OwnPriority;
 
 /// The real-time priority that Sounder asks for. RTKit allows at most 20
 /// by default. The audio server keeps a higher priority.
@@ -56,11 +69,47 @@ pub fn current_thread_id() -> i32 {
 /// Gives the reason if the system refuses the priority. Then the thread
 /// keeps its normal priority.
 pub fn promote_current_thread() -> Result<(), String> {
-    promote_thread(current_thread_id())
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        raise_own().map_err(refusal)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        promote_thread(current_thread_id())
+    }
+}
+
+/// Raise the priority of the calling thread, for [`OwnPriority::answer`]. It does
+/// not allocate or lock in the program, so the audio thread can call it.
+///
+/// # Errors
+///
+/// Gives the error code of the system.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn raise_own() -> Result<(), u32> {
+    #[cfg(windows)]
+    {
+        windows::raise()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::raise()
+    }
+}
+
+/// Give the text of an error code of [`OwnPriority`].
+pub fn refusal(code: u32) -> String {
+    if cfg!(windows) {
+        // Windows has a text for each of its codes.
+        std::io::Error::from_raw_os_error(code.cast_signed()).to_string()
+    } else {
+        format!("the system refused it (code {code})")
+    }
 }
 
 /// Give the thread `thread` (a system thread ID of this process, see
-/// [`current_thread_id`]) real-time priority.
+/// [`current_thread_id`]) real-time priority. Only for Linux: on the other systems a
+/// thread raises its own priority.
 ///
 /// # Errors
 ///
@@ -73,7 +122,7 @@ pub fn promote_thread(thread: i32) -> Result<(), String> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = thread;
-        Err("real-time priority is only available on Linux".into())
+        Err("this system does not change the priority of another thread".into())
     }
 }
 
@@ -443,6 +492,16 @@ mod tests {
         } else {
             assert!(result.is_err());
         }
+    }
+
+    /// A computer without a sound card can have no MMCSS service: then a text tells it.
+    #[test]
+    fn a_thread_raises_its_priority_or_tells_why_not() {
+        let result = std::thread::spawn(promote_current_thread).join().unwrap();
+        if let Err(text) = result {
+            assert!(!text.is_empty());
+        }
+        assert!(!refusal(5).is_empty());
     }
 
     #[test]

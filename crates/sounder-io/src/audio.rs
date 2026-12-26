@@ -21,6 +21,8 @@ use cpal::{
 };
 use rtrb::{Producer, RingBuffer};
 
+use crate::realtime::OwnPriority;
+
 /// The highest number of frames for one call of the render callback.
 ///
 /// The driver can ask for more frames in one block. Then the callback runs
@@ -368,6 +370,8 @@ struct CallbackState {
     latency: AtomicU64,
     /// The system thread ID of the audio thread, 0 before the first callback.
     thread: AtomicI32,
+    /// The request for real-time priority on the systems where a thread raises itself.
+    priority: OwnPriority,
 }
 
 impl AudioOutput {
@@ -384,6 +388,16 @@ impl AudioOutput {
     /// ([`crate::realtime::promote_thread`]).
     pub fn audio_thread_id(&self) -> Option<i32> {
         Some(self.callback.thread.load(Ordering::Relaxed)).filter(|&id| id != 0)
+    }
+
+    /// Ask the audio thread to raise its own priority. The next callback does it. Gives
+    /// the answer once, and `None` at all other times: call it in each tick.
+    ///
+    /// Only for Windows and macOS. On Linux the audio thread never answers: use
+    /// [`Self::audio_thread_id`].
+    pub fn ask_own_priority(&self) -> Option<Result<(), String>> {
+        let answer = self.callback.priority.ask()?;
+        Some(answer.map_err(crate::realtime::refusal))
     }
 
     /// The device of the stream.
@@ -494,6 +508,8 @@ where
                     .thread
                     .store(crate::realtime::current_thread_id(), Ordering::Relaxed);
             }
+            #[cfg(any(windows, target_os = "macos"))]
+            state.priority.answer(crate::realtime::raise_own);
             assert_no_alloc(|| {
                 for chunk in data.chunks_mut(scratch.len()) {
                     let buffer = &mut scratch[..chunk.len()];

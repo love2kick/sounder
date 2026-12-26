@@ -27,6 +27,7 @@ use std::thread;
 use std::time::{Instant, SystemTime};
 
 use sounder_core::buffer::AudioBuffer;
+use sounder_core::file_name;
 use sounder_dsp::loudness::LoudnessMeter;
 use sounder_engine::{ChannelTarget, ClipSource, EngineSettings, RenderSettings, render_with};
 use sounder_io::export::{AudioExport, FileType, WavFormat};
@@ -37,6 +38,8 @@ use sounder_model::{
     SlotClip, TimelineClip, TimelineContent,
 };
 use sounder_plugin::{Catalog, PluginHost};
+
+use crate::process_mark::ProcessMark;
 
 mod loudness;
 use loudness::Spool;
@@ -309,15 +312,7 @@ pub fn write_replace_copy(
     time: SystemTime,
 ) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let project: String = project
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
-            c if c.is_control() => '-',
-            c => c,
-        })
-        .take(80)
-        .collect();
+    let project: String = file_name::safe(project, '-').chars().take(80).collect();
     let name = |n: u32| {
         let stamp = backup_name(time, n);
         let stamp = stamp.trim_end_matches(&format!(".{PROJECT_EXTENSION}"));
@@ -394,9 +389,9 @@ pub fn recovery_candidate(project: Option<&Path>) -> Option<PathBuf> {
     recovery_with(project, process_runs)
 }
 
-/// Give the recovery of [`recovery_candidate`]. `runs` tells if a process
-/// ID belongs to a running Sounder.
-fn recovery_with(project: Option<&Path>, runs: impl Fn(u32) -> bool) -> Option<PathBuf> {
+/// Give the recovery of [`recovery_candidate`]. `runs` tells if the process of a
+/// lock is a running Sounder.
+fn recovery_with(project: Option<&Path>, runs: impl Fn(&ProcessMark) -> bool) -> Option<PathBuf> {
     let autosave = autosave_path(project);
     if lock_owner(&autosave, runs).is_some() {
         return None;
@@ -409,7 +404,7 @@ fn recovery_with(project: Option<&Path>, runs: impl Fn(u32) -> bool) -> Option<P
 }
 
 /// Give the lock file of an autosave: `<autosave>.lock`. It holds the
-/// process ID of the Sounder that writes the autosave.
+/// [`ProcessMark`] of the Sounder that writes the autosave.
 pub fn lock_path(autosave: &Path) -> PathBuf {
     let mut name = autosave.as_os_str().to_owned();
     name.push(LOCK_SUFFIX);
@@ -435,7 +430,7 @@ impl AutosaveLock {
         let path = lock_path(autosave);
         path.parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&path, std::process::id().to_string()))
+            .and_then(|()| fs::write(&path, ProcessMark::own().to_string()))
             .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
         Ok(Self {
             autosave: autosave.to_owned(),
@@ -452,7 +447,7 @@ impl Drop for AutosaveLock {
     fn drop(&mut self) {
         // Remove only our own lock: another Sounder can have taken it.
         let path = lock_path(&self.autosave);
-        if read_lock(&path) == Some(std::process::id()) {
+        if read_lock(&path).is_some_and(|mark| mark.pid == std::process::id()) {
             let _ = fs::remove_file(path);
         }
     }
@@ -460,52 +455,21 @@ impl Drop for AutosaveLock {
 
 /// Give the process ID of the other Sounder that writes `autosave`, or
 /// `None` if no lock exists, the lock is ours, or its process does not run.
-/// `runs` tells if a process ID belongs to a running Sounder.
-pub fn lock_owner(autosave: &Path, runs: impl Fn(u32) -> bool) -> Option<u32> {
-    read_lock(&lock_path(autosave)).filter(|pid| *pid != std::process::id() && runs(*pid))
+/// `runs` tells if the process of the lock is a running Sounder.
+pub fn lock_owner(autosave: &Path, runs: impl Fn(&ProcessMark) -> bool) -> Option<u32> {
+    read_lock(&lock_path(autosave))
+        .filter(|mark| mark.pid != std::process::id() && runs(mark))
+        .map(|mark| mark.pid)
 }
 
-/// Read the process ID of a lock file.
-fn read_lock(path: &Path) -> Option<u32> {
-    fs::read_to_string(path).ok()?.trim().parse().ok()
+/// Read the process of a lock file.
+fn read_lock(path: &Path) -> Option<ProcessMark> {
+    ProcessMark::parse(&fs::read_to_string(path).ok()?)
 }
 
-/// Tell if the process `pid` runs and is a Sounder. A process ID that the
-/// system gave to another program after a crash does not count.
-pub fn process_runs(pid: u32) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        fs::read_to_string(format!("/proc/{pid}/comm"))
-            .is_ok_and(|name| name.trim_start().starts_with("sounder"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let Ok(pid) = i32::try_from(pid) else {
-            return false;
-        };
-        let mut name = [0_u8; 64];
-        // SAFETY: the buffer is valid for the length that the call gets.
-        let length = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
-        // 0 or less: no such process.
-        length > 0 && name.starts_with(b"sounder")
-    }
-    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-    {
-        let Ok(pid) = i32::try_from(pid) else {
-            return false;
-        };
-        // Signal 0 only checks that the process exists. EPERM: it exists, but
-        // belongs to another user.
-        // SAFETY: `kill` with signal 0 sends no signal and reads no memory.
-        let result = unsafe { libc::kill(pid, 0) };
-        result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    }
-    #[cfg(not(unix))]
-    {
-        // No check on this system: a lock never blocks the recovery.
-        let _ = pid;
-        false
-    }
+/// Tell if the process of a lock file runs and is the Sounder that wrote it.
+pub fn process_runs(mark: &ProcessMark) -> bool {
+    mark.runs()
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -549,6 +513,7 @@ pub fn template_path(name: &str) -> PathBuf {
             }
         })
         .collect();
+    let name = file_name::safe(&name, '_');
     let name = if name.is_empty() { "Template" } else { &name };
     templates_dir().join(format!("{name}.{PROJECT_EXTENSION}"))
 }
@@ -658,8 +623,8 @@ pub fn replace_files(project: &mut Project, paths: &HashMap<PathBuf, PathBuf>) {
     }
 }
 
-/// Copy files into `dir` with their file names. A name that is in use by
-/// another file gets a number. Gives the new path of each copied file and a
+/// Copy files into `dir` with their file names, as names that each system accepts. A
+/// name that is in use by another file gets a number. Gives the new path of each copied file and a
 /// message for each file that cannot be copied. The sources do not change.
 pub fn copy_files(files: &[PathBuf], dir: &Path) -> (HashMap<PathBuf, PathBuf>, Vec<String>) {
     let mut copied = HashMap::new();
@@ -695,7 +660,10 @@ pub fn copy_files(files: &[PathBuf], dir: &Path) -> (HashMap<PathBuf, PathBuf>, 
 /// Give a path in `dir` for a copy of `file`: its own name, or the name with
 /// `-2`, `-3` and so on if another file has the name.
 fn free_name(dir: &Path, file: &Path, taken: &[PathBuf]) -> Option<PathBuf> {
-    let stem = file.file_stem()?.to_string_lossy().into_owned();
+    let stem = match file_name::safe(&file.file_stem()?.to_string_lossy(), '_') {
+        empty if empty.is_empty() => "file".to_owned(),
+        stem => stem,
+    };
     let extension = file
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
@@ -1217,6 +1185,7 @@ pub fn export(
     options: &ImportOptions,
     progress: &ExportProgress,
 ) -> Result<ExportSummary, String> {
+    file_name::check_path(&request.path)?;
     // MP3 has only some sample rates: the render runs at the rate of the file.
     let (sample_rate, gain) = match request.file_type {
         FileType::Mp3 => (
@@ -1940,7 +1909,7 @@ mod tests {
         let autosave = dir.join("song.sounder.autosave");
         assert_eq!(lock_path(&autosave), dir.join("song.sounder.autosave.lock"));
         let lock = AutosaveLock::take(&autosave).unwrap();
-        assert_eq!(read_lock(&lock_path(&autosave)), Some(std::process::id()));
+        assert_eq!(read_lock(&lock_path(&autosave)), Some(ProcessMark::own()));
         // Our own lock is no other Sounder.
         assert_eq!(lock_owner(&autosave, |_| true), None);
         drop(lock);
@@ -1953,15 +1922,13 @@ mod tests {
         let autosave = dir.join("song.sounder.autosave");
         fs::write(lock_path(&autosave), "4194303").unwrap();
         assert_eq!(
-            lock_owner(&autosave, |pid| pid == 4_194_303),
+            lock_owner(&autosave, |mark| mark.pid == 4_194_303),
             Some(4_194_303)
         );
         // A crash leaves the lock, but its process does not run.
         assert_eq!(lock_owner(&autosave, |_| false), None);
         // No running process has this ID: the real check finds no Sounder.
-        assert!(!process_runs(4_194_303));
-        // The test program has the name `sounder-<hash>`. Windows has no check yet.
-        assert_eq!(process_runs(std::process::id()), cfg!(unix));
+        assert_eq!(lock_owner(&autosave, process_runs), None);
         let project = dir.join("song.sounder");
         fs::write(&project, "project").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1977,7 +1944,10 @@ mod tests {
         let lock = AutosaveLock::take(&autosave).unwrap();
         fs::write(lock_path(&autosave), "4194303").unwrap();
         drop(lock);
-        assert_eq!(read_lock(&lock_path(&autosave)), Some(4_194_303));
+        assert_eq!(
+            read_lock(&lock_path(&autosave)).map(|mark| mark.pid),
+            Some(4_194_303)
+        );
     }
 
     #[test]
@@ -2183,11 +2153,41 @@ mod tests {
     }
 
     #[test]
+    fn copies_get_names_for_all_systems() {
+        let dir = dir("copy-names");
+        let target = dir.join("audio");
+        // No file has the name on the disk: Windows cannot make it.
+        let name = |file: &str| {
+            let path = free_name(&target, Path::new(file), &[]).unwrap();
+            path.file_name().unwrap().to_string_lossy().into_owned()
+        };
+        assert_eq!(name("/x/aux.wav"), "aux_.wav");
+        assert_eq!(name("/x/kick 1.WAV"), "kick 1.WAV");
+        if cfg!(unix) {
+            assert_eq!(name("/x/what?.wav"), "what_.wav");
+            assert_eq!(name("/x/...wav"), "file.wav");
+        }
+    }
+
+    #[test]
+    fn a_copy_before_replace_has_a_name_for_all_systems() {
+        let dir = dir("replace-names");
+        let time = SystemTime::UNIX_EPOCH;
+        let path = write_replace_copy(&dir, " a:b? ", "text", time).unwrap();
+        assert_eq!(
+            path.file_name().unwrap(),
+            "1970-01-01_00-00-00 a-b- before Replace.sounder"
+        );
+        assert!(replace_copy_label(&path).unwrap().starts_with("a-b-, "));
+    }
+
+    #[test]
     fn template_names_are_safe_file_names() {
         let path = template_path("My / set");
         assert_eq!(path.file_name().unwrap(), "My _ set.sounder");
         assert!(path.starts_with(templates_dir()));
         assert_eq!(template_path("  ").file_name().unwrap(), "Template.sounder");
+        assert_eq!(template_path("Nul").file_name().unwrap(), "Nul_.sounder");
     }
 
     fn demo_options() -> ImportOptions {

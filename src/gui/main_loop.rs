@@ -22,7 +22,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::WindowId;
 
-use super::{SounderApp, key_events};
+use super::{SounderApp, key_events, open_event};
+use crate::stop_watch::{self, Stage};
 
 /// The time between two polls of the open plugin windows. It is short beside
 /// the 16 ms of a 60 Hz animation, so the frames of a plugin come evenly.
@@ -44,6 +45,11 @@ pub(super) fn run(
     let slot = AppSlot::default();
     let filled = Rc::clone(&slot);
     let events = EventLoop::<UserEvent>::with_user_event().build()?;
+    #[cfg(target_os = "macos")]
+    {
+        open_event::use_command_line();
+        open_event::listen();
+    }
     let app = eframe::create_native(
         "Sounder",
         options,
@@ -95,6 +101,17 @@ impl SounderApp {
         if let Some(controller) = &mut self.controller {
             controller.set_plugin_desktop(desktop);
         }
+    }
+
+    /// Stop at the word of the system: write the autosave of unsaved changes and close the
+    /// window without the save question. A clean project leaves no autosave.
+    pub(super) fn stop_for_system(&mut self, ctx: &egui::Context) {
+        if let Some(controller) = &mut self.controller {
+            controller.autosave_now();
+        }
+        stop_watch::reach(Stage::Saved);
+        self.file.allow_close = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// Do the work of the open plugin windows. Gives if one is open, and if
@@ -171,6 +188,13 @@ impl ApplicationHandler<UserEvent> for MainLoop<'_> {
         let Some((ctx, app)) = slot.as_ref() else {
             return;
         };
+        if stop_watch::take_request() {
+            app.borrow_mut().stop_for_system(ctx);
+        }
+        if let Some(file) = open_event::take().pop() {
+            app.borrow_mut().system_file = Some(file);
+            ctx.request_repaint();
+        }
         let (open, news) = app.borrow_mut().pump_plugin_windows();
         if news {
             ctx.request_repaint();

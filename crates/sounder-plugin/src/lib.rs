@@ -149,12 +149,23 @@ pub(crate) fn log_output() -> std::process::Stdio {
 ///
 /// The process gets its own process group. Glitch 2 sends `SIGKILL` to its full
 /// group if it finds no X display: Sounder and its terminal must not be in it.
+/// On Windows the process gets no console window.
 pub(crate) fn plugin_command(program: &Path) -> std::process::Command {
     let command = std::process::Command::new(program);
     #[cfg(unix)]
     let command = {
         let mut command = command;
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command
+    };
+    #[cfg(windows)]
+    let command = {
+        let mut command = command;
+        // Without a console of Sounder, Windows opens a new console window for the process.
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut command,
+            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+        );
         command
     };
     command
@@ -220,6 +231,21 @@ pub(crate) unsafe fn open_library(path: &Path) -> Result<libloading::Library, Pl
     // SAFETY: the caller takes the risk of the foreign code.
     unsafe { libloading::Library::new(path) }
         .map_err(|e| PluginError::Load(format!("{}: {e}", path.display())))
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::plugin_command;
+
+    #[test]
+    fn a_plugin_process_without_a_console_window_gives_its_output() {
+        let output = plugin_command("cmd".as_ref())
+            .args(["/c", "echo ready& exit 3"])
+            .output()
+            .expect("the shell runs");
+        assert_eq!(output.stdout.trim_ascii(), b"ready");
+        assert_eq!(output.status.code(), Some(3));
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

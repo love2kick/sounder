@@ -17,6 +17,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use sounder_core::file_name;
 use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, EngineSettings, LoopRange};
 use sounder_io::import::ImportOptions;
@@ -134,7 +135,7 @@ pub(super) struct ProjectState {
     autosave_text: Arc<str>,
     /// The texts that worker threads make.
     texts: TextJobs,
-    /// Tells if the stop keeps the autosave: a stop by `SIGTERM` with unsaved
+    /// Tells if the stop keeps the autosave: a stop by the system with unsaved
     /// changes wrote it for the recovery at the next start.
     keep_autosave: bool,
     next_autosave: Instant,
@@ -372,7 +373,11 @@ impl Controller {
     pub fn save_project(&mut self, path: Option<PathBuf>) -> Result<PathBuf, String> {
         self.stop_try();
         let path = match path {
-            Some(path) => project_io::with_project_extension(path),
+            Some(path) => {
+                let path = project_io::with_project_extension(path);
+                file_name::check_path(&path)?;
+                path
+            }
             None => self
                 .file
                 .path
@@ -721,6 +726,7 @@ impl Controller {
     pub fn collect_and_save(&mut self, path: PathBuf) -> Result<PathBuf, String> {
         self.stop_try();
         let path = project_io::with_project_extension(path);
+        file_name::check_path(&path)?;
         let folder = path.parent().unwrap_or(Path::new(".")).join("audio");
         let files = project_io::used_files(&self.project);
         let (copied, errors) = project_io::copy_files(&files, &folder);
@@ -1160,7 +1166,7 @@ impl Controller {
     }
 
     /// Write the autosave now if the project has unsaved changes, else
-    /// delete an old autosave. A stop by `SIGTERM` calls this.
+    /// delete an old autosave. A stop by the system calls this.
     pub fn autosave_now(&mut self) {
         self.drop_try();
         self.finish_autosave_job();
@@ -1201,7 +1207,7 @@ impl Controller {
             .project_path()
             .and_then(Path::parent)
             .map_or_else(|| self.timeline.record_dir.clone(), Path::to_owned);
-        let name = sanitize_export_name(self.project_name(), cfg!(windows));
+        let name = export_name(self.project_name());
         let mut path = folder.join(format!("{name}.{extension}"));
         let mut number = 2;
         while path.exists() {
@@ -1320,32 +1326,16 @@ pub fn threads_text(threads: usize) -> String {
     }
 }
 
-/// Give a loudness value in LUFS or dBTP as text: one decimal, or "none" for no value.
-/// Give a file name from a project name: no folder separators and no
-/// control characters, "export" for an empty name. `windows` also removes the
-/// characters that Windows does not allow in a file name.
-fn sanitize_export_name(name: &str, windows: bool) -> String {
-    let clean: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control()
-                || matches!(c, '/' | '\\' | ':')
-                || (windows && matches!(c, '*' | '?' | '"' | '<' | '>' | '|'))
-            {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let clean = clean.trim().trim_matches('.');
-    if clean.is_empty() {
-        "export".to_owned()
-    } else {
-        clean.to_owned()
+/// Give the name of an export file from a project name (see [`file_name::safe`]), "export"
+/// for an empty name.
+fn export_name(project: &str) -> String {
+    match file_name::safe(project, '_') {
+        empty if empty.is_empty() => "export".to_owned(),
+        name => name,
     }
 }
 
+/// Give a loudness value in LUFS or dBTP as text: one decimal, or "none" for no value.
 fn loudness_text(value: f32) -> String {
     if value.is_finite() {
         format!("{value:.1}")
@@ -1483,9 +1473,10 @@ mod tests {
         assert_eq!(c.default_export_path("wav"), folder.join("my beat.wav"));
         std::fs::write(folder.join("my beat.wav"), b"x").unwrap();
         assert_eq!(c.default_export_path("wav"), folder.join("my beat 2.wav"));
-        assert_eq!(sanitize_export_name(" a/b:c? ", false), "a_b_c?");
-        assert_eq!(sanitize_export_name("a \"b\" <c>|*?", true), "a _b_ _c____");
-        assert_eq!(sanitize_export_name("..", false), "export");
+        assert_eq!(export_name(" a/b:c? "), "a_b_c_");
+        assert_eq!(export_name("a \"b\" <c>|*?"), "a _b_ _c____");
+        assert_eq!(export_name("con"), "con_");
+        assert_eq!(export_name(".."), "export");
     }
 
     #[test]
@@ -1840,7 +1831,11 @@ mod tests {
             .unwrap();
         // Until the exec, the child has the name of the test thread.
         let start = std::time::Instant::now();
-        while !project_io::process_runs(other.id()) && start.elapsed().as_secs() < 5 {
+        while !crate::process_mark::ProcessMark::parse(&other.id().to_string())
+            .unwrap()
+            .runs()
+            && start.elapsed().as_secs() < 5
+        {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let autosave = project_io::autosave_path(Some(&path));

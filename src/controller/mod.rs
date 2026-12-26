@@ -1633,6 +1633,10 @@ impl Controller {
             // real-time thread without pauses meets the CPU limit of RTKit.
             return;
         }
+        if cfg!(any(windows, target_os = "macos")) {
+            self.ask_audio_thread();
+            return;
+        }
         let Some(thread) = self.audio.as_ref().and_then(|a| a.output.audio_thread_id()) else {
             return;
         };
@@ -1640,7 +1644,23 @@ impl Controller {
             return;
         }
         self.realtime.audio_thread = thread;
-        let result = sounder_io::realtime::promote_thread(thread);
+        self.note_audio_priority(sounder_io::realtime::promote_thread(thread));
+    }
+
+    /// Ask the audio thread to raise its own priority, and take its answer: Windows and
+    /// macOS let only the thread itself do it.
+    fn ask_audio_thread(&mut self) {
+        if !self.realtime.wanted {
+            return;
+        }
+        let answer = (self.audio.as_ref()).and_then(|a| a.output.ask_own_priority());
+        if let Some(result) = answer {
+            self.note_audio_priority(result);
+        }
+    }
+
+    /// Keep the answer of the system about the priority of the audio thread.
+    fn note_audio_priority(&mut self, result: Result<(), String>) {
         if let Err(error) = &result {
             tracing::warn!(error, "No real-time priority for the audio thread");
         }

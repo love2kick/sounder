@@ -59,6 +59,7 @@ impl Controller {
         if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
             return Err("Give the preset a name without / and \\, and no dot at the start.".into());
         }
+        sounder_core::file_name::check(name, cfg!(windows))?;
         // The preset gets the current plugin states, not the states of the last save.
         self.store_plugin_states();
         let mut preset = self

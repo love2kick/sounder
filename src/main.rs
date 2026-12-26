@@ -25,15 +25,19 @@ mod overview;
 mod pad_picture;
 mod presets;
 mod preview_level;
+mod process_mark;
 mod program_folder;
 mod project_io;
 mod project_views;
 mod sample_info;
 mod settings;
+mod stop_watch;
 #[cfg(test)]
 mod value_texts;
 mod views;
 mod warp_render;
+#[cfg(any(windows, test))]
+mod windows_console;
 
 use std::path::{Path, PathBuf};
 
@@ -65,7 +69,12 @@ static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisable
 
 fn main() -> anyhow::Result<()> {
     cpu::check();
-    run()
+    let result = run();
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        windows_console::show_error(&format!("Sounder stops: {error:#}"));
+    }
+    result
 }
 
 /// Run the program. Not inlined: the instructions of an x86-64-v2 build must
@@ -75,6 +84,10 @@ fn run() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
     controller::register_builtin_synths();
     let plugin_process = cli.clap_scan.is_some() || cli.plugin_host.is_some();
+    #[cfg(windows)]
+    if cli.console || cli.opens_window() {
+        windows_console::prepare(cli.opens_window());
+    }
     if plugin_process && sounder_plugin::plugin_processes_log() {
         init_logging();
     }
@@ -127,7 +140,7 @@ fn run() -> anyhow::Result<()> {
         .context("cannot start the disk thread")?;
     let mut controller = Controller::new(request, importer, Some(cache_dir));
     controller.use_plugin_folders(settings.plugin_folders.clone());
-    let window = !cli.mcp && !cli.console;
+    let window = cli.opens_window();
     if window {
         // The window opens at once with the cached plugins. The scan runs meanwhile.
         controller.start_with_plugin_cache();

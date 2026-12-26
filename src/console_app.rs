@@ -1,6 +1,6 @@
 //! The console mode: reads text commands, calls the controller and prints the results.
 
-use std::io::BufRead;
+use std::io::{BufRead, IsTerminal};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
@@ -20,6 +20,7 @@ use crate::controller::{
     self, ArrangeError, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place,
     RecordLength, percent,
 };
+use crate::stop_watch::{self, Stage};
 use crate::views;
 
 /// The time between two runs of the control loop.
@@ -29,6 +30,9 @@ const WINDOW_TICK: Duration = Duration::from_millis(5);
 /// The longest wait for the import of a patch sample.
 const SAMPLE_WAIT: Duration = Duration::from_secs(60);
 
+/// The longest wait for the signal of a closed terminal after the end of its input.
+const HANGUP_WAIT: Duration = Duration::from_millis(500);
+
 /// Open the window of a plugin on the desktop. Only this command opens a window.
 fn open_window(controller: &mut Controller, owner: sounder_plugin::Owner) -> Result<(), String> {
     controller.set_plugin_desktop(Some(sounder_plugin::Desktop::default()));
@@ -37,6 +41,9 @@ fn open_window(controller: &mut Controller, owner: sounder_plugin::Owner) -> Res
 
 /// Run the console until the user types `quit` or closes the console input.
 pub fn run(mut controller: Controller) {
+    let terminal = std::io::stdin().is_terminal();
+    // The loop below looks for the stop in each tick.
+    stop_watch::start(|| {});
     let lines = spawn_console_reader();
     say!("Type `help` to see the commands.");
     if let Some(autosave) = controller.recovery() {
@@ -47,6 +54,10 @@ pub fn run(mut controller: Controller) {
     }
     let mut quit_warned = false;
     loop {
+        if stop_watch::take_request() {
+            stop_for_system(controller);
+            return;
+        }
         sounder_plugin::pump_messages();
         let tick = if controller.pump_plugin_windows().open {
             WINDOW_TICK
@@ -60,7 +71,13 @@ pub fn run(mut controller: Controller) {
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => {
+                if terminal && stop_watch::take_request_within(HANGUP_WAIT) {
+                    stop_for_system(controller);
+                    return;
+                }
+                break;
+            }
         }
         controller.tick();
         print_notices(&mut controller);
@@ -72,6 +89,15 @@ pub fn run(mut controller: Controller) {
         print_notices(&mut controller);
     }
     controller.shutdown();
+}
+
+/// Stop at the word of the system: write the autosave of unsaved changes. It prints
+/// nothing, because the terminal can be gone.
+fn stop_for_system(mut controller: Controller) {
+    controller.autosave_now();
+    stop_watch::reach(Stage::Saved);
+    controller.shutdown();
+    stop_watch::reach(Stage::Stopped);
 }
 
 fn print_notices(controller: &mut Controller) {

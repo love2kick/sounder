@@ -23,8 +23,8 @@ Sounder in a window, with text commands in a console, or with an AI agent
 through the Model Context Protocol (MCP).
 
 > **Status:** beta. Linux is the main platform. Windows works, but expect some bugs. In version
-> 0.6.0 for macOS, VST3 plugins and most plugin windows do not work. The next version has them, but
-> they are not tested with real plugins. See the [known issues](docs/release-notes/0.6.0.md#known-issues) of version 0.6.0.
+> 0.6.0 for macOS, VST3 plugins and most plugin windows do not work. The next version has them:
+> one person tested them with real plugins on Apple silicon. See the [known issues](docs/release-notes/0.6.0.md#known-issues) of version 0.6.0.
 
 ![The Sounder window: the Arrangement view of a song that plays, with the track list, the clips and the devices](docs/images/readme-main.png)
 

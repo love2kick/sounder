@@ -4361,6 +4361,9 @@ dependencies = [
  "hyper-util",
  "libc",
  "midly",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "png",
  "rfd",
  "rmcp",
@@ -4390,6 +4393,7 @@ dependencies = [
  "tower-service",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
  "winit",
  "winresource",
 ]
@@ -4459,6 +4463,7 @@ dependencies = [
  "flacenc",
  "hound",
  "libc",
+ "mach2",
  "midir",
  "rtrb",
  "rubato",
@@ -4468,6 +4473,7 @@ dependencies = [
  "symphonia",
  "thiserror 2.0.21",
  "tracing",
+ "windows-sys 0.61.2",
  "zbus",
 ]
 

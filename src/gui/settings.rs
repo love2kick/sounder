@@ -572,7 +572,8 @@ impl SettingsUi {
             ui.label("Real-time priority");
             ui.checkbox(&mut self.draft.realtime, "Audio thread and worker threads")
                 .on_hover_text(
-                    "Ask the system (directly, or through RTKit) for real-time priority. \
+                    "Ask the system for real-time priority (Linux: also through RTKit, \
+                     Windows: \"Pro Audio\", macOS: only the worker threads need it). \
                      Other programs then cannot stop the audio work. A hang in a plugin \
                      that runs in the Sounder process can then stop Sounder.",
                 );

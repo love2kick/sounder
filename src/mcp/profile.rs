@@ -579,6 +579,7 @@ fn check_name(name: &str) -> Result<&str, String> {
             "`{name}` is not a profile name: use 1 to {MAX_NAME} letters, digits, spaces, `-` or `_`."
         ));
     }
+    sounder_core::file_name::check(name, cfg!(windows))?;
     Ok(name)
 }
 

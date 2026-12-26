@@ -23,6 +23,9 @@ The text names the development phase that added or measured a function
 - [Blocks and worker threads](#blocks-and-worker-threads)
 - [The cost of a block](#the-cost-of-a-block)
 - [Real-time priority](#real-time-priority)
+- [Stop by the system](#stop-by-the-system)
+- [Console on Windows](#console-on-windows)
+- [Open event on macOS](#open-event-on-macos)
 - [CPU load](#cpu-load)
 - [Device feedback](#device-feedback)
 - [Settings](#settings)
@@ -761,6 +764,46 @@ limit: a first test with `alsa:null` (a device that never waits) got
   their loop. A worker sleeps 20 µs after 20 ms without a sleep: with small
   blocks it can otherwise spin from job to job and reach the limit.
 - Setting `realtime` (default on), console `info`.
+- Windows (`realtime/windows.rs`): the task "Pro Audio" of MMCSS. macOS
+  (`realtime/macos.rs`): the time constraint policy, 2.7 ms with 1.3 ms of work. CoreAudio gives its
+  thread this policy already.
+- There, a thread raises only itself. The workers do it at their start. The controller asks the
+  audio thread through `OwnPriority` (atomics), the next callback does one system call outside
+  `assert_no_alloc`, and `tick` reads the answer.
+- `cpal` has the feature `realtime` for Windows. Sounder does not use it: it has no choice for the
+  user and gives no answer.
+- The workers do not join the audio workgroup of macOS: `cpal` does not give the audio unit.
+
+## Stop by the system
+
+`src/stop_watch.rs` watches for the end. The main thread writes the autosave
+(`Controller::autosave_now`), tells `Stage::Saved`, and stops without the save question.
+
+- Unix: `SIGTERM` and `SIGHUP` (not under `nohup`) set an atomic, and a thread wakes the window.
+- Windows (`stop_watch/windows.rs`): a hidden window on its own thread gets `WM_ENDSESSION`, and the
+  console handler gets `CTRL_CLOSE_EVENT`. Windows ends the process after the answer, so both
+  wait for `Stage::Stopped`.
+- macOS: a log off and "Quit" call `applicationWillTerminate:`, and `winit` ends the loop.
+  `SounderApp::on_exit` writes the autosave if no answer about unsaved changes came.
+- The mode `--mcp` has no watch: the end of the input is its normal stop. A kill keeps the last
+  autosave.
+
+The lock file of an autosave has the process ID and the start time of the process
+(`src/process_mark.rs`). The system uses IDs again, but not with the same start time. A lock file of
+version 0.6.0 has only the ID: then the name of the process decides. Version 0.6.0 cannot read the
+new lock file.
+
+## Console on Windows
+
+Sounder is a console program there. `src/windows_console.rs` has the reasons and leaves
+a console that no other process uses. The manifest `assets/windows/sounder.manifest` tells
+Windows 11 24H2 to make none. The processes for plugins start with `CREATE_NO_WINDOW`.
+
+## Open event on macOS
+
+`src/gui/open_event.rs` gives the application delegate of `winit` a subclass with the method
+`application:openFiles:`. A delegate of our own is not possible: `winit` 0.30.13 looks for its class
+and panics. `assets/macos/Info.plist` declares the file type.
 
 ## CPU load
 
@@ -2222,7 +2265,12 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
-| `crates/sounder-io/src/realtime.rs` | Real-time priority (kernel, RTKit) and the `SIGXCPU` handler |
+| `crates/sounder-io/src/realtime.rs`, `realtime/` | Real-time priority: Linux (kernel, RTKit) with the `SIGXCPU` handler, Windows, macOS |
+| `crates/sounder-core/src/file_name.rs` | File names from texts of the user that all systems accept |
+| `src/process_mark.rs` | The mark of a running Sounder in a lock file |
+| `src/stop_watch.rs`, `src/stop_watch/windows.rs` | The stop by the system: signals, end of the session, closed console |
+| `src/windows_console.rs` | The console window on Windows |
+| `src/gui/open_event.rs` | The project files that macOS asks Sounder to open |
 | `crates/sounder-engine/src/rack.rs` | Racks: audio effect racks, instrument racks, drum pad chains |
 | `crates/sounder-engine/src/pad_sound.rs` | The offline render of one drum pad with its chain |
 | `crates/sounder-engine/src/routing.rs` | Play levels and latencies of groups, track outputs, audio inputs and side-chains |

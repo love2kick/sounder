@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use sounder_core::file_name;
 use sounder_dsp::param::ParamInfo;
 use sounder_engine::{instrument_model_params, model_params};
 use sounder_model::{InstrumentKind, PluginPreset, RackOwner};
@@ -428,7 +429,7 @@ impl Controller {
             };
             let preset = PluginPreset {
                 plugin_id: sounder_fm6::ID.to_owned(),
-                name: file_safe(&name),
+                name: file_name::safe(&name, '-'),
                 state: Some(sounder_fm6::voice_state(voice).into_bytes()),
                 rack: None,
                 tags: Vec::new(),
@@ -575,29 +576,9 @@ fn put_preset(
     }
 }
 
-/// Give a preset name that is a valid file name on all systems.
-fn file_safe(name: &str) -> String {
-    let safe: String = name
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
-            c if c.is_control() => ' ',
-            c => c,
-        })
-        .collect();
-    safe.trim().trim_end_matches('.').to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn voice_names_become_safe_file_names() {
-        assert_eq!(file_safe("bank 01 E.PIANO 1"), "bank 01 E.PIANO 1");
-        assert_eq!(file_safe("bank 02 A/B:C*?"), "bank 02 A-B-C--");
-        assert_eq!(file_safe(" name.\u{7}"), "name");
-    }
 
     #[test]
     fn a_plugin_preset_loads_without_audio_output() {

@@ -13,6 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use sounder_core::file_name;
 use sounder_dsp::effects::eq;
 use sounder_dsp::param::ParamInfo;
 use sounder_model::project_file::{relative_path, resolve_path};
@@ -293,6 +294,7 @@ pub fn save(root: &Path, preset: &PluginPreset) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains(['/', '\\']) {
         return Err("Give the preset a name without / and \\.".into());
     }
+    file_name::check(name, cfg!(windows))?;
     let folder = root.join(folder_name(&preset.plugin_id));
     fs::create_dir_all(&folder)
         .map_err(|e| format!("Cannot make the folder {}: {e}.", folder.display()))?;

@@ -64,6 +64,7 @@ mod mod_kit;
 mod modulators;
 mod monitor;
 mod notes;
+mod open_event;
 mod palette;
 mod params;
 mod patch_editor;
@@ -227,7 +228,8 @@ pub fn run(
         settings::apply_look(&context.egui_ctx, settings.saved());
         fonts::add_symbol_fonts(&context.egui_ctx);
         settings::apply_interface(&context.egui_ctx, settings.saved());
-        watch_terminate(context.egui_ctx.clone());
+        let ctx = context.egui_ctx.clone();
+        crate::stop_watch::start(move || ctx.request_repaint());
         SounderApp::new(controller, settings)
     })
     .map_err(|error| anyhow::anyhow!("cannot open the window: {error}. Try `--console`."))
@@ -286,42 +288,6 @@ fn recent_buttons() -> Vec<PathBuf> {
     let mut recent = crate::project_io::recent_projects();
     recent.truncate(session::RECENT_BUTTONS);
     recent
-}
-
-/// Set by `SIGTERM`: the window closes like the close button, without the
-/// save question. Unsaved changes stay in the autosave.
-static TERMINATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Catch `SIGTERM` and wake the window when it comes. A window that does not
-/// draw frames does not see the flag by itself.
-fn watch_terminate(ctx: egui::Context) {
-    #[cfg(unix)]
-    {
-        extern "C" fn on_terminate(_: libc::c_int) {
-            TERMINATE.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        // SAFETY: the handler only stores into an atomic, which is safe in a
-        // signal handler.
-        unsafe {
-            libc::signal(
-                libc::SIGTERM,
-                on_terminate as extern "C" fn(libc::c_int) as libc::sighandler_t,
-            );
-        }
-        let spawned = std::thread::Builder::new()
-            .name("sounder-terminate".into())
-            .spawn(move || {
-                while !TERMINATE.load(std::sync::atomic::Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                ctx.request_repaint();
-            });
-        if let Err(error) = spawned {
-            tracing::warn!(%error, "No SIGTERM watch");
-        }
-    }
-    #[cfg(not(unix))]
-    drop(ctx);
 }
 
 /// The view in the center of the window.
@@ -603,6 +569,8 @@ struct SounderApp {
     /// The tags of the preset that the save window saves, separated by commas.
     preset_tags: String,
     file: FileUi,
+    /// The project file that the system asked to open (see [`open_event`]).
+    system_file: Option<PathBuf>,
     settings: SettingsUi,
     help: help::HelpUi,
     palette: palette::PaletteUi,
@@ -746,6 +714,7 @@ impl SounderApp {
             make_song: None,
             preset_tags: String::new(),
             file: FileUi::default(),
+            system_file: None,
             settings,
             help: help::HelpUi::with_open(window_from_env("help")),
             palette: palette::PaletteUi::from_env(window_from_env("palette")),
@@ -4030,12 +3999,6 @@ impl eframe::App for SounderApp {
         let seconds = now.duration_since(self.last_frame).as_secs_f32().min(0.5);
         self.last_frame = now;
 
-        if TERMINATE.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            // Unsaved changes go into the autosave, a clean project leaves none.
-            controller.autosave_now();
-            self.file.allow_close = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
         if !controller.has_surface_waker() {
             let waker = ctx.clone();
             controller.set_surface_waker(std::sync::Arc::new(move || waker.request_repaint()));
@@ -4129,7 +4092,7 @@ impl eframe::App for SounderApp {
         if let Some(result) = self.poll_file_dialog() {
             self.dialog_done(&ctx, &mut controller, result, &mut actions);
         }
-        let mut file_request = None;
+        let mut file_request = self.system_file.take().map(FileRequest::OpenPath);
         let (mut dropped, drop_position) = ctx.input(|input| {
             let files: Vec<PathBuf> = input
                 .raw
@@ -5362,10 +5325,16 @@ impl eframe::App for SounderApp {
         if let Some(state) = self.browser_watch.as_mut().and_then(|w| w.take_unsaved()) {
             self.update_settings(move |s| s.browser_window_state = Some(state));
         }
-        if let Some(controller) = self.controller.take() {
+        if let Some(mut controller) = self.controller.take() {
+            // The loop ended without the question about unsaved changes, for example at the end
+            // of the session on macOS: the next start offers them.
+            if !self.file.allow_close {
+                controller.autosave_now();
+            }
             controller.shutdown();
         }
         crate::mcp::ears::clear_cache();
+        crate::stop_watch::reach(crate::stop_watch::Stage::Stopped);
     }
 }
 

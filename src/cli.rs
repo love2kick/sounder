@@ -141,6 +141,18 @@ pub struct Cli {
     pub stream_threshold: Option<f64>,
 }
 
+impl Cli {
+    /// Tell if this start opens the window: no text mode, no export and no process for plugins.
+    pub fn opens_window(&self) -> bool {
+        !self.mcp
+            && !self.console
+            && !self.list_devices
+            && self.export.is_none()
+            && self.clap_scan.is_none()
+            && self.plugin_host.is_none()
+    }
+}
+
 fn parse_format(value: &str) -> Result<WavFormat, String> {
     WavFormat::parse(value).ok_or_else(|| "the format must be 16, 24 or 32f".to_owned())
 }

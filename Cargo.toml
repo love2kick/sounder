@@ -71,6 +71,7 @@ tower-service = "0.3.3"
 libc = "0.2.191"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 windows-sys = "0.61.2"
+mach2 = "0.6.0"
 # The versions that `eframe` and `cpal` use too: no second copy in the program.
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"] }
@@ -149,6 +150,27 @@ libc.workspace = true
 
 [target.'cfg(not(unix))'.dependencies]
 getrandom.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSResponder"] }
+objc2-foundation = { workspace = true, features = [
+    "NSArray",
+    "NSDictionary",
+    "NSObject",
+    "NSString",
+    "NSUserDefaults",
+] }
 
 [build-dependencies]
 winresource.workspace = true
