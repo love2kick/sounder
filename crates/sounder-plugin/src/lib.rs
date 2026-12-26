@@ -12,6 +12,7 @@
 //! - `window` is the parent window of a plugin window, `run_loop` the timers and
 //!   file descriptors of a plugin, `clap_gui` the window calls of CLAP and
 //!   `vst3::view` the window calls of VST3.
+//! - On macOS, `bundle` finds the binary of a plugin and `macho` reads its processors.
 //!
 //! The crate uses `clack-host` for CLAP and the `vst3` bindings for VST3. The
 //! `unsafe` code is the load of a plugin file (a plugin is foreign code that
@@ -20,12 +21,16 @@
 //! system libraries (`poll` and the error handler of Xlib).
 
 pub mod builtin;
+#[cfg(target_os = "macos")]
+mod bundle;
 pub mod catalog;
 mod clap_gui;
 mod clap_runner;
 pub mod folders;
 mod host;
 pub mod isolation;
+#[cfg(any(test, target_os = "macos"))]
+mod macho;
 mod processor;
 mod run_loop;
 pub mod vst3;
@@ -41,6 +46,8 @@ pub use folders::PluginFolders;
 pub use host::{Owner, OwnerChange, PluginHost, PluginStatus, PumpResult, SounderHost};
 pub use isolation::{HostProgram, PLUGIN_HOST_FLAG, RemoteProcessor};
 pub use processor::{BLOCK_FRAMES, ParamChange, ParamEdit, PluginProcessor, Role};
+#[cfg(target_os = "macos")]
+pub use window::main_window_number;
 pub use window::{Desktop, prepare_process, pump_messages};
 
 /// An error of the plugin host.
@@ -82,9 +89,60 @@ pub(crate) fn load_entry(path: &Path) -> Result<PluginEntry, PluginError> {
         LibraryEntry::load_from_library(open_library(path)?)
             .and_then(|library| PluginEntry::load_from(library, &bundle))
     };
-    #[cfg(not(target_os = "linux"))]
+    // SAFETY: see above.
+    #[cfg(target_os = "macos")]
+    let entry = unsafe { load_bundle_entry(path)? };
+    // SAFETY: see above.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let entry = unsafe { PluginEntry::load(path) };
+    tracing::debug!(path = %path.display(), error = ?entry.as_ref().err(), "Loaded a CLAP file");
     entry.map_err(|e| PluginError::Load(e.to_string()))
+}
+
+/// Load the CLAP plugin `path`: a bundle folder, or a library file.
+///
+/// # Errors
+///
+/// Gives an error if the bundle has no binary for this computer or the binary does not load.
+///
+/// # Safety
+///
+/// The library runs its initializers: see [`load_entry`].
+#[cfg(target_os = "macos")]
+unsafe fn load_bundle_entry(
+    path: &Path,
+) -> Result<Result<PluginEntry, clack_host::entry::PluginEntryError>, PluginError> {
+    use clack_host::entry::LibraryEntry;
+    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|e| PluginError::Load(e.to_string()))?;
+    let binary = if path.is_dir() {
+        bundle::Bundle::open(path)?.binary().to_owned()
+    } else {
+        bundle::check_processor(path)?;
+        path.to_owned()
+    };
+    // SAFETY: the caller takes the risk of the foreign code.
+    unsafe {
+        let library = open_library(&binary)?;
+        Ok(LibraryEntry::load_from_library(library)
+            .and_then(|library| PluginEntry::load_from(library, &name)))
+    }
+}
+
+/// Tell if the processes that run plugins write a log to the error output. Only on macOS, and
+/// only if the user asks for a log with `RUST_LOG`.
+pub fn plugin_processes_log() -> bool {
+    cfg!(target_os = "macos") && std::env::var_os("RUST_LOG").is_some()
+}
+
+/// Give the error output for a process that runs the code of plugins. Plugins write much text
+/// there: it goes nowhere, except for a log (see [`plugin_processes_log`]).
+pub(crate) fn log_output() -> std::process::Stdio {
+    if plugin_processes_log() {
+        std::process::Stdio::inherit()
+    } else {
+        std::process::Stdio::null()
+    }
 }
 
 /// Make the command for a process that runs the code of plugins.
@@ -133,12 +191,31 @@ pub(crate) unsafe fn open_library(path: &Path) -> Result<libloading::Library, Pl
         .map_err(|e| PluginError::Load(format!("{}: {e}", path.display())))
 }
 
+/// Open the library of a plugin. Its code stays in the process until the end.
+///
+/// The Objective-C classes that a plugin registers stay in the process too: without their
+/// code, the next use of a class would crash.
+///
+/// # Safety
+///
+/// The library runs its initializers: see [`load_entry`].
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn open_library(path: &Path) -> Result<libloading::Library, PluginError> {
+    use libloading::os::unix::{Library, RTLD_LAZY, RTLD_LOCAL};
+    /// The flag of `dlfcn.h` on macOS that keeps the code.
+    const RTLD_NODELETE: std::ffi::c_int = 0x80;
+    // SAFETY: the caller takes the risk of the foreign code.
+    unsafe { Library::open(Some(path), RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE) }
+        .map(Into::into)
+        .map_err(|e| PluginError::Load(format!("{}: {e}", path.display())))
+}
+
 /// Open the library of a plugin.
 ///
 /// # Safety
 ///
 /// The library runs its initializers: see [`load_entry`].
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) unsafe fn open_library(path: &Path) -> Result<libloading::Library, PluginError> {
     // SAFETY: the caller takes the risk of the foreign code.
     unsafe { libloading::Library::new(path) }

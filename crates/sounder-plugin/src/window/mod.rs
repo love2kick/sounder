@@ -7,8 +7,11 @@
 //! format.
 //!
 //! The windows work with X11 on Linux (also with XWayland in a Wayland
-//! session) and with Win32 on Windows. On other systems [`WindowSystem::connect`]
-//! gives an error with a text for the user.
+//! session), with Win32 on Windows and with Cocoa on macOS. On other systems
+//! [`WindowSystem::connect`] gives an error with a text for the user.
+//!
+//! A size is in pixels on Linux and Windows and in points on macOS, which scales the
+//! content of its windows itself.
 
 #[cfg(target_os = "linux")]
 mod x11;
@@ -20,9 +23,19 @@ mod win32;
 #[cfg(windows)]
 pub(crate) use win32::{ParentWindow, WindowSystem};
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+mod cocoa;
+#[cfg(target_os = "macos")]
+pub use cocoa::main_window_number;
+#[cfg(target_os = "macos")]
+pub(crate) use cocoa::{ParentWindow, WindowSystem, main_handle};
+
+#[cfg(any(test, target_os = "macos"))]
+mod area;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod unsupported;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) use unsupported::{ParentWindow, WindowSystem};
 
 use std::time::{Duration, Instant};
@@ -31,15 +44,19 @@ use serde::{Deserialize, Serialize};
 
 /// Tells if Sounder makes windows for plugins on this system. Without them, only a plugin
 /// that makes a full window itself (a floating window) can show it.
-pub(crate) const EMBEDDED_WINDOWS: bool = cfg!(any(target_os = "linux", windows));
+pub(crate) const EMBEDDED_WINDOWS: bool =
+    cfg!(any(target_os = "linux", target_os = "macos", windows));
 
-/// Give the waiting messages of this thread to its windows, on Windows. Does not wait.
+/// Give the waiting messages of this thread to its windows, on Windows and macOS. On macOS,
+/// also run the timers and the other work of the plugins in the run loop, for about 1 ms.
 ///
 /// A program without an event loop (the console, a plugin process) calls it again and
 /// again while a plugin runs. The thread of the main window has its own loop.
 pub fn pump_messages() {
     #[cfg(windows)]
     win32::pump_messages();
+    #[cfg(target_os = "macos")]
+    cocoa::pump_messages();
 }
 
 /// Prepare the process for the windows of plugins. Call it at the start of the program,
@@ -50,9 +67,33 @@ pub fn prepare_process() {
     win32::use_real_pixels();
 }
 
+/// Prepare a plugin process: [`prepare_process`], and on macOS the application object that
+/// each process with windows needs.
+pub(crate) fn prepare_plugin_process() {
+    prepare_process();
+    #[cfg(target_os = "macos")]
+    cocoa::prepare_plugin_process();
+}
+
+/// Do `work` and free its temporary Objective-C objects, on macOS. A loop without an event
+/// loop of the system must do each turn in this function.
+pub(crate) fn with_pool<T>(work: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| work());
+    #[cfg(not(target_os = "macos"))]
+    work()
+}
+
+/// Give the main window `id` (see [`Desktop::main_window`]) in the form of the plugin formats.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn main_handle(id: u32) -> Option<*mut std::ffi::c_void> {
+    Some(raw_handle(id))
+}
+
 /// Give the window `id` of [`Desktop::main_window`] or `ParentWindow::id` in the form of
 /// the plugin formats: the X11 ID as a pointer, or the window handle of Windows. Only
 /// the low 32 bits of a window handle count, and the sign fills the others.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn raw_handle(id: u32) -> *mut std::ffi::c_void {
     if cfg!(windows) {
         id.cast_signed() as isize as *mut _
@@ -79,11 +120,11 @@ pub(crate) const MAX_SIDE: u32 = 16_384;
 pub struct Desktop {
     /// The X display, for example `:97`. `None` is the display of the
     /// environment (`DISPLAY`). On Windows, the name of a desktop of the user session:
-    /// `None` is the desktop that the user sees. Tests use it.
+    /// `None` is the desktop that the user sees. Tests use it. macOS ignores it.
     pub display: Option<String>,
     /// The X11 ID of the main window of Sounder, or the low 32 bits of its window
-    /// handle on Windows. The plugin windows stay over it. `None` on another
-    /// window system.
+    /// handle on Windows, or its window number on macOS. The plugin windows stay over it.
+    /// `None` on another window system.
     pub main_window: Option<u32>,
 }
 
@@ -157,12 +198,12 @@ pub(crate) enum ResizeRule {
 /// A window to open.
 #[derive(Debug, Clone)]
 #[cfg_attr(
-    not(any(target_os = "linux", windows)),
+    not(any(target_os = "linux", target_os = "macos", windows)),
     expect(dead_code, reason = "no plugin windows on this system")
 )]
 pub(crate) struct WindowSpec<'a> {
     pub(crate) title: &'a str,
-    /// The size of the content in pixels.
+    /// The size of the content.
     pub(crate) size: (u32, u32),
     pub(crate) resize: ResizeRule,
     /// The main window (see [`Desktop::main_window`]).
@@ -175,13 +216,13 @@ pub(crate) struct WindowSpec<'a> {
 /// An event of a [`ParentWindow`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
-    not(any(target_os = "linux", windows)),
+    not(any(target_os = "linux", target_os = "macos", windows)),
     expect(dead_code, reason = "no plugin windows on this system")
 )]
 pub(crate) enum WindowEvent {
     /// The user closed the window, or the window is gone.
     Close,
-    /// The window has this size now, in pixels.
+    /// The content has this size now.
     Resized(u32, u32),
     /// The user pressed Space, and the plugin did not take the key.
     Space,

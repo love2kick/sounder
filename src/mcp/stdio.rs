@@ -47,6 +47,9 @@ pub fn run(mut controller: Controller, roots: Roots) -> anyhow::Result<()> {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        // On macOS, plugins do a part of their work in the run loop of the main thread.
+        #[cfg(target_os = "macos")]
+        sounder_plugin::pump_messages();
         agent.tick(&controller);
         controller.tick();
     }

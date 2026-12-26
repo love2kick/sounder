@@ -1,6 +1,7 @@
 //! The view of the VST3 test plugins: a slider window for one parameter.
 //!
-//! The view takes the run loop from its frame, like the views of the VST3 SDK.
+//! The view takes the run loop from its frame, like the views of the VST3 SDK. On macOS it has a
+//! timer in the run loop of the system: there, plugins do not ask the host for one.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -19,6 +20,8 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
+#[cfg(target_os = "macos")]
+use crate::slider_window::RunLoopTimer;
 use crate::slider_window::{BIG_SIZE, ParentId, SMALL_SIZE, START_SIZE, SliderEvent, SliderWindow};
 use crate::vst3_plugins::Knob;
 
@@ -28,6 +31,9 @@ const PERIOD: u64 = 16;
 /// The window system of this view.
 #[cfg(windows)]
 const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeHWND;
+/// The window system of this view.
+#[cfg(target_os = "macos")]
+const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeNSView;
 /// The window system of this view.
 #[cfg(target_os = "linux")]
 const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeX11EmbedWindowID;
@@ -84,6 +90,16 @@ impl Panel {
     }
 }
 
+impl Panel {
+    /// Do the work of one timer call.
+    fn tick(&self) {
+        self.read();
+        if let Some(window) = &mut *self.window.borrow_mut() {
+            window.draw(self.size.get(), self.knob.get());
+        }
+    }
+}
+
 /// The timer and the file descriptor handler of a view.
 struct Handler {
     panel: Rc<Panel>,
@@ -101,10 +117,7 @@ impl IEventHandlerTrait for Handler {
 
 impl ITimerHandlerTrait for Handler {
     unsafe fn onTimer(&self) {
-        self.panel.read();
-        if let Some(window) = &mut *self.panel.window.borrow_mut() {
-            window.draw(self.panel.size.get(), self.panel.knob.get());
-        }
+        self.panel.tick();
     }
 }
 
@@ -112,6 +125,8 @@ impl ITimerHandlerTrait for Handler {
 struct View {
     panel: Rc<Panel>,
     handler: ComWrapper<Handler>,
+    #[cfg(target_os = "macos")]
+    timer: RefCell<Option<RunLoopTimer>>,
 }
 
 impl Class for View {
@@ -132,6 +147,8 @@ pub(crate) fn new_view(knob: &Rc<Knob>) -> *mut IPlugView {
         handler: ComWrapper::new(Handler {
             panel: Rc::clone(&panel),
         }),
+        #[cfg(target_os = "macos")]
+        timer: RefCell::new(None),
     });
     let view = view
         .to_com_ptr::<IPlugView>()
@@ -146,6 +163,17 @@ impl View {
         self.panel.frame.borrow().as_ref()?.cast()
     }
 
+    #[cfg(target_os = "macos")]
+    fn open(&self, parent: ParentId) -> Option<()> {
+        let window = SliderWindow::open(parent, self.panel.size.get())?;
+        *self.panel.window.borrow_mut() = Some(window);
+        let panel = Rc::clone(&self.panel);
+        let timer = RunLoopTimer::start(PERIOD, move || panel.tick())?;
+        *self.timer.borrow_mut() = Some(timer);
+        Some(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn open(&self, parent: ParentId) -> Option<()> {
         let run_loop = self.run_loop()?;
         let window = SliderWindow::open(parent, self.panel.size.get())?;
@@ -200,6 +228,8 @@ impl IPlugViewTrait for View {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        self.timer.take();
         self.panel.window.take();
         kResultOk
     }
@@ -269,6 +299,9 @@ impl IPlugViewTrait for View {
 
 impl IPlugViewContentScaleSupportTrait for View {
     unsafe fn setContentScaleFactor(&self, _factor: ScaleFactor) -> tresult {
+        // A plugin on macOS makes its view larger then.
+        #[cfg(target_os = "macos")]
+        self.panel.size.set((1, 1));
         kResultOk
     }
 }

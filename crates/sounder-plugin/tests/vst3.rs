@@ -3,8 +3,6 @@
 //! Each test makes a bundle folder `SounderTest.vst3` in a temporary folder
 //! with a link to the library that Cargo builds for these tests. The global
 //! allocator stops the process if code inside `assert_no_alloc` allocates.
-//! Sounder does not load VST3 plugins on macOS.
-#![cfg(not(target_os = "macos"))]
 
 use std::fs;
 use std::path::{Path, PathBuf};

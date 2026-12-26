@@ -2,6 +2,10 @@ name: CI
 
 on:
   push:
+    # Such a branch starts only the tests of macos-plugins.yml.
+    branches-ignore: ["mac_tests*"]
+    # With a filter for branches, a tag starts nothing without this line.
+    tags: ["**"]
   pull_request:
   workflow_dispatch:
 

@@ -1475,12 +1475,11 @@ Plugin windows (`clap_gui.rs`, `vst3/view.rs`, `run_loop.rs`, `window/`):
   with a rule (`ResizeRule`), a place, the events (close, size, Space) and the
   scale of the desktop (`Xft.dpi`). `window/x11.rs` uses `x11rb` with one
   connection for each window and never waits for an event. `window/win32.rs` makes a
-  Win32 window. On other systems `window/unsupported.rs` gives an error text. `run_loop::RunLoop` keeps the
+  Win32 window and `window/cocoa.rs` an `NSWindow`. On other systems `window/unsupported.rs` gives an error text. `run_loop::RunLoop` keeps the
   timers and the file descriptors that a plugin registers.
 - `clap_gui` opens the window of a CLAP plugin: `create`, `set_scale`,
   `get_size`, the parent window, `set_parent`, `show`. A plugin without an
-  embedded window can float. On macOS only a floating window opens
-  (`window::EMBEDDED_WINDOWS`). At the close, `destroy` comes before the end of the parent window.
+  embedded window can float. At the close, `destroy` comes before the end of the parent window.
 - On Windows, the event loop of the thread gives the messages to the parent window and to the
   windows of the plugin. In the program this is the loop of `winit`. A plugin process and the
   console have no such loop: they call `window::pump_messages`. The window procedure only
@@ -1492,7 +1491,28 @@ Plugin windows (`clap_gui.rs`, `vst3/view.rs`, `run_loop.rs`, `window/`):
   input of both processes, and a plugin that hangs would stop the main window.
 - `window::prepare_process` makes the process DPI-aware before the first plugin loads. The
   size of a window is in real pixels, and the plugin gets the scale of the main window.
-- `vst3::view` opens the window of a VST3 plugin (Linux and Windows): `createView`, `setFrame`, the
+- On macOS, all work of a window is on the main thread: `WindowSystem::connect` refuses
+  another thread and a process without a window session. The parent window is an `NSWindow`,
+  and its content view (`NSView`, y = 0 at the top) is the parent for the plugin (CLAP
+  `cocoa`, VST3 `NSView`). The window and its delegate only note the events. The host compares
+  the size of the content view at each poll.
+- On macOS, sizes are in points and the system scales the content. The host does not call
+  `set_scale` (CLAP) or `setContentScaleFactor` (VST3): a plugin would show too large.
+- On macOS, the window of a plugin is a child window of the main window, so it stays over it and
+  moves with it. `Desktop::main_window` has the window number. Another process does not
+  find a window with this number: the window of a plugin process has no parent and opens in the
+  middle of the screen.
+- On macOS, the event loop of `winit` runs the timers and the calls of the plugins. A plugin process, the
+  console and the MCP mode call `window::pump_messages`: it gives the events to the windows and runs
+  the run loop of the main thread for about 1 ms. The host has to supply only the timers of the CLAP
+  extension `timer-support`. VST3 has no run loop interface on macOS, and Sounder does not
+  give the CLAP extension `posix-fd-support` there. While the user drags the edge of the window
+  of a plugin process, the system runs a loop of its own: the plugin gets the new size at the end of the drag.
+- On macOS, a plugin process makes its application object before the plugin loads
+  (`window::prepare_plugin_process`): with the activation policy "accessory", so it shows no
+  icon in the Dock. It also asks the system for no power saving, which would delay the audio
+  thread while no window shows. Each turn of its main loop has its own autorelease pool.
+- `vst3::view` opens the window of a VST3 plugin: `createView`, `setFrame`, the
   scale, `getSize`, the parent window, `attached`, `onSize`. At the close: `removed`,
   `setFrame(null)`, the release of the view, then the end of the parent window.
   The frame (`IPlugFrame`) takes `resizeView`. `window::SizeKeeper` stops a loop of
@@ -1525,7 +1545,18 @@ Plugin windows (`clap_gui.rs`, `vst3/view.rs`, `run_loop.rs`, `window/`):
 - `PluginHost::poll` ignores a restart request that comes from the main thread in the
   first 2 s if the latency is the same as at the start (`takes_restart`). The JUCE
   plugins send it after each activation: before, they started again without an end.
-- `open_library` loads a plugin file with `RTLD_NOW`. With lazy binding, a plugin that has
+- On macOS, `bundle::Bundle` finds the binary of a CLAP or VST3 bundle with `CFBundle`
+  (`CFBundleExecutable` in `Info.plist`). `macho` reads the header of the binary: a plugin
+  without code for this processor gives a clear text before the load. `vst3/library_macos.rs` loads a VST3
+  bundle, calls `bundleEntry` with the `CFBundleRef`, and calls `bundleExit` before it releases the
+  bundle. The code of a CLAP or VST3 plugin stays in the process (`RTLD_NODELETE`), because the
+  Objective-C classes that a plugin registers stay too. The scan, the program and the plugin process use the same functions.
+- With `RUST_LOG`, the scan process and the plugin process on macOS write their log to the
+  error output of Sounder (`plugin_processes_log`). Without it, and on the other systems, the
+  error output of these processes goes nowhere.
+- The scan cache of version 0.6.0 on macOS has an error for each VST3 plugin.
+  `catalog::is_from_0_6_0` finds these errors, and the scan reads the files again.
+- On Linux, `open_library` loads a plugin file with `RTLD_NOW`. With lazy binding, a plugin that has
   its own FreeType could call the FreeType of the system, which the graphics driver
   loads later. If a function is missing, the library opens with lazy binding and the log
   has a warning.

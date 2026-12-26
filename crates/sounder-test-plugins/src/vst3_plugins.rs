@@ -11,9 +11,9 @@
 //!   [`VST3_SINE_PARAM_VOLUME`] is the volume factor. It maps MIDI CC 7 to
 //!   the volume (`IMidiMapping`), and plays the notes of its event input. A
 //!   tuning note expression (`kTuningTypeID`) changes the pitch of one note.
-//!   On Linux it has a window for the volume.
+//!   It has a window for the volume.
 //! - [`VST3_WINDOW_CID`]: "Sounder Test VST3 Window", the gain effect again.
-//!   On Linux it has a window for the gain.
+//!   It has a window for the gain.
 //!
 //! Both save their parameter values in the component state. Sounder finds
 //! them when the library is in a bundle `<name>.vst3/Contents/<arch>-linux/<name>.so`.
@@ -215,7 +215,7 @@ unsafe fn stereo<'a>(
 /// A parameter that a controller shares with its view.
 pub(crate) struct Knob {
     /// Only the view reads the ID.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) id: ParamID,
     value: AtomicU64,
     handler: RefCell<Option<ComPtr<IComponentHandler>>>,
@@ -224,10 +224,10 @@ pub(crate) struct Knob {
 impl Knob {
     /// Make the parameter `id` with a normalized value.
     fn new(id: ParamID, value: f64) -> Rc<Self> {
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let _ = id;
         Rc::new(Self {
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             id,
             value: AtomicU64::new(value.to_bits()),
             handler: RefCell::new(None),
@@ -253,16 +253,16 @@ impl Knob {
         *self.handler.borrow_mut() = handler;
     }
 
-    /// Give a new view for the parameter: a slider window on Linux and Windows.
+    /// Give a new view for the parameter: a slider window on Linux, Windows and macOS.
     fn view(self: &Rc<Self>) -> *mut IPlugView {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         return crate::vst3_view::new_view(self);
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         std::ptr::null_mut()
     }
 
     /// Call the handler of the host.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) fn tell(&self, call: impl FnOnce(&ComPtr<IComponentHandler>)) {
         if let Some(handler) = &*self.handler.borrow() {
             call(handler);
@@ -1213,6 +1213,20 @@ extern "system" fn GetPluginFactory() -> *mut IPluginFactory {
 #[unsafe(no_mangle)]
 extern "system" fn ModuleEntry(handle: *mut c_void) -> bool {
     !handle.is_null()
+}
+
+/// The macOS module entry of VST3. Like real plugins, it needs the bundle.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+extern "system" fn bundleEntry(bundle: *mut c_void) -> bool {
+    !bundle.is_null()
+}
+
+/// The macOS module exit of VST3.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+extern "system" fn bundleExit() -> bool {
+    true
 }
 
 /// The Linux module exit of VST3.

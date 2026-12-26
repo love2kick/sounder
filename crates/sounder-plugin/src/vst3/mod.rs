@@ -1,6 +1,7 @@
 //! The VST3 side of the plugin host.
 //!
-//! - [`module`] loads a `.vst3` bundle or file and reads its classes.
+//! - [`module`] loads a `.vst3` bundle or file and reads its classes. `library` has the
+//!   part of the load that is different on each system.
 //! - [`instance`] makes and starts the component and the controller of one
 //!   plugin, reads its parameters and keeps its state.
 //! - [`runner`] runs the plugin in the audio thread.
@@ -15,6 +16,11 @@
 
 mod com;
 pub(crate) mod instance;
+#[cfg(not(target_os = "macos"))]
+mod library;
+#[cfg(target_os = "macos")]
+#[path = "library_macos.rs"]
+mod library;
 mod link;
 pub(crate) mod module;
 pub mod preset;
@@ -29,6 +35,9 @@ pub(crate) use module::{Module, cid_from_text};
 
 use crate::PluginError;
 use crate::catalog::PluginInfo;
+
+/// The type of `GetPluginFactory`, which each module has.
+type GetFactory = unsafe extern "system" fn() -> *mut ::vst3::Steinberg::IPluginFactory;
 
 /// The file extension of VST3 modules.
 pub const EXTENSION: &str = "vst3";

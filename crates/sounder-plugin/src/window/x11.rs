@@ -15,7 +15,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Desktop, ResizeRule, WindowEvent, WindowSpec, checked_size};
+use super::{Desktop, ResizeRule, WindowEvent, WindowSpec, checked_size, raw_handle};
 use crate::PluginError;
 
 /// The pixels for each inch at the scale 1.0.
@@ -64,12 +64,13 @@ impl WindowSystem {
         Ok(Self { connection, screen })
     }
 
-    /// The scale of the desktop (1.0 is 96 dots for each inch).
-    pub(crate) fn scale(&self) -> f64 {
-        x11rb::resource_manager::new_from_default(&self.connection)
+    /// The scale of the desktop for the plugin (1.0 is 96 dots for each inch).
+    pub(crate) fn scale(&self) -> Option<f64> {
+        let scale = x11rb::resource_manager::new_from_default(&self.connection)
             .ok()
             .and_then(|resources| resources.get_value::<f64>("Xft.dpi", "").ok().flatten())
-            .map_or(1.0, scale_of_dpi)
+            .map_or(1.0, scale_of_dpi);
+        Some(scale)
     }
 
     /// Make the window of `spec`. It shows after [`ParentWindow::show`].
@@ -232,6 +233,11 @@ impl ParentWindow {
         self.window
     }
 
+    /// The window in the form of the plugin formats.
+    pub(crate) fn handle(&self) -> *mut std::ffi::c_void {
+        raw_handle(self.id())
+    }
+
     /// Show the window.
     pub(crate) fn show(&self) {
         self.quiet(|| {
@@ -266,7 +272,7 @@ impl ParentWindow {
     }
 
     /// Change the size of the window.
-    pub(crate) fn set_size(&mut self, size: (u32, u32)) {
+    pub(crate) fn set_size(&self, size: (u32, u32)) {
         let size = checked_size(size);
         self.quiet(|| {
             self.set_size_hints(size, None)?;

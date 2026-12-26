@@ -71,6 +71,12 @@ tower-service = "0.3.3"
 libc = "0.2.191"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 windows-sys = "0.61.2"
+# The versions that `eframe` and `cpal` use too: no second copy in the program.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
 winresource = { version = "0.1.34", default-features = false }
 x11rb = { version = "0.13.2", features = ["resource_manager"] }
 getrandom = "0.4.4"

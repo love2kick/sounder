@@ -180,6 +180,12 @@ cargo check --locked --workspace --target aarch64-apple-darwin
 - The CI job `other-systems` builds and tests on macOS and Windows. It runs only
   when you start the workflow by hand: `gh workflow run ci.yml --ref <branch>`.
   The release workflow runs the same tests before it makes the packages.
+- The workflow `macos-plugins.yml` runs only the tests of `sounder-plugin` on macOS. It starts
+  by hand (`gh workflow run macos-plugins.yml --ref <branch>`) or with a push of a branch
+  `mac_tests*`. GitHub permits the start by hand only when the file is on the default branch.
+  The CI does not run for these branches. The artifact `macos-plugins` has the output with the
+  debug log, pictures of the plugin windows, and pictures of the screen with the windows of the plugin
+  processes.
 
 ## CPU level
 
@@ -253,6 +259,11 @@ cargo test --release -- --ignored frame_budget --nocapture
 
 On Windows, the tests of the plugin windows (`crates/sounder-plugin/tests/windows_win32.rs`)
 make a hidden desktop. They open no window on the screen and need no setup.
+
+On macOS, the tests of the plugin windows (`crates/sounder-plugin/tests/windows_cocoa/`) have
+their own `main`, because windows work only on the main thread. They open short windows on
+the screen. Without a window session they print `SKIPPED` and pass, and a test that hangs
+ends after 120 s with an error. `SOUNDER_WINDOW_PICTURES=<folder>` saves pictures.
 
 On Linux, the tests of the plugin windows (`crates/sounder-plugin/tests/windows.rs`) need an
 X server of their own. Without it they print `SKIPPED` and pass. They never use

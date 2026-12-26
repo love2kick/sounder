@@ -143,9 +143,10 @@ impl WindowSystem {
         }
     }
 
-    /// The scale of the screen with the main window (1.0 is 96 dots for each inch).
-    pub(crate) fn scale(&self) -> f64 {
-        (f64::from(self.dpi()) / BASE_DPI).clamp(0.5, 8.0)
+    /// The scale of the screen with the main window for the plugin (1.0 is 96 dots for each
+    /// inch).
+    pub(crate) fn scale(&self) -> Option<f64> {
+        Some((f64::from(self.dpi()) / BASE_DPI).clamp(0.5, 8.0))
     }
 
     /// Make the window of `spec`. It shows after [`ParentWindow::show`].
@@ -369,6 +370,11 @@ impl ParentWindow {
         self.window as usize as u32
     }
 
+    /// The window in the form of the plugin formats.
+    pub(crate) fn handle(&self) -> *mut std::ffi::c_void {
+        raw_handle(self.id())
+    }
+
     /// Give the rectangle of the full window for a content at (0, 0) with `size`.
     fn outer(&self, size: (u32, u32)) -> RECT {
         let mut rect = RECT {
@@ -427,7 +433,7 @@ impl ParentWindow {
     }
 
     /// Change the size of the window.
-    pub(crate) fn set_size(&mut self, size: (u32, u32)) {
+    pub(crate) fn set_size(&self, size: (u32, u32)) {
         let outer = self.outer(checked_size(size));
         let (width, height) = (outer.right - outer.left, outer.bottom - outer.top);
         // SAFETY: a window of this thread.
@@ -562,7 +568,7 @@ mod tests {
     #[test]
     fn the_content_has_the_size_and_the_place_that_the_host_wants() {
         for rule in [ResizeRule::Fixed, ResizeRule::Free, ResizeRule::Ratio(4, 3)] {
-            let mut window = hidden(rule, Some((120, 140)));
+            let window = hidden(rule, Some((120, 140)));
             assert_eq!(content(&window), (400, 300), "{rule:?}");
             assert_eq!(window.place(), Some((120, 140)));
             window.set_size((500, 200));

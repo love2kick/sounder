@@ -1,7 +1,6 @@
 //! The load of a VST3 module (a `.vst3` bundle or file) and its classes.
 
-use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use vst3::ComPtr;
 use vst3::Steinberg::{
@@ -10,6 +9,7 @@ use vst3::Steinberg::{
 };
 
 use super::com::cstring;
+use super::library::Library;
 use crate::PluginError;
 use crate::catalog::PluginInfo;
 use sounder_model::PluginFormat;
@@ -24,12 +24,13 @@ const AUDIO_MODULE_CLASS: &str = "Audio Module Class";
 pub(crate) struct Module {
     /// The factory. It is `None` only in `drop`.
     factory: Option<ComPtr<IPluginFactory>>,
-    library: Option<libloading::Library>,
+    library: Option<Library>,
 }
 
 // SAFETY: the factory is a COM object of the plugin. Sounder calls it only on
 // the UI thread, but the module moves between threads inside the host, and
-// the reference count of COM objects is thread safe (VST3 API).
+// the reference count of COM objects is thread safe (VST3 API). The functions
+// of the system for a library or a bundle work on each thread.
 unsafe impl Send for Module {}
 // SAFETY: see `Send`. Shared references only read the factory pointer.
 unsafe impl Sync for Module {}
@@ -42,22 +43,20 @@ impl Module {
     /// Gives an error if the library does not load, its entry function
     /// fails, or it has no plugin factory.
     pub(crate) fn load(path: &Path) -> Result<Self, PluginError> {
-        let binary = binary_path(path)?;
         // SAFETY: a VST3 module is foreign code. Loading it runs its
         // initializers, and the entry function runs plugin code. Rust cannot
         // check this code: a broken plugin can crash the process. The scan
         // loads unknown files in a child process (see `catalog`).
         unsafe {
-            let library = crate::open_library(&binary)?;
-            let (library, handle) = library_handle(library);
-            enter(&library, handle)?;
-            let get_factory = library
-                .get::<unsafe extern "system" fn() -> *mut IPluginFactory>(b"GetPluginFactory\0")
-                .map_err(|_| PluginError::Load("the file has no GetPluginFactory".into()))?;
-            let Some(factory) = ComPtr::from_raw(get_factory()) else {
-                exit(&library);
-                return Err(PluginError::Load("the plugin factory is missing".into()));
-            };
+            let library = Library::open(path)?;
+            let factory = library
+                .factory()
+                .and_then(|get_factory| {
+                    ComPtr::from_raw(get_factory())
+                        .ok_or_else(|| PluginError::Load("the plugin factory is missing".into()))
+                })
+                .inspect_err(|_| library.exit())?;
+            tracing::debug!(classes = factory.countClasses(), "VST3 factory");
             Ok(Self {
                 factory: Some(factory),
                 library: Some(library),
@@ -136,7 +135,7 @@ impl Drop for Module {
         if let Some(library) = self.library.take() {
             // SAFETY: no object of the module is alive: each instance keeps
             // the module, and the factory is released above.
-            unsafe { exit(&library) };
+            unsafe { library.exit() };
         }
     }
 }
@@ -197,105 +196,6 @@ pub(crate) fn cid_from_text(text: &str) -> Option<TUID> {
         cid[place] = u8::from_str_radix(&text[2 * index..2 * index + 2], 16).ok()? as _;
     }
     Some(cid)
-}
-
-/// Give the library file of a module: the binary inside a bundle folder, or
-/// the file itself.
-///
-/// # Errors
-///
-/// Gives an error if a bundle has no binary for this system.
-pub(crate) fn binary_path(path: &Path) -> Result<PathBuf, PluginError> {
-    if !path.is_dir() {
-        return Ok(path.to_owned());
-    }
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let arch = std::env::consts::ARCH;
-    let binary = if cfg!(target_os = "macos") {
-        path.join("Contents/MacOS").join(&stem)
-    } else if cfg!(windows) {
-        path.join(format!("Contents/{arch}-win"))
-            .join(format!("{stem}.vst3"))
-    } else {
-        path.join(format!("Contents/{arch}-linux"))
-            .join(format!("{stem}.so"))
-    };
-    if binary.is_file() {
-        Ok(binary)
-    } else {
-        Err(PluginError::Load(format!(
-            "the bundle has no binary for this system ({})",
-            binary.display()
-        )))
-    }
-}
-
-/// Give the handle of an open library for its entry function.
-#[cfg(target_os = "linux")]
-fn library_handle(library: libloading::Library) -> (libloading::Library, *mut c_void) {
-    use libloading::os::unix::Library;
-    let handle = Library::from(library).into_raw();
-    // SAFETY: the handle comes from `into_raw` and has one owner again.
-    (unsafe { Library::from_raw(handle) }.into(), handle)
-}
-
-/// Give the handle of an open library: the entry functions of this system take none.
-#[cfg(not(target_os = "linux"))]
-fn library_handle(library: libloading::Library) -> (libloading::Library, *mut c_void) {
-    (library, std::ptr::null_mut())
-}
-
-/// Call the entry function of the module for this system, if it has one.
-///
-/// # Safety
-///
-/// `library` must be a VST3 module.
-unsafe fn enter(library: &libloading::Library, handle: *mut c_void) -> Result<(), PluginError> {
-    if cfg!(target_os = "macos") {
-        // `bundleEntry` needs a CFBundle reference: not done yet.
-        return Err(PluginError::Load(
-            "VST3 on macOS is not supported yet".into(),
-        ));
-    }
-    let name: &[u8] = if cfg!(windows) {
-        b"InitDll\0"
-    } else {
-        b"ModuleEntry\0"
-    };
-    // SAFETY: the caller gives a VST3 module. The entry functions have this
-    // signature in the VST3 SDK. On Linux, the argument is the library handle:
-    // many plugins find the pictures of their window with it.
-    unsafe {
-        if let Ok(entry) = library.get::<unsafe extern "system" fn(*mut c_void) -> bool>(name)
-            && !entry(handle)
-        {
-            return Err(PluginError::Load("the module entry failed".into()));
-        }
-    }
-    Ok(())
-}
-
-/// Call the exit function of the module for this system, if it has one.
-///
-/// # Safety
-///
-/// `library` must be a VST3 module whose entry function ran.
-unsafe fn exit(library: &libloading::Library) {
-    let name: &[u8] = if cfg!(windows) {
-        b"ExitDll\0"
-    } else {
-        b"ModuleExit\0"
-    };
-    // SAFETY: the caller gives a VST3 module. The exit functions have this
-    // signature in the VST3 SDK.
-    unsafe {
-        if let Ok(exit) = library.get::<unsafe extern "system" fn() -> bool>(name) {
-            exit();
-        }
-    }
 }
 
 #[cfg(test)]

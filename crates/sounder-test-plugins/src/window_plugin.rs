@@ -92,6 +92,9 @@ pub(crate) fn new<'a>(host: HostInfo<'a>, descriptor: &'a PluginDescriptor) -> P
 #[cfg(windows)]
 const API: GuiApiType<'static> = GuiApiType::WIN32;
 /// The window system of this plugin.
+#[cfg(target_os = "macos")]
+const API: GuiApiType<'static> = GuiApiType::COCOA;
+/// The window system of this plugin.
 #[cfg(target_os = "linux")]
 const API: GuiApiType<'static> = GuiApiType::X11;
 
@@ -261,6 +264,9 @@ impl PluginGuiImpl for WindowMain<'_> {
     }
 
     fn set_scale(&self, _scale: f64) -> Result<(), PluginError> {
+        // The CLAP API does not permit the call on macOS.
+        #[cfg(target_os = "macos")]
+        self.size.set((1, 1));
         Ok(())
     }
 
@@ -291,6 +297,8 @@ impl PluginGuiImpl for WindowMain<'_> {
     fn set_parent(&self, window: Window) -> Result<(), PluginError> {
         #[cfg(windows)]
         let parent = window.as_win32_hwnd();
+        #[cfg(target_os = "macos")]
+        let parent = window.as_cocoa_nsview();
         #[cfg(target_os = "linux")]
         let parent = window.as_x11_handle().map(|parent| parent as ParentId);
         let view = parent

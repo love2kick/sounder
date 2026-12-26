@@ -39,5 +39,18 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = [
+    "NSColor",
+    "NSEvent",
+    "NSGraphics",
+    "NSResponder",
+    "NSView",
+    "objc2-core-foundation",
+] }
+objc2-core-foundation = { workspace = true, features = ["CFDate", "CFRunLoop"] }
+objc2-foundation = { workspace = true, features = ["NSGeometry", "NSObject"] }
+
 [lints]
 workspace = true

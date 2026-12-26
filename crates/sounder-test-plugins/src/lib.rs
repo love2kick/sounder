@@ -11,8 +11,8 @@
 //! - [`FAULT_ID`]: an effect that passes the signal through, and stops its
 //!   process or hangs on request ([`FAULT_PARAM_FAULT`]). Use it only in a
 //!   separate plugin process. On Windows it tells that it has an embedded window.
-//! - [`WINDOW_ID`](window_plugin::WINDOW_ID), only on Linux: an effect with a
-//!   small X11 window (see [`window_plugin`]).
+//! - [`WINDOW_ID`](window_plugin::WINDOW_ID), on Linux, Windows and macOS: an effect
+//!   with a small window (see [`window_plugin`]).
 //!
 //! All plugins save their parameter values with the state extension. Build
 //! the crate (`cargo build -p sounder-test-plugins`) and copy
@@ -49,12 +49,12 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod slider_window;
 pub mod vst3_plugins;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod vst3_view;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod window_plugin;
 
 pub use vst3_plugins::{
@@ -114,6 +114,9 @@ pub fn link_library(library: &Path, to: &Path) -> std::io::Result<()> {
 /// Gives an error if the bundle cannot be written.
 pub fn add_vst3_bundle(library: &Path, folder: &Path) -> std::io::Result<()> {
     let arch = std::env::consts::ARCH;
+    if cfg!(target_os = "macos") {
+        return add_macos_bundle(library, &folder.join("SounderTest.vst3"));
+    }
     let (binary, name) = if cfg!(windows) {
         (format!("{arch}-win"), "SounderTest.vst3")
     } else {
@@ -123,6 +126,39 @@ pub fn add_vst3_bundle(library: &Path, folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(&binary)?;
     link_library(library, &binary.join(name))
 }
+
+/// Make the macOS bundle `bundle` with a copy of the plugin library `library`. The bundle is
+/// for CLAP or VST3: the extension of its name tells it. As in many real plugins, the binary
+/// has another name than the bundle: only `Info.plist` tells it.
+///
+/// # Errors
+///
+/// Gives an error if the bundle cannot be written.
+pub fn add_macos_bundle(library: &Path, bundle: &Path) -> std::io::Result<()> {
+    let contents = bundle.join("Contents");
+    std::fs::create_dir_all(contents.join("MacOS"))?;
+    std::fs::write(contents.join("Info.plist"), INFO_PLIST)?;
+    std::fs::copy(library, contents.join("MacOS").join(MACOS_BINARY)).map(|_| ())
+}
+
+/// The name of the binary in a bundle of [`add_macos_bundle`].
+pub const MACOS_BINARY: &str = "Test Binary";
+
+const INFO_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>Test Binary</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.sounder.test</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundlePackageType</key>
+  <string>BNDL</string>
+</dict>
+</plist>
+"#;
 
 /// The ID of the gain effect.
 pub const GAIN_ID: &str = "org.sounder.test.gain";
@@ -814,13 +850,13 @@ pub struct TestFactory {
     gain: PluginDescriptor,
     sine: PluginDescriptor,
     fault: PluginDescriptor,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     window: PluginDescriptor,
 }
 
 impl PluginFactoryImpl for TestFactory {
     fn plugin_count(&self) -> u32 {
-        if cfg!(any(target_os = "linux", windows)) {
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             4
         } else {
             3
@@ -832,7 +868,7 @@ impl PluginFactoryImpl for TestFactory {
             0 => Some(&self.gain),
             1 => Some(&self.sine),
             2 => Some(&self.fault),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             3 => Some(&self.window),
             _ => None,
         }
@@ -883,7 +919,7 @@ impl PluginFactoryImpl for TestFactory {
                 },
             ))
         } else {
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             if plugin_id == self.window.id()? {
                 return Some(window_plugin::new(host_info, &self.window));
             }
@@ -916,7 +952,7 @@ impl Entry for TestEntry {
                 gain,
                 sine,
                 fault,
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 window: window_plugin::descriptor(),
             }),
         })

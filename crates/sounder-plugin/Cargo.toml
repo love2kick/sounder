@@ -55,6 +55,49 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = [
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSColor",
+    "NSColorSpace",
+    "NSEvent",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImageRep",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+] }
+objc2-core-foundation = { workspace = true, features = [
+    "CFBundle",
+    "CFDate",
+    "CFDictionary",
+    "CFError",
+    "CFRunLoop",
+    "CFString",
+    "CFURL",
+] }
+objc2-core-graphics = { workspace = true, features = ["CGSession"] }
+objc2-foundation = { workspace = true, features = [
+    "NSArray",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSProcessInfo",
+    "NSRunLoop",
+    "NSString",
+] }
+# The log of the test program `sounder-plugin-host`.
+tracing-subscriber.workspace = true
+
 [dev-dependencies]
 assert_no_alloc.workspace = true
 sounder-mono.workspace = true
@@ -65,6 +108,11 @@ sounder-workstation.workspace = true
 sounder-sketch.workspace = true
 sounder-test-dir.workspace = true
 sounder-test-plugins.workspace = true
+
+# The windows of macOS belong to the main thread, which the standard test program does not give.
+[[test]]
+name = "windows_cocoa"
+harness = false
 
 [lints]
 workspace = true

@@ -74,13 +74,18 @@ fn main() -> anyhow::Result<()> {
 fn run() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
     controller::register_builtin_synths();
+    let plugin_process = cli.clap_scan.is_some() || cli.plugin_host.is_some();
+    if plugin_process && sounder_plugin::plugin_processes_log() {
+        init_logging();
+    }
     if let Some(file) = &cli.clap_scan {
-        // A child process of the plugin scan: the output is the result only, without logs.
+        // A child process of the plugin scan: the output is the result only. A log goes
+        // to the error output.
         println!("{}", sounder_plugin::catalog::scan_output(file));
         return Ok(());
     }
     if let Some(file) = &cli.plugin_host {
-        // A plugin process: the standard output carries the replies, so no logs.
+        // A plugin process: the standard output carries the replies.
         return sounder_plugin::isolation::run_child(file).map_err(anyhow::Error::msg);
     }
     sounder_plugin::prepare_process();

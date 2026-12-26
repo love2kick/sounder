@@ -407,7 +407,7 @@ impl Remote {
             .arg(&path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(crate::log_output())
             .spawn()
             .map_err(error)?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -1061,7 +1061,7 @@ fn no_answer() -> PluginError {
 ///
 /// Gives an error if the shared memory file does not open.
 pub fn run_child(path: &Path) -> Result<(), String> {
-    crate::window::prepare_process();
+    crate::window::prepare_plugin_process();
     let shared = Arc::new(SharedBlock::open(path).map_err(|e| e.to_string())?);
     let (tx, requests) = mpsc::channel();
     thread::spawn(move || {
@@ -1083,64 +1083,17 @@ pub fn run_child(path: &Path) -> Result<(), String> {
         owner: Owner::Device(DeviceId(0)),
         audio: None,
         shared,
+        window_open: false,
     };
-    let mut window_open = false;
     loop {
-        let wait = if window_open {
+        let wait = if child.window_open {
             CHILD_WINDOW_POLL
         } else {
             CHILD_MAIN_POLL
         };
-        match requests.recv_timeout(wait) {
-            Ok((_, Request::Quit)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Ok((_, Request::FindWindow(desktop))) => {
-                if let Some(host) = &mut child.host {
-                    host.set_desktop(Some(desktop));
-                    let exists = host.has_window(child.owner);
-                    send(0, &Reply::Window(WindowMessage::Exists(exists)));
-                }
-            }
-            Ok((_, Request::OpenWindow(window))) => {
-                if let Err(error) = child.open_window(&window) {
-                    send(0, &Reply::Window(WindowMessage::Failed(error.to_string())));
-                }
-            }
-            Ok((_, Request::CloseWindow)) => {
-                if let Some(host) = &mut child.host {
-                    host.close_window(child.owner);
-                }
-            }
-            Ok((id, request)) => {
-                let reply = child.handle(request);
-                send(id, &reply);
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-        crate::window::pump_messages();
-        if let Some(host) = &mut child.host {
-            let (changes, restarts) = host.poll();
-            for change in changes {
-                send(0, &Reply::Change(change.change));
-            }
-            // Sounder stops this process and starts a new one with the state.
-            if !restarts.is_empty() {
-                send(0, &Reply::Restart);
-            }
-            if host.take_space() {
-                send(0, &Reply::Window(WindowMessage::Space));
-            }
-            let open = host.window_open(child.owner);
-            if open != window_open {
-                window_open = open;
-                send(
-                    0,
-                    &Reply::Window(if open {
-                        WindowMessage::Opened
-                    } else {
-                        WindowMessage::Closed(host.window_place(child.owner))
-                    }),
-                );
-            }
+        let request = requests.recv_timeout(wait);
+        if !crate::window::with_pool(|| child.turn(request)) {
+            break;
         }
     }
     child.stop();
@@ -1164,9 +1117,67 @@ struct ChildHost {
     owner: Owner,
     audio: Option<thread::JoinHandle<()>>,
     shared: Arc<SharedBlock>,
+    /// Tells if the window of the plugin is open, as Sounder knows it.
+    window_open: bool,
 }
 
 impl ChildHost {
+    /// Do one turn of the main thread: the `request` of Sounder and the regular work. Give
+    /// `false` at the end of the process.
+    fn turn(&mut self, request: Result<(u64, Request), mpsc::RecvTimeoutError>) -> bool {
+        match request {
+            Ok((_, Request::Quit)) | Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            Ok((_, Request::FindWindow(desktop))) => {
+                if let Some(host) = &mut self.host {
+                    host.set_desktop(Some(desktop));
+                    let exists = host.has_window(self.owner);
+                    send(0, &Reply::Window(WindowMessage::Exists(exists)));
+                }
+            }
+            Ok((_, Request::OpenWindow(window))) => {
+                if let Err(error) = self.open_window(&window) {
+                    send(0, &Reply::Window(WindowMessage::Failed(error.to_string())));
+                }
+            }
+            Ok((_, Request::CloseWindow)) => {
+                if let Some(host) = &mut self.host {
+                    host.close_window(self.owner);
+                }
+            }
+            Ok((id, request)) => {
+                let reply = self.handle(request);
+                send(id, &reply);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        crate::window::pump_messages();
+        if let Some(host) = &mut self.host {
+            let (changes, restarts) = host.poll();
+            for change in changes {
+                send(0, &Reply::Change(change.change));
+            }
+            // Sounder stops this process and starts a new one with the state.
+            if !restarts.is_empty() {
+                send(0, &Reply::Restart);
+            }
+            if host.take_space() {
+                send(0, &Reply::Window(WindowMessage::Space));
+            }
+            let open = host.window_open(self.owner);
+            if open != self.window_open {
+                self.window_open = open;
+                send(
+                    0,
+                    &Reply::Window(if open {
+                        WindowMessage::Opened
+                    } else {
+                        WindowMessage::Closed(host.window_place(self.owner))
+                    }),
+                );
+            }
+        }
+        true
+    }
     fn handle(&mut self, request: Request) -> Reply {
         match request {
             Request::Start(start) => self.start(*start),

@@ -7,9 +7,7 @@ use sounder_engine::ChannelTarget;
 use sounder_model::PluginFormat;
 use sounder_plugin::{Owner, PluginStatus, Scanner};
 use sounder_test_dir::TestDir;
-use sounder_test_plugins::{GAIN_ID, library_file, link_library};
-#[cfg(not(target_os = "macos"))]
-use sounder_test_plugins::{VST3_GAIN_CID, add_vst3_bundle};
+use sounder_test_plugins::{GAIN_ID, VST3_GAIN_CID, add_vst3_bundle, library_file, link_library};
 
 use super::settings::Tab;
 use super::*;
@@ -28,7 +26,6 @@ pub(super) fn add_clap(folder: &Path) {
 }
 
 /// Put the bundle of the VST3 test plugins into `folder`.
-#[cfg(not(target_os = "macos"))]
 pub(super) fn add_vst3(folder: &Path) {
     add_vst3_bundle(&library_file(), folder).unwrap();
 }
@@ -108,7 +105,6 @@ fn has_plugin(harness: &Harness<'static, SounderApp>, id: &str) -> bool {
 }
 
 /// Tell if the list of the browser finds the item `name`.
-#[cfg(not(target_os = "macos"))]
 fn browser_shows(harness: &mut Harness<'static, SounderApp>, name: &str) -> bool {
     // The search field shows only a part of the name.
     let part = name.split_once(' ').unwrap().1;
@@ -241,7 +237,6 @@ fn defaults_reset_only_the_open_tab() {
 /// P-2, P-3: "Add folder…" of each list finds the plugins at once, the
 /// folders stay after a restart, and a removed folder takes its plugins out
 /// of the browser.
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn plugin_folders_add_restart_and_remove() {
     let dir = test_dir("folders");

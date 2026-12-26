@@ -21,8 +21,8 @@ const MUTE: usize = 1;
 fn catalog_lists_the_test_plugins() {
     let host = host();
     let catalog = host.catalog();
-    // The effect with a window is only on Linux and Windows.
-    let window = usize::from(cfg!(any(target_os = "linux", windows)));
+    // The effect with a window is only on Linux, macOS and Windows.
+    let window = usize::from(cfg!(any(target_os = "linux", target_os = "macos", windows)));
     assert_eq!(catalog.plugins().len(), 3 + window);
     assert!(catalog.find(SINE_ID).unwrap().is_instrument());
     assert!(!catalog.find(GAIN_ID).unwrap().is_instrument());

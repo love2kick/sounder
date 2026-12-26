@@ -7,7 +7,7 @@
 //!
 //! All functions run on the main thread of the plugin and do not wait.
 
-use std::ffi::CString;
+use std::ffi::{CString, c_void};
 
 use clack_extensions::gui::{
     AspectRatioStrategy, GuiApiType, GuiConfiguration, GuiSize, PluginGui, Window as ClapWindow,
@@ -16,11 +16,9 @@ use clack_host::prelude::*;
 
 use crate::PluginError;
 use crate::host::{SounderHost, extensions};
-#[cfg(windows)]
-use crate::window::raw_handle;
 use crate::window::{
     DEFAULT_SIZE, EMBEDDED_WINDOWS, ParentWindow, ResizeRule, SizeKeeper, WindowEvent, WindowNews,
-    WindowRequest, WindowSpec, WindowSystem, checked_size,
+    WindowRequest, WindowSpec, WindowSystem, checked_size, main_handle,
 };
 
 /// The open window of a CLAP plugin.
@@ -70,7 +68,14 @@ pub(crate) fn open(
         .transpose()?;
     let handle = instance.plugin_handle();
     let failed = |error: &dyn std::fmt::Display| PluginError::Window(error.to_string());
-    gui.create(&handle, config).map_err(|e| failed(&e))?;
+    let made = gui.create(&handle, config);
+    tracing::debug!(
+        api = ?config.api_type,
+        floating = config.is_floating,
+        ok = made.is_ok(),
+        "CLAP window: create"
+    );
+    made.map_err(|e| failed(&e))?;
     let opened = match system {
         Some(system) => open_embedded(&gui, &handle, system, request),
         None => open_floating(&gui, &handle, request),
@@ -79,21 +84,17 @@ pub(crate) fn open(
     opened.inspect_err(|_| gui.destroy(&handle))
 }
 
-/// Give the CLAP form of the window `id` (see [`raw_handle`]).
-#[cfg(windows)]
-fn clap_window(id: u32) -> ClapWindow<'static, 'static> {
+/// Give the CLAP form of a window of Sounder: a window handle on Windows, an `NSView` on
+/// macOS, or an X11 ID.
+fn clap_window(handle: *mut c_void) -> ClapWindow<'static, 'static> {
     // SAFETY: a window of Sounder. The windows of plugins close before it.
-    unsafe { ClapWindow::from_win32_hwnd(raw_handle(id)) }
-}
-
-/// Give the CLAP form of the X11 window `id`.
-#[cfg(not(windows))]
-#[allow(
-    clippy::useless_conversion,
-    reason = "the C type of the handle has 32 or 64 bits"
-)]
-fn clap_window(id: u32) -> ClapWindow<'static, 'static> {
-    ClapWindow::from_x11_handle(id.into())
+    #[cfg(windows)]
+    return unsafe { ClapWindow::from_win32_hwnd(handle) };
+    // SAFETY: see above.
+    #[cfg(target_os = "macos")]
+    return unsafe { ClapWindow::from_cocoa_nsview(handle) };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    ClapWindow::from_x11_handle(handle as usize as _)
 }
 
 fn open_floating(
@@ -101,7 +102,7 @@ fn open_floating(
     handle: &PluginMainThreadHandle<'_>,
     request: &WindowRequest<'_>,
 ) -> Result<ClapWindowState, PluginError> {
-    if let Some(main) = request.desktop.main_window {
+    if let Some(main) = request.desktop.main_window.and_then(main_handle) {
         let main = clap_window(main);
         // SAFETY: the main window of Sounder lives longer than its plugins. A
         // plugin that does not support it says so: the window then has its own place.
@@ -126,11 +127,16 @@ fn open_embedded(
     system: WindowSystem,
     request: &WindowRequest<'_>,
 ) -> Result<ClapWindowState, PluginError> {
-    // A plugin that reads the scale of the desktop itself refuses the call.
-    let _ = gui.set_scale(handle, system.scale());
+    // A plugin that reads the scale of the desktop itself refuses the call. The CLAP API
+    // does not permit it on macOS, where the sizes are in points.
+    if let Some(scale) = system.scale() {
+        let taken = gui.set_scale(handle, scale).is_ok();
+        tracing::debug!(scale, taken, "CLAP window: scale");
+    }
     let resizable = gui.can_resize(handle);
     let size = plugin_size(gui, handle).unwrap_or(DEFAULT_SIZE);
-    let mut parent = system.open(&WindowSpec {
+    tracing::debug!(resizable, ?size, "CLAP window: make the parent window");
+    let parent = system.open(&WindowSpec {
         title: request.title,
         size,
         resize: resize_rule(gui, handle, resizable),
@@ -139,10 +145,13 @@ fn open_embedded(
     })?;
     // SAFETY: the window lives until `close`, and `close` destroys the window
     // of the plugin first. The host closes each window before it drops a record.
-    unsafe { gui.set_parent(handle, clap_window(parent.id())) }
-        .map_err(|e| PluginError::Window(e.to_string()))?;
+    unsafe { gui.set_parent(handle, clap_window(parent.handle())) }.map_err(|error| {
+        tracing::debug!(%error, "CLAP window: the plugin refused the parent window");
+        PluginError::Window(error.to_string())
+    })?;
     // Some plugins know their size only inside the parent.
     let shown = plugin_size(gui, handle).unwrap_or(size);
+    tracing::debug!(?shown, "CLAP window: the plugin is in the parent window");
     if shown != size {
         parent.set_size(shown);
     }
@@ -192,7 +201,7 @@ impl ClapWindowState {
 
     /// Give the window the size that the plugin asked for.
     pub(crate) fn resize(&mut self, size: (u32, u32)) {
-        if let Some(parent) = &mut self.parent {
+        if let Some(parent) = &self.parent {
             let size = checked_size(size);
             parent.set_size(size);
             self.size.set(size);
@@ -202,7 +211,7 @@ impl ClapWindowState {
     /// Handle the events of the window.
     pub(crate) fn poll(&mut self, instance: &mut PluginInstance<SounderHost>) -> WindowNews {
         let mut news = WindowNews::default();
-        let Some(parent) = &mut self.parent else {
+        let Some(parent) = &self.parent else {
             return news;
         };
         for event in parent.events() {
@@ -232,6 +241,7 @@ impl ClapWindowState {
     /// Close the window. Give its place on the screen.
     pub(crate) fn close(self, instance: &mut PluginInstance<SounderHost>) -> Option<(i32, i32)> {
         let place = self.parent.as_ref().and_then(ParentWindow::place);
+        tracing::debug!("CLAP window: close");
         // The plugin lets its window go first, then `self.parent` closes.
         self.gui.destroy(&instance.plugin_handle());
         place

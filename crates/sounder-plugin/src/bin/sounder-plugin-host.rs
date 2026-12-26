@@ -9,6 +9,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "macos")]
+    if sounder_plugin::plugin_processes_log() {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next()) {
         (Some(flag), Some(path)) if flag == sounder_plugin::PLUGIN_HOST_FLAG => {

@@ -3,7 +3,8 @@
 //! The window does what the windows of real plugins do: it lives inside the
 //! window of the host and draws in a timer. On Linux it reads its own X11 connection
 //! when the host calls the file descriptor. On Windows it gets its events from the
-//! message loop of the host.
+//! message loop of the host. On macOS it is an `NSView`, and its VST3 form draws in a timer of
+//! the run loop.
 //!
 //! It shows a slider, a scale and the level as a text.
 //!
@@ -13,11 +14,15 @@
 
 use std::sync::atomic::AtomicU32;
 
+#[cfg(target_os = "macos")]
+mod cocoa;
 #[cfg(windows)]
 mod win32;
 #[cfg(target_os = "linux")]
 mod x11;
 
+#[cfg(target_os = "macos")]
+pub(crate) use cocoa::{ParentId, RunLoopTimer, SliderWindow};
 #[cfg(windows)]
 pub use win32::hidden_desktop;
 #[cfg(windows)]
@@ -25,7 +30,7 @@ pub(crate) use win32::{ParentId, SliderWindow};
 #[cfg(target_os = "linux")]
 pub(crate) use x11::{ParentId, SliderWindow};
 
-/// The size of a new window in pixels.
+/// The size of a new window in pixels, or in points on macOS.
 pub const START_SIZE: (u32, u32) = (360, 150);
 
 /// The size that the plugin asks for after a click with button 3.

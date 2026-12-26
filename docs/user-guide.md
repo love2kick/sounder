@@ -5157,21 +5157,28 @@ over the main window. The title names the track and the plugin, for example
   stops the window of Sounder: use "Run in own process" for such a plugin.
 - Space starts and stops the transport if the plugin does not take the key. Many
   plugins take all keys: click the main window first.
-- Plugin windows work on Linux with X11 and on Windows. In a Wayland session they use
-  XWayland. On macOS, only the CLAP plugins that open a window of their own show it. Use the
-  knobs and the presets for the other plugins there.
+- Plugin windows work on Linux with X11, on Windows and on macOS. In a Wayland session they
+  use XWayland.
+- The plugin windows on macOS are new and are not tested with real plugins. If a window does
+  not open, use the knobs and the presets, and send us a log (see [Logs](#logs)).
 - On Windows, the window of a plugin in its own process does not stay over the main window:
   a click on the main window can cover it. It has its own button in the task bar.
+- On macOS, the window of a plugin moves with the main window. The window of a plugin in its
+  own process does not, and a click on the main window can cover it. It has no icon in the
+  Dock: click "Open window" again to bring it to the front.
 
 ### VST3 plugins
 
-Sounder also hosts VST3 plugins (Linux and Windows). They work like CLAP
+Sounder also hosts VST3 plugins. They work like CLAP
 plugins: the same menus, device panel, automation, presets and "Run in own
 process".
 
 - Sounder searches the VST3 folders and their sub-folders for `.vst3` bundles
-  and files (see [Plugin folders](#plugin-folders)). VST3 on macOS is not
-  supported yet.
+  and files (see [Plugin folders](#plugin-folders)).
+- VST3 on macOS is new and is not tested with real plugins.
+- On a Mac with Apple silicon, a plugin must have code for Apple silicon. A CLAP or VST3
+  plugin that has only Intel code does not load, and the scan tells it. Install a universal
+  version or a version for Apple silicon.
 - The browser shows `[VST3]` after the name. Type `vst3` in the search field
   to see only the VST3 plugins. If a plugin is installed as CLAP and as VST3,
   the CLAP version comes first.
@@ -6808,6 +6815,22 @@ The `RUST_LOG` environment variable sets the log level. The default level is
 RUST_LOG=debug ./sounder
 RUST_LOG=sounder_engine=trace ./sounder
 ```
+
+On macOS, open Terminal in the folder with `Sounder.app` and write the log to a file:
+
+```sh
+RUST_LOG=debug ./Sounder.app/Contents/MacOS/sounder 2> sounder.log
+```
+
+If a plugin does not load or its window does not open, do these steps:
+
+1. Start Sounder with this command.
+2. Scan the plugins again, then insert the plugin and open its window.
+3. Close Sounder and add `sounder.log` to your
+   [bug report](https://github.com/love2kick/sounder/issues).
+
+The log shows each step of the load and of the window, also for a plugin in its own process.
+It has the paths of files on your computer: read it before you send it.
 
 ## 17. Use Sounder with an AI agent
 

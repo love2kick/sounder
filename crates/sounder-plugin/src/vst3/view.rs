@@ -18,14 +18,17 @@ use super::run_loop::{HostRunLoop, forward_run_loop};
 use crate::PluginError;
 use crate::window::{
     DEFAULT_SIZE, EMBEDDED_WINDOWS, MAX_SIDE, ParentWindow, ResizeRule, SizeKeeper, WindowEvent,
-    WindowNews, WindowRequest, WindowSpec, WindowSystem, raw_handle,
+    WindowNews, WindowRequest, WindowSpec, WindowSystem,
 };
 
 /// The window system of the parent window, for the plugin.
 #[cfg(windows)]
 const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeHWND;
 /// The window system of the parent window, for the plugin.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeNSView;
+/// The window system of the parent window, for the plugin.
+#[cfg(not(any(target_os = "macos", windows)))]
 const PLATFORM: FIDString = vst3::Steinberg::kPlatformTypeX11EmbedWindowID;
 
 /// The frame of a plugin window. The plugin asks it for another size and for
@@ -58,7 +61,8 @@ impl IPlugFrameTrait for PlugFrame {
         if !self.run_loop.on_main_thread() {
             return kResultFalse;
         }
-        match &mut *self.window.borrow_mut() {
+        // On macOS, the call inside can come back here: the plugin sees the new size at once.
+        match &*self.window.borrow() {
             Some(window) => window.set_size(size),
             None => return kResultFalse,
         }
@@ -97,8 +101,10 @@ fn create_view(controller: &ComPtr<IEditController>) -> Option<ComPtr<IPlugView>
     // SAFETY: a valid controller. The plugin gives a new view with one
     // reference for the host, or null.
     unsafe {
-        let view = ComPtr::from_raw(controller.createView(ViewType::kEditor))?;
-        (view.isPlatformTypeSupported(PLATFORM) == kResultTrue).then_some(view)
+        let view = ComPtr::from_raw(controller.createView(ViewType::kEditor));
+        let supported = view.as_ref().map(|v| v.isPlatformTypeSupported(PLATFORM));
+        tracing::debug!(view = view.is_some(), ?supported, "VST3 window: createView");
+        view.filter(|_| supported == Some(kResultTrue))
     }
 }
 
@@ -148,12 +154,17 @@ impl Vst3Window {
         // `Drop` takes it back from the view.
         let resizable = unsafe {
             view.setFrame(host);
-            if let Some(scale) = view.cast::<IPlugViewContentScaleSupport>() {
-                scale.setContentScaleFactor(system.scale() as f32);
+            // On macOS, the sizes are in points: with a scale, a plugin would show too large.
+            if let Some(factor) = system.scale()
+                && let Some(scale) = view.cast::<IPlugViewContentScaleSupport>()
+            {
+                let result = scale.setContentScaleFactor(factor as f32);
+                tracing::debug!(factor, result, "VST3 window: scale");
             }
             view.canResize() == kResultTrue
         };
         let size = self.view_size().unwrap_or(DEFAULT_SIZE);
+        tracing::debug!(resizable, ?size, "VST3 window: make the parent window");
         let parent = system.open(&WindowSpec {
             title: request.title,
             size,
@@ -165,13 +176,14 @@ impl Vst3Window {
             main_window: request.desktop.main_window,
             place: request.place,
         })?;
-        let id = parent.id();
+        let handle = parent.handle();
         *frame.size.borrow_mut() = SizeKeeper::new(size);
         *frame.window.borrow_mut() = Some(parent);
 
         // SAFETY: a window that lives until the view is removed. The VST3 API takes
-        // an X11 ID as a pointer too.
-        let attached = unsafe { view.attached(raw_handle(id), PLATFORM) };
+        // an X11 ID as a pointer too, and an `NSView` on macOS.
+        let attached = unsafe { view.attached(handle, PLATFORM) };
+        tracing::debug!(result = attached, "VST3 window: attached");
         if attached != kResultOk {
             return Err(PluginError::Window(
                 "the plugin did not open its window".into(),
@@ -181,8 +193,9 @@ impl Vst3Window {
         // Some plugins know their size only inside the parent. Others asked for
         // another size in `attached`: `getSize` tells the same then.
         let shown = self.view_size().unwrap_or(size);
+        tracing::debug!(?shown, "VST3 window: the plugin is in the parent window");
         frame.size.borrow_mut().set(shown);
-        if let (true, Some(parent)) = (shown != size, &mut *frame.window.borrow_mut()) {
+        if let (true, Some(parent)) = (shown != size, &*frame.window.borrow()) {
             parent.set_size(shown);
         }
         frame.tell_size(view.as_com_ref(), shown);
@@ -223,7 +236,7 @@ impl Vst3Window {
             }
         }
         let settled = self.frame.size.borrow_mut().settled();
-        if let (Some(size), Some(window)) = (settled, &mut *self.frame.window.borrow_mut()) {
+        if let (Some(size), Some(window)) = (settled, &*self.frame.window.borrow()) {
             window.set_size(size);
         }
         news
@@ -262,6 +275,7 @@ impl Vst3Window {
 
 impl Drop for Vst3Window {
     fn drop(&mut self) {
+        tracing::debug!(attached = self.attached, "VST3 window: close");
         // SAFETY: a valid view on its main thread. The order is the order of the
         // VST3 SDK: the view leaves the parent window and the frame first.
         unsafe {

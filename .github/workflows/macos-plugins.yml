@@ -1,0 +1,57 @@
+name: macOS plugins
+
+# The tests of the plugin host on a macOS computer: bundles, windows and plugin processes.
+# They run only when a person starts them or pushes a branch `mac_tests*`: the other checks are in
+# ci.yml and release.yml.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["mac_tests*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  plugins:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        # This form stops a step when the command before a pipe fails.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo test -p sounder-plugin --locked --no-run
+
+      - name: Bundles and windows
+        env:
+          RUST_LOG: debug
+          SOUNDER_WINDOW_PICTURES: ${{ github.workspace }}/results
+        run: |
+          mkdir -p results
+          cargo test -p sounder-plugin --locked --test windows_cocoa 2>&1 | tee results/windows.log
+
+      - name: All tests of the plugin host
+        if: success() || failure()
+        run: |
+          mkdir -p results
+          cargo test -p sounder-plugin --locked --no-fail-fast 2>&1 | tee results/all.log
+
+      - name: Save the output and the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-plugins
+          path: results
+          if-no-files-found: warn

@@ -416,7 +416,20 @@ fn read_cache(cache: Option<&Path>) -> Vec<CacheEntry> {
     cache
         .and_then(|path| fs::read_to_string(path).ok())
         .and_then(|text| ron::from_str(&text).ok())
+        .map(|mut entries: Vec<CacheEntry>| {
+            entries.retain(|entry| !(cfg!(target_os = "macos") && is_from_0_6_0(&entry.result)));
+            entries
+        })
         .unwrap_or_default()
+}
+
+/// Tell if `result` has an error that only version 0.6.0 on macOS gave: it did not load VST3
+/// plugins. The scan must read these files again.
+fn is_from_0_6_0(result: &Result<Vec<PluginInfo>, String>) -> bool {
+    result.as_ref().is_err_and(|message| {
+        message == "VST3 on macOS is not supported yet"
+            || message.starts_with("the bundle has no binary for this system")
+    })
 }
 
 /// Make the catalog of the built-in plugins and the results of `entries`.
@@ -496,7 +509,7 @@ fn scan_isolated(
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(crate::log_output())
         .spawn()
         .map_err(|e| format!("cannot start the scan process: {e}"))?;
     // A file with many plugins fills the pipe: without a reader the child waits forever.
@@ -544,4 +557,23 @@ fn read_in_thread(mut pipe: ChildStdout) -> Receiver<Vec<u8>> {
         let _ = tx.send(bytes);
     });
     rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The scan on macOS reads the VST3 files again that version 0.6.0 did not load.
+    #[test]
+    fn only_the_vst3_errors_of_version_0_6_0_are_old() {
+        let error = |text: &str| Err(text.to_owned());
+        assert!(is_from_0_6_0(&error("VST3 on macOS is not supported yet")));
+        assert!(is_from_0_6_0(&error(
+            "the bundle has no binary for this system (/A.vst3/Contents/MacOS/A)"
+        )));
+        assert!(!is_from_0_6_0(&error(
+            "the bundle has no binary Contents/MacOS/A"
+        )));
+        assert!(!is_from_0_6_0(&Ok(Vec::new())));
+    }
 }

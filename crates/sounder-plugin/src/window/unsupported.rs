@@ -17,7 +17,7 @@ impl WindowSystem {
         ))
     }
 
-    pub(crate) fn scale(&self) -> f64 {
+    pub(crate) fn scale(&self) -> Option<f64> {
         match *self {}
     }
 
@@ -27,7 +27,7 @@ impl WindowSystem {
 }
 
 impl ParentWindow {
-    pub(crate) fn id(&self) -> u32 {
+    pub(crate) fn handle(&self) -> *mut std::ffi::c_void {
         match *self {}
     }
 
@@ -39,7 +39,7 @@ impl ParentWindow {
         match *self {}
     }
 
-    pub(crate) fn set_size(&mut self, _size: (u32, u32)) {
+    pub(crate) fn set_size(&self, _size: (u32, u32)) {
         match *self {}
     }
 

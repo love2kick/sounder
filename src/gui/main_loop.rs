@@ -68,8 +68,8 @@ pub(super) fn run(
     Ok(())
 }
 
-/// Give the X11 ID or the Windows handle of the main window, or `None` on another window
-/// system.
+/// Give the X11 ID, the Windows handle or the macOS window number of the main window, or
+/// `None` on another window system.
 fn main_window_id(context: &eframe::CreationContext<'_>) -> Option<u32> {
     match context.window_handle().ok()?.as_raw() {
         #[allow(
@@ -80,6 +80,11 @@ fn main_window_id(context: &eframe::CreationContext<'_>) -> Option<u32> {
         RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
         // Windows uses only the low 32 bits of a window handle.
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as u32),
+        // SAFETY: the view of the main window, which `context` keeps alive.
+        #[cfg(target_os = "macos")]
+        RawWindowHandle::AppKit(handle) => unsafe {
+            sounder_plugin::main_window_number(handle.ns_view)
+        },
         _ => None,
     }
 }

@@ -17,8 +17,8 @@ Sounder is a DAW in Rust with a Session view, an Arrangement view, tracks,
 devices and a mixer. It has an `egui`/`eframe` 0.38 window, a
 console mode, a real-time audio engine, its own synths, a CLAP and VST3
 plugin host and an MCP server for AI agents. Linux is the main
-platform. Windows and macOS have less manual testing. On macOS, VST3 plugins and most
-plugin windows do not work yet.
+platform. Windows and macOS have less manual testing. On macOS, VST3 plugins and
+plugin windows are new and are not tested with real plugins.
 
 ## Workspace layout
 
