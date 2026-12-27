@@ -1,5 +1,7 @@
 //! The tails after a stop, the sleep of the tracks and the workers.
 
+use sounder_model::ChannelTarget;
+
 use super::*;
 
 /// Run `blocks` blocks of 480 frames from the time `from` (ms). Give the peak of the left side.

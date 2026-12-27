@@ -1,6 +1,11 @@
 //! The mix at the output, the meters and the scopes.
 
+use sounder_dsp::loudness::Loudness;
+use sounder_model::ChannelTarget;
+
 use super::*;
+use crate::engine::process::write_frame;
+use crate::mixer::{ChannelParam, MeterLevels};
 
 #[test]
 fn graph_tracks_mix_in_stereo() {

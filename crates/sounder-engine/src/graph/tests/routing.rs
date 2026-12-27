@@ -1,6 +1,12 @@
 //! The way of the sound: channels, sends, groups, sidechains, latency, the workers.
 
+use sounder_model::{ChannelTarget, DeviceId, InstrumentKind, InstrumentModel};
+
 use super::*;
+use crate::clip::TransportFrame;
+use crate::graph::instrument::rack_of;
+use crate::mixer::ChannelParam;
+use crate::workers::WorkerPool;
 
 /// Run the graph with a cable from the output to input channel 0 with a
 /// delay of `delay` frames, in blocks of `block` frames. Give the frames.

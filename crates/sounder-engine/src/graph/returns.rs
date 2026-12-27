@@ -8,7 +8,8 @@
 //! return tracks, a second job in each block made the slow blocks slower there
 //! (phase 189, numbers in `docs/architecture.md`).
 
-use super::{RenderGraph, ReturnNode, run_or_sleep};
+use super::process::run_or_sleep;
+use super::{RenderGraph, ReturnNode};
 use crate::workers::WorkerPool;
 
 /// What each return track must know of the block.

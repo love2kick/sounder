@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::{TempoMap, TimeSignature};
-use sounder_model::{ClipModel, ClipSource, FollowAction, Project, SlotModel};
+use sounder_model::{
+    ClipLaunch, ClipModel, ClipParams, ClipSource, FollowAction, FollowKind, LaunchMode, Project,
+    Quantization, SlotModel,
+};
 
 use super::*;
 use crate::transport::{LoopRange, Transport};

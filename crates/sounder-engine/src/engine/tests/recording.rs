@@ -1,6 +1,7 @@
 //! The recording of notes and slots, the keys track and the audio input.
 
 use super::*;
+use crate::graph::KeysInput;
 
 #[test]
 fn slot_record_after_count_in_starts_with_the_play() {

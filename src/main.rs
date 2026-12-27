@@ -13,6 +13,8 @@ mod cpu;
 mod demo;
 #[cfg(test)]
 mod factory_presets;
+#[cfg(test)]
+mod fingerprints;
 mod gui;
 mod importer;
 mod impulses;

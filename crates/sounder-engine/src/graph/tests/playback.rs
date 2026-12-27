@@ -1,5 +1,7 @@
 //! The clips, the automation lanes, the devices and the instruments of a track.
 
+use sounder_model::{ChannelTarget, DeviceId, InstrumentKind, TimelineContent};
+
 use super::*;
 
 #[test]

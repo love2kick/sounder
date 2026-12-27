@@ -1,5 +1,7 @@
 //! The start, the stop, the metronome, the test tone and the commands of the engine.
 
+use sounder_core::buffer::AudioBuffer;
+
 use super::*;
 
 /// Give settings with the tone on and the metronome off.

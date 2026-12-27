@@ -1,5 +1,5 @@
 use sounder_core::midi::MidiEvent;
-use sounder_model::{ClipParams, MidiOutputRoute, Monitor};
+use sounder_model::{ClipParams, MidiOutputRoute, Monitor, RecordedEvent};
 
 use super::*;
 

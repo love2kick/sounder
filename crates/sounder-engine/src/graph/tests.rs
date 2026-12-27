@@ -5,7 +5,9 @@ use sounder_core::time::{TempoMap, TimeSignature};
 use sounder_model::{ClipModel, ClipParams, ClipSource};
 
 use super::*;
+use crate::clip::TransportFrame;
 use crate::transport::{LoopRange, Transport};
+use crate::workers::WorkerPool;
 
 mod playback;
 mod routing;

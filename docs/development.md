@@ -317,6 +317,27 @@ in the search. `3:pad:try` also lets you hear the first result.
 palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
 only if `SOUNDER_WINDOWS` names it.
 
+### Fingerprints
+
+The fingerprints show that a change of the audio code keeps each sample. Each line has a
+hash, the highest sample and a name:
+
+- `src/fingerprints.rs`: each effect, MIDI effect, modulator and instrument with its
+  default values and with all its factory presets.
+- `crates/sounder-engine/tests/fingerprints.rs`: a script with the Session (launches,
+  scenes, follow actions), recordings, live MIDI, the mixer, automation, routing and
+  changes of the graph. Its hashes also contain the statuses and the MIDI output.
+
+```sh
+cargo test --release -p sounder -p sounder-engine --bin sounder --test fingerprints -- \
+    fingerprints --include-ignored --nocapture | grep -E '^[0-9a-f]{16} ' | sort -k3 > new.txt
+```
+
+Run the command before and after the change and compare the two files with `diff`. Use the
+same computer and the same Rust version for both: the last bits of a sample can be different
+on another computer. Thus no hash is in the repository. The run takes about 45 s after the
+build. An external instrument has no sound here, because it needs an input device.
+
 ## Pictures of the documentation
 
 The pictures of `README.md` and `docs/` are in `docs/images`. Two scripts make them again on Linux:

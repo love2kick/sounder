@@ -1,6 +1,9 @@
 //! The slots and the scenes of the Session view.
 
+use sounder_core::time::TimeSignature;
+
 use super::*;
+use crate::scenes::SceneStatus;
 
 #[test]
 fn slot_press_with_transport_stopped_starts_transport_and_clip_at_once() {

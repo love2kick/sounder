@@ -1,6 +1,9 @@
 //! The MIDI input and output, the routes, the monitor and the instruments.
 
+use sounder_model::ChannelTarget;
+
 use super::*;
+use crate::midi_clock::ClockSettings;
 
 #[test]
 fn midi_input_plays_armed_instrument_at_exact_frame() {
