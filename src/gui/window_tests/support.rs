@@ -504,7 +504,7 @@ pub(super) fn mean_ui_ms(harness: &mut Harness<'static, SounderApp>) -> f64 {
     let total: f64 = (0..BUDGET_FRAMES)
         .map(|_| {
             frames(harness, 1);
-            harness.state().last_ui.as_secs_f64() * 1000.0
+            harness.state().frame_times.last_ui().as_secs_f64() * 1000.0
         })
         .sum();
     total / BUDGET_FRAMES as f64

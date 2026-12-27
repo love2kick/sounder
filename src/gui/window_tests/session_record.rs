@@ -22,7 +22,7 @@ fn a_new_track_selects_itself_and_gets_the_keys() {
         .add_track(NewTrack::Midi(drums), None)
         .expect("the track comes");
     frames(&mut harness, 2);
-    assert_eq!(harness.state().selected_track, Some(first));
+    assert_eq!(harness.state().selection.track(), Some(first));
     assert_eq!(
         harness.state().devices.channel(),
         Some(ChannelTarget::Track(first))
@@ -37,7 +37,7 @@ fn a_new_track_selects_itself_and_gets_the_keys() {
         .expect("the track comes");
     // The Session view scrolls to the new track in a few frames.
     frames(&mut harness, 6);
-    assert_eq!(harness.state().selected_track, Some(second));
+    assert_eq!(harness.state().selection.track(), Some(second));
     assert_eq!(controller(&harness).keys_track(), Some(second));
     // A click on the header of a MIDI track gives it the keys, unless they are pinned.
     let header = |h: &Harness<'static, SounderApp>, id: TrackId| {
@@ -57,7 +57,7 @@ fn a_new_track_selects_itself_and_gets_the_keys() {
     let at = header(&harness, first);
     click_at(&mut harness, at, Modifiers::NONE);
     frames(&mut harness, 2);
-    assert_eq!(harness.state().selected_track, Some(first));
+    assert_eq!(harness.state().selection.track(), Some(first));
     assert_eq!(
         controller(&harness).keys_track(),
         Some(second),

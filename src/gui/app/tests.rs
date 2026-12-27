@@ -1,10 +1,15 @@
+use std::time::Duration;
+
+use eframe::egui::Key;
+use sounder_engine::{ChannelTarget, TrackId};
+
 use super::edit_keys::{EditKey, clipboard_events_to_keys, edit_key, idle_key_text, key_owner};
-use super::meters::{ACTIVE_FRAME, IDLE_FRAME, frame_time, next_frame_delay};
+use super::frame_times::{ACTIVE_FRAME, IDLE_FRAME, frame_time, next_frame_delay};
 use super::playing::capture_text;
 use super::startup::parse_window_size;
 use super::status_bar::{audio_text, keys_text, selection_text, trim_number};
 use super::toasts::{INFO_TOAST_SECONDS, TOAST_SECONDS, toast_place};
-use super::windows::{WHATS_NEW, whats_new_title};
+use super::whats_new::{WHATS_NEW, whats_new_title};
 use super::*;
 use crate::controller::{ClipRef, NewTrack, Notice, NoticeKind};
 use crate::gui::messages::notice_text;

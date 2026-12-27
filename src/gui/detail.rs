@@ -324,7 +324,10 @@ impl SounderApp {
         // With no open clip, the Clip tab shows a clip of the selected track:
         // "No clip" for a track with clips sent people to look for them.
         if self.editor.clip().is_none()
-            && let Some(clip) = self.selected_track.and_then(|t| first_clip(controller, t))
+            && let Some(clip) = self
+                .selection
+                .track()
+                .and_then(|t| first_clip(controller, t))
         {
             self.editor.open(clip);
         }

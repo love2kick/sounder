@@ -16,7 +16,7 @@ fn window_opens_with_the_demo_and_tab_changes_the_view() {
 #[test]
 fn whats_new_fits_in_the_window_and_escape_closes_it() {
     let mut harness = window();
-    harness.state_mut().show_whats_new = true;
+    harness.state_mut().whats_new.open = true;
     frames(&mut harness, 3);
     let screen = Rect::from_min_size(Pos2::ZERO, SIZE);
     let ok = rects_of(&harness, "OK");
@@ -27,7 +27,7 @@ fn whats_new_fits_in_the_window_and_escape_closes_it() {
         ok[0]
     );
     press_key(&mut harness, Key::Escape, Modifiers::NONE);
-    assert!(!harness.state().show_whats_new);
+    assert!(!harness.state().whats_new.open);
 }
 
 /// K-002: Tab goes through the three views.

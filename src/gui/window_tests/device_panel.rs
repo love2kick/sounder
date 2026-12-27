@@ -111,7 +111,7 @@ fn a_long_device_chain_scrolls_to_the_clicked_device_and_folds() {
 #[test]
 fn the_devices_tab_follows_the_track_of_the_selected_clip() {
     let mut harness = window();
-    harness.state_mut().selected_track = None;
+    harness.state_mut().selection.put_track(None);
     harness
         .state_mut()
         .devices
@@ -131,7 +131,7 @@ fn the_devices_tab_follows_the_track_of_the_selected_clip() {
         .find(|t| t.name == "Count-in")
         .map(|t| t.id)
         .expect("the demo has the count-in track");
-    assert_eq!(harness.state().selected_track, None);
+    assert_eq!(harness.state().selection.track(), None);
     assert_eq!(
         harness.state().devices.channel(),
         Some(ChannelTarget::Track(track))

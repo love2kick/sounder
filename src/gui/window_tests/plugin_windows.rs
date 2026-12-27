@@ -55,7 +55,7 @@ fn start(harness: &mut Window) {
 
 /// Tell if a request for the window came, and remove its message.
 fn takes_request(harness: &mut Window) -> bool {
-    let toast = harness.state_mut().toast.take();
+    let toast = harness.state_mut().toasts.take();
     toast.is_some_and(|toast| toast.text.starts_with(REQUEST))
 }
 
@@ -96,7 +96,7 @@ fn the_box_of_a_vst3_plugin_with_a_view_has_the_button() {
     assert_eq!(rects_of(&harness, "Open window").len(), 1);
     click_exact(&mut harness, "Open window");
     frames(&mut harness, 2);
-    let toast = harness.state_mut().toast.take().expect("a message");
+    let toast = harness.state_mut().toasts.take().expect("a message");
     let request = "Cannot open the window of Bus · Sounder Test VST3 Window";
     assert!(toast.text.starts_with(request), "{}", toast.text);
     drop(harness);

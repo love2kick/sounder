@@ -20,7 +20,7 @@ impl SounderApp {
             ctx.egui_wants_keyboard_input(),
             [notes::TITLE, monitor::TITLE]
                 .iter()
-                .any(|title| self.window_focus == Some(title)),
+                .any(|title| self.windows.has_focus(title)),
             browser_keys,
             self.editor.takes_keys(),
             self.devices.has_selection(),
@@ -48,7 +48,7 @@ impl SounderApp {
             })
         });
         let full = controller.clipboard_text().is_some() || controller.has_slot_clipboard();
-        let text = pressed.and_then(|key| match (key, self.selected_bus) {
+        let text = pressed.and_then(|key| match (key, self.selection.bus()) {
             (EditKey::Delete, Some(ChannelTarget::Return(_))) => {
                 Some("Delete: right-click the return track to delete it.")
             }

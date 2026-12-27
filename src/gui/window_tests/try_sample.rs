@@ -253,10 +253,10 @@ fn a_held_key_a_bad_file_and_another_project() {
     key(&mut harness, Key::ArrowDown);
     wait_for(&mut harness, "the reason", |h| tells(h, "Cannot load"));
     assert_eq!(tried(&harness, &files), Some(2));
-    let toast = harness.state().toast.is_none();
+    let toast = harness.state().toasts.shown().is_none();
     assert!(toast, "the reason is only in the browser");
     // Another selected track leaves the hot-swap and the try.
-    harness.state_mut().selected_track = Some(TrackId(1));
+    harness.state_mut().selection.put_track(Some(TrackId(1)));
     frames(&mut harness, 3);
     assert!(tells(&harness, "Hot-swap: pad 1"));
     assert_eq!(tried(&harness, &files), Some(2));

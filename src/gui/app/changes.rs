@@ -33,10 +33,7 @@ impl SounderApp {
         };
         self.engine_load.open = false;
         if let Err(text) = result {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            });
+            self.add_error(text);
         }
     }
 
@@ -53,7 +50,7 @@ impl SounderApp {
                 } else {
                     "candidates"
                 };
-                self.put_toast(Toast {
+                self.toasts.put(Toast {
                     text: format!("{} {noun} removed", old.len()),
                     kind: NoticeKind::Info,
                     clip: None,
@@ -80,7 +77,7 @@ impl SounderApp {
         let marker = self.arrangement.start_marker();
         let position = controller.settings().position;
         let stopped = self.notes.stopped_place(marker, position);
-        controller.note_place((!grid).then_some(stopped), self.selected_track)
+        controller.note_place((!grid).then_some(stopped), self.selection.track())
     }
 
     /// Run an action for the monitor. Nothing here is an edit of the project.
@@ -95,7 +92,7 @@ impl SounderApp {
             MonitorAction::DimLevel(db) => controller.set_dim_db(db),
             MonitorAction::Mono(on) => controller.set_mono(on),
             MonitorAction::Reference(true) if controller.reference_file().is_none() => {
-                self.open_file_dialog(ctx, DialogTarget::Reference(true));
+                self.dialog.open(ctx, DialogTarget::Reference(true));
             }
             MonitorAction::Reference(on) => {
                 if let Err(text) = controller.hear_reference(on) {
@@ -106,7 +103,7 @@ impl SounderApp {
                 }
             }
             MonitorAction::ChooseFile => {
-                self.open_file_dialog(ctx, DialogTarget::Reference(false));
+                self.dialog.open(ctx, DialogTarget::Reference(false));
             }
             MonitorAction::File(path) => controller.choose_reference(path),
             MonitorAction::Load => controller.load_reference(),
@@ -130,7 +127,7 @@ impl SounderApp {
                     .filter(|id| controller.project().track(*id).is_some());
                 controller.add_note(&text, place).map(|_| {
                     if self.notes.saved(ctx, &text) {
-                        self.put_toast(Toast {
+                        self.toasts.put(Toast {
                             text: "Note saved".into(),
                             kind: NoticeKind::Info,
                             clip: None,
@@ -169,10 +166,7 @@ impl SounderApp {
             _ => Ok(()),
         };
         if let Err(text) = result {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            });
+            self.add_error(text);
         }
     }
 
@@ -182,7 +176,7 @@ impl SounderApp {
             1 => "Note removed".to_owned(),
             count => format!("{count} notes removed"),
         };
-        self.put_toast(Toast {
+        self.toasts.put(Toast {
             text,
             kind: NoticeKind::Info,
             clip: None,

@@ -127,7 +127,7 @@ pub(super) const PICTURES: &[Picture] = &[
         1.5,
         View::Session,
         |w| {
-            w.state_mut().show_whats_new = true;
+            w.state_mut().whats_new.open = true;
             live(w, 0.4);
             window_area(w, "What's new")
         },

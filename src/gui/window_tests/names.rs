@@ -102,7 +102,7 @@ fn a_double_click_renames_a_track_in_each_view() {
         let at = instrument_at(&harness, keys);
         double_click(&mut harness, at);
         assert!(!is_open(&harness), "{view:?}");
-        assert_eq!(harness.state().selected_track, Some(keys));
+        assert_eq!(harness.state().selection.track(), Some(keys));
     }
 }
 
@@ -309,7 +309,7 @@ fn the_text_of_undo_fits_the_step() {
 #[test]
 fn undo_and_redo_select_the_track_of_the_step() {
     let (mut harness, [_, bass, keys, voice]) = bus_window(View::Arrangement);
-    let selected = |h: &Window| h.state().selected_track;
+    let selected = |h: &Window| h.state().selection.track();
     let at = name_at(&harness, bass);
     right_click(&mut harness, at);
     click_label(&mut harness, "Duplicate track");
@@ -356,7 +356,7 @@ fn undo_scrolls_to_the_track_that_comes_back() {
     step(&mut harness, UNDO);
     let row = harness.state().arrangement.row_rect(last).unwrap();
     assert!(view_rect(&harness).contains(row.center()), "{row:?}");
-    assert_eq!(harness.state().selected_track, Some(last));
+    assert_eq!(harness.state().selection.track(), Some(last));
 }
 
 /// B-10: "Mixer row" is in the settings file, and a new window shows it.

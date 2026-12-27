@@ -16,7 +16,7 @@ fn press(harness: &Harness<'static, SounderApp>) -> (bool, String) {
 
 /// Give the message of the window.
 fn message(harness: &Harness<'static, SounderApp>) -> String {
-    let toast = harness.state().toast.as_ref();
+    let toast = harness.state().toasts.shown();
     toast.map_or_else(String::new, |toast| toast.text.clone())
 }
 
@@ -212,7 +212,7 @@ fn the_record_button_never_starts_a_surprise() {
     let steps = controller(&harness).history_depth();
     let nothing = |harness: &mut Harness<'static, SounderApp>, text: &str| {
         sent(harness);
-        harness.state_mut().toast = None;
+        harness.state_mut().toasts.end();
         click_exact(harness, "●");
         frames(harness, 2);
         let shown = message(harness);
@@ -237,7 +237,7 @@ fn the_record_button_never_starts_a_surprise() {
         harness.state_mut().view = view;
         frames(&mut harness, 2);
         assert!(press(&harness).1.starts_with("Record to the arrangement"));
-        harness.state_mut().toast = None;
+        harness.state_mut().toasts.end();
         press_key(&mut harness, Key::R, Modifiers::COMMAND);
         frames(&mut harness, 2);
         assert!(message(&harness).starts_with(started));
@@ -250,7 +250,7 @@ fn the_record_button_never_starts_a_surprise() {
     let toolbar = rects_of(&harness, item);
     assert_eq!(toolbar.len(), 1);
     for from_menu in [false, true] {
-        harness.state_mut().toast = None;
+        harness.state_mut().toasts.end();
         if from_menu {
             click_exact(&mut harness, "Record ⏷");
             frames(&mut harness, 3);

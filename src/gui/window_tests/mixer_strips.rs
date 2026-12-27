@@ -169,7 +169,7 @@ fn the_three_views_give_the_same_mute_hint() {
         );
         frames(&mut harness, 2);
         assert_eq!(
-            harness.state().info_text.as_deref(),
+            harness.state().info.text(),
             Some(super::super::track_controls::MUTE_HINT),
             "{view:?}"
         );

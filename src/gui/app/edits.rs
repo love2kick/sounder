@@ -5,7 +5,7 @@ use eframe::egui;
 use super::SounderApp;
 use super::selection::track_ids;
 use super::tabs_view::View;
-use crate::controller::{ClipRef, Controller, Notice, NoticeKind, bars_text, clips_word};
+use crate::controller::{ClipRef, Controller, bars_text, clips_word};
 use crate::gui::actions::{Action, RangeEdit};
 use crate::gui::{actions, again};
 
@@ -27,10 +27,7 @@ impl SounderApp {
                 }
                 self.select_after_step(controller, &before);
             }
-            Err(text) => self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            }),
+            Err(text) => self.add_error(text),
         }
     }
 
@@ -53,7 +50,7 @@ impl SounderApp {
                 Err("Click the next place first, then press F4 to paste there.".into())
             }
             again::Repeat::Track(_) => {
-                let track = self.selected_track.ok_or("Select a track first.")?;
+                let track = self.selection.track().ok_or("Select a track first.")?;
                 let next = again::track_below(controller, track).ok_or_else(|| {
                     format!(
                         "No next track after {}.",
@@ -82,7 +79,7 @@ impl SounderApp {
                         // The last command can put a new clip in the place of its clip.
                         let last = || {
                             let shown = self.shown_view() == Some(View::Arrangement);
-                            let track = self.selected_track;
+                            let track = self.selection.track();
                             let place = self.again.place().filter(|_| shown);
                             place.filter(|(of, _)| track.is_none_or(|track| track == *of))
                         };
@@ -154,7 +151,7 @@ impl SounderApp {
     ) -> Option<again::Object> {
         match repeat {
             again::Repeat::Clip(_) => self.work_clip(controller).map(again::Object::Clip),
-            again::Repeat::Track(_) => self.selected_track.map(again::Object::Track),
+            again::Repeat::Track(_) => self.selection.track().map(again::Object::Track),
             again::Repeat::Device(_) => again::device_object(self.devices.selected_device()),
             again::Repeat::PasteClips => {
                 let shown = self.shown_view() == Some(View::Arrangement);
@@ -244,10 +241,7 @@ impl SounderApp {
         controller.end_edit();
         let after = (controller.last_edit(), controller.project().revision());
         match result {
-            Err(text) => self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            }),
+            Err(text) => self.add_error(text),
             Ok(()) if before == after && !repeat.may_wait() => {
                 let text = format!("Again: '{}' changes nothing{place}.", repeat.name());
                 self.tell(ctx, text, true);
@@ -320,10 +314,7 @@ impl SounderApp {
         };
         match result {
             Ok(text) => self.show_done(controller, text),
-            Err(text) => self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            }),
+            Err(text) => self.add_error(text),
         }
     }
 }

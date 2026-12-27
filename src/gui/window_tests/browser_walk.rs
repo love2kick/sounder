@@ -392,7 +392,7 @@ fn the_browser_comes_back_after_a_restart() {
     });
     frames(&mut harness, 5);
     assert!(shows_text(&harness, "Select an item"));
-    assert!(harness.state().toast.is_none());
+    assert!(harness.state().toasts.shown().is_none());
 }
 
 /// Enter in the search goes to the first row. It does not add the row that was
@@ -435,7 +435,7 @@ fn a_favorite_does_not_send_the_walk_back() {
 #[test]
 fn the_keys_try_presets() {
     let (mut harness, [_, bass, ..]) = bus_window(View::Arrangement);
-    harness.state_mut().selected_track = Some(bass);
+    harness.state_mut().selection.put_track(Some(bass));
     click_exact(&mut harness, "Preview");
     // Only the synth presets: the arpeggiator has presets of its own.
     find_in_browser(&mut harness, "arp tonal");
@@ -456,13 +456,13 @@ fn the_keys_try_presets() {
     press_key(&mut harness, Key::F, Modifiers::COMMAND);
     press_key(&mut harness, Key::A, Modifiers::COMMAND);
     type_text(&mut harness, "delay ·");
-    harness.state_mut().toast = None;
+    harness.state_mut().toasts.end();
     press_key(&mut harness, Key::Enter, Modifiers::NONE);
     frames(&mut harness, 3);
     press_key(&mut harness, Key::ArrowDown, Modifiers::NONE);
     frames(&mut harness, 5);
     assert!(shows_text(&harness, "Double-click or Enter"));
-    assert!(harness.state().toast.is_none() && name(&harness).is_none());
+    assert!(harness.state().toasts.shown().is_none() && name(&harness).is_none());
     assert_eq!(marks(&harness), []);
 }
 

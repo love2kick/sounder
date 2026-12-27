@@ -178,7 +178,7 @@ fn actions_that_need_the_detail_area_open_it() {
     };
     let at = title(&harness).center();
     click_at(&mut harness, at, Modifiers::NONE);
-    assert_eq!(harness.state().selected_track, Some(tracks[1]));
+    assert_eq!(harness.state().selection.track(), Some(tracks[1]));
     assert!(hidden(&harness), "a selection opens nothing");
     let texts = texts_in(&harness, harness.state().layout_rects.1);
     assert!(texts.iter().any(|(t, _)| t.starts_with(&name)), "{texts:?}");

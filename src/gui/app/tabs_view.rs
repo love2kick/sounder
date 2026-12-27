@@ -102,9 +102,7 @@ impl SounderApp {
     /// active tab follows its editor or device panel to another clip or
     /// channel. Save a changed tab list with the window layout.
     pub(super) fn sync_tabs(&mut self, controller: &Controller) {
-        let loads = controller.project_loads();
-        if loads != self.project_loads {
-            self.project_loads = loads;
+        if self.shown_project.follow_load(controller) {
             self.tabs.retain(|_| false);
             self.session.recent_projects = recent_buttons();
         }
@@ -190,42 +188,7 @@ impl SounderApp {
                 ui.horizontal(|ui| {
                     ui.set_height(tabs::TAB_HEIGHT);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let place = match active {
-                            ViewTab::Devices(_) | ViewTab::Patch(_) => "Device panel",
-                            ViewTab::Agent => "Global",
-                            tab => View::of(tab).map_or("Clip editor", view_name),
-                        };
-                        if ui
-                            .small_button("?")
-                            .hint("The keys of the active tab (Help window)")
-                            .clicked()
-                        {
-                            self.help.open_at(place);
-                        }
-                        let shown = self.settings.saved().show_browser;
-                        if ui
-                            .selectable_label(shown, "☰ Browser")
-                            .hint("Show or hide the browser (Ctrl+Alt+B)")
-                            .clicked()
-                        {
-                            actions.push(Action::ShowBrowser(!shown));
-                        }
-                        if active == ViewTab::Mixer {
-                            let routing = self.settings.saved().mixer_routing;
-                            if ui
-                                .selectable_label(routing, "Routing")
-                                .hint(
-                                    "Show the routing in all mixer strips: the output, the \
-                                     monitor, the inputs, the track delay, the crossfader side \
-                                     and the CPU load. An arrow at the instrument marks a strip \
-                                     with a changed routing.",
-                                )
-                                .clicked()
-                            {
-                                self.update_settings(move |s| s.mixer_routing = !routing);
-                            }
-                            mixer::width_controls(ui, &mut self.mixer);
-                        }
+                        self.tab_bar_buttons(ui, active, actions);
                         let room = ui.available_size();
                         ui.allocate_ui_with_layout(room, Layout::left_to_right(Align::Max), |ui| {
                             self.tabs.show(ui, active, plays, &labels, |tab| match tab {
@@ -243,6 +206,46 @@ impl SounderApp {
         tabs::paint_bar_line(ui, bar.response.rect);
         if let Some(tab) = bar.inner {
             self.activate_tab(controller, tab);
+        }
+    }
+
+    /// Show the buttons at the right of the tab bar, for the tab `active`.
+    fn tab_bar_buttons(&mut self, ui: &mut Ui, active: ViewTab, actions: &mut Vec<Action>) {
+        let place = match active {
+            ViewTab::Devices(_) | ViewTab::Patch(_) => "Device panel",
+            ViewTab::Agent => "Global",
+            tab => View::of(tab).map_or("Clip editor", view_name),
+        };
+        if ui
+            .small_button("?")
+            .hint("The keys of the active tab (Help window)")
+            .clicked()
+        {
+            self.help.open_at(place);
+        }
+        let shown = self.settings.saved().show_browser;
+        if ui
+            .selectable_label(shown, "☰ Browser")
+            .hint("Show or hide the browser (Ctrl+Alt+B)")
+            .clicked()
+        {
+            actions.push(Action::ShowBrowser(!shown));
+        }
+        if active == ViewTab::Mixer {
+            let routing = self.settings.saved().mixer_routing;
+            if ui
+                .selectable_label(routing, "Routing")
+                .hint(
+                    "Show the routing in all mixer strips: the output, the \
+                     monitor, the inputs, the track delay, the crossfader side \
+                     and the CPU load. An arrow at the instrument marks a strip \
+                     with a changed routing.",
+                )
+                .clicked()
+            {
+                self.update_settings(move |s| s.mixer_routing = !routing);
+            }
+            mixer::width_controls(ui, &mut self.mixer);
         }
     }
 

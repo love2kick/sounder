@@ -8,7 +8,7 @@ use super::SounderApp;
 use super::selection::track_ids;
 use super::tabs_view::View;
 use crate::browser::BrowserItem;
-use crate::controller::{Controller, Notice, NoticeKind, Place, TrySound, TryView};
+use crate::controller::{Controller, Place, TrySound, TryView};
 use crate::gui::actions::Action;
 use crate::gui::sound_chooser::SoundGoal;
 
@@ -115,10 +115,7 @@ impl SounderApp {
     ) {
         let owner = AutomationOwner::of_channel(channel);
         if let Err(text) = controller.add_automation_lane(owner, target) {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            });
+            self.add_error(text);
             return;
         }
         let project = controller.project();

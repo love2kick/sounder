@@ -127,7 +127,7 @@ fn add_instrument_in_the_arrangement_joins_the_group() {
     let row = harness.state().arrangement.row_rect(new).unwrap();
     let frame = frames_now.iter().find(|(id, _)| *id == bus).unwrap().1;
     assert!(frame.y_range().contains(row.center().y));
-    assert_eq!(harness.state().selected_track, Some(new));
+    assert_eq!(harness.state().selection.track(), Some(new));
     assert_eq!(controller(&harness).keys_track(), Some(new));
     assert_eq!(controller(&harness).armed_track(), None);
     let channel = harness.state().devices.channel();
@@ -138,11 +138,11 @@ fn add_instrument_in_the_arrangement_joins_the_group() {
     press_key(&mut harness, Key::Z, Modifiers::COMMAND);
     frames(&mut harness, 3);
     assert_eq!(order(&harness), [bus, bass, keys, voice]);
-    assert_eq!(harness.state().selected_track, Some(bass));
+    assert_eq!(harness.state().selection.track(), Some(bass));
     press_key(&mut harness, Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
     frames(&mut harness, 3);
     assert_eq!(order(&harness), [bus, bass, new, keys, voice]);
-    assert_eq!(harness.state().selected_track, Some(new));
+    assert_eq!(harness.state().selection.track(), Some(new));
 }
 
 /// The same from a header of the Session and from a strip of the mixer. The
@@ -163,7 +163,7 @@ fn add_instrument_in_the_session_and_the_mixer() {
         frames(&mut harness, 2);
         let new = choose_supernova(&mut harness);
         assert_eq!(order(&harness), [bus, bass, new, keys, voice], "{view:?}");
-        assert_eq!(harness.state().selected_track, Some(new));
+        assert_eq!(harness.state().selection.track(), Some(new));
         if view == View::Session {
             let slot = harness.state().session.selected_slot();
             assert_eq!(slot, Some((new, 1)));
@@ -229,7 +229,7 @@ fn the_track_menu_has_no_instrument_list() {
         assert!(rects_of(&harness, "Replace instrument…").is_empty());
         click_exact(&mut harness, "Show instrument");
         frames(&mut harness, 3);
-        assert_eq!(harness.state().selected_track, Some(bass));
+        assert_eq!(harness.state().selection.track(), Some(bass));
         let channel = harness.state().devices.channel();
         assert_eq!(channel, Some(ChannelTarget::Track(bass)));
     }
@@ -256,7 +256,7 @@ fn the_instrument_name_replaces_the_instrument() {
     let at = instrument_at(&harness, bass);
     click_at(&mut harness, at, Modifiers::NONE);
     frames(&mut harness, 3);
-    assert_eq!(harness.state().selected_track, Some(bass));
+    assert_eq!(harness.state().selection.track(), Some(bass));
     click_exact(&mut harness, "Replace…");
     frames(&mut harness, 2);
     let steps = controller(&harness).history_depth();

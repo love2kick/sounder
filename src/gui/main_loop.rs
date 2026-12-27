@@ -123,7 +123,7 @@ impl SounderApp {
         let result = controller.pump_plugin_windows();
         if result.space {
             // The same key press as in the main window.
-            self.menu_keys.extend(key_events(Key::Space, false, false));
+            self.keys.press(key_events(Key::Space, false, false));
         }
         (result.open, result.news || result.space)
     }

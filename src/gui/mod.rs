@@ -14,6 +14,8 @@
 //!    gives note actions.
 //! 4. Applies the actions to the controller.
 //! 5. Asks for the next frame: at 60 frames per second when something moves.
+//!
+//! The module [`app`] has the state of the window and the list of these steps.
 
 mod actions;
 mod again;

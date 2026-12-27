@@ -31,114 +31,25 @@ impl SounderApp {
         });
     }
 
-    /// Show the texts of the status bar: the device, the load, the keys, the
-    /// tool, the selection and the last message.
+    /// Show the texts of the status bar: the device, the load, the work, the keys, the tool, the
+    /// selection and the last message.
     fn status_texts(&mut self, ui: &mut Ui, controller: &mut Controller) {
-        match controller.device_info() {
-            Some(device) => {
-                // One short text: the rest is in the hover, so the bar has room.
-                let block = device
-                    .block_size
-                    .map_or_else(|| "driver block size".to_owned(), |f| format!("{f} frames"));
-                ui.label(audio_text(device.sample_rate, device.block_size))
-                    .hint_with(|| {
-                        format!(
-                            "Audio output: {} ({}) · {} Hz · {block} · {} · {} ch",
-                            device.name,
-                            device.id,
-                            device.sample_rate,
-                            device.format,
-                            device.channels
-                        )
-                    });
-            }
-            None => {
-                ui.colored_label(
-                    theme::Palette::of_ui(ui).error,
-                    "No audio output. Sounder tries again.",
-                );
-            }
-        }
+        device_text(ui, controller);
         line_light::separator(ui);
-        let load = controller.cpu_load();
-        let threads = controller.threads();
-        let text = load.status_text(threads);
-        let color =
-            engine_load::level_color(ui, load.level(Instant::now()), ui.visuals().text_color());
-        // A cell of the longest load text: the status texts after it stay in place.
-        let widest = if threads == 0 {
-            "CPU 100 %".to_owned()
-        } else {
-            format!("CPU 100 % · workers {threads} × 100 %")
-        };
-        let label = sounder_ui::cell::fixed_label(ui, &text, &widest, color);
-        label.hint_with(|| {
-            format!(
-                "The engine processing time as a part of the audio time: {} on \
-             the audio thread, peak {}. Each worker thread: {} of the audio time. \
-             The workers are idle while the audio thread can do the work alone. \
-             At 100 % on the audio thread the output has gaps.",
-                percent(load.average),
-                percent(load.peak),
-                percent(load.workers)
-            )
-        });
+        load_text(ui, controller);
         line_light::separator(ui);
         engine_load::underruns(ui, controller, &mut self.engine_load);
-        let pending = controller.pending_imports();
-        if pending > 0 {
-            line_light::separator(ui);
-            status_spinner(ui);
-            ui.label(format!("Loading {pending} file(s)…"));
-        }
-        if let Some(progress) = controller.render_progress() {
-            line_light::separator(ui);
-            status_spinner(ui);
-            ui.label(format!(
-                "{} tracks: {} of {} done, {} at a time",
-                progress.verb, progress.done, progress.total, progress.running
-            ))
-            .hint(
-                "Sounder renders the tracks into audio, more than one at a time. Each \
-                 render plays only the track and the tracks that feed it. You can play \
-                 and edit meanwhile.",
-            );
-        }
-        let renders = controller.warp_renders_pending();
-        if renders > 0 {
-            line_light::separator(ui);
-            status_spinner(ui);
-            let playing = controller.warp_renders_playing();
-            let text = if playing > 0 && playing < renders {
-                format!("Render… {playing} playing, {} more", renders - playing)
-            } else {
-                format!("Render… {renders}")
-            };
-            ui.label(text).hint(
-                "Sounder renders warped clips for the new tempo or settings, the clips \
-                 that play first. Until a render is ready, the clip stretches its old \
-                 render: it stays on the grid and keeps its pitch.",
-            );
-        }
-        if let Some(progress) = controller.export_progress() {
-            line_light::separator(ui);
-            status_spinner(ui);
-            let text = format!("Export {:.0} %", progress * 100.0);
-            sounder_ui::cell::fixed_label(ui, &text, "Export 100 %", ui.visuals().text_color());
-        }
-        if controller.plugin_scan_running() {
-            line_light::separator(ui);
-            status_spinner(ui);
-            ui.label(plugin_scan_text(controller.plugin_scan_progress()))
-                .hint(
-                    "Sounder scans the plugin folders in the background. Each plugin file \
-                     loads in its own process. A plugin of the project that is not in the \
-                     last scan loads when the scan ends.",
-                );
-        }
+        file_work_texts(ui, controller);
+        engine_work_texts(ui, controller);
         distortion_panel::solo_status(ui, controller);
         compressor_panel::listen_status(ui, controller);
         line_light::separator(ui);
+        self.keys_switch(ui, controller);
+        self.end_texts(ui, controller);
+    }
+
+    /// Show what the keys play. A click turns them on or off.
+    fn keys_switch(&mut self, ui: &mut Ui, controller: &mut Controller) {
         let live = controller.live_tracks();
         let target = live
             .first()
@@ -174,12 +85,17 @@ impl SounderApp {
             {
                 controller.set_keys_pinned(pinned);
                 // Free keys go to the selected track at once.
-                if let Some(track) = self.selected_track.filter(|_| !pinned) {
+                if let Some(track) = self.selection.track().filter(|_| !pinned) {
                     let _ = controller.set_keys_track(track);
                 }
                 ui.close();
             }
         });
+    }
+
+    /// Show the texts that end at the buttons: the edit keys or a note, the tool, the selection
+    /// and the last message.
+    fn end_texts(&mut self, ui: &mut Ui, controller: &Controller) {
         let now = ui.input(|input| input.time);
         self.status_note = self.status_note.take().filter(|note| note.until > now);
         // A note takes the place of the texts at the end: a window of a usual width
@@ -250,7 +166,7 @@ impl SounderApp {
         }
         self.agents.status(ui);
         if ui.button("Messages").clicked() {
-            self.show_log = !self.show_log;
+            self.windows.messages = !self.windows.messages;
         }
         let show_info = self.settings.saved().show_info;
         if ui
@@ -261,21 +177,21 @@ impl SounderApp {
             self.update_settings(move |s| s.show_info = !show_info);
         }
         if ui
-            .selectable_label(self.show_history, "History")
+            .selectable_label(self.windows.history, "History")
             .hint("The undo history: go back to an earlier state (Ctrl+H)")
             .clicked()
         {
-            self.show_history = !self.show_history;
+            self.windows.history = !self.windows.history;
         }
         let mapping =
             controller.learn_waiting().is_some() || controller.key_learn_waiting().is_some();
         let label = if mapping { "Mappings …" } else { "Mappings" };
         if ui
-            .selectable_label(self.show_mappings, label)
+            .selectable_label(self.windows.mappings, label)
             .hint("All MIDI connections and key mappings (Ctrl+Shift+M)")
             .clicked()
         {
-            self.show_mappings = !self.show_mappings;
+            self.windows.mappings = !self.windows.mappings;
         }
         if ui
             .button("Commands")
@@ -284,6 +200,116 @@ impl SounderApp {
         {
             self.palette.toggle();
         }
+    }
+}
+
+/// Show the audio device, or the error that there is none.
+fn device_text(ui: &mut Ui, controller: &Controller) {
+    match controller.device_info() {
+        Some(device) => {
+            // One short text: the rest is in the hover, so the bar has room.
+            let block = device
+                .block_size
+                .map_or_else(|| "driver block size".to_owned(), |f| format!("{f} frames"));
+            ui.label(audio_text(device.sample_rate, device.block_size))
+                .hint_with(|| {
+                    format!(
+                        "Audio output: {} ({}) · {} Hz · {block} · {} · {} ch",
+                        device.name, device.id, device.sample_rate, device.format, device.channels
+                    )
+                });
+        }
+        None => {
+            ui.colored_label(
+                theme::Palette::of_ui(ui).error,
+                "No audio output. Sounder tries again.",
+            );
+        }
+    }
+}
+
+/// Show the load of the engine.
+fn load_text(ui: &mut Ui, controller: &Controller) {
+    let load = controller.cpu_load();
+    let threads = controller.threads();
+    let text = load.status_text(threads);
+    let color = engine_load::level_color(ui, load.level(Instant::now()), ui.visuals().text_color());
+    // A cell of the longest load text: the status texts after it stay in place.
+    let widest = if threads == 0 {
+        "CPU 100 %".to_owned()
+    } else {
+        format!("CPU 100 % · workers {threads} × 100 %")
+    };
+    let label = sounder_ui::cell::fixed_label(ui, &text, &widest, color);
+    label.hint_with(|| {
+        format!(
+            "The engine processing time as a part of the audio time: {} on \
+         the audio thread, peak {}. Each worker thread: {} of the audio time. \
+         The workers are idle while the audio thread can do the work alone. \
+         At 100 % on the audio thread the output has gaps.",
+            percent(load.average),
+            percent(load.peak),
+            percent(load.workers)
+        )
+    });
+}
+
+/// Show the files that load and the tracks that render into audio.
+fn file_work_texts(ui: &mut Ui, controller: &Controller) {
+    let pending = controller.pending_imports();
+    if pending > 0 {
+        line_light::separator(ui);
+        status_spinner(ui);
+        ui.label(format!("Loading {pending} file(s)…"));
+    }
+    if let Some(progress) = controller.render_progress() {
+        line_light::separator(ui);
+        status_spinner(ui);
+        ui.label(format!(
+            "{} tracks: {} of {} done, {} at a time",
+            progress.verb, progress.done, progress.total, progress.running
+        ))
+        .hint(
+            "Sounder renders the tracks into audio, more than one at a time. Each \
+             render plays only the track and the tracks that feed it. You can play \
+             and edit meanwhile.",
+        );
+    }
+}
+
+/// Show the warp renders, the export and the plugin scan.
+fn engine_work_texts(ui: &mut Ui, controller: &Controller) {
+    let renders = controller.warp_renders_pending();
+    if renders > 0 {
+        line_light::separator(ui);
+        status_spinner(ui);
+        let playing = controller.warp_renders_playing();
+        let text = if playing > 0 && playing < renders {
+            format!("Render… {playing} playing, {} more", renders - playing)
+        } else {
+            format!("Render… {renders}")
+        };
+        ui.label(text).hint(
+            "Sounder renders warped clips for the new tempo or settings, the clips \
+             that play first. Until a render is ready, the clip stretches its old \
+             render: it stays on the grid and keeps its pitch.",
+        );
+    }
+    if let Some(progress) = controller.export_progress() {
+        line_light::separator(ui);
+        status_spinner(ui);
+        let text = format!("Export {:.0} %", progress * 100.0);
+        sounder_ui::cell::fixed_label(ui, &text, "Export 100 %", ui.visuals().text_color());
+    }
+    if controller.plugin_scan_running() {
+        line_light::separator(ui);
+        status_spinner(ui);
+        ui.label(plugin_scan_text(controller.plugin_scan_progress()))
+            .hint(
+                "Sounder scans the plugin folders in the background. Each plugin file \
+                 loads in its own process. A plugin of the project that is not in the \
+                 last scan loads when the scan ends.",
+            );
     }
 }
 

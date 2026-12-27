@@ -26,7 +26,7 @@ const SLACK: usize = 50;
 const FUNCTION_LIMIT: usize = 150;
 
 /// The number of functions over [`FUNCTION_LIMIT`]. It only gets smaller.
-const LONG_FUNCTIONS: usize = 53;
+const LONG_FUNCTIONS: usize = 50;
 
 /// The reason of a file that waits for its split.
 const TO_SPLIT: &str = "not split yet";
@@ -63,7 +63,6 @@ const LARGE_FILES: &[(&str, usize, &str)] = &[
     ("src/controller/project.rs", 1066, TO_SPLIT),
     ("src/controller/timeline.rs", 1408, TO_SPLIT),
     ("src/gui/actions.rs", 1405, TO_SPLIT),
-    ("src/gui/app.rs", 1587, TO_SPLIT),
     ("src/gui/arrangement.rs", 4138, TO_SPLIT),
     ("src/gui/browser.rs", 1425, TO_SPLIT),
     ("src/gui/clip_editor.rs", 3251, TO_SPLIT),

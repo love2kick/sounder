@@ -52,7 +52,7 @@ fn an_added_plugin_opens_its_window_and_the_button_opens_it_again() {
         wait_for(&mut harness, "the window after the click", |h| {
             controller(h).plugin_window_open(owner)
         });
-        let toast = harness.state_mut().toast.take();
+        let toast = harness.state_mut().toasts.take();
         assert!(toast.is_none(), "{:?}", toast.map(|t| t.text));
         // The next plugin is alone in the device panel.
         controller_mut(&mut harness).remove_device(device).unwrap();

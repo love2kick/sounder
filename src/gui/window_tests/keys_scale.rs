@@ -20,7 +20,7 @@ fn minor_window(view: View) -> (Window, TrackId) {
     let (mut harness, [_, bass, ..]) = bus_window(view);
     controller_mut(&mut harness).set_project_scale(Some(A_MINOR));
     harness.input_mut().focused = true;
-    harness.state_mut().selected_track = Some(bass);
+    harness.state_mut().selection.put_track(Some(bass));
     controller_mut(&mut harness).set_keys_track(bass).unwrap();
     frames(&mut harness, 2);
     (harness, bass)
@@ -151,7 +151,7 @@ fn the_command_list_and_the_midi_window_have_the_switch() {
     press_key(&mut harness, Key::Enter, Modifiers::NONE);
     frames(&mut harness, 2);
     assert!(in_scale(&harness));
-    harness.state_mut().show_midi = true;
+    harness.state_mut().windows.midi = true;
     frames(&mut harness, 3);
     assert!(shows_text(&harness, "Note of the A key: A3"));
     click_label(&mut harness, "Keys in scale");

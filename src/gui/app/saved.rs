@@ -27,10 +27,7 @@ impl SounderApp {
     pub(super) fn save_browser(&mut self) {
         let result = self.settings.update(|s| self.browser.save(s));
         if let Err(text) = result {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            });
+            self.add_error(text);
         }
     }
 
@@ -58,10 +55,7 @@ impl SounderApp {
         change: impl Fn(&mut crate::settings::Settings),
     ) {
         if let Err(text) = self.settings.update(change) {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            });
+            self.add_error(text);
         }
     }
 

@@ -81,7 +81,7 @@ fn a_toast_covers_no_panel() {
             let close = close.expect("the close button is in the toast").center();
             click_at(&mut harness, close, Modifiers::NONE);
             assert!(
-                harness.state().toast.is_none(),
+                harness.state().toasts.shown().is_none(),
                 "the click closes the toast"
             );
         }
@@ -110,7 +110,7 @@ fn a_toast_of_a_click_stays_in_the_view() {
     ] {
         let now = harness.ctx.input(|input| input.time);
         let widget = Rect::from_center_size(at, Vec2::splat(20.0));
-        harness.state_mut().last_click = Some((widget, now));
+        harness.state_mut().toasts.put_click(widget, now);
         let toast = missing_file(&mut harness);
         assert!(view.contains_rect(toast), "{at}: {toast:?} {view:?}");
         let gap = if near_top {
@@ -119,7 +119,7 @@ fn a_toast_of_a_click_stays_in_the_view() {
             view.bottom() - toast.bottom()
         };
         assert!(gap < 10.0, "{at}: {toast:?} {view:?}");
-        harness.state_mut().toast = None;
+        harness.state_mut().toasts.end();
     }
 }
 

@@ -214,7 +214,7 @@ fn a_click_on_a_header_shows_the_knob() {
         frames(&mut harness, 5);
         assert!(knob_link::lit(&harness.ctx, learn), "lane {lane}");
         let app = harness.state();
-        assert_eq!(app.selected_track, Some(t.track));
+        assert_eq!(app.selection.track(), Some(t.track));
         assert_eq!(app.view, View::Arrangement);
     }
     assert!(!controller(&harness).is_collapsed(folded));

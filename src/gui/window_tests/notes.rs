@@ -165,7 +165,7 @@ fn the_keys_of_the_window_do_all_with_the_notes() {
 
     // Enter goes to the bar and the track.
     key(&mut harness, Key::Enter);
-    assert_eq!(harness.state().selected_track, Some(second));
+    assert_eq!(harness.state().selection.track(), Some(second));
     assert_eq!(harness.state().arrangement.start_marker(), 3840.0 * 4.0);
     assert_eq!(harness.state().shown_view(), Some(View::Arrangement));
 
@@ -239,7 +239,7 @@ fn clicks_set_notes_to_done_and_the_field_adds_some() {
     assert_eq!(notes(&harness), ["one", "three", "two"]);
     let name = controller(&harness).project().tracks()[1].name.clone();
     click_exact(&mut harness, &format!("bar 5 · {name}"));
-    assert_eq!(harness.state().selected_track, Some(second));
+    assert_eq!(harness.state().selection.track(), Some(second));
     let row = rects_of(&harness, "three")[0].center();
     double_click(&mut harness, row);
     frames(&mut harness, 2);

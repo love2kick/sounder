@@ -513,13 +513,13 @@ fn delete_of_a_selection_in_the_arrangement_keeps_the_selected_track() {
     let clip = controller(&harness).project().track(b).unwrap().clips[0].id;
     let to = timeline_clip(&harness, clip).center();
     drag(&mut harness, from, to);
-    harness.state_mut().selected_track = Some(b);
+    harness.state_mut().selection.put_track(Some(b));
     press_key(&mut harness, Key::Delete, Modifiers::NONE);
     assert_eq!(tracks(&harness), [a, b]);
 
     let section = controller(&harness).sections()[0].clone();
     let at = harness.state().arrangement.section_rect(&section).center();
-    harness.state_mut().selected_track = Some(b);
+    harness.state_mut().selection.put_track(Some(b));
     click_at(&mut harness, at, Modifiers::NONE);
     press_key(&mut harness, Key::Delete, Modifiers::NONE);
     assert_eq!(controller(&harness).sections().len(), 1);

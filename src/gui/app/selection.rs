@@ -50,7 +50,7 @@ impl SounderApp {
     /// Show the track of `clip` in the Devices tab when no track is selected,
     /// so that the Clip tab and the Devices tab show the same track.
     pub(super) fn follow_clip_track(&mut self, controller: &Controller, clip: ClipRef) {
-        if self.selected_track.is_some() {
+        if self.selection.track().is_some() {
             return;
         }
         let track = match clip {
@@ -58,7 +58,7 @@ impl SounderApp {
             ClipRef::Timeline(id) => controller.project().clip(id).map(|(track, _)| track),
         };
         if let Some(track) = track {
-            self.selected_bus = None;
+            self.selection.leave_bus();
             self.devices.show_channel(ChannelTarget::Track(track));
         }
     }
@@ -68,20 +68,20 @@ impl SounderApp {
     /// once. A new project with many tracks selects nothing.
     pub(super) fn follow_new_tracks(&mut self, controller: &mut Controller) {
         let mut ids = track_ids(controller);
-        let kept = self.known_tracks.iter().any(|id| ids.contains(id));
+        let kept = self.selection.known().iter().any(|id| ids.contains(id));
         // The track of a try is selected when the person keeps it.
         let tried = controller.trying().filter(|t| t.adds()).map(|t| t.track());
         ids.retain(|id| Some(*id) != tried);
         let new: Vec<TrackId> = ids
             .iter()
             .copied()
-            .filter(|id| !self.known_tracks.contains(id))
+            .filter(|id| !self.selection.known().contains(id))
             .collect();
         if let Some(&track) = new.last()
             && (kept || new.len() == 1)
         {
             self.select_with_keys(controller, track);
-            if self.added.iter().any(|(id, _)| *id == track) {
+            if self.selection.is_added(track) {
                 // The person goes on at the same time and in the same scene.
                 self.arrangement.follow_track(track);
                 self.session.follow_track(track);
@@ -99,7 +99,7 @@ impl SounderApp {
                 self.show_detail(DetailTab::Devices);
             }
         }
-        self.known_tracks = ids;
+        self.selection.set_known(ids);
     }
 
     /// Remember the new track of an edit that came after the tracks `before`, and
@@ -112,10 +112,7 @@ impl SounderApp {
     ) {
         let mut tracks = controller.project().tracks().iter().map(|t| t.id);
         if let Some(new) = tracks.find(|id| !before.contains(id)) {
-            let start = start.or(self.selected_track);
-            // The ID of a track that an undo took away can come again.
-            self.added.retain(|(id, _)| *id != new);
-            self.added.push((new, start));
+            self.selection.note_added(new, start);
         }
     }
 
@@ -168,7 +165,7 @@ impl SounderApp {
         let (track, found, none) = if let Some((track, clip)) = place {
             let found = again::clip_beside(controller, track, clip.start(), next);
             (track, found, format!("No {word} clip"))
-        } else if let Some(track) = self.selected_track {
+        } else if let Some(track) = self.selection.track() {
             let position = controller.settings().position;
             let model = controller.project().track(track);
             let clip = model.and_then(|t| t.clips.iter().find(|c| c.start() >= position));
@@ -199,11 +196,10 @@ impl SounderApp {
         if let Some(&back) = now.iter().rfind(|id| !before.contains(id)) {
             self.arrangement.reveal_track(back);
         }
-        let Some(selected) = self.selected_track.filter(|id| !exists(id)) else {
+        let Some(selected) = self.selection.track().filter(|id| !exists(id)) else {
             return;
         };
-        let start = self.added.iter().find(|(id, _)| *id == selected);
-        if let Some(start) = start.and_then(|(_, start)| *start).filter(exists) {
+        if let Some(start) = self.selection.start_of(selected).filter(exists) {
             self.select_with_keys(controller, start);
             self.arrangement.follow_track(start);
             self.session.follow_track(start);
@@ -227,13 +223,13 @@ impl SounderApp {
         let _ = controller.set_keys_track(track);
     }
 
-    /// Select a track: the Delete key and the device panel use it, and the Session view scrolls to it.
+    /// Select a track: the Delete key and the device panel use it, and the Session view
+    /// scrolls to it.
     pub(in crate::gui) fn select_track(&mut self, track: TrackId) {
-        if self.selected_track != Some(track) {
+        if self.selection.track() != Some(track) {
             self.session.scroll_to(track);
         }
-        self.selected_track = Some(track);
-        self.selected_bus = None;
+        self.selection.select_track(track);
         self.arrangement.select_track(Some(track));
         self.devices.show_channel(ChannelTarget::Track(track));
     }
@@ -246,16 +242,14 @@ impl SounderApp {
             self.select_with_keys(controller, track);
             return;
         }
-        self.selected_track = None;
-        self.selected_bus = Some(target);
+        self.selection.select_bus(target);
         self.arrangement.select_track(None);
         self.devices.show_channel(target);
     }
 
     /// Give the selected channel: a track, a return track or the master.
     pub(in crate::gui) fn selected_channel(&self) -> Option<ChannelTarget> {
-        self.selected_bus
-            .or_else(|| self.selected_track.map(ChannelTarget::Track))
+        self.selection.channel()
     }
 
     /// Tell if the Delete key removes the selected track in this frame.
@@ -271,7 +265,7 @@ impl SounderApp {
             None => false,
         };
         view_allows
-            && self.rename.is_none()
+            && !self.rename.is_open()
             && !ctx.egui_wants_keyboard_input()
             && ctx.input(|input| input.key_pressed(Key::Delete))
     }

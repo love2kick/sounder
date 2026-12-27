@@ -372,13 +372,13 @@ fn the_view_of_each_project_comes_back() {
 
     let mut harness = window();
     let views = || ProjectViews::at(dir.join("views.ron"));
-    harness.state_mut().views = views();
+    harness.state_mut().shown_project.set_views(views());
     let open = |harness: &mut Harness<'static, SounderApp>, path: &std::path::Path| {
         controller_mut(harness).open_project(path).unwrap();
         frames(harness, 3);
     };
     open(&mut harness, &paths[0]);
-    assert_eq!(harness.state().selected_track, None);
+    assert_eq!(harness.state().selection.track(), None);
     harness.state_mut().view = View::Arrangement;
     frames(&mut harness, 2);
     let full = harness.state().arrangement.view_place();
@@ -403,7 +403,7 @@ fn the_view_of_each_project_comes_back() {
     frames(&mut harness, 2);
 
     open(&mut harness, &paths[1]);
-    assert_eq!(harness.state().selected_track, None);
+    assert_eq!(harness.state().selection.track(), None);
     harness.state_mut().view = View::Mixer;
     harness.state_mut().show_detail(DetailTab::Devices);
     harness.state_mut().set_panel_height(&ctx, 520.0);
@@ -413,7 +413,7 @@ fn the_view_of_each_project_comes_back() {
     let state = harness.state();
     assert_eq!(state.view, View::Arrangement);
     assert_eq!(state.arrangement.view_place(), place);
-    assert_eq!(state.selected_track, Some(tracks[1]));
+    assert_eq!(state.selection.track(), Some(tracks[1]));
     assert_eq!(state.settings.saved().detail_tab, DetailTab::Clip);
     assert_eq!(state.detail_state().height, 240.0);
     assert!((state.layout_rects.1.height() - 240.0).abs() < 2.0);
@@ -427,7 +427,7 @@ fn the_view_of_each_project_comes_back() {
     assert_eq!(views().get(&paths[0]).unwrap().zoom, 40.0);
 
     let mut harness = window();
-    harness.state_mut().views = views();
+    harness.state_mut().shown_project.set_views(views());
     let broken = ProjectView {
         zoom: f32::NAN,
         scroll: f64::INFINITY,
@@ -440,7 +440,7 @@ fn the_view_of_each_project_comes_back() {
     views().set(&paths[1], broken);
     open(&mut harness, &paths[1]);
     let state = harness.state();
-    assert_eq!((state.view, state.selected_track), (View::Session, None));
+    assert_eq!((state.view, state.selection.track()), (View::Session, None));
     assert_eq!(state.active_tab(), ViewTab::Session);
     let (zoom, scroll, tracks) = state.arrangement.view_place();
     assert!(zoom.is_finite() && scroll.is_finite() && tracks.is_finite());

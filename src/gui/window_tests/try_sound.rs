@@ -11,7 +11,7 @@ const TRY_KEYS: &str = "A to L: play notes";
 
 /// Open "Add instrument" with the keys, after the selected track.
 fn open_chooser(harness: &mut Window, after: TrackId) {
-    harness.state_mut().selected_track = Some(after);
+    harness.state_mut().selection.put_track(Some(after));
     frames(harness, 2);
     press_key(harness, Key::I, Modifiers::COMMAND | Modifiers::ALT);
     frames(harness, 2);
@@ -63,7 +63,7 @@ fn space_tries_a_sound_and_esc_takes_it_back() {
     assert!(shows_text(&harness, "Trying: Supernova"));
     assert!(shows_text(&harness, TRY_KEYS));
     // The selection waits for the choice.
-    assert_eq!(harness.state().selected_track, Some(bass));
+    assert_eq!(harness.state().selection.track(), Some(bass));
     assert_eq!(depth(&harness), steps);
     // A letter plays the sound and does not go into the search.
     let sent = count(&harness, "TrackNote");
@@ -78,7 +78,7 @@ fn space_tries_a_sound_and_esc_takes_it_back() {
     assert_eq!(order(&harness), tracks);
     assert_eq!(depth(&harness), steps);
     assert_eq!(text(&harness), before);
-    assert_eq!(harness.state().selected_track, Some(bass));
+    assert_eq!(harness.state().selection.track(), Some(bass));
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn enter_keeps_the_sound_as_one_step_and_selects_its_track() {
     let new = newest(&harness);
     assert_eq!(order(&harness), [bus, bass, new, keys, voice]);
     assert_eq!(depth(&harness), steps + 1);
-    assert_eq!(harness.state().selected_track, Some(new));
+    assert_eq!(harness.state().selection.track(), Some(new));
     press_key(&mut harness, Key::Z, Modifiers::COMMAND);
     frames(&mut harness, 3);
     assert_eq!(order(&harness), [bus, bass, keys, voice]);
@@ -206,7 +206,7 @@ const ARPS: [&str; 5] = ["Arp acid", "Arp blip", "Arp glass", "Arp pulse", "Arp 
 #[test]
 fn five_previews_in_the_browser_then_esc_or_enter() {
     let (mut harness, [_, bass, ..]) = bus_window(View::Arrangement);
-    harness.state_mut().selected_track = Some(bass);
+    harness.state_mut().selection.put_track(Some(bass));
     frames(&mut harness, 2);
     let (before, steps) = (text(&harness), depth(&harness));
     click_exact(&mut harness, "Preview");
@@ -252,7 +252,7 @@ fn five_previews_in_the_browser_then_esc_or_enter() {
 #[test]
 fn a_hidden_browser_ends_the_preview() {
     let (mut harness, [_, bass, ..]) = bus_window(View::Arrangement);
-    harness.state_mut().selected_track = Some(bass);
+    harness.state_mut().selection.put_track(Some(bass));
     frames(&mut harness, 2);
     let before = text(&harness);
     click_exact(&mut harness, "Preview");

@@ -149,7 +149,7 @@ fn a_click_selects_each_kind_of_channel() {
             assert!(!marked, "no text is marked");
         }
     }
-    assert_eq!(harness.state().selected_track, None);
+    assert_eq!(harness.state().selection.track(), None);
     assert_eq!(keys(&harness), Some(kick), "an own track keeps the keys");
     for target in [ChannelTarget::Master, ChannelTarget::Return(reverb)] {
         let at = name_rect(&harness, target).center();

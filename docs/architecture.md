@@ -1121,7 +1121,7 @@ and panics. `assets/macos/Info.plist` declares the file type.
   (`theme::visuals`). Each accent gets the luminance of the blue color that it
   replaces, so it keeps its contrast. Blue changes nothing.
 - `Settings::line_light` moves the lines between the parts of the window with the
-  music (`src/gui/line_light.rs`). In each frame, `SounderApp::move_lines` asks
+  music (`src/gui/line_light.rs`). In each frame, `Meters::move_lines` (`src/gui/app/meters.rs`) asks
   `Controller::heard` for the audible position: the last block that the output
   plays now (block time + output latency), its tempo and its time signature.
   `LightShow::update` calculates the brightness from this position, not from the
@@ -1293,8 +1293,8 @@ and panics. `assets/macos/Info.plist` declares the file type.
   selected strip, stays at its place. `MixerUi::follow` scrolls to a new selection that
   does not come from a click in the mixer. `Rows` has two sets of row heights: for a
   normal and for a low area.
-- `SounderApp::selected_channel` is the selected channel: `selected_track`, or
-  `selected_bus` for a return track or the master. With a bus, no track is selected:
+- `TrackSelection` (`src/gui/app/track_selection.rs`) has the selected channel: `track`, or
+  `bus` for a return track or the master. With a bus, no track is selected:
   Delete removes nothing. The project view saves only a track. The keys of the mixer
   work only while `edit_key_owner` gives the mixer.
 - The step view (`src/gui/drums.rs`) shows one page of a clip (`Pages`). A step
@@ -2457,6 +2457,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
 | `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
+| `src/gui/app.rs`      | The state of the window (`SounderApp`) and the list of the steps of a frame (`ui`) |
+| `src/gui/app/`        | The parts of the window application. Steps of a frame: `steps.rs` (follow the engine, the agents, the project), `input.rs` (keys, piano, focus), `panels.rs` (bars, browser, view), `file_drop.rs` (drags and files), `overlays.rs` (windows over the panels), `window_actions.rs` with `window_actions/` (the actions), `frame_times.rs` (next frame). `frame.rs`: what the steps share. State: `track_selection.rs`, `toasts.rs`, `dialogs.rs` with `dialog_files.rs`, `windows.rs`, `rename_window.rs`, `song_window.rs`, `whats_new.rs`, `startup.rs`, `meters.rs`, `key_queue.rs`. Functions by subject: `selection.rs`, `edits.rs`, `edit_keys.rs`, `shortcut_keys.rs`, `playing.rs`, `changes.rs`, `choosers.rs`, `file_flow.rs`, `main_menus.rs`, `saved.rs`, `status_bar.rs`, `tabs_view.rs` |
+| `src/gui/text.rs`     | The label fonts and the width of a button     |
 | `src/console.rs`      | Console command parser                        |
 | `src/console_app.rs`  | Console mode: command loop and output         |
 | `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), companion mode (`companion.rs`), synth tools (`synth.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |

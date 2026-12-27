@@ -41,29 +41,13 @@ impl SounderApp {
             Shortcut::AutomationWrite => {
                 actions.push(Action::AutomationWrite(!controller.automation_write()));
             }
-            Shortcut::AddAutomation => match self.selected_channel() {
-                Some(channel) => actions.push(Action::ChooseAutomation(channel)),
-                None => self.add_notice(Notice {
-                    kind: NoticeKind::Info,
-                    text: "Select a track first (click its header), then add the automation."
-                        .into(),
-                }),
-            },
+            Shortcut::AddAutomation => self.add_automation(actions),
             Shortcut::Metronome => actions.push(Action::Metronome(!settings.metronome)),
             Shortcut::Loop => actions.push(Action::LoopEnabled(!settings.loop_enabled)),
-            Shortcut::LoopThis => match self.loop_this(controller) {
-                Ok((start, end)) => actions.push(Action::LoopTicks(start, end)),
-                Err(text) => self.add_notice(Notice {
-                    kind: NoticeKind::Info,
-                    text,
-                }),
-            },
+            Shortcut::LoopThis => self.loop_selection(controller, actions),
             Shortcut::NextView => self.activate_tab(controller, self.view.next().tab()),
-            Shortcut::NextTab | Shortcut::PreviousTab => {
-                let step = if shortcut == Shortcut::NextTab { 1 } else { -1 };
-                let tab = self.tabs.next(self.active_tab(), step);
-                self.activate_tab(controller, tab);
-            }
+            Shortcut::NextTab => self.step_tab(controller, 1),
+            Shortcut::PreviousTab => self.step_tab(controller, -1),
             Shortcut::Tab(number) => {
                 if let Some(tab) = self.tabs.nth(usize::from(number)) {
                     self.activate_tab(controller, tab);
@@ -79,30 +63,14 @@ impl SounderApp {
                 self.editor.set_focus(true);
             }
             Shortcut::DevicesTab => self.show_detail(DetailTab::Devices),
-            Shortcut::ClipSettings => {
-                // The clip editor shows the selected clip: a click selects it.
-                if let Some(id) = self.arrangement.selected_clip()
-                    && self.shown_view() == Some(View::Arrangement)
-                {
-                    self.editor.open(ClipRef::Timeline(id));
-                }
-                self.show_detail(DetailTab::Clip);
-            }
-            Shortcut::NextDetailTab => {
-                self.next_detail_tab();
-            }
+            Shortcut::ClipSettings => self.show_clip_settings(),
+            Shortcut::NextDetailTab => self.next_detail_tab(),
             Shortcut::DetailArea => {
                 let hidden = self.detail_state().hidden;
                 self.set_detail_hidden(!hidden);
             }
             Shortcut::KeyboardPiano => self.keyboard.enabled = !self.keyboard.enabled,
-            Shortcut::KeysInScale => match controller.keys_scale() {
-                Ok(_) => self.update_settings(|s| s.keys_in_scale = !s.keys_in_scale),
-                Err(reason) => self.add_notice(Notice {
-                    kind: NoticeKind::Info,
-                    text: reason.into(),
-                }),
-            },
+            Shortcut::KeysInScale => self.toggle_keys_in_scale(controller),
             Shortcut::Undo => actions.push(Action::Undo),
             Shortcut::Redo => actions.push(Action::Redo),
             Shortcut::New => *file_request = Some(FileRequest::New),
@@ -112,13 +80,13 @@ impl SounderApp {
             Shortcut::Export => *file_request = Some(FileRequest::ExportWindow),
             Shortcut::LoadFiles => actions.push(Action::OpenFileDialog),
             Shortcut::AddAudioTrack => {
-                actions.push(Action::AddTrack(NewTrack::Audio, self.selected_track));
+                actions.push(Action::AddTrack(NewTrack::Audio, self.selection.track()));
             }
             Shortcut::AddSynthTrack => {
-                actions.push(Action::AddDefaultMidiTrack(self.selected_track));
+                actions.push(Action::AddDefaultMidiTrack(self.selection.track()));
             }
             Shortcut::AddInstrument => {
-                let goal = SoundGoal::Add(self.selected_track);
+                let goal = SoundGoal::Add(self.selection.track());
                 actions.push(Action::ChooseSound(goal));
             }
             Shortcut::AddReturn => actions.push(Action::AddReturn),
@@ -159,8 +127,8 @@ impl SounderApp {
                 let show = !self.settings.saved().show_info;
                 self.update_settings(move |s| s.show_info = show);
             }
-            Shortcut::Mappings => self.show_mappings = !self.show_mappings,
-            Shortcut::History => self.show_history = !self.show_history,
+            Shortcut::Mappings => self.windows.mappings = !self.windows.mappings,
+            Shortcut::History => self.windows.history = !self.windows.history,
             Shortcut::ParkNote => self.notes.park(ctx, self.work_place(controller)),
             Shortcut::Notes => self.notes.open = !self.notes.open,
             Shortcut::Dim => actions.push(Action::Listen(MonitorAction::Dim(!controller.dim()))),
@@ -171,18 +139,71 @@ impl SounderApp {
                 let on = !controller.hears_reference();
                 actions.push(Action::Listen(MonitorAction::Reference(on)));
             }
-            Shortcut::AgentPanel => {
-                if self.tabs.contains(ViewTab::Agent) {
-                    self.activate_tab(controller, ViewTab::Agent);
-                } else {
-                    self.agents.show_panel = !self.agents.show_panel;
-                }
-            }
+            Shortcut::AgentPanel => self.show_agent_panel(controller),
             Shortcut::FullScreen => window_state::toggle_fullscreen(ctx),
             Shortcut::LineLight => self.toggle_line_light(ctx),
             Shortcut::InterfaceLarger => self.set_zoom(ctx, |zoom| zoom + ZOOM_STEP),
             Shortcut::InterfaceSmaller => self.set_zoom(ctx, |zoom| zoom - ZOOM_STEP),
             Shortcut::InterfaceReset => self.set_zoom(ctx, |_| 1.0),
+        }
+    }
+
+    /// Choose an automation for the selected channel, or tell that there is none.
+    fn add_automation(&mut self, actions: &mut Vec<Action>) {
+        match self.selected_channel() {
+            Some(channel) => actions.push(Action::ChooseAutomation(channel)),
+            None => self.add_notice(Notice {
+                kind: NoticeKind::Info,
+                text: "Select a track first (click its header), then add the automation.".into(),
+            }),
+        }
+    }
+
+    /// Loop the selection, or tell why it cannot loop.
+    fn loop_selection(&mut self, controller: &Controller, actions: &mut Vec<Action>) {
+        match self.loop_this(controller) {
+            Ok((start, end)) => actions.push(Action::LoopTicks(start, end)),
+            Err(text) => self.add_notice(Notice {
+                kind: NoticeKind::Info,
+                text,
+            }),
+        }
+    }
+
+    /// Show the tab `step` places after the active one.
+    fn step_tab(&mut self, controller: &Controller, step: isize) {
+        let tab = self.tabs.next(self.active_tab(), step);
+        self.activate_tab(controller, tab);
+    }
+
+    /// Show the settings of the selected clip.
+    fn show_clip_settings(&mut self) {
+        // The clip editor shows the selected clip: a click selects it.
+        if let Some(id) = self.arrangement.selected_clip()
+            && self.shown_view() == Some(View::Arrangement)
+        {
+            self.editor.open(ClipRef::Timeline(id));
+        }
+        self.show_detail(DetailTab::Clip);
+    }
+
+    /// Turn "Keys in scale" on or off, or tell why the project has no scale for it.
+    fn toggle_keys_in_scale(&mut self, controller: &Controller) {
+        match controller.keys_scale() {
+            Ok(_) => self.update_settings(|s| s.keys_in_scale = !s.keys_in_scale),
+            Err(reason) => self.add_notice(Notice {
+                kind: NoticeKind::Info,
+                text: reason.into(),
+            }),
+        }
+    }
+
+    /// Show the agent tab if it is open, else show or hide the agent panel.
+    fn show_agent_panel(&mut self, controller: &Controller) {
+        if self.tabs.contains(ViewTab::Agent) {
+            self.activate_tab(controller, ViewTab::Agent);
+        } else {
+            self.agents.show_panel = !self.agents.show_panel;
         }
     }
 }

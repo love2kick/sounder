@@ -8,7 +8,7 @@ use super::SounderApp;
 use super::dialogs::DialogTarget;
 use crate::controller::{Controller, Notice, NoticeKind};
 use crate::gui::file;
-use crate::gui::file::{Answer, FileRequest, MissingAnswer, Pending};
+use crate::gui::file::{Answer, ExportClick, FileRequest, MissingAnswer, Pending};
 use crate::gui::midi::MidiPorts;
 use crate::project_io::ExportRequest;
 
@@ -28,20 +28,17 @@ impl SounderApp {
             }
             FileRequest::Save if controller.project_path().is_some() => {
                 if let Err(text) = controller.save_project(None) {
-                    self.add_notice(Notice {
-                        kind: NoticeKind::Error,
-                        text,
-                    });
+                    self.add_error(text);
                 }
             }
-            FileRequest::Save | FileRequest::SaveAs => self.open_file_dialog(
+            FileRequest::Save | FileRequest::SaveAs => self.dialog.open(
                 ctx,
                 DialogTarget::SaveProject {
                     collect: false,
                     then: None,
                 },
             ),
-            FileRequest::Collect => self.open_file_dialog(
+            FileRequest::Collect => self.dialog.open(
                 ctx,
                 DialogTarget::SaveProject {
                     collect: true,
@@ -53,7 +50,7 @@ impl SounderApp {
                 self.ask_unsaved(ctx, controller, Pending::Template(path));
             }
             FileRequest::SaveTemplate => self.file.template_name = Some(String::new()),
-            FileRequest::LoadFiles => self.open_file_dialog(ctx, DialogTarget::Tracks),
+            FileRequest::LoadFiles => self.dialog.open(ctx, DialogTarget::Tracks),
             FileRequest::MidiWindow => self.toggle_midi_window(),
             FileRequest::Versions => {
                 self.file.versions = Some(file::Versions {
@@ -66,8 +63,8 @@ impl SounderApp {
 
     /// Open or close the MIDI window. Opening reads the ports again.
     fn toggle_midi_window(&mut self) {
-        self.show_midi = !self.show_midi;
-        if self.show_midi {
+        self.windows.midi = !self.windows.midi;
+        if self.windows.midi {
             self.midi_ports = MidiPorts::read();
         }
     }
@@ -92,13 +89,10 @@ impl SounderApp {
             Answer::Save if controller.project_path().is_some() => {
                 match controller.save_project(None) {
                     Ok(_) => self.run_pending(ctx, controller, pending),
-                    Err(text) => self.add_notice(Notice {
-                        kind: NoticeKind::Error,
-                        text,
-                    }),
+                    Err(text) => self.add_error(text),
                 }
             }
-            Answer::Save => self.open_file_dialog(
+            Answer::Save => self.dialog.open(
                 ctx,
                 DialogTarget::SaveProject {
                     collect: false,
@@ -122,27 +116,18 @@ impl SounderApp {
             Pending::New => controller.new_default_project(),
             Pending::Version(path) => {
                 if let Err(text) = controller.open_version(&path) {
-                    self.add_notice(Notice {
-                        kind: NoticeKind::Error,
-                        text,
-                    });
+                    self.add_error(text);
                 }
             }
             Pending::Template(path) => {
                 if let Err(text) = controller.new_from_template(&path) {
-                    self.add_notice(Notice {
-                        kind: NoticeKind::Error,
-                        text,
-                    });
+                    self.add_error(text);
                 }
             }
-            Pending::Open(None) => self.open_file_dialog(ctx, DialogTarget::OpenProject),
+            Pending::Open(None) => self.dialog.open(ctx, DialogTarget::OpenProject),
             Pending::Open(Some(path)) => {
                 if let Err(text) = controller.open_project(&path) {
-                    self.add_notice(Notice {
-                        kind: NoticeKind::Error,
-                        text,
-                    });
+                    self.add_error(text);
                 }
             }
         }
@@ -150,6 +135,26 @@ impl SounderApp {
 
     /// Show the windows of the project file: export, unsaved changes, recovery and missing files.
     pub(super) fn file_windows(&mut self, ctx: &egui::Context, controller: &mut Controller) {
+        self.export_window(ctx, controller);
+        if let Some(version) = file::versions_window(ctx, &mut self.file.versions) {
+            self.ask_unsaved(ctx, controller, Pending::Version(version));
+        }
+        if let Some(name) = file::template_window(ctx, &mut self.file.template_name)
+            && let Err(text) = controller.save_template(&name)
+        {
+            self.add_error(text);
+        }
+        if self.file.pending.is_some() {
+            let name = controller.project_name().to_owned();
+            if let Some(answer) = file::unsaved_modal(ctx, &name) {
+                self.answer_unsaved(ctx, controller, answer);
+            }
+        }
+        self.start_questions(ctx, controller);
+    }
+
+    /// Show the export window, and do what a click in it asks for.
+    fn export_window(&mut self, ctx: &egui::Context, controller: &mut Controller) {
         let default_file = if self.file.export.open {
             controller.default_export_path(self.file.export.file_type.extension())
         } else {
@@ -166,8 +171,25 @@ impl SounderApp {
             controller.last_export_file(),
             crate::project_io::export_threads(),
         );
-        if click == Some(file::ExportClick::ShowFolder)
-            && let Some(folder) = controller.last_export_file().and_then(Path::parent)
+        match click {
+            Some(ExportClick::ShowFolder) => self.show_export_folder(controller),
+            Some(ExportClick::Midi) => self.dialog.open(ctx, DialogTarget::ArrangementMidi),
+            Some(ExportClick::Cancel) => controller.cancel_export(),
+            Some(ExportClick::Start) => {
+                let request = self.export_request(default_file);
+                self.dialog.open(ctx, DialogTarget::Export(request));
+            }
+            Some(ExportClick::Export) => {
+                let request = self.export_request(default_file);
+                self.export_here(controller, request);
+            }
+            None => {}
+        }
+    }
+
+    /// Show the folder of the last export in the file manager.
+    fn show_export_folder(&mut self, controller: &Controller) {
+        if let Some(folder) = controller.last_export_file().and_then(Path::parent)
             && let Err(error) = open_folder(folder)
         {
             self.add_notice(Notice {
@@ -178,85 +200,57 @@ impl SounderApp {
                 ),
             });
         }
-        if click == Some(file::ExportClick::Midi) {
-            self.open_file_dialog(ctx, DialogTarget::ArrangementMidi);
+    }
+
+    /// Give the export of the settings in the window into the file `path`.
+    fn export_request(&self, path: PathBuf) -> ExportRequest {
+        let form = &self.file.export;
+        ExportRequest {
+            path,
+            file_type: form.file_type,
+            format: form.format,
+            dither: form.dither,
+            range: form.range(),
+            tail_seconds: form.tail_seconds,
+            content: form.content,
+            mp3: form.mp3.clone(),
+            target: form.target(),
         }
-        if click == Some(file::ExportClick::Cancel) {
-            controller.cancel_export();
-        }
-        if matches!(
-            click,
-            Some(file::ExportClick::Start | file::ExportClick::Export)
-        ) {
-            let form = &self.file.export;
-            let request = ExportRequest {
-                path: default_file.clone(),
-                file_type: form.file_type,
-                format: form.format,
-                dither: form.dither,
-                range: form.range(),
-                tail_seconds: form.tail_seconds,
-                content: form.content,
-                mp3: form.mp3.clone(),
-                target: form.target(),
-            };
-            if click == Some(file::ExportClick::Export) {
-                if let Some(folder) = default_file.parent()
-                    && let Err(error) = std::fs::create_dir_all(folder)
-                {
-                    self.add_notice(Notice {
-                        kind: NoticeKind::Error,
-                        text: format!(
-                            "Cannot make the folder {}: {error}. Use \"Choose a file…\".",
-                            folder.display()
-                        ),
-                    });
-                } else if let Err(text) = controller.start_export(request) {
-                    self.add_notice(Notice {
-                        kind: NoticeKind::Error,
-                        text,
-                    });
-                }
-            } else {
-                self.open_file_dialog(ctx, DialogTarget::Export(request));
-            }
-        }
-        if let Some(version) = file::versions_window(ctx, &mut self.file.versions) {
-            self.ask_unsaved(ctx, controller, Pending::Version(version));
-        }
-        if let Some(name) = file::template_window(ctx, &mut self.file.template_name)
-            && let Err(text) = controller.save_template(&name)
+    }
+
+    /// Start an export into the file of `request`, and make its folder first.
+    fn export_here(&mut self, controller: &mut Controller, request: ExportRequest) {
+        if let Some(folder) = request.path.parent()
+            && let Err(error) = std::fs::create_dir_all(folder)
         {
             self.add_notice(Notice {
                 kind: NoticeKind::Error,
-                text,
+                text: format!(
+                    "Cannot make the folder {}: {error}. Use \"Choose a file…\".",
+                    folder.display()
+                ),
             });
+        } else if let Err(text) = controller.start_export(request) {
+            self.add_error(text);
         }
-        if self.file.pending.is_some() {
-            let name = controller.project_name().to_owned();
-            if let Some(answer) = file::unsaved_modal(ctx, &name) {
-                self.answer_unsaved(ctx, controller, answer);
-            }
-        }
+    }
+
+    /// Show the questions about a project that opened: open in another window, a recovery,
+    /// missing files.
+    fn start_questions(&mut self, ctx: &egui::Context, controller: &mut Controller) {
         if let Some((project, pid)) = controller
             .open_elsewhere()
             .map(|(path, pid)| (path.to_path_buf(), pid))
             && let Some(copy) = file::elsewhere_modal(ctx, &project, pid)
             && let Err(text) = controller.answer_open_elsewhere(copy)
         {
-            self.add_notice(Notice {
-                kind: NoticeKind::Error,
-                text,
-            });
+            self.add_error(text);
         }
         if let Some(autosave) = controller.recovery().map(PathBuf::from) {
             match file::recovery_modal(ctx, &autosave) {
                 Some(true) => {
                     if let Err(text) = controller.recover() {
-                        self.add_notice(Notice {
-                            kind: NoticeKind::Error,
-                            text,
-                        });
+                        self.add_error(text);
                     }
                 }
                 Some(false) => controller.discard_recovery(),
@@ -266,7 +260,7 @@ impl SounderApp {
         if !controller.missing_files().is_empty() {
             match file::missing_window(ctx, controller.missing_files()) {
                 Some(MissingAnswer::Relink(old)) => {
-                    self.open_file_dialog(ctx, DialogTarget::Relink(old));
+                    self.dialog.open(ctx, DialogTarget::Relink(old));
                 }
                 Some(MissingAnswer::Skip) => controller.skip_missing(),
                 None => {}

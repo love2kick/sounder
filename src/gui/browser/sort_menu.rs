@@ -109,7 +109,7 @@ impl SounderApp {
         self.update_settings(|s| s.browser_uses = Some(uses.clone()));
         self.browser.renew_order();
         if uses.len() == 0 && old.len() > 0 {
-            self.put_toast(Toast {
+            self.toasts.put(Toast {
                 text: "Use counts of the browser removed".to_owned(),
                 kind: NoticeKind::Info,
                 clip: None,

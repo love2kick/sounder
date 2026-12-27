@@ -201,7 +201,12 @@ fn the_hint_of_dim_tells_the_listening_time() {
     let at = top(&harness, "Dim").center();
     harness.input_mut().events.push(Event::PointerMoved(at));
     frames(&mut harness, 3);
-    let hint = harness.state().info_text.clone().expect("a hint");
+    let hint = harness
+        .state()
+        .info
+        .text()
+        .map(str::to_owned)
+        .expect("a hint");
     assert!(hint.contains("1 h 12 min without a break"), "{hint}");
     open_tab(&mut harness, settings::Tab::Audio);
     assert!(shows_text(&harness, "Show the listening time after"));

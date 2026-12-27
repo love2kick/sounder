@@ -8,12 +8,12 @@ use super::*;
 fn escape_closes_the_floating_window_with_the_focus() {
     let mut harness = window();
     press_key(&mut harness, Key::F1, Modifiers::NONE);
-    harness.state_mut().show_history = true;
+    harness.state_mut().windows.history = true;
     frames(&mut harness, 3);
-    assert!(harness.state().help.open && harness.state().show_history);
+    assert!(harness.state().help.open && harness.state().windows.history);
     // The history opened last: Escape closes it.
     press_key(&mut harness, Key::Escape, Modifiers::NONE);
-    assert!(!harness.state().show_history);
+    assert!(!harness.state().windows.history);
     assert!(harness.state().help.open);
     // A click outside the floating windows: Escape does not close the Help.
     click_at(&mut harness, egui::pos2(450.0, 400.0), Modifiers::NONE);
@@ -179,14 +179,14 @@ fn the_status_bar_shows_the_plugin_scan() {
 fn whats_new_waits_for_the_second_start_and_is_short() {
     let mut harness = window_with(|s| s.whats_new_seen.clear());
     frames(&mut harness, 2);
-    assert!(!harness.state().show_whats_new);
+    assert!(!harness.state().whats_new.open);
     assert_eq!(
         harness.state().settings.saved().whats_new_seen,
         whats_new_title()
     );
     let mut harness = window_with(|s| s.whats_new_seen = "Sounder 0.1.0".into());
     frames(&mut harness, 2);
-    assert!(harness.state().show_whats_new);
+    assert!(harness.state().whats_new.open);
     assert!(!rects_of(&harness, "More…").is_empty());
     let bullets = texts_in(&harness, Rect::from_min_size(Pos2::ZERO, SIZE))
         .into_iter()

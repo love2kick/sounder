@@ -209,7 +209,7 @@ fn delete_over_the_large_window_stays_in_the_graph() {
     let PatchOwner::Track(track) = owner else {
         unreachable!()
     };
-    harness.state_mut().selected_track = Some(track);
+    harness.state_mut().selection.put_track(Some(track));
     let tracks = controller(&harness).project().tracks().len();
     click_exact(&mut harness, "Large");
     frames(&mut harness, 3);
