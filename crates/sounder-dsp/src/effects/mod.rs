@@ -20,6 +20,7 @@ pub mod ensemble;
 pub mod eq;
 pub mod filter;
 pub mod filter_delay;
+pub mod gain_curve;
 pub mod gate;
 pub mod glue;
 pub mod grain_delay;
@@ -35,6 +36,7 @@ pub mod tools;
 pub mod utility;
 pub mod vocoder;
 
+mod detector;
 mod ducker;
 mod line;
 

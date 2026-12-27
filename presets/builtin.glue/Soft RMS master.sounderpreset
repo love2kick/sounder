@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.glue",
+    name: "Soft RMS master",
+    state: Some("VGhyZXNob2xkID0gLTE2CkF0dGFjayA9IDUKTWFrZXVwID0gMS41CktuZWUgPSAxMgpEZXRlY3RvciA9IDEKU2lkZS1jaGFpbiBsb3cgY3V0ID0gODAK"),
+)

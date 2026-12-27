@@ -39,6 +39,7 @@ mod resample;
 mod routing;
 mod scenes;
 mod session;
+mod trace;
 mod transport;
 mod workers;
 
@@ -67,10 +68,12 @@ pub use plugins::{
 pub use resample::{MAX_RESAMPLE, ResampleSet, ResampleSource};
 pub use scenes::{OrderStatus, SceneStatus};
 pub use session::{FULL_VELOCITY, FinishedRecording, LaneStatus, Queued, Source};
+pub use sounder_dsp::TracePoint;
 pub use sounder_dsp::loudness::Loudness;
 pub use sounder_model::{
     ChannelTarget, ClipParams, ClipSource, DEFAULT_FADE_SECONDS, DeviceId, DeviceKind, DeviceModel,
     InstrumentKind, LaunchMode, Quantization, RecordedEvent, ReturnId, TrackId,
 };
+pub use trace::{MAX_TRACED, TracedDevices};
 pub use transport::{Beat, LoopRange, Transport};
 pub use workers::WorkerPool;

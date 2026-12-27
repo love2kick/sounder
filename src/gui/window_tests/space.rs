@@ -238,11 +238,12 @@ fn a_project_view_keeps_the_states_of_the_detail_area() {
     assert!((harness.state().layout_rects.1.height() - 240.0).abs() < 1.0);
 }
 
-/// Phase 133 (A4): a device box is as high as its content, not as its panel.
+/// Phase 133 (A4): a device box is as high as its content, not as its panel. The
+/// device has only knobs: a picture takes a part of the height that is free.
 #[test]
 fn a_device_box_has_the_height_of_its_content() {
     let (mut harness, tracks) = midi_window();
-    let choice = crate::controller::DeviceChoice::Builtin(sounder_model::DeviceKind::Glue);
+    let choice = crate::controller::DeviceChoice::Builtin(sounder_model::DeviceKind::Phaser);
     let channel = ChannelTarget::Track(tracks[0]);
     let device = controller_mut(&mut harness)
         .insert_device(channel, None, &choice)

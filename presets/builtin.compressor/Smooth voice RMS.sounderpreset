@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Smooth voice RMS",
+    state: Some("VGhyZXNob2xkID0gLTI0ClJhdGlvID0gMwpBdHRhY2sgPSAwLjAxClJlbGVhc2UgPSAwLjA4CktuZWUgPSAxMgpNYWtldXAgPSA0CkRldGVjdG9yID0gMQpBdXRvIHJlbGVhc2UgPSAxClNpZGUtY2hhaW4gbG93IGN1dCA9IDEwMAo="),
+)

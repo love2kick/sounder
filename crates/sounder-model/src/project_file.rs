@@ -135,6 +135,9 @@
 //! 39. Convolution reverb: 13 values for the shape of the impulse and for the
 //!     tone, the width and the ducking of the wet sound, after the 4 old ones. A
 //!     Convolution reverb of an older file has the defaults, with the same sound.
+//! 40. Compressor: the detector, the auto release and the two cuts of the side-chain
+//!     filter. Glue compressor: the knee, the detector and the two cuts. Each device
+//!     has 4 values after the 8 old ones, with the same sound by default.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -174,7 +177,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 39;
+pub const FORMAT_VERSION: u32 = 40;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2562,6 +2565,65 @@ mod tests {
             let devices = read.devices(master).unwrap();
             assert_eq!(devices, project.devices(master).unwrap());
             assert_eq!(devices[0].params, old_values);
+            let lanes = &read.song().master_automation;
+            assert_eq!(lanes, &project.song().master_automation);
+        }
+    }
+
+    /// Version 40 adds four values to the compressor and to the glue compressor: a
+    /// device of version 39 keeps its 8 values. The automation of the makeup,
+    /// the modulator of the threshold and the controller of Mix keep their place.
+    #[test]
+    fn the_compressors_of_version_39_keep_their_values_and_their_controls() {
+        use crate::automation::AutomationLane;
+        let master = ChannelTarget::Master;
+        let old_values = [
+            vec![-24.0, 3.0, 0.005, 0.2, 6.0, 6.0, 0.0, 0.8],
+            vec![-18.0, 1.0, 3.0, 1.0, 4.0, 60.0, 1.0, 0.5],
+        ];
+        let new_values = [
+            [1.0, 1.0, 150.0, 5e3].as_slice(),
+            [12.0, 1.0, 80.0, 9e3].as_slice(),
+        ];
+        let mut project = Project::new();
+        let kinds = [DeviceKind::Compressor, DeviceKind::Glue];
+        let mut old = Vec::new();
+        for (kind, values) in kinds.into_iter().zip(&old_values) {
+            old.push(project.add_device(master, kind, values.clone()).unwrap());
+        }
+        for (n, kind) in kinds.into_iter().enumerate() {
+            let values = [&old_values[n], new_values[n]].concat();
+            project.add_device(master, kind, values).unwrap();
+        }
+        let lfo = (project.add_device(master, DeviceKind::Lfo, Vec::new())).unwrap();
+        let mut midi_map = Vec::new();
+        for id in old {
+            let threshold = AutomationTarget::Device(id, 0);
+            project.set_modulation(lfo, threshold, Some(0.3)).unwrap();
+            let points = [(0.0, 0.0), (960.0, 6.0)];
+            let points = points.map(|(tick, value)| AutomationPoint::new(tick, value));
+            let mut lane = AutomationLane::new(AutomationTarget::Device(id, 4));
+            lane.envelope = Envelope::new(points.to_vec());
+            project.song_mut().master_automation.push(lane);
+            midi_map.push(MidiMapping {
+                channel: 0,
+                controller: 20 + midi_map.len() as u8,
+                target: crate::LearnTarget::Device(id, 7),
+            });
+        }
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = midi_map;
+        let text = file.to_text().unwrap();
+        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 39");
+        assert_ne!(earlier, text);
+        for text in [text, earlier] {
+            let read = ProjectFile::from_text(&text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            assert_eq!(read.midi_map, file.midi_map);
+            let read = read.into_project(None).project;
+            let devices = read.devices(master).unwrap();
+            assert_eq!(devices, project.devices(master).unwrap());
+            assert_eq!([0, 1].map(|n| devices[n].params.clone()), old_values);
             let lanes = &read.song().master_automation;
             assert_eq!(lanes, &project.song().master_automation);
         }

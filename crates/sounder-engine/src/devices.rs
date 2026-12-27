@@ -25,7 +25,7 @@ use sounder_dsp::{
     Distortion, Echo, Ensemble, EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue,
     GrainDelay, LfoModulator, LimiterEffect, LoudnessDevice, Multiband, Overdrive, ParamInfo,
     PassThrough, Phaser, RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator,
-    TimeShaper, TransportInfo, Utility, Vocoder,
+    TimeShaper, TracePoint, TransportInfo, Utility, Vocoder,
 };
 use std::time::Instant;
 
@@ -35,6 +35,7 @@ use sounder_patch::PatchEffect;
 
 use crate::plugins::PluginProvider;
 use crate::rack::Rack;
+use crate::trace::{Trace, TracedDevices};
 
 /// The length of a bypass crossfade in seconds.
 const BYPASS_FADE_SECONDS: f32 = 0.01;
@@ -327,6 +328,8 @@ struct DeviceNode {
     meter: DeviceMeter,
     /// The queue of the spectrum display, if the display shows this device.
     scope: Option<Producer<f32>>,
+    /// The points for the history on the panel, while the engine traces this device.
+    trace: Option<Trace>,
     /// The side-chain source of the model: the track and the tap.
     sidechain: Option<Sidechain>,
     /// The side-chain input, after [`DeviceChain::connect_sidechain`].
@@ -362,6 +365,15 @@ impl DeviceNode {
         self.dry.copy_state_from(&previous.dry);
         self.active = crate::mixer::continued(previous.active, self.active.target());
         self.meter = previous.meter;
+        self.trace = previous.trace.take();
+    }
+
+    /// Start or end the trace of the device. Does not allocate.
+    fn set_traced(&mut self, on: bool, rate: f32) {
+        if on != self.trace.is_some() {
+            self.trace = on.then(|| Trace::new(rate));
+            self.device.device_mut().set_traced(on);
+        }
     }
 }
 
@@ -412,6 +424,7 @@ impl DeviceChain {
                     active: SmoothedValue::new(if model.bypass { 0.0 } else { 1.0 }, fade),
                     meter: DeviceMeter::default(),
                     scope: None,
+                    trace: None,
                     sidechain: model.sidechain.filter(|_| model.kind.takes_sidechain()),
                     side: None,
                     lead: 0,
@@ -554,13 +567,14 @@ impl DeviceChain {
     }
 
     /// Tell if the chain can skip blocks of silence: no plugin, no rack, no
-    /// meter that measures the silence and no scope that shows it.
+    /// meter that measures the silence and no scope or history that shows it.
     pub(crate) fn can_sleep(&self) -> bool {
         self.nodes.iter().all(|node| match &node.device {
             Processor::Device(device) => {
                 !device.is_plugin()
                     && device.loudness().is_none()
                     && node.scope.is_none()
+                    && node.trace.is_none()
                     && !device.has_echo()
             }
             Processor::Rack(_) => false,
@@ -677,6 +691,9 @@ impl DeviceChain {
                 .min(node.device.device().gain_reduction());
             node.meter.display = node.device.device().display_value();
             node.meter.loudness = node.device.device().loudness();
+            if let Some(trace) = &mut node.trace {
+                trace.add(frames.len(), node.device.device_mut());
+            }
             if let Some(scope) = &mut node.scope {
                 for frame in frames.iter() {
                     // A full queue drops the samples: the display is slow.
@@ -702,6 +719,21 @@ impl DeviceChain {
                 rack.take_meters(report);
             }
         }
+    }
+
+    /// Trace the devices of `traced` and no other one, also in the racks.
+    /// `rate` is the sample rate in Hz. Does not allocate.
+    pub(crate) fn set_traced(&mut self, traced: &TracedDevices, rate: f32) {
+        self.for_each_node(&mut |node| node.set_traced(traced.contains(&Some(node.id)), rate));
+    }
+
+    /// Give the points of the traced devices to `report`.
+    pub(crate) fn take_traces(&mut self, report: &mut dyn FnMut(DeviceId, TracePoint)) {
+        self.for_each_node(&mut |node| {
+            if let Some(trace) = &mut node.trace {
+                trace.take(|point| report(node.id, point));
+            }
+        });
     }
 
     /// Send the output of device `id` to the spectrum queue `scope`.

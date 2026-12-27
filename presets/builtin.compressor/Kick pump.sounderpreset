@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Kick pump",
+    state: Some("VGhyZXNob2xkID0gLTMwClJhdGlvID0gOApBdHRhY2sgPSAwLjAwMgpSZWxlYXNlID0gMC4xOApTaWRlLWNoYWluIGhpZ2ggY3V0ID0gMjAwCg=="),
+)

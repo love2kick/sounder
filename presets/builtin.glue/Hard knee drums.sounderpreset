@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.glue",
+    name: "Hard knee drums",
+    state: Some("VGhyZXNob2xkID0gLTIwClJhdGlvID0gMQpBdHRhY2sgPSA0ClJlbGVhc2UgPSAwCk1ha2V1cCA9IDQKS25lZSA9IDAKU2lkZS1jaGFpbiBsb3cgY3V0ID0gMTIwCg=="),
+)

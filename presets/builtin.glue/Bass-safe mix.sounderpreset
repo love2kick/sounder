@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.glue",
+    name: "Bass-safe mix",
+    state: Some("VGhyZXNob2xkID0gLTE0CkF0dGFjayA9IDUKTWFrZXVwID0gMgpTaWRlLWNoYWluIGxvdyBjdXQgPSAxMDAK"),
+)

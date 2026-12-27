@@ -4,13 +4,20 @@
 //! stereo image stays. The lookahead delays the audio, so the gain falls
 //! before a peak arrives. The lookahead is the latency of the device: it is
 //! fixed when the device is made (see [`crate::Device::latency`]).
+//!
+//! The detector ([`super::detector`]) can filter the side-chain and measure the
+//! RMS level. With "Auto release" a second, slower reduction holds after a long
+//! loud part. While none of these functions is on, the device runs a plain path.
 
 use sounder_core::level::db_to_gain;
 
-use super::{Ramps, mix};
+use super::detector::{self, Detector, Settings};
+use super::gain_curve::knee_reduction;
+use super::{FLOOR_DB, Ramps, level_db, mix, time_coefficient};
 use crate::delay::DelayLine;
 use crate::device::Device;
 use crate::param::{ParamInfo, Unit};
+use crate::trace::TracePoint;
 
 /// The parameter index of the threshold.
 pub const THRESHOLD: usize = 0;
@@ -29,8 +36,26 @@ pub const LOOKAHEAD: usize = 6;
 /// The parameter index of the dry and wet mix.
 pub const MIX: usize = 7;
 
-/// The parameters of the compressor.
-pub static PARAMS: [ParamInfo; 8] = [
+/// The parameter index of the detector type (peak or RMS).
+pub const DETECTOR: usize = 8;
+/// The parameter index of the auto release switch.
+pub const AUTO_RELEASE: usize = 9;
+/// The parameter index of the low cut of the side-chain.
+pub const LOW_CUT: usize = 10;
+/// The parameter index of the high cut of the side-chain.
+pub const HIGH_CUT: usize = 11;
+
+/// The number of parameters.
+const COUNT: usize = 12;
+
+/// The number of parameters of [`OLD_PARAMS`].
+const OLD_COUNT: usize = 8;
+
+/// The index of a value that is no parameter: above 0.5, the output is the
+/// side-chain after its filter. The project never has it.
+pub const LISTEN: usize = COUNT;
+
+const OLD: [ParamInfo; OLD_COUNT] = [
     ParamInfo::linear("Threshold", -60.0, 0.0, -18.0, Unit::Decibels),
     ParamInfo::log("Ratio", 1.0, 20.0, 4.0, Unit::None),
     ParamInfo::log("Attack", 0.000_1, 0.1, 0.01, Unit::Seconds),
@@ -41,8 +66,31 @@ pub static PARAMS: [ParamInfo; 8] = [
     ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
 ];
 
-/// The lowest detector level in dB, for silence.
-const FLOOR_DB: f32 = -120.0;
+/// The first eight parameters: a compressor of a patch has only these.
+pub static OLD_PARAMS: [ParamInfo; OLD_COUNT] = OLD;
+
+/// The parameters of the compressor. The first eight are the ones of
+/// [`OLD_PARAMS`]. The defaults of the others do not change the sound.
+pub static PARAMS: [ParamInfo; COUNT] = [
+    OLD[THRESHOLD],
+    OLD[RATIO],
+    OLD[ATTACK],
+    OLD[RELEASE],
+    OLD[KNEE],
+    OLD[MAKEUP],
+    OLD[LOOKAHEAD],
+    OLD[MIX],
+    detector::KIND,
+    ParamInfo::stepped("Auto release", &["Off", "On"], 0),
+    detector::LOW_CUT,
+    detector::HIGH_CUT,
+];
+
+/// The time of the slow release of the auto release, as a factor of Release.
+const SLOW_RELEASE: f32 = 8.0;
+
+/// The attack of the slow part of the auto release in seconds: only a long loud part builds it.
+const SLOW_ATTACK: f32 = 0.3;
 
 /// Give the latency in frames of a compressor with the values `params` at a sample rate in Hz.
 pub fn latency(params: &[f32], rate: f32) -> u32 {
@@ -54,11 +102,18 @@ pub fn latency(params: &[f32], rate: f32) -> u32 {
 #[derive(Debug, Clone)]
 pub struct Compressor {
     rate: f32,
-    ramps: Ramps<8>,
+    ramps: Ramps<COUNT>,
     /// The gain reduction in dB after the attack and release smoothing. 0 or less.
     reduction: f32,
+    /// The slow reduction in dB of the auto release. 0 or less, 0 without it.
+    slow: f32,
     attack: f32,
     release: f32,
+    slow_attack: f32,
+    slow_release: f32,
+    detector: Detector,
+    /// Tells if the detector or the auto release runs. Else the plain path runs.
+    is_full: bool,
     lookahead: DelayLine,
     /// The side-chain frame for the next frame, if the engine gave one.
     side: Option<(f32, f32)>,
@@ -73,13 +128,19 @@ impl Compressor {
             rate,
             ramps: Ramps::new(&PARAMS, params, rate),
             reduction: 0.0,
+            slow: 0.0,
             attack: 0.0,
             release: 0.0,
+            slow_attack: time_coefficient(SLOW_ATTACK, rate),
+            slow_release: 0.0,
+            detector: Detector::new(rate),
+            is_full: true,
             lookahead: DelayLine::new(latency(params, rate) as usize),
             side: None,
             gain: (0.0, 1.0),
         };
         compressor.update_times();
+        compressor.choose_path();
         compressor
     }
 
@@ -87,6 +148,7 @@ impl Compressor {
         let coefficient = |seconds: f32| (-1.0 / (seconds * self.rate)).exp();
         self.attack = coefficient(self.ramps.target(ATTACK));
         self.release = coefficient(self.ramps.target(RELEASE));
+        self.slow_release = coefficient(SLOW_RELEASE * self.ramps.target(RELEASE));
     }
 
     /// Move the gain reduction one frame to `target`.
@@ -102,17 +164,87 @@ impl Compressor {
 
     /// Give the wanted gain reduction in dB for a level in dB (soft knee).
     fn target_reduction(&self, level: f32) -> f32 {
-        let threshold = self.ramps.get(THRESHOLD);
-        let ratio = self.ramps.get(RATIO);
-        let knee = self.ramps.get(KNEE);
-        let over = level - threshold;
-        let slope = 1.0 / ratio - 1.0;
-        if 2.0 * over <= -knee {
-            0.0
-        } else if knee > 0.0 && 2.0 * over.abs() <= knee {
-            slope * (over + knee / 2.0).powi(2) / (2.0 * knee)
+        let over = level - self.ramps.get(THRESHOLD);
+        knee_reduction(over, self.ramps.get(RATIO), self.ramps.get(KNEE))
+    }
+
+    fn is_auto(&self) -> bool {
+        self.ramps.target(AUTO_RELEASE) >= 0.5
+    }
+
+    /// Move the slow reduction of the auto release one frame to `target`.
+    fn follow_slow(&mut self, target: f32) {
+        if self.is_auto() {
+            let coefficient = if target < self.slow {
+                self.slow_attack
+            } else {
+                self.slow_release
+            };
+            self.slow = target + coefficient * (self.slow - target);
+        }
+    }
+
+    /// The gain reduction in dB that applies: the larger one of the two parts.
+    fn total(&self) -> f32 {
+        self.reduction.min(self.slow)
+    }
+
+    /// The values of the detector at this frame.
+    fn settings(&self) -> Settings {
+        Settings {
+            is_rms: self.ramps.get(DETECTOR) >= 0.5,
+            cuts: [self.ramps.get(LOW_CUT), self.ramps.get(HIGH_CUT)],
+        }
+    }
+
+    /// Go back to the plain path if no function needs the full one.
+    fn choose_path(&mut self) {
+        self.is_full = self.is_auto() || self.detector.is_needed() || !self.settings().is_plain();
+        if !self.is_full {
+            self.detector.rest();
+        }
+    }
+
+    /// Process one frame on the full path. It is not in line, so the plain path stays short.
+    #[inline(never)]
+    fn full_frame(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let out = self.step::<true>(left, right);
+        self.choose_path();
+        out
+    }
+
+    /// Process one frame. The plain path (`FULL` is false) gives the same
+    /// samples as the full one while all functions of the full one are off.
+    #[inline]
+    fn step<const FULL: bool>(&mut self, left: f32, right: f32) -> (f32, f32) {
+        self.ramps.advance();
+        // The side-chain signal controls the gain if the engine gave one.
+        let side = self.side.take().unwrap_or((left, right));
+        let level = if FULL {
+            let settings = self.settings();
+            self.detector.level(side, settings)
         } else {
-            slope * over
+            level_db(side.0.abs().max(side.1.abs()))
+        };
+        let target = self.target_reduction(level);
+        self.follow(target);
+        let mut reduction = self.reduction;
+        if FULL {
+            self.follow_slow(target);
+            reduction = self.total();
+        }
+
+        let dry = self.lookahead.process(left, right);
+        let db = reduction + self.ramps.get(MAKEUP);
+        if db != self.gain.0 {
+            self.gain = (db, db_to_gain(db));
+        }
+        let gain = self.gain.1;
+        let out = mix(dry, (dry.0 * gain, dry.1 * gain), self.ramps.get(MIX));
+        if FULL {
+            self.detector.finish(out, level, reduction)
+        } else {
+            out
         }
     }
 }
@@ -121,51 +253,75 @@ impl Device for Compressor {
     fn at_rest(&self) -> bool {
         // The gain reduction must be back at 0 (under 1e-5 dB): else the first
         // frame after a skip would get an old reduction.
-        self.reduction.abs() < 1e-5
+        self.total().abs() < 1e-5 && self.detector.is_quiet()
     }
 
     fn skip_silence(&mut self, frames: usize) -> bool {
         let silent = self.ramps.is_idle()
             && self.side.is_none()
             && self.target_reduction(FLOOR_DB) == 0.0
+            && self.detector.is_quiet()
             && self.lookahead.is_clear();
         if silent {
             for _ in 0..frames {
-                if self.reduction == 0.0 {
+                if self.total() == 0.0 {
                     break;
                 }
                 self.follow(0.0);
+                self.follow_slow(0.0);
             }
         }
         silent
     }
 
+    /// Change parameter `index`, or the listening to the side-chain ([`LISTEN`]).
     fn set_param(&mut self, index: usize, value: f32) {
-        // The lookahead is fixed: a change needs a new device (the latency changes).
-        if index != LOOKAHEAD && self.ramps.set(index, value) && matches!(index, ATTACK | RELEASE) {
-            self.update_times();
+        match index {
+            // The lookahead is fixed: a change needs a new device (the latency changes).
+            LOOKAHEAD => return,
+            LISTEN => self.detector.set_listen(value >= 0.5),
+            _ if !self.ramps.set(index, value) => return,
+            ATTACK | RELEASE => self.update_times(),
+            AUTO_RELEASE if !self.is_auto() => {
+                // The release goes on from the reduction of now.
+                self.reduction = self.total();
+                self.slow = 0.0;
+            }
+            _ => {}
+        }
+        if index >= OLD_COUNT {
+            self.choose_path();
         }
     }
 
-    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
-        self.ramps.advance();
-        // The side-chain signal controls the gain if the engine gave one.
-        let (side_left, side_right) = self.side.take().unwrap_or((left, right));
-        let peak = side_left.abs().max(side_right.abs());
-        let level = if peak > 0.0 {
-            (20.0 * peak.log10()).max(FLOOR_DB)
-        } else {
-            FLOOR_DB
-        };
-        self.follow(self.target_reduction(level));
-
-        let dry = self.lookahead.process(left, right);
-        let db = self.reduction + self.ramps.get(MAKEUP);
-        if db != self.gain.0 {
-            self.gain = (db, db_to_gain(db));
+    /// Set all parameters. A new project state ends the listening, if it has
+    /// no value for [`LISTEN`].
+    fn set_params(&mut self, params: &[f32]) {
+        for (index, value) in params.iter().take(COUNT).enumerate() {
+            self.set_param(index, *value);
         }
-        let gain = self.gain.1;
-        mix(dry, (dry.0 * gain, dry.1 * gain), self.ramps.get(MIX))
+        self.set_param(LISTEN, params.get(LISTEN).copied().unwrap_or(0.0));
+    }
+
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        if self.is_full {
+            self.full_frame(left, right)
+        } else {
+            self.step::<false>(left, right)
+        }
+    }
+
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        if self.is_full {
+            for frame in &mut *frames {
+                *frame = self.step::<true>(frame.0, frame.1);
+            }
+            self.choose_path();
+        } else {
+            for frame in &mut *frames {
+                *frame = self.step::<false>(frame.0, frame.1);
+            }
+        }
     }
 
     fn latency(&self) -> u32 {
@@ -173,7 +329,16 @@ impl Device for Compressor {
     }
 
     fn gain_reduction(&self) -> f32 {
-        self.reduction
+        self.total()
+    }
+
+    fn set_traced(&mut self, on: bool) {
+        self.detector.set_traced(on);
+        self.choose_path();
+    }
+
+    fn take_trace(&mut self, seconds: f32) -> Option<TracePoint> {
+        self.detector.take_trace(seconds, self.total())
     }
 
     fn set_sidechain(&mut self, left: f32, right: f32) {
@@ -182,68 +347,11 @@ impl Device for Compressor {
 
     fn reset(&mut self) {
         self.reduction = 0.0;
+        self.slow = 0.0;
+        self.detector.rest();
         self.lookahead = DelayLine::new(self.lookahead.frames());
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::param::defaults;
-
-    const RATE: f32 = 48_000.0;
-
-    fn compressor(changes: &[(usize, f32)]) -> Compressor {
-        let mut values = defaults(&PARAMS);
-        for (index, value) in changes {
-            values[*index] = *value;
-        }
-        Compressor::new(RATE, &values)
-    }
-
-    /// Run a constant level for one second. Give the last output.
-    fn settle(compressor: &mut Compressor, level: f32) -> f32 {
-        let mut out = 0.0;
-        for _ in 0..48_000 {
-            out = compressor.process(level, level).0;
-        }
-        out
-    }
-
-    #[test]
-    fn quiet_signal_passes() {
-        let mut c = compressor(&[(THRESHOLD, -20.0), (KNEE, 0.0)]);
-        assert!((settle(&mut c, 0.01) - 0.01).abs() < 1e-6);
-        assert_eq!(c.gain_reduction(), 0.0);
-    }
-
-    #[test]
-    fn loud_signal_follows_ratio() {
-        // -6 dB in, threshold -18 dB, ratio 4: 12 dB over gives 3 dB over: -15 dB out.
-        let mut c = compressor(&[(THRESHOLD, -18.0), (RATIO, 4.0), (KNEE, 0.0)]);
-        let out = settle(&mut c, db_to_gain(-6.0));
-        assert!((20.0 * out.log10() + 15.0).abs() < 0.1, "{out}");
-    }
-
-    #[test]
-    fn soft_knee_is_continuous() {
-        let c = compressor(&[(THRESHOLD, -20.0), (KNEE, 6.0)]);
-        let below = c.target_reduction(-23.0 - 1e-3);
-        let edge = c.target_reduction(-23.0);
-        assert!((below - edge).abs() < 1e-3);
-        assert!(c.target_reduction(-20.0) < 0.0);
-    }
-
-    #[test]
-    fn lookahead_is_latency() {
-        let mut c = compressor(&[(LOOKAHEAD, 0.005), (THRESHOLD, 0.0)]);
-        assert_eq!(c.latency(), 240);
-        assert_eq!(latency(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.005], RATE), 240);
-        let out: Vec<f32> = (0..241).map(|_| c.process(0.1, 0.1).0).collect();
-        assert_eq!(out[239], 0.0);
-        assert!((out[240] - 0.1).abs() < 1e-6);
-        // A change of the lookahead does nothing in the running device.
-        c.set_param(LOOKAHEAD, 0.0);
-        assert_eq!(c.latency(), 240);
-    }
-}
+mod tests;

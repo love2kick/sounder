@@ -85,6 +85,13 @@ The documentation uses these terms. Each term has one meaning.
 | Effect     | A device that changes or shows a signal, for example an EQ, a compressor, a delay or a tuner. |
 | Bypass     | The state of a device that is off: the signal goes around it.           |
 | Lookahead  | The delay of the compressor audio, so the gain falls before a peak arrives. |
+| Transfer curve | The output level of a device for each input level. |
+| Knee       | The range around the threshold in which a compressor starts softly. |
+| Detector   | The part of a compressor that measures the level. It follows the peaks or the RMS level. |
+| RMS        | The mean level of a sound over a short time. |
+| Side-chain filter | The cuts of the sound that the detector hears. The sound of the device does not change. |
+| Auto release | The release follows the sound: fast after a short peak, slow after a long loud part. |
+| Listen (side-chain) | You hear the sound of the detector in place of the sound of the device. The project does not keep this state. |
 | MIDI track | A track with an instrument. MIDI clips give notes to the instrument.    |
 | Instrument | A device that makes sound from notes: the synth, the sampler or the drum machine. |
 | Pad        | One sound of the drum machine: a sample or a synthesized voice, played by one MIDI note. |

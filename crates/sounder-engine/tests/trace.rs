@@ -1,0 +1,200 @@
+//! The history of the levels of dynamics devices, from the engine to the window.
+//!
+//! In debug builds the test binary stops if the audio callback allocates.
+#![allow(clippy::unwrap_used, reason = "the helpers of the tests can panic")]
+
+use std::sync::Arc;
+
+use assert_no_alloc::assert_no_alloc;
+use sounder_core::buffer::AudioBuffer;
+use sounder_dsp::effects::{compressor, glue};
+use sounder_dsp::param::defaults;
+use sounder_engine::{
+    ChannelTarget, ClipParams, ClipSource, Command, DeviceId, DeviceKind, Engine, EngineHandle,
+    EngineSettings, MAX_TRACED, Status, TracePoint, compile, device_params,
+};
+use sounder_model::{AudioTimelineClip, ClipModel, Project, Sidechain, Tap, TimelineContent};
+
+#[cfg(debug_assertions)]
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+const RATE: u32 = 48_000;
+const BLOCK: usize = 512;
+
+/// A project with a track that is silent for a second and then has the level
+/// 0.5 (-6 dB). Its chain has a compressor, a glue compressor in a rack and an EQ.
+fn project() -> (Project, [DeviceId; 3]) {
+    let mut project = Project::new();
+    let mut samples = vec![0.5; 2 * RATE as usize];
+    samples[..RATE as usize].fill(0.0);
+    let buffer = AudioBuffer::new(RATE, vec![samples]);
+    let frames = buffer.frames() as u64;
+    let clip = ClipModel {
+        source: ClipSource::Memory(Arc::new(buffer)),
+        sample_rate: RATE,
+        params: ClipParams {
+            fade_in: 0,
+            fade_out: 0,
+            ..ClipParams::full(frames, 0.0, RATE as f32)
+        },
+    };
+    let track = project.add_track("Step");
+    let content = TimelineContent::Audio(AudioTimelineClip::new(clip));
+    project.add_clip(track, "step", None, content);
+    let target = ChannelTarget::Track(track);
+    let kinds = [DeviceKind::Compressor, DeviceKind::Glue, DeviceKind::Eq];
+    let devices = kinds.map(|kind| {
+        let mut params = defaults(device_params(kind));
+        if kind == DeviceKind::Glue {
+            params[glue::THRESHOLD] = -30.0;
+        }
+        project.add_device(target, kind, params).unwrap()
+    });
+    let rack = defaults(device_params(DeviceKind::AudioRack));
+    (project.group_device(devices[1], DeviceKind::AudioRack, rack)).unwrap();
+    (project, devices)
+}
+
+/// Give the command that traces some devices.
+fn trace(devices: &[DeviceId]) -> Command {
+    let mut traced = [None; MAX_TRACED];
+    for (place, id) in traced.iter_mut().zip(devices) {
+        *place = Some(*id);
+    }
+    Command::SetTraced(traced)
+}
+
+/// An engine that plays the project.
+struct Playing {
+    engine: Engine,
+    handle: EngineHandle,
+    block: Vec<f32>,
+}
+
+impl Playing {
+    fn new(project: &Project) -> Self {
+        let (mut engine, mut handle) = Engine::new(RATE as f32, &EngineSettings::default());
+        engine.set_graph(compile(project, RATE));
+        handle.send(Command::SetMetronome(false)).unwrap();
+        handle.send(Command::Play).unwrap();
+        Self {
+            engine,
+            handle,
+            block: vec![0.0; 2 * BLOCK],
+        }
+    }
+
+    fn swap(&mut self, project: &Project) {
+        let graph = compile(project, RATE);
+        self.handle.send(Command::SwapGraph(graph)).unwrap();
+    }
+
+    /// Play a time in seconds. Give the points and the sound.
+    fn play(&mut self, seconds: f32) -> (Vec<(DeviceId, TracePoint)>, Vec<f32>) {
+        let (mut points, mut sound) = (Vec::new(), Vec::new());
+        for _ in 0..(seconds * RATE as f32) as usize / BLOCK {
+            assert_no_alloc(|| self.engine.process(&mut self.block, 2));
+            sound.extend_from_slice(&self.block);
+            while let Some(status) = self.handle.pop_status() {
+                if let Status::Trace(id, point) = status {
+                    points.push((id, point));
+                }
+            }
+            while self.handle.pop_returned().is_some() {}
+        }
+        (points, sound)
+    }
+}
+
+fn of(points: &[(DeviceId, TracePoint)], id: DeviceId) -> Vec<TracePoint> {
+    let own = points.iter().filter(|(device, _)| *device == id);
+    own.map(|(_, point)| *point).collect()
+}
+
+/// The points have the level and the reduction at their time, for a device in the chain
+/// and for one in a rack. A device without a detector has no points.
+#[test]
+fn the_points_follow_the_sound_in_steps_of_five_milliseconds() {
+    let (project, [compressor, glue, eq]) = project();
+    let mut playing = Playing::new(&project);
+    playing.handle.send(trace(&[compressor, glue, eq])).unwrap();
+    let (points, _) = playing.play(1.5);
+    assert!(of(&points, eq).is_empty());
+    // The compressor (4:1 at -18 dB) gives -15 dB, the glue compressor has 2:1 at -30 dB.
+    for (id, level, reduction) in [(compressor, -6.0, -9.0), (glue, -15.0, -7.5)] {
+        let points = of(&points, id);
+        let seconds: f32 = points.iter().map(|point| point.seconds).sum();
+        assert!((seconds - 1.5).abs() < 0.05, "{seconds} s");
+        assert!(points.iter().all(|point| point.seconds < 0.011));
+        assert_eq!((points[0].level, points[0].reduction), (-120.0, 0.0));
+        let last = points[points.len() - 1];
+        assert!((last.level - level).abs() < 0.1, "{last:?}");
+        assert!((last.reduction - reduction).abs() < 0.1, "{last:?}");
+        // The sound starts after one second.
+        let mut time = 0.0;
+        let start = points.iter().find(|point| {
+            time += point.seconds;
+            point.level > -30.0
+        });
+        assert!(start.is_some() && (time - 1.0).abs() < 0.02, "{time} s");
+    }
+}
+
+/// Only the devices of the last command have points, and the sound has the
+/// same bits with and without them.
+#[test]
+fn the_trace_ends_with_a_new_list_and_does_not_change_the_sound() {
+    let (project, [compressor, glue, _]) = project();
+    let (points, wanted) = Playing::new(&project).play(1.4);
+    assert!(points.is_empty());
+    let mut playing = Playing::new(&project);
+    playing.handle.send(trace(&[compressor, glue])).unwrap();
+    let (_, mut sound) = playing.play(1.1);
+    playing.handle.send(trace(&[glue])).unwrap();
+    let (points, more) = playing.play(0.15);
+    sound.extend(more);
+    assert!(of(&points, compressor).is_empty() && !of(&points, glue).is_empty());
+    playing.handle.send(trace(&[])).unwrap();
+    let (points, more) = playing.play(0.14);
+    sound.extend(more);
+    assert!(points.is_empty());
+    assert!(sound == wanted[..sound.len()]);
+}
+
+/// A graph swap keeps the history, also for a device that starts new because
+/// its latency changes, and for one with an external side-chain.
+#[test]
+fn the_trace_goes_on_after_a_graph_swap() {
+    let (mut project, [compressor, glue, _]) = project();
+    let mut playing = Playing::new(&project);
+    playing.handle.send(trace(&[compressor, glue])).unwrap();
+    playing.play(1.2);
+    project.device_mut(compressor).unwrap().params[compressor::LOOKAHEAD] = 0.005;
+    project.device_mut(glue).unwrap().params[glue::LOW_CUT] = 200.0;
+    let track = project.tracks()[0].id;
+    let other = project.add_track("Other");
+    let params = defaults(device_params(DeviceKind::Compressor));
+    let target = ChannelTarget::Track(other);
+    let external = (project.add_device(target, DeviceKind::Compressor, params)).unwrap();
+    let source = Sidechain {
+        track,
+        tap: Tap::PreFx,
+    };
+    project.set_sidechain(external, Some(source)).unwrap();
+    playing.swap(&project);
+    playing
+        .handle
+        .send(trace(&[compressor, glue, external]))
+        .unwrap();
+    let (points, _) = playing.play(0.4);
+    for id in [compressor, glue, external] {
+        let points = of(&points, id);
+        let seconds: f32 = points.iter().map(|point| point.seconds).sum();
+        assert!((seconds - 0.4).abs() < 0.05, "{id}: {seconds} s");
+    }
+    // The other track is silent: its level comes from the side-chain.
+    let last = *of(&points, external).last().unwrap();
+    assert!((last.level + 6.0).abs() < 0.2, "{last:?}");
+    assert!(last.reduction < -5.0, "{last:?}");
+}

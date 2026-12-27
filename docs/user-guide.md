@@ -4321,13 +4321,13 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Device     | Parameters                                                              |
 |------------|-------------------------------------------------------------------------|
 | EQ         | Up to 8 points on a picture: frequency, gain, Q, type and state of each point, output gain (see [EQ](#eq)). |
-| Compressor | Threshold, ratio, attack, release, knee, makeup gain, lookahead, mix.   |
+| Compressor | Threshold, ratio, attack, release, knee, makeup gain, lookahead, mix, detector (peak or RMS), auto release, side-chain filter. Side-chain (see [Compressor and Glue compressor](#compressor-and-glue-compressor)). |
 | Delay      | Sync (off, 1/16 to 1 bar), triplet, free time, right time, feedback, ping-pong, width, low cut and high cut in the feedback, character, drive, modulation, diffusion, reverse, freeze, ducking, mix (see [Delay](#delay)). |
 | Reverb     | Type (Classic, Room, Hall, Plate, Ambience), decay time, size, pre-delay, diffusion, modulation, balance of early reflections and tail, damping, low decay, low cut, high cut, ducking, freeze, width, mix (see [Reverb](#reverb)). |
 | Filter     | Type (low-pass, high-pass, band-pass, notch), cutoff, resonance, mix.   |
 | Auto filter | The filter types, cutoff and resonance. An LFO (amount in octaves, shape, free rate or sync, phase of the right side) and an envelope follower (amount, attack, release) move the cutoff. Mix. |
 | Gate       | Threshold, return, range, attack, hold, release. Side-chain.            |
-| Glue compressor | A bus compressor: threshold, ratio (2:1, 4:1, 10:1), attack (0.01 ms to 30 ms), release (0.1 s to 1.2 s, or Auto), makeup, range, soft clip, mix. Side-chain. |
+| Glue compressor | A bus compressor: threshold, ratio (2:1, 4:1, 10:1), attack (0.01 ms to 30 ms), release (0.1 s to 1.2 s, or Auto), makeup, range, soft clip, mix, knee, detector (peak or RMS), side-chain filter. Side-chain (see [Compressor and Glue compressor](#compressor-and-glue-compressor)). |
 | Multiband dynamics | Three bands (low and high split). Each band has a threshold, a ratio and a gain. Attack, release and output for all bands. |
 | Limiter    | Gain, ceiling, release, lookahead, true peak. No sample goes above the ceiling. The lookahead is the latency of the device. With **True peak** on, the limiter also finds the peaks between the samples (4 times oversampling, as the loudness meter): the true peak stays under the ceiling, and the ceiling shows "dBTP". The mode adds 6 frames of latency. The "Mastering chain" and "Safe master" presets have it on. |
 | Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with the level of the input and a clip meter: the part of the peaks that the clip cuts. See "Clipper" below. |
@@ -4623,6 +4623,53 @@ The repeats play to their end after you stop the song. A high feedback
 keeps its track awake until nobody can hear the repeats (-120 dB): with 95 % and a
 time of 50 ms this takes 15 s to 40 s, with a long time some minutes. The track needs the
 CPU in this time.
+
+#### Compressor and Glue compressor
+
+The two compressors make the loud parts quieter. They have the same panel.
+
+![The panel of the compressor](images/guide-effects-compressor.png)
+*The compressor with the preset "Bass-safe bus" on the master.*
+
+The left picture is the transfer curve: the output level over the input level.
+The dashed line is a sound without a change. The light area is the knee. The
+dot shows the level that the detector hears now. With Mix below 100 %, a
+weak line shows the compressed sound alone.
+
+| Handle | Parameter | Function |
+|--------|-----------|----------|
+| "T" | Threshold | Sound over this level gets quieter |
+| "R" | Ratio | Drag down for more compression. The Glue compressor has the steps 2:1, 4:1 and 10:1 |
+| "K" | Knee | The width of the soft start of the compression |
+
+The right picture shows the last 5 seconds. The area is the level that the
+detector hears. The line from the top is the gain reduction. The
+dashed line is the threshold: its handle "T" changes the threshold too.
+
+Drag a handle to change its value. Shift gives fine steps, and a double-click
+sets the default. One drag is one undo step. Right-click a picture for "Reset
+curve" and "Side-chain filter off". "Large" opens a large window. While the
+pointer is on the panel, Left and Right change Threshold, Up and Down change
+Ratio, Page Up and Page Down change Makeup, and Enter turns Listen on or off.
+
+- **Peak** and **RMS**: the detector follows the peaks, or the mean level of
+  10 ms. RMS reacts less to short peaks.
+- **Auto release** (Compressor): after a short peak the gain comes back with
+  Release. After a long loud part it comes back slower: 8 times Release. The Glue
+  compressor has an automatic release as the step "Auto" of Release.
+- **SC low cut** and **SC high cut**: the side-chain filter. Only the detector
+  hears it, the sound itself does not change. With SC low cut at 150 Hz the
+  kick and the bass do not make the other sounds go down. The filter also acts on
+  the side-chain from another track. At 20 Hz and at 20 kHz the cuts are off.
+- **Listen**: you hear what the detector hears, after the side-chain filter. The
+  status bar shows "Listen: side-chain of …": a click on this text ends it. It also ends when you
+  turn the device off, remove it or open another project. Listen is not a part of
+  the project, so an export, a freeze and a preset never have it. A
+  recording of the master output (resampling) records what you hear.
+
+The knobs, the detector and the switches take automation, modulators and
+MIDI learn. Lookahead is latency, so it takes no automation. In a new device all new functions are off,
+and compressors of older projects sound the same.
 
 #### Distortion
 

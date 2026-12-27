@@ -332,6 +332,54 @@ const COMPRESSOR: &[Preset] = &[
             ("Lookahead", 0.005),
         ],
     ),
+    // The presets with the functions of phase 169.
+    (
+        "Bass-safe bus",
+        &[
+            ("Threshold", -20.0),
+            ("Ratio", 2.5),
+            ("Attack", 0.02),
+            ("Release", 0.12),
+            ("Makeup", 2.0),
+            ("Detector", 1.0),
+            ("Auto release", 1.0),
+            ("Side-chain low cut", 150.0),
+        ],
+    ),
+    (
+        "Smooth voice RMS",
+        &[
+            ("Threshold", -24.0),
+            ("Ratio", 3.0),
+            ("Attack", 0.01),
+            ("Release", 0.08),
+            ("Knee", 12.0),
+            ("Makeup", 4.0),
+            ("Detector", 1.0),
+            ("Auto release", 1.0),
+            ("Side-chain low cut", 100.0),
+        ],
+    ),
+    (
+        "Kick pump",
+        &[
+            ("Threshold", -30.0),
+            ("Ratio", 8.0),
+            ("Attack", 0.002),
+            ("Release", 0.18),
+            ("Side-chain high cut", 200.0),
+        ],
+    ),
+    (
+        "Tame harsh highs",
+        &[
+            ("Threshold", -30.0),
+            ("Ratio", 3.0),
+            ("Attack", 0.002),
+            ("Release", 0.06),
+            ("Side-chain low cut", 2_000.0),
+        ],
+    ),
 ];
 
 /// The presets of the delay.
@@ -749,6 +797,39 @@ const GLUE: &[Preset] = &[
             ("Makeup", 10.0),
             ("Soft clip", 1.0),
             ("Mix", 0.5),
+        ],
+    ),
+    // The presets with the functions of phase 169.
+    (
+        "Bass-safe mix",
+        &[
+            ("Threshold", -14.0),
+            ("Attack", 5.0),
+            ("Makeup", 2.0),
+            ("Side-chain low cut", 100.0),
+        ],
+    ),
+    (
+        "Soft RMS master",
+        &[
+            ("Threshold", -16.0),
+            ("Attack", 5.0),
+            ("Makeup", 1.5),
+            ("Knee", 12.0),
+            ("Detector", 1.0),
+            ("Side-chain low cut", 80.0),
+        ],
+    ),
+    (
+        "Hard knee drums",
+        &[
+            ("Threshold", -20.0),
+            ("Ratio", 1.0),
+            ("Attack", 4.0),
+            ("Release", 0.0),
+            ("Makeup", 4.0),
+            ("Knee", 0.0),
+            ("Side-chain low cut", 120.0),
         ],
     ),
 ];
@@ -1979,4 +2060,42 @@ fn the_distortion_presets_keep_the_level() {
         }
         assert!(peak > 0.05 && peak < 2.0, "{name}: {peak}");
     }
+}
+
+/// Each preset of the two compressors gives a finite sound under +6 dB for a
+/// noise at -6 dB. The older ones have no value of phase 169.
+#[test]
+fn the_compressor_presets_keep_the_level() {
+    use sounder_dsp::Device;
+    use sounder_dsp::effects::{compressor, glue};
+    let check = |list: &[Preset],
+                 infos: &[sounder_dsp::ParamInfo],
+                 old_presets: usize,
+                 make: &dyn Fn(&[f32]) -> Box<dyn Device>| {
+        for (n, (name, changes)) in list.iter().enumerate() {
+            let mut values: Vec<f32> = infos.iter().map(|info| info.default).collect();
+            for (param, value) in *changes {
+                let index = infos.iter().position(|info| info.name == *param);
+                values[index.unwrap()] = *value;
+            }
+            let is_new = (8..infos.len()).any(|i| values[i] != infos[i].default);
+            assert_eq!(n >= old_presets, is_new, "{name}");
+            let mut device = make(&values);
+            let (mut peak, mut seed) = (0.0_f32, 1_u32);
+            for _ in 0..240_000 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let x = 0.5 * (seed as f32 / u32::MAX as f32 * 2.0 - 1.0);
+                let (left, right) = device.process(x, x);
+                assert!(left.is_finite() && right.is_finite(), "{name}");
+                peak = peak.max(left.abs()).max(right.abs());
+            }
+            assert!(peak > 0.02 && peak < 2.0, "{name}: {peak}");
+        }
+    };
+    check(COMPRESSOR, &compressor::PARAMS, 6, &|values| {
+        Box::new(sounder_dsp::Compressor::new(48_000.0, values))
+    });
+    check(GLUE, &glue::PARAMS, 4, &|values| {
+        Box::new(sounder_dsp::Glue::new(48_000.0, values))
+    });
 }

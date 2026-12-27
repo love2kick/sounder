@@ -32,6 +32,7 @@ mod candidates;
 mod cells;
 mod clip_edge;
 mod clip_envelope;
+mod compressor_panel;
 mod convolution_panel;
 mod delay_panel;
 mod distortion_panel;

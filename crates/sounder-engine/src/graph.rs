@@ -53,7 +53,7 @@ use sounder_core::time::{TICKS_PER_QUARTER, TempoChange, TempoTimeline, TimeSign
 use sounder_dsp::silence::{self, is_silence};
 use sounder_dsp::{
     DelayLine, DrumMachine, ExternalInstrument, Instrument, Sampler, SamplerZone, SmoothedValue,
-    Synth, Synth2, TransportInfo,
+    Synth, Synth2, TracePoint, TransportInfo,
 };
 use sounder_model::{
     ChannelTarget, ClipId, Crossfade, DeviceId, ExternalInput, InstrumentKind, InstrumentModel,
@@ -78,6 +78,7 @@ use crate::rack::Rack;
 use crate::routing::{Routing, tap_slot};
 use crate::scenes::{LineTime, SceneNode};
 use crate::session::{FinishedRecording, LaneStatus, RecordSpan, SessionLane, Source};
+use crate::trace::TracedDevices;
 use crate::workers::WorkerPool;
 
 /// The largest number of frames in one graph block.
@@ -1965,6 +1966,31 @@ impl RenderGraph {
         }
         for rack in self.instrument_racks_mut() {
             rack.take_meters(&mut report);
+        }
+    }
+
+    /// Trace the devices of `traced` and no other one (see [`crate::Command::SetTraced`]).
+    /// `rate` is the sample rate in Hz.
+    pub(crate) fn set_traced(&mut self, traced: &TracedDevices, rate: f32) {
+        for chain in self.chains_mut() {
+            chain.set_traced(traced, rate);
+        }
+        for rack in self.instrument_racks_mut() {
+            for chain in rack.device_chains_mut() {
+                chain.set_traced(traced, rate);
+            }
+        }
+    }
+
+    /// Give the new points of the traced devices to `report`, the oldest first.
+    pub(crate) fn take_traces(&mut self, mut report: impl FnMut(DeviceId, TracePoint)) {
+        for chain in self.chains_mut() {
+            chain.take_traces(&mut report);
+        }
+        for rack in self.instrument_racks_mut() {
+            for chain in rack.device_chains_mut() {
+                chain.take_traces(&mut report);
+            }
         }
     }
 

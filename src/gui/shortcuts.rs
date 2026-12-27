@@ -708,6 +708,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Compressor or a Glue compressor)",
+        "Threshold, ratio, makeup and listen to the side-chain (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Delay)",
         "Note value or time, mix, feedback and freeze (Shift: fine steps)",
     ),

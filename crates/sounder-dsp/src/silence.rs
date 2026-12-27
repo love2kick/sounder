@@ -176,6 +176,28 @@ mod tests {
         check("glue", || {
             Box::new(glue::Glue::new(RATE, &with(&glue::PARAMS, &[(0, -30.0)])))
         });
+        check("compressor with all functions", || {
+            let changes = [
+                (compressor::THRESHOLD, -30.0),
+                (compressor::DETECTOR, 1.0),
+                (compressor::AUTO_RELEASE, 1.0),
+                (compressor::LOW_CUT, 100.0),
+                (compressor::HIGH_CUT, 5_000.0),
+            ];
+            Box::new(compressor::Compressor::new(
+                RATE,
+                &with(&compressor::PARAMS, &changes),
+            ))
+        });
+        check("glue with all functions", || {
+            let changes = [
+                (glue::THRESHOLD, -30.0),
+                (glue::DETECTOR, 1.0),
+                (glue::LOW_CUT, 100.0),
+                (glue::HIGH_CUT, 5_000.0),
+            ];
+            Box::new(glue::Glue::new(RATE, &with(&glue::PARAMS, &changes)))
+        });
         check("redux", || {
             Box::new(redux::Redux::new(
                 RATE,

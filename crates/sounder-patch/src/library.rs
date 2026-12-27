@@ -915,7 +915,7 @@ impl ModuleKind {
             Self::Echo => &echo::OLD_PARAMS,
             Self::Chorus => &ensemble::PARAMS,
             Self::Phaser => &phaser::PARAMS,
-            Self::Compressor => &compressor::PARAMS,
+            Self::Compressor => &compressor::OLD_PARAMS,
             Self::Eq => &eq::OLD_PARAMS,
             Self::Saturator => &saturator::PARAMS,
             Self::Redux => &redux::PARAMS,

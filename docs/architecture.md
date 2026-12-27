@@ -845,6 +845,22 @@ and panics. `assets/macos/Info.plist` declares the file type.
   compressor, multiband, limiter) give their gain reduction through
   `Device::gain_reduction`, the built-in instruments give their voices through
   `Instrument::active_voices` (a plugin gives 0).
+- The level history (phase 169) is the common way for pictures of the level over the time. A device gives
+  a `TracePoint` (seconds, detector level, gain reduction) through `Device::take_trace`, after `Device::set_traced`. The
+  device node joins them to points of 5 ms in a fixed array (`sounder_engine::trace`). The engine sends them as
+  `Status::Trace` with the meters. `Command::SetTraced` names at most 8 devices (`MAX_TRACED`). A device that is
+  not in the list measures nothing. The controller sends the list again to a new engine.
+- In the window `gui::history_picture::show` paints the history and asks for its device (`ask`). After all
+  panels `send_asked` compares the asked devices with the controller (`Controller::trace_devices`): so the engine
+  sends points only for visible pictures. `controller::level_history` keeps the last 5 s. A new dynamics panel needs
+  only `take_trace` in its device and this picture.
+- `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
+  use the same `knee_reduction`.
+- `effects::detector::Detector` filters the control signal and gives its peak or RMS level. With the default values the
+  devices take the old path without a filter and without RMS.
+- "Listen" is a value with the index after the last parameter (`compressor::LISTEN`, `glue::LISTEN`), like the solo of
+  the distortion. Only `Controller::listen_to_side_chain` sends it, to the engine that plays, and
+  `compile_graph` adds it to each new graph of this engine. The project does not have it, so an export, a freeze and a preset do not.
 - The pad lights of the drum machine: `DrumMachine::trigger` sets a bit for each
   hit that sounds, so the mutes, the solos and the chances apply. After each graph block
   the engine takes the bits (`Instrument::take_pad_hits`) and sends
@@ -2058,6 +2074,10 @@ the test program `sounder-plugin-host`.
   index and their range: the shape of the impulse (start, length, fades, stretch), the shelves and the cuts, the
   width and the ducking. A Convolution of an older file gets the defaults: all new functions are off, with the same
   samples. A version 38 build cannot open a version 39 file.
+- Version 40 (phase 169) adds 4 values to the `params` of a `Compressor` (detector, auto release, side-chain low cut
+  and high cut) and of a `Glue` (knee, detector, side-chain low cut and high cut), after the 8 old ones, which keep
+  their index and their range. A device of an older file gets the defaults: peak detector, no auto release, the
+  fixed 6 dB knee of the older Glue, cuts off, with the same samples. A version 39 build cannot open a version 40 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2209,6 +2229,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/reverb_panel.rs` | The panel of the reverb with the pictures of the time and of the frequency |
 | `src/gui/delay_panel.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
 | `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
+| `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
+| `src/gui/history_picture.rs`, `src/controller/level_history.rs` | The level and the gain reduction of the last seconds: the picture, and the points from the engine |
+| `src/controller/side_listen.rs` | Listen to the side-chain of a compressor |
 | `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
@@ -2298,6 +2321,8 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/gate.rs` | Noise gate with hold, hysteresis and side-chain |
 | `crates/sounder-dsp/src/effects/limiter.rs` | Lookahead limiter (window minimum and moving average) |
 | `crates/sounder-dsp/src/effects/glue.rs` | Bus compressor with fixed steps, auto release and soft clip |
+| `crates/sounder-dsp/src/effects/gain_curve.rs`, `detector.rs` | Common parts of the two compressors: the transfer curve, and the detector with the side-chain filter and RMS |
+| `crates/sounder-dsp/src/trace.rs`, `crates/sounder-engine/src/trace.rs` | The points of the level history |
 | `crates/sounder-dsp/src/effects/multiband.rs` | Three-band compressor with Linkwitz-Riley crossovers |
 | `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |
 | `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: four curves, 2x oversampling |

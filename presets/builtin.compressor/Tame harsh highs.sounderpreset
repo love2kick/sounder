@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Tame harsh highs",
+    state: Some("VGhyZXNob2xkID0gLTMwClJhdGlvID0gMwpBdHRhY2sgPSAwLjAwMgpSZWxlYXNlID0gMC4wNgpTaWRlLWNoYWluIGxvdyBjdXQgPSAyMDAwCg=="),
+)

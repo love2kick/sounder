@@ -1052,6 +1052,10 @@ pub(crate) fn device_box(
         super::convolution_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if super::compressor_panel::has_panel(device.kind) {
+        super::compressor_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if curves::has_curve(device.kind) {
         curves::show(ui, controller, device, actions);
     }

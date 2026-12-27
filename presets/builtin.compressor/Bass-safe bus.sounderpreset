@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.compressor",
+    name: "Bass-safe bus",
+    state: Some("VGhyZXNob2xkID0gLTIwClJhdGlvID0gMi41CkF0dGFjayA9IDAuMDIKUmVsZWFzZSA9IDAuMTIKTWFrZXVwID0gMgpEZXRlY3RvciA9IDEKQXV0byByZWxlYXNlID0gMQpTaWRlLWNoYWluIGxvdyBjdXQgPSAxNTAK"),
+)

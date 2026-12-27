@@ -9,7 +9,7 @@ use sounder_core::input::InputLink;
 use sounder_core::time::{DEFAULT_TEMPO, TICKS_PER_QUARTER, TempoMap, TimeSignature};
 use sounder_core::wake::Wake;
 use sounder_dsp::loudness::{Loudness, LoudnessMeter};
-use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue};
+use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue, TracePoint};
 use sounder_model::{
     ChannelTarget, DeviceId, LaunchMode, Monitor, Quantization, RecordedEvent, ReturnId, TrackId,
 };
@@ -33,6 +33,7 @@ use crate::scenes::{
 use crate::session::{
     FULL_VELOCITY, FinishedRecording, GRID_EPSILON, LaneStatus, RecordSpan, Source, next_step,
 };
+use crate::trace::{MAX_TRACED, TracedDevices};
 use crate::transport::{LoopRange, Transport};
 use crate::workers::WorkerPool;
 
@@ -270,6 +271,9 @@ pub enum Command {
     /// ([`EngineHandle::read_scope`]), or stop it (`None`). The engine keeps
     /// the device after each graph swap.
     SetScope(Option<DeviceId>),
+    /// Send the history of the levels of these devices as [`Status::Trace`],
+    /// and of no other device. Only dynamics devices have one.
+    SetTraced(TracedDevices),
     /// Send the output of the instrument of a track to the instrument scope
     /// queue ([`EngineHandle::read_instrument_scope`]), or stop it (`None`).
     /// The engine keeps the track after each graph swap.
@@ -339,6 +343,9 @@ pub enum Status {
     /// The meter values of an effect device over the last meter interval.
     /// The processing time is a part of the audio time of the interval.
     Device(DeviceId, DeviceStatus),
+    /// The next part of the history of a traced device ([`Command::SetTraced`]).
+    /// The engine sends some of them with each meter report, the oldest first.
+    Trace(DeviceId, TracePoint),
     /// The meter values of the instrument of a MIDI track over the last meter interval.
     Instrument(TrackId, InstrumentStatus),
     /// Pads of the drum machine of a track started a hit. The engine sends it
@@ -684,6 +691,8 @@ pub struct Engine {
     scope: Option<Producer<f32>>,
     /// The device whose output goes to the spectrum queue.
     scope_device: Option<DeviceId>,
+    /// The devices whose history the engine sends.
+    traced: TracedDevices,
     /// The instrument scope queue while no track has it.
     instrument_scope: Option<Producer<f32>>,
     /// The track whose instrument fills the instrument scope queue.
@@ -786,6 +795,7 @@ impl Engine {
             returned: returned_tx,
             scope: Some(scope_tx),
             scope_device: None,
+            traced: [None; MAX_TRACED],
             instrument_scope: Some(instrument_scope_tx),
             scope_track: None,
             input: InputReader::new(Arc::clone(&input_link), input_rx),
@@ -1150,6 +1160,7 @@ impl Engine {
             let interval_nanos =
                 self.frames_since_meters as f64 * NANOS_PER_SECOND / self.sample_rate;
             self.frames_since_meters = 0;
+            let is_tracing = self.is_tracing();
             let status = &mut self.status;
             self.graph.take_meters(|target, levels| {
                 news |= levels.peak[0].max(levels.peak[1]) > WAKE_LEVEL;
@@ -1176,6 +1187,11 @@ impl Engine {
                     },
                 ));
             });
+            if is_tracing {
+                self.graph.take_traces(|device, point| {
+                    let _ = status.push(Status::Trace(device, point));
+                });
+            }
             self.graph
                 .take_instrument_meters(|track, meter: InstrumentMeter| {
                     news |= meter.notes || meter.voices > 0 || meter.peak > WAKE_LEVEL;
@@ -1216,6 +1232,11 @@ impl Engine {
             Some(device) => self.graph.set_scope(device, scope).err(),
             None => Some(scope),
         };
+    }
+
+    /// Tell if the engine sends the history of a device.
+    fn is_tracing(&self) -> bool {
+        self.traced.iter().any(Option::is_some)
     }
 
     /// Give the instrument scope queue to the instrument of the scope track, or keep it.
@@ -1339,6 +1360,10 @@ impl Engine {
                     {
                         self.place_instrument_scope(scope);
                     }
+                    if self.is_tracing() {
+                        // A device that started new does not know it.
+                        self.graph.set_traced(&self.traced, self.sample_rate as f32);
+                    }
                     self.return_graph(old);
                     self.transport.set_changes(self.graph.tempo_changes());
                     match self.graph.scene_map() {
@@ -1355,6 +1380,10 @@ impl Engine {
                     if let Some(scope) = self.scope.take().or_else(|| self.graph.take_scope()) {
                         self.place_scope(scope);
                     }
+                }
+                Command::SetTraced(devices) => {
+                    self.traced = devices;
+                    self.graph.set_traced(&devices, self.sample_rate as f32);
                 }
                 Command::Resample(set) => self.resampler.set(set),
                 Command::SetInstrumentScope(track) => {

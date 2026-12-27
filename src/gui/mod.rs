@@ -25,6 +25,7 @@ mod browser;
 mod chooser;
 mod clip_editor;
 mod commands;
+mod compressor_panel;
 mod control_lane;
 mod convolution_panel;
 mod curves;
@@ -45,6 +46,7 @@ mod frame_stats;
 mod groups;
 mod hardware;
 mod help;
+mod history_picture;
 mod info;
 mod instrument;
 mod keyboard;
@@ -3353,6 +3355,7 @@ impl SounderApp {
                 );
         }
         distortion_panel::solo_status(ui, controller);
+        compressor_panel::listen_status(ui, controller);
         line_light::separator(ui);
         let live = controller.live_tracks();
         let target = live
@@ -4569,6 +4572,7 @@ impl eframe::App for SounderApp {
         }
         large_view::show(&ctx, &controller, &mut actions);
         eq_panel::end_listening(&ctx, &controller, &mut actions);
+        history_picture::send_asked(&ctx, &controller, &mut actions);
         self.help_window(&ctx, &controller, &mut actions, &mut file_request);
         self.palette(&ctx, &mut controller, &mut actions, &mut file_request);
         if let Some(choice) = self.automation_start.take() {

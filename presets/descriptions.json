@@ -225,6 +225,14 @@
       "clipper"
     ]
   },
+  "builtin.compressor/Bass-safe bus": {
+    "description": "For a bus: an even level. The bass does not make the other sounds go down.",
+    "tags": [
+      "compressor",
+      "bus",
+      "bass"
+    ]
+  },
   "builtin.compressor/Drum punch": {
     "description": "Compressor: Threshold -20.0 dB, Attack 15 ms, Release 100 ms, Makeup 4.0 dB.",
     "tags": [
@@ -243,6 +251,14 @@
       "compressor"
     ]
   },
+  "builtin.compressor/Kick pump": {
+    "description": "For a full mix or a pad: only the low sound of the kick makes the level go down.",
+    "tags": [
+      "compressor",
+      "kick",
+      "pump"
+    ]
+  },
   "builtin.compressor/Limiter": {
     "description": "Compressor: Threshold -3.0 dB, Ratio 20.00, Attack 0 ms, Release 50 ms, Knee 0.0 dB, Lookahead 5 ms.",
     "tags": [
@@ -253,6 +269,22 @@
     "description": "Compressor: Threshold -40.0 dB, Ratio 20.00, Attack 1 ms, Makeup 12.0 dB, Mix 30 %.",
     "tags": [
       "compressor"
+    ]
+  },
+  "builtin.compressor/Smooth voice RMS": {
+    "description": "For a voice: a soft knee and the mean level keep the words even. The release follows the voice.",
+    "tags": [
+      "compressor",
+      "vocal",
+      "rms"
+    ]
+  },
+  "builtin.compressor/Tame harsh highs": {
+    "description": "For voices, cymbals and leads: the level goes down only while the high sound is loud.",
+    "tags": [
+      "compressor",
+      "vocal",
+      "harsh"
     ]
   },
   "builtin.compressor/Vocal leveler": {
@@ -811,6 +843,14 @@
       "gate"
     ]
   },
+  "builtin.glue/Bass-safe mix": {
+    "description": "For a master: glue without pumping. The detector does not hear the sound under 100 Hz.",
+    "tags": [
+      "glue",
+      "master",
+      "bass"
+    ]
+  },
   "builtin.glue/Crush": {
     "description": "Glue: Threshold -30.0 dB, Ratio 10:1, Attack 0.01 ms, Makeup 10.0 dB, Soft clip On, Mix 50 %.",
     "tags": [
@@ -823,6 +863,14 @@
       "glue"
     ]
   },
+  "builtin.glue/Hard knee drums": {
+    "description": "For a drum bus: a hard knee and a fast release give the hits more punch.",
+    "tags": [
+      "glue",
+      "drums",
+      "punch"
+    ]
+  },
   "builtin.glue/Init": {
     "description": "Glue with the default values.",
     "tags": [
@@ -833,6 +881,14 @@
     "description": "Glue: Threshold -12.0 dB, Attack 10 ms, Makeup 2.0 dB.",
     "tags": [
       "glue"
+    ]
+  },
+  "builtin.glue/Soft RMS master": {
+    "description": "For a master: a wide knee and the mean level. The gain moves slowly.",
+    "tags": [
+      "glue",
+      "master",
+      "rms"
     ]
   },
   "builtin.graindelay/Cloud": {

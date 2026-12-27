@@ -571,7 +571,9 @@ fn instrument_detail(kind: InstrumentKind) -> &'static str {
 fn effect_detail(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::Eq => "Up to 8 points on a picture: bells, shelves, cuts, notches",
-        DeviceKind::Compressor => "Makes loud parts quieter, with lookahead",
+        DeviceKind::Compressor => {
+            "Makes loud parts quieter: peak or RMS, knee, lookahead, a filter on the side-chain"
+        }
         DeviceKind::Gate => "Silences the signal below a threshold",
         DeviceKind::Delay => {
             "Echoes with tempo sync, two times, tape drive, diffusion, reverse and freeze"
@@ -586,7 +588,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
         DeviceKind::Utility => "Gain, pan and stereo width",
         DeviceKind::Limiter => "Keeps the peaks below a ceiling, with lookahead",
-        DeviceKind::Glue => "Bus compressor with fixed steps and an auto release",
+        DeviceKind::Glue => {
+            "Bus compressor with fixed steps, auto release, peak or RMS, a filter on the side-chain"
+        }
         DeviceKind::Multiband => "Three bands, each with its own compressor",
         DeviceKind::Clipper => "Cuts the peaks at a ceiling, with a hard or a soft knee",
         DeviceKind::Saturator => "Warm or hard drive with four curves",

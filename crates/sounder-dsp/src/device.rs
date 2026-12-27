@@ -10,6 +10,7 @@
 //! stereo frame. [`Device::process_block`] processes a block with the same
 //! result, for benchmarks and for a later block engine.
 
+use crate::trace::TracePoint;
 use crate::transport::TransportInfo;
 
 /// A unit that changes or makes a stereo signal.
@@ -152,6 +153,16 @@ pub trait Device: Send {
     /// The engine reads it once in each block for the meter of the device.
     fn gain_reduction(&self) -> f32 {
         0.0
+    }
+
+    /// Tell the device if a panel shows the history of its levels. A device
+    /// without a detector does nothing. The sound does not change.
+    fn set_traced(&mut self, _on: bool) {}
+
+    /// Give the levels since the last call, a time of `seconds` seconds, while
+    /// [`Device::set_traced`] is on. The default is `None`.
+    fn take_trace(&mut self, _seconds: f32) -> Option<TracePoint> {
+        None
     }
 
     /// Give a value that the window shows on the display of the device, for

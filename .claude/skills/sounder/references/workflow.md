@@ -198,6 +198,10 @@ written here.
   `Fade in`, `Fade out` and `Stretch` (`0.5` to `2`) shape the impulse: `Length` `12 %` with `Hall` is a gated
   reverb. These 6 parameters take no automation. `Low gain`, `High gain`, `Low cut`, `High cut`, `Width` and
   `Ducking` act on the wet sound. On a return track set `Dry` to `0 %` and `Wet` to `100 %`.
+- A compressor (`effect:compressor`): `Threshold`, `Ratio`, `Knee`, `Attack`, `Release`, `Makeup` and `Mix`. `Detector` is
+  `Peak` or `RMS`. `Auto release` `On` comes back slowly after long loud parts. `Side-chain low cut` `150 Hz` keeps
+  the kick and the bass out of the detector, `Side-chain high cut` the high sound. The sound itself keeps them. `effect:glue` has
+  the same filter, `Knee` and `Detector`; its `Ratio`, `Attack` and `Release` are steps (`Release` `Auto`).
 - A Delay (`effect:delay`): `Sync` and `Triplet` set the note value. With `Sync` `Off`, `Time` sets the
   time. `Right time` `150 %` with `Sync` `1/8` gives 1/8 left and 1/8 dotted right. `Character` is `Tape` or
   `Digital`. `Feedback` goes to 95 %. `Reverse` `On` has no modulation and no diffusion. `Freeze` `On` holds the loop: turn it on

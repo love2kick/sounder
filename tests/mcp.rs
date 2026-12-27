@@ -1078,6 +1078,47 @@ async fn an_agent_shapes_the_impulse_of_a_convolution_reverb() {
     client.cancel().await.unwrap();
 }
 
+/// An agent sets the side-chain filter of a compressor by its name: with the low
+/// cut the detector does not hear a bass note, so the note stays loud.
+#[tokio::test]
+async fn an_agent_keeps_the_bass_out_of_the_detector_of_a_compressor() {
+    let home = home("side_chain_filter");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let notes = notes(&[(28, 0.0, 4.0)]);
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes });
+    ok(&client, "notes_write", clip).await;
+    let key = json!({ "key": "effect:compressor", "track": track });
+    let added = ok(&client, "device_add", key).await;
+    let device = added["new_devices"][0]["device"].clone();
+    let params = ok(&client, "params_read", json!({ "device": device })).await;
+    let items = params.as_array().unwrap();
+    let index = |name: &str| {
+        let item = items.iter().find(|item| item["name"] == json!(name));
+        item.unwrap_or_else(|| panic!("no {name}"))["param"].clone()
+    };
+    let set = |name: &str, value: &str| json!({ "device": device, "param": index(name).to_string(), "value": value });
+    for (name, value) in [
+        ("Threshold", "-50 dB"),
+        ("Ratio", "20"),
+        ("Detector", "RMS"),
+        ("Auto release", "On"),
+    ] {
+        ok(&client, "param_set", set(name, value)).await;
+    }
+    let mut levels = Vec::new();
+    for value in ["20 Hz", "2 kHz"] {
+        ok(&client, "param_set", set("Side-chain low cut", value)).await;
+        let render = ok(&client, "render", json!({ "range": "1-1" })).await;
+        let level = &render["files"][0]["analysis"]["loudness_lufs"];
+        levels.push(level.as_f64().unwrap_or_else(|| panic!("{render}")));
+    }
+    assert!(levels[1] > levels[0] + 6.0, "{levels:?}");
+    client.cancel().await.unwrap();
+}
+
 #[tokio::test]
 async fn an_agent_freezes_and_unfreezes_a_midi_track() {
     let home = home("freeze");

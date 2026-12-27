@@ -55,6 +55,7 @@ mod feedback;
 mod hardware;
 mod impulse_jobs;
 mod keys;
+pub mod level_history;
 mod lines;
 mod load;
 #[cfg(test)]
@@ -84,6 +85,7 @@ mod save_drift_tests;
 mod scenes;
 mod sections;
 mod shapes;
+mod side_listen;
 mod song;
 mod surfaces;
 pub mod synth_edit;
@@ -252,6 +254,10 @@ pub struct Controller {
     eq: eq::EqState,
     /// The band of a distortion that sounds alone and the one whose level the window shows.
     distortion: distortion::DistortionState,
+    /// The levels of the last seconds for the pictures of the dynamics devices.
+    histories: level_history::Histories,
+    /// The device whose side-chain the user hears.
+    side_listening: Option<sounder_engine::DeviceId>,
     /// The mix: tracks, return tracks, master. A new render graph comes from it.
     project: Project,
     audio: Option<RunningAudio>,
@@ -381,6 +387,8 @@ impl Controller {
             settings: EngineSettings::default(),
             eq: eq::EqState::default(),
             distortion: distortion::DistortionState::default(),
+            histories: level_history::Histories::default(),
+            side_listening: None,
             project: Project::new(),
             audio: None,
             peak: 0.0,
@@ -556,6 +564,7 @@ impl Controller {
         self.keys.engine_restarted();
         self.sync_keys();
         self.send_scope();
+        self.send_traced();
         if self.timeline.recording {
             self.send(Command::SetArrangementRecord(true));
             self.send(Command::SetRecordMidi(true));
@@ -593,6 +602,7 @@ impl Controller {
         self.poll_export();
         self.poll_render();
         self.check_distortion_solo();
+        self.check_side_listen();
         // A stop of the transport ends all automation touches.
         self.end_touches(!self.settings.playing);
 
@@ -1766,6 +1776,7 @@ impl Controller {
                     self.load.add_track(track, load, Instant::now());
                 }
                 Status::Device(id, status) => self.feedback.device(id, status),
+                Status::Trace(id, point) => self.histories.push(id, point),
                 Status::Instrument(track, status) => {
                     self.feedback.instrument(track, status);
                     displays.push((track, status.display));

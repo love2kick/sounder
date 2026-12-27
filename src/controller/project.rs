@@ -947,6 +947,8 @@ impl Controller {
         self.new_plugin_window = None;
         self.clear_play_source();
         self.forget_distortion_solo();
+        self.side_listening = None;
+        self.forget_histories();
         self.project = project;
         self.file.loads += 1;
         self.history.clear();

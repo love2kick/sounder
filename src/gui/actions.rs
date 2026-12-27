@@ -570,6 +570,10 @@ pub enum Action {
     CopyBand(DeviceId, usize),
     /// Let a band of a distortion (from 0) sound alone, or all bands.
     SoloBand(Option<(DeviceId, usize)>),
+    /// Listen to the side-chain of a compressor, or to the full sound.
+    ListenSideChain(Option<DeviceId>),
+    /// Ask for the level history of these devices, and of no other one.
+    TraceDevices(Vec<DeviceId>),
     /// Show the level of a band of a distortion (from 0).
     WatchBand(DeviceId, usize),
     /// Set the number of points of a new EQ (3 or 5) in the settings.
@@ -1462,6 +1466,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::RemoveBand(id, band) => controller.remove_distortion_band(id, band)?,
         Action::CopyBand(id, band) => controller.copy_distortion_band(id, band)?,
         Action::SoloBand(band) => controller.solo_distortion_band(band),
+        Action::ListenSideChain(device) => controller.listen_to_side_chain(device),
+        Action::TraceDevices(ids) => controller.trace_devices(&ids),
         Action::WatchBand(id, band) => controller.watch_distortion_band((id, band)),
         Action::EqStartPoints(points) => controller.set_eq_start_points(points),
         Action::Scope(device) => controller.set_scope(device),

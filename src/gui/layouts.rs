@@ -13,12 +13,6 @@ use sounder_engine::{DeviceKind, InstrumentKind};
 /// A section with an empty name has no header.
 pub type Layout = &'static [(&'static str, &'static [&'static str])];
 
-const COMPRESSOR: Layout = &[
-    ("Dynamics", &["Threshold", "Ratio", "Knee"]),
-    ("Time", &["Attack", "Release", "Lookahead"]),
-    ("Output", &["Makeup", "Mix"]),
-];
-
 const GATE: Layout = &[
     ("Level", &["Threshold", "Return", "Range"]),
     ("Time", &["Attack", "Hold", "Release"]),
@@ -31,12 +25,6 @@ const UTILITY: Layout = &[("", &["Gain", "Pan", "Width"])];
 const LIMITER: Layout = &[
     ("Level", &["Gain", "Ceiling", "True peak"]),
     ("Time", &["Release", "Lookahead"]),
-];
-
-const GLUE: Layout = &[
-    ("Dynamics", &["Threshold", "Ratio", "Range"]),
-    ("Time", &["Attack", "Release"]),
-    ("Output", &["Makeup", "Soft clip", "Mix"]),
 ];
 
 const MULTIBAND: Layout = &[
@@ -248,17 +236,16 @@ const RACK: Layout = &[
 ];
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
-/// EQ, the distortion, the reverbs and the delay, which have a panel of their own
-/// ([`super::eq_panel`], [`super::distortion_panel`], [`super::reverb_panel`],
+/// EQ, the compressors, the distortion, the reverbs and the delay, which have a panel of
+/// their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// [`super::distortion_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
-        DeviceKind::Compressor => COMPRESSOR,
         DeviceKind::Gate => GATE,
         DeviceKind::Filter => FILTER,
         DeviceKind::Utility => UTILITY,
         DeviceKind::Limiter => LIMITER,
-        DeviceKind::Glue => GLUE,
         DeviceKind::Multiband => MULTIBAND,
         DeviceKind::Clipper => CLIPPER,
         DeviceKind::Saturator => SATURATOR,
@@ -289,6 +276,8 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::RandomModulator => RANDOM_MODULATOR,
         DeviceKind::Patch => PATCH,
         DeviceKind::Eq
+        | DeviceKind::Compressor
+        | DeviceKind::Glue
         | DeviceKind::Distortion
         | DeviceKind::Reverb
         | DeviceKind::Convolution

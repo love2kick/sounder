@@ -1,6 +1,6 @@
 (
   format: "sounder-project",
-  version: 39,
+  version: 40,
   saved_by: Some("Sounder 0.6.0"),
   transport: (
     tempo: 120.0,
@@ -40,7 +40,7 @@
         (
           id: 1,
           kind: Glue,
-          params: [-18.0, 1.0, 3.0, 1.0, 4.0, 60.0, 0.0, 1.0],
+          params: [-18.0, 1.0, 3.0, 1.0, 4.0, 60.0, 0.0, 1.0, 6.0, 0.0, 20.0, 20000.0],
           bypass: false,
         ),
         (
