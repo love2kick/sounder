@@ -1,4 +1,14 @@
-Sounder 0.6.0 (2026-12-25)
+Sounder 0.6.1 (2026-12-27)
+Effects on pictures: Compressor, Glue, Multiband, Gate, Limiter, Clipper, Saturator, Redux, the filters, Chorus, Phaser, Auto pan, the delays, Beat repeat, Time shaper, Convolution and Utility show what they do to the sound. Drag the handles on the picture. "Large" opens a large window.
+Vocoder: up to 32 bands that you draw in one drag, formant shift, consonants, gate and Freeze. The card on the left tells what is missing if you hear nothing.
+MIDI effects show the notes that go in and come out. Draw the steps of the Arpeggiator, build chords with five voices, make your own scale.
+Modulators: draw the shape of an LFO, or 32 steps in one drag. A modulator can move switches and lists too, and has an on switch.
+macOS: VST3 plugins load, and CLAP and VST3 plugins open their windows.
+Tuner with a large display, Spectrum with a spectrogram, Loudness with its history.
+Distortion: "4x" has less aliasing on high notes. Synth v2: "Warp quality" 2x does the same for the warps with corners.
+Sounder Patch works in a chain of an instrument rack, and opens in a large window.
+The A and B sides of a synth are saved in the project.
+Projects that you save in 0.6.1 do not open in 0.6.0. Projects of 0.6.0 open and sound the same.
 Monitor: "Dim" (Ctrl+Alt+Q) makes the output quieter, "Mono" (Ctrl+Alt+M) plays both sides as one. Right-click "Ref" and choose a song that you know: Ctrl+Alt+R then changes between your mix and this song at the same loudness. An export never changes.
 Again: do a command on one clip, for example "Quantize" or a transform, select another clip and press F4. Shift+F4 goes to the next clip or track and does it there. Ctrl+Shift+Right and Ctrl+Shift+Left select the next and the previous clip. F4 also repeats paste, gain, transpose, fades, warp and color. Edit → "What F4 repeats" has the list.
 Knobs: rest the pointer on a knob or a slider, then turn the mouse wheel. Shift gives fine steps. A panel that you scroll changes no value. Settings → General turns this off.

@@ -707,7 +707,9 @@ fn tool_box(harness: &Window, name: &str) -> Rect {
 
 /// Show a vocoder on the drums with a synth as its carrier and with drawn gains.
 fn vocoder(harness: &mut Window) -> Rect {
-    use sounder_dsp::effects::vocoder::{BANDS, CONSONANTS, FIRST_GAIN, FORMANT, GAIN_POINTS};
+    use sounder_dsp::effects::vocoder::{
+        BANDS, CARRIER, CONSONANTS, FIRST_GAIN, FORMANT, GAIN_POINTS,
+    };
 
     let channel = ChannelTarget::Track(track(harness, "Drum bus"));
     level_panel(harness, channel, DeviceKind::Vocoder, "Clear words");
@@ -716,7 +718,12 @@ fn vocoder(harness: &mut Window) -> Rect {
         track: track(harness, "Hook"),
         tap: sounder_model::Tap::PostFx,
     };
-    let mut changes = vec![(BANDS, 2.0), (FORMANT, 5.0), (CONSONANTS, 0.6)];
+    let mut changes = vec![
+        (CARRIER, 0.0),
+        (BANDS, 2.0),
+        (FORMANT, 5.0),
+        (CONSONANTS, 0.6),
+    ];
     changes.extend((0..GAIN_POINTS).map(|n| {
         let place = n as f32 / GAIN_POINTS as f32;
         (

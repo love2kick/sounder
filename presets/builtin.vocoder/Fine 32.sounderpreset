@@ -1,5 +1,5 @@
 (
     plugin_id: "builtin.vocoder",
     name: "Fine 32",
-    state: Some("QmFuZHMgPSAzCldpZHRoID0gMC4zCg=="),
+    state: Some("Q2FycmllciA9IDIKQmFuZHMgPSAzCldpZHRoID0gMC4zCg=="),
 )

@@ -58,17 +58,17 @@ folder of the package. A wrong checksum means that the file is damaged or change
 2. Go into the folder: `cd sounder-<version>-linux-x86_64`.
 3. Start Sounder: `./sounder`.
 
-These are the commands and the files of version 0.6.0:
+These are the commands and the files of version 0.6.1:
 
 ```text
-$ tar -xzf sounder-0.6.0-linux-x86_64.tar.gz
-$ cd sounder-0.6.0-linux-x86_64
+$ tar -xzf sounder-0.6.1-linux-x86_64.tar.gz
+$ cd sounder-0.6.1-linux-x86_64
 $ ls
 assets  impulses    presets    sounder
 demo    LICENSE.md  README.md  THIRD_PARTY_LICENSES_RUST.html
 docs    plugins     scripts    THIRD_PARTY_LICENSES.txt
 $ ./sounder --version
-sounder 0.6.0
+sounder 0.6.1
 ```
 
 The folder has the program, the `demo`, `plugins` and `presets` folders,
@@ -5127,7 +5127,8 @@ understand. "+Noise" adds noise to the carrier at each consonant, "+Voice" takes
 | Enter | Freeze on or off |
 
 - The menu of the picture (right-click) resets the parts of the device. "Large" opens the panel in a large window.
-- Presets: Robot noise, Fine 32, Clear words, Small robot, Wide choir, Bright whisper. "Fine 32", "Clear words" and "Wide choir" need a side-chain source.
+- Presets: Robot noise, Fine 32, Clear words, Small robot, Wide choir, Bright whisper. They need no other track. For the notes of a synth, click
+  "Side-chain" after you load the preset and choose the track. "Init" has the carrier "Side-chain": it is silent until you choose a track.
 
 #### Saturator and Redux
 

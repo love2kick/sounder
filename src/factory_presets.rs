@@ -1961,10 +1961,14 @@ const FILTER_DELAY: &[Preset] = &[
 const VOCODER: &[Preset] = &[
     ("Init", &[]),
     ("Robot noise", &[("Carrier", 1.0), ("Bands", 0.0)]),
-    ("Fine 32", &[("Bands", 3.0), ("Width", 0.3)]),
+    (
+        "Fine 32",
+        &[("Carrier", 2.0), ("Bands", 3.0), ("Width", 0.3)],
+    ),
     (
         "Clear words",
         &[
+            ("Carrier", 2.0),
             ("Bands", 3.0),
             ("Width", 0.35),
             ("Attack", 0.002),
@@ -1986,6 +1990,7 @@ const VOCODER: &[Preset] = &[
     (
         "Wide choir",
         &[
+            ("Carrier", 2.0),
             ("Bands", 2.0),
             ("Width", 0.6),
             ("Attack", 0.02),
@@ -3117,4 +3122,29 @@ fn the_dynamics_and_drive_presets_keep_the_level() {
     check(FILTER_DELAY, &filter_delay::PARAMS, (3, 19), &|values| {
         Box::new(sounder_dsp::FilterDelay::new(48_000.0, values))
     });
+}
+
+/// Each preset of the vocoder but "Init" makes a sound for a tone of a voice without a side-chain
+/// source: a preset that is silent until a person chooses a track looks broken.
+#[test]
+fn the_vocoder_presets_need_no_side_chain() {
+    use sounder_dsp::Device;
+    use sounder_dsp::effects::vocoder::PARAMS;
+    for (name, changes) in VOCODER.iter().filter(|(name, _)| *name != "Init") {
+        let mut values: Vec<f32> = PARAMS.iter().map(|info| info.default).collect();
+        for (param, value) in *changes {
+            let index = PARAMS.iter().position(|info| info.name == *param);
+            values[index.unwrap()] = *value;
+        }
+        let mut device = sounder_dsp::Vocoder::new(48_000.0, &values);
+        let mut peak = 0.0_f32;
+        for n in 0..96_000 {
+            // A saw at 150 Hz has the harmonics of a voice.
+            let x = 0.5 * ((n as f32 * 150.0 / 48_000.0).fract() * 2.0 - 1.0);
+            let (left, right) = device.process(x, x);
+            assert!(left.is_finite() && right.is_finite(), "{name}");
+            peak = peak.max(left.abs()).max(right.abs());
+        }
+        assert!(peak > 0.05 && peak < 2.0, "{name}: {peak}");
+    }
 }

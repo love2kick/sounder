@@ -2996,13 +2996,13 @@
     ]
   },
   "builtin.vocoder/Clear words": {
-    "description": "Easy to understand: 32 narrow, fast bands, and s, t and f come from the voice itself. A gate keeps the room noise out. Needs a side-chain source.",
+    "description": "Easy to understand: 32 narrow, fast bands, and s, t and f come from the voice itself. A gate keeps the room noise out. The carrier is a saw at the pitch of the voice.",
     "tags": [
       "vocoder"
     ]
   },
   "builtin.vocoder/Fine 32": {
-    "description": "Vocoder: Bands 32, Width 30 %.",
+    "description": "32 narrow bands with a saw at the pitch of the voice: each word is clear, the melody stays.",
     "tags": [
       "vocoder"
     ]
@@ -3026,7 +3026,7 @@
     ]
   },
   "builtin.vocoder/Wide choir": {
-    "description": "Slow, soft bands on both sides for chords of a pad. Needs a side-chain source.",
+    "description": "Slow, soft bands on both sides, with a saw at the pitch of the voice. Choose a pad as the side-chain for chords.",
     "tags": [
       "vocoder"
     ]

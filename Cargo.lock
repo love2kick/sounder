@@ -4343,7 +4343,7 @@ dependencies = [
 
 [[package]]
 name = "sounder"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "assert_no_alloc",
@@ -4400,7 +4400,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64",
  "ron",
@@ -4411,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-dsp"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "criterion",
  "rustfft",
@@ -4421,7 +4421,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-engine"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "assert_no_alloc",
  "criterion",
@@ -4436,7 +4436,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-fm6"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "criterion",
  "sounder-core",
@@ -4448,7 +4448,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-fm6-clap"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "sounder-fm6",
  "sounder-synths",
@@ -4456,7 +4456,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-io"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "assert_no_alloc",
  "cpal",
@@ -4479,7 +4479,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-model"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64",
  "ron",
@@ -4493,7 +4493,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-modkit"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ron",
  "serde",
@@ -4502,7 +4502,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-mono"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "criterion",
  "sounder-core",
@@ -4514,7 +4514,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-mono-clap"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "sounder-mono",
  "sounder-synths",
@@ -4522,7 +4522,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-patch"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "assert_no_alloc",
  "criterion",
@@ -4537,7 +4537,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-plugin"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "assert_no_alloc",
  "clack-extensions",
@@ -4577,7 +4577,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-sketch"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "criterion",
  "ron",
@@ -4589,7 +4589,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-sketch-clap"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "sounder-sketch",
  "sounder-synths",
@@ -4597,7 +4597,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-supernova"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "criterion",
  "sounder-core",
@@ -4609,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-supernova-clap"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "sounder-supernova",
  "sounder-synths",
@@ -4617,7 +4617,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-synths"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
@@ -4629,11 +4629,11 @@ dependencies = [
 
 [[package]]
 name = "sounder-test-dir"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "sounder-test-plugins"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
@@ -4648,7 +4648,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-ui"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "egui",
  "sounder-core",
@@ -4657,7 +4657,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-workstation"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "criterion",
  "hound",
@@ -4671,7 +4671,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-workstation-clap"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "sounder-synths",
  "sounder-workstation",
