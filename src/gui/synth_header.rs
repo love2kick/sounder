@@ -20,7 +20,9 @@ use sounder_dsp::ParamInfo;
 use sounder_engine::InstrumentKind;
 use sounder_plugin::Owner;
 
-use super::actions::Action;
+use super::actions::{
+    Action, AskNameAction, BrowserAction, DialogAction, InstrumentAction, PluginAction,
+};
 use crate::browser::category_title;
 use crate::controller::Controller;
 use crate::gui::info::Hint;
@@ -263,7 +265,7 @@ pub fn show(
                     None => 0,
                 };
                 if let Some(entry) = list.get(next) {
-                    actions.push(Action::LoadPreset(owner, entry.path.clone()));
+                    actions.push(PluginAction::LoadPreset(owner, entry.path.clone()).into());
                 }
             }
         }
@@ -313,14 +315,14 @@ fn save_buttons(
         .clicked()
         && let Some(c) = user
     {
-        actions.push(Action::SavePreset(owner, c.name.clone(), c.tags.clone()));
+        actions.push(PluginAction::SavePreset(owner, c.name.clone(), c.tags.clone()).into());
     }
     if ui
         .small_button("Save as…")
         .hint("Save the state as a new user preset with a name and tags")
         .clicked()
     {
-        actions.push(Action::OpenSavePreset(owner));
+        actions.push(AskNameAction::Preset(owner).into());
     }
 }
 
@@ -341,11 +343,11 @@ fn init_and_random(
     {
         let list = catalog(ui, controller, owner);
         match list.iter().find(|i| i.entry.factory && i.entry.name == "Init") {
-            Some(item) => actions.push(Action::LoadPreset(owner, item.entry.path.clone())),
+            Some(item) => actions.push(PluginAction::LoadPreset(owner, item.entry.path.clone()).into()),
             None => {
                 let defaults: Vec<f32> = infos.iter().map(|p| p.default).collect();
                 let state = presets::encode_values(infos, &defaults);
-                actions.push(Action::ApplyState(owner, state, "Init".to_owned()));
+                actions.push(InstrumentAction::ApplyState(owner, state, "Init".to_owned()).into());
             }
         }
     }
@@ -360,10 +362,10 @@ fn init_and_random(
         choices.retain(|e| Some(e.name.as_str()) != controller.preset_name(owner));
         if !choices.is_empty() {
             let seed = (ui.input(|i| i.time) * 1e6) as usize;
-            actions.push(Action::LoadPreset(
+            actions.push(Action::Plugin(PluginAction::LoadPreset(
                 owner,
                 choices[seed % choices.len()].path.clone(),
-            ));
+            )));
         }
     }
 }
@@ -378,7 +380,7 @@ fn compare(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec
             .clicked()
             && b != side
         {
-            actions.push(Action::CompareSelect(owner, side));
+            actions.push(InstrumentAction::CompareSelect(owner, side).into());
         }
     }
     let (from, to) = if b { ("B", "A") } else { ("A", "B") };
@@ -387,7 +389,7 @@ fn compare(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec
         .hint_with(|| format!("Copy {from} to {to}"))
         .clicked()
     {
-        actions.push(Action::CompareCopy(owner));
+        actions.push(InstrumentAction::CompareCopy(owner).into());
     }
 }
 
@@ -401,7 +403,7 @@ fn mutate(ui: &mut Ui, owner: Owner, actions: &mut Vec<Action>) {
         .clicked()
     {
         let seed = (ui.input(|i| i.time) * 1e6) as u64;
-        actions.push(Action::Mutate(owner, amount, seed));
+        actions.push(InstrumentAction::Mutate(owner, amount, seed).into());
     }
     ui.spacing_mut().slider_width = 60.0;
     let response = sounder_ui::cell::plain_slider(ui, &mut amount, 0.01..=1.0);
@@ -424,14 +426,14 @@ fn sysex_buttons(ui: &mut Ui, owner: Owner, actions: &mut Vec<Action>) {
         .hint("Import a SysEx voice or a bank of 32 voices as user presets")
         .clicked()
     {
-        actions.push(Action::OpenSysexDialog(owner, false));
+        actions.push(DialogAction::Sysex(owner, false).into());
     }
     if ui
         .small_button("Export .syx…")
         .hint("Save the current voice as a SysEx file")
         .clicked()
     {
-        actions.push(Action::OpenSysexDialog(owner, true));
+        actions.push(DialogAction::Sysex(owner, true).into());
     }
 }
 
@@ -511,7 +513,7 @@ fn browser(
                         })
                         .clicked()
                     {
-                        actions.push(Action::FavoriteItem(key));
+                        actions.push(BrowserAction::Favorite(key).into());
                     }
                     let name = if item.entry.factory {
                         RichText::new(&item.entry.name)
@@ -525,7 +527,8 @@ fn browser(
                         response.on_hover_text(&item.description)
                     };
                     if response.clicked() {
-                        actions.push(Action::LoadPreset(owner, item.entry.path.clone()));
+                        actions
+                            .push(PluginAction::LoadPreset(owner, item.entry.path.clone()).into());
                     }
                     if let Some(category) = item.category {
                         ui.weak(category_title(category));
@@ -572,7 +575,7 @@ pub fn bank_list(
                     )
                     .hint(format!("Load the preset {}", item.entry.name));
                 if response.clicked() {
-                    actions.push(Action::LoadPreset(owner, item.entry.path.clone()));
+                    actions.push(PluginAction::LoadPreset(owner, item.entry.path.clone()).into());
                 }
             }
         });

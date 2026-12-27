@@ -18,7 +18,7 @@ use sounder_engine::TrackId;
 use sounder_fm6::algorithms::{ALGORITHMS, OPERATORS, Routing, feedback_amount};
 use sounder_fm6::{index, matrix_values};
 
-use super::actions::Action;
+use super::actions::{Action, InstrumentAction};
 use crate::gui::info::Hint;
 
 /// The size of a matrix cell in points.
@@ -77,7 +77,7 @@ pub fn show(ui: &mut Ui, track: TrackId, value: &dyn Fn(usize) -> f32, actions: 
                     .clicked()
             {
                 let changes = matrix_values(value(index::ALGORITHM), value(index::FEEDBACK));
-                actions.push(Action::InstrumentParams(track, changes));
+                actions.push(InstrumentAction::Params(track, changes).into());
             }
             matrix(ui, track, &shown, actions);
         });
@@ -323,7 +323,7 @@ fn matrix(ui: &mut Ui, track: TrackId, shown: &Shown, actions: &mut Vec<Action>)
                 None
             };
             if let Some(new) = new {
-                actions.push(Action::InstrumentParam(track, param, new));
+                actions.push(InstrumentAction::Param(track, param, new).into());
             }
         }
     }

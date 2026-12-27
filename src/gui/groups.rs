@@ -20,7 +20,7 @@ use eframe::egui::{
 use sounder_engine::TrackId;
 use sounder_model::{Project, TrackModel};
 
-use super::actions::{Action, RoutingAction};
+use super::actions::{Action, RoutingAction, SelectAction, TrackAction};
 use super::mixer::{TrackDrag, cut_text};
 use super::theme::Palette;
 use super::{View, dnd, label_font, menus, track_name};
@@ -232,7 +232,7 @@ pub fn band(
         )
     });
     if response.clicked() {
-        actions.push(Action::SelectTrack(track.id));
+        actions.push(SelectAction::Track(track.id).into());
     }
     response.context_menu(|ui| menus::track_menu(ui, controller, track, view, actions));
     let look = (label_font(ui.style()), palette.cell_text);
@@ -401,7 +401,7 @@ fn plan(
     dnd::set_label(ui.ctx(), plan);
     // A refused drop goes to the controller too: its message tells the reason.
     if dnd::take::<TrackDrag>(response).is_some() {
-        actions.push(Action::DropTrack(drag.0, place));
+        actions.push(TrackAction::Drop(drag.0, place).into());
     }
     possible
 }

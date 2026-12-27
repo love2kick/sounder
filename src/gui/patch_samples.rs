@@ -7,7 +7,7 @@
 use eframe::egui::{Context, Id, Pos2, Rect, RichText, Ui};
 use sounder_patch::Patch;
 
-use super::actions::Action;
+use super::actions::{Action, DialogAction, SynthAction};
 use crate::controller::chain_patch::read_slots;
 use crate::controller::{Controller, PatchOwner};
 use crate::gui::info::Hint;
@@ -107,14 +107,14 @@ fn sample_row(
         .hint("Load an audio file into this sample, or drop a file on the row")
         .clicked()
     {
-        actions.push(Action::OpenPatchSampleDialog(owner, slot));
+        actions.push(DialogAction::PatchSample(owner, slot).into());
     }
     let clips = controller.audio_clips();
     ui.add_enabled_ui(!clips.is_empty(), |ui| {
         ui.menu_button("From clip", |ui| {
             for (clip, _, name) in clips {
                 if ui.button(name).clicked() {
-                    actions.push(Action::PatchSampleFromClip(owner, slot, clip));
+                    actions.push(SynthAction::PatchSampleFromClip(owner, slot, clip).into());
                     ui.close();
                 }
             }
@@ -129,6 +129,6 @@ fn sample_row(
             .hint("Remove the sample: the grains read their input")
             .clicked()
     {
-        actions.push(Action::ClearPatchSample(owner, slot));
+        actions.push(SynthAction::ClearPatchSample(owner, slot).into());
     }
 }

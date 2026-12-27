@@ -9,7 +9,9 @@ use super::routing::routing_items;
 use super::{color_items, effect_items, freeze_items, open_tab_item};
 use crate::controller::{Controller, NewTrack};
 use crate::gui::View;
-use crate::gui::actions::Action;
+use crate::gui::actions::{
+    Action, AskNameAction, AutomationAction, DeviceAction, MixerAction, ShowAction, TrackAction,
+};
 use crate::gui::info::Hint;
 use crate::gui::sound_chooser::SoundGoal;
 use crate::settings::ViewTab;
@@ -32,12 +34,12 @@ pub fn track_menu(
     }
     new_track_items(ui, Some(track.id), actions);
     if ui.button("Duplicate track").clicked() {
-        actions.push(Action::DuplicateTrack(track.id));
+        actions.push(TrackAction::Duplicate(track.id).into());
         ui.close();
     }
     ui.separator();
     if ui.button("Rename…").clicked() {
-        actions.push(Action::OpenRename(track.id));
+        actions.push(AskNameAction::Track(track.id).into());
         ui.close();
     }
     if ui
@@ -48,7 +50,7 @@ pub fn track_menu(
         )
         .clicked()
     {
-        actions.push(Action::OpenSaveTrackPreset(track.id));
+        actions.push(AskNameAction::TrackPreset(track.id).into());
         ui.close();
     }
     ui.menu_button("Color", |ui| {
@@ -56,7 +58,7 @@ pub fn track_menu(
             ui,
             track.color,
             "Color of the position",
-            |color| Action::TrackColor(track.id, color),
+            |color| Action::Track(TrackAction::Color(track.id, color)),
             actions,
         );
     });
@@ -75,7 +77,7 @@ pub fn track_menu(
     );
     ui.separator();
     if ui.button("Delete the track").clicked() {
-        actions.push(Action::RemoveTrack(track.id));
+        actions.push(TrackAction::Remove(track.id).into());
         ui.close();
     }
 }
@@ -90,7 +92,7 @@ fn automation_item(ui: &mut Ui, channel: ChannelTarget, actions: &mut Vec<Action
         )
         .clicked()
     {
-        actions.push(Action::ChooseAutomation(channel));
+        actions.push(ShowAction::ChooseAutomation(channel).into());
         ui.close();
     }
 }
@@ -120,7 +122,7 @@ fn fold_lanes_item(
         )
     };
     if ui.button(text).hint(hint).clicked() {
-        actions.push(Action::FoldLanes(channel, !folded));
+        actions.push(AutomationAction::FoldLanes(channel, !folded).into());
         ui.close();
     }
 }
@@ -147,7 +149,7 @@ pub fn bus_menu(
             ui,
             controller,
             false,
-            |choice| Action::InsertDevice(target, None, choice),
+            |choice| Action::Device(DeviceAction::Insert(target, None, choice)),
             actions,
         );
     });
@@ -159,7 +161,7 @@ pub fn bus_menu(
     );
     ui.separator();
     if ui.button("Add return track").clicked() {
-        actions.push(Action::AddReturn);
+        actions.push(MixerAction::AddReturn.into());
         ui.close();
     }
     if let Some(ret) = ret {
@@ -168,7 +170,7 @@ pub fn bus_menu(
     if let Some(ret) = ret
         && ui.button("Delete the return track").clicked()
     {
-        actions.push(Action::RemoveReturn(ret.id));
+        actions.push(MixerAction::RemoveReturn(ret.id).into());
         ui.close();
     }
 }
@@ -177,7 +179,7 @@ pub fn bus_menu(
 pub fn add_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
     new_track_items(ui, None, actions);
     if ui.button("Add return track").clicked() {
-        actions.push(Action::AddReturn);
+        actions.push(MixerAction::AddReturn.into());
         ui.close();
     }
 }
@@ -206,7 +208,7 @@ fn new_track_items(ui: &mut Ui, after: Option<TrackId>, actions: &mut Vec<Action
         ))
         .clicked()
     {
-        actions.push(Action::ChooseSound(SoundGoal::Add(after)));
+        actions.push(ShowAction::ChooseSound(SoundGoal::Add(after)).into());
         ui.close();
     }
     if ui
@@ -214,7 +216,7 @@ fn new_track_items(ui: &mut Ui, after: Option<TrackId>, actions: &mut Vec<Action
         .hint(place)
         .clicked()
     {
-        actions.push(Action::AddTrack(NewTrack::Audio, after));
+        actions.push(TrackAction::Add(NewTrack::Audio, after).into());
         ui.close();
     }
 }

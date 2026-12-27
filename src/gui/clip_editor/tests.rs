@@ -1,4 +1,5 @@
 use super::*;
+use crate::gui::actions::MidiClipAction;
 
 #[test]
 fn edit_notes_opens_the_open_clip_then_the_first_clip() {
@@ -500,7 +501,7 @@ fn a_pasted_note_over_the_end_is_selected_as_stored() {
         &midi,
         &mut actions,
     );
-    let Some(Action::SetNotes(_, notes, _)) = actions.pop() else {
+    let Some(Action::MidiClip(MidiClipAction::SetNotes(_, notes, _))) = actions.pop() else {
         panic!("no paste");
     };
     let stored = midi.with_notes(notes);
@@ -512,7 +513,7 @@ fn a_pasted_note_over_the_end_is_selected_as_stored() {
         &stored,
         &mut actions,
     );
-    let Some(Action::SetNotes(_, notes, _)) = actions.pop() else {
+    let Some(Action::MidiClip(MidiClipAction::SetNotes(_, notes, _))) = actions.pop() else {
         panic!("no delete");
     };
     assert!(notes.is_empty());

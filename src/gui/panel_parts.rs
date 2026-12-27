@@ -11,7 +11,7 @@ use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
 use super::large_view;
 use super::params::{Knobs, MacroSource, ParamTarget};
@@ -113,7 +113,11 @@ impl<'a> Parts<'a> {
 
     /// Give the action that sets one value in the range of its parameter.
     pub fn set(&self, index: usize, value: f32) -> Action {
-        Action::DeviceParam(self.id, index, self.infos[index].clamp(value))
+        Action::Device(DeviceAction::Param(
+            self.id,
+            index,
+            self.infos[index].clamp(value),
+        ))
     }
 
     /// Give the action that sets some values to their defaults in an undo step
@@ -123,12 +127,14 @@ impl<'a> Parts<'a> {
             .map(|index| (*index, self.infos[*index].default))
             .filter(|(index, default)| self.values[*index] != *default)
             .collect();
-        (!changes.is_empty()).then_some(Action::EditDevice(self.id, label, changes))
+        (!changes.is_empty()).then_some(Action::Device(DeviceAction::Edit(self.id, label, changes)))
     }
 
     /// Give the action of a click on Listen: hear the side-chain, or the full sound again.
     pub fn toggle_listen(&self) -> Action {
-        Action::ListenSideChain((!self.is_listening()).then_some(self.id))
+        Action::Analyzer(AnalyzerAction::ListenSideChain(
+            (!self.is_listening()).then_some(self.id),
+        ))
     }
 
     /// Tell if the user listens to the side-chain of the device.
@@ -178,7 +184,7 @@ impl<'a> Parts<'a> {
         let is_click = knobs.attach(ui, &response, index, actions) && response.clicked();
         if is_click && self.values[index] != to {
             let label = self.infos[index].name;
-            actions.push(Action::EditDevice(self.id, label, vec![(index, to)]));
+            actions.push(DeviceAction::Edit(self.id, label, vec![(index, to)]).into());
         }
     }
 
@@ -195,7 +201,7 @@ impl<'a> Parts<'a> {
     pub fn with_knobs(&self, show: impl FnOnce(&PanelKnobs<'_>)) {
         let id = self.id;
         let learn = |index| Some(LearnTarget::Device(id, index));
-        let action = |index, value| Action::DeviceParam(id, index, value);
+        let action = |index, value| Action::Device(DeviceAction::Param(id, index, value));
         let target = ParamTarget {
             learn: &learn as &dyn Fn(usize) -> Option<LearnTarget>,
             action: &action as &dyn Fn(usize, f32) -> Action,

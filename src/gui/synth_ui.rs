@@ -30,7 +30,7 @@ use sounder_modkit::Source;
 use sounder_ui::graphs::{self, FrequencyAxes};
 use sounder_ui::knob::KNOB_CELL;
 
-use super::actions::Action;
+use super::actions::{Action, DialogAction, InstrumentAction, ShowAction, SynthAction};
 use super::mod_kit::{self, KitView};
 use super::params::Knobs;
 use super::source_rail;
@@ -667,7 +667,7 @@ pub fn plugin_panel<L, A>(
 {
     // The live wave and the spectrum of the displays come from the instrument scope.
     if controller.instrument_wave(track).is_none() {
-        actions.push(Action::InstrumentScope(Some(track)));
+        actions.push(InstrumentAction::Scope(Some(track)).into());
     }
     let id = plugin_page_id(track);
     let mut page = page(ui, id);
@@ -1246,10 +1246,10 @@ fn display<L, A>(
             let size = vec2(size.x.max(FILTER_SIZE[0] * 0.75), size.y * 1.5);
             let id = Id::unique(("synth plugin filter", track.0, block.title));
             if let Some((new_hz, new_res)) = filter(ui, id, size, &view, hz, res) {
-                actions.push(Action::InstrumentParams(
+                actions.push(Action::Instrument(InstrumentAction::Params(
                     track,
                     vec![(cutoff, new_hz), (resonance, new_res)],
-                ));
+                )));
             }
         }
         Display::Table { table, position } => {
@@ -1428,7 +1428,7 @@ fn table_display(
     let delta = response.drag_delta().x / width;
     if response.dragged() && delta != 0.0 {
         let value = (place.value + delta).clamp(0.0, 1.0);
-        actions.push(Action::InstrumentParam(track, place.position, value));
+        actions.push(InstrumentAction::Param(track, place.position, value).into());
     }
 }
 
@@ -1447,7 +1447,7 @@ fn user_table_buttons(
             .hint("Import a WAV wavetable as the user table: frames of 256 to 4096 samples (also with the clm chunk of Serum), one cycle, or a sample cut into 64 frames at its pitch")
             .clicked()
         {
-            actions.push(Action::OpenWavetableDialog(track, 0));
+            actions.push(DialogAction::Wavetable(track, 0).into());
         }
         ui.menu_button(RichText::new("Clip").small(), |ui| {
             let clips = controller.audio_clips();
@@ -1456,7 +1456,7 @@ fn user_table_buttons(
             }
             for (clip, clip_track, name) in clips {
                 if ui.button(format!("{name} (track {clip_track})")).clicked() {
-                    actions.push(Action::WavetableFromClip(track, 0, clip));
+                    actions.push(SynthAction::WavetableFromClip(track, 0, clip).into());
                     ui.close();
                 }
             }
@@ -1469,10 +1469,10 @@ fn user_table_buttons(
             .hint("Open the wavetable editor for the user table")
             .clicked()
         {
-            actions.push(Action::OpenWaveEditor(track, 0));
+            actions.push(ShowAction::WaveEditor(track, 0).into());
         }
         if has_table && ui.small_button("✕").hint("Remove the user table").clicked() {
-            actions.push(Action::ClearWavetable(track, 0));
+            actions.push(SynthAction::ClearWavetable(track, 0).into());
         }
     });
 }

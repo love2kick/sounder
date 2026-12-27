@@ -23,7 +23,7 @@ use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::theme::Palette;
@@ -66,7 +66,7 @@ const NO_GAIN: &str = "This type has no gain. Drag the handle up for more Q.";
 /// frame: the button to listen can go away while the user holds it.
 pub fn end_listening(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
     if controller.eq_listening().is_some() && !ctx.input(|i| i.pointer.any_down()) {
-        actions.push(Action::ListenEqPoint(None));
+        actions.push(AnalyzerAction::ListenEqPoint(None).into());
     }
 }
 
@@ -170,7 +170,7 @@ impl Panel<'_> {
 
     /// Give an action that changes the EQ in an undo step of its own.
     fn edit(&self, label: &'static str, changes: Vec<(usize, f32)>) -> Action {
-        Action::EditDevice(self.id(), label, changes)
+        Action::Device(DeviceAction::Edit(self.id(), label, changes))
     }
 
     /// Give the action that puts a point back into a place, with a gain of 0 dB.
@@ -187,7 +187,7 @@ impl Panel<'_> {
         if let Some(n) = self.controller.free_eq_point(self.id(), hz) {
             self.select(ctx, n);
         }
-        actions.push(Action::AddEqPoint(self.id(), hz, db));
+        actions.push(DeviceAction::AddEqPoint(self.id(), hz, db).into());
     }
 
     fn remove(&self, n: usize) -> Action {
@@ -219,7 +219,11 @@ impl Panel<'_> {
     fn turn_q(&self, n: usize, points: f32) -> Action {
         let q = POINT[n].q;
         let value = self.values[q] * 2.0_f32.powf(points / Q_POINTS);
-        Action::DeviceParam(self.id(), q, self.infos[q].clamp(value))
+        Action::Device(DeviceAction::Param(
+            self.id(),
+            q,
+            self.infos[q].clamp(value),
+        ))
     }
 
     /// Give the action that sets the value of a double-click: 0 dB, or the
@@ -227,9 +231,9 @@ impl Panel<'_> {
     fn reset(&self, n: usize) -> Action {
         let (place, kind) = (POINT[n], self.kind(n));
         if kind.has_gain() {
-            Action::DeviceParam(self.id(), place.gain, 0.0)
+            Action::Device(DeviceAction::Param(self.id(), place.gain, 0.0))
         } else {
-            Action::DeviceParam(self.id(), place.q, kind.default_q())
+            Action::Device(DeviceAction::Param(self.id(), place.q, kind.default_q()))
         }
     }
 
@@ -480,7 +484,7 @@ impl Panel<'_> {
             };
             let changes = [(place.freq, axes.hz(at.x)), second]
                 .map(|(index, value)| (index, self.infos[index].clamp(value)));
-            actions.push(Action::DeviceParams(self.id(), changes.to_vec()));
+            actions.push(DeviceAction::Params(self.id(), changes.to_vec()).into());
         }
     }
 
@@ -575,7 +579,7 @@ impl Panel<'_> {
                 .radio(current, format!("New EQs start with {points} points"))
                 .clicked()
             {
-                actions.push(Action::EqStartPoints(points));
+                actions.push(AnalyzerAction::EqStartPoints(points).into());
                 ui.close();
             }
         }
@@ -592,7 +596,7 @@ impl Panel<'_> {
                 if index == place.kind {
                     self.set_kind(n, PointType::from_value(value))
                 } else {
-                    Action::DeviceParam(id, index, value)
+                    Action::Device(DeviceAction::Param(id, index, value))
                 }
             },
             favorites_of: None,
@@ -652,7 +656,7 @@ impl Panel<'_> {
                 .hint("Hold to hear only the range of this point")
                 .why(NO_POINT);
             if listen.is_pointer_button_down_on() && !listening {
-                actions.push(Action::ListenEqPoint(Some((self.id(), n))));
+                actions.push(AnalyzerAction::ListenEqPoint(Some((self.id(), n))).into());
             }
             if ui
                 .add_sized(BUTTON, Button::new("Remove"))
@@ -700,7 +704,7 @@ impl Panel<'_> {
         };
         let mut set = |index: usize, value: f32| {
             let value = self.infos[index].clamp(value);
-            actions.push(Action::DeviceParam(self.id(), index, value));
+            actions.push(DeviceAction::Param(self.id(), index, value).into());
         };
         if along != 0.0 {
             let ratio = 2.0_f32.powf(along * cents / 1_200.0);

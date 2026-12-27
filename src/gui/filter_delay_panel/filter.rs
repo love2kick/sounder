@@ -6,7 +6,7 @@ use sounder_dsp::effects::filter_delay::{FREQUENCY, LINES, QUALITY};
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 
 use super::Panel;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::picture::{self, FilterSpot, Spot};
 use crate::gui::small_mono;
@@ -88,7 +88,7 @@ impl Panel<'_> {
                 changes.push((both[1], quality.from_normalized(to.clamp(0.0, 1.0))));
             }
             if !changes.is_empty() {
-                actions.push(Action::DeviceParams(parts.id, changes));
+                actions.push(DeviceAction::Params(parts.id, changes).into());
             }
         }
         self.turn_feedback(ui, &shown.response, actions);

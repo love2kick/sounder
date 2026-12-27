@@ -15,7 +15,7 @@ use sounder_dsp::effects::multiband::{self, BAND, BAND_NAMES, BANDS, LiftCurve};
 use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 
-use super::actions::Action;
+use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::theme::Palette;
@@ -147,7 +147,11 @@ impl Panel<'_> {
 
     /// Give the action that sets one value in the range of its parameter.
     fn set(&self, index: usize, value: f32) -> Action {
-        Action::DeviceParam(self.id, index, self.infos[index].clamp(value))
+        Action::Device(DeviceAction::Param(
+            self.id,
+            index,
+            self.infos[index].clamp(value),
+        ))
     }
 
     /// Give the action that sets some values in an undo step of its own, or
@@ -160,7 +164,7 @@ impl Panel<'_> {
         let changes: Vec<(usize, f32)> = changes
             .filter(|(index, value)| self.values[*index] != *value)
             .collect();
-        (!changes.is_empty()).then_some(Action::EditDevice(self.id, label, changes))
+        (!changes.is_empty()).then_some(Action::Device(DeviceAction::Edit(self.id, label, changes)))
     }
 
     /// Give the action that sets some values to their defaults.
@@ -198,7 +202,9 @@ impl Panel<'_> {
 
     /// Give the action of a click on Solo: this band alone, or all bands again.
     fn toggle_solo(&self, band: usize) -> Action {
-        Action::SoloBand((!self.is_solo(band)).then_some((self.id, band)))
+        Action::Analyzer(AnalyzerAction::SoloBand(
+            (!self.is_solo(band)).then_some((self.id, band)),
+        ))
     }
 
     /// Tell if a band makes quiet sound louder.
@@ -270,7 +276,7 @@ impl Panel<'_> {
         let (id, band) = (self.id, self.selected(ui.ctx()));
         let target = ParamTarget {
             learn: |index| Some(LearnTarget::Device(id, index)),
-            action: |index, value| Action::DeviceParam(id, index, value),
+            action: |index, value| Action::Device(DeviceAction::Param(id, index, value)),
             favorites_of: None,
             favorites: Vec::new(),
             mapping: (self.controller.rack_of_device(id))

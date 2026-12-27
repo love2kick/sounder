@@ -9,7 +9,7 @@ use sounder_engine::midi_effects::chord::{
 use sounder_ui::handle::GRIP;
 
 use super::{Kind, Live, button, label};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::lfo_panel;
 use crate::gui::lfo_picture::{self, Axes};
@@ -89,7 +89,11 @@ impl<'a> Panel<'a> {
         let to = self.shift(voice) + if up { 12 } else { -12 };
         (to != 0 && to.abs() <= MOST).then(|| {
             let change = (shift_param(voice), to as f32);
-            Action::EditDevice(self.parts.id, "Move voice by an octave", vec![change])
+            Action::Device(DeviceAction::Edit(
+                self.parts.id,
+                "Move voice by an octave",
+                vec![change],
+            ))
         })
     }
 
@@ -209,7 +213,7 @@ impl<'a> Panel<'a> {
             if self.shift(voice) != 0 && (place.y - at.y).abs() > 0.01 {
                 changes.push((velocity, axes.value(place.y).clamp(0.0, 2.0)));
             }
-            actions.push(Action::DeviceParams(parts.id, changes));
+            actions.push(DeviceAction::Params(parts.id, changes).into());
         }
         let help = format!(
             "left and right for the interval, up and down for the velocity (now {}). At the left \

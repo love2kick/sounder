@@ -9,7 +9,7 @@ use sounder_ui::graphs::TimeAxes;
 use sounder_ui::handle::GRIP;
 
 use super::{INPUTS, NAMES, Panel, select};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::picture::{self, BAR, Spot};
 use crate::gui::time_grid::Lanes;
@@ -224,7 +224,7 @@ impl Panel<'_> {
                 changes.push((volume, parts.infos[volume].clamp(db)));
             }
             if !changes.is_empty() {
-                actions.push(Action::DeviceParams(parts.id, changes));
+                actions.push(DeviceAction::Params(parts.id, changes).into());
             }
         }
         if line == self.line {

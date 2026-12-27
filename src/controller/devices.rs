@@ -508,14 +508,9 @@ impl Controller {
         id: DeviceId,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
-        self.check_device(id)?;
         let indices: Vec<String> = changes.iter().map(|(index, _)| index.to_string()).collect();
         let key = format!("device {id} {}", indices.join(" "));
-        self.checkpoint("Device parameters", Some(&key));
-        for &(index, value) in changes {
-            self.apply_device_param(id, index, value)?;
-        }
-        Ok(())
+        self.change_params(id, "Device parameters", Some(&key), changes)
     }
 
     /// Change parameters of a device that a drag draws one after the other, for example the steps
@@ -530,12 +525,8 @@ impl Controller {
         stroke: u64,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
-        self.check_device(id)?;
-        self.checkpoint("Draw values", Some(&format!("draw device {id} {stroke}")));
-        for &(index, value) in changes {
-            self.apply_device_param(id, index, value)?;
-        }
-        Ok(())
+        let key = format!("draw device {id} {stroke}");
+        self.change_params(id, "Draw values", Some(&key), changes)
     }
 
     /// Change parameters of a device in an undo step of its own with the name
@@ -551,12 +542,7 @@ impl Controller {
         label: &str,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
-        self.check_device(id)?;
-        self.checkpoint(label, None);
-        for &(index, value) in changes {
-            self.apply_device_param(id, index, value)?;
-        }
-        Ok(())
+        self.change_params(id, label, None, changes)
     }
 
     /// Change parameters of a device while the user draws over them. The steps of one drag are one
@@ -571,8 +557,20 @@ impl Controller {
         label: &str,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
+        self.change_params(id, label, Some(&format!("draw {id} {label}")), changes)
+    }
+
+    /// Change parameters of a device in an undo step with the name `label`. The step joins the
+    /// one before it if that has the same `key` and is not old.
+    fn change_params(
+        &mut self,
+        id: DeviceId,
+        label: &str,
+        key: Option<&str>,
+        changes: &[(usize, f32)],
+    ) -> Result<(), String> {
         self.check_device(id)?;
-        self.checkpoint(label, Some(&format!("draw {id} {label}")));
+        self.checkpoint(label, key);
         for &(index, value) in changes {
             self.apply_device_param(id, index, value)?;
         }

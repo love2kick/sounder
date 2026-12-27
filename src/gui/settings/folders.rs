@@ -11,6 +11,7 @@ use sounder_model::PluginFormat;
 use super::{SettingsUi, Tab};
 use crate::controller::Controller;
 use crate::gui::info::Hint;
+use crate::settings::Settings;
 
 impl SettingsUi {
     /// Show the folder for the cache files.
@@ -146,6 +147,14 @@ impl SettingsUi {
             }
         });
         self.report(result);
+    }
+
+    /// Put the default values of the tab from `new` into the draft.
+    pub(super) fn reset_folders(&mut self, new: Settings) {
+        let draft = &mut self.draft;
+        draft.user_folders = new.user_folders;
+        draft.cache_dir = new.cache_dir;
+        self.cache_text.clear();
     }
 }
 

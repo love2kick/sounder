@@ -8,7 +8,7 @@ use sounder_plugin::Owner;
 use super::device::plugin_window_item;
 use super::{instrument_label, unfreeze_item};
 use crate::controller::Controller;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, InstrumentAction, SelectAction, ShowAction, WindowAction};
 use crate::gui::info::Hint;
 use crate::gui::sound_chooser::SoundGoal;
 
@@ -38,7 +38,7 @@ pub(super) fn show_instrument_item(ui: &mut Ui, id: TrackId, actions: &mut Vec<A
         .hint("Show the instrument in the device panel. \"Replace…\" is there too")
         .clicked()
     {
-        actions.push(Action::OpenInstrument(id));
+        actions.push(SelectAction::Instrument(id).into());
         ui.close();
     }
 }
@@ -55,7 +55,7 @@ fn replace_instrument_item(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Ac
         .hint("Find another instrument, preset or drum kit for this track. The clips stay")
         .clicked()
     {
-        actions.push(Action::ChooseSound(SoundGoal::Replace(track.id)));
+        actions.push(ShowAction::ChooseSound(SoundGoal::Replace(track.id)).into());
         ui.close();
     }
 }
@@ -78,7 +78,7 @@ fn instrument_name_menu(
         .hint("Add a new track with an instrument next to this track, in the same group")
         .clicked()
     {
-        actions.push(Action::ChooseSound(SoundGoal::Add(Some(track.id))));
+        actions.push(ShowAction::ChooseSound(SoundGoal::Add(Some(track.id))).into());
         ui.close();
     }
 }
@@ -105,9 +105,9 @@ pub fn instrument_spot(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     if response.clicked() {
         actions.push(if frozen {
-            Action::SelectTrack(track.id)
+            Action::Window(WindowAction::Select(SelectAction::Track(track.id)))
         } else {
-            Action::OpenInstrument(track.id)
+            Action::Window(WindowAction::Select(SelectAction::Instrument(track.id)))
         });
     }
     if !frozen {
@@ -123,7 +123,7 @@ pub fn factory_midi_track_item(ui: &mut Ui, actions: &mut Vec<Action>) {
         .hint("Each new MIDI track has the instrument Synth again. The preset file stays")
         .clicked()
     {
-        actions.push(Action::DefaultMidiTrack(None));
+        actions.push(Action::Window(WindowAction::DefaultMidiTrack(None)));
         ui.close();
     }
 }
@@ -139,7 +139,7 @@ pub fn instrument_menu(
     let has_instrument = track.instrument.is_some();
     replace_instrument_item(ui, track, actions);
     if has_instrument && ui.button("Remove instrument").clicked() {
-        actions.push(Action::SetInstrument(id, None));
+        actions.push(InstrumentAction::Set(id, None).into());
         ui.close();
     }
     let others: Vec<_> = controller
@@ -157,7 +157,7 @@ pub fn instrument_menu(
                     .hint("Put a copy of this instrument, with its sound, into that track")
                     .clicked()
                 {
-                    actions.push(Action::CopyInstrument(id, to));
+                    actions.push(InstrumentAction::Copy(id, to).into());
                     ui.close();
                 }
             }
@@ -173,7 +173,7 @@ pub fn instrument_menu(
             .hint("The same sound with the new synth: more oscillators, filters and modulation")
             .clicked()
     {
-        actions.push(Action::ConvertSynth(id));
+        actions.push(InstrumentAction::ConvertSynth(id).into());
         ui.close();
     }
     plugin_window_item(ui, controller, Owner::Instrument(id), actions);

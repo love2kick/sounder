@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 use sounder_engine::TrackId;
 
-use super::actions::{Action, RoutingAction};
+use super::actions::{Action, RoutingAction, WindowAction};
 use super::settings::next_block_size;
 use super::theme::Palette;
 use crate::controller::{Controller, LoadLevel, RenderMode, whole};
@@ -238,7 +238,7 @@ fn fix_button(
         .hint(hint)
         .clicked();
     if clicked && let Some(fix) = fix {
-        actions.push(Action::EngineFix(fix));
+        actions.push(Action::Window(WindowAction::EngineFix(fix)));
     }
 }
 

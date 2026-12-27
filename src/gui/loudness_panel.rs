@@ -9,7 +9,7 @@ use sounder_ui::graphs;
 use sounder_ui::handle::GRIP;
 use sounder_ui::widgets::dim_color;
 
-use super::actions::Action;
+use super::actions::{Action, MixerAction};
 use super::curves::lufs_text;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit, step_menu};
@@ -90,7 +90,7 @@ struct Panel<'a> {
 
 impl Panel<'_> {
     fn restart(&self) -> Action {
-        Action::ResetLoudness(Some(self.parts.id))
+        Action::Mixer(MixerAction::ResetLoudness(Some(self.parts.id)))
     }
 
     fn show(&self, ui: &mut Ui, size: Vec2, knobs: &PanelKnobs<'_>, actions: &mut Vec<Action>) {

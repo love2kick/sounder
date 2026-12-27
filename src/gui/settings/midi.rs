@@ -127,6 +127,16 @@ impl SettingsUi {
             ui.weak("No controllers.");
         }
     }
+
+    /// Put the default values of the tab from `new` into the draft.
+    pub(super) fn reset_midi(&mut self, new: Settings) {
+        let draft = &mut self.draft;
+        draft.midi_inputs = new.midi_inputs;
+        draft.midi_outputs = new.midi_outputs;
+        draft.clock_outputs = new.clock_outputs;
+        draft.clock_follow = new.clock_follow;
+        draft.surfaces = new.surfaces;
+    }
 }
 
 /// A check box for a value in a list: on adds it, off removes it.

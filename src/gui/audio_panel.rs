@@ -13,7 +13,7 @@ use sounder_core::level::gain_to_db;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::{AudioTimelineClip, ClipTempo, TimelineContent, WarpMode};
 
-use super::actions::{Action, EditAction};
+use super::actions::{Action, ClipAction, EditAction, SlotAction};
 use super::clip_editor::drag_field;
 use crate::controller::{ClipRef, Controller};
 use crate::gui::info::Hint;
@@ -145,10 +145,10 @@ pub fn audio_of(controller: &Controller, clip: ClipRef) -> Option<&AudioTimeline
 /// Give the action that turns warp of `clip` on (with the tempo of the audio) or off.
 pub fn warp_action(clip: ClipRef, on: bool) -> Action {
     match (clip, on) {
-        (ClipRef::Timeline(id), true) => Action::WarpOn(id),
-        (ClipRef::Timeline(id), false) => Action::Warp(id, None),
-        (ClipRef::Slot(track, scene), true) => Action::SlotWarpOn(track, scene),
-        (ClipRef::Slot(track, scene), false) => Action::SlotWarp(track, scene, None),
+        (ClipRef::Timeline(id), true) => Action::Clip(ClipAction::WarpOn(id)),
+        (ClipRef::Timeline(id), false) => Action::Clip(ClipAction::Warp(id, None)),
+        (ClipRef::Slot(track, scene), true) => Action::Slot(SlotAction::WarpOn(track, scene)),
+        (ClipRef::Slot(track, scene), false) => Action::Slot(SlotAction::Warp(track, scene, None)),
     }
 }
 
@@ -233,8 +233,10 @@ fn warp_rows(
         let bpm = new.or(factor.map(|f| (bpm * f).clamp(20.0, 999.0)));
         if let Some(bpm) = bpm.filter(|_| warp) {
             actions.push(match clip {
-                ClipRef::Timeline(id) => Action::Warp(id, Some(bpm)),
-                ClipRef::Slot(track, scene) => Action::SlotWarp(track, scene, Some(bpm)),
+                ClipRef::Timeline(id) => Action::Clip(ClipAction::Warp(id, Some(bpm))),
+                ClipRef::Slot(track, scene) => {
+                    Action::Slot(SlotAction::Warp(track, scene, Some(bpm)))
+                }
             });
         }
     });
@@ -256,7 +258,7 @@ fn warp_rows(
         if mode != audio.warp_mode {
             actions.push(match clip {
                 ClipRef::Timeline(id) => Action::Edit(EditAction::WarpMode(id, mode)),
-                ClipRef::Slot(track, scene) => Action::SlotWarpMode(track, scene, mode),
+                ClipRef::Slot(track, scene) => Action::Slot(SlotAction::WarpMode(track, scene, mode)),
             });
         }
         if ui
@@ -266,7 +268,7 @@ fn warp_rows(
         {
             actions.push(match clip {
                 ClipRef::Timeline(id) => Action::Edit(EditAction::DetectTempo(id)),
-                ClipRef::Slot(track, scene) => Action::SlotWarpOn(track, scene),
+                ClipRef::Slot(track, scene) => Action::Slot(SlotAction::WarpOn(track, scene)),
             });
         }
     });
@@ -288,7 +290,7 @@ fn sound_rows(ui: &mut Ui, clip: ClipRef, audio: &AudioTimelineClip, actions: &m
     if let Some(db) = db {
         actions.push(match clip {
             ClipRef::Timeline(id) => Action::Edit(EditAction::Gain(id, db as f32)),
-            ClipRef::Slot(track, scene) => Action::SlotGain(track, scene, db as f32),
+            ClipRef::Slot(track, scene) => Action::Slot(SlotAction::Gain(track, scene, db as f32)),
         });
     }
     ui.end_row();
@@ -311,7 +313,9 @@ fn sound_rows(ui: &mut Ui, clip: ClipRef, audio: &AudioTimelineClip, actions: &m
         let semitones = semitones.round() as f32;
         actions.push(match clip {
             ClipRef::Timeline(id) => Action::Edit(EditAction::Transpose(id, semitones)),
-            ClipRef::Slot(track, scene) => Action::SlotTranspose(track, scene, semitones),
+            ClipRef::Slot(track, scene) => {
+                Action::Slot(SlotAction::Transpose(track, scene, semitones))
+            }
         });
     }
     ui.end_row();
@@ -321,7 +325,7 @@ fn sound_rows(ui: &mut Ui, clip: ClipRef, audio: &AudioTimelineClip, actions: &m
     if ui.checkbox(&mut reverse, "Play backwards").changed() {
         actions.push(match clip {
             ClipRef::Timeline(id) => Action::Edit(EditAction::Reverse(id, reverse)),
-            ClipRef::Slot(track, scene) => Action::SlotReverse(track, scene, reverse),
+            ClipRef::Slot(track, scene) => Action::Slot(SlotAction::Reverse(track, scene, reverse)),
         });
     }
     ui.end_row();
@@ -352,7 +356,7 @@ fn sound_rows(ui: &mut Ui, clip: ClipRef, audio: &AudioTimelineClip, actions: &m
         );
         actions.push(match clip {
             ClipRef::Timeline(id) => Action::Edit(EditAction::Fades(id, a, b)),
-            ClipRef::Slot(track, scene) => Action::SlotFades(track, scene, a, b),
+            ClipRef::Slot(track, scene) => Action::Slot(SlotAction::Fades(track, scene, a, b)),
         });
     }
 }
@@ -376,7 +380,7 @@ fn loop_rows(
                 .hint("Repeat the clip in its line. The slot menu has a number of times too.")
                 .changed()
             {
-                actions.push(Action::SlotLoop(track, scene, looped));
+                actions.push(SlotAction::Loop(track, scene, looped).into());
             }
         }
         ClipRef::Timeline(id) => {
@@ -394,7 +398,7 @@ fn loop_rows(
                     .changed()
                 {
                     let bars = (length / bar).ceil().max(1.0) * bar;
-                    actions.push(Action::ClipLoop(id, looped.then_some(bars)));
+                    actions.push(ClipAction::Loop(id, looped.then_some(bars)).into());
                 }
                 if params.looped {
                     let bars = params.loop_length / bar;
@@ -408,7 +412,7 @@ fn loop_rows(
                         });
                     response.hint("The length of the looped clip in bars");
                     if let Some(bars) = new {
-                        actions.push(Action::ClipLoop(id, Some(bars * bar)));
+                        actions.push(ClipAction::Loop(id, Some(bars * bar)).into());
                     }
                 }
             });

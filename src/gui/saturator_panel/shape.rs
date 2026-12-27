@@ -6,7 +6,7 @@ use sounder_core::level::db_to_gain;
 use sounder_dsp::effects::saturator::{INPUTS, POINT};
 
 use super::Panel;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::picture::Spot;
 use crate::gui::shape_picture::{self, ShapeAxes};
@@ -68,7 +68,7 @@ impl Panel<'_> {
                 let step = to - parts.values[index];
                 changes.push((other, parts.infos[other].clamp(parts.values[other] - step)));
             }
-            actions.push(Action::DeviceParams(parts.id, changes));
+            actions.push(DeviceAction::Params(parts.id, changes).into());
         }
         let help = if is_mirrored {
             "the output of the curve at this input. The other side moves too (Mirror)"

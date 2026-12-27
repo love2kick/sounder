@@ -3,7 +3,7 @@
 use eframe::egui::{self, Key, Ui};
 
 use super::edit_keys::key_events;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, TrackAction, WindowAction};
 use crate::gui::again;
 use crate::gui::info::Hint;
 use crate::gui::shortcuts::Shortcut;
@@ -44,7 +44,7 @@ pub(super) fn edit_menu(
             .hint("Render each MIDI track into audio to save CPU, as one undo step")
             .clicked()
         {
-            actions.push(Action::FreezeAllMidi);
+            actions.push(TrackAction::FreezeAllMidi.into());
             ui.close();
         }
     })
@@ -79,7 +79,7 @@ fn again_items(ui: &mut Ui, last: Option<&again::Repeat>, actions: &mut Vec<Acti
             .why(again::NOTHING_YET)
             .clicked()
         {
-            actions.push(Action::Again(next));
+            actions.push(Action::Window(WindowAction::Again(next)));
             ui.close();
         }
     }

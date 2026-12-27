@@ -4,7 +4,7 @@ use super::SounderApp;
 use super::frame::FrameState;
 use super::panels::Areas;
 use crate::controller::{Notice, NoticeKind};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, AutomationAction, TrackAction};
 use crate::gui::{
     eq_panel, history_picture, large_view, midi, notes, patch_window, scope_choice, tools,
     track_name,
@@ -55,12 +55,17 @@ impl SounderApp {
             ..
         } = frame;
         // The view takes the selected points of a lane in this frame.
-        let points = |action: &Action| matches!(action, Action::RemoveAutomationPoints(..));
+        let points = |action: &Action| {
+            matches!(
+                action,
+                Action::Automation(AutomationAction::RemovePoints(..))
+            )
+        };
         if self.delete_key_removes_track(ctx)
             && !actions.iter().any(points)
             && let Some(track) = self.selection.take_track()
         {
-            actions.push(Action::RemoveTrack(track));
+            actions.push(TrackAction::Remove(track).into());
         }
         track_name::keep_lost(ctx, controller.project(), actions);
         self.rename.show(ctx, actions);

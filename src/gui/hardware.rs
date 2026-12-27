@@ -4,7 +4,7 @@
 use eframe::egui::{self, Button, Color32, Rect, Sense, Ui, pos2, vec2};
 use sounder_model::{InstrumentModel, SampleZone, TrackId};
 
-use super::actions::Action;
+use super::actions::{Action, DialogAction, InstrumentAction, MidiAction, SampleAction};
 use crate::controller::Controller;
 use crate::gui::info::Hint;
 
@@ -24,7 +24,7 @@ pub fn zones(ui: &mut Ui, track: TrackId, instrument: &InstrumentModel, actions:
             )
             .clicked()
         {
-            actions.push(Action::OpenSampleFolderDialog(track));
+            actions.push(DialogAction::SampleFolder(track).into());
         }
         if !instrument.zones.is_empty() {
             ui.weak(format!("{} zones", instrument.zones.len()));
@@ -33,7 +33,7 @@ pub fn zones(ui: &mut Ui, track: TrackId, instrument: &InstrumentModel, actions:
                 .hint("Remove the zones: sample 1 plays on all keys")
                 .clicked()
             {
-                actions.push(Action::SampleZones(track, Vec::new()));
+                actions.push(SampleAction::Zones(track, Vec::new()).into());
             }
         }
     });
@@ -124,11 +124,11 @@ fn play_zone(
             .and_then(|p| instrument.zones.iter().find(|z| zone_rect(z).contains(p)))
             .map(|zone| {
                 let velocity = zone.velocities.0.max(1);
-                actions.push(Action::PreviewNote(track, zone.root, velocity));
+                actions.push(MidiAction::PreviewNote(track, zone.root, velocity).into());
                 zone.root
             }),
         Some(root) if !down => {
-            actions.push(Action::PreviewNote(track, root, 0));
+            actions.push(MidiAction::PreviewNote(track, root, 0).into());
             None
         }
         other => other,
@@ -160,7 +160,7 @@ pub fn external(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &
             )
             .clicked()
         {
-            actions.push(Action::MeasureLatency(track));
+            actions.push(InstrumentAction::MeasureLatency(track).into());
         }
         if measuring {
             ui.spinner();

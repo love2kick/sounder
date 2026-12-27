@@ -10,7 +10,7 @@ use sounder_engine::{DeviceId, GateState, TracePoint};
 use sounder_ui::graphs::{self, TimeAxes, TimePlot};
 use sounder_ui::widgets::dim_color;
 
-use super::actions::Action;
+use super::actions::{Action, AnalyzerAction};
 use super::small_mono;
 use super::theme::Palette;
 use crate::controller::Controller;
@@ -123,7 +123,7 @@ pub fn send_asked(ctx: &Context, controller: &Controller, actions: &mut Vec<Acti
     let asked = ctx.data_mut(|d| d.remove_temp::<Vec<DeviceId>>(asked_id()));
     let asked = asked.unwrap_or_default();
     if !controller.is_tracing(&asked) {
-        actions.push(Action::TraceDevices(asked));
+        actions.push(AnalyzerAction::TraceDevices(asked).into());
     }
 }
 

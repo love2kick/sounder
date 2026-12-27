@@ -7,7 +7,11 @@
 use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
 use sounder_model::ClipId;
 
-use super::actions::{Action, EditAction, RoutingAction};
+use super::actions::{
+    Action, AskNameAction, BrowserAction, ClipAction, DeviceAction, DialogAction, EditAction,
+    InstrumentAction, MidiClipAction, RackAction, RoutingAction, ShowAction, SlotAction,
+    TrackAction, WindowAction,
+};
 use super::clip_editor::EditorCommand;
 use super::shortcuts::{self, Shortcut};
 use super::sound_chooser::SoundGoal;
@@ -76,24 +80,30 @@ pub fn all(controller: &Controller, selection: Selection) -> Vec<Command> {
         "Project",
         "Freeze all MIDI tracks",
         "",
-        Run::Action(Action::FreezeAllMidi),
+        Run::Action(Action::Track(TrackAction::FreezeAllMidi)),
     ));
     list.push(Command::new(
         "Browser",
         "Clear the heard marks",
         "",
-        Run::Action(Action::ClearHeardMarks),
+        Run::Action(Action::Window(WindowAction::Browser(
+            BrowserAction::ClearHeardMarks,
+        ))),
     ));
     for order in SortOrder::ALL {
         let name = format!("Sort the browser: {}", order.label());
-        let run = Run::Action(Action::SortBrowser(order));
+        let run = Run::Action(Action::Window(WindowAction::Browser(BrowserAction::Sort(
+            order,
+        ))));
         list.push(Command::new("Browser", name, "", run));
     }
     list.push(Command::new(
         "Browser",
         "Reset the use counts",
         "",
-        Run::Action(Action::ResetBrowserUses),
+        Run::Action(Action::Window(WindowAction::Browser(
+            BrowserAction::ResetUses,
+        ))),
     ));
     list.extend(global_commands());
     list.extend(console_commands());
@@ -111,13 +121,15 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
             "Clip",
             "Open the clip in the editor",
             "",
-            Run::Action(Action::OpenEditor(clip)),
+            Run::Action(Action::Window(WindowAction::Show(ShowAction::Editor(clip)))),
         ));
         list.push(Command::new(
             "Clip",
             "Open the clip editor as a tab",
             "",
-            Run::Action(Action::OpenTab(super::tabs::clip_tab(clip))),
+            Run::Action(Action::Window(WindowAction::Show(ShowAction::Tab(
+                super::tabs::clip_tab(clip),
+            )))),
         ));
     }
     if let Some(clip) = clip
@@ -151,19 +163,21 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
                 "Clip",
                 "Export MIDI…",
                 "",
-                Run::Action(Action::OpenMidiExportDialog(clip)),
+                Run::Action(Action::Window(WindowAction::Dialog(
+                    DialogAction::MidiExport(clip),
+                ))),
             ),
             Command::new(
                 "Clip",
                 "Crop to the loop",
                 "",
-                Run::Action(Action::CropMidiClip(clip)),
+                Run::Action(Action::MidiClip(MidiClipAction::Crop(clip))),
             ),
             Command::new(
                 "Clip",
                 "Duplicate the loop",
                 "",
-                Run::Action(Action::DuplicateMidiLoop(clip)),
+                Run::Action(Action::MidiClip(MidiClipAction::DuplicateLoop(clip))),
             ),
         ]);
     }
@@ -173,19 +187,19 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
                 "Clip",
                 "Put on the timeline",
                 "",
-                Run::Action(Action::PutOnTimeline(track, scene)),
+                Run::Action(Action::Slot(SlotAction::PutOnTimeline(track, scene))),
             ),
             Command::new(
                 "Clip",
                 "Duplicate the slot clip",
                 "Ctrl+D",
-                Run::Action(Action::DuplicateSlot(track, scene)),
+                Run::Action(Action::Slot(SlotAction::Duplicate(track, scene))),
             ),
             Command::new(
                 "Clip",
                 "Delete the slot clip",
                 "Delete",
-                Run::Action(Action::ClearSlot(track, scene)),
+                Run::Action(Action::Slot(SlotAction::Clear(track, scene))),
             ),
         ]);
     }
@@ -212,19 +226,19 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
                 "Clip",
                 "Split at the play position",
                 "Ctrl+E",
-                Run::Action(Action::SplitClip(id, settings.position)),
+                Run::Action(Action::Clip(ClipAction::Split(id, settings.position))),
             ),
             Command::new(
                 "Clip",
                 "Duplicate the clip",
                 "Ctrl+D",
-                Run::Action(Action::DuplicateClip(id)),
+                Run::Action(Action::Clip(ClipAction::Duplicate(id))),
             ),
             Command::new(
                 "Clip",
                 "Delete the clip",
                 "Delete",
-                Run::Action(Action::DeleteClip(id)),
+                Run::Action(Action::Clip(ClipAction::Delete(id))),
             ),
         ]);
         if let sounder_model::TimelineContent::Audio(audio) = &model.content {
@@ -241,7 +255,9 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
                     "Clip",
                     "Open the clip settings in the Clip tab",
                     "Ctrl+Shift+W",
-                    Run::Action(Action::OpenEditor(ClipRef::Timeline(id))),
+                    Run::Action(Action::Window(WindowAction::Show(ShowAction::Editor(
+                        ClipRef::Timeline(id),
+                    )))),
                 ),
                 Command::new(
                     "Clip",
@@ -269,31 +285,35 @@ fn track_commands(controller: &Controller, track: Option<TrackId>, list: &mut Ve
             "Track",
             format!("Arm {}", model.name),
             "",
-            Run::Action(Action::Arm(id, !model.armed)),
+            Run::Action(Action::Track(TrackAction::Arm(id, !model.armed))),
         ),
         Command::new(
             "Track",
             "Rename the track…",
             "",
-            Run::Action(Action::OpenRename(id)),
+            Run::Action(Action::Window(WindowAction::AskName(AskNameAction::Track(
+                id,
+            )))),
         ),
         Command::new(
             "Track",
             "Open the devices as a tab",
             "",
-            Run::Action(Action::OpenTab(ViewTab::Devices(ChannelTarget::Track(id)))),
+            Run::Action(Action::Window(WindowAction::Show(ShowAction::Tab(
+                ViewTab::Devices(ChannelTarget::Track(id)),
+            )))),
         ),
         Command::new(
             "Track",
             "Duplicate the track",
             "",
-            Run::Action(Action::DuplicateTrack(id)),
+            Run::Action(Action::Track(TrackAction::Duplicate(id))),
         ),
         Command::new(
             "Track",
             "Delete the track",
             "Delete",
-            Run::Action(Action::RemoveTrack(id)),
+            Run::Action(Action::Track(TrackAction::Remove(id))),
         ),
     ]);
     if model.is_midi() {
@@ -301,7 +321,9 @@ fn track_commands(controller: &Controller, track: Option<TrackId>, list: &mut Ve
             "Track",
             "Replace the instrument of the selected track…",
             "",
-            Run::Action(Action::ChooseSound(SoundGoal::Replace(id))),
+            Run::Action(Action::Window(WindowAction::Show(ShowAction::ChooseSound(
+                SoundGoal::Replace(id),
+            )))),
         ));
     }
     if controller.is_frozen(id) {
@@ -331,7 +353,7 @@ fn track_commands(controller: &Controller, track: Option<TrackId>, list: &mut Ve
             "Track",
             "Convert to the new synth",
             "",
-            Run::Action(Action::ConvertSynth(id)),
+            Run::Action(Action::Instrument(InstrumentAction::ConvertSynth(id))),
         ));
     }
 }
@@ -346,19 +368,19 @@ fn device_commands(device: Option<(ChannelTarget, DeviceId)>, list: &mut Vec<Com
             "Device",
             "Duplicate the device",
             "Ctrl+D",
-            Run::Action(Action::DuplicateDevice(device)),
+            Run::Action(Action::Device(DeviceAction::Duplicate(device))),
         ),
         Command::new(
             "Device",
             "Group the device into a rack",
             "Ctrl+G",
-            Run::Action(Action::GroupIntoRack(device)),
+            Run::Action(Action::Rack(RackAction::Group(device))),
         ),
         Command::new(
             "Device",
             "Delete the device",
             "Delete",
-            Run::Action(Action::RemoveDevice(device)),
+            Run::Action(Action::Device(DeviceAction::Remove(device))),
         ),
     ]);
 }
@@ -377,7 +399,7 @@ fn global_commands() -> Vec<Command> {
             "Global",
             name,
             "",
-            Run::Action(Action::OpenTab(tab)),
+            Run::Action(Action::Window(WindowAction::Show(ShowAction::Tab(tab)))),
         ));
     }
     for binding in shortcuts::GLOBAL {
@@ -534,6 +556,7 @@ pub fn filter(commands: &[Command], query: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::actions::HistoryAction;
 
     fn command(group: &str, name: &str, run: Run) -> Command {
         Command::new(group, name, "", run)
@@ -573,8 +596,16 @@ mod tests {
                 "consolidate <CLIP> — x",
                 Run::Console("consolidate"),
             ),
-            command("Clip", "Export MIDI…", Run::Action(Action::Undo)),
-            command("Clip", "Consolidate", Run::Action(Action::Redo)),
+            command(
+                "Clip",
+                "Export MIDI…",
+                Run::Action(Action::History(HistoryAction::Undo)),
+            ),
+            command(
+                "Clip",
+                "Consolidate",
+                Run::Action(Action::History(HistoryAction::Redo)),
+            ),
             command(
                 "Global",
                 "Export the mix or the stems",

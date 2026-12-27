@@ -14,7 +14,7 @@ use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_plugin::Owner;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction, DialogAction};
 use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::picture::{self, Shown, Spot};
@@ -186,13 +186,17 @@ impl Panel<'_> {
 
     /// Give the action that sets one value in the range of its parameter.
     fn set(&self, index: usize, value: f32) -> Action {
-        Action::DeviceParam(self.id, index, self.infos[index].clamp(value))
+        Action::Device(DeviceAction::Param(
+            self.id,
+            index,
+            self.infos[index].clamp(value),
+        ))
     }
 
     /// Give the action that sets two values in one undo step.
     fn set_both(&self, changes: [(usize, f32); 2]) -> Action {
         let changes = changes.map(|(index, value)| (index, self.infos[index].clamp(value)));
-        Action::DeviceParams(self.id, changes.to_vec())
+        Action::Device(DeviceAction::Params(self.id, changes.to_vec()))
     }
 
     /// Give the action that sets some values to their defaults in an undo step
@@ -202,7 +206,7 @@ impl Panel<'_> {
             .filter(|index| !self.is_default(**index))
             .map(|index| (*index, self.infos[*index].default))
             .collect();
-        (!changes.is_empty()).then_some(Action::EditDevice(self.id, label, changes))
+        (!changes.is_empty()).then_some(Action::Device(DeviceAction::Edit(self.id, label, changes)))
     }
 
     /// Tell why a control is dim, or `None`.
@@ -218,7 +222,7 @@ impl Panel<'_> {
     fn with_knobs(&self, show: impl FnOnce(&PanelKnobs<'_>)) {
         let id = self.id;
         let learn = |index| Some(LearnTarget::Device(id, index));
-        let action = |index, value| Action::DeviceParam(id, index, value);
+        let action = |index, value| Action::Device(DeviceAction::Param(id, index, value));
         let target = ParamTarget {
             learn: &learn as &dyn Fn(usize) -> Option<LearnTarget>,
             action: &action as &dyn Fn(usize, f32) -> Action,
@@ -296,7 +300,7 @@ impl Panel<'_> {
                         && number != space
                     {
                         let change = vec![(convolution::SPACE, number as f32)];
-                        actions.push(Action::EditDevice(self.id, "Space", change));
+                        actions.push(DeviceAction::Edit(self.id, "Space", change).into());
                     }
                 }
             });
@@ -306,7 +310,7 @@ impl Panel<'_> {
                 .hint("Remove the impulse file: the factory space plays")
                 .on_disabled_hover_text("No impulse file: the factory space plays.");
             if remove.clicked() {
-                actions.push(Action::Impulse(self.id, None));
+                actions.push(DeviceAction::Impulse(self.id, None).into());
             }
             if !self.large {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -330,7 +334,7 @@ impl Panel<'_> {
              browser here",
         );
         if response.clicked() {
-            actions.push(Action::OpenImpulseDialog(self.id));
+            actions.push(DialogAction::Impulse(self.id).into());
         }
         let place = Place::Replace(Owner::Device(self.id));
         browser::accept_drop(ui, &response, self.controller, place, actions);
@@ -358,7 +362,7 @@ impl Panel<'_> {
     /// Show the menu of the pictures.
     fn menu(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         if ui.button("Load impulse file…").clicked() {
-            actions.push(Action::OpenImpulseDialog(self.id));
+            actions.push(DialogAction::Impulse(self.id).into());
             ui.close();
         }
         ui.separator();

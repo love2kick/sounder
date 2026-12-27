@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, RichText, Ui};
 
-use super::actions::Action;
+use super::actions::{Action, HistoryAction, MidiAction};
 use crate::controller::Controller;
 
 /// Show the window with all MIDI connections and key mappings. `open` closes it.
@@ -29,7 +29,7 @@ pub fn mappings_window(
                 }
                 for ((channel, cc), target) in controller.learned() {
                     row(ui, format!("CC {cc} (channel {})", channel + 1), || {
-                        actions.push(Action::ForgetLearn(*target));
+                        actions.push(MidiAction::ForgetLearn(*target).into());
                     })
                     .on_hover_text(controller.control_name(*target));
                     ui.label(format!("    → {}", controller.control_name(*target)));
@@ -41,7 +41,7 @@ pub fn mappings_window(
                 }
                 for (key, target) in controller.key_mappings() {
                     row(ui, format!("Key {key}"), || {
-                        actions.push(Action::ForgetKey(*target));
+                        actions.push(MidiAction::ForgetKey(*target).into());
                     });
                     ui.label(format!("    → {}", controller.control_name(*target)));
                 }
@@ -64,7 +64,7 @@ fn waiting(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         ui.colored_label(super::theme::Palette::of_ui(ui).warning, text);
         if ui.button("Cancel").clicked() {
-            actions.push(Action::CancelLearn);
+            actions.push(MidiAction::CancelLearn.into());
         }
     });
 }
@@ -137,7 +137,8 @@ pub fn history_window(
                                 RichText::new(text)
                             };
                             if ui.selectable_label(current, text).clicked() && !current {
-                                actions.push(Action::StepHistory(step_to(index, undo.len())));
+                                actions
+                                    .push(HistoryAction::Step(step_to(index, undo.len())).into());
                             }
                         };
                     for (start, len) in history_runs(&labels) {

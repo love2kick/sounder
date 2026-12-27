@@ -1,5 +1,8 @@
 //! The texts and the menus of the cells of the Session grid.
 
+use crate::gui::actions::{
+    AskNameAction, ClipAction, DialogAction, SceneAction, SelectAction, ShowAction, SlotAction,
+};
 use sounder_model::ClipRepeat;
 
 use super::*;
@@ -172,7 +175,7 @@ pub(super) fn line_length_items(
     };
     let mut item = |ui: &mut Ui, text: String, bars: Option<u32>| {
         if ui.radio(fixed == bars, text).clicked() {
-            actions.push(Action::SceneBars(scene, bars));
+            actions.push(SceneAction::Bars(scene, bars).into());
             ui.close();
         }
     };
@@ -195,7 +198,7 @@ pub(super) fn line_length_items(
                 .selectable_label(now == repeats, format!("×{repeats}"))
                 .clicked()
             {
-                actions.push(Action::SceneRepeats(scene, repeats));
+                actions.push(SceneAction::Repeats(scene, repeats).into());
                 ui.close();
             }
         }
@@ -218,12 +221,12 @@ pub(super) fn line_name_items(
 
 /// Show the names for a new line at the end of the lines, in the first free row.
 pub(super) fn new_line_items(ui: &mut Ui, scene: usize, actions: &mut Vec<Action>) {
-    let insert = |name: &str| Action::InsertNamedScene(scene, name.to_owned());
+    let insert = |name: &str| Action::Scene(SceneAction::InsertNamed(scene, name.to_owned()));
     line_name_items(ui, insert, actions);
     ui.separator();
     if ui.button("Other name…").clicked() {
-        actions.push(Action::AddScenes(scene + 1));
-        actions.push(Action::OpenSceneRename(scene));
+        actions.push(SceneAction::AddUntil(scene + 1).into());
+        actions.push(AskNameAction::Scene(scene).into());
         ui.close();
     }
 }
@@ -250,7 +253,7 @@ pub(super) fn to_arrangement_items(
             .hint(hint)
             .clicked()
         {
-            actions.push(Action::ToArrangement(part.clone(), place));
+            actions.push(SceneAction::ToArrangement(part.clone(), place).into());
             ui.close();
         }
     }
@@ -273,7 +276,7 @@ fn clip_length_items(
         }
         let current = (now - f64::from(bars)).abs() < 0.02;
         if ui.radio(current, text).clicked() {
-            actions.push(Action::SlotBars(track, scene, bars));
+            actions.push(SlotAction::Bars(track, scene, bars).into());
             ui.close();
         }
     }
@@ -332,7 +335,7 @@ fn full_menu(
     let midi = slot.clip.midi().is_some();
     ui.label(RichText::new(&slot.name).strong());
     if item(ui, "Edit", "") {
-        actions.push(Action::OpenEditor(clip));
+        actions.push(ShowAction::Editor(clip).into());
     }
     if midi {
         let (text, hint) = if controller.clip_overdub() == Some(cell) {
@@ -342,7 +345,7 @@ fn full_menu(
         };
         let button = Button::new(text).shortcut_text("R");
         if ui.add(button).hint(hint).clicked() {
-            actions.push(Action::OverdubClip(track, scene));
+            actions.push(SlotAction::Overdub(track, scene).into());
             ui.close();
         }
     }
@@ -353,14 +356,14 @@ fn full_menu(
         super::repeat::repeat_items(ui, controller, cell, slot, state, actions);
     });
     if item(ui, "Rename…", "") {
-        actions.push(Action::OpenClipRename(clip));
+        actions.push(AskNameAction::Clip(clip).into());
     }
     ui.menu_button("Color", |ui| {
         menus::color_items(
             ui,
             slot.color,
             "Track color",
-            |color| Action::ClipColor(clip, color),
+            |color| Action::Clip(ClipAction::Color(clip, color)),
             actions,
         );
     });
@@ -370,7 +373,7 @@ fn full_menu(
     let several = block.is_some();
     let (tracks, rows) = block.unwrap_or_else(|| (vec![track], scene..scene + 1));
     if item(ui, "Copy", "Ctrl+C") {
-        actions.push(Action::CopySlots(tracks.clone(), rows.clone()));
+        actions.push(SlotAction::CopyBlock(tracks.clone(), rows.clone()).into());
     }
     paste_item(ui, controller, cell, actions);
     // The copy replaces no clip and makes no line between others: the text tells
@@ -386,7 +389,7 @@ fn full_menu(
     }
     let text = if several { "Delete clips" } else { "Delete" };
     if item(ui, text, "Del") {
-        actions.push(Action::ClearSlots(tracks.clone(), rows.clone()));
+        actions.push(SlotAction::ClearBlock(tracks.clone(), rows.clone()).into());
     }
     ui.separator();
     let part = GridPart::Cells(block_cells(controller, &tracks, &rows));
@@ -397,7 +400,7 @@ fn full_menu(
         ui.menu_button("Launch mode", |ui| {
             for mode in LaunchMode::ALL {
                 if ui.radio(slot.mode == mode, mode.label()).clicked() {
-                    actions.push(Action::SlotMode(track, scene, mode));
+                    actions.push(SlotAction::Mode(track, scene, mode).into());
                     ui.close();
                 }
             }
@@ -424,7 +427,7 @@ fn full_menu(
                 actions.push(crate::gui::audio_panel::warp_action(clip, on));
             }
             if item(ui, "Open in the Clip tab", "Ctrl+Shift+W") {
-                actions.push(Action::OpenEditor(clip));
+                actions.push(ShowAction::Editor(clip).into());
             }
         }
         menus::open_tab_item(
@@ -443,15 +446,15 @@ fn full_menu(
                 .hint("Copy the clip to the arrangement of the track")
                 .clicked()
         {
-            actions.push(Action::PutOnTimeline(track, scene));
+            actions.push(SlotAction::PutOnTimeline(track, scene).into());
             ui.close();
         }
         from_arrangement_item(ui, controller, track_model, scene, actions);
         if item(ui, "Load another file…", "") {
-            actions.push(Action::OpenSlotDialog(track, scene));
+            actions.push(DialogAction::Slot(track, scene).into());
         }
         if item(ui, "Cut", "Ctrl+X") {
-            actions.push(Action::CutSlots(tracks, rows));
+            actions.push(SlotAction::CutBlock(tracks, rows).into());
         }
     });
 }
@@ -464,10 +467,10 @@ fn record_menu(
     actions: &mut Vec<Action>,
 ) {
     if slot_state == SlotState::Recording && item(ui, "End at the next bar", "R") {
-        actions.push(Action::PressSlot(track, scene));
+        actions.push(SlotAction::Press(track, scene).into());
     }
     if item(ui, "Cancel the recording", "Del") {
-        actions.push(Action::CancelSlotRecord(track));
+        actions.push(SlotAction::CancelRecord(track).into());
     }
 }
 
@@ -485,7 +488,7 @@ fn empty_menu(
     if track_model.routing.group {
         ui.weak("A group has no clips.");
         if item(ui, "Stop the group", "") {
-            actions.push(Action::StopClips(Some(track)));
+            actions.push(SlotAction::StopClips(Some(track)).into());
         }
         return;
     }
@@ -496,12 +499,12 @@ fn empty_menu(
         }
         if item(ui, format!("● Record {length}"), "R") {
             state.select(cell);
-            actions.push(Action::RecordSlot(track, scene));
+            actions.push(SlotAction::Record(track, scene).into());
         }
     }
     let keys = if midi { "" } else { "N" };
     if item(ui, "Load sample or MIDI file…", keys) {
-        actions.push(Action::OpenSlotDialog(track, scene));
+        actions.push(DialogAction::Slot(track, scene).into());
     }
     paste_item(ui, controller, cell, actions);
     ui.separator();
@@ -514,7 +517,7 @@ fn empty_menu(
                 .clicked()
             {
                 state.select(cell);
-                actions.push(Action::RecordSlotOpen(track, scene));
+                actions.push(SlotAction::RecordOpen(track, scene).into());
                 ui.close();
             }
             if ui
@@ -522,8 +525,8 @@ fn empty_menu(
                 .hint("Make a clip of the notes that you played on this track while the transport ran")
                 .clicked()
             {
-                actions.push(Action::CaptureMidiToSlot(track, scene));
-                actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+                actions.push(SlotAction::CaptureMidi(track, scene).into());
+                actions.push(ShowAction::Editor(ClipRef::Slot(track, scene)).into());
                 ui.close();
             }
         }
@@ -545,7 +548,7 @@ fn paste_item(
         .why("Paste: no clip is copied. Copy a clip first (Ctrl+C)")
         .clicked()
     {
-        actions.push(Action::PasteSlot(track, scene));
+        actions.push(SlotAction::Paste(track, scene).into());
         ui.close();
     }
 }
@@ -569,7 +572,7 @@ fn from_arrangement_item(
         .hint("Put a copy of the timeline clip under the play head into this slot")
         .clicked()
     {
-        actions.push(Action::CopyArrangementToSlot(track_model.id, scene));
+        actions.push(SlotAction::FromArrangement(track_model.id, scene).into());
         ui.close();
     }
 }
@@ -578,10 +581,10 @@ fn from_arrangement_item(
 /// the keys, so that the person hears its sound at once.
 pub(super) fn new_clip(cell: Cell, state: &mut SessionUi, actions: &mut Vec<Action>) {
     state.select(cell);
-    actions.push(Action::SelectTrack(cell.0));
-    actions.push(Action::InsertMidiClip(cell.0, cell.1));
-    actions.push(Action::SelectScene(cell.1));
-    actions.push(Action::OpenEditor(ClipRef::Slot(cell.0, cell.1)));
+    actions.push(SelectAction::Track(cell.0).into());
+    actions.push(SlotAction::InsertMidiClip(cell.0, cell.1).into());
+    actions.push(SceneAction::Select(cell.1).into());
+    actions.push(ShowAction::Editor(ClipRef::Slot(cell.0, cell.1)).into());
 }
 
 /// Duplicate a block of slots and select the copy: the next duplicate goes on from there.
@@ -594,7 +597,7 @@ pub(super) fn duplicate(
 ) {
     let project = controller.project();
     let full = |row: usize| tracks.iter().any(|&t| project.slot(t, row).is_some());
-    actions.push(Action::DuplicateSlots(tracks.to_vec(), rows.clone()));
+    actions.push(SlotAction::DuplicateBlock(tracks.to_vec(), rows.clone()).into());
     if rows.clone().any(full) {
         let to = controller.duplicate_row(tracks, rows.clone());
         state.select_block(tracks, to..to + rows.len());

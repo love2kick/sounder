@@ -24,7 +24,7 @@ use sounder_ui::widgets::{meter_scale, stereo_meter, stereo_meter_width, volume_
 use super::bars::{self, cut_text, level_text};
 use super::{Context, MixerUi, drag_handle, menus, routing_rows};
 use crate::controller::{Controller, LearnTarget};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction, MixerAction, PluginAction, SelectAction};
 use crate::gui::devices;
 use crate::gui::info::Hint;
 use crate::gui::line_light;
@@ -518,7 +518,7 @@ fn effects(
                         ui,
                         context.controller,
                         false,
-                        |choice| Action::InsertDevice(target, None, choice),
+                        |choice| Action::Device(DeviceAction::Insert(target, None, choice)),
                         actions,
                     );
                 })
@@ -611,7 +611,7 @@ fn effect_line(
         })
         .clicked()
     {
-        actions.push(Action::DeviceBypass(device.id, on));
+        actions.push(DeviceAction::Bypass(device.id, on).into());
     }
 
     let owner = Owner::Device(device.id);
@@ -619,7 +619,7 @@ fn effect_line(
         let icon;
         (name, icon) = name.split_left_right_at_x(name.right() - DOT);
         if window_icon(ui, context, owner, text, icon) {
-            actions.push(Action::OpenPluginWindow(owner));
+            actions.push(PluginAction::OpenWindow(owner).into());
         }
     }
 
@@ -644,7 +644,7 @@ fn effect_line(
         format!("{text}{state}. Click to show it in the device panel, right-click for its menu")
     });
     if response.clicked() {
-        actions.push(Action::SelectDevice(channel.target, device.id));
+        actions.push(SelectAction::Device(channel.target, device.id).into());
         ui.close();
     }
     let count = channel.devices.len();
@@ -756,7 +756,7 @@ fn loudness(ui: &mut Ui, context: &Context<'_>, rect: Rect, actions: &mut Vec<Ac
         )
         .clicked()
     {
-        actions.push(Action::ResetLoudness(None));
+        actions.push(MixerAction::ResetLoudness(None).into());
     }
     if let Some(db) = controller.cue_db() {
         routing_rows::cue_volume(ui, context, send_row(context, rect, 2), db, actions);
@@ -833,7 +833,7 @@ fn fader(
             .rect_stroke(response.rect, 2.0, stroke, StrokeKind::Outside);
     }
     if response.changed() {
-        actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
+        actions.push(MixerAction::Channel(target, ChannelParam::Volume(volume)).into());
     }
     knob_link::mark(ui, response.rect, LearnTarget::Volume(target));
     learn_menu(&response, controller, LearnTarget::Volume(target), actions);
@@ -904,8 +904,8 @@ fn values(
          double-click to clear all channels",
     );
     if response.double_clicked() {
-        actions.push(Action::ResetPeaks(None));
+        actions.push(MixerAction::ResetPeaks(None).into());
     } else if response.clicked() {
-        actions.push(Action::ResetPeaks(Some(target)));
+        actions.push(MixerAction::ResetPeaks(Some(target)).into());
     }
 }

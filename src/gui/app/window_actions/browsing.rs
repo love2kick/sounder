@@ -1,60 +1,75 @@
-//! The actions of the browser and the choices of the window.
+//! The actions of the browser and of its sounds.
 
 use std::path::PathBuf;
 
 use crate::browser::BrowserItem;
+use crate::browser::uses::Uses;
 use crate::controller::{Controller, Notice, NoticeKind, Place, TryRequest, TrySound};
 use crate::gui::actions;
-use crate::gui::actions::Action;
+use crate::gui::actions::{
+    Action, BrowserAction, DeviceAction, PluginAction, SoundAction, TrackAction,
+};
 use crate::gui::app::SounderApp;
 use crate::gui::app::frame::FrameState;
-use crate::gui::app::playing::silent_play_hint;
 use crate::gui::app::selection::track_ids;
 
 impl SounderApp {
-    /// Run an action of the browser or of a try.
-    /// Give an action of another kind back.
-    pub(super) fn use_browser(&mut self, frame: &mut FrameState, action: Action) -> Option<Action> {
+    /// Change what the browser shows and keeps.
+    pub(super) fn change_browser(&mut self, frame: &mut FrameState, action: BrowserAction) {
         let FrameState { controller, .. } = frame;
         match action {
-            Action::ShowBrowser(show) => {
+            BrowserAction::Show(show) => {
                 self.update_settings(move |s| s.show_browser = show);
             }
-            Action::BrowserWindow(window) => {
+            BrowserAction::OwnWindow(window) => {
                 self.update_settings(move |s| {
                     s.browser_window = window;
                     s.show_browser = true;
                 });
             }
-            Action::HotSwap(place, name) => {
+            BrowserAction::HotSwap(place, name) => {
                 self.hot_swap(controller, place, name);
             }
-            Action::ClearHeardMarks => {
+            BrowserAction::ClearHeardMarks => {
                 self.browser.clear_heard();
             }
-            Action::SortBrowser(_) | Action::ResetBrowserUses | Action::RestoreBrowserUses(_) => {
-                self.change_browser_order(action);
+            BrowserAction::Sort(order) => self.sort_browser(order),
+            BrowserAction::ResetUses => self.set_browser_uses(Uses::default()),
+            BrowserAction::RestoreUses(uses) => self.set_browser_uses(uses),
+            BrowserAction::AddCandidate(key) => {
+                self.change_candidates(controller, |list| list.add(vec![key]));
             }
-            Action::AddCandidate(_)
-            | Action::RemoveCandidate(_)
-            | Action::ClearCandidates
-            | Action::RestoreCandidates(_) => {
-                self.change_candidates(controller, action);
+            BrowserAction::RemoveCandidate(key) => {
+                self.change_candidates(controller, |list| list.remove(&key).map(|_| ()));
             }
-            Action::FavoriteItem(key) => {
+            BrowserAction::RestoreCandidates(keys) => {
+                self.change_candidates(controller, |list| list.restore(keys));
+            }
+            BrowserAction::ClearCandidates => self.clear_candidates(controller),
+            BrowserAction::Favorite(key) => {
                 self.update_settings(move |s| s.toggle_favorite(key.clone()));
             }
-            Action::TrySound(ref request) => self.try_sound(controller, request),
-            Action::KeepTry => {
+        }
+    }
+
+    /// Put a sound or a device into the song, and select what came.
+    /// Give an action of another kind back.
+    pub(super) fn use_sound(&mut self, frame: &mut FrameState, action: Action) -> Option<Action> {
+        let FrameState { controller, .. } = frame;
+        match action {
+            Action::Sound(SoundAction::Try(ref request)) => self.try_sound(controller, request),
+            Action::Sound(SoundAction::KeepTry) => {
                 self.keep_try(controller);
             }
-            Action::UseItem(ref item, place) => self.use_item(controller, &action, item, place),
-            Action::MoveDeviceToChain {
+            Action::Sound(SoundAction::Use(ref item, place)) => {
+                self.use_item(controller, &action, item, place);
+            }
+            Action::Device(DeviceAction::MoveToChain {
                 device,
                 chain,
                 position,
                 copy,
-            } => {
+            }) => {
                 let plan = controller.plan_device_drop(device, chain, position, copy);
                 match controller.move_device_to_chain(device, chain, position, copy) {
                     Ok(id) => {
@@ -67,57 +82,9 @@ impl SounderApp {
                 }
             }
             // A new user preset or SysEx voices show in the browser.
-            Action::SavePreset(..) | Action::SaveTrackPreset(..) => {
+            Action::Plugin(PluginAction::SavePreset(..))
+            | Action::Track(TrackAction::SavePreset(..)) => {
                 self.browser.rescan();
-                return Some(action);
-            }
-            other => return Some(other),
-        }
-        None
-    }
-
-    /// Change a choice of the window, the engine, the notes or the monitor.
-    /// Give an action of another kind back.
-    pub(super) fn change_choice(
-        &mut self,
-        frame: &mut FrameState,
-        action: Action,
-    ) -> Option<Action> {
-        let FrameState {
-            ctx, controller, ..
-        } = frame;
-        match action {
-            Action::EngineFix(fix) => {
-                self.fix_engine(controller, fix);
-            }
-            Action::OpenRecordedClip(open) => {
-                self.update_settings(|s| s.open_recorded_clip = open);
-            }
-            Action::DefaultMidiTrack(path) => self.set_default_midi_track(controller, path),
-            Action::Agent(step) => {
-                if let Some(notice) = self.agents.act(step, controller) {
-                    self.add_notice(notice);
-                }
-            }
-            Action::AddNote(..)
-            | Action::NoteDone(..)
-            | Action::NoteText(..)
-            | Action::RemoveNote(_)
-            | Action::RemoveDoneNotes
-            | Action::RestoreNotes(_)
-            | Action::GoToNote(_) => {
-                self.change_notes(ctx, controller, action);
-            }
-            Action::Listen(step) => {
-                self.change_monitor(ctx, controller, step);
-            }
-            Action::Play => {
-                if let Some(text) = silent_play_hint(controller) {
-                    self.add_notice(Notice {
-                        kind: NoticeKind::Info,
-                        text,
-                    });
-                }
                 return Some(action);
             }
             other => return Some(other),
@@ -180,7 +147,11 @@ impl SounderApp {
     }
 
     /// Use a preset, or none, for each new MIDI track.
-    fn set_default_midi_track(&mut self, controller: &mut Controller, path: Option<PathBuf>) {
+    pub(super) fn set_default_midi_track(
+        &mut self,
+        controller: &mut Controller,
+        path: Option<PathBuf>,
+    ) {
         let checked = path
             .as_deref()
             .map_or(Ok(()), Controller::check_midi_track_preset);

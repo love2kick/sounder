@@ -11,7 +11,7 @@ use sounder_ui::handle::GRIP;
 use sounder_ui::widgets::dim_color;
 
 use super::{BUTTON_HEIGHT, Kind, Live, button, hover_in, label};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::drawn_steps;
 use crate::gui::info::Hint;
 use crate::gui::lfo_panel::{self, step_menu};
@@ -182,11 +182,7 @@ impl<'a> Panel<'a> {
             .filter(|(index, value)| self.parts.values[*index] != *value)
             .collect();
         if !changes.is_empty() {
-            actions.push(Action::DrawDeviceParams(
-                self.parts.id,
-                drawn.stroke,
-                changes,
-            ));
+            actions.push(DeviceAction::DrawStroke(self.parts.id, drawn.stroke, changes).into());
         }
     }
 

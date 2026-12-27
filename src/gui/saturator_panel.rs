@@ -14,7 +14,7 @@ use sounder_dsp::effects::saturator::{
 };
 use sounder_model::DeviceModel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::{large_view, picture};
@@ -173,7 +173,7 @@ impl Panel<'_> {
         let draw = can_draw.then(|| {
             let mut changes = self.transfer.points().to_vec();
             changes.push((CURVE, FREE));
-            Action::EditDevice(parts.id, "Draw this curve", changes)
+            Action::Device(DeviceAction::Edit(parts.id, "Draw this curve", changes))
         });
         menu_item(ui, "Draw this curve", draw, actions);
         let points: Vec<usize> = (0..INPUTS.len()).map(|n| POINT + n).collect();
@@ -184,7 +184,7 @@ impl Panel<'_> {
         let back = -parts.values[TONE_BEFORE];
         let name = "Tone after takes Tone before back";
         let action = (parts.values[TONE_AFTER] != back)
-            .then(|| Action::EditDevice(parts.id, name, vec![(TONE_AFTER, back)]));
+            .then(|| Action::Device(DeviceAction::Edit(parts.id, name, vec![(TONE_AFTER, back)])));
         menu_item(ui, name, action, actions);
     }
 
@@ -200,11 +200,11 @@ impl Panel<'_> {
         let parts = &self.parts;
         if enter {
             let to = 1.0 - parts.values[DC_FILTER];
-            actions.push(Action::EditDevice(
+            actions.push(Action::Device(DeviceAction::Edit(
                 parts.id,
                 parts.infos[DC_FILTER].name,
                 vec![(DC_FILTER, to)],
-            ));
+            )));
         }
         if along != 0.0 {
             actions.push(parts.set(CURVE, parts.values[CURVE] + along));

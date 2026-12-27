@@ -14,7 +14,7 @@ use sounder_ui::handle::{self, GRIP};
 use sounder_ui::wheel;
 
 use super::Panel;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::lfo_picture::{self, Drag, LfoHandle, at_bottom};
 use crate::gui::picture::{self, Spot};
@@ -178,11 +178,7 @@ impl Panel<'_> {
         if response.double_clicked() {
             let changes: Vec<_> = bands.set(bands.at(axes.hz(pointer.x)), 0.0).collect();
             if !changes.is_empty() {
-                actions.push(Action::EditDevice(
-                    self.parts.id,
-                    "Reset band gain",
-                    changes,
-                ));
+                actions.push(DeviceAction::Edit(self.parts.id, "Reset band gain", changes).into());
             }
             return;
         }
@@ -198,7 +194,8 @@ impl Panel<'_> {
                 ui.data_mut(|data| data.insert_temp(self.drawn_id(), to));
                 let changes = self.drawn(axes, from, to);
                 if !changes.is_empty() {
-                    let action = Action::DrawDevice(self.parts.id, "Band gains", changes);
+                    let action =
+                        Action::Device(DeviceAction::Draw(self.parts.id, "Band gains", changes));
                     actions.push(action);
                 }
             }
@@ -327,7 +324,7 @@ impl Panel<'_> {
             let hz = parts.infos[CONSONANT_FREQ].clamp(axes.hz(place.x));
             // Both values in each step: the drag is one undo step.
             let changes = vec![(CONSONANT_FREQ, hz), (CONSONANTS, part_at(room, place.y))];
-            actions.push(Action::DeviceParams(parts.id, changes));
+            actions.push(DeviceAction::Params(parts.id, changes).into());
         }
         if let Some(now) = self.now.filter(|now| now.bank.consonant > 0.05) {
             // The box has a frame while a consonant sounds.

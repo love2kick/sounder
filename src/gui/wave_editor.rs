@@ -28,7 +28,7 @@ use sounder_dsp::wavefactory;
 use sounder_engine::TrackId;
 use sounder_ui::{cell, graphs};
 
-use super::actions::Action;
+use super::actions::{Action, SynthAction};
 use super::point_editor;
 use crate::controller::Controller;
 use crate::controller::mods::ModOwner;
@@ -234,7 +234,7 @@ impl WaveEditorUi {
                     .hint(hint)
                     .clicked();
                 if clicked {
-                    actions.push(Action::EditWavetable(editor.track, editor.osc, edit));
+                    actions.push(SynthAction::EditWavetable(editor.track, editor.osc, edit).into());
                 }
                 clicked
             };
@@ -335,14 +335,14 @@ impl WaveEditorUi {
         if let Some(draft) = self.draft.take()
             && draft.samples != draft.original
         {
-            actions.push(Action::EditWavetable(
+            actions.push(Action::Synth(SynthAction::EditWavetable(
                 editor.track,
                 editor.osc,
                 WaveEdit::SetFrame {
                     frame: draft.frame,
                     samples: draft.samples,
                 },
-            ));
+            )));
         }
     }
 
@@ -513,7 +513,7 @@ impl WaveEditorUi {
                 .hint("Remove the curve: the Remap warp does not change the phase")
                 .clicked()
             {
-                actions.push(Action::SetRemap(editor.track, editor.osc, Vec::new()));
+                actions.push(SynthAction::SetRemap(editor.track, editor.osc, Vec::new()).into());
             }
         });
         let id = Id::unique(("remap editor", editor.track.0, editor.osc));
@@ -526,7 +526,7 @@ impl WaveEditorUi {
         if let Some(points) =
             point_editor::edit(ui, id, "Remap curve editor", REMAP, remap, hint, diagonal)
         {
-            actions.push(Action::SetRemap(editor.track, editor.osc, points));
+            actions.push(SynthAction::SetRemap(editor.track, editor.osc, points).into());
         }
     }
 
@@ -547,28 +547,28 @@ impl WaveEditorUi {
                 .hint("Fill this frame with the formula. y is the position of the frame.")
                 .clicked()
             {
-                actions.push(Action::EditWavetable(
+                actions.push(SynthAction::EditWavetable(
                     editor.track,
                     editor.osc,
                     WaveEdit::Formula {
                         text: self.formula.clone(),
                         frames: FormulaFrames::One(self.frame),
                     },
-                ));
+                ).into());
             }
             if ui
                 .add_enabled(ok, egui::Button::new("New table"))
                 .hint("Make a new table of this number of frames from the formula")
                 .clicked()
             {
-                actions.push(Action::EditWavetable(
+                actions.push(SynthAction::EditWavetable(
                     editor.track,
                     editor.osc,
                     WaveEdit::Formula {
                         text: self.formula.clone(),
                         frames: FormulaFrames::Table(self.formula_frames),
                     },
-                ));
+                ).into());
                 self.keys.clear();
                 self.frame = 0;
             }
@@ -614,7 +614,7 @@ impl WaveEditorUi {
                     MorphMode::Crossfade
                 };
                 let keys: Vec<usize> = self.keys.iter().copied().collect();
-                actions.push(Action::EditWavetable(
+                actions.push(SynthAction::EditWavetable(
                     editor.track,
                     editor.osc,
                     WaveEdit::Morph {
@@ -622,7 +622,7 @@ impl WaveEditorUi {
                         frames: self.morph_frames,
                         mode,
                     },
-                ));
+                ).into());
                 // The keys move to the same relative place, as the morph puts them.
                 let (old, new) = (editor.count, self.morph_frames);
                 self.keys = self
@@ -649,11 +649,11 @@ impl WaveEditorUi {
                 .hint("Stretch the distances between the harmonics: from 0 on the first frame to the amount on the last frame. A table of one frame becomes 64 frames.")
                 .clicked()
             {
-                actions.push(Action::EditWavetable(
+                actions.push(SynthAction::EditWavetable(
                     editor.track,
                     editor.osc,
                     WaveEdit::Stretch(self.stretch),
-                ));
+                ).into());
             }
         });
     }
@@ -709,7 +709,7 @@ pub fn factory_menu(ui: &mut Ui, track: TrackId, osc: usize, actions: &mut Vec<A
                 group = of;
             }
             if ui.button(name).clicked() {
-                actions.push(Action::FactoryWavetable(track, osc, name.to_owned()));
+                actions.push(SynthAction::FactoryWavetable(track, osc, name.to_owned()).into());
                 ui.close();
             }
         }

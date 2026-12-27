@@ -9,7 +9,7 @@ use sounder_engine::{DeviceId, instrument_params};
 use sounder_model::{ChainInstrument, InstrumentKind, RackOwner};
 use sounder_plugin::Owner;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::params::{MacroSource, ParamTarget};
 use super::{browser, devices, patch_editor, synth_header};
 use crate::controller::{Controller, LearnTarget, PatchOwner, Place};
@@ -65,7 +65,7 @@ pub fn show(
     );
     let target = ParamTarget {
         learn: |index| Some(LearnTarget::Device(id, index)),
-        action: |index, value| Action::DeviceParam(id, index, value),
+        action: |index, value| Action::Device(DeviceAction::Param(id, index, value)),
         favorites_of: None,
         favorites: Vec::new(),
         mapping: mapping(controller, id),

@@ -28,7 +28,7 @@ use sounder_ui::graphs::{self, FrequencyAxes, FrequencyPlot};
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::Parts;
 use super::params::{Knobs, MacroSource, ParamTarget};
@@ -297,7 +297,7 @@ impl Panel<'_> {
 
     /// Give the action of a click on Solo: this band alone, or all bands again.
     fn toggle_solo(&self, n: usize) -> Action {
-        Action::SoloBand((!self.is_solo(n)).then_some((self.id, n)))
+        AnalyzerAction::SoloBand((!self.is_solo(n)).then_some((self.id, n))).into()
     }
 
     /// Ask for the level of the selected band. Only one device has its
@@ -307,18 +307,18 @@ impl Panel<'_> {
         if self.controller.scope() == Some(self.id)
             && self.controller.needs_distortion_watch((self.id, band))
         {
-            actions.push(Action::WatchBand(self.id, band));
+            actions.push(AnalyzerAction::WatchBand(self.id, band).into());
         }
     }
 
     /// Give an action that changes the device in an undo step of its own.
     fn edit(&self, label: &'static str, changes: Vec<(usize, f32)>) -> Action {
-        Action::EditDevice(self.id, label, changes)
+        Action::Device(DeviceAction::Edit(self.id, label, changes))
     }
 
     /// Give the action that sets one value in the range of its parameter.
     fn set(&self, index: usize, value: f32) -> Action {
-        Action::DeviceParam(self.id, index, self.infos[index].clamp(value))
+        DeviceAction::Param(self.id, index, self.infos[index].clamp(value)).into()
     }
 
     fn set_kind(&self, n: usize, kind: Kind) -> Action {
@@ -364,7 +364,7 @@ impl Panel<'_> {
         if self.count() < BANDS {
             self.select(ctx, self.band_at(hz) + 1);
         }
-        actions.push(Action::SplitBand(self.id, hz));
+        actions.push(DeviceAction::SplitBand(self.id, hz).into());
     }
 
     /// Remove a band and select its neighbor.
@@ -372,7 +372,7 @@ impl Panel<'_> {
         if self.count() > 1 {
             self.select(ctx, n.saturating_sub(1));
         }
-        actions.push(Action::RemoveBand(self.id, n));
+        actions.push(DeviceAction::RemoveBand(self.id, n).into());
     }
 
     /// Tell why all controls of a band are dim, or `None`.
@@ -827,7 +827,7 @@ impl Panel<'_> {
             ui.close();
         }
         if ui.button("Copy this band to all bands").clicked() {
-            actions.push(Action::CopyBand(self.id, n));
+            actions.push(DeviceAction::CopyBand(self.id, n).into());
             ui.close();
         }
         if ui.button("Remove band").clicked() {
@@ -866,7 +866,7 @@ impl Panel<'_> {
                         let value = self.values[index] + change;
                         (index, self.infos[index].clamp(value))
                     });
-                    actions.push(Action::DeviceParams(self.id, changes.to_vec()));
+                    actions.push(DeviceAction::Params(self.id, changes.to_vec()).into());
                 }
             }
         }
@@ -919,7 +919,7 @@ impl Panel<'_> {
                 if index == place.kind {
                     self.set_kind(n, Kind::from_value(value))
                 } else {
-                    Action::DeviceParam(id, index, value)
+                    Action::Device(DeviceAction::Param(id, index, value))
                 }
             },
             favorites_of: None,

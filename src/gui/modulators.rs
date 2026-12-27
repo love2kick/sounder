@@ -18,7 +18,7 @@ use sounder_engine::DeviceId;
 use sounder_model::{AutomationTarget, ChannelTarget, DeviceModel, ModulationTarget};
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 
-use super::actions::Action;
+use super::actions::{Action, ModulationAction};
 use super::mod_card::{self, CardRoute};
 use super::theme::Palette;
 use super::{knob_link, menus, mod_colors};
@@ -75,7 +75,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
                 })
                 .clicked()
             {
-                actions.push(Action::ModulationMap((!mapping).then_some(id)));
+                actions.push(ModulationAction::MapMode((!mapping).then_some(id)).into());
             }
         });
         if device.modulation.is_empty() {
@@ -147,7 +147,7 @@ fn target_menu(ui: &mut Ui, controller: &Controller, id: DeviceId, actions: &mut
                 let channel = controller.project().device_channel(id);
                 let channel = channel.unwrap_or(ChannelTarget::Master);
                 let amount = controller.start_amount(channel, target);
-                actions.push(Action::Modulation(id, target, Some(amount)));
+                actions.push(ModulationAction::Amount(id, target, Some(amount)).into());
                 ui.close();
             }
         });
@@ -231,7 +231,7 @@ fn target_row(
                 .hint_with(|| format!("Remove the target {name}"))
                 .clicked()
             {
-                actions.push(Action::Modulation(id, route.target, None));
+                actions.push(ModulationAction::Amount(id, route.target, None).into());
             }
         });
     });

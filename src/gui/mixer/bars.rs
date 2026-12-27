@@ -22,7 +22,7 @@ use sounder_ui::widgets::parse_pan;
 use super::Context;
 use super::strip::larger;
 use crate::controller::LearnTarget;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, MixerAction};
 use crate::gui::info::Hint;
 use crate::gui::{automation_chooser, knob_link, label_font, session, small_mono};
 
@@ -188,11 +188,13 @@ pub(super) fn send_bar(
     let range = FADER_MAX_DB - FADER_MIN_DB;
 
     let response = sense(ui, rect, Id::unique(("mixer send", track.id, ret.id)));
-    let set = |db: f32, pre_fader: bool| Action::Send {
-        track: track.id,
-        target: ret.id,
-        level: fader_to_gain(db.clamp(FADER_MIN_DB, FADER_MAX_DB)),
-        pre_fader,
+    let set = |db: f32, pre_fader: bool| {
+        Action::Mixer(MixerAction::Send {
+            track: track.id,
+            target: ret.id,
+            level: fader_to_gain(db.clamp(FADER_MIN_DB, FADER_MAX_DB)),
+            pre_fader,
+        })
     };
     if response.double_clicked() {
         actions.push(set(FADER_MIN_DB, pre_fader));
@@ -271,7 +273,12 @@ pub(super) fn pan_bar(
     let automated = controller.automated_value(owner, AutomationTarget::Pan);
     let pan = automated.unwrap_or(channel.pan);
     let response = sense(ui, rect, Id::unique(("mixer pan", target)));
-    let set = |pan: f32| Action::Channel(target, ChannelParam::Pan(pan.clamp(-1.0, 1.0)));
+    let set = |pan: f32| {
+        Action::Mixer(MixerAction::Channel(
+            target,
+            ChannelParam::Pan(pan.clamp(-1.0, 1.0)),
+        ))
+    };
     if response.double_clicked() {
         actions.push(set(0.0));
     } else if response.dragged() {

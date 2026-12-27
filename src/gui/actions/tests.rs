@@ -1,4 +1,8 @@
+use sounder_engine::{InstrumentKind, TrackId};
+use sounder_model::ClipId;
+
 use super::*;
+use crate::controller::{InstrumentChoice, NewTrack};
 
 mod steps;
 
@@ -9,9 +13,9 @@ fn four_four() -> TimeSignature {
 #[test]
 fn only_actions_that_add_a_device_can_open_a_plugin_window() {
     let synth = InstrumentChoice::Builtin(InstrumentKind::Synth2);
-    assert!(Action::AddTrack(NewTrack::Midi(Some(synth)), None).adds_plugin());
-    assert!(!Action::Undo.adds_plugin());
-    assert!(!Action::Redo.adds_plugin());
+    assert!(Action::Track(TrackAction::Add(NewTrack::Midi(Some(synth)), None)).adds_plugin());
+    assert!(!Action::History(HistoryAction::Undo).adds_plugin());
+    assert!(!Action::History(HistoryAction::Redo).adds_plugin());
 }
 
 #[test]
@@ -33,29 +37,38 @@ fn removing_actions_get_an_undo_text() {
         .name()
         .to_owned();
     assert_eq!(
-        undo_text(project, &Action::RemoveTrack(track)),
+        Action::Track(TrackAction::Remove(track)).undo_text(project),
         Some(format!("Track \"{name}\" deleted."))
     );
     assert_eq!(
-        undo_text(project, &Action::SetInstrument(track, synth)),
+        Action::Instrument(InstrumentAction::Set(track, synth)).undo_text(project),
         Some(format!("{instrument} replaced."))
     );
     assert_eq!(
-        undo_text(project, &Action::SetInstrument(track, None)),
+        Action::Instrument(InstrumentAction::Set(track, None)).undo_text(project),
         Some(format!("{instrument} removed."))
     );
     // An audio track has no instrument to replace.
     assert_eq!(
-        undo_text(project, &Action::SetInstrument(audio, None)),
+        Action::Instrument(InstrumentAction::Set(audio, None)).undo_text(project),
         None
     );
-    assert_eq!(undo_text(project, &Action::DeleteClips(Vec::new())), None);
     assert_eq!(
-        undo_text(project, &Action::DeleteClips(vec![ClipId(1), ClipId(2)])),
+        Action::Clip(ClipAction::DeleteAll(Vec::new())).undo_text(project),
+        None
+    );
+    assert_eq!(
+        Action::Clip(ClipAction::DeleteAll(vec![ClipId(1), ClipId(2)])).undo_text(project),
         Some("2 clips deleted.".into())
     );
-    assert_eq!(undo_text(project, &Action::RemoveTrack(TrackId(999))), None);
-    assert_eq!(undo_text(project, &Action::Play), None);
+    assert_eq!(
+        Action::Track(TrackAction::Remove(TrackId(999))).undo_text(project),
+        None
+    );
+    assert_eq!(
+        Action::Transport(TransportAction::Play).undo_text(project),
+        None
+    );
 }
 
 #[test]

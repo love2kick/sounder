@@ -1,13 +1,13 @@
 //! The menu of an effect device and the list of the effects.
 
 use eframe::egui::{Button, RichText, Ui};
-use sounder_engine::{ChannelTarget, DeviceKind};
+use sounder_engine::{ChannelTarget, DeviceId, DeviceKind};
 use sounder_model::DeviceModel;
 use sounder_plugin::Owner;
 
 use super::{filter_field, is_midi_track, matches, sidechain_items};
 use crate::controller::{Controller, DeviceChoice};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction, PluginAction, RackAction};
 use crate::gui::devices::plugin_menu;
 use crate::gui::info::Hint;
 
@@ -79,63 +79,21 @@ pub fn device_menu(
     actions: &mut Vec<Action>,
 ) {
     let id = device.id;
-    let midi = is_midi_track(controller, target);
     ui.label(RichText::new(device.name()).strong());
-    ui.menu_button("Insert before", |ui| {
-        effect_items(
-            ui,
-            controller,
-            midi,
-            |choice| Action::InsertDevice(target, Some(position), choice),
-            actions,
-        );
-    });
-    ui.menu_button("Insert after", |ui| {
-        effect_items(
-            ui,
-            controller,
-            midi,
-            |choice| Action::InsertDevice(target, Some(position + 1), choice),
-            actions,
-        );
-    });
-    ui.menu_button("Replace", |ui| {
-        effect_items(
-            ui,
-            controller,
-            midi,
-            |choice| Action::ReplaceDevice(id, choice),
-            actions,
-        );
-    });
+    insert_items(ui, controller, (target, id, position), actions);
     ui.separator();
     let bypass = if device.bypass { "Turn on" } else { "Bypass" };
     if ui.button(bypass).clicked() {
-        actions.push(Action::DeviceBypass(id, !device.bypass));
+        actions.push(DeviceAction::Bypass(id, !device.bypass).into());
         ui.close();
     }
-    if ui
-        .add_enabled(position > 0, Button::new("Move left"))
-        .why("Move left: the device is the first in the chain")
-        .clicked()
-    {
-        actions.push(Action::MoveDevice(id, position - 1));
-        ui.close();
-    }
-    if ui
-        .add_enabled(position + 1 < count, Button::new("Move right"))
-        .why("Move right: the device is the last in the chain")
-        .clicked()
-    {
-        actions.push(Action::MoveDevice(id, position + 1));
-        ui.close();
-    }
+    move_items(ui, id, position, count, actions);
     if ui
         .button("Group into a rack")
         .hint("Put the device into a new rack (Ctrl+G)")
         .clicked()
     {
-        actions.push(Action::GroupIntoRack(id));
+        actions.push(RackAction::Group(id).into());
         ui.close();
     }
     if device.kind.takes_sidechain()
@@ -148,15 +106,87 @@ pub fn device_menu(
     plugin_window_item(ui, controller, Owner::Device(id), actions);
     ui.separator();
     if ui.button("Duplicate (Ctrl+D)").clicked() {
-        actions.push(Action::DuplicateDevice(id));
+        actions.push(DeviceAction::Duplicate(id).into());
         ui.close();
     }
+    copy_items(ui, controller, (target, id, position), actions);
+    ui.separator();
+    if ui.button("Remove (Delete)").clicked() {
+        actions.push(DeviceAction::Remove(id).into());
+        ui.close();
+    }
+}
+
+/// Show the menus that insert a device beside the device `id`, or replace it.
+fn insert_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    (target, id, position): (ChannelTarget, DeviceId, usize),
+    actions: &mut Vec<Action>,
+) {
+    let midi = is_midi_track(controller, target);
+    ui.menu_button("Insert before", |ui| {
+        effect_items(
+            ui,
+            controller,
+            midi,
+            |choice| Action::Device(DeviceAction::Insert(target, Some(position), choice)),
+            actions,
+        );
+    });
+    ui.menu_button("Insert after", |ui| {
+        effect_items(
+            ui,
+            controller,
+            midi,
+            |choice| Action::Device(DeviceAction::Insert(target, Some(position + 1), choice)),
+            actions,
+        );
+    });
+    ui.menu_button("Replace", |ui| {
+        effect_items(
+            ui,
+            controller,
+            midi,
+            |choice| Action::Device(DeviceAction::Replace(id, choice)),
+            actions,
+        );
+    });
+}
+
+/// Show the items that move the device `id` in its chain of `count` devices.
+fn move_items(ui: &mut Ui, id: DeviceId, position: usize, count: usize, actions: &mut Vec<Action>) {
+    if ui
+        .add_enabled(position > 0, Button::new("Move left"))
+        .why("Move left: the device is the first in the chain")
+        .clicked()
+    {
+        actions.push(DeviceAction::Move(id, position - 1).into());
+        ui.close();
+    }
+    if ui
+        .add_enabled(position + 1 < count, Button::new("Move right"))
+        .why("Move right: the device is the last in the chain")
+        .clicked()
+    {
+        actions.push(DeviceAction::Move(id, position + 1).into());
+        ui.close();
+    }
+}
+
+/// Show the items that copy and cut the device `id`, and paste a device after it.
+fn copy_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    (target, id, position): (ChannelTarget, DeviceId, usize),
+    actions: &mut Vec<Action>,
+) {
     if ui.button("Copy (Ctrl+C)").clicked() {
-        actions.push(Action::CopyDevice(id));
+        actions.push(DeviceAction::Copy(id).into());
         ui.close();
     }
     if ui.button("Cut (Ctrl+X)").clicked() {
-        actions.push(Action::CutDevice(id));
+        actions.push(DeviceAction::Cut(id).into());
         ui.close();
     }
     if ui
@@ -167,12 +197,7 @@ pub fn device_menu(
         .why("Paste: no device is copied. Copy a device first (Ctrl+C)")
         .clicked()
     {
-        actions.push(Action::PasteDevice(target, Some(position + 1)));
-        ui.close();
-    }
-    ui.separator();
-    if ui.button("Remove (Delete)").clicked() {
-        actions.push(Action::RemoveDevice(id));
+        actions.push(DeviceAction::Paste(target, Some(position + 1)).into());
         ui.close();
     }
 }
@@ -192,7 +217,7 @@ pub(super) fn plugin_window_item(
             .hint(crate::gui::devices::window_hint(open))
             .clicked()
         {
-            actions.push(Action::OpenPluginWindow(owner));
+            actions.push(PluginAction::OpenWindow(owner).into());
             ui.close();
         }
         if open
@@ -201,7 +226,7 @@ pub(super) fn plugin_window_item(
                 .hint("Close the window. The plugin plays on")
                 .clicked()
         {
-            actions.push(Action::ClosePluginWindow(owner));
+            actions.push(PluginAction::CloseWindow(owner).into());
             ui.close();
         }
     }
@@ -212,7 +237,7 @@ pub(super) fn plugin_window_item(
             .hint("A crash or a hang of the plugin then does not stop Sounder. Adds one block of latency.")
             .clicked()
         {
-            actions.push(Action::SetPluginIsolated(owner, isolated));
+            actions.push(PluginAction::SetIsolated(owner, isolated).into());
             ui.close();
         }
     }

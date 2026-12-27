@@ -12,7 +12,7 @@ use sounder_sketch::index::{ATTACK, CUTOFF, DECAY, ENV_AMOUNT, RELEASE, RESONANC
 use sounder_sketch::response::response_db;
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, MAX_HZ, MIN_HZ};
 
-use super::actions::Action;
+use super::actions::{Action, InstrumentAction};
 use super::info::Hint;
 use super::picture::{self, FilterSpot, Spot};
 use super::synth_ui::{Voices, moved_curve};
@@ -124,7 +124,7 @@ fn handle(
     let shown = picture::handle(ui, rect, id, &spot, at, || resonance);
     let mut set = |cutoff: f32, resonance: f32| {
         let values = vec![(CUTOFF, cutoff), (RESONANCE, resonance)];
-        actions.push(Action::InstrumentParams(track, values));
+        actions.push(InstrumentAction::Params(track, values).into());
     };
     if shown.response.double_clicked() {
         set(infos[CUTOFF].default, infos[RESONANCE].default);

@@ -4,6 +4,7 @@
 use super::cells::{cell, cell_texts, cells_window, menu, put_clip};
 use super::file_drops::drop_files;
 use super::*;
+use crate::gui::actions::{Action, SlotAction};
 use sounder_model::ClipRepeat;
 
 /// A demo sample in the folder of the program.
@@ -75,7 +76,7 @@ fn each_new_sample_in_a_slot_fills_its_line() {
     state.dialog_done(&ctx, &mut live, (files, target), &mut actions);
     state.controller = Some(live);
     assert!(
-        matches!(&actions[..], [Action::LoadSlot(_, track, 0)] if *track == audio),
+        matches!(&actions[..], [Action::Slot(SlotAction::Load(_, track, 0))] if *track == audio),
         "{actions:?}"
     );
 }

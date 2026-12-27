@@ -17,7 +17,7 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::{AudioTimelineClip, ClipId, ClipParams, ClipSource, TimelineContent};
 
-use super::actions::{Action, EditAction};
+use super::actions::{Action, ClipAction, EditAction};
 use super::envelope::TimeAxis;
 use crate::controller::{ClipRef, Controller};
 use crate::gui::info::Hint;
@@ -410,7 +410,7 @@ pub fn show(
                 .max(1.0) as u64
         });
         if audio.warp.is_none() {
-            actions.push(Action::WarpOn(id));
+            actions.push(ClipAction::WarpOn(id).into());
         }
         actions.push(Action::Edit(EditAction::AddMarker(id, frame)));
     }

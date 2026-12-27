@@ -6,7 +6,7 @@ use sounder_io::audio::DeviceInfo;
 
 use super::SettingsUi;
 use crate::gui::info::Hint;
-use crate::settings::{LISTENING_TIMES, MAX_THREADS, suggested_threads};
+use crate::settings::{LISTENING_TIMES, MAX_THREADS, Settings, suggested_threads};
 
 impl SettingsUi {
     pub(super) fn audio_section(&mut self, ui: &mut Ui) {
@@ -134,6 +134,22 @@ impl SettingsUi {
                 );
             ui.end_row();
         });
+    }
+
+    /// Put the default values of the tab from `new` into the draft.
+    pub(super) fn reset_audio(&mut self, new: Settings) {
+        let draft = &mut self.draft;
+        draft.output_device = new.output_device;
+        draft.block_size = new.block_size;
+        draft.sample_rate = new.sample_rate;
+        draft.input_device = new.input_device;
+        draft.threads = new.threads;
+        draft.realtime = new.realtime;
+        draft.stream_threshold = new.stream_threshold;
+        draft.cue_output = new.cue_output;
+        draft.cue_volume = new.cue_volume;
+        draft.preview_loudness = new.preview_loudness;
+        draft.listening_time_after = new.listening_time_after;
     }
 }
 

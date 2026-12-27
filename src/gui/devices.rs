@@ -28,10 +28,13 @@ use eframe::egui::{
     Role, ScrollArea, Sense, SetOpenCommand, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use sounder_engine::{ChannelTarget, DeviceId, TrackId, model_params};
-use sounder_model::{DeviceModel, PluginFormat, Project, RackOwner};
+use sounder_model::{CollapsedBox, DeviceModel, PluginFormat, Project, RackOwner};
 use sounder_plugin::{Owner, PluginStatus};
 
-use super::actions::Action;
+use super::actions::{
+    Action, AskNameAction, DeviceAction, DialogAction, InstrumentAction, ModulationAction,
+    PluginAction, RackAction, SelectAction, ShowAction,
+};
 use super::browser::{self, BrowserDrag};
 use super::params::{self, ParamTarget};
 use super::{curves, instrument, layouts, menus, modulators, racks};
@@ -197,7 +200,7 @@ pub fn title(
     if selected != target {
         panel.channel = Some(selected);
         panel.selected = None;
-        actions.push(Action::SelectChannel(selected));
+        actions.push(SelectAction::Channel(selected).into());
     }
     let summary = ui.label(channel_summary(controller, target)).rect;
     let add = ui.menu_button("+ Add effect", |ui| {
@@ -205,7 +208,7 @@ pub fn title(
             ui,
             controller,
             menus::is_midi_track(controller, target),
-            |choice| Action::InsertDevice(target, None, choice),
+            |choice| Action::Device(DeviceAction::Insert(target, None, choice)),
             actions,
         );
     });
@@ -276,7 +279,7 @@ fn map_banner(
     let at = eframe::egui::Align2::CENTER_CENTER.anchor_size(rect.center(), galley.size());
     ui.painter().galley(at.min, galley, black);
     if response.clicked() {
-        actions.push(Action::ModulationMap(None));
+        actions.push(ModulationAction::MapMode(None).into());
     }
 }
 
@@ -552,31 +555,31 @@ fn selection_keys(
     match selected {
         Selected::Device(id) => {
             if delete {
-                actions.push(Action::RemoveDevice(id));
+                actions.push(DeviceAction::Remove(id).into());
             }
             if duplicate {
-                actions.push(Action::DuplicateDevice(id));
+                actions.push(DeviceAction::Duplicate(id).into());
             }
             if group {
-                actions.push(Action::GroupIntoRack(id));
+                actions.push(RackAction::Group(id).into());
             }
             if copy {
-                actions.push(Action::CopyDevice(id));
+                actions.push(DeviceAction::Copy(id).into());
             }
             if cut {
-                actions.push(Action::CutDevice(id));
+                actions.push(DeviceAction::Cut(id).into());
             }
             if paste && controller.has_copied_device() {
                 let after = devices.iter().position(|d| d.id == id).map(|p| p + 1);
-                actions.push(Action::PasteDevice(target, after));
+                actions.push(DeviceAction::Paste(target, after).into());
             }
         }
         Selected::Instrument(track) => {
             if delete {
-                actions.push(Action::SetInstrument(track, None));
+                actions.push(InstrumentAction::Set(track, None).into());
             }
             if paste && controller.has_copied_device() {
-                actions.push(Action::PasteDevice(target, None));
+                actions.push(DeviceAction::Paste(target, None).into());
             }
         }
     }
@@ -638,7 +641,7 @@ pub fn collapse_toggle(
     };
     if ui.add(Button::new(icon).frame(false)).hint(hover).clicked() {
         collapsed = !collapsed;
-        actions.push(Action::SetCollapsed(key, collapsed));
+        actions.push(DeviceAction::SetCollapsed(key, collapsed).into());
     }
     collapsed
 }
@@ -742,14 +745,14 @@ fn add_target(
         let items = |ui: &mut Ui, actions: &mut Vec<Action>| {
             ui.label(RichText::new("Add an effect").strong());
             if controller.has_copied_device() && ui.button("Paste device (Ctrl+V)").clicked() {
-                actions.push(Action::PasteDevice(target, None));
+                actions.push(DeviceAction::Paste(target, None).into());
                 ui.close();
             }
             menus::effect_items(
                 ui,
                 controller,
                 menus::is_midi_track(controller, target),
-                |choice| Action::InsertDevice(target, None, choice),
+                |choice| Action::Device(DeviceAction::Insert(target, None, choice)),
                 actions,
             );
         };
@@ -885,12 +888,8 @@ pub(crate) fn device_box(
 ) {
     let mut collapsed = false;
     ui.horizontal(|ui| {
-        collapsed = collapse_toggle(
-            ui,
-            controller,
-            sounder_model::CollapsedBox::Device(device.id),
-            actions,
-        );
+        let this = CollapsedBox::Device(device.id);
+        collapsed = collapse_toggle(ui, controller, this, actions);
         let on = !device.bypass;
         let power = RichText::new(super::fonts::POWER).color(if on {
             ui.visuals().selection.stroke.color
@@ -907,7 +906,7 @@ pub(crate) fn device_box(
             })
             .clicked()
         {
-            actions.push(Action::DeviceBypass(device.id, on));
+            actions.push(DeviceAction::Bypass(device.id, on).into());
         }
         let mut title = RichText::new(controller.device_label(device.id)).strong();
         if device.bypass {
@@ -925,10 +924,7 @@ pub(crate) fn device_box(
         response.dnd_set_drag_payload(DeviceDrag(device.id));
         if response.clicked() {
             collapsed = !collapsed;
-            actions.push(Action::SetCollapsed(
-                sounder_model::CollapsedBox::Device(device.id),
-                collapsed,
-            ));
+            actions.push(DeviceAction::SetCollapsed(this, collapsed).into());
         }
         if let Some(side) = device.sidechain
             && let Some(source) = controller.project().track(side.track)
@@ -970,7 +966,7 @@ pub(crate) fn device_box(
             .hint("Remove the device (Delete)")
             .clicked()
         {
-            actions.push(Action::RemoveDevice(device.id));
+            actions.push(DeviceAction::Remove(device.id).into());
         }
     });
     let id = device.id;
@@ -982,7 +978,7 @@ pub(crate) fn device_box(
         .unwrap_or_default();
     let target = ParamTarget {
         learn: |index| Some(LearnTarget::Device(id, index)),
-        action: |index, value| Action::DeviceParam(id, index, value),
+        action: |index, value| Action::Device(DeviceAction::Param(id, index, value)),
         favorites_of,
         favorites,
         mapping: controller
@@ -1228,7 +1224,7 @@ pub fn plugin_menu(
         .hint("Search the CLAP and VST3 folders again. Settings → Plugins lists the files that failed.")
         .clicked()
     {
-        actions.push(Action::RescanPlugins);
+        actions.push(PluginAction::Rescan.into());
     }
 }
 
@@ -1261,7 +1257,7 @@ pub fn window_button(
         .hint(window_hint(open))
         .clicked()
     {
-        actions.push(Action::OpenPluginWindow(owner));
+        actions.push(PluginAction::OpenWindow(owner).into());
     }
 }
 
@@ -1286,7 +1282,7 @@ pub fn plugin_status(
                 .hint("Show all parameters with a search field")
                 .clicked()
         {
-            actions.push(Action::OpenPluginParams(owner));
+            actions.push(ShowAction::PluginParams(owner).into());
         }
     }
     let crashes = controller.plugin_crashes(owner);
@@ -1320,7 +1316,7 @@ pub fn plugin_status(
                 .hint("Start the plugin process again with the last state")
                 .clicked()
             {
-                actions.push(Action::RestartPlugin(owner));
+                actions.push(PluginAction::Restart(owner).into());
             }
             if ui
                 .button("Restart with defaults")
@@ -1330,7 +1326,7 @@ pub fn plugin_status(
                 )
                 .clicked()
             {
-                actions.push(Action::RestartPluginDefaults(owner));
+                actions.push(PluginAction::RestartDefaults(owner).into());
             }
         }
         Some(PluginStatus::Running) => {
@@ -1369,7 +1365,7 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
                 user = true;
             }
             if ui.button(&entry.name).clicked() {
-                actions.push(Action::LoadPreset(owner, entry.path));
+                actions.push(PluginAction::LoadPreset(owner, entry.path).into());
                 ui.close();
             }
         }
@@ -1377,17 +1373,17 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
     .response
     .hint("Load a preset of the device");
     if ui.small_button("◀").hint("Previous preset").clicked() {
-        actions.push(Action::StepPreset(owner, -1));
+        actions.push(PluginAction::StepPreset(owner, -1).into());
     }
     if ui.small_button("▶").hint("Next preset").clicked() {
-        actions.push(Action::StepPreset(owner, 1));
+        actions.push(PluginAction::StepPreset(owner, 1).into());
     }
     if ui
         .small_button("Save…")
         .hint("Save the state of the device as a user preset")
         .clicked()
     {
-        actions.push(Action::OpenSavePreset(owner));
+        actions.push(AskNameAction::Preset(owner).into());
     }
     if controller
         .plugin_ref(owner)
@@ -1398,14 +1394,14 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
             .hint("Load a VST3 preset file into the plugin (one undo step)")
             .clicked()
         {
-            actions.push(Action::OpenVstPresetDialog(owner, false));
+            actions.push(DialogAction::VstPreset(owner, false).into());
         }
         if ui
             .small_button("Save .vstpreset…")
             .hint("Save the state of the plugin as a VST3 preset file")
             .clicked()
         {
-            actions.push(Action::OpenVstPresetDialog(owner, true));
+            actions.push(DialogAction::VstPreset(owner, true).into());
         }
     }
     if controller.is_fm6(owner) {
@@ -1414,14 +1410,14 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
             .hint("Import a SysEx voice or a bank of 32 voices as user presets")
             .clicked()
         {
-            actions.push(Action::OpenSysexDialog(owner, false));
+            actions.push(DialogAction::Sysex(owner, false).into());
         }
         if ui
             .small_button("Export .syx…")
             .hint("Save the current voice as a SysEx file")
             .clicked()
         {
-            actions.push(Action::OpenSysexDialog(owner, true));
+            actions.push(DialogAction::Sysex(owner, true).into());
         }
     }
 }

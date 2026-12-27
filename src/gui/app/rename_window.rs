@@ -4,7 +4,7 @@ use eframe::egui::{self, Key};
 use sounder_engine::TrackId;
 
 use crate::controller::ClipRef;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, ClipAction, PluginAction, SceneAction, TrackAction};
 use crate::gui::info::Hint;
 
 /// The object of the rename window.
@@ -79,7 +79,7 @@ impl RenameWindow {
                     for line in sounder_model::LINE_NAMES {
                         let hint = "Take this name. A name that another line has gets a number.";
                         if ui.small_button(line).hint(hint).clicked() {
-                            actions.push(Action::NameScene(scene, line.to_owned()));
+                            actions.push(SceneAction::NameFromList(scene, line.to_owned()).into());
                             done = true;
                         }
                     }
@@ -93,11 +93,17 @@ impl RenameWindow {
         });
         if apply {
             actions.push(match *target {
-                RenameTarget::Track(track) => Action::RenameTrack(track, name.clone()),
-                RenameTarget::Scene(scene) => Action::RenameScene(scene, name.clone()),
-                RenameTarget::Clip(clip) => Action::RenameClip(clip, name.clone()),
-                RenameTarget::TrackPreset(track) => Action::SaveTrackPreset(track, name.clone()),
-                RenameTarget::Preset(owner) => Action::SavePreset(
+                RenameTarget::Track(track) => {
+                    Action::Track(TrackAction::Rename(track, name.clone()))
+                }
+                RenameTarget::Scene(scene) => {
+                    Action::Scene(SceneAction::Rename(scene, name.clone()))
+                }
+                RenameTarget::Clip(clip) => Action::Clip(ClipAction::Rename(clip, name.clone())),
+                RenameTarget::TrackPreset(track) => {
+                    Action::Track(TrackAction::SavePreset(track, name.clone()))
+                }
+                RenameTarget::Preset(owner) => Action::Plugin(PluginAction::SavePreset(
                     owner,
                     name.clone(),
                     self.tags
@@ -105,7 +111,7 @@ impl RenameWindow {
                         .map(|tag| tag.trim().to_lowercase())
                         .filter(|tag| !tag.is_empty())
                         .collect(),
-                ),
+                )),
             });
         }
         if apply || done {

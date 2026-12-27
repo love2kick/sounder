@@ -20,7 +20,7 @@
 //! a Core module with its errors, or the settings of the patch.
 //!
 //! Each edit makes a new patch and gives it to the controller in one
-//! [`Action::SetPatch`]: one undo step. A knob drag gives its value at most
+//! [`SynthAction::SetPatch`]: one undo step. A knob drag gives its value at most
 //! each [`DRAG_COMMIT`] and at the release, with one merge key: one step.
 
 use std::collections::HashMap;
@@ -38,9 +38,11 @@ use sounder_patch::model::{BOX_TITLE, BOX_WIDTH, Graph, PORT_ROW};
 use sounder_patch::{ModuleId, ModuleKind, Patch, PatchKind, Voicing};
 use sounder_ui::knob::{self, KnobText};
 
-use super::actions::Action;
+use super::actions::{
+    Action, AskNameAction, DeviceAction, InstrumentAction, ShowAction, SynthAction,
+};
 use super::tabs::ViewTab;
-use crate::controller::{Controller, PatchOwner};
+use crate::controller::{Controller, LearnTarget, PatchOwner};
 use crate::gui::info::Hint;
 use crate::settings::PatchTab;
 use keys::Keys;
@@ -311,12 +313,12 @@ fn edit_graph(
 ) -> Option<Action> {
     let mut patch = patch.clone();
     edit(patch.graph.graph_at_mut(path)?);
-    Some(Action::SetPatch(
+    Some(Action::Synth(SynthAction::SetPatch(
         owner,
         Box::new(patch),
         label.to_owned(),
         None,
-    ))
+    )))
 }
 
 /// Show the editor of the patch of `owner`: the view buttons, then the
@@ -373,7 +375,7 @@ fn show(
             .hint("Save the patch with its knobs as a preset with a name and tags: it shows in the browser under Patches")
             .clicked()
         {
-            actions.push(Action::OpenSavePreset(controller.patch_preset_owner(owner)));
+            actions.push(AskNameAction::Preset(controller.patch_preset_owner(owner)).into());
         }
         if !in_tab {
             if ui
@@ -381,7 +383,7 @@ fn show(
                 .hint("Show this patch as a tab of the view tab bar: the editor gets the room of the window")
                 .clicked()
             {
-                actions.push(Action::OpenTab(ViewTab::Patch(patch_tab(owner))));
+                actions.push(ShowAction::Tab(ViewTab::Patch(patch_tab(owner))).into());
             }
             super::patch_window::button(ui, patch_tab(owner));
         }
@@ -510,15 +512,13 @@ pub fn content(ui: &mut Ui, controller: &Controller, tab: PatchTab, actions: &mu
     let target = super::params::ParamTarget {
         learn: |index| {
             Some(match owner {
-                PatchOwner::Track(track) => {
-                    crate::controller::LearnTarget::Instrument(track, index)
-                }
-                PatchOwner::Device(id) => crate::controller::LearnTarget::Device(id, index),
+                PatchOwner::Track(track) => LearnTarget::Instrument(track, index),
+                PatchOwner::Device(id) => LearnTarget::Device(id, index),
             })
         },
         action: |index, value| match owner {
-            PatchOwner::Track(track) => Action::InstrumentParam(track, index, value),
-            PatchOwner::Device(id) => Action::DeviceParam(id, index, value),
+            PatchOwner::Track(track) => InstrumentAction::Param(track, index, value).into(),
+            PatchOwner::Device(id) => DeviceAction::Param(id, index, value).into(),
         },
         favorites_of: None,
         favorites: Vec::new(),
@@ -1274,12 +1274,12 @@ fn paste_part(
         .ok()?;
     state.selected = ids;
     state.cable = None;
-    Some(Action::SetPatch(
+    Some(Action::Synth(SynthAction::SetPatch(
         owner,
         Box::new(patch),
         "Paste modules".into(),
         None,
-    ))
+    )))
 }
 
 /// Show the right-click menu of the graph at `place` (graph points) for `target`.
@@ -1587,12 +1587,12 @@ fn patch_side(
                 let mut new = patch.clone();
                 new.voices = voices;
                 let merge = format!("patch voices {:?}", owner_key(owner));
-                actions.push(Action::SetPatch(
+                actions.push(Action::Synth(SynthAction::SetPatch(
                     owner,
                     Box::new(new),
                     "Voices".into(),
                     Some(merge),
-                ));
+                )));
             }
         });
     }
@@ -1896,7 +1896,7 @@ fn param_knob(
     let merge = format!("patch param {:?} {key} {index}", owner_key(owner));
     let commit = |value: f32| {
         let mut action = set_param(patch, owner, &state.path, module.id, index, value);
-        if let Some(Action::SetPatch(_, _, _, slot)) = &mut action {
+        if let Some(Action::Synth(SynthAction::SetPatch(_, _, _, slot))) = &mut action {
             *slot = Some(merge.clone());
         }
         action

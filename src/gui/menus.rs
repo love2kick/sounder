@@ -15,7 +15,7 @@ use eframe::egui::{AsIdSalt, Button, Color32, Response, Sense, TextEdit, Ui, UiB
 use sounder_engine::ChannelTarget;
 use sounder_model::TrackModel;
 
-use super::actions::Action;
+use super::actions::{Action, ShowAction};
 use crate::controller::Controller;
 use crate::gui::info::Hint;
 use crate::settings::ViewTab;
@@ -72,7 +72,7 @@ pub fn open_tab_item(ui: &mut Ui, text: &str, tab: ViewTab, actions: &mut Vec<Ac
         .hint("Keep it open as its own tab next to Session, Arrangement and Mixer")
         .clicked()
     {
-        actions.push(Action::OpenTab(tab));
+        actions.push(ShowAction::Tab(tab).into());
         ui.close();
     }
 }

@@ -8,7 +8,7 @@
 use eframe::egui::{Context, Id};
 use sounder_engine::{DeviceId, DeviceKind};
 
-use super::actions::Action;
+use super::actions::{Action, AnalyzerAction};
 use super::large_view;
 use crate::controller::Controller;
 
@@ -67,13 +67,13 @@ pub fn send(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
         .or_else(|| large_view::scope(ctx, controller))
         .or(asked.other);
     if device != controller.scope() {
-        actions.push(Action::Scope(device));
+        actions.push(AnalyzerAction::Scope(device).into());
     }
     let muting = controller.side_listening().filter(|id| {
         let device = controller.project().device(*id);
         device.is_some_and(|device| device.kind == DeviceKind::Tuner)
     });
     if muting.is_some_and(|id| !list.iter().any(|(other, _)| *other == id)) {
-        actions.push(Action::ListenSideChain(None));
+        actions.push(AnalyzerAction::ListenSideChain(None).into());
     }
 }

@@ -7,8 +7,9 @@ use super::SounderApp;
 use super::dialogs::DialogTarget;
 use super::tabs_view::View;
 use super::toasts::{NOTE_TOAST_SECONDS, Toast, ToastUndo};
+use crate::candidates::Candidates;
 use crate::controller::{Controller, NotePlace, Notice, NoticeKind};
-use crate::gui::actions::Action;
+use crate::gui::actions::NoteAction;
 use crate::gui::engine_load::EngineFix;
 use crate::gui::monitor::MonitorAction;
 
@@ -37,14 +38,22 @@ impl SounderApp {
         }
     }
 
-    /// Run an action for the candidates. A full list tells its reason in the browser.
-    pub(super) fn change_candidates(&mut self, controller: &mut Controller, action: Action) {
-        let list = controller.candidates_mut();
-        let result = match action {
-            Action::AddCandidate(key) => list.add(vec![key]),
-            Action::RemoveCandidate(key) => list.remove(&key).map(|_| ()),
-            Action::RestoreCandidates(keys) => list.restore(keys),
-            Action::ClearCandidates => list.clear().map(|old| {
+    /// Change the candidates of the browser. A full list tells its reason in the browser.
+    pub(super) fn change_candidates(
+        &mut self,
+        controller: &mut Controller,
+        change: impl FnOnce(&mut Candidates) -> Result<(), String>,
+    ) {
+        if let Err(text) = change(controller.candidates_mut()) {
+            self.browser.tell(text);
+        }
+        self.keep_candidates(controller);
+    }
+
+    /// Remove all candidates, and tell it with an "Undo".
+    pub(super) fn clear_candidates(&mut self, controller: &mut Controller) {
+        match controller.candidates_mut().clear() {
+            Ok(old) => {
                 let noun = if old.len() == 1 {
                     "candidate"
                 } else {
@@ -59,11 +68,8 @@ impl SounderApp {
                     until: None,
                     near: None,
                 });
-            }),
-            _ => Ok(()),
-        };
-        if let Err(text) = result {
-            self.browser.tell(text);
+            }
+            Err(text) => self.browser.tell(text),
         }
         self.keep_candidates(controller);
     }
@@ -117,10 +123,10 @@ impl SounderApp {
         &mut self,
         ctx: &egui::Context,
         controller: &mut Controller,
-        action: Action,
+        action: NoteAction,
     ) {
         let result = match action {
-            Action::AddNote(text, mut place) => {
+            NoteAction::Add(text, mut place) => {
                 // The track can go away while the person types.
                 place.track = place
                     .track
@@ -139,18 +145,18 @@ impl SounderApp {
                     }
                 })
             }
-            Action::NoteDone(id, done) => controller.set_note_done(id, done),
-            Action::NoteText(id, text) => controller.set_note_text(id, &text),
-            Action::RemoveNote(id) => controller
+            NoteAction::Done(id, done) => controller.set_note_done(id, done),
+            NoteAction::Text(id, text) => controller.set_note_text(id, &text),
+            NoteAction::Remove(id) => controller
                 .remove_note(id)
                 .map(|note| self.show_removed_notes(vec![note])),
-            Action::RemoveDoneNotes => {
+            NoteAction::RemoveDone => {
                 let removed = controller.remove_done_notes();
                 self.show_removed_notes(removed);
                 Ok(())
             }
-            Action::RestoreNotes(notes) => controller.restore_notes(notes),
-            Action::GoToNote(id) => controller.go_to_note(id).map(|place| {
+            NoteAction::Restore(notes) => controller.restore_notes(notes),
+            NoteAction::GoTo(id) => controller.go_to_note(id).map(|place| {
                 if let Some(track) = place.track {
                     self.select_with_keys(controller, track);
                 }
@@ -163,7 +169,6 @@ impl SounderApp {
                     }
                 }
             }),
-            _ => Ok(()),
         };
         if let Err(text) = result {
             self.add_error(text);

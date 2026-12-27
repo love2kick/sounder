@@ -26,7 +26,7 @@ use sounder_io::midi::MidiPort;
 use self::folders::{FolderFor, FolderPicker};
 use crate::controller::{Controller, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
-use crate::settings::{LineLight, Settings};
+use crate::settings::Settings;
 
 #[cfg(test)]
 pub use self::apply::{LARGER_TEXT, apply_theme};
@@ -310,68 +310,14 @@ impl SettingsUi {
     /// keep their settings.
     fn reset_tab(&mut self) {
         let new = Settings::default();
-        let draft = &mut self.draft;
         match self.tab {
-            Tab::Audio => {
-                draft.output_device = new.output_device;
-                draft.block_size = new.block_size;
-                draft.sample_rate = new.sample_rate;
-                draft.input_device = new.input_device;
-                draft.threads = new.threads;
-                draft.realtime = new.realtime;
-                draft.stream_threshold = new.stream_threshold;
-                draft.cue_output = new.cue_output;
-                draft.cue_volume = new.cue_volume;
-                draft.preview_loudness = new.preview_loudness;
-                draft.listening_time_after = new.listening_time_after;
-            }
-            Tab::Midi => {
-                draft.midi_inputs = new.midi_inputs;
-                draft.midi_outputs = new.midi_outputs;
-                draft.clock_outputs = new.clock_outputs;
-                draft.clock_follow = new.clock_follow;
-                draft.surfaces = new.surfaces;
-            }
-            Tab::Plugins => {
-                draft.plugin_folders = new.plugin_folders;
-                draft.open_plugin_windows = new.open_plugin_windows;
-            }
-            Tab::Appearance => {
-                draft.theme = new.theme;
-                draft.accent = new.accent;
-                // The user read the warning of the strobe: it does not show again.
-                draft.line_light = LineLight {
-                    strobe_allowed: draft.line_light.strobe_allowed,
-                    ..new.line_light
-                };
-                draft.synth_looks = new.synth_looks;
-                draft.zoom = new.zoom;
-                draft.larger_text = new.larger_text;
-                draft.play_frame_rate = new.play_frame_rate;
-                draft.show_frame_times = new.show_frame_times;
-            }
-            Tab::Folders => {
-                draft.user_folders = new.user_folders;
-                draft.cache_dir = new.cache_dir;
-                self.cache_text.clear();
-            }
-            Tab::Agents => {
-                draft.agent_server = new.agent_server;
-                draft.agent_port = new.agent_port;
-                draft.agent_token = new.agent_token;
-                draft.agent_paths = new.agent_paths;
-            }
-            Tab::General => {
-                draft.start_with = new.start_with;
-                draft.space_starts_at = new.space_starts_at;
-                draft.warp_new_loops = new.warp_new_loops;
-                draft.side_by_side = new.side_by_side;
-                draft.open_recorded_clip = new.open_recorded_clip;
-                draft.play_steps = new.play_steps;
-                draft.heard_marks = new.heard_marks;
-                draft.show_last_work = new.show_last_work;
-                draft.wheel_knobs = new.wheel_knobs;
-            }
+            Tab::Audio => self.reset_audio(new),
+            Tab::Midi => self.reset_midi(new),
+            Tab::Plugins => self.reset_plugins(new),
+            Tab::Appearance => self.reset_appearance(new),
+            Tab::Folders => self.reset_folders(new),
+            Tab::Agents => self.reset_agents(new),
+            Tab::General => self.reset_general(new),
         }
     }
 

@@ -5,7 +5,7 @@ use sounder_dsp::effects::beat_repeat::{FILTER, FREQUENCY, QUALITY};
 use sounder_ui::graphs::FrequencyPlot;
 
 use super::Panel;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::picture::{self, FilterSpot, Spot};
 use crate::gui::small_mono;
@@ -64,7 +64,7 @@ impl Panel<'_> {
                     (FREQUENCY, parts.infos[FREQUENCY].clamp(hz)),
                     (QUALITY, quality),
                 ];
-                actions.push(Action::DeviceParams(parts.id, changes));
+                actions.push(DeviceAction::Params(parts.id, changes).into());
             }
         }
         self.turn_chance(ui, &shown.response, actions);

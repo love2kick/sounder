@@ -26,7 +26,7 @@ const SLACK: usize = 50;
 const FUNCTION_LIMIT: usize = 150;
 
 /// The number of functions over [`FUNCTION_LIMIT`]. It only gets smaller.
-const LONG_FUNCTIONS: usize = 50;
+const LONG_FUNCTIONS: usize = 48;
 
 /// The reason of a file that waits for its split.
 const TO_SPLIT: &str = "not split yet";
@@ -62,14 +62,13 @@ const LARGE_FILES: &[(&str, usize, &str)] = &[
     ("src/controller/mod.rs", 1782, TO_SPLIT),
     ("src/controller/project.rs", 1066, TO_SPLIT),
     ("src/controller/timeline.rs", 1408, TO_SPLIT),
-    ("src/gui/actions.rs", 1212, TO_SPLIT),
-    ("src/gui/arrangement.rs", 4138, TO_SPLIT),
+    ("src/gui/arrangement.rs", 4135, TO_SPLIT),
     ("src/gui/browser.rs", 1425, TO_SPLIT),
-    ("src/gui/clip_editor.rs", 3251, TO_SPLIT),
+    ("src/gui/clip_editor.rs", 3248, TO_SPLIT),
     ("src/gui/delay_panel.rs", 914, TO_SPLIT),
-    ("src/gui/devices.rs", 1221, TO_SPLIT),
+    ("src/gui/devices.rs", 1217, TO_SPLIT),
     ("src/gui/distortion_panel.rs", 981, TO_SPLIT),
-    ("src/gui/drums.rs", 1962, TO_SPLIT),
+    ("src/gui/drums.rs", 1955, TO_SPLIT),
     ("src/gui/mixer.rs", 801, TO_SPLIT),
     ("src/gui/mod_kit.rs", 874, TO_SPLIT),
     ("src/gui/params.rs", 1418, TO_SPLIT),
@@ -77,7 +76,7 @@ const LARGE_FILES: &[(&str, usize, &str)] = &[
     ("src/gui/reverb_panel.rs", 851, TO_SPLIT),
     ("src/gui/session.rs", 2395, TO_SPLIT),
     ("src/gui/sound_chooser.rs", 851, TO_SPLIT),
-    ("src/gui/synth_panel.rs", 994, TO_SPLIT),
+    ("src/gui/synth_panel.rs", 989, TO_SPLIT),
     ("src/gui/synth_ui.rs", 1218, TO_SPLIT),
     ("src/mcp/agent.rs", 2734, TO_SPLIT),
     ("src/mcp/checks.rs", 1281, TO_SPLIT),

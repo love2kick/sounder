@@ -14,7 +14,7 @@ use sounder_ui::cell;
 use super::strip::{Channel, Kind, part};
 use super::{Context, menus};
 use crate::controller::{LearnTarget, percent};
-use crate::gui::actions::{Action, RoutingAction};
+use crate::gui::actions::{Action, MixerAction, RoutingAction};
 use crate::gui::info::Hint;
 use crate::gui::routing::{self, PortNames};
 use crate::gui::track_controls::learn_menu;
@@ -293,7 +293,7 @@ pub(super) fn cue_volume(
              the preview plays in the master"
         });
         if response.changed() {
-            actions.push(Action::CueVolume(db));
+            actions.push(MixerAction::CueVolume(db).into());
         }
     });
 }

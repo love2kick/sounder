@@ -1,5 +1,6 @@
 //! The repeats of a clip in its line: the button on a slot and the items of the slot menu.
 
+use crate::gui::actions::SlotAction;
 use std::f32::consts::TAU;
 
 use sounder_model::ClipRepeat;
@@ -92,7 +93,7 @@ pub(super) fn repeat_button(
     paint_sign(ui, area.center(), repeat, ink);
     if button.clicked() {
         let cells = changed_cells(controller, state, cell);
-        actions.push(Action::SlotsLoop(cells, !slot.plays_on()));
+        actions.push(SlotAction::LoopAll(cells, !slot.plays_on()).into());
     }
     button
 }
@@ -145,7 +146,7 @@ pub(super) fn repeat_items(
     let now = slot.repeat();
     let mut set = |ui: &mut Ui, repeat: ClipRepeat| {
         let cells = changed_cells(controller, state, cell);
-        actions.push(Action::SlotsRepeat(cells, repeat));
+        actions.push(SlotAction::RepeatAll(cells, repeat).into());
         ui.close();
     };
     for (text, hint, repeat) in [

@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 use sounder_ui::cell;
 
-use super::super::actions::Action;
+use super::super::actions::{Action, BrowserAction, SoundAction};
 use super::{BrowserUi, Section, walk};
 use crate::controller::{Controller, Place};
 use crate::gui::info::Hint;
@@ -92,7 +92,7 @@ fn buttons(ui: &mut Ui, compares: bool, actions: &mut Vec<Action>) -> bool {
         .small_button("Clear")
         .hint("Remove all candidates. The message has an \"Undo\".");
     if clear.clicked() {
-        actions.push(Action::ClearCandidates);
+        actions.push(BrowserAction::ClearCandidates.into());
     }
     let hint = if compares {
         "Show the full list again (Shift+Right)"
@@ -236,9 +236,9 @@ impl BrowserUi {
             self.wait_for_rest(ui);
         } else if self.compare.is_some() && controller.trying().is_some() {
             // The last one is out: the compare ends, and its sound goes too.
-            actions.push(Action::DropTry);
+            actions.push(SoundAction::DropTry.into());
         }
-        actions.push(Action::RemoveCandidate(key));
+        actions.push(BrowserAction::RemoveCandidate(key).into());
     }
 
     /// Find the selected row again after a change of the candidates or of the samples-only

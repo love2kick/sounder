@@ -5,13 +5,19 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
-use sounder_core::midi::{ControlKind, Scale};
-use sounder_engine::DeviceKind;
-use sounder_model::{Crossfade, FollowKind, ProjectScale};
+use sounder_core::midi::{ControlKind, ControlPoint, Scale};
+use sounder_engine::{
+    ChannelParam, ChannelTarget, DeviceId, DeviceKind, InstrumentKind, LaunchMode, Quantization,
+    ReturnId, TrackId,
+};
+use sounder_model::{
+    AutomationOwner, AutomationTarget, ClipId, Crossfade, FollowAction, FollowKind, Monitor, Note,
+    ProjectScale,
+};
 use sounder_test_dir::TestDir;
 
 use super::super::*;
-use crate::controller::offline_controller;
+use crate::controller::{ClipRef, DeviceChoice, InstrumentChoice, NewTrack, offline_controller};
 
 /// The most changed lines of the project file that the list shows for one action.
 const SHOWN_LINES: usize = 14;
@@ -67,30 +73,60 @@ fn song_actions() -> Vec<(&'static str, Action)> {
         scale: Scale::Minor,
     };
     vec![
-        ("tempo", Action::Tempo(128.0)),
-        ("signature", Action::Signature(three_four)),
+        ("tempo", Action::Song(SongAction::Tempo(128.0))),
+        ("signature", Action::Song(SongAction::Signature(three_four))),
         (
             "loop range",
-            Action::LoopRange {
+            Action::Transport(TransportAction::LoopRange {
                 start_bar: 2,
                 bars: 4,
-            },
+            }),
         ),
-        ("loop on", Action::LoopEnabled(true)),
-        ("metronome", Action::Metronome(true)),
-        ("quantization", Action::Quantization(Quantization::Quarter)),
-        ("add locator", Action::AddLocator(3_840.0)),
-        ("rename locator", Action::RenameLocator(0, "Verse".into())),
-        ("move locator", Action::MoveLocator(0, 1_920.0)),
-        ("add tempo point", Action::AddTempoPoint(960.0, 90.0, false)),
-        ("move tempo point", Action::MoveTempoPoint(0, 1_920.0, 95.0)),
-        ("tempo ramp", Action::SetTempoRamp(0, true)),
+        (
+            "loop on",
+            Action::Transport(TransportAction::LoopEnabled(true)),
+        ),
+        (
+            "metronome",
+            Action::Transport(TransportAction::Metronome(true)),
+        ),
+        (
+            "quantization",
+            Action::Transport(TransportAction::LaunchQuantization(Quantization::Quarter)),
+        ),
+        ("add locator", Action::Song(SongAction::AddLocator(3_840.0))),
+        (
+            "rename locator",
+            Action::Song(SongAction::RenameLocator(0, "Verse".into())),
+        ),
+        (
+            "move locator",
+            Action::Song(SongAction::MoveLocator(0, 1_920.0)),
+        ),
+        (
+            "add tempo point",
+            Action::Song(SongAction::AddTempoPoint(960.0, 90.0, false)),
+        ),
+        (
+            "move tempo point",
+            Action::Song(SongAction::MoveTempoPoint(0, 1_920.0, 95.0)),
+        ),
+        (
+            "tempo ramp",
+            Action::Song(SongAction::SetTempoRamp(0, true)),
+        ),
         (
             "add signature change",
-            Action::AddSignatureChange(5_760.0, TimeSignature::default()),
+            Action::Song(SongAction::AddSignatureChange(
+                5_760.0,
+                TimeSignature::default(),
+            )),
         ),
-        ("add groove", Action::AddFactoryGroove(1)),
-        ("project scale", Action::ProjectScale(Some(scale))),
+        ("add groove", Action::Song(SongAction::AddFactoryGroove(1))),
+        (
+            "project scale",
+            Action::Song(SongAction::Scale(Some(scale))),
+        ),
     ]
 }
 
@@ -98,25 +134,49 @@ fn song_actions() -> Vec<(&'static str, Action)> {
 fn track_actions() -> Vec<(&'static str, Action)> {
     let synth = ChannelTarget::Track(SYNTH);
     vec![
-        ("rename track", Action::RenameTrack(SYNTH, "Lead".into())),
-        ("track color", Action::TrackColor(SYNTH, Some(3))),
-        ("arm", Action::Arm(SYNTH, true)),
-        ("monitor", Action::Monitor(SYNTH, Monitor::In)),
-        ("duplicate track", Action::DuplicateTrack(SYNTH)),
-        ("add return", Action::AddReturn),
-        ("volume", Action::Channel(synth, ChannelParam::Volume(0.5))),
-        ("pan", Action::Channel(synth, ChannelParam::Pan(-0.25))),
+        (
+            "rename track",
+            Action::Track(TrackAction::Rename(SYNTH, "Lead".into())),
+        ),
+        (
+            "track color",
+            Action::Track(TrackAction::Color(SYNTH, Some(3))),
+        ),
+        ("arm", Action::Track(TrackAction::Arm(SYNTH, true))),
+        (
+            "monitor",
+            Action::Track(TrackAction::Monitor(SYNTH, Monitor::In)),
+        ),
+        (
+            "duplicate track",
+            Action::Track(TrackAction::Duplicate(SYNTH)),
+        ),
+        ("add return", Action::Mixer(MixerAction::AddReturn)),
+        (
+            "volume",
+            Action::Mixer(MixerAction::Channel(synth, ChannelParam::Volume(0.5))),
+        ),
+        (
+            "pan",
+            Action::Mixer(MixerAction::Channel(synth, ChannelParam::Pan(-0.25))),
+        ),
         (
             "send",
-            Action::Send {
+            Action::Mixer(MixerAction::Send {
                 track: SYNTH,
                 target: ReturnId(1),
                 level: 0.5,
                 pre_fader: true,
-            },
+            }),
         ),
-        ("solo safe", Action::SoloSafe(ReturnId(1), true)),
-        ("solo exclusive", Action::SoloExclusive(synth)),
+        (
+            "solo safe",
+            Action::Mixer(MixerAction::SoloSafe(ReturnId(1), true)),
+        ),
+        (
+            "solo exclusive",
+            Action::Mixer(MixerAction::SoloExclusive(synth)),
+        ),
         ("group", Action::Routing(RoutingAction::Group(DRUMS))),
         (
             "track delay",
@@ -126,7 +186,10 @@ fn track_actions() -> Vec<(&'static str, Action)> {
             "crossfade",
             Action::Routing(RoutingAction::Crossfade(SYNTH, Crossfade::B)),
         ),
-        ("remove return", Action::RemoveReturn(ReturnId(1))),
+        (
+            "remove return",
+            Action::Mixer(MixerAction::RemoveReturn(ReturnId(1))),
+        ),
     ]
 }
 
@@ -143,28 +206,59 @@ fn clip_actions(midi: ClipId, audio: ClipId) -> Vec<(&'static str, Action)> {
         value: 64,
     };
     vec![
-        ("set notes", Action::SetNotes(clip, notes, "Draw".into())),
+        (
+            "set notes",
+            Action::MidiClip(MidiClipAction::SetNotes(clip, notes, "Draw".into())),
+        ),
         (
             "set controls",
-            Action::SetControls(clip, vec![bend], "Wheel".into()),
+            Action::MidiClip(MidiClipAction::SetControls(
+                clip,
+                vec![bend],
+                "Wheel".into(),
+            )),
         ),
-        ("rename clip", Action::RenameClip(clip, "Riff".into())),
-        ("clip color", Action::ClipColor(clip, Some(2))),
-        ("clip length", Action::ClipLength(clip, 1_920.0)),
-        ("clip loop", Action::ClipLoop(midi, Some(3_840.0))),
-        ("move clip", Action::MoveClip(midi, 960.0, None)),
-        ("trim clip start", Action::TrimClipStart(midi, 1_200.0)),
-        ("trim clip end", Action::TrimClipEnd(midi, 3_600.0)),
-        ("split clip", Action::SplitClip(midi, 2_400.0)),
-        ("duplicate clip", Action::DuplicateClip(audio)),
-        ("nudge clips", Action::NudgeClips(vec![audio], 240.0, false)),
+        (
+            "rename clip",
+            Action::Clip(ClipAction::Rename(clip, "Riff".into())),
+        ),
+        ("clip color", Action::Clip(ClipAction::Color(clip, Some(2)))),
+        (
+            "clip length",
+            Action::MidiClip(MidiClipAction::Length(clip, 1_920.0)),
+        ),
+        (
+            "clip loop",
+            Action::Clip(ClipAction::Loop(midi, Some(3_840.0))),
+        ),
+        (
+            "move clip",
+            Action::Clip(ClipAction::Move(midi, 960.0, None)),
+        ),
+        (
+            "trim clip start",
+            Action::Clip(ClipAction::TrimStart(midi, 1_200.0)),
+        ),
+        (
+            "trim clip end",
+            Action::Clip(ClipAction::TrimEnd(midi, 3_600.0)),
+        ),
+        ("split clip", Action::Clip(ClipAction::Split(midi, 2_400.0))),
+        ("duplicate clip", Action::Clip(ClipAction::Duplicate(audio))),
+        (
+            "nudge clips",
+            Action::Clip(ClipAction::Nudge(vec![audio], 240.0, false)),
+        ),
         ("gain", Action::Edit(EditAction::Gain(audio, -3.0))),
         ("transpose", Action::Edit(EditAction::Transpose(audio, 5.0))),
         ("fades", Action::Edit(EditAction::Fades(audio, 10.0, 20.0))),
         ("reverse", Action::Edit(EditAction::Reverse(audio, true))),
-        ("warp", Action::Warp(audio, Some(100.0))),
-        ("delete clip", Action::DeleteClip(audio)),
-        ("delete clips", Action::DeleteClips(vec![midi])),
+        ("warp", Action::Clip(ClipAction::Warp(audio, Some(100.0)))),
+        ("delete clip", Action::Clip(ClipAction::Delete(audio))),
+        (
+            "delete clips",
+            Action::Clip(ClipAction::DeleteAll(vec![midi])),
+        ),
     ]
 }
 
@@ -175,26 +269,59 @@ fn grid_actions() -> Vec<(&'static str, Action)> {
         ..FollowAction::default()
     };
     vec![
-        ("rename scene", Action::RenameScene(0, "Drop".into())),
-        ("scene color", Action::SceneColor(0, Some(4))),
-        ("scene tempo", Action::SceneTempo(0, Some(140.0))),
-        ("scene bars", Action::SceneBars(0, Some(8))),
-        ("scene repeats", Action::SceneRepeats(0, 3)),
-        ("scene follow", Action::SceneFollow(0, Some(follow))),
-        ("move scene", Action::MoveScene(0, 1)),
-        ("duplicate scene", Action::DuplicateScene(1)),
-        ("slot mode", Action::SlotMode(SYNTH, 1, LaunchMode::Gate)),
-        ("slot loop", Action::SlotLoop(SYNTH, 1, false)),
-        ("slot gain", Action::SlotGain(AUDIO, 1, -6.0)),
-        ("slot transpose", Action::SlotTranspose(AUDIO, 1, 7.0)),
-        ("slot fades", Action::SlotFades(AUDIO, 1, 5.0, 15.0)),
-        ("slot reverse", Action::SlotReverse(AUDIO, 1, true)),
-        ("midi clip in a free row", Action::InsertMidiClip(DRUMS, 6)),
-        ("move slot", Action::MoveSlot((SYNTH, 1), (SYNTH, 3), false)),
-        ("put on timeline", Action::PutOnTimeline(SYNTH, 3)),
-        ("clear slot", Action::ClearSlot(SYNTH, 3)),
-        ("clear slots", Action::ClearSlots(vec![AUDIO], 0..4)),
-        ("remove scene", Action::RemoveScene(5)),
+        (
+            "rename scene",
+            Action::Scene(SceneAction::Rename(0, "Drop".into())),
+        ),
+        ("scene color", Action::Scene(SceneAction::Color(0, Some(4)))),
+        (
+            "scene tempo",
+            Action::Scene(SceneAction::Tempo(0, Some(140.0))),
+        ),
+        ("scene bars", Action::Scene(SceneAction::Bars(0, Some(8)))),
+        ("scene repeats", Action::Scene(SceneAction::Repeats(0, 3))),
+        (
+            "scene follow",
+            Action::Scene(SceneAction::Follow(0, Some(follow))),
+        ),
+        ("move scene", Action::Scene(SceneAction::Move(0, 1))),
+        ("duplicate scene", Action::Scene(SceneAction::Duplicate(1))),
+        (
+            "slot mode",
+            Action::Slot(SlotAction::Mode(SYNTH, 1, LaunchMode::Gate)),
+        ),
+        ("slot loop", Action::Slot(SlotAction::Loop(SYNTH, 1, false))),
+        ("slot gain", Action::Slot(SlotAction::Gain(AUDIO, 1, -6.0))),
+        (
+            "slot transpose",
+            Action::Slot(SlotAction::Transpose(AUDIO, 1, 7.0)),
+        ),
+        (
+            "slot fades",
+            Action::Slot(SlotAction::Fades(AUDIO, 1, 5.0, 15.0)),
+        ),
+        (
+            "slot reverse",
+            Action::Slot(SlotAction::Reverse(AUDIO, 1, true)),
+        ),
+        (
+            "midi clip in a free row",
+            Action::Slot(SlotAction::InsertMidiClip(DRUMS, 6)),
+        ),
+        (
+            "move slot",
+            Action::Slot(SlotAction::Move((SYNTH, 1), (SYNTH, 3), false)),
+        ),
+        (
+            "put on timeline",
+            Action::Slot(SlotAction::PutOnTimeline(SYNTH, 3)),
+        ),
+        ("clear slot", Action::Slot(SlotAction::Clear(SYNTH, 3))),
+        (
+            "clear slots",
+            Action::Slot(SlotAction::ClearBlock(vec![AUDIO], 0..4)),
+        ),
+        ("remove scene", Action::Scene(SceneAction::Remove(5))),
     ]
 }
 
@@ -203,71 +330,113 @@ fn grid_actions() -> Vec<(&'static str, Action)> {
 fn device_actions(device: u32) -> Vec<(&'static str, Action)> {
     let channel = ChannelTarget::Track(SYNTH);
     let id = DeviceId(device);
-    let add = |kind| Action::InsertDevice(channel, None, DeviceChoice::Builtin(kind));
+    let add = |kind| {
+        Action::Device(DeviceAction::Insert(
+            channel,
+            None,
+            DeviceChoice::Builtin(kind),
+        ))
+    };
     let (owner, volume) = (AutomationOwner::Track(SYNTH), AutomationTarget::Volume);
     vec![
-        ("instrument value", Action::InstrumentParam(SYNTH, 1, 0.5)),
-        ("pad mute", Action::PadMute(DRUMS, 2, true)),
-        ("pad solo", Action::PadSolo(DRUMS, 3, true)),
-        ("clear pad mutes", Action::ClearPadMutes(DRUMS)),
+        (
+            "instrument value",
+            Action::Instrument(InstrumentAction::Param(SYNTH, 1, 0.5)),
+        ),
+        (
+            "pad mute",
+            Action::Sample(SampleAction::PadMute(DRUMS, 2, true)),
+        ),
+        (
+            "pad solo",
+            Action::Sample(SampleAction::PadSolo(DRUMS, 3, true)),
+        ),
+        (
+            "clear pad mutes",
+            Action::Sample(SampleAction::ClearPadMutes(DRUMS)),
+        ),
         ("insert device", add(DeviceKind::Vocoder)),
-        ("device value", Action::DeviceParam(id, 0, 0.5)),
-        ("bypass", Action::DeviceBypass(id, true)),
+        (
+            "device value",
+            Action::Device(DeviceAction::Param(id, 0, 0.5)),
+        ),
+        ("bypass", Action::Device(DeviceAction::Bypass(id, true))),
         (
             "edit device",
-            Action::EditDevice(id, "Edit", vec![(1, 0.25)]),
+            Action::Device(DeviceAction::Edit(id, "Edit", vec![(1, 0.25)])),
         ),
         // A drag with one label is one undo step, also with other parameters.
         (
             "draw bands",
-            Action::DrawDevice(id, "Bands", vec![(4, 0.5)]),
+            Action::Device(DeviceAction::Draw(id, "Bands", vec![(4, 0.5)])),
         ),
-        ("draw on", Action::DrawDevice(id, "Bands", vec![(5, 0.75)])),
+        (
+            "draw on",
+            Action::Device(DeviceAction::Draw(id, "Bands", vec![(5, 0.75)])),
+        ),
         (
             "draw other bands",
-            Action::DrawDevice(id, "Others", vec![(6, 0.25)]),
+            Action::Device(DeviceAction::Draw(id, "Others", vec![(6, 0.25)])),
         ),
         // A drag with a number is one undo step for each number.
         (
             "draw values",
-            Action::DrawDeviceParams(id, 1, vec![(7, 0.5)]),
+            Action::Device(DeviceAction::DrawStroke(id, 1, vec![(7, 0.5)])),
         ),
         (
             "draw values on",
-            Action::DrawDeviceParams(id, 1, vec![(8, 0.75)]),
+            Action::Device(DeviceAction::DrawStroke(id, 1, vec![(8, 0.75)])),
         ),
         (
             "draw values again",
-            Action::DrawDeviceParams(id, 2, vec![(9, 0.25)]),
+            Action::Device(DeviceAction::DrawStroke(id, 2, vec![(9, 0.25)])),
         ),
-        ("duplicate device", Action::DuplicateDevice(id)),
-        ("move device", Action::MoveDevice(id, 1)),
-        ("group into a rack", Action::GroupIntoRack(id)),
-        ("remove device", Action::RemoveDevice(DeviceId(device + 1))),
+        (
+            "duplicate device",
+            Action::Device(DeviceAction::Duplicate(id)),
+        ),
+        ("move device", Action::Device(DeviceAction::Move(id, 1))),
+        ("group into a rack", Action::Rack(RackAction::Group(id))),
+        (
+            "remove device",
+            Action::Device(DeviceAction::Remove(DeviceId(device + 1))),
+        ),
         (
             "add point",
-            Action::AddAutomationPoint(owner, volume, 960.0, 0.5),
+            Action::Automation(AutomationAction::AddPoint(owner, volume, 960.0, 0.5)),
         ),
         (
             "add point 2",
-            Action::AddAutomationPoint(owner, volume, 1_920.0, 0.75),
+            Action::Automation(AutomationAction::AddPoint(owner, volume, 1_920.0, 0.75)),
         ),
         (
             "move point",
-            Action::MoveAutomationPoint(owner, volume, 0, 480.0, 0.25),
+            Action::Automation(AutomationAction::MovePoint(owner, volume, 0, 480.0, 0.25)),
         ),
-        ("curve", Action::SetAutomationCurve(owner, volume, 0, 0.5)),
+        (
+            "curve",
+            Action::Automation(AutomationAction::SetCurve(owner, volume, 0, 0.5)),
+        ),
         (
             "remove point",
-            Action::RemoveAutomationPoint(owner, volume, 1),
+            Action::Automation(AutomationAction::RemovePoint(owner, volume, 1)),
         ),
-        ("remove lane", Action::RemoveAutomationLane(owner, volume)),
-        ("no instrument", Action::SetInstrument(SYNTH, None)),
-        ("remove track", Action::RemoveTrack(AUDIO)),
-        ("remove a lost track", Action::RemoveTrack(TrackId(99))),
-        ("undo", Action::Undo),
-        ("redo", Action::Redo),
-        ("step history", Action::StepHistory(-2)),
+        (
+            "remove lane",
+            Action::Automation(AutomationAction::RemoveLane(owner, volume)),
+        ),
+        (
+            "no instrument",
+            Action::Instrument(InstrumentAction::Set(SYNTH, None)),
+        ),
+        ("remove track", Action::Track(TrackAction::Remove(AUDIO))),
+        (
+            "remove a lost track",
+            Action::Track(TrackAction::Remove(TrackId(99))),
+        ),
+        ("undo", Action::History(HistoryAction::Undo)),
+        ("redo", Action::History(HistoryAction::Redo)),
+        ("step history", Action::History(HistoryAction::Step(-2))),
     ]
 }
 
@@ -332,7 +501,7 @@ fn changed_lines(old: &str, new: &str) -> Vec<String> {
 fn write_steps(controller: &mut Controller, actions: Vec<(&str, Action)>, text: &mut String) {
     for (name, action) in actions {
         let before = parts(controller);
-        let message = undo_text(controller.project(), &action);
+        let message = action.undo_text(controller.project());
         let steps = controller.history_labels().0.len();
         let result = apply(controller, action);
         let (undo, redo) = controller.history_labels();

@@ -6,6 +6,7 @@ use eframe::egui::{self, DragValue, RichText, Ui};
 
 use super::SettingsUi;
 use crate::gui::info::Hint;
+use crate::settings::Settings;
 
 impl SettingsUi {
     /// Show the MCP server for AI agents. A change applies and saves at once.
@@ -15,28 +16,9 @@ impl SettingsUi {
             "AI agents (for example Claude Code) can use Sounder through the Model Context \
              Protocol (MCP). The server listens only on this computer and needs the token.",
         );
-        let mut on = self.saved.agent_server;
-        if ui
-            .checkbox(&mut on, "Allow MCP connections")
-            .hint("Start a server on 127.0.0.1. Agents can change and render the project.")
-            .changed()
-        {
-            let token = if self.saved.agent_token.is_empty() {
-                match crate::mcp::server::new_token() {
-                    Ok(token) => token,
-                    Err(error) => {
-                        self.message = Some((true, error));
-                        return;
-                    }
-                }
-            } else {
-                self.saved.agent_token.clone()
-            };
-            let result = self.update(|s| {
-                s.agent_server = on;
-                s.agent_token.clone_from(&token);
-            });
-            self.report(result);
+        if let Err(error) = self.agent_switch(ui) {
+            self.message = Some((true, error));
+            return;
         }
         let mut port = self.saved.agent_port;
         ui.horizontal(|ui| {
@@ -58,6 +40,38 @@ impl SettingsUi {
         if self.saved.agent_token.is_empty() {
             return;
         }
+        self.agent_connection(ui);
+        self.agent_folders(ui);
+    }
+
+    /// Show the switch of the server. The first start makes a token.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the system cannot make a token.
+    fn agent_switch(&mut self, ui: &mut Ui) -> Result<(), String> {
+        let mut on = self.saved.agent_server;
+        if ui
+            .checkbox(&mut on, "Allow MCP connections")
+            .hint("Start a server on 127.0.0.1. Agents can change and render the project.")
+            .changed()
+        {
+            let token = if self.saved.agent_token.is_empty() {
+                crate::mcp::server::new_token()?
+            } else {
+                self.saved.agent_token.clone()
+            };
+            let result = self.update(|s| {
+                s.agent_server = on;
+                s.agent_token.clone_from(&token);
+            });
+            self.report(result);
+        }
+        Ok(())
+    }
+
+    /// Show the command for Claude Code, a new token and the test of the connection.
+    fn agent_connection(&mut self, ui: &mut Ui) {
         let config = format!(
             "claude mcp add --transport http sounder http://127.0.0.1:{}/mcp --header \"Authorization: Bearer {}\"",
             self.saved.agent_port, self.saved.agent_token
@@ -101,6 +115,10 @@ impl SettingsUi {
                 },
             );
         }
+    }
+
+    /// Show the folders that agents can use.
+    fn agent_folders(&mut self, ui: &mut Ui) {
         ui.weak("Agents can use files in the project folder, the Sounder data folder and these folders:");
         let mut remove = None;
         for (index, folder) in self.saved.agent_paths.iter().enumerate() {
@@ -156,5 +174,14 @@ impl SettingsUi {
                 self.report(result);
             }
         });
+    }
+
+    /// Put the default values of the tab from `new` into the draft.
+    pub(super) fn reset_agents(&mut self, new: Settings) {
+        let draft = &mut self.draft;
+        draft.agent_server = new.agent_server;
+        draft.agent_port = new.agent_port;
+        draft.agent_token = new.agent_token;
+        draft.agent_paths = new.agent_paths;
     }
 }

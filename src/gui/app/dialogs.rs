@@ -10,7 +10,10 @@ use sounder_engine::{DeviceId, TrackId};
 use super::SounderApp;
 use super::dialog_files::choose_files;
 use crate::controller::{ClipRef, Controller};
-use crate::gui::actions::Action;
+use crate::gui::actions::{
+    Action, DeviceAction, RackAction, SampleAction, SlotAction, SynthAction, TrackAction,
+    WindowAction,
+};
 use crate::gui::file::Pending;
 use crate::gui::monitor::MonitorAction;
 use crate::project_io::ExportRequest;
@@ -131,30 +134,49 @@ impl SounderApp {
         let result = match target {
             DialogTarget::Tracks => {
                 files.insert(0, first);
-                Ok(Some(Action::Load(files)))
+                Ok(Some(Action::Track(TrackAction::LoadFiles(files))))
             }
-            DialogTarget::Slot(track, scene) => Ok(Some(Action::LoadSlot(first, track, scene))),
-            DialogTarget::Sample(track, index) => Ok(Some(Action::LoadSample(first, track, index))),
+            DialogTarget::Slot(track, scene) => {
+                Ok(Some(Action::Slot(SlotAction::Load(first, track, scene))))
+            }
+            DialogTarget::Sample(track, index) => Ok(Some(Action::Sample(SampleAction::Load(
+                first, track, index,
+            )))),
             DialogTarget::Reference(hear) => {
-                actions.push(Action::Listen(MonitorAction::File(first)));
-                Ok(hear.then_some(Action::Listen(MonitorAction::Reference(true))))
+                actions.push(Action::Window(WindowAction::Listen(MonitorAction::File(
+                    first,
+                ))));
+                Ok(hear.then_some(Action::Window(WindowAction::Listen(
+                    MonitorAction::Reference(true),
+                ))))
             }
-            DialogTarget::ChainSample(track, chain) => {
-                Ok(Some(Action::ChainSample(track, chain, first)))
+            DialogTarget::ChainSample(track, chain) => Ok(Some(Action::Rack(
+                RackAction::ChainSample(track, chain, first),
+            ))),
+            DialogTarget::PatchSample(owner, slot) => Ok(Some(Action::Synth(
+                SynthAction::PatchSample(owner, slot, first),
+            ))),
+            DialogTarget::SampleFolder(track) => {
+                Ok(Some(Action::Sample(SampleAction::LoadFolder(track, first))))
             }
-            DialogTarget::PatchSample(owner, slot) => {
-                Ok(Some(Action::PatchSample(owner, slot, first)))
+            DialogTarget::Impulse(device) => Ok(Some(Action::Device(DeviceAction::Impulse(
+                device,
+                Some(first),
+            )))),
+            DialogTarget::Kit(track, true) => {
+                Ok(Some(Action::Sample(SampleAction::SaveKit(first, track))))
             }
-            DialogTarget::SampleFolder(track) => Ok(Some(Action::LoadSampleFolder(track, first))),
-            DialogTarget::Impulse(device) => Ok(Some(Action::Impulse(device, Some(first)))),
-            DialogTarget::Kit(track, true) => Ok(Some(Action::SaveKit(first, track))),
-            DialogTarget::Kit(track, false) => Ok(Some(Action::LoadKit(first, track))),
-            DialogTarget::Wavetable(track, osc) => {
-                Ok(Some(Action::ImportWavetable(track, osc, first)))
+            DialogTarget::Kit(track, false) => {
+                Ok(Some(Action::Sample(SampleAction::LoadKit(first, track))))
             }
+            DialogTarget::Wavetable(track, osc) => Ok(Some(Action::Synth(
+                SynthAction::ImportWavetable(track, osc, first),
+            ))),
             DialogTarget::Zones(track, key) => {
                 files.insert(0, first);
-                Ok(Some(Action::AddZoneFiles(track, files, key)))
+                Ok(Some(Action::Synth(SynthAction::AddZoneFiles(
+                    track, files, key,
+                ))))
             }
             DialogTarget::OpenProject => controller.open_project(&first).map(|_| None),
             DialogTarget::SaveProject { collect, then } => self

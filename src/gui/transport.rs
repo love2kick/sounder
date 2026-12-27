@@ -11,7 +11,10 @@ use sounder_engine::{EngineSettings, Quantization};
 use sounder_model::ProjectScale;
 use sounder_ui::cell;
 
-use super::actions::{Action, EditAction, loop_bars};
+use super::actions::{
+    Action, AutomationAction, EditAction, MidiClipAction, SongAction, TransportAction,
+    WindowAction, loop_bars,
+};
 use super::line_light;
 use super::session::RecordPress;
 use super::theme::Palette;
@@ -151,16 +154,16 @@ pub fn show(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
         if ui.button("⏮").hint("Go to bar 1").clicked() {
-            actions.push(Action::ToStart);
+            actions.push(TransportAction::ToStart.into());
         }
         if play_button(ui, settings.playing, play.waits).clicked() {
             // While the transport plays, the button changes nothing.
             if !settings.playing {
                 let go_on = ui.input(|i| i.modifiers.shift);
                 actions.push(if go_on {
-                    Action::Continue
+                    Action::Transport(TransportAction::Continue)
                 } else {
-                    Action::PlayStart
+                    Action::Transport(TransportAction::PlayStart)
                 });
             }
         }
@@ -169,7 +172,7 @@ pub fn show(
             .hint("Stop at once. After a play of the grid the song keeps its position. Click again to go to the start. (Space)")
             .clicked()
         {
-            actions.push(Action::Stop);
+            actions.push(TransportAction::Stop.into());
         }
 
         line_light::separator(ui);
@@ -201,14 +204,14 @@ pub fn show(
             )
             .changed()
         {
-            actions.push(Action::Tempo(tempo));
+            actions.push(SongAction::Tempo(tempo).into());
         }
         if ui
             .button("Tap")
             .hint("Tap tempo: click two or more times in the beat to set the tempo")
             .clicked()
         {
-            actions.push(Action::TapTempo);
+            actions.push(TransportAction::TapTempo.into());
         }
         nudge_buttons(ui, actions);
 
@@ -217,7 +220,7 @@ pub fn show(
 
         let mut metronome = settings.metronome;
         if ui.toggle_value(&mut metronome, "Metronome").changed() {
-            actions.push(Action::Metronome(metronome));
+            actions.push(TransportAction::Metronome(metronome).into());
         }
 
         loop_controls(ui, settings, actions);
@@ -233,7 +236,7 @@ pub fn show(
             )
             .clicked()
         {
-            actions.push(Action::CaptureMidi);
+            actions.push(MidiClipAction::Capture.into());
         }
         let mut write = automation.write;
         if ui
@@ -244,7 +247,7 @@ pub fn show(
             )
             .changed()
         {
-            actions.push(Action::AutomationWrite(write));
+            actions.push(AutomationAction::Write(write).into());
         }
         // The mode shows while the recording is on: the bar stays short.
         let mut latch = automation.latch;
@@ -258,7 +261,7 @@ pub fn show(
                 )
                 .changed()
         {
-            actions.push(Action::AutomationLatch(latch));
+            actions.push(AutomationAction::Latch(latch).into());
         }
         // The button shows only when a manual change turned off a lane.
         if automation.overrides
@@ -267,7 +270,7 @@ pub fn show(
                 .hint("Turn on again the lanes that a manual change turned off")
                 .clicked()
         {
-            actions.push(Action::ReenableAutomation);
+            actions.push(AutomationAction::Reenable.into());
         }
     });
 }
@@ -285,7 +288,7 @@ fn record_buttons(
         .hint(&*record.hint)
         .clicked()
     {
-        actions.push(Action::Record);
+        actions.push(Action::Window(WindowAction::Record));
     }
     let mut overdub = automation.overdub;
     if ui
@@ -296,7 +299,7 @@ fn record_buttons(
         )
         .changed()
     {
-        actions.push(Action::Overdub(overdub));
+        actions.push(TransportAction::Overdub(overdub).into());
     }
     ui.menu_button("Record ⏷", |ui| record_menu(ui, automation, actions))
         .response
@@ -315,7 +318,7 @@ fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>
         )
         .clicked()
     {
-        actions.push(Action::ArrangementRecord(!on));
+        actions.push(TransportAction::ArrangementRecord(!on).into());
         ui.close();
     }
     line_light::separator(ui);
@@ -344,7 +347,7 @@ fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>
                         .selectable_value(&mut quantization, value, value.to_string())
                         .clicked()
                     {
-                        actions.push(Action::RecordQuantization(quantization));
+                        actions.push(TransportAction::RecordQuantization(quantization).into());
                     }
                 }
             });
@@ -355,7 +358,7 @@ fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>
         .checkbox(&mut overdub, "Overdub into the session clips that play")
         .changed()
     {
-        actions.push(Action::Overdub(overdub));
+        actions.push(TransportAction::Overdub(overdub).into());
     }
     let mut all = automation.all_passes;
     if ui
@@ -363,7 +366,7 @@ fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>
         .hint("Off: a MIDI recording in the arrangement loop keeps only the notes of the last pass")
         .changed()
     {
-        actions.push(Action::LoopRecordAllPasses(all));
+        actions.push(TransportAction::LoopRecordAllPasses(all).into());
     }
     let (mut punch_in, mut punch_out) = automation.punch;
     let changed_in = ui
@@ -383,7 +386,7 @@ fn record_menu(ui: &mut Ui, automation: RecordButtons, actions: &mut Vec<Action>
         .checkbox(&mut open, "Open the clip after a slot recording")
         .changed()
     {
-        actions.push(Action::OpenRecordedClip(open));
+        actions.push(Action::Window(WindowAction::OpenRecordedClip(open)));
     }
 }
 
@@ -413,7 +416,7 @@ fn scale_menu(ui: &mut Ui, scale: Option<ProjectScale>, actions: &mut Vec<Action
     );
     ui.menu_button(text, |ui| {
         if ui.selectable_label(scale.is_none(), "No scale").clicked() {
-            actions.push(Action::ProjectScale(None));
+            actions.push(SongAction::Scale(None).into());
             ui.close();
         }
         let current = scale.unwrap_or(crate::controller::DEFAULT_SCALE);
@@ -438,10 +441,10 @@ fn scale_menu(ui: &mut Ui, scale: Option<ProjectScale>, actions: &mut Vec<Action
         });
         let chosen = ProjectScale { root, scale: kind };
         if scale.is_some_and(|s| s != chosen) || (scale.is_none() && chosen != current) {
-            actions.push(Action::ProjectScale(Some(chosen)));
+            actions.push(SongAction::Scale(Some(chosen)).into());
         }
         if scale.is_none() && ui.button("Use C major").clicked() {
-            actions.push(Action::ProjectScale(Some(current)));
+            actions.push(SongAction::Scale(Some(current)).into());
             ui.close();
         }
     })
@@ -482,14 +485,14 @@ fn signature_controls(ui: &mut Ui, signature: TimeSignature, actions: &mut Vec<A
         node.set_label("Beat note value");
     });
     if changed && let Some(signature) = TimeSignature::new(numerator, denominator) {
-        actions.push(Action::Signature(signature));
+        actions.push(SongAction::Signature(signature).into());
     }
 }
 
 fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Action>) {
     let mut enabled = settings.loop_enabled;
     if ui.toggle_value(&mut enabled, "Loop").changed() {
-        actions.push(Action::LoopEnabled(enabled));
+        actions.push(TransportAction::LoopEnabled(enabled).into());
     }
     let (mut start_bar, mut bars) = loop_bars(settings.loop_range, settings.time_signature);
     let start = DragValue::new(&mut start_bar)
@@ -508,7 +511,7 @@ fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Actio
         .hint("The loop length")
         .changed();
     if start_changed || length_changed {
-        actions.push(Action::LoopRange { start_bar, bars });
+        actions.push(TransportAction::LoopRange { start_bar, bars }.into());
     }
 }
 
@@ -529,7 +532,7 @@ fn nudge_buttons(ui: &mut Ui, actions: &mut Vec<Action>) {
     let previous = ui.data(|d| d.get_temp::<i8>(id).unwrap_or(0));
     if direction != previous {
         ui.data_mut(|d| d.insert_temp(id, direction));
-        actions.push(Action::Nudge(direction));
+        actions.push(TransportAction::Nudge(direction).into());
     }
 }
 

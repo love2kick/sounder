@@ -17,7 +17,7 @@ use sounder_engine::TrackId;
 use sounder_model::rack::find_device;
 use sounder_model::{AutomationTarget, ChannelTarget, CollapsedBox, LearnTarget};
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction, ShowAction};
 use crate::controller::Controller;
 
 /// The time in seconds that a knob keeps its halo after a click on its name.
@@ -137,11 +137,11 @@ pub fn open(
                 boxes.push(CollapsedBox::Instrument(track));
             }
         }
-        _ => actions.push(Action::OpenTab(crate::settings::ViewTab::Mixer)),
+        _ => actions.push(ShowAction::Tab(crate::settings::ViewTab::Mixer).into()),
     }
     for key in boxes {
         if controller.is_collapsed(key) {
-            actions.push(Action::SetCollapsed(key, false));
+            actions.push(DeviceAction::SetCollapsed(key, false).into());
         }
     }
     go(ctx, channel, target, color);

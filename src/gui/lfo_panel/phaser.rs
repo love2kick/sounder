@@ -9,7 +9,7 @@ use sounder_dsp::{LfoShape, LfoWave};
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 
 use super::{Now, Steps, TwoParts, edit, faster, step_menu};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::lfo_picture::{self, Axes, CREST, Drag, LfoHandle, Sides};
 use crate::gui::panel_parts::{PanelKnobs, Parts, menu_item};
@@ -81,7 +81,7 @@ impl<'a> Panel<'a> {
         let (parts, fine) = (self.parts, if keys.fine { 0.1 } else { 1.0 });
         if keys.enter {
             let changes = vec![(MODE, 1.0 - parts.values[MODE])];
-            actions.push(Action::EditDevice(parts.id, "Mode", changes));
+            actions.push(DeviceAction::Edit(parts.id, "Mode", changes).into());
         }
         if along != 0.0 {
             let center = self.response.center * (along * fine / 12.0).exp2();
@@ -136,7 +136,7 @@ impl<'a> Panel<'a> {
             };
             let center = parts.infos[CENTER].clamp(center);
             let changes = vec![(CENTER, center), (FEEDBACK, feedback)];
-            actions.push(Action::DeviceParams(parts.id, changes));
+            actions.push(DeviceAction::Params(parts.id, changes).into());
         }
         let text = format!("{} · {}", parts.text(CENTER), parts.text(FEEDBACK));
         if shown.hot {

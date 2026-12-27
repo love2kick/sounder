@@ -6,7 +6,7 @@ use sounder_dsp::effects::drawn_shape::LineKind;
 use sounder_dsp::effects::time_shaper::{CurvePoint, MAX_POINTS, REPEATS, point_params};
 
 use super::{Panel, Tab};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::picture::{self, Spot};
 
@@ -129,7 +129,11 @@ impl Panel<'_> {
     /// Give the action that stores `points` in an undo step of its own.
     fn store(&self, label: &'static str, points: &[CurvePoint]) -> Option<Action> {
         let changes = self.changes(points);
-        (!changes.is_empty()).then_some(Action::EditDevice(self.parts.id, label, changes))
+        (!changes.is_empty()).then_some(Action::Device(DeviceAction::Edit(
+            self.parts.id,
+            label,
+            changes,
+        )))
     }
 
     /// Add a point at a double-click on the picture, with the line of the point before it.
@@ -255,7 +259,7 @@ impl Panel<'_> {
                         points[n] = moved;
                         changes = point_params(curve, &points);
                     }
-                    actions.push(Action::DeviceParams(parts.id, changes));
+                    actions.push(DeviceAction::Params(parts.id, changes).into());
                 }
             }
             if selected == Some(n) {

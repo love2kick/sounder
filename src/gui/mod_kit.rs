@@ -9,7 +9,7 @@
 //!   ([`modulators`]): the drawn LFOs with a snap grid, the DAHDSR envelopes
 //!   and the performer lanes.
 //!
-//! Each change sends the full new patch ([`Action::SetMods`]). The controller
+//! Each change sends the full new patch ([`SynthAction::SetMods`]). The controller
 //! makes one undo step of fast changes of the same routes.
 
 use eframe::egui::{
@@ -25,7 +25,7 @@ use sounder_modkit::{EnvDef, ModPatch, Route, Source, Target};
 use sounder_ui::cell;
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 
-use super::actions::Action;
+use super::actions::{Action, SynthAction};
 use super::mod_colors;
 use super::synth_ui::Voices;
 use crate::controller::mods::{ModOwner, ModPlace};
@@ -83,7 +83,7 @@ impl KitView<'_> {
     pub(super) fn edit(&self, actions: &mut Vec<Action>, change: impl FnOnce(&mut ModPatch)) {
         let mut mods = self.mods().clone();
         change(&mut mods);
-        actions.push(Action::SetMods(self.owner, mods));
+        actions.push(SynthAction::SetMods(self.owner, mods).into());
     }
 
     /// Give the routes on parameter `index` with their route indices.
@@ -172,10 +172,10 @@ fn connect(
     let old = view.routes_on(index).find(|(_, r)| r.source == source);
     let route = old.map_or(view.mods().routes.len(), |(route, _)| route);
     if old.is_none() {
-        actions.push(Action::AddModRoute(
+        actions.push(Action::Synth(SynthAction::AddModRoute(
             view.owner,
             Route::new(source, index as u16, NEW_AMOUNT),
-        ));
+        )));
     }
     let id = super::mod_card::RouteId::Kit {
         owner: view.owner,
@@ -264,10 +264,10 @@ pub fn route_list(ui: &mut Ui, view: &KitView<'_>, actions: &mut Vec<Action>) {
             .hint("Add a route from LFO 1. Change its source and target in the list.")
             .clicked()
     {
-        actions.push(Action::AddModRoute(
+        actions.push(Action::Synth(SynthAction::AddModRoute(
             view.owner,
             Route::new(Source::Lfo(0), target as u16, 0.25),
-        ));
+        )));
     }
 }
 

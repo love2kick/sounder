@@ -16,7 +16,7 @@ use sounder_dsp::effects::filter_delay::{
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::delay_panel::FEEDBACK_PER_POINT;
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
@@ -237,7 +237,11 @@ impl Panel<'_> {
         let name = "Turn line off";
         let changes = vec![(volume, off)];
         let is_on = self.parts.values[volume] > off;
-        let action = is_on.then_some(Action::EditDevice(self.parts.id, name, changes));
+        let action = is_on.then_some(Action::Device(DeviceAction::Edit(
+            self.parts.id,
+            name,
+            changes,
+        )));
         menu_item(ui, name, action, actions);
     }
 

@@ -71,37 +71,38 @@ pub enum EditAction {
     ExternalInput(TrackId, ExternalInput),
 }
 
-pub(super) fn apply_edit(controller: &mut Controller, edit: EditAction) -> Result<(), String> {
-    match edit {
-        EditAction::Gain(id, db) => controller.set_clip_gain(id, db),
-        EditAction::Transpose(id, st) => controller.set_clip_transpose(id, st),
-        EditAction::Reverse(id, on) => controller.set_clip_reverse(id, on),
-        EditAction::Fades(id, fade_in, fade_out) => {
-            controller.set_clip_fades(id, fade_in, fade_out)
+impl EditAction {
+    /// Do the edit in the controller.
+    pub(super) fn apply(self, controller: &mut Controller) -> Result<(), String> {
+        match self {
+            Self::Gain(id, db) => controller.set_clip_gain(id, db),
+            Self::Transpose(id, st) => controller.set_clip_transpose(id, st),
+            Self::Reverse(id, on) => controller.set_clip_reverse(id, on),
+            Self::Fades(id, fade_in, fade_out) => controller.set_clip_fades(id, fade_in, fade_out),
+            Self::SeamFade(id, ms) => controller.set_seam_fade(id, ms),
+            Self::CrossfadeNext(id, ticks) => controller.crossfade_next(id, ticks),
+            Self::WarpMode(id, mode) => controller.set_warp_mode(id, mode),
+            Self::DetectTempo(id) => controller.detect_tempo(id).map(|_| ()),
+            Self::QuantizeAudio(id, grid, strength) => {
+                controller.quantize_audio(id, grid, strength).map(|_| ())
+            }
+            Self::AddMarker(id, frame) => controller.add_warp_marker(id, frame).map(|_| ()),
+            Self::MoveMarker(id, index, tick) => controller.move_warp_marker(id, index, tick),
+            Self::RemoveMarker(id, index) => controller.remove_warp_marker(id, index),
+            Self::Consolidate(track, start, end) => controller.consolidate(track, start, end),
+            Self::Slice(id, mode) => controller.slice_clip(id, mode).map(|_| ()),
+            Self::DrumsToMidi(id) => controller.drums_to_midi(id).map(|_| ()),
+            Self::Comp(track, lane, start, end) => controller.comp_take(track, lane, start, end),
+            Self::RemoveTake(track, lane) => controller.remove_take(track, lane),
+            Self::CountIn(bars) => {
+                controller.set_count_in(bars);
+                Ok(())
+            }
+            Self::Punch(punch_in, punch_out) => {
+                controller.set_punch(punch_in, punch_out);
+                Ok(())
+            }
+            Self::ExternalInput(track, input) => controller.set_external_input(track, input),
         }
-        EditAction::SeamFade(id, ms) => controller.set_seam_fade(id, ms),
-        EditAction::CrossfadeNext(id, ticks) => controller.crossfade_next(id, ticks),
-        EditAction::WarpMode(id, mode) => controller.set_warp_mode(id, mode),
-        EditAction::DetectTempo(id) => controller.detect_tempo(id).map(|_| ()),
-        EditAction::QuantizeAudio(id, grid, strength) => {
-            controller.quantize_audio(id, grid, strength).map(|_| ())
-        }
-        EditAction::AddMarker(id, frame) => controller.add_warp_marker(id, frame).map(|_| ()),
-        EditAction::MoveMarker(id, index, tick) => controller.move_warp_marker(id, index, tick),
-        EditAction::RemoveMarker(id, index) => controller.remove_warp_marker(id, index),
-        EditAction::Consolidate(track, start, end) => controller.consolidate(track, start, end),
-        EditAction::Slice(id, mode) => controller.slice_clip(id, mode).map(|_| ()),
-        EditAction::DrumsToMidi(id) => controller.drums_to_midi(id).map(|_| ()),
-        EditAction::Comp(track, lane, start, end) => controller.comp_take(track, lane, start, end),
-        EditAction::RemoveTake(track, lane) => controller.remove_take(track, lane),
-        EditAction::CountIn(bars) => {
-            controller.set_count_in(bars);
-            Ok(())
-        }
-        EditAction::Punch(punch_in, punch_out) => {
-            controller.set_punch(punch_in, punch_out);
-            Ok(())
-        }
-        EditAction::ExternalInput(track, input) => controller.set_external_input(track, input),
     }
 }

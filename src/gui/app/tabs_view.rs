@@ -7,7 +7,7 @@ use sounder_engine::Source;
 
 use super::SounderApp;
 use crate::controller::Controller;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, BrowserAction};
 use crate::gui::info::Hint;
 use crate::gui::{clip_editor, devices, mixer, patch_editor, project_view, session, tabs};
 use crate::settings::ViewTab;
@@ -229,7 +229,7 @@ impl SounderApp {
             .hint("Show or hide the browser (Ctrl+Alt+B)")
             .clicked()
         {
-            actions.push(Action::ShowBrowser(!shown));
+            actions.push(BrowserAction::Show(!shown).into());
         }
         if active == ViewTab::Mixer {
             let routing = self.settings.saved().mixer_routing;

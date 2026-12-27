@@ -5,7 +5,7 @@ use eframe::egui::{self, Grid, RichText, Ui};
 use sounder_dsp::param::note_name;
 use sounder_io::midi::MidiPort;
 
-use super::actions::Action;
+use super::actions::{Action, MidiAction};
 use super::keyboard::ComputerKeyboard;
 use crate::controller::{Controller, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
@@ -110,7 +110,7 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
                 ui.horizontal(|ui| {
                     let open = open_inputs.iter().any(|p| p.id == port.id);
                     if ui.selectable_label(open, &port.name).clicked() {
-                        actions.push(Action::MidiInput(port.id.clone(), !open));
+                        actions.push(MidiAction::InputPort(port.id.clone(), !open).into());
                     }
                     let following = follow == Some(port.name.as_str());
                     if ui
@@ -119,7 +119,7 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
                         .clicked()
                     {
                         let port = (!following).then(|| port.name.clone());
-                        actions.push(Action::ClockFollow(port));
+                        actions.push(MidiAction::ClockFollow(port).into());
                     }
                 });
             }
@@ -134,7 +134,7 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
                 ui.horizontal(|ui| {
                     let open = open_outputs.iter().any(|p| p.id == port.id);
                     if ui.selectable_label(open, &port.name).clicked() {
-                        actions.push(Action::MidiOutput(port.id.clone(), !open));
+                        actions.push(MidiAction::OutputPort(port.id.clone(), !open).into());
                     }
                     let clock = controller.clock_outputs().contains(&port.name);
                     if ui
@@ -142,7 +142,7 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
                         .hint("Send the MIDI clock, start, stop and the song position")
                         .clicked()
                     {
-                        actions.push(Action::ClockOutput(port.name.clone(), !clock));
+                        actions.push(MidiAction::ClockOutput(port.name.clone(), !clock).into());
                     }
                 });
             }
@@ -166,7 +166,7 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             .hint("Click a parameter control, then move a controller on your MIDI device. Click again to turn it off.")
             .changed()
         {
-            actions.push(Action::SetMapMode(on));
+            actions.push(MidiAction::SetMapMode(on).into());
         }
     });
     if let Some(target) = controller.learn_waiting() {
@@ -174,7 +174,7 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             let name = controller.control_name(target);
             ui.label(format!("Move a MIDI controller for the {name}."));
             if ui.button("Cancel").clicked() {
-                actions.push(Action::CancelLearn);
+                actions.push(MidiAction::CancelLearn.into());
             }
         });
     }
@@ -186,7 +186,7 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
             let name = controller.control_name(*target);
             ui.label(format!("CC {cc} (channel {}) → {name}", channel + 1));
             if ui.small_button("✕").hint("Remove").clicked() {
-                actions.push(Action::ForgetLearn(*target));
+                actions.push(MidiAction::ForgetLearn(*target).into());
             }
         });
     }

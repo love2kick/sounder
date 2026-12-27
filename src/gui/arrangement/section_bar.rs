@@ -12,7 +12,7 @@ use sounder_model::Section;
 
 use super::{ArrangementUi, copies, shown_part};
 use crate::controller::Controller;
-use crate::gui::actions::{Action, SectionEdit};
+use crate::gui::actions::{Action, SceneAction, SectionEdit, SongAction, TransportAction};
 use crate::gui::info::Hint;
 use crate::gui::label_font;
 use crate::gui::theme::Palette;
@@ -124,7 +124,7 @@ pub(super) fn show(
             state.select_section(section);
         }
         if response.double_clicked() {
-            actions.push(Action::LoopTicks(section.start, section.end));
+            actions.push(TransportAction::LoopTicks(section.start, section.end).into());
         }
         if response.drag_started() {
             state.section_drag = Some(index);
@@ -139,9 +139,9 @@ pub(super) fn show(
             if response.drag_stopped() {
                 state.section_drag = None;
                 if copy {
-                    actions.push(Action::Section(SectionEdit::Duplicate(index, place)));
+                    actions.push(SongAction::Section(SectionEdit::Duplicate(index, place)).into());
                 } else if moves {
-                    actions.push(Action::Section(SectionEdit::Move(index, place)));
+                    actions.push(SongAction::Section(SectionEdit::Move(index, place)).into());
                 }
             } else {
                 draw_drop(ui, state, &sections, (index, place, copy), pointer);
@@ -164,7 +164,7 @@ pub(super) fn show(
                 "Double-click",
                 "Set the loop to the section and turn the loop on",
             ) {
-                actions.push(Action::LoopTicks(section.start, section.end));
+                actions.push(TransportAction::LoopTicks(section.start, section.end).into());
             }
             if item(
                 ui,
@@ -172,7 +172,7 @@ pub(super) fn show(
                 "Ctrl+drag",
                 "Put a copy after the section. The later sections move later.",
             ) {
-                actions.push(Action::Section(SectionEdit::Duplicate(index, index + 1)));
+                actions.push(SongAction::Section(SectionEdit::Duplicate(index, index + 1)).into());
             }
             if item(
                 ui,
@@ -181,7 +181,7 @@ pub(super) fn show(
                 "Make a line of the Session from the section, with one clip for each track. \
                  The arrangement does not change.",
             ) {
-                actions.push(Action::SectionToLine(index));
+                actions.push(SceneAction::FromSection(index).into());
             }
             if item(
                 ui,
@@ -189,7 +189,7 @@ pub(super) fn show(
                 "Delete",
                 "Remove the section with its time on all tracks. The later sections move earlier.",
             ) {
-                actions.push(Action::Section(SectionEdit::Delete(index)));
+                actions.push(SongAction::Section(SectionEdit::Delete(index)).into());
             }
         });
     }

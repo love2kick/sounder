@@ -7,7 +7,7 @@ use sounder_engine::{GateState, TracePoint};
 
 use super::{Panel, SWITCH, WIDE_SWITCH};
 use crate::controller::level_history::HISTORY_SECONDS;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::label_font;
 use crate::gui::theme::Palette;
@@ -152,7 +152,7 @@ impl Panel<'_> {
                 && to != self.parts.values[index]
             {
                 let change = vec![(index, to)];
-                actions.push(Action::EditDevice(self.parts.id, "Set threshold", change));
+                actions.push(DeviceAction::Edit(self.parts.id, "Set threshold", change).into());
             }
         });
     }

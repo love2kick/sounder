@@ -14,7 +14,7 @@ use sounder_engine::DeviceKind;
 use sounder_model::DeviceModel;
 use sounder_ui::handle::GRIP;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{KNOB_SCALE, PanelKnobs, Parts};
 use super::picture::{self, Shown, Spot};
@@ -186,7 +186,7 @@ impl Panel<'_> {
                 let response = ui.add_sized(SWITCH, Button::selectable(is_on, name)).hint(hint);
                 let is_click = knobs.attach(ui, &response, detector, actions) && response.clicked();
                 if is_click && !is_on {
-                    actions.push(Action::EditDevice(self.parts.id, "Detector", vec![(detector, step)]));
+                    actions.push(DeviceAction::Edit(self.parts.id, "Detector", vec![(detector, step)]).into());
                 }
             }
             ui.add_space(6.0);
@@ -196,7 +196,7 @@ impl Panel<'_> {
             let response = ui.add_sized(WIDE_SWITCH, button).hint(hint);
             if knobs.attach(ui, &response, switch, actions) && response.clicked() {
                 let to = if is_on { 0.0 } else { 1.0 };
-                actions.push(Action::EditDevice(self.parts.id, name, vec![(switch, to)]));
+                actions.push(DeviceAction::Edit(self.parts.id, name, vec![(switch, to)]).into());
             }
             ui.add_space(6.0);
             self.parts.listen_button(ui, SWITCH, actions);

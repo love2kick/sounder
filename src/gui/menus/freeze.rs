@@ -4,7 +4,7 @@ use eframe::egui::{Button, Id, Ui};
 use sounder_engine::TrackId;
 
 use crate::controller::{Controller, RangeBounce, RenderMode};
-use crate::gui::actions::{Action, RoutingAction};
+use crate::gui::actions::{Action, RoutingAction, TrackAction};
 use crate::gui::info::Hint;
 
 /// Show the freeze items of a track: "Freeze to audio" (or "Back to MIDI"
@@ -51,7 +51,7 @@ pub fn freeze_items(ui: &mut Ui, controller: &Controller, id: TrackId, actions: 
         .hint("Freeze each MIDI track to audio, as one undo step")
         .clicked()
     {
-        actions.push(Action::FreezeAllMidi);
+        actions.push(TrackAction::FreezeAllMidi.into());
         ui.close();
     }
 }

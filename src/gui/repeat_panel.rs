@@ -15,7 +15,7 @@ use sounder_dsp::{Playback, RepeatState};
 use sounder_model::DeviceModel;
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::{history_picture, large_view, picture};
@@ -244,7 +244,7 @@ impl Panel<'_> {
         let parts = &self.parts;
         if keys.enter {
             let to = if self.is_on(HOLD) { 0.0 } else { 1.0 };
-            actions.push(Action::EditDevice(parts.id, "Hold", vec![(HOLD, to)]));
+            actions.push(DeviceAction::Edit(parts.id, "Hold", vec![(HOLD, to)]).into());
         }
         let chance = if keys.fine { 0.01 } else { 0.05 };
         for (index, change) in [(GRID, -along), (GATE, up), (CHANCE, page * chance)] {

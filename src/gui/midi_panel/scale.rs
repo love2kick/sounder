@@ -8,7 +8,7 @@ use sounder_ui::handle::GRIP;
 use sounder_ui::widgets::dim_color;
 
 use super::{BUTTON_HEIGHT, Kind, Live, hover_in, label};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::lfo_panel::{self, step_menu};
 use crate::gui::lfo_picture::{self, Drag, LfoHandle};
@@ -97,7 +97,11 @@ impl<'a> Panel<'a> {
         let mut changes = self.own_keys();
         let degree = (key + 12 - self.root()) % 12;
         changes[degree].1 = 1.0 - changes[degree].1;
-        Action::EditDevice(self.parts.id, "Change scale key", changes)
+        Action::Device(DeviceAction::Edit(
+            self.parts.id,
+            "Change scale key",
+            changes,
+        ))
     }
 
     /// Tell if a key of the picture sounds in any octave: going in, and coming out.
@@ -115,7 +119,7 @@ impl<'a> Panel<'a> {
     fn menu(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let own = "Edit as own keys";
         let action = (self.parts.values[KEYS] < 0.5)
-            .then(|| Action::EditDevice(self.parts.id, own, self.own_keys()));
+            .then(|| Action::Device(DeviceAction::Edit(self.parts.id, own, self.own_keys())));
         menu_item(ui, own, action, actions);
         let all = |on: f32| {
             (0..12)

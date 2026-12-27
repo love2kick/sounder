@@ -25,7 +25,7 @@ use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_model::automation::shape;
 use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget, Envelope, MAX_CURVE};
 
-use super::actions::Action;
+use super::actions::{Action, AutomationAction};
 use crate::controller::{AutomationShape, ScaleFrom, ShapeEdit, ValueScale};
 use crate::gui::info::Hint;
 
@@ -108,7 +108,9 @@ impl LaneState {
     /// Give the remove action of the selected points, and clear the selection.
     pub fn take_delete(&mut self) -> Option<Action> {
         let (owner, target, indexes) = self.selection.take()?;
-        (!indexes.is_empty()).then_some(Action::RemoveAutomationPoints(owner, target, indexes))
+        (!indexes.is_empty()).then_some(Action::Automation(AutomationAction::RemovePoints(
+            owner, target, indexes,
+        )))
     }
 
     /// Tell if a drag changes a time: then the view scrolls at its edges.
@@ -519,12 +521,12 @@ fn lane_background(
     if background.double_clicked()
         && let Some(pointer) = pointer
     {
-        actions.push(Action::AddAutomationPoint(
+        actions.push(Action::Automation(AutomationAction::AddPoint(
             owner,
             target,
             snap(axis.tick_of(pointer.x)),
             value_at_y(rect, scale, pointer.y),
-        ));
+        )));
     }
     if background.clicked() && !modifiers.ctrl {
         state.clear();
@@ -594,10 +596,10 @@ fn lane_background(
     {
         match drag {
             LaneDrag::Draw { points } => {
-                actions.push(Action::DrawAutomation(owner, target, points));
+                actions.push(AutomationAction::Draw(owner, target, points).into());
             }
             LaneDrag::Curve { index, curve } => {
-                actions.push(Action::SetAutomationCurve(owner, target, index, curve));
+                actions.push(AutomationAction::SetCurve(owner, target, index, curve).into());
             }
             LaneDrag::Band { from, to } => {
                 let (low, high) = (from.min(to), from.max(to));
@@ -676,7 +678,7 @@ fn lane_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions: &
                 cycle: quarter,
                 values: None,
             };
-            actions.push(Action::AutomationShape(owner, target, edit));
+            actions.push(AutomationAction::WriteShape(owner, target, edit).into());
             ui.close();
         }
         item.hint(hint).why(format!(
@@ -709,7 +711,7 @@ fn lane_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions: &
                         cycle,
                         values: None,
                     };
-                    actions.push(Action::AutomationShape(owner, target, edit));
+                    actions.push(AutomationAction::WriteShape(owner, target, edit).into());
                     ui.close();
                 }
             }
@@ -755,9 +757,9 @@ fn points_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions:
                 if ui.button(text).clicked() {
                     let from = state.scale_from;
                     let indexes = indexes.clone();
-                    actions.push(Action::ScaleAutomationPoints(
+                    actions.push(Action::Automation(AutomationAction::ScalePoints(
                         owner, target, indexes, factor, from,
-                    ));
+                    )));
                     ui.close();
                 }
             }
@@ -776,9 +778,9 @@ fn points_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions:
                     // The indexes and the range do not fit the new points.
                     state.clear();
                     let indexes = indexes.clone();
-                    actions.push(Action::StretchAutomationPoints(
+                    actions.push(Action::Automation(AutomationAction::StretchPoints(
                         owner, target, indexes, factor,
-                    ));
+                    )));
                     ui.close();
                 }
             }
@@ -892,26 +894,26 @@ fn lane_point(
             })
     {
         if indexes.len() == 1 {
-            actions.push(Action::MoveAutomationPoint(
+            actions.push(Action::Automation(AutomationAction::MovePoint(
                 owner,
                 target,
                 index,
                 (point.tick + to.0 - from.0).max(0.0),
                 point.value + to.1 - from.1,
-            ));
+            )));
         } else {
-            actions.push(Action::MoveAutomationPoints(
+            actions.push(Action::Automation(AutomationAction::MovePoints(
                 owner,
                 target,
                 indexes,
                 to.0 - from.0,
                 to.1 - from.1,
-            ));
+            )));
         }
         state.selection = None;
     }
     if response.double_clicked() {
-        actions.push(Action::RemoveAutomationPoint(owner, target, index));
+        actions.push(AutomationAction::RemovePoint(owner, target, index).into());
     }
     let has_next = index + 1 < lane.points.len() && !scale.holds();
     response.context_menu(|ui| {
@@ -924,10 +926,10 @@ fn lane_point(
             // `-0.95`.
             let slider = sounder_ui::cell::slider_box(ui, slider, 5);
             if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-                actions.push(Action::SetAutomationCurve(owner, target, index, curve));
+                actions.push(AutomationAction::SetCurve(owner, target, index, curve).into());
             }
             if ui.button("Straight line").clicked() {
-                actions.push(Action::SetAutomationCurve(owner, target, index, 0.0));
+                actions.push(AutomationAction::SetCurve(owner, target, index, 0.0).into());
                 ui.close();
             }
         }
@@ -935,7 +937,7 @@ fn lane_point(
         lane_menu(ui, lane, state, actions);
         ui.separator();
         if ui.button("Delete point").clicked() {
-            actions.push(Action::RemoveAutomationPoint(owner, target, index));
+            actions.push(AutomationAction::RemovePoint(owner, target, index).into());
             ui.close();
         }
     });

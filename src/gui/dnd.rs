@@ -20,7 +20,7 @@ use eframe::egui::{
 
 use sounder_model::ChainRef;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction, SoundAction};
 use super::browser::BrowserDrag;
 use super::devices::DeviceDrag;
 use crate::controller::{Controller, DropPlan, Place};
@@ -116,7 +116,7 @@ pub fn item_target(
     });
     match take::<BrowserDrag>(response) {
         Some(drag) => {
-            actions.push(Action::UseItem(drag.0.clone(), place));
+            actions.push(SoundAction::Use(drag.0.clone(), place).into());
             true
         }
         None => false,
@@ -141,12 +141,15 @@ pub fn device_target(
     });
     match take::<DeviceDrag>(response) {
         Some(drag) => {
-            actions.push(Action::MoveDeviceToChain {
-                device: drag.0,
-                chain,
-                position,
-                copy,
-            });
+            actions.push(
+                DeviceAction::MoveToChain {
+                    device: drag.0,
+                    chain,
+                    position,
+                    copy,
+                }
+                .into(),
+            );
             true
         }
         None => false,

@@ -6,6 +6,7 @@ use super::add_instrument::{bus_window, instrument_at, name_at, order};
 use super::mixer::Window;
 use super::*;
 use crate::controller::NewTrack;
+use crate::gui::actions::HistoryAction;
 use crate::settings::Settings;
 
 const VIEWS: [View; 3] = [View::Session, View::Arrangement, View::Mixer];
@@ -283,11 +284,11 @@ fn the_text_of_undo_fits_the_step() {
         c.add_scene(name);
     }
     let mut text = |action| actions::step_history(&mut c, &action).unwrap();
-    let steps = text(Action::StepHistory(-2)).unwrap();
+    let steps = text(HistoryAction::Step(-2)).unwrap();
     assert_eq!(steps, "Undo: 2 steps. Ctrl+Shift+Z does them again.");
-    let steps = text(Action::StepHistory(1)).unwrap();
+    let steps = text(HistoryAction::Step(1)).unwrap();
     assert_eq!(steps, "Redo: Add scene. Ctrl+Z takes it back.");
-    assert_eq!(text(Action::StepHistory(0)), None);
+    assert_eq!(text(HistoryAction::Step(0)), None);
     let request = crate::controller::TryRequest {
         sound: TrySound::Default,
         place: Place::NewTrack,
@@ -296,7 +297,7 @@ fn the_text_of_undo_fits_the_step() {
         chord: false,
     };
     c.try_sound(request).unwrap();
-    let text = actions::step_history(&mut c, &Action::Undo).unwrap();
+    let text = actions::step_history(&mut c, &HistoryAction::Undo).unwrap();
     let text = text.unwrap();
     assert!(
         text.starts_with("Undo: ") && !text.contains("Ctrl"),

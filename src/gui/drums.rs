@@ -19,7 +19,9 @@ use sounder_model::{
 };
 use sounder_ui::{cell, wheel};
 
-use super::actions::Action;
+use super::actions::{
+    Action, BrowserAction, DialogAction, InstrumentAction, MidiClipAction, SampleAction,
+};
 use super::mixer::cut_text;
 use super::theme::{Palette, on_color};
 use super::track_controls::{MUTE_COLOR, SOLO_COLOR};
@@ -316,14 +318,14 @@ pub fn kit_tools(ui: &mut Ui, controller: &Controller, track: TrackId, actions: 
         .hint("Load the samples and the settings of all pads from a kit file")
         .clicked()
     {
-        actions.push(Action::OpenKitDialog(track, false));
+        actions.push(DialogAction::Kit(track, false).into());
     }
     if ui
         .button(KIT_BUTTONS[1])
         .hint("Save the samples and the settings of all pads to a kit file")
         .clicked()
     {
-        actions.push(Action::OpenKitDialog(track, true));
+        actions.push(DialogAction::Kit(track, true).into());
     }
     let lone = controller.note_without_pad(track);
     if let Some((_, left)) = lone {
@@ -476,9 +478,9 @@ fn pads(
                             (y, i.modifiers.shift)
                         });
                         let velocity = pad_velocity(rect, y, shift);
-                        actions.push(Action::PreviewPad(track, pad, velocity));
+                        actions.push(SampleAction::PreviewPad(track, pad, velocity).into());
                     }
-                    Some(false) => actions.push(Action::PreviewPad(track, pad, 0)),
+                    Some(false) => actions.push(SampleAction::PreviewPad(track, pad, 0).into()),
                     None => {}
                 }
                 let chain = sounder_model::ChainRef::Pad(track, pad);
@@ -593,7 +595,7 @@ fn mute_items(
         .hint("The notes of this pad are silent, also in exports")
         .changed()
     {
-        actions.push(Action::PadMute(track, pad, mute));
+        actions.push(SampleAction::PadMute(track, pad, mute).into());
         ui.close();
     }
     if ui
@@ -601,11 +603,11 @@ fn mute_items(
         .hint("Only the pads with a solo play, also in exports")
         .changed()
     {
-        actions.push(Action::PadSolo(track, pad, solo));
+        actions.push(SampleAction::PadSolo(track, pad, solo).into());
         ui.close();
     }
     if mutes.any() && ui.button("Clear all mutes and solos").clicked() {
-        actions.push(Action::ClearPadMutes(track));
+        actions.push(SampleAction::ClearPadMutes(track).into());
         ui.close();
     }
     ui.separator();
@@ -624,11 +626,11 @@ fn pad_menu(
     let mutes = PadMutes::of(&instrument.params);
     mute_items(ui, (track, pad), &mutes, actions);
     if ui.button("Load sample…").clicked() {
-        actions.push(Action::OpenSampleDialog(track, pad));
+        actions.push(DialogAction::Sample(track, pad).into());
         ui.close();
     }
     if instrument.sample(pad).is_some() && ui.button("Clear sample").clicked() {
-        actions.push(Action::ClearSample(track, pad));
+        actions.push(SampleAction::Clear(track, pad).into());
         ui.close();
     }
     if ui
@@ -637,7 +639,7 @@ fn pad_menu(
         .clicked()
     {
         let name = controller.chain_name(ChainRef::Pad(track, pad));
-        actions.push(Action::HotSwap(Place::Pad(track, pad), name));
+        actions.push(BrowserAction::HotSwap(Place::Pad(track, pad), name).into());
         ui.close();
     }
     ui.separator();
@@ -648,7 +650,7 @@ fn pad_menu(
     if let Some(from) = clipboard
         && ui.button("Paste pad").clicked()
     {
-        actions.push(Action::CopyPad(from, (track, pad)));
+        actions.push(SampleAction::CopyPad(from, (track, pad)).into());
         ui.close();
     }
     ui.separator();
@@ -657,7 +659,7 @@ fn pad_menu(
         for (index, name) in VOICE_NAMES.iter().enumerate() {
             let value = index as f32;
             if ui.selectable_label(current == Some(value), *name).clicked() {
-                actions.push(Action::InstrumentParam(track, pad_param(pad, VOICE), value));
+                actions.push(InstrumentAction::Param(track, pad_param(pad, VOICE), value).into());
                 ui.close();
             }
         }
@@ -788,7 +790,18 @@ struct Pattern<'a> {
 impl Pattern<'_> {
     /// Make the action that sets new notes with the same length and settings.
     fn set(&self, notes: Vec<Note>, label: &'static str) -> Action {
-        Action::SetSteps(self.clip, notes, self.length, self.settings.clone(), label)
+        self.replace(notes, self.length, self.settings.clone(), label)
+    }
+
+    /// Make the action that sets new notes, a new length and new settings.
+    fn replace(
+        &self,
+        notes: Vec<Note>,
+        length: f64,
+        settings: StepSettings,
+        label: &'static str,
+    ) -> Action {
+        MidiClipAction::SetSteps(self.clip, notes, length, settings, label).into()
     }
 
     /// Make the action that gives the pattern `count` steps. The steps after
@@ -802,7 +815,7 @@ impl Pattern<'_> {
             &self.settings,
             new_length,
         );
-        Action::SetSteps(self.clip, notes, new_length, self.settings.clone(), label)
+        self.replace(notes, new_length, self.settings.clone(), label)
     }
 
     /// Make the action that writes the row of `pitch`.
@@ -1171,7 +1184,7 @@ fn repeat_button(
         .clicked()
     {
         let rate = (!on).then_some(pattern.settings.step);
-        actions.push(Action::NoteRepeat(pattern.track, rate));
+        actions.push(SampleAction::NoteRepeat(pattern.track, rate).into());
     }
 }
 
@@ -1207,13 +1220,7 @@ fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) -> u8 
                         let new_length = pattern.count as f64 * new.step;
                         let notes =
                             settings.convert(notes, &pattern.pitches, length, &new, new_length);
-                        actions.push(Action::SetSteps(
-                            pattern.clip,
-                            notes,
-                            new_length,
-                            new,
-                            "Step length",
-                        ));
+                        actions.push(pattern.replace(notes, new_length, new, "Step length"));
                     }
                 }
             });
@@ -1249,7 +1256,7 @@ fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) -> u8 
                     ..settings.clone()
                 };
                 let notes = settings.convert(notes, &pattern.pitches, length, &new, length);
-                actions.push(Action::SetSteps(pattern.clip, notes, length, new, "Swing"));
+                actions.push(pattern.replace(notes, length, new, "Swing"));
             }
         }
         ui.label("Velocity");
@@ -1456,13 +1463,7 @@ fn pattern_menu(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
             pitch: pattern.pitches[pad],
             ..note
         }));
-        actions.push(Action::SetSteps(
-            pattern.clip,
-            new,
-            copy.length,
-            copy.settings,
-            "Paste pattern",
-        ));
+        actions.push(pattern.replace(new, copy.length, copy.settings, "Paste pattern"));
         ui.close();
     }
     if ui.button("Clear pattern").clicked() {
@@ -1660,10 +1661,10 @@ fn step_row(
                 *selected = pad;
                 let shift = ui.input(|i| i.modifiers.shift);
                 let velocity = if shift { 127 } else { CLICK_VELOCITY };
-                actions.push(Action::PreviewPad(track, pad, velocity));
+                actions.push(SampleAction::PreviewPad(track, pad, velocity).into());
             }
             // The release ends the note: with note repeat on, the pad repeats until then (D85).
-            Some(false) => actions.push(Action::PreviewPad(track, pad, 0)),
+            Some(false) => actions.push(SampleAction::PreviewPad(track, pad, 0).into()),
             None => {}
         }
         ui.data_mut(|d| d.insert_temp(held_id, held));
@@ -1681,13 +1682,7 @@ fn step_row(
             let mut new = settings.clone();
             new.set_row_length(pitch, new_row, pattern.count);
             let notes = settings.convert(pattern.midi.notes(), &[pitch], length, &new, length);
-            actions.push(Action::SetSteps(
-                pattern.clip,
-                notes,
-                length,
-                new,
-                "Row length",
-            ));
+            actions.push(pattern.replace(notes, length, new, "Row length"));
         }
         ui.spacing_mut().item_spacing.x = 0.0;
         // The cells read only the notes of their row: a long clip has many notes.
@@ -1707,8 +1702,8 @@ fn step_row(
             if let Some(velocity) = set.filter(|_| view.play_steps) {
                 // A step click is short: the release follows at once, so a
                 // note repeat stops after its first hit (D85).
-                actions.push(Action::PreviewPad(track, pad, velocity));
-                actions.push(Action::PreviewPad(track, pad, 0));
+                actions.push(SampleAction::PreviewPad(track, pad, velocity).into());
+                actions.push(SampleAction::PreviewPad(track, pad, 0).into());
             }
         }
         // The room for the step count handle.

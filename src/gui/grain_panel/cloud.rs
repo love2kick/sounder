@@ -10,7 +10,7 @@ use sounder_ui::graphs::{TimeAxes, fill_between};
 use sounder_ui::handle::GRIP;
 
 use super::Panel;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::picture::{self, Spot};
 use crate::gui::{small_mono, time_grid};
@@ -208,7 +208,7 @@ impl Panel<'_> {
                 changes.push((PITCH, parts.infos[PITCH].clamp(to)));
             }
             if !changes.is_empty() {
-                actions.push(Action::DeviceParams(parts.id, changes));
+                actions.push(DeviceAction::Params(parts.id, changes).into());
             }
         }
         self.turn_feedback(ui, &shown.response, actions);
@@ -262,7 +262,7 @@ impl Panel<'_> {
                 changes.push((RANDOM_PITCH, parts.infos[RANDOM_PITCH].clamp(value)));
             }
             if !changes.is_empty() {
-                actions.push(Action::DeviceParams(parts.id, changes));
+                actions.push(DeviceAction::Params(parts.id, changes).into());
             }
         }
         self.turn_feedback(ui, &shown.response, actions);

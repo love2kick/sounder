@@ -21,7 +21,6 @@ use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
 use sounder_model::{AutomationTarget, ClipId};
 use sounder_modkit::Source;
 
-use super::actions::Action;
 use super::app::{DialogTarget, WHATS_NEW, WHATS_NEW_SHORT, whats_new_title, window_id};
 use super::sound_chooser::SoundGoal;
 use super::*;

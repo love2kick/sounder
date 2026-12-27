@@ -24,7 +24,7 @@ use eframe::egui::{
 use sounder_engine::{InstrumentKind, TrackId};
 use sounder_plugin::Owner;
 
-use super::actions::Action;
+use super::actions::{Action, SoundAction, TrackAction, WindowAction};
 use super::chooser::{self, Keys};
 use super::info::Hint;
 use super::label_font;
@@ -388,16 +388,16 @@ impl SoundGoal {
             Self::Replace(track) => Some(track),
         };
         match choice {
-            Choice::Default => Action::AddDefaultMidiTrack(after),
-            Choice::FactoryDefault => Action::DefaultMidiTrack(None),
-            Choice::NoInstrument => Action::AddTrack(NewTrack::Midi(None), after),
+            Choice::Default => Action::Track(TrackAction::AddDefaultMidi(after)),
+            Choice::FactoryDefault => Action::Window(WindowAction::DefaultMidiTrack(None)),
+            Choice::NoInstrument => Action::Track(TrackAction::Add(NewTrack::Midi(None), after)),
             Choice::Item(item) => {
                 let place = match self {
                     Self::Add(None) => Place::NewTrack,
                     Self::Add(Some(track)) => Place::After(track),
                     Self::Replace(track) => Place::Replace(Owner::Instrument(track)),
                 };
-                Action::UseItem(item, place)
+                Action::Sound(SoundAction::Use(item, place))
             }
         }
     }
@@ -517,7 +517,7 @@ impl Open {
         self.chosen = Some(Chosen::Runs);
         match pick {
             Pick::Try(request) => {
-                actions.push(Action::TrySound(request));
+                actions.push(SoundAction::Try(request).into());
                 self.chosen = Some(Chosen::Tries);
             }
             // The list changes, the window stays.
@@ -526,11 +526,11 @@ impl Open {
                 self.chosen = None;
             }
             Pick::Take(choice) if self.tried.is_some() && choice.sound() == self.tried => {
-                actions.push(Action::KeepTry);
+                actions.push(SoundAction::KeepTry.into());
             }
             Pick::Take(choice) => {
                 if self.tried.is_some() {
-                    actions.push(Action::DropTry);
+                    actions.push(SoundAction::DropTry.into());
                 }
                 actions.push(self.goal.action(choice));
             }

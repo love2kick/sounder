@@ -21,7 +21,7 @@ use sounder_engine::TrackId;
 use sounder_model::{ChainRef, InstrumentModel};
 use sounder_ui::knob::{KNOB_CELL, KnobStyle};
 
-use super::super::actions::Action;
+use super::super::actions::{Action, DialogAction, InstrumentAction, SampleAction};
 use super::super::params::{self, Knobs, ParamTarget, Section};
 use super::super::theme::Palette;
 use super::super::track_controls::{MUTE_COLOR, SOLO_COLOR};
@@ -222,7 +222,9 @@ pub(super) fn show(
         .collect();
     let target = ParamTarget {
         learn: |local| Some(LearnTarget::Instrument(track, index_of(local))),
-        action: |local, value| Action::InstrumentParam(track, index_of(local), value),
+        action: |local, value| {
+            Action::Instrument(InstrumentAction::Param(track, index_of(local), value))
+        },
         favorites_of: None,
         favorites: Vec::new(),
         mapping: None,
@@ -482,8 +484,8 @@ impl Editor<'_> {
         // The release belongs to the pad of the press.
         let key = held.unwrap_or(pad);
         match super::press_or_release(ui, &play, key, &mut held) {
-            Some(true) => actions.push(Action::PreviewPad(track, key, VELOCITY)),
-            Some(false) => actions.push(Action::PreviewPad(track, key, 0)),
+            Some(true) => actions.push(SampleAction::PreviewPad(track, key, VELOCITY).into()),
+            Some(false) => actions.push(SampleAction::PreviewPad(track, key, 0).into()),
             None => {}
         }
         ui.data_mut(|d| d.insert_temp(held_id, held));
@@ -519,14 +521,14 @@ impl Editor<'_> {
             .hint("Mute: the notes of this pad are silent, also in exports. The picture stays")
             .clicked()
         {
-            actions.push(Action::PadMute(track, pad, !muted));
+            actions.push(SampleAction::PadMute(track, pad, !muted).into());
         }
         if ui
             .add(switch("S", soloed, SOLO_COLOR))
             .hint("Solo: only the pads with a solo play, also in exports. The picture stays")
             .clicked()
         {
-            actions.push(Action::PadSolo(track, pad, !soloed));
+            actions.push(SampleAction::PadSolo(track, pad, !soloed).into());
         }
         // Without a picture the button is in its place.
         if !self.button_in_picture()
@@ -535,7 +537,7 @@ impl Editor<'_> {
                 .hint("Load an audio file into this pad. The pad then plays it")
                 .clicked()
         {
-            actions.push(Action::OpenSampleDialog(track, pad));
+            actions.push(DialogAction::Sample(track, pad).into());
         }
     }
 
@@ -617,7 +619,7 @@ impl Editor<'_> {
         // The handles are over the lines and take the pointer before the pictures.
         if let Some((handles, length)) = shaping {
             handles.show(ui, &painter, &plot, length, |param, value| {
-                actions.push(Action::InstrumentParam(track, pad_param(pad, param), value));
+                actions.push(InstrumentAction::Param(track, pad_param(pad, param), value).into());
             });
         }
     }
@@ -635,7 +637,7 @@ impl Editor<'_> {
             .hint("Load an audio file into this pad")
             .clicked()
         {
-            actions.push(Action::OpenSampleDialog(self.track, self.pad));
+            actions.push(DialogAction::Sample(self.track, self.pad).into());
         }
     }
 

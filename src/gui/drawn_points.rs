@@ -10,7 +10,7 @@ use sounder_dsp::LfoShape;
 use sounder_dsp::effects::drawn_points::{DRAWN, DrawnParams};
 use sounder_dsp::effects::drawn_shape::MAX_POINTS;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::lfo_panel::{self, off_button};
 use super::lfo_picture::Axes;
@@ -222,7 +222,7 @@ impl<'a> Drawing<'a> {
                 (place, time),
                 (place + 1, level),
             ];
-            actions.push(Action::EditDevice(self.parts.id, "Add point", changes));
+            actions.push(DeviceAction::Edit(self.parts.id, "Add point", changes).into());
         }
     }
 
@@ -234,7 +234,11 @@ impl<'a> Drawing<'a> {
         let mut points = self.points.clone();
         points.remove(n);
         let changes = self.params.point_changes(&points);
-        Some(Action::EditDevice(self.parts.id, "Remove point", changes))
+        Some(Action::Device(DeviceAction::Edit(
+            self.parts.id,
+            "Remove point",
+            changes,
+        )))
     }
 
     /// Give the action that makes points from the present shape, or `None` for a drawn or a
@@ -246,7 +250,11 @@ impl<'a> Drawing<'a> {
             return None;
         }
         let changes = self.params.draw(LfoShape::from_step(parts.values[shape]))?;
-        Some(Action::EditDevice(parts.id, "Draw this shape", changes))
+        Some(Action::Device(DeviceAction::Edit(
+            parts.id,
+            "Draw this shape",
+            changes,
+        )))
     }
 
     /// Give the action that brings the points of the start back.
@@ -347,7 +355,7 @@ impl<'a> Drawing<'a> {
                 let [time, level] = self.point_at(ui, places, to);
                 let changes = vec![(index, time), (index + 1, level)];
                 if point != [time, level] {
-                    actions.push(Action::DeviceParams(parts.id, changes));
+                    actions.push(DeviceAction::Params(parts.id, changes).into());
                 }
             }
             let text = format!("{} · {}", parts.text(index), parts.text(index + 1));

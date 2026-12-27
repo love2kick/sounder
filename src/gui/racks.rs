@@ -10,7 +10,9 @@ use sounder_model::{
     RackModel, RackOwner, Zone,
 };
 
-use super::actions::Action;
+use super::actions::{
+    Action, DeviceAction, DialogAction, InstrumentAction, RackAction, ShowAction,
+};
 use super::mod_kit::KitView;
 use super::params::{self, MacroSource, ParamTarget};
 use super::{automation_chooser, layouts, menus};
@@ -97,7 +99,7 @@ fn chain_list(
             ui.weak("");
             ui.end_row();
             for (index, chain) in rack.chains.iter().enumerate() {
-                let change = |change| Action::ChangeChain(owner, index, change);
+                let change = |change| Action::Rack(RackAction::ChangeChain(owner, index, change));
                 let name = ui
                     .selectable_label(*selected == index, &chain.name)
                     .hint("Click to show the devices of the chain. Right-click to rename it.");
@@ -173,7 +175,7 @@ fn chain_list(
                     .hint("Remove the chain and its devices")
                     .clicked()
                 {
-                    actions.push(Action::RemoveChain(owner, index));
+                    actions.push(RackAction::RemoveChain(owner, index).into());
                 }
                 ui.end_row();
             }
@@ -184,7 +186,7 @@ fn chain_list(
             .hint("Add a chain: all chains get the same input")
             .clicked()
     {
-        actions.push(Action::AddChain(owner));
+        actions.push(RackAction::AddChain(owner).into());
         *selected = rack.chains.len();
     }
 }
@@ -246,14 +248,14 @@ fn mappings(
                             | ui.add(DragValue::new(&mut max).speed(0.01).prefix("max "))
                                 .changed();
                         if changed {
-                            actions.push(Action::MacroRange(owner, index, min, max));
+                            actions.push(RackAction::MacroRange(owner, index, min, max).into());
                         }
                         if ui
                             .add(Button::new("✕").frame(false))
                             .hint("Remove the mapping")
                             .clicked()
                         {
-                            actions.push(Action::UnmapMacro(owner, index));
+                            actions.push(RackAction::UnmapMacro(owner, index).into());
                         }
                         ui.end_row();
                     }
@@ -307,12 +309,13 @@ fn chain_instrument(
                 ui.menu_button("Instrument", |ui| {
                     for kind in InstrumentKind::CHAIN {
                         if ui.button(crate::browser::instrument_name(kind)).clicked() {
-                            actions.push(Action::ChainInstrument(track, chain, Some(kind)));
+                            actions
+                                .push(RackAction::ChainInstrument(track, chain, Some(kind)).into());
                             ui.close();
                         }
                     }
                     if instrument.is_some() && ui.button("No instrument").clicked() {
-                        actions.push(Action::ChainInstrument(track, chain, None));
+                        actions.push(RackAction::ChainInstrument(track, chain, None).into());
                         ui.close();
                     }
                     ui.separator();
@@ -321,7 +324,7 @@ fn chain_instrument(
                         controller,
                         true,
                         "",
-                        |id| Action::ChainPlugin(track, chain, id),
+                        |id| Action::Rack(RackAction::ChainPlugin(track, chain, id)),
                         actions,
                     );
                 });
@@ -329,7 +332,7 @@ fn chain_instrument(
                     let owner = sounder_plugin::Owner::Chain(id);
                     super::devices::window_button(ui, controller, owner, actions);
                     if ui.button("Parameters…").clicked() {
-                        actions.push(Action::OpenPluginParams(owner));
+                        actions.push(ShowAction::PluginParams(owner).into());
                     }
                 }
                 if let Some(id) = instrument.and_then(|i| i.id.filter(|_| i.is_patch())) {
@@ -364,7 +367,9 @@ fn chain_instrument(
                 layouts::instrument_layout(instrument.kind),
                 &ParamTarget {
                     learn: |_| None,
-                    action: |index, value| Action::ChainInstrumentParam(track, chain, index, value),
+                    action: |index, value| {
+                        Action::Rack(RackAction::ChainInstrumentParam(track, chain, index, value))
+                    },
                     favorites_of: None,
                     favorites: Vec::new(),
                     mapping: Some((
@@ -412,7 +417,7 @@ fn chain_sample_row(
             None => ui.weak("No sample"),
         };
         if ui.button("Load sample…").clicked() {
-            actions.push(Action::OpenChainSampleDialog(track, chain));
+            actions.push(DialogAction::ChainSample(track, chain).into());
         }
     });
 }
@@ -464,11 +469,11 @@ fn macro_row(
                 change += sounder_ui::knob::drag_delta(&response, fine);
             }
             if response.double_clicked() {
-                actions.push(Action::InstrumentParam(track, index, 0.0));
+                actions.push(InstrumentAction::Param(track, index, 0.0).into());
             } else if change != 0.0 {
                 let next = (value + change).clamp(0.0, 1.0);
                 if next != value {
-                    actions.push(Action::InstrumentParam(track, index, next));
+                    actions.push(InstrumentAction::Param(track, index, next).into());
                 }
             }
         }
@@ -497,7 +502,7 @@ fn macro_names(ui: &mut Ui, owner: RackOwner, rack: &RackModel, actions: &mut Ve
                     }
                     if response.lost_focus() {
                         ui.data_mut(|d| d.remove::<String>(id));
-                        actions.push(Action::RenameMacro(owner, index, text));
+                        actions.push(RackAction::RenameMacro(owner, index, text).into());
                     }
                     if index % 4 == 3 {
                         ui.end_row();
@@ -548,7 +553,7 @@ pub fn chain_boxes(
                 effects(ui, controller, chain, Some(position + 1), midi, actions);
             });
             if ui.button("Remove").clicked() {
-                actions.push(Action::RemoveDevice(device.id));
+                actions.push(DeviceAction::Remove(device.id).into());
                 ui.close();
             }
         });
@@ -608,11 +613,11 @@ fn effects(
     if midi {
         for kind in DeviceKind::MIDI_EFFECTS {
             if ui.button(kind.name()).clicked() {
-                actions.push(Action::InsertChainDevice(
+                actions.push(Action::Rack(RackAction::InsertDevice(
                     chain,
                     position,
                     crate::controller::DeviceChoice::Builtin(kind),
-                ));
+                )));
                 ui.close();
             }
         }
@@ -622,7 +627,7 @@ fn effects(
         ui,
         controller,
         false,
-        |choice| Action::InsertChainDevice(chain, position, choice),
+        |choice| Action::Rack(RackAction::InsertDevice(chain, position, choice)),
         actions,
     );
 }
@@ -635,6 +640,7 @@ mod tests {
 
     use super::*;
     use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+    use crate::gui::actions::WindowAction;
 
     /// AU-4: a macro of an instrument rack has the item "Add automation".
     #[test]
@@ -656,7 +662,9 @@ mod tests {
         let channel = sounder_engine::ChannelTarget::Track(track);
         assert_eq!(
             harness.state().as_slice(),
-            [Action::ShowAutomation(channel, target)]
+            [Action::Window(WindowAction::Show(ShowAction::Automation(
+                channel, target
+            )))]
         );
     }
 }

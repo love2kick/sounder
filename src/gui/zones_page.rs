@@ -19,7 +19,7 @@ use eframe::egui::{
 use sounder_core::zones::{MAX_GROUPS, ZoneDef, ZoneMap};
 use sounder_engine::TrackId;
 
-use super::actions::Action;
+use super::actions::{Action, DialogAction, SynthAction};
 use super::browser::BrowserDrag;
 use super::{dnd, zone_waves};
 use crate::browser::BrowserItem;
@@ -173,7 +173,7 @@ fn buttons(
             .hint("Import WAV files as zones: one file spans an octave around its root (a note name in the file name, else the key), more files get one key each from the key")
             .clicked()
         {
-            actions.push(Action::OpenZoneDialog(track, key));
+            actions.push(DialogAction::Zones(track, key).into());
         }
         ui.menu_button(RichText::new("Clip").small(), |ui| {
             let clips = controller.audio_clips();
@@ -182,7 +182,7 @@ fn buttons(
             }
             for (clip, clip_track, name) in clips {
                 if ui.button(format!("{name} (track {clip_track})")).clicked() {
-                    actions.push(Action::AddZoneClip(track, clip, key));
+                    actions.push(SynthAction::AddZoneClip(track, clip, key).into());
                     ui.close();
                 }
             }
@@ -195,7 +195,7 @@ fn buttons(
                 .hint("Remove all zones")
                 .clicked()
         {
-            actions.push(Action::SetZones(track, ZoneMap::default()));
+            actions.push(SynthAction::SetZones(track, ZoneMap::default()).into());
         }
     });
 }
@@ -389,7 +389,7 @@ fn zone_map(
     {
         let mut new = map.clone();
         new.zones[i] = zone;
-        actions.push(Action::SetZones(track, new));
+        actions.push(SynthAction::SetZones(track, new).into());
     }
     // A sample from the browser becomes a zone at the key under the pointer.
     dnd::target::<BrowserDrag>(ui, &response, |drag| match &drag.0 {
@@ -402,11 +402,11 @@ fn zone_map(
     if let Some(drag) = dnd::take::<BrowserDrag>(&response)
         && let BrowserItem::Sample(path) = &drag.0
     {
-        actions.push(Action::AddZoneFiles(
+        actions.push(Action::Synth(SynthAction::AddZoneFiles(
             track,
             vec![path.clone()],
             key.unwrap_or(DEFAULT_KEY),
-        ));
+        )));
     }
     response.hint("The zones with the waveforms of their samples: keys from left to right, velocity from the bottom up. Click a zone to select it. Drag its edges or the zone. Drop WAV files or browser samples here.");
     key
@@ -529,10 +529,10 @@ fn zone_fields(
     if remove {
         let mut new = map.clone();
         new.zones.remove(index);
-        actions.push(Action::SetZones(track, new));
+        actions.push(SynthAction::SetZones(track, new).into());
     } else if zone != before {
         let mut new = map.clone();
         new.zones[index] = zone;
-        actions.push(Action::SetZones(track, new));
+        actions.push(SynthAction::SetZones(track, new).into());
     }
 }

@@ -234,8 +234,10 @@ and no logic can stay, with its reason. Run them alone with
   font. The lint test `window_sources_keep_the_grid_rules`
   (`src/gui/layout_lint.rs`) and the window test
   `controls_keep_their_rects_while_values_change` check these rules.
-- Put new keyboard shortcuts in `src/gui/shortcuts.rs`, so the Help list
-  shows them.
+- Put new keyboard shortcuts in the tables of `src/gui/shortcuts/` (`global.rs`,
+  or `local.rs` for the keys of one view), so the Help list shows them.
+- Put a new action into the type of its subject in `src/gui/actions/`. An action that
+  only the window runs goes into `actions/window.rs`.
 - For a screenshot of the window, use `SOUNDER_SCREENSHOT` (the window saves
   its own content). Do not capture the X11 screen: other windows can be in
   the picture. The variables are in [docs/development.md](docs/development.md#checks).

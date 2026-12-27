@@ -15,7 +15,7 @@ use sounder_ui::analyzer::{Analyzer, FLOOR_DB};
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, MAX_HZ, MIN_HZ};
 use sounder_ui::handle::GRIP;
 
-use super::actions::Action;
+use super::actions::{Action, AnalyzerAction};
 use super::info::Hint;
 use super::lfo_panel::{button_row, step_menu};
 use super::lfo_picture::{self, Drag, LfoHandle};
@@ -119,7 +119,7 @@ impl Panel<'_> {
                 .hint("Stop the picture to look at it (Enter). The sound goes on")
                 .why("The analyzer has no sound now");
             if freeze.clicked() {
-                actions.push(Action::FreezeAnalyzer(!self.is_frozen()));
+                actions.push(AnalyzerAction::Freeze(!self.is_frozen()).into());
             }
             parts.large_button(ui);
         });
@@ -339,15 +339,20 @@ impl Panel<'_> {
         } else {
             "Freeze"
         };
-        let freeze = Action::FreezeAnalyzer(!self.is_frozen());
+        let freeze = Action::Analyzer(AnalyzerAction::Freeze(!self.is_frozen()));
         menu_item(ui, name, item(freeze), actions);
-        menu_item(ui, "Clear hold", item(Action::ClearHeldLevels), actions);
+        menu_item(
+            ui,
+            "Clear hold",
+            item(Action::Analyzer(AnalyzerAction::ClearHeldLevels)),
+            actions,
+        );
         ui.separator();
         let place = self.place();
-        let keep = Action::KeepCurve(Some(place));
+        let keep = Action::Analyzer(AnalyzerAction::KeepCurve(Some(place)));
         menu_item(ui, "Keep this curve", item(keep), actions);
         let kept = self.parts.controller.kept_curve();
-        let forget = kept.map(|_| Action::KeepCurve(None));
+        let forget = kept.map(|_| Action::Analyzer(AnalyzerAction::KeepCurve(None)));
         menu_item(ui, "Forget the kept curve", forget, actions);
         ui.separator();
         let all: Vec<usize> = (0..SPECTRUM_PARAMS.len()).collect();
@@ -372,7 +377,7 @@ impl Panel<'_> {
         let [along, up, page] = keys.steps;
         let (parts, fine) = (self.parts, if keys.fine { 0.1 } else { 1.0 });
         if keys.enter && self.analyzer.is_some() {
-            actions.push(Action::FreezeAnalyzer(!self.is_frozen()));
+            actions.push(AnalyzerAction::Freeze(!self.is_frozen()).into());
         }
         for (index, change) in [
             (TILT, along * 0.5 * fine),

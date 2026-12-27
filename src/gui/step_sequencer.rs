@@ -18,7 +18,7 @@ use sounder_engine::TrackId;
 use sounder_modkit::performer::{MAX_NOTE, MAX_STEPS};
 use sounder_modkit::{LaneDef, LaneMode, LaneSettings, ModPatch, Step};
 
-use super::actions::Action;
+use super::actions::{Action, InstrumentAction, SynthAction};
 use super::mod_colors;
 use crate::controller::Controller;
 use crate::controller::mods::ModOwner;
@@ -199,7 +199,7 @@ pub fn strip(
                 steps.resize(i + 1, Step::default());
             }
             steps[i] = step;
-            actions.push(Action::SetMods(owner, new));
+            actions.push(SynthAction::SetMods(owner, new).into());
         }
         toggle
     })
@@ -227,13 +227,10 @@ fn no_lane(ui: &mut Ui, owner: ModOwner, mods: &ModPatch, actions: &mut Vec<Acti
             },
             steps: vec![Step::note(0, 0.5, false, false); 16],
         });
-        actions.push(Action::SetMods(owner, new));
+        actions.push(SynthAction::SetMods(owner, new).into());
         if let ModOwner::Track(track) = owner {
-            actions.push(Action::InstrumentParam(
-                track,
-                sounder_mono::index::SEQUENCER,
-                1.0,
-            ));
+            actions
+                .push(InstrumentAction::Param(track, sounder_mono::index::SEQUENCER, 1.0).into());
         }
     }
 }
@@ -250,7 +247,7 @@ fn settings(
     let edit = |actions: &mut Vec<Action>, change: &dyn Fn(&mut LaneDef)| {
         let mut new = mods.clone();
         change(&mut new.lanes[index]);
-        actions.push(Action::SetMods(owner, new));
+        actions.push(SynthAction::SetMods(owner, new).into());
     };
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("Lane {}", index + 1)).small().strong());
@@ -360,7 +357,7 @@ fn steps(
             steps.resize(i + 1, Step::default());
         }
         steps[i] = step;
-        actions.push(Action::SetMods(owner, new));
+        actions.push(SynthAction::SetMods(owner, new).into());
     }
 }
 

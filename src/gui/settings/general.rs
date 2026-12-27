@@ -5,7 +5,7 @@ use eframe::egui::{ComboBox, Grid, Ui};
 
 use super::SettingsUi;
 use crate::gui::info::Hint;
-use crate::settings::{SIDE_BY_SIDE_WIDTH, StartWith};
+use crate::settings::{SIDE_BY_SIDE_WIDTH, Settings, StartWith};
 
 impl SettingsUi {
     /// Show the start project, the transport and the settings of the editors.
@@ -97,5 +97,19 @@ impl SettingsUi {
                 );
             ui.end_row();
         });
+    }
+
+    /// Put the default values of the tab from `new` into the draft.
+    pub(super) fn reset_general(&mut self, new: Settings) {
+        let draft = &mut self.draft;
+        draft.start_with = new.start_with;
+        draft.space_starts_at = new.space_starts_at;
+        draft.warp_new_loops = new.warp_new_loops;
+        draft.side_by_side = new.side_by_side;
+        draft.open_recorded_clip = new.open_recorded_clip;
+        draft.play_steps = new.play_steps;
+        draft.heard_marks = new.heard_marks;
+        draft.show_last_work = new.show_last_work;
+        draft.wheel_knobs = new.wheel_knobs;
     }
 }

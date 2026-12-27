@@ -15,7 +15,7 @@ use sounder_dsp::effects::vocoder::{
 use sounder_dsp::{BankLevels, SoundParts};
 use sounder_model::DeviceModel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::{history_picture, large_view, picture};
@@ -240,7 +240,7 @@ impl Panel<'_> {
                 } else if !has_some {
                     changes.push((CONSONANTS, START_CONSONANTS));
                 }
-                actions.push(Action::EditDevice(parts.id, "Consonants", changes));
+                actions.push(DeviceAction::Edit(parts.id, "Consonants", changes).into());
             }
         }
         ui.add_space(8.0);
@@ -276,7 +276,7 @@ impl Panel<'_> {
         let parts = &self.parts;
         if keys.enter {
             let to = if self.is_on(FREEZE) { 0.0 } else { 1.0 };
-            actions.push(Action::EditDevice(parts.id, "Freeze", vec![(FREEZE, to)]));
+            actions.push(DeviceAction::Edit(parts.id, "Freeze", vec![(FREEZE, to)]).into());
         }
         let (step, width) = if keys.fine { (0.1, 0.01) } else { (1.0, 0.05) };
         for (index, change) in [

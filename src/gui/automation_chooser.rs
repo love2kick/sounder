@@ -25,7 +25,7 @@ use sounder_engine::{ChannelTarget, model_params};
 use sounder_model::automation::lane;
 use sounder_model::{AutomationOwner, AutomationTarget, LearnTarget};
 
-use super::actions::Action;
+use super::actions::{Action, ShowAction, WindowAction};
 use super::chooser::{self, Keys};
 use super::info::Hint;
 use super::mixer::cut_text;
@@ -216,8 +216,13 @@ impl Open {
     /// Give the action of the choice `target`.
     fn action(&self, target: AutomationTarget) -> Action {
         match self.goal {
-            Goal::Lane => Action::ShowAutomation(self.channel, target),
-            Goal::Envelope(owner) => Action::ShowClipEnvelope(owner, target),
+            Goal::Lane => Action::Window(WindowAction::Show(ShowAction::Automation(
+                self.channel,
+                target,
+            ))),
+            Goal::Envelope(owner) => {
+                Action::Window(WindowAction::Show(ShowAction::ClipEnvelope(owner, target)))
+            }
         }
     }
 
@@ -708,7 +713,7 @@ pub fn menu_item(
                 )
             };
             if ui.button(text).hint(hint).clicked() {
-                actions.push(Action::ShowAutomation(channel, target));
+                actions.push(ShowAction::Automation(channel, target).into());
                 ui.close();
             }
         }

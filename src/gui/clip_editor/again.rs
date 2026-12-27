@@ -6,7 +6,7 @@ use sounder_model::{MidiClip, Note, humanize_notes, quantize_notes};
 use super::edits::{NoteEdit, edit_notes};
 use super::{ClipEditorUi, midi_tools, replace_notes};
 use crate::controller::{ClipRef, NoteTool};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, MidiClipAction};
 
 /// A command that changes the selected notes, or all notes of the clip, with its values.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,7 +92,7 @@ pub(super) fn run(
     if !state.selection.is_empty() {
         state.selection = changed;
     }
-    actions.push(Action::SetNotes(clip, notes, command.label().into()));
+    actions.push(MidiClipAction::SetNotes(clip, notes, command.label().into()).into());
     Some(count)
 }
 

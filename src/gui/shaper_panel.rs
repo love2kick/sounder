@@ -16,7 +16,7 @@ use sounder_dsp::{Playback, ReadHead};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::{history_picture, knob_link, large_view, picture};
@@ -252,7 +252,11 @@ impl Panel<'_> {
             (TIME_CURVE.repeats, repeats as f32),
         ]);
         let label = "Draw this pattern";
-        Some(Action::EditDevice(self.parts.id, label, changes))
+        Some(Action::Device(DeviceAction::Edit(
+            self.parts.id,
+            label,
+            changes,
+        )))
     }
 
     /// Show the lines, the grid and the repeats of a drawn curve, and the switch of the volume

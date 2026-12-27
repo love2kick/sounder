@@ -73,7 +73,9 @@ use sounder_model::{
     MidiArrangementClip, MidiClip, Note, Project, Quantization, SlotClip, TimelineContent,
 };
 
-use super::actions::Action;
+use super::actions::{
+    Action, AutomationAction, ClipAction, MidiAction, MidiClipAction, ShowAction, SlotAction,
+};
 use super::control_lane::{self, ControlDrag};
 use super::edge_scroll::{self, in_view, shown_part};
 use super::envelope::{self, LaneEdit, LaneState, TimeAxis};
@@ -1602,7 +1604,7 @@ fn header(
         if field.lost_focus() {
             state.name_edit = None;
             if name.trim() != current && !name.trim().is_empty() {
-                actions.push(Action::RenameClip(clip, name));
+                actions.push(ClipAction::Rename(clip, name).into());
             }
         }
         let color = controller.clip_color(clip);
@@ -1611,13 +1613,8 @@ fn header(
             super::menus::palette_color,
         );
         ui.menu_button(RichText::new("■").color(swatch), |ui| {
-            super::menus::color_items(
-                ui,
-                color,
-                "Color of the track",
-                |c| Action::ClipColor(clip, c),
-                actions,
-            );
+            let set = |color| Action::Clip(ClipAction::Color(clip, color));
+            super::menus::color_items(ui, color, "Color of the track", set, actions);
         })
         .response
         .hint("The clip color");
@@ -1683,7 +1680,7 @@ fn groove_menu(
         let amounts = midi.groove().map(|g| g.amounts).unwrap_or_default();
         for (index, groove) in controller.project().song().grooves.iter().enumerate() {
             if ui.button(&groove.name).clicked() {
-                actions.push(Action::LiveGroove(clip, Some(index), amounts));
+                actions.push(MidiClipAction::LiveGroove(clip, Some(index), amounts).into());
                 ui.close();
             }
         }
@@ -1691,7 +1688,7 @@ fn groove_menu(
             ui.weak("The groove pool is empty. Add a groove in the groove pool first.");
         }
         if midi.groove().is_some() && ui.button("No groove").clicked() {
-            actions.push(Action::LiveGroove(clip, None, amounts));
+            actions.push(MidiClipAction::LiveGroove(clip, None, amounts).into());
             ui.close();
         }
     })
@@ -1703,7 +1700,7 @@ fn groove_menu(
 /// repeats its content in its timeline length.
 fn loop_action(controller: &Controller, clip: ClipRef, looped: bool) -> Action {
     match clip {
-        ClipRef::Slot(track, scene) => Action::SlotLoop(track, scene, looped),
+        ClipRef::Slot(track, scene) => Action::Slot(SlotAction::Loop(track, scene, looped)),
         ClipRef::Timeline(id) => {
             let length = controller
                 .project()
@@ -1712,7 +1709,7 @@ fn loop_action(controller: &Controller, clip: ClipRef, looped: bool) -> Action {
                     TimelineContent::Midi(midi) => Some(midi.length),
                     TimelineContent::Audio(_) => None,
                 });
-            Action::ClipLoop(id, length.filter(|_| looped))
+            Action::Clip(ClipAction::Loop(id, length.filter(|_| looped)))
         }
     }
 }
@@ -1748,7 +1745,7 @@ fn length_field(
     });
     response.hint("The clip length in bars and beats, for example 2.0 or 1.3. Drag or type.");
     if let Some(beats) = new {
-        actions.push(Action::ClipLength(clip, beats.round().max(1.0) * beat));
+        actions.push(MidiClipAction::Length(clip, beats.round().max(1.0) * beat).into());
     }
 }
 
@@ -1788,7 +1785,7 @@ fn loop_start_field(
     response.hint("The loop start in bars and beats. The clip plays from 1.1 one time, then repeats from here.");
     if let Some(beats) = new {
         let start = (beats.round().max(0.0) * beat).min(midi.length() - 1.0);
-        actions.push(Action::MidiClipLoop(clip, start, midi.length()));
+        actions.push(MidiClipAction::Loop(clip, start, midi.length()).into());
     }
 }
 
@@ -1824,7 +1821,7 @@ fn launch_fields(
                     .selectable_label(mode == choice, choice.label())
                     .clicked()
                 {
-                    actions.push(Action::SlotMode(track, scene, choice));
+                    actions.push(SlotAction::Mode(track, scene, choice).into());
                 }
             }
         })
@@ -1847,7 +1844,7 @@ fn launch_fields(
                         quantization: choice,
                         ..launch
                     };
-                    actions.push(Action::SlotLaunch(track, scene, launch));
+                    actions.push(SlotAction::Launch(track, scene, launch).into());
                 }
             }
         })
@@ -1986,7 +1983,7 @@ fn ruler(
         && let (Some(start), Some(end)) = (state.loop_start_drag.take(), state.length_drag.take())
         && (start - midi.loop_start()).abs() > 1e-6
     {
-        actions.push(Action::MidiClipLoop(clip, start, end));
+        actions.push(MidiClipAction::Loop(clip, start, end).into());
     }
     if midi.looped {
         let response = ui
@@ -2003,7 +2000,7 @@ fn ruler(
             && let Some(start) = state.loop_start_drag.take()
             && (start - midi.loop_start()).abs() > 1e-6
         {
-            actions.push(Action::MidiClipLoop(clip, start, midi.length()));
+            actions.push(MidiClipAction::Loop(clip, start, midi.length()).into());
         }
     }
     let response = ui
@@ -2020,7 +2017,7 @@ fn ruler(
         && let Some(length) = state.length_drag.take()
         && (length - midi.length()).abs() > 1e-6
     {
-        actions.push(Action::ClipLength(clip, length));
+        actions.push(MidiClipAction::Length(clip, length).into());
     }
     let x = state.play.map(|play| axis.x_of(play));
     if let Some(x) = x.filter(|x| rect.x_range().contains(*x)) {
@@ -2107,7 +2104,7 @@ fn paint_notes(
         let mut notes = midi.notes().to_vec();
         notes.extend(painted.iter().copied());
         state.selection = painted;
-        actions.push(Action::SetNotes(clip, notes, "Draw notes".into()));
+        actions.push(MidiClipAction::SetNotes(clip, notes, "Draw notes".into()).into());
     }
 }
 
@@ -2555,7 +2552,7 @@ fn note_area(
             } else {
                 "Mute notes"
             };
-            actions.push(Action::SetNotes(clip, notes, label.into()));
+            actions.push(MidiClipAction::SetNotes(clip, notes, label.into()).into());
         } else if response.clicked() {
             state.insert = note.start;
             if shift {
@@ -2860,7 +2857,7 @@ fn finish_drag(
         }
     }
     state.selection = moved;
-    actions.push(Action::SetNotes(clip, notes, label.into()));
+    actions.push(MidiClipAction::SetNotes(clip, notes, label.into()).into());
 }
 
 /// Add a note to the clip and select it.
@@ -2878,7 +2875,7 @@ fn add_note(
     let mut notes = midi.notes().to_vec();
     notes.push(note);
     state.selection = vec![note];
-    actions.push(Action::SetNotes(clip, notes, "Add note".into()));
+    actions.push(MidiClipAction::SetNotes(clip, notes, "Add note".into()).into());
 }
 
 /// Remove one note from the clip.
@@ -2896,7 +2893,7 @@ fn remove_note(
         .copied()
         .collect();
     state.selection.retain(|n| n != note);
-    actions.push(Action::SetNotes(clip, notes, "Delete note".into()));
+    actions.push(MidiClipAction::SetNotes(clip, notes, "Delete note".into()).into());
 }
 
 /// Draw a rectangle with a dashed border: a note with a chance under 100 %.
@@ -3004,7 +3001,7 @@ fn playing_clip(
         )
         .clicked()
     {
-        actions.push(Action::SelectClip(playing));
+        actions.push(ShowAction::Clip(playing).into());
     }
 }
 
@@ -3127,10 +3124,10 @@ fn update_preview(
         return;
     }
     if let Some((track, pitch)) = state.preview.take() {
-        actions.push(Action::PreviewNote(track, pitch, 0));
+        actions.push(MidiAction::PreviewNote(track, pitch, 0).into());
     }
     if let Some((track, pitch)) = wanted {
-        actions.push(Action::PreviewNote(track, pitch, state.new_velocity));
+        actions.push(MidiAction::PreviewNote(track, pitch, state.new_velocity).into());
         state.preview = wanted;
     }
 }
@@ -3397,7 +3394,7 @@ fn value_lane(
                     *place = *new;
                 }
             }
-            actions.push(Action::SetNotes(clip, notes, field.name().into()));
+            actions.push(MidiClipAction::SetNotes(clip, notes, field.name().into()).into());
         }
     }
     response.hint_with(|| {
@@ -3617,7 +3614,7 @@ fn shortcuts(
         let moved = moved_notes(&state.selection, drag, midi.length());
         let notes = replace_notes(midi.notes(), &state.selection, &moved);
         state.selection = moved;
-        actions.push(Action::SetNotes(clip, notes, label.into()));
+        actions.push(MidiClipAction::SetNotes(clip, notes, label.into()).into());
     }
 }
 
@@ -3648,7 +3645,7 @@ fn paste(state: &mut ClipEditorUi, clip: ClipRef, midi: &MidiClip, actions: &mut
     let mut notes = midi.notes().to_vec();
     notes.extend(&pasted);
     state.selection = pasted;
-    actions.push(Action::SetNotes(clip, notes, "Paste notes".into()));
+    actions.push(MidiClipAction::SetNotes(clip, notes, "Paste notes".into()).into());
 }
 
 /// Give the notes as the clip `midi` stores them: without the notes after
@@ -3674,7 +3671,7 @@ fn delete_selection(
         .copied()
         .collect();
     state.selection.clear();
-    actions.push(Action::SetNotes(clip, notes, "Delete notes".into()));
+    actions.push(MidiClipAction::SetNotes(clip, notes, "Delete notes".into()).into());
 }
 
 /// Put a copy of the selected notes after the selection, on the grid.
@@ -3717,7 +3714,7 @@ fn duplicate_selection(
     let mut notes = midi.notes().to_vec();
     notes.extend(&copies);
     state.selection = copies;
-    actions.push(Action::SetNotes(clip, notes, "Duplicate notes".into()));
+    actions.push(MidiClipAction::SetNotes(clip, notes, "Duplicate notes".into()).into());
 }
 
 /// Show the clip envelopes of a slot or of a timeline clip: a button for the
@@ -3760,7 +3757,7 @@ fn clip_envelopes(
                     format!("{}: click to find another parameter of the track", info.name())
                 });
             if choose.clicked() {
-                actions.push(Action::ChooseClipEnvelope(owner, choose.rect));
+                actions.push(ShowAction::ChooseClipEnvelope(owner, choose.rect).into());
             }
             let has_points = envelope.is_some_and(|envelope| !envelope.is_empty());
             if ui
@@ -3769,7 +3766,7 @@ fn clip_envelopes(
                 .hint("Remove the points of this envelope")
                 .clicked()
             {
-                actions.push(Action::ClearAutomation(owner, Some(info.target)));
+                actions.push(AutomationAction::Clear(owner, Some(info.target)).into());
             }
             // D14: the value now, at the play position or without automation.
             let played = state

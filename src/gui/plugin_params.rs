@@ -10,7 +10,7 @@ use sounder_engine::{instrument_model_params, model_params};
 use sounder_model::LearnTarget;
 use sounder_plugin::Owner;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction, InstrumentAction, RackAction};
 use super::info::Hint;
 use crate::controller::Controller;
 
@@ -139,9 +139,11 @@ fn param_row(
         let dragged = slider.changed().then(|| info.from_normalized(position));
         if let Some(value) = turned.or(dragged) {
             actions.push(match owner {
-                Owner::Device(id) => Action::DeviceParam(id, index, value),
-                Owner::Instrument(track) => Action::InstrumentParam(track, index, value),
-                Owner::Chain(id) => Action::ChainPluginParam(id, index, value),
+                Owner::Device(id) => Action::Device(DeviceAction::Param(id, index, value)),
+                Owner::Instrument(track) => {
+                    Action::Instrument(InstrumentAction::Param(track, index, value))
+                }
+                Owner::Chain(id) => Action::Rack(RackAction::ChainPluginParam(id, index, value)),
             });
         }
         ui.weak(info.format(value));

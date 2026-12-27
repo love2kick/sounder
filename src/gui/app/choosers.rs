@@ -9,12 +9,12 @@ use super::selection::track_ids;
 use super::tabs_view::View;
 use crate::browser::BrowserItem;
 use crate::controller::{Controller, Place, TrySound, TryView};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, SoundAction};
 use crate::gui::sound_chooser::SoundGoal;
 
 impl SounderApp {
     /// Keep the sound that the person tries, and go on with its track like after
-    /// [`Action::UseItem`].
+    /// [`SoundAction::Use`].
     pub(super) fn keep_try(&mut self, controller: &mut Controller) {
         let Some(kept) = controller.keep_try() else {
             return;
@@ -69,7 +69,7 @@ impl SounderApp {
             None => false,
         };
         if lost {
-            actions.push(Action::DropTry);
+            actions.push(SoundAction::DropTry.into());
         }
     }
 

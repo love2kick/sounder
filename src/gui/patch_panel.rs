@@ -23,7 +23,7 @@ use sounder_patch::library::KNOBS;
 use sounder_patch::panel::{COLUMNS, Control, MAX_DISPLAYS, PanelItem, ROWS, Source, auto_panel};
 use sounder_patch::probe::{ProbeKey, Probes, probes};
 
-use super::actions::Action;
+use super::actions::{Action, SynthAction};
 use super::params::{Knobs, ParamTarget};
 use crate::controller::{Controller, LearnTarget, PatchOwner};
 use crate::gui::info::Hint;
@@ -70,7 +70,12 @@ fn change_panel(
         patch.panel = auto_panel(&patch);
     }
     change(&mut patch);
-    Action::SetPatch(owner, Box::new(patch), label.to_owned(), None)
+    Action::Synth(SynthAction::SetPatch(
+        owner,
+        Box::new(patch),
+        label.to_owned(),
+        None,
+    ))
 }
 
 /// The state of a drag in the panel editor, in the memory of the window.

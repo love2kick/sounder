@@ -7,7 +7,7 @@ use crate::browser::BrowserItem;
 use crate::browser::sort::SortOrder;
 use crate::browser::uses::Uses;
 use crate::controller::NoticeKind;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, BrowserAction, DeviceAction, RackAction};
 use crate::gui::info::Hint;
 use crate::settings::Settings;
 
@@ -56,7 +56,7 @@ fn menu(ui: &mut Ui, settings: &Settings, actions: &mut Vec<Action>) {
             for order in SortOrder::ALL {
                 let choice = ui.selectable_label(order == current, order.label());
                 if choice.hint(order.hint()).clicked() {
-                    actions.push(Action::SortBrowser(order));
+                    actions.push(BrowserAction::Sort(order).into());
                 }
             }
             ui.separator();
@@ -65,7 +65,7 @@ fn menu(ui: &mut Ui, settings: &Settings, actions: &mut Vec<Action>) {
                 ui.add_enabled(count > 0, eframe::egui::Button::new("Reset the use counts"));
             let hint = "Forget what you used most and last. \"Recent\" and the favorites stay";
             if reset.hint(hint).clicked() {
-                actions.push(Action::ResetBrowserUses);
+                actions.push(BrowserAction::ResetUses.into());
             }
         });
     let hint = format!("Sort the lists of the browser. Now: {}", current.hint());
@@ -78,9 +78,11 @@ fn menu(ui: &mut Ui, settings: &Settings, actions: &mut Vec<Action>) {
 /// A preset is not there: a click in the preset list of a synth only lets the user hear it.
 pub fn added_item(action: &Action) -> Option<BrowserItem> {
     match action {
-        Action::InsertDevice(_, _, choice)
-        | Action::ReplaceDevice(_, choice)
-        | Action::InsertChainDevice(_, _, choice) => Some(BrowserItem::Effect(choice.clone())),
+        Action::Device(DeviceAction::Insert(_, _, choice))
+        | Action::Device(DeviceAction::Replace(_, choice))
+        | Action::Rack(RackAction::InsertDevice(_, _, choice)) => {
+            Some(BrowserItem::Effect(choice.clone()))
+        }
         _ => None,
     }
 }
@@ -92,18 +94,15 @@ impl SounderApp {
         self.update_settings(move |s| s.add_recent(key.clone()));
     }
 
-    /// Run an action for the order of the browser.
-    pub(in crate::gui) fn change_browser_order(&mut self, action: Action) {
-        let uses = match action {
-            Action::SortBrowser(order) => {
-                self.update_settings(move |s| s.browser_sort = order);
-                // The same order again sorts with the counts of now.
-                self.browser.renew_order();
-                return;
-            }
-            Action::RestoreBrowserUses(uses) => uses,
-            _ => Uses::default(),
-        };
+    /// Sort the lists of the browser.
+    pub(in crate::gui) fn sort_browser(&mut self, order: SortOrder) {
+        self.update_settings(move |s| s.browser_sort = order);
+        // The same order again sorts with the counts of now.
+        self.browser.renew_order();
+    }
+
+    /// Replace the use counts of the browser. Tell with an "Undo" if they go away.
+    pub(in crate::gui) fn set_browser_uses(&mut self, uses: Uses) {
         let old = self.settings.saved().browser_uses.clone();
         let old = old.unwrap_or_default();
         self.update_settings(|s| s.browser_uses = Some(uses.clone()));

@@ -83,7 +83,10 @@ use repeat::{free_part, repeat_button, repeat_text};
 
 pub use record::{RecordPress, record_press};
 
-use super::actions::Action;
+use super::actions::{
+    Action, AskNameAction, DialogAction, MidiAction, SceneAction, SelectAction, ShowAction,
+    SlotAction, TransportAction,
+};
 use super::edge_scroll;
 use super::groups::{self, Order, Run, Runs};
 use super::mixer::TrackDrag;
@@ -381,7 +384,7 @@ impl SessionUi {
             && row < controller.project().scenes().len()
             && row != controller.selected_scene()
         {
-            actions.push(Action::SelectScene(row));
+            actions.push(SceneAction::Select(row).into());
         }
     }
 
@@ -509,7 +512,7 @@ pub fn show(
     if state.held != down_now
         && let Some((track, scene)) = state.held
     {
-        actions.push(Action::ReleaseSlot(track, scene));
+        actions.push(SlotAction::Release(track, scene).into());
         if state.empty_press == Some((track, scene)) {
             state.empty_release = Some(((track, scene), ui.input(|input| input.time)));
         }
@@ -567,7 +570,7 @@ fn recent_buttons(
                 .hint(format!("Open {}", path.display()))
                 .clicked()
             {
-                actions.push(Action::OpenRecentProject(path.clone()));
+                actions.push(ShowAction::RecentProject(path.clone()).into());
             }
         }
     });
@@ -836,7 +839,7 @@ fn grid(
                     }
                     frames.space(ui, column);
                     if stop_cell(ui, track.id).clicked() {
-                        actions.push(Action::StopClips(Some(track.id)));
+                        actions.push(SlotAction::StopClips(Some(track.id)).into());
                     }
                 }
                 ui.end_row();
@@ -926,7 +929,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
                         .selectable_value(&mut quantization, value, value.to_string())
                         .changed()
                     {
-                        actions.push(Action::Quantization(quantization));
+                        actions.push(TransportAction::LaunchQuantization(quantization).into());
                     }
                 }
             })
@@ -937,7 +940,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
             .hint("Stop the clips of all tracks at the next grid step. All tracks are silent then.")
             .clicked()
         {
-            actions.push(Action::StopClips(None));
+            actions.push(SlotAction::StopClips(None).into());
         }
         let off = controller.is_off_arrangement();
         let back = Button::new("Back to the Arrangement").selected(off);
@@ -947,7 +950,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
             .hint("Stop all clips of the grid and give all tracks back to the arrangement. If the transport plays, the song goes on from its position.")
             .clicked()
         {
-            actions.push(Action::BackToArrangement);
+            actions.push(TransportAction::BackToArrangement.into());
         }
         super::line_light::separator(ui);
         let recording = controller.is_arrangement_recording();
@@ -960,7 +963,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
             )
             .clicked()
         {
-            actions.push(Action::ArrangementRecord(!recording));
+            actions.push(TransportAction::ArrangementRecord(!recording).into());
         }
         super::line_light::separator(ui);
         if ui
@@ -968,7 +971,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
             .hint("Add a scene at the bottom (Ctrl+Shift+I)")
             .clicked()
         {
-            actions.push(Action::AddScene);
+            actions.push(SceneAction::Add.into());
         }
         if ui
             .button("Capture scene")
@@ -977,7 +980,7 @@ fn toolbar(ui: &mut Ui, controller: &Controller, state: &mut SessionUi, actions:
             )
             .clicked()
         {
-            actions.push(Action::CaptureScene);
+            actions.push(SceneAction::Capture.into());
         }
         ui.menu_button("Scene keys", |ui| scene_keys_menu(ui, controller, actions))
             .response
@@ -1026,13 +1029,13 @@ pub(super) fn learn_items(
         text.to_owned()
     };
     if ui.button(text).clicked() {
-        actions.push(Action::Learn(target));
+        actions.push(MidiAction::Learn(target).into());
         ui.close();
     }
     if controller.learned().iter().any(|(_, t)| *t == target)
         && ui.button("Remove the MIDI connection").clicked()
     {
-        actions.push(Action::ForgetLearn(target));
+        actions.push(MidiAction::ForgetLearn(target).into());
         ui.close();
     }
     super::params::key_items(ui, controller, target, actions);
@@ -1052,7 +1055,7 @@ fn keys(
     if ui.input(|i| i.key_released(Key::Enter))
         && let Some((track, scene)) = state.enter_held.take()
     {
-        actions.push(Action::ReleaseSlot(track, scene));
+        actions.push(SlotAction::Release(track, scene).into());
     }
     if ui.ctx().egui_wants_keyboard_input() {
         return;
@@ -1105,7 +1108,7 @@ fn keys(
                 }
             }
             Some(_) => {}
-            None => actions.push(Action::LaunchSelectedScene),
+            None => actions.push(SceneAction::LaunchSelected.into()),
         }
     }
     if (keys.new || keys.record)
@@ -1122,13 +1125,13 @@ fn keys(
         return;
     };
     if keys.copy {
-        actions.push(Action::CopySlots(tracks.clone(), rows.clone()));
+        actions.push(SlotAction::CopyBlock(tracks.clone(), rows.clone()).into());
     }
     if keys.cut {
-        actions.push(Action::CutSlots(tracks.clone(), rows.clone()));
+        actions.push(SlotAction::CutBlock(tracks.clone(), rows.clone()).into());
     }
     if keys.paste {
-        actions.push(Action::PasteSlot(tracks[0], rows.start));
+        actions.push(SlotAction::Paste(tracks[0], rows.start).into());
     }
     if keys.duplicate {
         duplicate(controller, state, &tracks, &rows, actions);
@@ -1141,10 +1144,10 @@ fn keys(
                 controller.project().slot(track, row).is_none() && slot_state != SlotState::Empty
             };
             if rows.clone().any(records) {
-                actions.push(Action::CancelSlotRecord(track));
+                actions.push(SlotAction::CancelRecord(track).into());
             }
         }
-        actions.push(Action::ClearSlots(tracks, rows));
+        actions.push(SlotAction::ClearBlock(tracks, rows).into());
     }
 }
 
@@ -1162,7 +1165,7 @@ fn new_key(
     if track.is_midi() {
         new_clip((track.id, scene), state, actions);
     } else if !track.routing.group {
-        actions.push(Action::OpenSlotDialog(track.id, scene));
+        actions.push(DialogAction::Slot(track.id, scene).into());
     }
 }
 
@@ -1174,9 +1177,11 @@ fn record_key(controller: &Controller, track: &TrackModel, scene: usize) -> Opti
     }
     let id = track.id;
     Some(match controller.slot_state(id, scene) {
-        SlotState::Empty => Action::RecordSlot(id, scene),
-        _ if controller.project().slot(id, scene).is_some() => Action::OverdubClip(id, scene),
-        _ => Action::PressSlot(id, scene),
+        SlotState::Empty => SlotAction::Record(id, scene).into(),
+        _ if controller.project().slot(id, scene).is_some() => {
+            SlotAction::Overdub(id, scene).into()
+        }
+        _ => SlotAction::Press(id, scene).into(),
     })
 }
 
@@ -1231,9 +1236,9 @@ fn move_selection(
     if new_column < 0 {
         state.select_none();
         if rows != 0 {
-            actions.push(Action::MoveSceneSelection(rows));
+            actions.push(SceneAction::MoveSelection(rows).into());
         } else if row < scenes {
-            actions.push(Action::SelectScene(row));
+            actions.push(SceneAction::Select(row).into());
         }
         return;
     }
@@ -1247,7 +1252,7 @@ fn move_selection(
     }
     state.scroll_to_slot = Some(cell);
     if new_row < scenes && new_row != controller.selected_scene() {
-        actions.push(Action::SelectScene(new_row));
+        actions.push(SceneAction::Select(new_row).into());
     }
 }
 
@@ -1284,9 +1289,9 @@ fn corner_cell(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) 
             .clicked()
         {
             actions.push(if on {
-                Action::LeaveLineOrder
+                Action::Scene(SceneAction::LeaveLineOrder)
             } else {
-                Action::PlayLines(None)
+                Action::Scene(SceneAction::PlayLines(None))
             });
         }
         let hint = "Make the song: copy all lines one after the other into the arrangement, with \
@@ -1297,7 +1302,7 @@ fn corner_cell(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) 
             .why(none)
             .clicked()
         {
-            actions.push(Action::OpenMakeSong);
+            actions.push(ShowAction::MakeSong.into());
         }
     });
 }
@@ -1307,9 +1312,9 @@ fn corner_cell(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) 
 fn press_action(controller: &Controller, track: &TrackModel, scene: usize) -> Action {
     let empty = controller.slot_state(track.id, scene) == SlotState::Empty;
     if empty && track.armed && track.is_midi() {
-        Action::RecordSlot(track.id, scene)
+        Action::Slot(SlotAction::Record(track.id, scene))
     } else {
-        Action::PressSlot(track.id, scene)
+        Action::Slot(SlotAction::Press(track.id, scene))
     }
 }
 
@@ -1403,18 +1408,18 @@ fn scene_cell(
         paint_text(ui, area, small_job(ui, &state, mark_color));
     }
     if launch.clicked() {
-        actions.push(Action::LaunchScene(scene));
+        actions.push(SceneAction::Launch(scene).into());
     }
     if name.double_clicked() {
-        actions.push(Action::OpenSceneRename(scene));
+        actions.push(AskNameAction::Scene(scene).into());
     } else if name.clicked() {
-        actions.push(Action::SelectScene(scene));
+        actions.push(SceneAction::Select(scene).into());
         state.select_none();
     }
     name.dnd_set_drag_payload(SceneDrag(scene));
     let whole = launch.union(name).union(length);
     if let Some(from) = super::dnd::take::<SceneDrag>(&whole) {
-        actions.push(Action::MoveScene(from.0, scene));
+        actions.push(SceneAction::Move(from.0, scene).into());
     }
     if whole.dnd_hover_payload::<SceneDrag>().is_some() {
         drop_frame(ui, rect);
@@ -1531,11 +1536,11 @@ fn free_scene_cell(
         egui::Popup::menu(&names).show(|ui| cells::new_line_items(ui, scene, actions));
     }
     if launch.clicked() {
-        actions.push(Action::AddScenes(scene + 1));
-        actions.push(Action::LaunchScene(scene));
+        actions.push(SceneAction::AddUntil(scene + 1).into());
+        actions.push(SceneAction::Launch(scene).into());
     } else if name.clicked() {
-        actions.push(Action::AddScenes(scene + 1));
-        actions.push(Action::SelectScene(scene));
+        actions.push(SceneAction::AddUntil(scene + 1).into());
+        actions.push(SceneAction::Select(scene).into());
         state.select_none();
     }
 }
@@ -1587,22 +1592,17 @@ fn scene_menu(
     ui.label(RichText::new(format!("{} {}", scene + 1, model.name)).strong());
     let count = controller.project().scenes().len();
     let plays = controller.project().line_plays(scene);
-    let mut item = |ui: &mut Ui, enabled: bool, text: &str, action: Action| {
-        if ui.add_enabled(enabled, Button::new(text)).clicked() {
-            actions.push(action);
-            ui.close();
-        }
-    };
-    item(ui, true, "Launch", Action::LaunchScene(scene));
-    let from_here = Action::PlayLines(Some(scene));
-    item(ui, plays, "Play in order from here", from_here);
+    let launch = Action::Scene(SceneAction::Launch(scene));
+    item(ui, true, "Launch", launch, actions);
+    let from_here = Action::Scene(SceneAction::PlayLines(Some(scene)));
+    item(ui, plays, "Play in order from here", from_here, actions);
     ui.separator();
     ui.menu_button("Rename", |ui| {
-        let name = |name: &str| Action::NameScene(scene, name.to_owned());
+        let name = |name: &str| Action::Scene(SceneAction::NameFromList(scene, name.to_owned()));
         cells::line_name_items(ui, name, actions);
         ui.separator();
         if ui.button("Other name…").clicked() {
-            actions.push(Action::OpenSceneRename(scene));
+            actions.push(AskNameAction::Scene(scene).into());
             ui.close();
         }
     });
@@ -1614,41 +1614,35 @@ fn scene_menu(
             ui,
             model.color,
             "No color",
-            |color| Action::SceneColor(scene, color),
+            |color| Action::Scene(SceneAction::Color(scene, color)),
             actions,
         );
     });
     ui.separator();
     if ui.button("Duplicate").clicked() {
-        actions.push(Action::DuplicateScene(scene));
+        actions.push(SceneAction::Duplicate(scene).into());
         ui.close();
     }
     for (text, at) in [("Insert above", scene), ("Insert below", scene + 1)] {
         ui.menu_button(text, |ui| {
-            let insert = |name: &str| Action::InsertNamedScene(at, name.to_owned());
+            let insert = |name: &str| Action::Scene(SceneAction::InsertNamed(at, name.to_owned()));
             cells::line_name_items(ui, insert, actions);
             ui.separator();
             if ui.button("Without a name").clicked() {
-                actions.push(Action::InsertScene(at));
+                actions.push(SceneAction::Insert(at).into());
                 ui.close();
             }
         });
     }
-    let mut item = |ui: &mut Ui, enabled: bool, text: &str, action: Action| {
-        if ui.add_enabled(enabled, Button::new(text)).clicked() {
-            actions.push(action);
-            ui.close();
-        }
-    };
-    let up = Action::MoveScene(scene, scene.saturating_sub(1));
-    item(ui, scene > 0, "Move up", up);
-    let down = Action::MoveScene(scene, scene + 1);
-    item(ui, scene + 1 < count, "Move down", down);
+    let up = Action::Scene(SceneAction::Move(scene, scene.saturating_sub(1)));
+    item(ui, scene > 0, "Move up", up, actions);
+    let down = Action::Scene(SceneAction::Move(scene, scene + 1));
+    item(ui, scene + 1 < count, "Move down", down, actions);
     ui.separator();
     cells::to_arrangement_items(ui, plays, &GridPart::Lines(vec![scene]), actions);
     ui.separator();
     if ui.button("Delete").clicked() {
-        actions.push(Action::RemoveScene(scene));
+        actions.push(SceneAction::Remove(scene).into());
         ui.close();
     }
     ui.menu_button("More", |ui| {
@@ -1667,6 +1661,14 @@ fn scene_menu(
             actions,
         );
     });
+}
+
+/// Show a menu item that does `action` and closes the menu.
+fn item(ui: &mut Ui, enabled: bool, text: &str, action: Action, actions: &mut Vec<Action>) {
+    if ui.add_enabled(enabled, Button::new(text)).clicked() {
+        actions.push(action);
+        ui.close();
+    }
 }
 
 /// Show the header of a track: the color, the name, the instrument, and the
@@ -1729,7 +1731,7 @@ fn track_header(
         });
     });
     if response.clicked() {
-        actions.push(Action::SelectTrack(track.id));
+        actions.push(SelectAction::Track(track.id).into());
     }
     let font = egui::TextStyle::Body.resolve(ui.style());
     let place = ("session name", name_line);
@@ -2061,10 +2063,10 @@ fn slot_cell(
         let copy = ui.input(|input| input.modifiers.command);
         match (state.block_with(*from), block_step(controller, *from, cell)) {
             (Some((tracks, rows)), Some(step)) => {
-                actions.push(Action::MoveSlots(tracks, rows, step, copy));
+                actions.push(SlotAction::MoveBlock(tracks, rows, step, copy).into());
             }
             _ => {
-                actions.push(Action::MoveSlot(*from, cell, copy));
+                actions.push(SlotAction::Move(*from, cell, copy).into());
                 state.select(cell);
             }
         }
@@ -2150,7 +2152,7 @@ fn clip_drop(
         })
     });
     if let Some(payload) = super::dnd::take::<ClipPayload>(whole) {
-        actions.push(Action::ClipToSlot(payload.0, track.id, scene));
+        actions.push(SlotAction::FromClip(payload.0, track.id, scene).into());
     }
 }
 
@@ -2245,10 +2247,10 @@ fn full_slot(
     let repeat =
         (!overdub).then(|| repeat_button(ui, controller, (body, cell), slot, state, actions));
     if name.double_clicked() {
-        actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
+        actions.push(ShowAction::Editor(ClipRef::Slot(track, scene)).into());
     } else if name.clicked() {
         state.select(cell);
-        actions.push(Action::SelectClip(ClipRef::Slot(track, scene)));
+        actions.push(ShowAction::Clip(ClipRef::Slot(track, scene)).into());
     }
     // A Shift drag selects a rectangle, the clip stays.
     if !state.band.is_some_and(|band| band.shift) {
@@ -2256,7 +2258,7 @@ fn full_slot(
     }
     let press = launch
         .is_pointer_button_down_on()
-        .then_some(Action::PressSlot(track, scene));
+        .then_some(Action::Slot(SlotAction::Press(track, scene)));
     let mut whole = launch.union(name);
     if let Some(repeat) = repeat {
         whole = whole.union(repeat);
@@ -2303,7 +2305,7 @@ fn overdub_mark(ui: &Ui, body: Rect, cell: Cell, actions: &mut Vec<Action>) -> R
         palette.cell_text,
     );
     if mark.clicked() {
-        actions.push(Action::OverdubClip(cell.0, cell.1));
+        actions.push(SlotAction::Overdub(cell.0, cell.1).into());
     }
     mark
 }
@@ -2397,7 +2399,7 @@ fn empty_slot(
     if select.clicked() {
         state.select(cell);
         if scene < controller.project().scenes().len() {
-            actions.push(Action::SelectScene(scene));
+            actions.push(SceneAction::Select(scene).into());
         }
     }
     if add.as_ref().is_some_and(Response::clicked) {
@@ -2405,12 +2407,12 @@ fn empty_slot(
             new_clip(cell, state, actions);
         } else {
             state.select(cell);
-            actions.push(Action::OpenSlotDialog(track, scene));
+            actions.push(DialogAction::Slot(track, scene).into());
         }
     }
     let press = stop
         .is_pointer_button_down_on()
-        .then_some(Action::PressSlot(track, scene));
+        .then_some(Action::Slot(SlotAction::Press(track, scene)));
     let whole = stop.union(select);
     let whole = add.into_iter().fold(whole, |whole, add| whole.union(add));
     (press, whole)
@@ -2516,7 +2518,7 @@ fn record_slot(
     }
     let press = whole
         .is_pointer_button_down_on()
-        .then_some(Action::PressSlot(cell.0, cell.1));
+        .then_some(Action::Slot(SlotAction::Press(cell.0, cell.1)));
     (press, whole)
 }
 
@@ -2666,7 +2668,7 @@ fn scene_window(
                     )
                     .changed();
                 if changed {
-                    actions.push(Action::SceneTempo(scene, on.then_some(bpm)));
+                    actions.push(SceneAction::Tempo(scene, on.then_some(bpm)).into());
                 }
             });
             ui.horizontal(|ui| {
@@ -2692,14 +2694,14 @@ fn scene_window(
                 });
                 if changed {
                     let value = TimeSignature::new(numerator, denominator).filter(|_| on);
-                    actions.push(Action::SceneSignature(scene, value));
+                    actions.push(SceneAction::Signature(scene, value).into());
                 }
             });
             ui.separator();
             if let Some(follow) =
                 follow_editor(ui, model.follow, signature, "the longest clip of the scene")
             {
-                actions.push(Action::SceneFollow(scene, follow));
+                actions.push(SceneAction::Follow(scene, follow).into());
             }
         });
     if !open {
@@ -2780,7 +2782,7 @@ fn launch_window(
             }
         });
     if changed {
-        actions.push(Action::SlotLaunch(track, scene, launch));
+        actions.push(SlotAction::Launch(track, scene, launch).into());
     }
     if !open {
         state.launch_window = None;

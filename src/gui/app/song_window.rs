@@ -5,7 +5,7 @@ use eframe::egui::{self, Key};
 use super::SounderApp;
 use super::tabs_view::View;
 use crate::controller::{ArrangeError, ArrangePlace, Controller, GridPart};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, SceneAction};
 use crate::gui::info::Hint;
 
 /// The question of "Make song".
@@ -123,7 +123,7 @@ impl SounderApp {
             });
         });
         if ok {
-            actions.push(Action::ToArrangement(GridPart::AllLines, question.place));
+            actions.push(SceneAction::ToArrangement(GridPart::AllLines, question.place).into());
         }
         if ok || done {
             self.make_song = None;

@@ -11,7 +11,9 @@ use sounder_engine::{InstrumentKind, TrackId, instrument_model_params};
 use sounder_model::{SampleWarp, TrackModel};
 use sounder_plugin::Owner;
 
-use super::actions::Action;
+use super::actions::{
+    Action, DialogAction, InstrumentAction, MidiAction, SampleAction, ShowAction,
+};
 use super::devices::{plugin_status, preset_bar};
 use super::mod_kit::KitView;
 use super::params::{self, ParamTarget};
@@ -74,7 +76,7 @@ pub fn show(
             .hint("Find an instrument, a preset or a drum kit for this track")
             .clicked()
         {
-            actions.push(Action::ChooseSound(SoundGoal::Replace(track.id)));
+            actions.push(ShowAction::ChooseSound(SoundGoal::Replace(track.id)).into());
         }
         input_controls(ui, controller, track, actions);
         return;
@@ -112,7 +114,7 @@ pub fn show(
             .hint("Find another instrument, preset or drum kit for this track. The clips stay")
             .clicked()
         {
-            actions.push(Action::ChooseSound(SoundGoal::Replace(track.id)));
+            actions.push(ShowAction::ChooseSound(SoundGoal::Replace(track.id)).into());
         }
         let place = Place::Replace(owner);
         let sample = controller.sample_place(place).is_some();
@@ -124,7 +126,7 @@ pub fn show(
             )
             .clicked()
         {
-            actions.push(Action::EditNotes(track.id));
+            actions.push(ShowAction::Notes(track.id).into());
         }
         // A plugin does not tell its voices.
         if instrument.plugin.is_none() {
@@ -186,7 +188,9 @@ pub fn show(
             layouts::main_instrument_params(instrument.kind),
             &ParamTarget {
                 learn: |index| Some(LearnTarget::Instrument(id, index)),
-                action: |index, value| Action::InstrumentParam(id, index, value),
+                action: |index, value| {
+                    Action::Instrument(InstrumentAction::Param(id, index, value))
+                },
                 favorites_of: instrument.plugin.as_ref().map(|_| owner),
                 favorites,
                 mapping: None,
@@ -280,7 +284,7 @@ fn body(
     if instrument.kind == InstrumentKind::Patch {
         let target = ParamTarget {
             learn: |index| Some(LearnTarget::Instrument(id, index)),
-            action: |index, value| Action::InstrumentParam(id, index, value),
+            action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
             favorites_of: None,
             favorites: Vec::new(),
             mapping: None,
@@ -344,7 +348,7 @@ fn body(
             .collect();
         let target = ParamTarget {
             learn: |index| Some(LearnTarget::Instrument(id, index)),
-            action: |index, value| Action::InstrumentParam(id, index, value),
+            action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
             favorites_of: Some(owner),
             favorites,
             mapping: None,
@@ -381,7 +385,9 @@ fn body(
             layouts::instrument_layout(instrument.kind),
             &ParamTarget {
                 learn: |index| Some(LearnTarget::Instrument(id, index)),
-                action: |index, value| Action::InstrumentParam(id, index, value),
+                action: |index, value| {
+                    Action::Instrument(InstrumentAction::Param(id, index, value))
+                },
                 favorites_of: instrument.plugin.as_ref().map(|_| owner),
                 favorites,
                 mapping: None,
@@ -525,10 +531,10 @@ fn piano(ui: &mut Ui, track: TrackId, played: bool, actions: &mut Vec<Action>) {
     };
     if now != pressed {
         if let Some(old) = pressed {
-            actions.push(Action::PreviewNote(track, old, 0));
+            actions.push(MidiAction::PreviewNote(track, old, 0).into());
         }
         if let Some(new) = now {
-            actions.push(Action::PreviewNote(track, new, keys.velocity));
+            actions.push(MidiAction::PreviewNote(track, new, keys.velocity).into());
         }
         ui.data_mut(|d| d.insert_temp(pressed_id, now));
     }
@@ -627,7 +633,7 @@ fn sample_zone(
         .hint("Click to load a sample, or drop an audio file here")
         .clicked()
     {
-        actions.push(Action::OpenSampleDialog(track.id, 0));
+        actions.push(DialogAction::Sample(track.id, 0).into());
     }
 }
 
@@ -668,9 +674,9 @@ fn sample_warp(
             .changed()
         {
             actions.push(if on {
-                Action::SampleWarpOn(track)
+                Action::Sample(SampleAction::WarpOn(track))
             } else {
-                Action::SampleWarp(track, None)
+                Action::Sample(SampleAction::Warp(track, None))
             });
         }
         let Some(warp) = sample.warp else {
@@ -691,10 +697,7 @@ fn sample_warp(
         );
         response.hint("The original tempo of the sample");
         if let Some(tempo) = tempo {
-            actions.push(Action::SampleWarp(
-                track,
-                Some(SampleWarp { tempo, ..warp }),
-            ));
+            actions.push(SampleAction::Warp(track, Some(SampleWarp { tempo, ..warp })).into());
         }
         for (label, factor, hint) in [
             (
@@ -717,13 +720,13 @@ fn sample_warp(
                 .hint(hint)
                 .clicked()
             {
-                actions.push(Action::SampleWarp(
+                actions.push(Action::Sample(SampleAction::Warp(
                     track,
                     Some(SampleWarp {
                         tempo: next,
                         ..warp
                     }),
-                ));
+                )));
             }
         }
         egui::ComboBox::from_id_salt(("sample warp mode", track))
@@ -735,7 +738,10 @@ fn sample_warp(
                         .selectable_label(warp.mode == mode, mode.name())
                         .clicked()
                     {
-                        actions.push(Action::SampleWarp(track, Some(SampleWarp { mode, ..warp })));
+                        actions.push(Action::Sample(SampleAction::Warp(
+                            track,
+                            Some(SampleWarp { mode, ..warp }),
+                        )));
                     }
                 }
             })

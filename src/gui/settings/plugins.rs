@@ -11,6 +11,7 @@ use super::{FolderFor, SettingsUi};
 use crate::controller::{Controller, FolderLine, Rescan, other_format};
 use crate::gui::info::Hint;
 use crate::gui::theme::Palette;
+use crate::settings::Settings;
 
 /// The width of the check box or the remove button at the left of a folder, in points.
 const LEAD: f32 = 26.0;
@@ -147,6 +148,13 @@ impl SettingsUi {
         let result = self.update(|s| s.plugin_folders.clone_from(&folders));
         self.report(result);
         controller.set_plugin_folders(folders);
+    }
+
+    /// Put the default values of the tab from `new` into the draft.
+    pub(super) fn reset_plugins(&mut self, new: Settings) {
+        let draft = &mut self.draft;
+        draft.plugin_folders = new.plugin_folders;
+        draft.open_plugin_windows = new.open_plugin_windows;
     }
 }
 

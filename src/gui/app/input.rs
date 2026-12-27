@@ -7,7 +7,7 @@ use sounder_ui::wheel;
 use super::SounderApp;
 use super::edit_keys::{mapped_keys, tab_keys_id};
 use super::frame::FrameState;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, MidiAction, ModulationAction, SelectAction};
 use crate::gui::file::FileRequest;
 use crate::gui::keyboard::KeyNote;
 use crate::gui::{
@@ -48,7 +48,7 @@ impl SounderApp {
             ..
         } = frame;
         if let Some(track) = controller.take_surface_select() {
-            actions.push(Action::SelectTrack(track));
+            actions.push(SelectAction::Track(track).into());
         }
         if let Some(result) = self.dialog.poll() {
             self.dialog_done(ctx, controller, result, actions);
@@ -83,7 +83,7 @@ impl SounderApp {
             // Mapped keys and a waiting key mapping get the keys before the
             // shortcuts and the piano.
             for key in mapped_keys(ctx, controller) {
-                actions.push(Action::PressKey(key));
+                actions.push(MidiAction::PressKey(key).into());
             }
             // The clip editor with the keys takes Tab and Shift+Tab before the
             // views, and the browser list takes Space for its preview.
@@ -101,13 +101,13 @@ impl SounderApp {
                 && (controller.learn_waiting().is_some()
                     || controller.key_learn_waiting().is_some())
             {
-                actions.push(Action::CancelLearn);
+                actions.push(MidiAction::CancelLearn.into());
             }
         }
         if controller.modulation_mapping().is_some()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
-            actions.push(Action::ModulationMap(None));
+            actions.push(ModulationAction::MapMode(None).into());
         }
     }
 
@@ -134,8 +134,8 @@ impl SounderApp {
             self.keyboard.handle(&events)
         };
         actions.extend(notes.into_iter().map(|note| match note {
-            KeyNote::On(pitch, velocity) => Action::NoteOn(pitch, velocity),
-            KeyNote::Off(pitch) => Action::NoteOff(pitch),
+            KeyNote::On(pitch, velocity) => Action::Midi(MidiAction::NoteOn(pitch, velocity)),
+            KeyNote::Off(pitch) => Action::Midi(MidiAction::NoteOff(pitch)),
         }));
         // The piano strip of the instrument box shows the octave and the held keys.
         let keys_state = instrument::KeysState {

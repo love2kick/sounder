@@ -13,7 +13,7 @@ use sounder_engine::{ChannelParam, ChannelTarget};
 use sounder_model::{AutomationOwner, AutomationTarget, ChannelModel, TrackModel};
 use sounder_ui::widgets::{level_slider, pan_slider};
 
-use super::actions::Action;
+use super::actions::{Action, MixerAction};
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::info::Hint;
 
@@ -82,7 +82,7 @@ pub fn mute(
         .add(button("M", channel.mute, MUTE_COLOR, size))
         .hint(MUTE_HINT);
     if response.clicked() {
-        actions.push(Action::Channel(target, ChannelParam::Mute(!channel.mute)));
+        actions.push(MixerAction::Channel(target, ChannelParam::Mute(!channel.mute)).into());
     }
     learn_menu(&response, controller, LearnTarget::Mute(target), actions);
     response
@@ -109,9 +109,12 @@ pub fn solo(
         .hint(hint);
     if response.clicked() {
         actions.push(if ui.input(|i| i.modifiers.command) {
-            Action::SoloExclusive(target)
+            Action::Mixer(MixerAction::SoloExclusive(target))
         } else {
-            Action::Channel(target, ChannelParam::Solo(!channel.solo))
+            Action::Mixer(MixerAction::Channel(
+                target,
+                ChannelParam::Solo(!channel.solo),
+            ))
         });
     }
     response.context_menu(|ui| {
@@ -170,7 +173,7 @@ pub fn mix_sliders(
     let response = level_slider(ui, &mut volume, slider)
         .hint("Volume in dB. Double-click: 0 dB. Right-click for MIDI learn");
     if response.changed() {
-        actions.push(Action::Channel(target, ChannelParam::Volume(volume)));
+        actions.push(MixerAction::Channel(target, ChannelParam::Volume(volume)).into());
     }
     super::knob_link::mark(ui, response.rect, LearnTarget::Volume(target));
     learn_menu(&response, controller, LearnTarget::Volume(target), actions);
@@ -180,7 +183,7 @@ pub fn mix_sliders(
     let response = pan_slider(ui, &mut pan, slider)
         .hint("Pan. Double-click: center. Right-click for MIDI learn");
     if response.changed() {
-        actions.push(Action::Channel(target, ChannelParam::Pan(pan)));
+        actions.push(MixerAction::Channel(target, ChannelParam::Pan(pan)).into());
     }
     super::knob_link::mark(ui, response.rect, LearnTarget::Pan(target));
     learn_menu(&response, controller, LearnTarget::Pan(target), actions);

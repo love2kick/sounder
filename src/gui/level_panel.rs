@@ -16,7 +16,7 @@ use sounder_model::DeviceModel;
 use sounder_ui::graphs::TimeAxes;
 use sounder_ui::handle::GRIP;
 
-use super::actions::Action;
+use super::actions::{Action, MixerAction};
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::picture::{self, Shown, Spot};
@@ -292,7 +292,7 @@ impl Panel<'_> {
     }
 
     fn reset_loudness(&self) -> Action {
-        Action::ResetLoudness(Some(self.parts.id))
+        Action::Mixer(MixerAction::ResetLoudness(Some(self.parts.id)))
     }
 
     /// Show the menu of the pictures.

@@ -10,7 +10,10 @@ use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
 use sounder_model::{ClipId, WarpMode};
 
-use super::actions::{Action, EditAction, RoutingAction};
+use super::actions::{
+    Action, ClipAction, DeviceAction, EditAction, InstrumentAction, MidiClipAction, RackAction,
+    RoutingAction, SlotAction, TrackAction,
+};
 use super::audio_panel;
 use super::clip_editor::{NoteCommand, clip_label};
 use super::commands::{Command, Run, console_entries};
@@ -307,21 +310,21 @@ impl Repeat {
                     return Err("a device");
                 };
                 Ok(Step::Action(match command {
-                    DeviceCommand::Duplicate => Action::DuplicateDevice(device),
-                    DeviceCommand::GroupIntoRack => Action::GroupIntoRack(device),
+                    DeviceCommand::Duplicate => Action::Device(DeviceAction::Duplicate(device)),
+                    DeviceCommand::GroupIntoRack => Action::Rack(RackAction::Group(device)),
                 }))
             }
             Self::PasteClips => {
                 let Some(Object::Insert(track, at)) = object else {
                     return Err("the Arrangement view and a selected track");
                 };
-                Ok(Step::Action(Action::PasteClip(track, at)))
+                Ok(Step::Action(Action::Clip(ClipAction::Paste(track, at))))
             }
             Self::PasteSlots => {
                 let Some(Object::Cell(track, scene)) = object else {
                     return Err("a selected cell in the Session view");
                 };
-                Ok(Step::Action(Action::PasteSlot(track, scene)))
+                Ok(Step::Action(Action::Slot(SlotAction::Paste(track, scene))))
             }
             Self::Console(_) => Ok(Step::Nothing),
         }
@@ -357,15 +360,15 @@ fn clip_step(
     };
     let settings = controller.settings();
     Ok(Step::Action(match command {
-        ClipCommand::Split => Action::SplitClip(timeline()?.0, settings.position),
-        ClipCommand::Duplicate => Action::DuplicateClip(timeline()?.0),
+        ClipCommand::Split => Action::Clip(ClipAction::Split(timeline()?.0, settings.position)),
+        ClipCommand::Duplicate => Action::Clip(ClipAction::Duplicate(timeline()?.0)),
         ClipCommand::DuplicateSlot => {
             let (track, scene) = slot()?;
-            Action::DuplicateSlot(track, scene)
+            Action::Slot(SlotAction::Duplicate(track, scene))
         }
         ClipCommand::PutOnTimeline => {
             let (track, scene) = slot()?;
-            Action::PutOnTimeline(track, scene)
+            Action::Slot(SlotAction::PutOnTimeline(track, scene))
         }
         ClipCommand::Consolidate => {
             let (_, track, model) = timeline()?;
@@ -383,30 +386,36 @@ fn clip_step(
             }
             audio_panel::warp_action(clip, on)
         }
-        ClipCommand::CopyBy(ticks, rows) => Action::CopyClipsBy(vec![timeline()?.0], ticks, rows),
+        ClipCommand::CopyBy(ticks, rows) => {
+            Action::Clip(ClipAction::CopyBy(vec![timeline()?.0], ticks, rows))
+        }
         ClipCommand::Gain(db) => match audio()?.0 {
             ClipRef::Timeline(id) => Action::Edit(EditAction::Gain(id, db)),
-            ClipRef::Slot(track, scene) => Action::SlotGain(track, scene, db),
+            ClipRef::Slot(track, scene) => Action::Slot(SlotAction::Gain(track, scene, db)),
         },
         ClipCommand::Transpose(semitones) => match audio()?.0 {
             ClipRef::Timeline(id) => Action::Edit(EditAction::Transpose(id, semitones)),
-            ClipRef::Slot(track, scene) => Action::SlotTranspose(track, scene, semitones),
+            ClipRef::Slot(track, scene) => {
+                Action::Slot(SlotAction::Transpose(track, scene, semitones))
+            }
         },
         ClipCommand::Reverse(on) => match audio()?.0 {
             ClipRef::Timeline(id) => Action::Edit(EditAction::Reverse(id, on)),
-            ClipRef::Slot(track, scene) => Action::SlotReverse(track, scene, on),
+            ClipRef::Slot(track, scene) => Action::Slot(SlotAction::Reverse(track, scene, on)),
         },
         ClipCommand::Fades(fade_in, fade_out) => match audio()?.0 {
             ClipRef::Timeline(id) => Action::Edit(EditAction::Fades(id, fade_in, fade_out)),
-            ClipRef::Slot(track, scene) => Action::SlotFades(track, scene, fade_in, fade_out),
+            ClipRef::Slot(track, scene) => {
+                Action::Slot(SlotAction::Fades(track, scene, fade_in, fade_out))
+            }
         },
         ClipCommand::WarpMode(mode) => match audio()?.0 {
             ClipRef::Timeline(id) => Action::Edit(EditAction::WarpMode(id, mode)),
-            ClipRef::Slot(track, scene) => Action::SlotWarpMode(track, scene, mode),
+            ClipRef::Slot(track, scene) => Action::Slot(SlotAction::WarpMode(track, scene, mode)),
         },
-        ClipCommand::Color(color) => Action::ClipColor(clip.ok_or("a clip")?, color),
-        ClipCommand::Crop => Action::CropMidiClip(midi()?),
-        ClipCommand::DuplicateLoop => Action::DuplicateMidiLoop(midi()?),
+        ClipCommand::Color(color) => Action::Clip(ClipAction::Color(clip.ok_or("a clip")?, color)),
+        ClipCommand::Crop => Action::MidiClip(MidiClipAction::Crop(midi()?)),
+        ClipCommand::DuplicateLoop => Action::MidiClip(MidiClipAction::DuplicateLoop(midi()?)),
         ClipCommand::Notes(command) => return Ok(Step::Notes(midi()?, command)),
     }))
 }
@@ -423,8 +432,8 @@ fn track_step(
     let model = controller.project().track(track).ok_or("a track")?;
     Ok(Step::Action(match command {
         TrackCommand::Arm(on) if model.armed == on => return Ok(Step::Nothing),
-        TrackCommand::Arm(on) => Action::Arm(track, on),
-        TrackCommand::Duplicate => Action::DuplicateTrack(track),
+        TrackCommand::Arm(on) => Action::Track(TrackAction::Arm(track, on)),
+        TrackCommand::Duplicate => Action::Track(TrackAction::Duplicate(track)),
         TrackCommand::Freeze if controller.is_frozen(track) => return Ok(Step::Nothing),
         TrackCommand::Freeze if !model.is_midi() => return Err("a MIDI track"),
         TrackCommand::Freeze => Action::Routing(RoutingAction::Render(track, RenderMode::Freeze)),
@@ -433,10 +442,12 @@ fn track_step(
             if kind != Some(InstrumentKind::Synth) {
                 return Err("a track with the classic synth");
             }
-            Action::ConvertSynth(track)
+            Action::Instrument(InstrumentAction::ConvertSynth(track))
         }
-        TrackCommand::Color(color) => Action::TrackColor(track, color),
-        TrackCommand::PasteDevice => Action::PasteDevice(ChannelTarget::Track(track), None),
+        TrackCommand::Color(color) => Action::Track(TrackAction::Color(track, color)),
+        TrackCommand::PasteDevice => {
+            Action::Device(DeviceAction::Paste(ChannelTarget::Track(track), None))
+        }
     }))
 }
 
@@ -453,49 +464,62 @@ pub fn repeat_of(controller: &Controller, action: &Action) -> Option<Repeat> {
     let device = |command| Some(Repeat::Device(command));
     match action {
         // A split at another place is not the command of the palette.
-        Action::SplitClip(_, at) if *at == controller.settings().position => {
+        Action::Clip(ClipAction::Split(_, at)) if *at == controller.settings().position => {
             clip(ClipCommand::Split)
         }
-        Action::DuplicateClip(_) | Action::DuplicateClips(_) => clip(ClipCommand::Duplicate),
-        Action::DuplicateSlot(..) | Action::DuplicateSlots(..) => clip(ClipCommand::DuplicateSlot),
-        Action::PutOnTimeline(..) => clip(ClipCommand::PutOnTimeline),
+        Action::Clip(ClipAction::Duplicate(_)) | Action::Clip(ClipAction::DuplicateAll(_)) => {
+            clip(ClipCommand::Duplicate)
+        }
+        Action::Slot(SlotAction::Duplicate(..)) | Action::Slot(SlotAction::DuplicateBlock(..)) => {
+            clip(ClipCommand::DuplicateSlot)
+        }
+        Action::Slot(SlotAction::PutOnTimeline(..)) => clip(ClipCommand::PutOnTimeline),
         Action::Edit(EditAction::Consolidate(..)) => clip(ClipCommand::Consolidate),
         Action::Edit(edit @ EditAction::QuantizeAudio(id, ..)) if *edit == quantize_audio(*id) => {
             clip(ClipCommand::QuantizeAudio)
         }
-        Action::WarpOn(_) | Action::SlotWarpOn(..) => clip(ClipCommand::Warp(true)),
-        Action::Warp(_, None) | Action::SlotWarp(_, _, None) => clip(ClipCommand::Warp(false)),
-        Action::WarpClips(_, on) => clip(ClipCommand::Warp(*on)),
-        Action::CropMidiClip(_) => clip(ClipCommand::Crop),
-        Action::DuplicateMidiLoop(_) => clip(ClipCommand::DuplicateLoop),
-        Action::CopyClipsBy(_, ticks, rows) => clip(ClipCommand::CopyBy(*ticks, *rows)),
-        Action::Edit(EditAction::Gain(_, db)) | Action::SlotGain(_, _, db) => {
+        Action::Clip(ClipAction::WarpOn(_)) | Action::Slot(SlotAction::WarpOn(..)) => {
+            clip(ClipCommand::Warp(true))
+        }
+        Action::Clip(ClipAction::Warp(_, None)) | Action::Slot(SlotAction::Warp(_, _, None)) => {
+            clip(ClipCommand::Warp(false))
+        }
+        Action::Clip(ClipAction::WarpAll(_, on)) => clip(ClipCommand::Warp(*on)),
+        Action::MidiClip(MidiClipAction::Crop(_)) => clip(ClipCommand::Crop),
+        Action::MidiClip(MidiClipAction::DuplicateLoop(_)) => clip(ClipCommand::DuplicateLoop),
+        Action::Clip(ClipAction::CopyBy(_, ticks, rows)) => {
+            clip(ClipCommand::CopyBy(*ticks, *rows))
+        }
+        Action::Edit(EditAction::Gain(_, db)) | Action::Slot(SlotAction::Gain(_, _, db)) => {
             clip(ClipCommand::Gain(*db))
         }
         Action::Edit(EditAction::Transpose(_, semitones))
-        | Action::SlotTranspose(_, _, semitones) => clip(ClipCommand::Transpose(*semitones)),
-        Action::Edit(EditAction::Reverse(_, on)) | Action::SlotReverse(_, _, on) => {
+        | Action::Slot(SlotAction::Transpose(_, _, semitones)) => {
+            clip(ClipCommand::Transpose(*semitones))
+        }
+        Action::Edit(EditAction::Reverse(_, on)) | Action::Slot(SlotAction::Reverse(_, _, on)) => {
             clip(ClipCommand::Reverse(*on))
         }
-        Action::Edit(EditAction::Fades(_, a, b)) | Action::SlotFades(_, _, a, b) => {
+        Action::Edit(EditAction::Fades(_, a, b)) | Action::Slot(SlotAction::Fades(_, _, a, b)) => {
             clip(ClipCommand::Fades(*a, *b))
         }
-        Action::Edit(EditAction::WarpMode(_, mode)) | Action::SlotWarpMode(_, _, mode) => {
-            clip(ClipCommand::WarpMode(*mode))
+        Action::Edit(EditAction::WarpMode(_, mode))
+        | Action::Slot(SlotAction::WarpMode(_, _, mode)) => clip(ClipCommand::WarpMode(*mode)),
+        Action::Clip(ClipAction::Color(_, color)) => clip(ClipCommand::Color(*color)),
+        Action::Clip(ClipAction::Paste(..)) => Some(Repeat::PasteClips),
+        Action::Slot(SlotAction::Paste(..)) => Some(Repeat::PasteSlots),
+        Action::Track(TrackAction::Color(_, color)) => track(TrackCommand::Color(*color)),
+        Action::Device(DeviceAction::Paste(ChannelTarget::Track(_), _)) => {
+            track(TrackCommand::PasteDevice)
         }
-        Action::ClipColor(_, color) => clip(ClipCommand::Color(*color)),
-        Action::PasteClip(..) => Some(Repeat::PasteClips),
-        Action::PasteSlot(..) => Some(Repeat::PasteSlots),
-        Action::TrackColor(_, color) => track(TrackCommand::Color(*color)),
-        Action::PasteDevice(ChannelTarget::Track(_), _) => track(TrackCommand::PasteDevice),
-        Action::Arm(_, on) => track(TrackCommand::Arm(*on)),
-        Action::DuplicateTrack(_) => track(TrackCommand::Duplicate),
-        Action::ConvertSynth(_) => track(TrackCommand::ConvertSynth),
+        Action::Track(TrackAction::Arm(_, on)) => track(TrackCommand::Arm(*on)),
+        Action::Track(TrackAction::Duplicate(_)) => track(TrackCommand::Duplicate),
+        Action::Instrument(InstrumentAction::ConvertSynth(_)) => track(TrackCommand::ConvertSynth),
         Action::Routing(RoutingAction::Render(_, RenderMode::Freeze)) => {
             track(TrackCommand::Freeze)
         }
-        Action::DuplicateDevice(_) => device(DeviceCommand::Duplicate),
-        Action::GroupIntoRack(_) => device(DeviceCommand::GroupIntoRack),
+        Action::Device(DeviceAction::Duplicate(_)) => device(DeviceCommand::Duplicate),
+        Action::Rack(RackAction::Group(_)) => device(DeviceCommand::GroupIntoRack),
         _ => None,
     }
 }

@@ -22,7 +22,7 @@ use sounder_ui::graphs::{self, FrequencyAxes, FrequencyPlot, TimeAxes, TimePlot}
 use sounder_ui::handle::{self, GRIP};
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::picture::{self, Shown, Spot};
@@ -264,14 +264,14 @@ impl Panel<'_> {
 
     /// Give the action that sets one value in the range of its parameter.
     fn set(&self, index: usize, value: f32) -> Action {
-        Action::DeviceParam(self.id, index, self.infos[index].clamp(value))
+        DeviceAction::Param(self.id, index, self.infos[index].clamp(value)).into()
     }
 
     /// Give the action that sets one value in an undo step of its own, or
     /// `None` without a change.
     fn edit(&self, label: &'static str, index: usize, value: f32) -> Option<Action> {
         (self.values[index] != value)
-            .then(|| Action::EditDevice(self.id, label, vec![(index, value)]))
+            .then(|| Action::Device(DeviceAction::Edit(self.id, label, vec![(index, value)])))
     }
 
     /// Give the action that sets one value to its default.
@@ -361,7 +361,7 @@ impl Panel<'_> {
     fn with_knobs(&self, show: impl FnOnce(&PanelKnobs<'_>)) {
         let id = self.id;
         let learn = |index| Some(LearnTarget::Device(id, index));
-        let action = |index, value| Action::DeviceParam(id, index, value);
+        let action = |index, value| Action::Device(DeviceAction::Param(id, index, value));
         let target = ParamTarget {
             learn: &learn as &dyn Fn(usize) -> Option<LearnTarget>,
             action: &action as &dyn Fn(usize, f32) -> Action,
@@ -587,7 +587,7 @@ impl Panel<'_> {
                 (reverb::SIZE, place.x * SIZE_PER_DRAG),
             ]
             .map(|(index, value)| (index, self.infos[index].clamp(value)));
-            actions.push(Action::DeviceParams(self.id, changes.to_vec()));
+            actions.push(DeviceAction::Params(self.id, changes.to_vec()).into());
         }
         let [balance, size] = [reverb::BALANCE, reverb::SIZE].map(|index| self.text(index));
         if shown.hot {
@@ -824,7 +824,7 @@ impl Panel<'_> {
                 (decay, 2.0_f32.powf(units(axes, place.y) / OCTAVE)),
             ];
             let changes = changes.map(|(index, value)| (index, self.infos[index].clamp(value)));
-            actions.push(Action::DeviceParams(self.id, changes.to_vec()));
+            actions.push(DeviceAction::Params(self.id, changes.to_vec()).into());
         }
         let [hz, value] = [freq, decay].map(|index| self.text(index));
         if shown.hot {
@@ -860,7 +860,7 @@ impl Panel<'_> {
             };
             let value = moved.search(damping, |response| response.decay_seconds(hz) > wanted);
             let changes = vec![(freq, hz), (damping, value)];
-            actions.push(Action::DeviceParams(self.id, changes));
+            actions.push(DeviceAction::Params(self.id, changes).into());
         }
         let [hz, value] = [freq, damping].map(|index| self.text(index));
         if shown.hot {

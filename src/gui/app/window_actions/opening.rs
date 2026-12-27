@@ -1,7 +1,9 @@
 //! The actions that open or select something in the window.
 
-use crate::controller::ClipRef;
-use crate::gui::actions::Action;
+use crate::controller::{ClipRef, Controller};
+use crate::gui::actions::{
+    Action, AskNameAction, DialogAction, SelectAction, ShowAction, SlotAction, TrackAction,
+};
 use crate::gui::app::SounderApp;
 use crate::gui::app::dialogs::DialogTarget;
 use crate::gui::app::frame::FrameState;
@@ -12,138 +14,129 @@ use crate::settings::DetailTab;
 
 impl SounderApp {
     /// Open a file dialog.
-    /// Give an action of another kind back.
-    pub(super) fn open_dialog(&mut self, frame: &mut FrameState, action: Action) -> Option<Action> {
+    pub(super) fn open_dialog(&mut self, frame: &mut FrameState, action: DialogAction) {
         let FrameState { ctx, .. } = frame;
         match action {
-            Action::OpenFileDialog => {
+            DialogAction::Tracks => {
                 self.dialog.open(ctx, DialogTarget::Tracks);
             }
-            Action::OpenSlotDialog(track, scene) => {
+            DialogAction::Slot(track, scene) => {
                 self.dialog.open(ctx, DialogTarget::Slot(track, scene));
             }
-            Action::OpenSampleDialog(track, index) => {
+            DialogAction::Sample(track, index) => {
                 self.dialog.open(ctx, DialogTarget::Sample(track, index));
             }
-            Action::OpenChainSampleDialog(track, chain) => {
+            DialogAction::ChainSample(track, chain) => {
                 self.dialog
                     .open(ctx, DialogTarget::ChainSample(track, chain));
             }
-            Action::OpenPatchSampleDialog(owner, slot) => {
+            DialogAction::PatchSample(owner, slot) => {
                 self.dialog
                     .open(ctx, DialogTarget::PatchSample(owner, slot));
             }
-            Action::OpenSampleFolderDialog(track) => {
+            DialogAction::SampleFolder(track) => {
                 self.dialog.open(ctx, DialogTarget::SampleFolder(track));
             }
-            Action::OpenImpulseDialog(device) => {
+            DialogAction::Impulse(device) => {
                 self.dialog.open(ctx, DialogTarget::Impulse(device));
             }
-            Action::OpenKitDialog(track, save) => {
+            DialogAction::Kit(track, save) => {
                 self.dialog.open(ctx, DialogTarget::Kit(track, save));
             }
-            Action::OpenVstPresetDialog(owner, save) => {
+            DialogAction::VstPreset(owner, save) => {
                 self.dialog.open(ctx, DialogTarget::VstPreset(owner, save));
-                return Some(action);
             }
-            Action::OpenSysexDialog(owner, export) => {
+            DialogAction::Sysex(owner, export) => {
                 self.dialog.open(ctx, DialogTarget::Sysex(owner, export));
             }
-            Action::OpenWavetableDialog(track, osc) => {
+            DialogAction::Wavetable(track, osc) => {
                 self.dialog.open(ctx, DialogTarget::Wavetable(track, osc));
             }
-            Action::OpenZoneDialog(track, key) => {
+            DialogAction::Zones(track, key) => {
                 self.dialog.open(ctx, DialogTarget::Zones(track, key));
             }
-            Action::OpenMidiExportDialog(clip) => {
+            DialogAction::MidiExport(clip) => {
                 self.dialog.open(ctx, DialogTarget::MidiExport(clip));
             }
-            other => return Some(other),
         }
-        None
     }
 
     /// Show a window, a tab, a clip or a lane.
-    /// Give an action of another kind back.
-    pub(super) fn open_part(&mut self, frame: &mut FrameState, action: Action) -> Option<Action> {
+    pub(super) fn show_part(&mut self, frame: &mut FrameState, action: ShowAction) {
         let FrameState {
             ctx, controller, ..
         } = frame;
         match action {
-            Action::OpenPluginParams(owner) => {
+            ShowAction::PluginParams(owner) => {
                 self.plugin_params.open(owner);
-                return Some(action);
             }
-            Action::OpenWaveEditor(track, osc) => {
+            ShowAction::WaveEditor(track, osc) => {
                 self.wave_editor.open(track, osc);
-                return Some(action);
             }
-            Action::OpenTab(tab) => {
+            ShowAction::Tab(tab) => {
                 self.activate_tab(controller, tab);
             }
-            Action::ChooseAutomation(channel) => {
+            ShowAction::ChooseAutomation(channel) => {
                 self.choose_automation(controller, channel);
             }
-            Action::ChooseClipEnvelope(owner, anchor) => {
+            ShowAction::ChooseClipEnvelope(owner, anchor) => {
                 self.automation.open_envelope(controller, owner, anchor);
             }
-            Action::ShowClipEnvelope(owner, target) => {
+            ShowAction::ClipEnvelope(owner, target) => {
                 self.editor.show_envelope_of(owner, target);
             }
-            Action::ChooseSound(goal) => {
+            ShowAction::ChooseSound(goal) => {
                 self.choose_sound(ctx, goal);
             }
-            Action::ShowAutomation(channel, target) => {
+            ShowAction::Automation(channel, target) => {
                 self.show_automation(controller, channel, target);
             }
-            Action::OpenEditor(clip) => {
+            ShowAction::Editor(clip) => {
                 self.editor.open(clip);
                 self.follow_clip_track(controller, clip);
                 self.show_detail(DetailTab::Clip);
             }
-            Action::SelectClip(clip) => {
+            ShowAction::Clip(clip) => {
                 self.editor.open(clip);
                 self.follow_clip_track(controller, clip);
             }
-            Action::ShowDetail(tab) => {
+            ShowAction::Detail(tab) => {
                 self.show_detail(tab);
             }
-            Action::EditNotes(track) => {
+            ShowAction::Notes(track) => {
                 self.edit_notes(controller, track);
             }
-            Action::ChooseSampleFolder => {
+            ShowAction::ChooseSampleFolder => {
                 // The folders of the browser are settings: agents cannot change them.
                 if !ui_driver::busy(ctx) {
                     self.settings.open = true;
                     self.settings.choose_folder(ctx);
                 }
             }
-            Action::OpenRecentProject(path) => {
+            ShowAction::MakeSong => self.ask_make_song(controller),
+            ShowAction::RecentProject(path) => {
                 self.file_request(ctx, controller, FileRequest::OpenPath(path));
             }
-            other => return Some(other),
         }
-        None
     }
 
     /// Open the window for a name.
-    /// Give an action of another kind back.
-    pub(super) fn open_rename(&mut self, frame: &mut FrameState, action: Action) -> Option<Action> {
+    pub(super) fn ask_name(&mut self, frame: &mut FrameState, action: AskNameAction) {
         let FrameState { controller, .. } = frame;
         match action {
-            Action::OpenRename(track) => {
+            AskNameAction::Track(track) => {
                 if let Some(model) = controller.project().track(track) {
                     self.rename
                         .open(RenameTarget::Track(track), model.name.clone());
                 }
             }
-            Action::OpenSaveTrackPreset(track) => {
+            AskNameAction::TrackPreset(track) => {
                 if let Some(model) = controller.project().track(track) {
                     self.rename
                         .open(RenameTarget::TrackPreset(track), model.name.clone());
                 }
             }
-            Action::OpenSavePreset(owner) => {
+            AskNameAction::Preset(owner) => {
                 let name = controller
                     .preset_name(owner)
                     .unwrap_or("New preset")
@@ -151,13 +144,13 @@ impl SounderApp {
                 let tags = controller.preset_tags(owner).join(", ");
                 self.rename.open_preset(owner, name, tags);
             }
-            Action::OpenSceneRename(scene) => {
+            AskNameAction::Scene(scene) => {
                 if let Some(model) = controller.project().scenes().get(scene) {
                     self.rename
                         .open(RenameTarget::Scene(scene), model.name.clone());
                 }
             }
-            Action::OpenClipRename(clip) => {
+            AskNameAction::Clip(clip) => {
                 if let ClipRef::Slot(track, scene) = clip
                     && let Some(slot) = controller.project().slot(track, scene)
                 {
@@ -165,57 +158,54 @@ impl SounderApp {
                         .open(RenameTarget::Clip(clip), slot.name.clone());
                 }
             }
-            other => return Some(other),
         }
-        None
     }
 
-    /// Select a track, a channel or a device, and give the keys to a recording.
-    /// Give an action of another kind back.
-    pub(super) fn select_object(
-        &mut self,
-        frame: &mut FrameState,
-        action: Action,
-    ) -> Option<Action> {
+    /// Select a track, a channel or a device.
+    pub(super) fn select_object(&mut self, frame: &mut FrameState, action: SelectAction) {
         let FrameState { controller, .. } = frame;
         match action {
-            Action::SelectTrack(track) => {
+            SelectAction::Track(track) => {
                 self.select_with_keys(controller, track);
             }
-            Action::SelectChannel(target) => {
+            SelectAction::Channel(target) => {
                 self.select_channel(controller, target);
             }
-            Action::OpenInstrument(track) => {
+            SelectAction::Instrument(track) => {
                 self.select_with_keys(controller, track);
                 self.devices.select_instrument(track);
                 self.show_detail(DetailTab::Devices);
             }
-            Action::SelectDevice(target, device) => {
+            SelectAction::Device(target, device) => {
                 self.select_channel(controller, target);
                 self.devices.select_device(target, device);
                 self.show_detail(DetailTab::Devices);
             }
+        }
+    }
+
+    /// Give the keys to the track that `action` arms or records.
+    pub(super) fn keys_for_recording(&mut self, controller: &mut Controller, action: &Action) {
+        match *action {
             // The device panel shows the armed track.
-            Action::Arm(track, true) | Action::ArmOnly(track) => {
+            Action::Track(TrackAction::Arm(track, true))
+            | Action::Track(TrackAction::ArmOnly(track)) => {
                 self.select_with_keys(controller, track);
-                return Some(action);
             }
             // A recording needs keys: the computer keyboard plays the notes. If the
             // keys have no track yet, they stay on this one after the end.
-            Action::RecordSlot(track, _) | Action::RecordSlotOpen(track, _) => {
+            Action::Slot(SlotAction::Record(track, _))
+            | Action::Slot(SlotAction::RecordOpen(track, _)) => {
                 self.keyboard.enabled = true;
                 if controller.keys_track().is_none() {
                     self.select_with_keys(controller, track);
                 }
-                return Some(action);
             }
             // The notes of an overdub need the keys too.
-            Action::OverdubClip(track, scene) => {
+            Action::Slot(SlotAction::Overdub(track, scene)) => {
                 self.keyboard.enabled |= controller.clip_overdub() != Some((track, scene));
-                return Some(action);
             }
-            other => return Some(other),
+            _ => {}
         }
-        None
     }
 }

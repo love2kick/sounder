@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 use sounder_model::{Project, TrackId, TrackModel};
 
-use super::actions::Action;
+use super::actions::{Action, TrackAction};
 use super::info::Hint;
 
 /// The open field.
@@ -159,6 +159,9 @@ fn keep(edit: Edit, track: &TrackModel, actions: &mut Vec<Action>) {
     if !name.is_empty() && name != track.name {
         // Before the other actions of the frame: the click that closed the field
         // can delete the track.
-        actions.insert(0, Action::RenameTrack(edit.track, name.to_owned()));
+        actions.insert(
+            0,
+            Action::Track(TrackAction::Rename(edit.track, name.to_owned())),
+        );
     }
 }

@@ -8,7 +8,7 @@ use sounder_engine::Source;
 use super::SounderApp;
 use super::tabs_view::View;
 use crate::controller::{ClipRef, Controller, Notice, NoticeKind};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, TransportAction};
 use crate::gui::{session, transport};
 
 impl SounderApp {
@@ -63,7 +63,7 @@ impl SounderApp {
         } else {
             (self.notes).stopped_place(self.arrangement.start_marker(), position)
         };
-        actions.push(Action::Locate(controller.jump_back(place, plays)));
+        actions.push(TransportAction::Locate(controller.jump_back(place, plays)).into());
     }
 
     /// Give the action of a play from stop (Space and "▶ Play") in the shown
@@ -72,12 +72,12 @@ impl SounderApp {
     /// stop position (Shift).
     pub(super) fn play_action(&self, controller: &mut Controller, go_on: bool) -> Action {
         if self.view_source(controller) == Source::Grid {
-            return Action::PlayGrid;
+            return Action::Transport(TransportAction::PlayGrid);
         }
         if !go_on {
             self.go_to_start_marker(controller);
         }
-        Action::Play
+        Action::Transport(TransportAction::Play)
     }
 
     /// Give what "●" of the transport bar and Ctrl+R do in the shown view.

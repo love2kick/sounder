@@ -7,7 +7,7 @@ use sounder_dsp::effects::auto_filter as auto;
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 
 use super::Panel;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::picture::{self, FilterSpot, RANGE_BAR, Spot};
 use crate::gui::small_mono;
@@ -109,7 +109,7 @@ impl Panel<'_> {
             let (cutoff, resonance) = FilterSpot::values(axes, values, place);
             let changes = [(both[0], cutoff), (both[1], resonance)]
                 .map(|(index, value)| (index, parts.infos[index].clamp(value)));
-            actions.push(Action::DeviceParams(parts.id, changes.to_vec()));
+            actions.push(DeviceAction::Params(parts.id, changes.to_vec()).into());
         }
         let text = format!("{} · {}", parts.text(both[0]), parts.text(both[1]));
         if shown.hot {

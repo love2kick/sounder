@@ -23,7 +23,7 @@ use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, TimeAxes};
 use sounder_ui::handle::GRIP;
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::picture::{self, BAR, Shown, Spot};
@@ -299,14 +299,14 @@ impl Panel<'_> {
 
     /// Give the action that sets one value in the range of its parameter.
     fn set(&self, index: usize, value: f32) -> Action {
-        Action::DeviceParam(self.id, index, self.infos[index].clamp(value))
+        DeviceAction::Param(self.id, index, self.infos[index].clamp(value)).into()
     }
 
     /// Give the action that sets some values in an undo step of its own, or
     /// `None` without a change.
     fn edit(&self, label: &'static str, changes: Vec<(usize, f32)>) -> Option<Action> {
         let is_new = |(index, value): &(usize, f32)| self.values[*index] != *value;
-        (changes.iter().any(is_new)).then_some(Action::EditDevice(self.id, label, changes))
+        (changes.iter().any(is_new)).then_some(DeviceAction::Edit(self.id, label, changes).into())
     }
 
     /// Give the action that turns a switch.
@@ -364,7 +364,7 @@ impl Panel<'_> {
     fn with_knobs(&self, show: impl FnOnce(&PanelKnobs<'_>)) {
         let id = self.id;
         let learn = |index| Some(LearnTarget::Device(id, index));
-        let action = |index, value| Action::DeviceParam(id, index, value);
+        let action = |index, value| Action::Device(DeviceAction::Param(id, index, value));
         let target = ParamTarget {
             learn: &learn as &dyn Fn(usize) -> Option<LearnTarget>,
             action: &action as &dyn Fn(usize, f32) -> Action,
@@ -571,7 +571,7 @@ impl Panel<'_> {
             };
             let mix = -place.y * MIX_PER_DRAG;
             changes.push((echo::MIX, self.infos[echo::MIX].clamp(mix)));
-            actions.push(Action::DeviceParams(self.id, changes));
+            actions.push(DeviceAction::Params(self.id, changes).into());
         }
         let mix = self.text(echo::MIX);
         let ms = format!("{:.0} ms", time * 1_000.0);

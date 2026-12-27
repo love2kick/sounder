@@ -47,7 +47,7 @@ use eframe::egui::{
 };
 use sounder_engine::{ChannelTarget, TrackId};
 
-use super::actions::Action;
+use super::actions::{Action, AskNameAction, BrowserAction, ShowAction, SoundAction, WindowAction};
 use crate::browser::sort::{CatalogOrder, Group};
 use crate::browser::{self, BrowserItem, Catalog, Entry, Kind, ScanInput};
 use crate::candidates::{Candidates, MAX_CANDIDATES};
@@ -539,7 +539,7 @@ pub fn show(
             )
         };
         if ui.small_button(text).hint(hint).clicked() {
-            actions.push(Action::BrowserWindow(!window));
+            actions.push(BrowserAction::OwnWindow(!window).into());
         }
     });
     if controller.plugin_scan_running() {
@@ -598,7 +598,7 @@ pub fn show(
         );
         if let Some(file) = controller.preview_file() {
             if ui.small_button("■").hint("Stop the preview").clicked() {
-                actions.push(Action::StopPreview);
+                actions.push(SoundAction::StopPreview.into());
             }
             // A long name ends with "…": it must not make the list wider.
             let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -632,7 +632,7 @@ pub fn show(
             state.hot_swap = None;
             preset_target.sample_swap = None;
             if sample_swap.is_some() {
-                actions.push(Action::DropTry);
+                actions.push(SoundAction::DropTry.into());
             }
         }
     }
@@ -751,7 +751,7 @@ pub fn show(
                         .hint("Choose a folder with samples. Settings (Ctrl+,) lists the folders.")
                         .clicked()
                     {
-                        rows.actions.push(Action::ChooseSampleFolder);
+                        rows.actions.push(ShowAction::ChooseSampleFolder.into());
                     }
                 });
             }
@@ -904,7 +904,7 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
         state.rest.cancel();
         state.note = None;
         if target.tried.is_some() || controller.try_loads() {
-            actions.push(Action::DropTry);
+            actions.push(SoundAction::DropTry.into());
         } else if state.compare.is_some() {
             state.end_compare();
             stop_sound(controller, target, actions);
@@ -926,7 +926,7 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     }
     if held && moved && state.plays() && controller.preview_file().is_some() {
         // A held key scrolls without sound, also without the sound of its first row.
-        actions.push(Action::StopPreview);
+        actions.push(SoundAction::StopPreview.into());
     }
     let keys = candidates::take_keys(ui);
     state.toggle_compare |= keys.compare;
@@ -939,11 +939,11 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     if keys.add {
         let key = entry.item.key();
         if !controller.candidates().has(&key) {
-            actions.push(Action::AddCandidate(key));
+            actions.push(BrowserAction::AddCandidate(key).into());
         }
     }
     if enter && target.hears(&entry) && state.hot_swap.is_none() {
-        actions.push(Action::KeepTry);
+        actions.push(SoundAction::KeepTry.into());
     } else if enter {
         let place = place(&entry.item, &state.hot_swap);
         state.use_entry(target, &entry, place, actions);
@@ -956,10 +956,10 @@ fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
 /// End the sound of a compare that ends: the full list has another selected row.
 fn stop_sound(controller: &Controller, target: &PresetTarget, actions: &mut Vec<Action>) {
     if target.tried.is_some() || controller.try_loads() {
-        actions.push(Action::DropTry);
+        actions.push(SoundAction::DropTry.into());
     }
     if controller.preview_file().is_some() {
-        actions.push(Action::StopPreview);
+        actions.push(SoundAction::StopPreview.into());
     }
 }
 
@@ -996,7 +996,7 @@ fn rest_step(
         hear(preset_target, entry, actions);
     } else if controller.preview_file().is_some() {
         // The sound of another row must not seem to be the sound of this one.
-        actions.push(Action::StopPreview);
+        actions.push(SoundAction::StopPreview.into());
     }
 }
 
@@ -1012,17 +1012,17 @@ fn has_sound(controller: &Controller, entry: &Entry) -> bool {
 /// the try of a sample at the place of a hot-swap.
 fn hear(target: &PresetTarget, entry: &Entry, actions: &mut Vec<Action>) {
     if let (Some(place), BrowserItem::Sample(_)) = (target.sample_swap, &entry.item) {
-        actions.push(Action::TrySound(TryRequest {
+        actions.push(Action::Sound(SoundAction::Try(TryRequest {
             sound: TrySound::Item(entry.item.clone()),
             name: entry.name.clone(),
             place,
             view: TryView::Browser,
             chord: false,
-        }));
+        })));
         return;
     }
     if entry.item.can_preview() {
-        actions.push(Action::PreviewItem(entry.item.clone()));
+        actions.push(SoundAction::Preview(entry.item.clone()).into());
     }
     preview_preset(target, entry, actions);
 }
@@ -1127,9 +1127,7 @@ fn save_preset_target(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Ac
         })
     });
     if let Some(drag) = super::dnd::take::<super::devices::DeviceDrag>(&response) {
-        actions.push(Action::OpenSavePreset(sounder_plugin::Owner::Device(
-            drag.0,
-        )));
+        actions.push(AskNameAction::Preset(sounder_plugin::Owner::Device(drag.0)).into());
     }
 }
 
@@ -1169,9 +1167,9 @@ impl BrowserUi {
         }
         let sample = matches!(entry.item, BrowserItem::Sample(_));
         if sample && target.sample_swap.is_some() && target.hears(entry) {
-            actions.push(Action::KeepTry);
+            actions.push(SoundAction::KeepTry.into());
         } else {
-            actions.push(Action::UseItem(entry.item.clone(), place));
+            actions.push(SoundAction::Use(entry.item.clone(), place).into());
         }
         self.hot_swap = None;
         self.end_compare();
@@ -1189,6 +1187,11 @@ struct Rows<'a, F> {
 }
 
 impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
+    /// Ask for an action.
+    fn push(&mut self, action: impl Into<Action>) {
+        self.actions.push(action.into());
+    }
+
     /// Show one section with its entries, in subgroups if the entries have groups.
     ///
     /// An empty section is not shown, except "Candidates" when it is full of files that
@@ -1380,7 +1383,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             }
             if ui.button("Add to a new track").clicked() {
                 self.actions
-                    .push(Action::UseItem(entry.item.clone(), Place::NewTrack));
+                    .push(SoundAction::Use(entry.item.clone(), Place::NewTrack).into());
                 ui.close();
             }
             if let BrowserItem::Track(path) = &entry.item {
@@ -1391,13 +1394,12 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                     .hint("Each new MIDI track (Ctrl+Shift+T) is a copy of this track")
                     .clicked()
                 {
-                    self.actions
-                        .push(Action::DefaultMidiTrack(Some(path.clone())));
+                    self.push(WindowAction::DefaultMidiTrack(Some(path.clone())));
                     ui.close();
                 }
             }
             if entry.item.can_preview() && ui.button("Preview").clicked() {
-                self.actions.push(Action::PreviewItem(entry.item.clone()));
+                self.push(SoundAction::Preview(entry.item.clone()));
                 ui.close();
             }
             let favorite_text = if favorite {
@@ -1406,12 +1408,12 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                 "Add to favorites"
             };
             if ui.button(favorite_text).clicked() {
-                self.actions.push(Action::FavoriteItem(key.to_owned()));
+                self.push(BrowserAction::Favorite(key.to_owned()));
                 ui.close();
             }
             if candidate {
                 if ui.button("Remove from candidates").clicked() {
-                    self.actions.push(Action::RemoveCandidate(key.to_owned()));
+                    self.push(BrowserAction::RemoveCandidate(key.to_owned()));
                     ui.close();
                 }
             } else if ui
@@ -1419,7 +1421,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                 .hint("Put it aside to compare it later (Right in the list)")
                 .clicked()
             {
-                self.actions.push(Action::AddCandidate(key.to_owned()));
+                self.push(BrowserAction::AddCandidate(key.to_owned()));
                 ui.close();
             }
             let marks = self.state.heard.len();
@@ -1430,7 +1432,7 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                     .hint("Remove the ✓ of all rows")
                     .clicked()
             {
-                self.actions.push(Action::ClearHeardMarks);
+                self.actions.push(BrowserAction::ClearHeardMarks.into());
                 ui.close();
             }
         });
@@ -1556,13 +1558,13 @@ fn preview_preset(target: &PresetTarget, entry: &Entry, actions: &mut Vec<Action
         Some(track) => Place::After(track),
         None => Place::NewTrack,
     };
-    actions.push(Action::TrySound(TryRequest {
+    actions.push(Action::Sound(SoundAction::Try(TryRequest {
         sound: TrySound::Item(entry.item.clone()),
         name: entry.name.clone(),
         place,
         view: TryView::Browser,
         chord: entry.tags.iter().any(|tag| tag == "pad"),
-    }));
+    })));
 }
 
 /// Give the preset that the browser lets the person hear now, or `None`.
@@ -1604,7 +1606,7 @@ fn try_line(
     ui.horizontal(|ui| {
         let keep = ui.small_button("Keep");
         if keep.hint("Keep this sound: one undo step").clicked() {
-            actions.push(Action::KeepTry);
+            actions.push(SoundAction::KeepTry.into());
         }
         let back = ui.small_button("Back");
         let hint = match tried.sample() {
@@ -1612,7 +1614,7 @@ fn try_line(
             None => "The sound from before the first preview comes back".to_owned(),
         };
         if back.hint(hint).clicked() {
-            actions.push(Action::DropTry);
+            actions.push(SoundAction::DropTry.into());
         }
         if keys {
             let text = RichText::new("Enter: keep · Esc: back").small();
@@ -1742,7 +1744,7 @@ pub fn hot_swap_button(
         "Hot-swap: double-click an item in the browser to replace this"
     };
     if ui.add(Button::new("⇄").frame(false)).hint(hint).clicked() {
-        actions.push(Action::HotSwap(place, name.to_owned()));
+        actions.push(BrowserAction::HotSwap(place, name.to_owned()).into());
     }
 }
 

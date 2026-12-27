@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 use sounder_model::{MAX_NOTE_CHARS, ProjectNote};
 
-use super::actions::Action;
+use super::actions::{Action, NoteAction};
 use super::info::Hint;
 use super::theme::Palette;
 use crate::controller::{Controller, NotePlace};
@@ -255,10 +255,10 @@ impl NotesUi {
         if edit {
             self.start_edit(note);
         } else if go {
-            actions.push(Action::GoToNote(note.id));
+            actions.push(NoteAction::GoTo(note.id).into());
         } else if toggle {
             self.scroll = true;
-            actions.push(Action::NoteDone(note.id, !note.done));
+            actions.push(NoteAction::Done(note.id, !note.done).into());
         } else if remove {
             // The row that takes the place gets the selection.
             let next = notes
@@ -267,7 +267,7 @@ impl NotesUi {
             if let Some(next) = next {
                 self.select(next.id);
             }
-            actions.push(Action::RemoveNote(note.id));
+            actions.push(NoteAction::Remove(note.id).into());
         }
     }
 
@@ -355,7 +355,7 @@ impl NotesUi {
                     Answer::SaveWithoutPlace => NotePlace::default(),
                 };
                 // The answer of the controller closes the field: a refused note stays in it.
-                actions.push(Action::AddNote(park.text.clone(), place));
+                actions.push(NoteAction::Add(park.text.clone(), place).into());
             }
             Some(_) => self.close_park(ctx),
             // A click outside: a text that waits stays, an empty field goes away.
@@ -445,7 +445,7 @@ impl NotesUi {
                 .hint("Remove all notes with a line through the text")
                 .clicked()
             {
-                actions.push(Action::RemoveDoneNotes);
+                actions.push(NoteAction::RemoveDone.into());
             }
             self.add_field(ui, here, actions);
         });
@@ -468,11 +468,11 @@ impl NotesUi {
         // The place from the first letter: a song that plays goes on.
         let place = *self.new_place.get_or_insert(here);
         if enter {
-            actions.push(Action::AddNote(self.new_text.clone(), place));
+            actions.push(NoteAction::Add(self.new_text.clone(), place).into());
         }
     }
 
-    /// Tell that the controller has the note of an [`Action::AddNote`] with this text.
+    /// Tell that the controller has the note of an [`NoteAction::Add`] with this text.
     /// Gives `true` for the field that parks an idea.
     pub fn saved(&mut self, ctx: &Context, text: &str) -> bool {
         if self.park.as_ref().is_some_and(|p| p.text == text) {
@@ -528,7 +528,7 @@ impl NotesUi {
             .widget_info(|| WidgetInfo::selected(Role::CheckBox, true, note.done, &label));
         if response_check.hint("Done or open (Space)").clicked() {
             self.selected = Some(note.id);
-            actions.push(Action::NoteDone(note.id, done));
+            actions.push(NoteAction::Done(note.id, done).into());
         }
 
         let label = format!("Delete the note: {}", note.text);
@@ -536,7 +536,7 @@ impl NotesUi {
         response_remove.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
         let hint = "Delete this note, open or done (Delete). The message has \"Undo\"";
         if response_remove.hint(hint).clicked() {
-            actions.push(Action::RemoveNote(note.id));
+            actions.push(NoteAction::Remove(note.id).into());
         }
 
         if self.edit.as_ref().is_some_and(|e| e.id == note.id) {
@@ -592,7 +592,7 @@ impl NotesUi {
         let upper = Rect::from_min_size(pos2(place.left(), top), vec2(PLACE_WIDTH, line));
         if !at.is_empty() && link(&mut row, upper, &at, note.id).clicked() {
             self.selected = Some(note.id);
-            actions.push(Action::GoToNote(note.id));
+            actions.push(NoteAction::GoTo(note.id).into());
         }
         if note.by_agent {
             let lower = upper.translate(vec2(0.0, line));
@@ -622,11 +622,11 @@ impl NotesUi {
             "Set to done"
         };
         if item(ui, done, "Space") {
-            actions.push(Action::NoteDone(note.id, !note.done));
+            actions.push(NoteAction::Done(note.id, !note.done).into());
         }
         ui.separator();
         if item(ui, "Delete the note", "Delete") {
-            actions.push(Action::RemoveNote(note.id));
+            actions.push(NoteAction::Remove(note.id).into());
         }
     }
 
@@ -655,7 +655,7 @@ impl NotesUi {
         if enter || response.lost_focus() {
             let text = edit.text.trim();
             if !text.is_empty() && text != note.text {
-                actions.push(Action::NoteText(note.id, text.to_owned()));
+                actions.push(NoteAction::Text(note.id, text.to_owned()).into());
             }
             self.edit = None;
             ui.memory_mut(|m| m.surrender_focus(edit_id()));

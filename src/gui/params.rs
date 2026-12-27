@@ -32,7 +32,7 @@ use sounder_plugin::Owner;
 use sounder_ui::knob::{self, KNOB_CELL, KnobStyle, KnobText};
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, MidiAction, ModulationAction, PluginAction, RackAction};
 use super::layouts::Layout as HandLayout;
 use super::{knob_link, mod_card, mod_colors, mod_steps};
 use crate::controller::{Controller, LearnTarget};
@@ -847,7 +847,7 @@ where
                         "Add to favorites"
                     };
                     if ui.button(text).clicked() {
-                        actions.push(Action::ToggleFavorite(owner, index));
+                        actions.push(PluginAction::ToggleFavorite(owner, index).into());
                         ui.close();
                     }
                 }
@@ -885,7 +885,7 @@ where
         if response.clicked() {
             // The click maps: no text field after it.
             ui.data_mut(|d| d.remove::<f64>(place.with("pending click")));
-            actions.push(Action::MapModulation(learn));
+            actions.push(ModulationAction::MapControl(learn).into());
             let route = mod_card::RouteId::Chain(modulator, target);
             mod_card::open(ui.ctx(), place, route, true);
         }
@@ -917,7 +917,7 @@ where
             egui::StrokeKind::Outside,
         );
         if response.clicked() {
-            actions.push(Action::Learn(learn));
+            actions.push(MidiAction::Learn(learn).into());
         }
         true
     }
@@ -1426,7 +1426,7 @@ fn modulation_items(
                 if ui.add(item).hint(hint).clicked() {
                     if !moves {
                         let amount = controller.start_amount(channel, target);
-                        actions.push(Action::Modulation(device, target, Some(amount)));
+                        actions.push(ModulationAction::Amount(device, target, Some(amount)).into());
                     }
                     let route = mod_card::RouteId::Chain(device, target);
                     mod_card::open(ui.ctx(), id, route, true);
@@ -1448,7 +1448,7 @@ fn modulation_items(
         Ok((learn, _, target)) if clicked => {
             // The action of this frame makes the device with this ID.
             let device = controller.project().next_device_id();
-            actions.push(Action::AddLfoOn(learn));
+            actions.push(ModulationAction::AddLfoOn(learn).into());
             let route = mod_card::RouteId::Chain(device, target);
             mod_card::open(ui.ctx(), id, route, true);
             ui.close();
@@ -1492,7 +1492,7 @@ fn control_menu(
     };
     if controller.learn_waiting() == Some(learn) {
         if ui.button("Cancel MIDI learn").clicked() {
-            actions.push(Action::CancelLearn);
+            actions.push(MidiAction::CancelLearn.into());
             ui.close();
         }
     } else if ui
@@ -1500,7 +1500,7 @@ fn control_menu(
         .hint("Then move a controller on your MIDI device")
         .clicked()
     {
-        actions.push(Action::Learn(learn));
+        actions.push(MidiAction::Learn(learn).into());
         ui.close();
     }
     if let Some(cc) = learned_cc(controller, learn)
@@ -1508,7 +1508,7 @@ fn control_menu(
             .button(format!("Remove MIDI connection (CC {cc})"))
             .clicked()
     {
-        actions.push(Action::ForgetLearn(learn));
+        actions.push(MidiAction::ForgetLearn(learn).into());
         ui.close();
     }
     key_items(ui, controller, learn, actions);
@@ -1523,7 +1523,7 @@ pub(super) fn key_items(
 ) {
     if controller.key_learn_waiting() == Some(target) {
         if ui.button("Cancel key mapping").clicked() {
-            actions.push(Action::CancelLearn);
+            actions.push(MidiAction::CancelLearn.into());
             ui.close();
         }
     } else if ui
@@ -1531,13 +1531,13 @@ pub(super) fn key_items(
         .hint("Then press a key. The key works when no text field has the focus.")
         .clicked()
     {
-        actions.push(Action::LearnKey(target));
+        actions.push(MidiAction::LearnKey(target).into());
         ui.close();
     }
     if let Some(key) = controller.mapped_key(target)
         && ui.button(format!("Remove key mapping ({key})")).clicked()
     {
-        actions.push(Action::ForgetKey(target));
+        actions.push(MidiAction::ForgetKey(target).into());
         ui.close();
     }
 }
@@ -1564,7 +1564,7 @@ fn macro_menu(
                 .selectable_label(mapped, rack.macro_name(index))
                 .clicked()
             {
-                actions.push(Action::MapMacro(owner, index, target));
+                actions.push(RackAction::MapMacro(owner, index, target).into());
                 ui.close();
             }
         }
@@ -1572,7 +1572,7 @@ fn macro_menu(
     if let Some(map) = rack.maps.iter().position(|map| map.target == target)
         && ui.button("Remove macro mapping").clicked()
     {
-        actions.push(Action::UnmapMacro(owner, map));
+        actions.push(RackAction::UnmapMacro(owner, map).into());
         ui.close();
     }
 }

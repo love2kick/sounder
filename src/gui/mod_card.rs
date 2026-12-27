@@ -31,7 +31,7 @@ use sounder_ui::cell;
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 use sounder_ui::knob::{self, KnobStyle};
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction, ModulationAction};
 use super::info::Hint;
 use super::mod_colors;
 use super::mod_kit::KitView;
@@ -120,10 +120,14 @@ impl CardRoute {
                 Edit::Remove => m.remove_route(index),
             }),
             (RouteId::Chain(device, target), _) => actions.push(match edit {
-                Edit::Amount(amount) => Action::Modulation(device, target, Some(amount)),
-                Edit::Bipolar(bipolar) => Action::ModulationPolarity(device, target, bipolar),
-                Edit::On(on) => Action::DeviceBypass(device, !on),
-                Edit::Remove => Action::Modulation(device, target, None),
+                Edit::Amount(amount) => {
+                    Action::Modulation(ModulationAction::Amount(device, target, Some(amount)))
+                }
+                Edit::Bipolar(bipolar) => {
+                    Action::Modulation(ModulationAction::Polarity(device, target, bipolar))
+                }
+                Edit::On(on) => Action::Device(DeviceAction::Bypass(device, !on)),
+                Edit::Remove => Action::Modulation(ModulationAction::Amount(device, target, None)),
             }),
             (RouteId::Kit { .. }, None) => {}
         }

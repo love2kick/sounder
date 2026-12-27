@@ -13,7 +13,7 @@ use sounder_dsp::{FilterShape, Movement};
 use sounder_engine::DeviceKind;
 use sounder_model::DeviceModel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::{history_picture, large_view, picture};
@@ -297,7 +297,7 @@ impl Panel<'_> {
             let moves = amounts.iter().any(|n| self.parts.values[*n] != 0.0);
             let stop = moves.then(|| {
                 let changes = amounts.map(|index| (index, 0.0)).to_vec();
-                Action::EditDevice(self.parts.id, name, changes)
+                Action::Device(DeviceAction::Edit(self.parts.id, name, changes))
             });
             menu_item(ui, name, stop, actions);
         }
@@ -315,7 +315,7 @@ impl Panel<'_> {
         let (parts, places) = (&self.parts, self.places);
         if enter && self.shape.has_slope() {
             let changes = vec![(places.slope, 1.0 - self.shape.slope)];
-            actions.push(Action::EditDevice(parts.id, "Slope", changes));
+            actions.push(DeviceAction::Edit(parts.id, "Slope", changes).into());
         }
         let fine = if fine { 0.1 } else { 1.0 };
         let cutoff = self.shape.cutoff * (along * fine / 12.0).exp2();

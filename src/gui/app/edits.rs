@@ -1,12 +1,13 @@
 //! The edits that change the window too: undo and redo, "Again", copies and the clipboard.
 
 use eframe::egui;
+use sounder_engine::DeviceId;
 
 use super::SounderApp;
 use super::selection::track_ids;
 use super::tabs_view::View;
 use crate::controller::{ClipRef, Controller, bars_text, clips_word};
-use crate::gui::actions::{Action, RangeEdit};
+use crate::gui::actions::{Action, ClipAction, HistoryAction, RangeEdit};
 use crate::gui::{actions, again};
 
 impl SounderApp {
@@ -16,7 +17,7 @@ impl SounderApp {
         &mut self,
         ctx: &egui::Context,
         controller: &mut Controller,
-        action: &Action,
+        action: &HistoryAction,
     ) {
         let before = track_ids(controller);
         match actions::step_history(controller, action) {
@@ -105,16 +106,16 @@ impl SounderApp {
     pub(super) fn put_copies(
         &mut self,
         controller: &mut Controller,
-        action: &Action,
+        action: &ClipAction,
     ) -> Result<(), String> {
         match *action {
-            Action::CopyClipsBy(ref clips, ticks, rows) => {
+            ClipAction::CopyBy(ref clips, ticks, rows) => {
                 let ids = controller.copy_clips_by(clips, ticks, rows)?;
                 self.arrangement.select_copies(controller, &ids);
                 let count = clips_word(ids.len());
                 self.show_done(controller, format!("{count} copied."));
             }
-            Action::PasteClip(track, at) => {
+            ClipAction::Paste(track, at) => {
                 let ids = controller.paste_clip(track, at)?;
                 let settings = controller.settings();
                 let places: Vec<_> = ids
@@ -220,11 +221,11 @@ impl SounderApp {
         // All selected clips, as the first run did. The clip of the editor can be another one.
         let all = self.arrangement.selection();
         let action = match action {
-            Some(Action::DuplicateClip(id)) if all.contains(&id) => {
-                Some(Action::DuplicateClips(all))
+            Some(Action::Clip(ClipAction::Duplicate(id))) if all.contains(&id) => {
+                Some(Action::Clip(ClipAction::DuplicateAll(all)))
             }
-            Some(Action::CopyClipsBy(ids, ticks, rows)) if all.contains(&ids[0]) => {
-                Some(Action::CopyClipsBy(all, ticks, rows))
+            Some(Action::Clip(ClipAction::CopyBy(ids, ticks, rows))) if all.contains(&ids[0]) => {
+                Some(Action::Clip(ClipAction::CopyBy(all, ticks, rows)))
             }
             action => action,
         };
@@ -232,7 +233,7 @@ impl SounderApp {
             (again::Repeat::Console(line), _) => {
                 crate::console_app::run_window_line(controller, line).map(|_| ())
             }
-            (_, Some(action @ (Action::PasteClip(..) | Action::CopyClipsBy(..)))) => {
+            (_, Some(Action::Clip(action @ (ClipAction::Paste(..) | ClipAction::CopyBy(..))))) => {
                 self.put_copies(controller, &action)
             }
             (_, Some(action)) => actions::apply(controller, action),
@@ -254,20 +255,20 @@ impl SounderApp {
     }
 
     /// Run a copy, a cut or a time range edit and show its result.
-    pub(super) fn run_clipboard(&mut self, controller: &mut Controller, action: Action) {
+    pub(super) fn run_clipboard(&mut self, controller: &mut Controller, action: ClipAction) {
         let signature = controller.settings().time_signature;
         let result = match action {
-            Action::CopyClips(ids) => controller.copy_clips(&ids).map(|n| {
+            ClipAction::Copy(ids) => controller.copy_clips(&ids).map(|n| {
                 format!(
                     "Copied {}. Ctrl+V pastes at the insert marker.",
                     clips_word(n)
                 )
             }),
-            Action::CutClips(ids) => controller.cut_clips(&ids).map(|n| {
+            ClipAction::Cut(ids) => controller.cut_clips(&ids).map(|n| {
                 self.arrangement.clear_selection();
                 format!("Cut {}. Ctrl+V pastes at the insert marker.", clips_word(n))
             }),
-            Action::Range(edit, tracks, start, end) => {
+            ClipAction::Range(edit, tracks, start, end) => {
                 let bars = format!("({})", bars_text(end - start, signature));
                 match edit {
                     RangeEdit::Copy => controller
@@ -307,11 +308,21 @@ impl SounderApp {
                     }
                 }
             }
-            Action::CutDevice(id) => controller
-                .cut_device(id)
-                .map(|name| format!("Cut {name}. Ctrl+V pastes it into a device chain.")),
             _ => return,
         };
+        self.show_result(controller, result);
+    }
+
+    /// Cut a device and show the result.
+    pub(super) fn cut_device(&mut self, controller: &mut Controller, id: DeviceId) {
+        let result = controller
+            .cut_device(id)
+            .map(|name| format!("Cut {name}. Ctrl+V pastes it into a device chain."));
+        self.show_result(controller, result);
+    }
+
+    /// Show the text of an edit, or its error.
+    fn show_result(&mut self, controller: &Controller, result: Result<String, String>) {
         match result {
             Ok(text) => self.show_done(controller, text),
             Err(text) => self.add_error(text),

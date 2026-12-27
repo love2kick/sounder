@@ -9,7 +9,7 @@
 use eframe::egui::{self, Align, Layout, Pos2, Rect, RichText, Sense, Ui};
 use sounder_model::AutomationTarget;
 
-use super::actions::Action;
+use super::actions::{Action, ShowAction};
 use super::info::Hint;
 use super::{MAX_PANEL_PART, SounderApp, clip_editor, devices, first_clip, line_light, tabs};
 use crate::controller::Controller;
@@ -415,7 +415,7 @@ impl SounderApp {
                             .hint_with(|| format!("{hint}. Shift+Tab switches."))
                             .clicked()
                         {
-                            actions.push(Action::ShowDetail(value));
+                            actions.push(ShowAction::Detail(value).into());
                         }
                     }
                     let open = match tab {
@@ -428,7 +428,7 @@ impl SounderApp {
                             .hint("Show this part as its own tab next to Session, Arrangement and Mixer")
                             .clicked()
                     {
-                        actions.push(Action::OpenTab(open));
+                        actions.push(ShowAction::Tab(open).into());
                     }
                     line_light::separator(ui);
                 }

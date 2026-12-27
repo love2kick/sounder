@@ -5,7 +5,7 @@ use sounder_engine::{ChannelTarget, TrackId};
 use sounder_model::TrackModel;
 
 use crate::controller::Controller;
-use crate::gui::actions::{Action, EditAction, RoutingAction};
+use crate::gui::actions::{Action, EditAction, RoutingAction, TrackAction};
 use crate::gui::info::Hint;
 
 /// Show the routing items of a track: group, output, audio input, crossfader and render.
@@ -32,54 +32,72 @@ pub(super) fn routing_items(
     })
     .response
     .hint("Put the track into a group, after its last track, or out of its group");
-    let mut push = |ui: &mut Ui, action: RoutingAction| {
-        actions.push(Action::Routing(action));
-        ui.close();
-    };
     if track.routing.group {
-        let fold = if track.routing.folded {
-            "Unfold group"
-        } else {
-            "Fold group"
-        };
-        if ui.button(fold).clicked() {
-            push(ui, RoutingAction::Fold(id, !track.routing.folded));
-        }
-        if ui.button("Arm all MIDI tracks").clicked() {
-            push(ui, RoutingAction::ArmGroup(id, true));
-        }
-        if ui.button("Disarm all MIDI tracks").clicked() {
-            push(ui, RoutingAction::ArmGroup(id, false));
-        }
-        if ui
-            .button("Ungroup")
-            .hint("Remove the group track and keep its tracks")
-            .clicked()
-        {
-            push(ui, RoutingAction::Ungroup(id));
-        }
+        group_items(ui, track, actions);
     }
     ui.menu_button("Output", |ui| output_items(ui, controller, track, actions));
     audio_input_items(ui, controller, track, actions);
     if !track.is_midi() && !track.routing.group {
-        ui.menu_button("Monitor", |ui| {
-            for (monitor, text) in [
-                (sounder_model::Monitor::In, "In: always play the input"),
-                (
-                    sounder_model::Monitor::Auto,
-                    "Auto: play the input when armed",
-                ),
-                (sounder_model::Monitor::Off, "Off: never play the input"),
-            ] {
-                if ui.radio(track.monitor == monitor, text).clicked() {
-                    actions.push(Action::Monitor(id, monitor));
-                    ui.close();
-                }
-            }
-        })
-        .response
-        .hint("When the track plays the input channels through its devices");
+        monitor_menu(ui, track, actions);
     }
+    crossfader_menu(ui, track, actions);
+}
+
+/// Show the items of a group track: fold, arm its tracks and ungroup.
+fn group_items(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
+    let id = track.id;
+    let mut push = |ui: &mut Ui, action: RoutingAction| {
+        actions.push(Action::Routing(action));
+        ui.close();
+    };
+    let fold = if track.routing.folded {
+        "Unfold group"
+    } else {
+        "Fold group"
+    };
+    if ui.button(fold).clicked() {
+        push(ui, RoutingAction::Fold(id, !track.routing.folded));
+    }
+    if ui.button("Arm all MIDI tracks").clicked() {
+        push(ui, RoutingAction::ArmGroup(id, true));
+    }
+    if ui.button("Disarm all MIDI tracks").clicked() {
+        push(ui, RoutingAction::ArmGroup(id, false));
+    }
+    if ui
+        .button("Ungroup")
+        .hint("Remove the group track and keep its tracks")
+        .clicked()
+    {
+        push(ui, RoutingAction::Ungroup(id));
+    }
+}
+
+/// Show the menu that sets when an audio track plays its input.
+fn monitor_menu(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
+    let id = track.id;
+    ui.menu_button("Monitor", |ui| {
+        for (monitor, text) in [
+            (sounder_model::Monitor::In, "In: always play the input"),
+            (
+                sounder_model::Monitor::Auto,
+                "Auto: play the input when armed",
+            ),
+            (sounder_model::Monitor::Off, "Off: never play the input"),
+        ] {
+            if ui.radio(track.monitor == monitor, text).clicked() {
+                actions.push(TrackAction::Monitor(id, monitor).into());
+                ui.close();
+            }
+        }
+    })
+    .response
+    .hint("When the track plays the input channels through its devices");
+}
+
+/// Show the menu that puts a track on a side of the crossfader.
+fn crossfader_menu(ui: &mut Ui, track: &TrackModel, actions: &mut Vec<Action>) {
+    let id = track.id;
     ui.menu_button("Crossfader", |ui| {
         for side in [
             sounder_model::Crossfade::None,
@@ -127,7 +145,7 @@ fn move_to_group_items(
             .hint_with(|| plan.map_or_else(|e| e, |plan| plan.doing))
             .clicked()
         {
-            actions.push(Action::DropTrack(id, drop));
+            actions.push(TrackAction::Drop(id, drop).into());
             ui.close();
         }
     }

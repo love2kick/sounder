@@ -48,7 +48,7 @@ use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 use sounder_ui::knob;
 use sounder_ui::{cell, graphs};
 
-use super::actions::Action;
+use super::actions::{Action, DialogAction, InstrumentAction, ShowAction, SynthAction};
 use super::knob_link;
 use super::mod_card;
 use super::mod_colors;
@@ -135,7 +135,7 @@ const NEW_AMOUNT: f32 = 0.5;
 fn add_slot(track: TrackId, values: &[f32], source: usize, index: usize) -> Option<Action> {
     let slot = s2::free_slot(values)?;
     let target = s2::target_step(index)?;
-    Some(Action::InstrumentParams(
+    Some(Action::Instrument(InstrumentAction::Params(
         track,
         vec![
             (s2::slot_param(slot, s2::SOURCE), source as f32),
@@ -143,12 +143,12 @@ fn add_slot(track: TrackId, values: &[f32], source: usize, index: usize) -> Opti
             (s2::slot_param(slot, s2::AMOUNT), NEW_AMOUNT),
             (s2::SLOT_ON1 + slot, 1.0),
         ],
-    ))
+    )))
 }
 
 /// Give the action that clears matrix slot `slot`.
 fn clear_slot(track: TrackId, slot: usize) -> Action {
-    Action::InstrumentParams(
+    Action::Instrument(InstrumentAction::Params(
         track,
         vec![
             (s2::slot_param(slot, s2::SOURCE), 0.0),
@@ -156,7 +156,7 @@ fn clear_slot(track: TrackId, slot: usize) -> Action {
             (s2::slot_param(slot, s2::AMOUNT), 0.0),
             (s2::SLOT_ON1 + slot, 1.0),
         ],
-    )
+    ))
 }
 
 /// Show the items "Modulate in the matrix" and "Remove … modulation" in the right-click menu of a knob.
@@ -202,11 +202,11 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     if controller.instrument_wave(track).is_none() {
-        actions.push(Action::InstrumentScope(Some(track)));
+        actions.push(InstrumentAction::Scope(Some(track)).into());
     }
     let target = ParamTarget {
         learn: |index| Some(LearnTarget::Instrument(track, index)),
-        action: |index, value| Action::InstrumentParam(track, index, value),
+        action: |index, value| Action::Instrument(InstrumentAction::Param(track, index, value)),
         favorites_of: None,
         favorites: Vec::new(),
         mapping: None,
@@ -484,7 +484,7 @@ where
                 .hint("Import a WAV wavetable: frames of 256 to 4096 samples (also with the clm chunk of Serum), one cycle, or a sample cut into 64 frames at its pitch")
                 .clicked()
             {
-                actions.push(Action::OpenWavetableDialog(self.track, osc));
+                actions.push(DialogAction::Wavetable(self.track, osc).into());
             }
             ui.menu_button(RichText::new("Clip").small(), |ui| {
                 let clips = self.controller.audio_clips();
@@ -493,7 +493,7 @@ where
                 }
                 for (clip, track, name) in clips {
                     if ui.button(format!("{name} (track {track})")).clicked() {
-                        actions.push(Action::WavetableFromClip(self.track, osc, clip));
+                        actions.push(SynthAction::WavetableFromClip(self.track, osc, clip).into());
                         ui.close();
                     }
                 }
@@ -506,7 +506,7 @@ where
                 .hint("Open the wavetable editor: draw frames, formulas, harmonics, morph and the remap curve")
                 .clicked()
             {
-                actions.push(Action::OpenWaveEditor(self.track, osc));
+                actions.push(ShowAction::WaveEditor(self.track, osc).into());
             }
             if table.is_some()
                 && ui
@@ -514,7 +514,7 @@ where
                     .hint("Remove the user table")
                     .clicked()
             {
-                actions.push(Action::ClearWavetable(self.track, osc));
+                actions.push(SynthAction::ClearWavetable(self.track, osc).into());
             }
         });
     }
@@ -562,7 +562,7 @@ where
         let delta = response.drag_delta().x / width;
         if response.dragged() && delta != 0.0 {
             let value = (self.values[shape] + delta).clamp(0.0, 1.0);
-            actions.push(Action::InstrumentParam(self.track, shape, value));
+            actions.push(InstrumentAction::Param(self.track, shape, value).into());
         }
     }
 
@@ -701,7 +701,7 @@ where
                 .hint("Remove the points: the default curve, a low pass with a peak at the cutoff")
                 .clicked()
             {
-                actions.push(Action::FilterResponse(owner, filter, Vec::new()));
+                actions.push(SynthAction::FilterResponse(owner, filter, Vec::new()).into());
             }
         });
         let shown = if points.is_empty() {
@@ -742,7 +742,7 @@ where
         if let Some(points) =
             super::point_editor::edit(ui, id, &label, size, &shown, hint, background)
         {
-            actions.push(Action::FilterResponse(owner, filter, points));
+            actions.push(SynthAction::FilterResponse(owner, filter, points).into());
         }
     }
 
@@ -771,10 +771,10 @@ where
         let id = Id::unique(("synth2 filter handle", self.track.0));
         let (hz, res) = (self.values[cutoff], self.values[resonance]);
         if let Some((hz, res)) = synth_ui::filter(ui, id, size, &view, hz, res) {
-            actions.push(Action::InstrumentParams(
+            actions.push(Action::Instrument(InstrumentAction::Params(
                 self.track,
                 vec![(cutoff, hz), (resonance, res)],
-            ));
+            )));
         }
     }
 
@@ -882,7 +882,7 @@ where
             .clicked()
             && let Some(slot) = free
         {
-            actions.push(Action::InstrumentParams(
+            actions.push(InstrumentAction::Params(
                 track,
                 vec![
                     (s2::slot_param(slot, s2::SOURCE), s2::SRC_LFO1 as f32),
@@ -893,7 +893,7 @@ where
                     (s2::slot_param(slot, s2::AMOUNT), 0.25),
                     (s2::SLOT_ON1 + slot, 1.0),
                 ],
-            ));
+            ).into());
         }
     }
 
@@ -910,11 +910,8 @@ where
             .hint("Turn the slot off to hear the sound without it. The slot keeps its settings.")
             .changed()
         {
-            actions.push(Action::InstrumentParam(
-                track,
-                on_index,
-                if on { 1.0 } else { 0.0 },
-            ));
+            actions
+                .push(InstrumentAction::Param(track, on_index, if on { 1.0 } else { 0.0 }).into());
         }
         ui.label(format!("{}", slot + 1));
         for (index, names, width) in [
@@ -928,7 +925,7 @@ where
                 .show_ui(ui, |ui| {
                     for (step, name) in names.iter().enumerate() {
                         if ui.selectable_label(step == current, *name).clicked() {
-                            actions.push(Action::InstrumentParam(track, index, step as f32));
+                            actions.push(InstrumentAction::Param(track, index, step as f32).into());
                         }
                     }
                 });
@@ -939,10 +936,10 @@ where
             let range = -1.0..=1.0;
             let slider = cell::slider_cell(ui, &mut value, range, &text, SIGNED_PERCENT_CHARS);
             if slider.changed() {
-                actions.push(Action::InstrumentParam(track, amount, value));
+                actions.push(InstrumentAction::Param(track, amount, value).into());
             }
             if slider.double_clicked() {
-                actions.push(Action::InstrumentParam(track, amount, 0.0));
+                actions.push(InstrumentAction::Param(track, amount, 0.0).into());
             }
         });
         if ui.small_button("🗑").hint("Clear the slot").clicked() {
@@ -973,7 +970,7 @@ where
                     .changed()
                 {
                     let value = if on { 1.0 } else { 0.0 };
-                    actions.push(Action::InstrumentParam(self.track, on_index, value));
+                    actions.push(InstrumentAction::Param(self.track, on_index, value).into());
                 }
                 let response = ui
                     .selectable_label(selected == fx, fx.name())
@@ -1009,10 +1006,8 @@ where
         if let Some((from, to)) = moved
             && from != to
         {
-            actions.push(Action::InstrumentParams(
-                self.track,
-                order_changes(&order, from, to),
-            ));
+            actions
+                .push(InstrumentAction::Params(self.track, order_changes(&order, from, to)).into());
         }
         ui.horizontal_wrapped(|ui| {
             for fx in order {

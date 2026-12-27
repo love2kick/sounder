@@ -7,7 +7,7 @@ use sounder_dsp::effects::grain_delay::{FEEDBACK, MIX, SPREAD};
 use sounder_ui::handle::GRIP;
 
 use super::Panel;
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::delay_panel::MIX_PER_DRAG;
 use crate::gui::info::Hint;
 use crate::gui::lfo_picture::{self, Axes, DOT};
@@ -122,7 +122,7 @@ impl Panel<'_> {
                 changes.push((SPREAD, parts.infos[SPREAD].clamp(pan)));
             }
             if !changes.is_empty() {
-                actions.push(Action::DeviceParams(parts.id, changes));
+                actions.push(DeviceAction::Params(parts.id, changes).into());
             }
         }
         self.turn_feedback(ui, &shown.response, actions);

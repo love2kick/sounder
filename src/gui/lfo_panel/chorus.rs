@@ -9,7 +9,7 @@ use sounder_dsp::effects::ensemble::{
 use sounder_ui::handle::GRIP;
 
 use super::{Now, Steps, TwoParts, edit, faster};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::info::Hint;
 use crate::gui::lfo_picture::{self, Axes, CREST, DOT, Drag, LfoHandle, RIGHT, paint_dot};
 use crate::gui::panel_parts::{PanelKnobs, Parts, menu_item};
@@ -111,7 +111,7 @@ impl<'a> Panel<'a> {
         let (parts, fine) = (self.parts, if keys.fine { 0.1 } else { 1.0 });
         if keys.enter {
             let next = (parts.values[MODE] + 1.0) % MODES.len() as f32;
-            actions.push(Action::EditDevice(parts.id, "Mode", vec![(MODE, next)]));
+            actions.push(DeviceAction::Edit(parts.id, "Mode", vec![(MODE, next)]).into());
         }
         for (index, count, step) in [(DELAY, along, 0.000_5), (AMOUNT, up, 0.05)] {
             if count != 0.0 {
@@ -230,7 +230,7 @@ impl<'a> Panel<'a> {
                 (MIX, keep(place.y - at.y, mix, part)),
             ];
             let changes = changes.map(|(index, value)| (index, parts.infos[index].clamp(value)));
-            actions.push(Action::DeviceParams(parts.id, changes.to_vec()));
+            actions.push(DeviceAction::Params(parts.id, changes.to_vec()).into());
         }
         let text = format!("{} · Mix {}", parts.text(DELAY), parts.text(MIX));
         if shown.hot {

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, Ui};
 
 use super::View;
-use super::actions::Action;
+use super::actions::{Action, HistoryAction, ShowAction, WindowAction};
 use super::info::Hint;
 use super::line_light;
 use crate::controller::{Controller, Notice, NoticeKind};
@@ -343,7 +343,7 @@ impl AgentsUi {
                         )
                         .clicked()
                     {
-                        actions.push(Action::OpenTab(crate::settings::ViewTab::Agent));
+                        actions.push(ShowAction::Tab(crate::settings::ViewTab::Agent).into());
                     }
                 });
             });
@@ -473,7 +473,7 @@ impl AgentsUi {
             .hint("Put the task in the queue for the agent")
             .clicked()
         {
-            actions.push(Action::Agent(AgentAction::Submit));
+            actions.push(Action::Window(WindowAction::Agent(AgentAction::Submit)));
         }
     }
 
@@ -520,7 +520,9 @@ impl AgentsUi {
                         .hint("Stop the task and undo the edits of the agent for it")
                         .clicked()
                 {
-                    actions.push(Action::Agent(AgentAction::Stop(task.id)));
+                    actions.push(Action::Window(WindowAction::Agent(AgentAction::Stop(
+                        task.id,
+                    ))));
                 }
             });
             ui.label(&task.text);
@@ -612,7 +614,9 @@ impl AgentsUi {
                         .hint(format!("{hint}. It switches while the transport plays."))
                         .clicked()
                     {
-                        actions.push(Action::Agent(AgentAction::Listen(side)));
+                        actions.push(Action::Window(WindowAction::Agent(AgentAction::Listen(
+                            side,
+                        ))));
                     }
                 }
                 if ui
@@ -620,14 +624,14 @@ impl AgentsUi {
                     .hint("Keep the proposal. It is one undo step.")
                     .clicked()
                 {
-                    actions.push(Action::Agent(AgentAction::Keep));
+                    actions.push(Action::Window(WindowAction::Agent(AgentAction::Keep)));
                 }
                 if ui
                     .button("Throw away")
                     .hint("Remove the proposal: the project is as before it")
                     .clicked()
                 {
-                    actions.push(Action::Agent(AgentAction::ThrowAway));
+                    actions.push(Action::Window(WindowAction::Agent(AgentAction::ThrowAway)));
                 }
             });
         });
@@ -676,7 +680,7 @@ fn log_line(ui: &mut Ui, line: &LogLine, controller: &Controller, actions: &mut 
                 .clicked()
                 && let Some(steps) = steps
             {
-                actions.push(Action::StepHistory(-(steps as i32)));
+                actions.push(HistoryAction::Step(-(steps as i32)).into());
             }
         }
     });

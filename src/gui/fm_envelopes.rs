@@ -19,7 +19,7 @@ use sounder_fm6::tables::MIN_LEVEL;
 use sounder_ui::handle::GRIP;
 use sounder_ui::widgets::dim_color;
 
-use super::actions::Action;
+use super::actions::{Action, InstrumentAction};
 use super::info::Hint;
 use super::picture::{self, Spot};
 use super::synth_hero::{OPERATORS, operator};
@@ -232,7 +232,7 @@ impl Picture<'_> {
         let shown = picture::handle(ui, room, id, &spot, at, || end.y);
         let mut set = |new_rate: f32, new_level: f32| {
             let values = vec![(rate, new_rate), (level, new_level)];
-            actions.push(Action::InstrumentParams(self.track, values));
+            actions.push(InstrumentAction::Params(self.track, values).into());
         };
         if shown.response.double_clicked() {
             set(self.infos[rate].default, self.infos[level].default);

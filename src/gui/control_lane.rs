@@ -17,7 +17,7 @@ use sounder_core::midi::{BEND_CENTER, ControlKind, ControlPoint};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::MidiClip;
 
-use super::actions::Action;
+use super::actions::{Action, MidiClipAction};
 use super::edge_scroll::in_view;
 use super::envelope::TimeAxis;
 use crate::controller::ClipRef;
@@ -194,7 +194,7 @@ pub fn show(
             .copied()
             .collect();
         all.extend(points);
-        actions.push(Action::SetControls(clip, all, label.into()));
+        actions.push(MidiClipAction::SetControls(clip, all, label.into()).into());
     };
 
     if let Some(pointer) = response.hover_pos() {

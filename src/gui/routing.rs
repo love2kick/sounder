@@ -3,7 +3,7 @@
 use eframe::egui::{Button, ComboBox, Label, RichText, TextStyle, Ui, vec2};
 use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor, TrackId, TrackModel};
 
-use super::actions::Action;
+use super::actions::{Action, TrackAction};
 use crate::controller::{Controller, KEYBOARD_PORT_NAME};
 use crate::gui::info::Hint;
 
@@ -51,9 +51,9 @@ impl PortNames {
 pub fn arm_action(ui: &Ui, track: &TrackModel) -> Action {
     let more = ui.input(|i| i.modifiers.command);
     if track.armed || more || !track.is_midi() {
-        Action::Arm(track.id, !track.armed)
+        Action::Track(TrackAction::Arm(track.id, !track.armed))
     } else {
-        Action::ArmOnly(track.id)
+        Action::Track(TrackAction::ArmOnly(track.id))
     }
 }
 
@@ -181,7 +181,7 @@ pub fn monitor_buttons(
             .hint(hover)
             .clicked()
         {
-            actions.push(Action::Monitor(track.id, monitor));
+            actions.push(TrackAction::Monitor(track.id, monitor).into());
         }
     }
 }
@@ -265,7 +265,7 @@ fn input_route(
                             track: None,
                             ..route.clone()
                         };
-                        actions.push(Action::MidiInputRoute(track.id, new));
+                        actions.push(TrackAction::MidiInput(track.id, new).into());
                     }
                 }
                 let sources = ports.tracks.iter().filter(|(id, _)| *id != track.id);
@@ -279,7 +279,7 @@ fn input_route(
                             track: Some(*id),
                             ..route.clone()
                         };
-                        actions.push(Action::MidiInputRoute(track.id, new));
+                        actions.push(TrackAction::MidiInput(track.id, new).into());
                     }
                 }
             })
@@ -306,7 +306,7 @@ fn input_route(
                             mpe: false,
                             ..route.clone()
                         };
-                        actions.push(Action::MidiInputRoute(track.id, new));
+                        actions.push(TrackAction::MidiInput(track.id, new).into());
                     }
                 }
                 if ui
@@ -321,7 +321,7 @@ fn input_route(
                         mpe: true,
                         ..route.clone()
                     };
-                    actions.push(Action::MidiInputRoute(track.id, new));
+                    actions.push(TrackAction::MidiInput(track.id, new).into());
                 }
             })
             .response
@@ -354,7 +354,7 @@ fn output_route(
             .selected_text(small(port_text))
             .show_ui(ui, |ui| {
                 if ui.selectable_label(route.is_none(), "None").clicked() {
-                    actions.push(Action::MidiOutputRoute(track.id, None));
+                    actions.push(TrackAction::MidiOutput(track.id, None).into());
                 }
                 let choices = std::iter::once(None).chain(ports.outputs.iter().map(Some));
                 for port in choices {
@@ -368,7 +368,7 @@ fn output_route(
                             channel,
                             mpe: route.is_some_and(|r| r.mpe),
                         };
-                        actions.push(Action::MidiOutputRoute(track.id, Some(new)));
+                        actions.push(TrackAction::MidiOutput(track.id, Some(new)).into());
                     }
                 }
             })
@@ -390,7 +390,7 @@ fn output_route(
                                 mpe,
                                 ..route.clone()
                             };
-                            actions.push(Action::MidiOutputRoute(track.id, Some(new)));
+                            actions.push(TrackAction::MidiOutput(track.id, Some(new)).into());
                         }
                     };
                     for value in 0..16 {

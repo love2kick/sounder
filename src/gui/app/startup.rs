@@ -6,7 +6,7 @@ use sounder_engine::{ChannelTarget, DeviceId, TrackId};
 use super::SounderApp;
 use super::frame::FrameState;
 use crate::controller::{ClipRef, Controller, Place};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, SceneAction, TransportAction};
 use crate::gui::settings::{self, SettingsUi};
 use crate::gui::sound_chooser::SoundGoal;
 use crate::gui::{
@@ -101,8 +101,8 @@ impl SounderApp {
         }
         if startup.play {
             frame.actions.push(match clip {
-                Some(ClipRef::Slot(_, scene)) => Action::LaunchScene(scene),
-                _ => Action::Play,
+                Some(ClipRef::Slot(_, scene)) => Action::Scene(SceneAction::Launch(scene)),
+                _ => Action::Transport(TransportAction::Play),
             });
         }
     }

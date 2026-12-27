@@ -7,7 +7,9 @@ use eframe::egui::{self, LayerId, Order};
 use super::SounderApp;
 use crate::browser::uses::Uses;
 use crate::controller::{ClipRef, Controller, Notice, NoticeKind};
-use crate::gui::actions::Action;
+use crate::gui::actions::{
+    Action, BrowserAction, HistoryAction, NoteAction, ShowAction, WindowAction,
+};
 use crate::gui::messages::notice_text;
 use crate::gui::theme;
 
@@ -68,10 +70,14 @@ impl ToastUndo {
     /// Give the action of the button.
     fn action(self) -> Action {
         match self {
-            Self::Edit(edit) => Action::UndoEdit(edit),
-            Self::Candidates(keys) => Action::RestoreCandidates(keys),
-            Self::BrowserUses(uses) => Action::RestoreBrowserUses(uses),
-            Self::Notes(notes) => Action::RestoreNotes(notes),
+            Self::Edit(edit) => Action::History(HistoryAction::UndoEdit(edit)),
+            Self::Candidates(keys) => Action::Window(WindowAction::Browser(
+                BrowserAction::RestoreCandidates(keys),
+            )),
+            Self::BrowserUses(uses) => {
+                Action::Window(WindowAction::Browser(BrowserAction::RestoreUses(uses)))
+            }
+            Self::Notes(notes) => Action::Window(WindowAction::Note(NoteAction::Restore(notes))),
         }
     }
 }
@@ -409,7 +415,7 @@ fn toast_row(
     match (toast.clip, toast.undo) {
         (Some(clip), _) => {
             if ui.link("Open").clicked() {
-                actions.push(Action::OpenEditor(clip));
+                actions.push(ShowAction::Editor(clip).into());
                 click.close = true;
             }
         }

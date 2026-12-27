@@ -10,7 +10,7 @@
 //!   zone map and the part strips of the timbres ([`rompler`]).
 //!
 //! The parts read the values through `value` (by parameter index) and send
-//! the changes as [`Action::InstrumentParams`] with plain values.
+//! the changes as [`InstrumentAction::Params`] with plain values.
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Id, Rect, RichText, Sense, Stroke, Ui, pos2, vec2,
@@ -19,7 +19,7 @@ use sounder_dsp::ParamInfo;
 use sounder_engine::TrackId;
 use sounder_plugin::Owner;
 
-use super::actions::Action;
+use super::actions::{Action, InstrumentAction};
 use super::synth_ui::named_wave;
 use crate::controller::Controller;
 use crate::gui::info::Hint;
@@ -220,13 +220,13 @@ pub fn unison(
     {
         let new_detune = ((pointer.x - area.center().x).abs() / (half * 0.85)).clamp(0.0, 1.0);
         let new_mix = ((area.bottom() - pointer.y) / area.height()).clamp(0.0, 1.0);
-        actions.push(Action::InstrumentParams(
+        actions.push(Action::Instrument(InstrumentAction::Params(
             track,
             vec![
                 (p.detune, infos[p.detune].from_normalized(new_detune)),
                 (p.mix, infos[p.mix].from_normalized(new_mix)),
             ],
-        ));
+        )));
     }
 }
 
@@ -481,17 +481,17 @@ fn part_strips(
         };
         if let Some(at) = pointer(&level_response) {
             let position = ((level_rect.bottom() - at.y) / level_rect.height()).clamp(0.0, 1.0);
-            actions.push(Action::InstrumentParams(
+            actions.push(Action::Instrument(InstrumentAction::Params(
                 track,
                 vec![(level, infos[level].from_normalized(position))],
-            ));
+            )));
         }
         if let Some(at) = pointer(&pan_response) {
             let position = ((at.x - pan_rect.left()) / pan_rect.width()).clamp(0.0, 1.0);
-            actions.push(Action::InstrumentParams(
+            actions.push(Action::Instrument(InstrumentAction::Params(
                 track,
                 vec![(pan, infos[pan].from_normalized(position))],
-            ));
+            )));
         }
     }
 }

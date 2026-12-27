@@ -65,7 +65,10 @@ use sounder_model::{
 
 use crate::controller::{ArrangePlace, GridPart};
 
-use super::actions::{Action, EditAction, RangeEdit, SectionEdit};
+use super::actions::{
+    Action, ClipAction, EditAction, HistoryAction, MidiClipAction, RangeEdit, SceneAction,
+    SectionEdit, SelectAction, ShowAction, SlotAction, SongAction, TrackAction, TransportAction,
+};
 use sounder_ui::widgets::level_bar;
 
 use super::edge_scroll::{self, shown_part};
@@ -1290,18 +1293,18 @@ pub fn show(
         let extra: f32 = (0..tracks.len()).map(|index| frames.extra(index)).sum();
         let room = state.timeline.height() - channels_height - frames.top() - extra;
         let height = fit_height(room, &visible);
-        actions.push(Action::TrackHeights(
+        actions.push(Action::Track(TrackAction::Heights(
             visible.iter().map(|t| (t.id, Some(height))).collect(),
-        ));
+        )));
         state.track_scroll = 0.0;
     }
     if let Some(scale) = height_scale {
-        actions.push(Action::TrackHeights(
+        actions.push(Action::Track(TrackAction::Heights(
             visible
                 .iter()
                 .map(|t| (t.id, Some(scaled_height(state.row_height(t), scale))))
                 .collect(),
-        ));
+        )));
     }
     let mut rows_height = frames.top() + heights.iter().sum::<f32>() + channels_height;
     if !tracks.is_empty() {
@@ -1398,7 +1401,7 @@ pub fn show(
             state.clear_selection();
             state.insert = pointer_tick;
             state.start = pointer_tick.unwrap_or(state.start);
-            actions.push(Action::SelectTrack(track.id));
+            actions.push(SelectAction::Track(track.id).into());
         }
         // A double-click on a MIDI track makes a clip, on an audio track it moves the play position.
         if row.double_clicked()
@@ -1406,9 +1409,9 @@ pub fn show(
         {
             if track.is_midi() {
                 let length = state.new_clip_length(signature);
-                actions.push(Action::InsertTimelineMidiClip(track.id, tick, length));
+                actions.push(MidiClipAction::InsertOnTimeline(track.id, tick, length).into());
             } else {
-                actions.push(Action::Locate(tick));
+                actions.push(TransportAction::Locate(tick).into());
             }
         }
         if draws {
@@ -1461,7 +1464,7 @@ pub fn show(
                     .hint("Set the loop to the time selection and turn the loop on")
                     .clicked()
             {
-                actions.push(Action::LoopTicks(start, end));
+                actions.push(TransportAction::LoopTicks(start, end).into());
                 ui.close();
             }
             if range_loop.is_some()
@@ -1484,7 +1487,7 @@ pub fn show(
                 .why("Paste: nothing is copied. Copy a clip first (Ctrl+C)")
                 .clicked()
             {
-                actions.push(Action::PasteClip(track.id, menu_at));
+                actions.push(ClipAction::Paste(track.id, menu_at).into());
                 ui.close();
             }
             if ui
@@ -1495,12 +1498,12 @@ pub fn show(
                 .clicked()
             {
                 let bar = f64::from(controller.settings().time_signature.ticks_per_bar());
-                actions.push(Action::Range(
+                actions.push(Action::Clip(ClipAction::Range(
                     RangeEdit::InsertTime,
                     vec![track.id],
                     menu_at,
                     menu_at + bar,
-                ));
+                )));
                 ui.close();
             }
             if track.is_midi()
@@ -1509,11 +1512,11 @@ pub fn show(
                     .hint("An empty MIDI clip of one bar. The clip editor opens it.")
                     .clicked()
             {
-                actions.push(Action::InsertTimelineMidiClip(
+                actions.push(Action::MidiClip(MidiClipAction::InsertOnTimeline(
                     track.id,
                     menu_at,
                     f64::from(settings.time_signature.ticks_per_bar()),
-                ));
+                )));
                 ui.close();
             }
         });
@@ -1645,7 +1648,7 @@ fn toolbar(
             )
             .clicked()
         {
-            actions.push(Action::ArrangementRecord(!recording));
+            actions.push(TransportAction::ArrangementRecord(!recording).into());
         }
         super::line_light::separator(ui);
         let snap_label = ui.label("Snap");
@@ -1728,7 +1731,7 @@ fn toolbar(
             }))
             .clicked()
         {
-            actions.push(Action::Undo);
+            actions.push(HistoryAction::Undo.into());
         }
         let redo = controller.redo_label();
         if ui
@@ -1739,7 +1742,7 @@ fn toolbar(
             }))
             .clicked()
         {
-            actions.push(Action::Redo);
+            actions.push(HistoryAction::Redo.into());
         }
         super::line_light::separator(ui);
         selected_clip_controls(ui, controller, state, settings, actions);
@@ -1810,7 +1813,7 @@ fn selected_clip_controls(
             .hint("Split the clip at the play position (S or Ctrl+E)")
             .clicked()
         {
-            actions.push(Action::SplitClip(clip.id, settings.position));
+            actions.push(ClipAction::Split(clip.id, settings.position).into());
             ui.close();
         }
         if ui
@@ -1819,9 +1822,9 @@ fn selected_clip_controls(
             .clicked()
         {
             actions.push(if more == 0 {
-                Action::DuplicateClip(clip.id)
+                Action::Clip(ClipAction::Duplicate(clip.id))
             } else {
-                Action::DuplicateClips(selection.clone())
+                Action::Clip(ClipAction::DuplicateAll(selection.clone()))
             });
             ui.close();
         }
@@ -1831,11 +1834,11 @@ fn selected_clip_controls(
             .clicked()
         {
             actions.push(if state.ripple {
-                Action::RippleDeleteClips(selection.clone())
+                Action::Clip(ClipAction::RippleDelete(selection.clone()))
             } else if more == 0 {
-                Action::DeleteClip(clip.id)
+                Action::Clip(ClipAction::Delete(clip.id))
             } else {
-                Action::DeleteClips(selection.clone())
+                Action::Clip(ClipAction::DeleteAll(selection.clone()))
             });
             ui.close();
         }
@@ -1846,7 +1849,7 @@ fn selected_clip_controls(
             .changed()
         {
             let length = (clip.length(tempo) / ticks_per_bar).ceil().max(1.0) * ticks_per_bar;
-            actions.push(Action::ClipLoop(clip.id, looped.then_some(length)));
+            actions.push(ClipAction::Loop(clip.id, looped.then_some(length)).into());
         }
         super::line_light::separator(ui);
         if ui
@@ -1895,7 +1898,7 @@ fn selected_clip_controls(
             })
             .clicked()
         {
-            actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
+            actions.push(ShowAction::Editor(ClipRef::Timeline(clip.id)).into());
         }
         if rendering {
             ui.spinner()
@@ -1924,10 +1927,10 @@ pub(super) fn warp_toggle(controller: &Controller, ids: &[ClipId]) -> Vec<Action
         )];
     }
     // Several clips: one undo step and one notice.
-    vec![Action::WarpClips(
+    vec![Action::Clip(ClipAction::WarpAll(
         audio.into_iter().map(|(id, _)| id).collect(),
         !warped,
-    )]
+    ))]
 }
 
 /// Give the factor of the ÷2 and ×2 buttons of the original tempo, or `None`.
@@ -1967,7 +1970,7 @@ fn slot_drop(
     });
     if let Some(line) = super::dnd::take::<super::session::SceneDrag>(row) {
         let place = ArrangePlace::At(tick);
-        actions.push(Action::ToArrangement(GridPart::Lines(vec![line.0]), place));
+        actions.push(SceneAction::ToArrangement(GridPart::Lines(vec![line.0]), place).into());
     }
     let cells = state.dragged_cells;
     super::dnd::target::<(TrackId, usize)>(ui, row, |&(from, scene)| {
@@ -1997,7 +2000,7 @@ fn slot_drop(
         })
     });
     if let Some(from) = super::dnd::take::<(TrackId, usize)>(row) {
-        actions.push(Action::SlotToTrack(*from, track.id, tick));
+        actions.push(SlotAction::ToTrack(*from, track.id, tick).into());
     }
 }
 
@@ -2104,7 +2107,7 @@ fn grid_notice(ui: &mut Ui, timeline: Rect, actions: &mut Vec<Action>) {
             .hint("Stop the clips of the grid. The song plays on from its play head.")
             .clicked()
         {
-            actions.push(Action::BackToArrangement);
+            actions.push(TransportAction::BackToArrangement.into());
         }
         let text = "The Session grid plays. The arrangement is silent.";
         ui.add(egui::Label::new(text).truncate());
@@ -2463,7 +2466,7 @@ fn channel_header(
             "The automation of this channel. Click to show its devices, right-click for its menu",
         );
     if header.clicked() {
-        actions.push(Action::SelectChannel(owner.channel()));
+        actions.push(SelectAction::Channel(owner.channel()).into());
     }
     header.context_menu(|ui| {
         let ret = match owner {
@@ -2506,7 +2509,7 @@ fn automation_button(
          draw its changes along the song",
     );
     if response.clicked() {
-        actions.push(Action::ChooseAutomation(channel));
+        actions.push(ShowAction::ChooseAutomation(channel).into());
     }
     response
 }
@@ -3007,9 +3010,9 @@ fn ruler(
     if response.clicked()
         && let Some(position) = response.interact_pointer_pos()
     {
-        actions.push(Action::Locate(
+        actions.push(Action::Transport(TransportAction::Locate(
             state.snapped(state.tick_of(position.x), signature),
-        ));
+        )));
     }
     let (press, shift) = ui.input(|input| (input.pointer.press_origin(), input.modifiers.shift));
     if response.drag_started()
@@ -3018,7 +3021,7 @@ fn ruler(
         let tick = state.tick_of(position.x).max(0.0);
         if shift {
             state.scrub = Some(tick);
-            actions.push(Action::Scrub(tick));
+            actions.push(TransportAction::Scrub(tick).into());
         } else {
             state.loop_drag = Some(tick);
         }
@@ -3031,18 +3034,18 @@ fn ruler(
         let tick = state.tick_of(pointer.x).max(0.0);
         if (state.x_of(tick) - state.x_of(last)).abs() >= 1.0 {
             state.scrub = Some(tick);
-            actions.push(Action::Scrub(tick));
+            actions.push(TransportAction::Scrub(tick).into());
         }
     }
     if response.drag_stopped() && state.scrub.take().is_some() {
-        actions.push(Action::ScrubEnd);
+        actions.push(TransportAction::ScrubEnd.into());
     }
     if response.drag_stopped() && state.loop_drag.take().is_some() {
         let start_bar = (loop_start / bar).round() as u64 + 1;
         let bars = ((loop_end - loop_start) / bar).round().max(1.0) as u64;
-        actions.push(Action::LoopRange { start_bar, bars });
+        actions.push(TransportAction::LoopRange { start_bar, bars }.into());
         if !settings.loop_enabled {
-            actions.push(Action::LoopEnabled(true));
+            actions.push(TransportAction::LoopEnabled(true).into());
         }
     }
     let at = response
@@ -3058,11 +3061,11 @@ fn ruler(
             ui.close();
         }
         if ui.button("Add locator here").clicked() {
-            actions.push(Action::AddLocator(at));
+            actions.push(SongAction::AddLocator(at).into());
             ui.close();
         }
         if ui.button("Add tempo point here").clicked() {
-            actions.push(Action::AddTempoPoint(at, tempo.tempo_at(at), false));
+            actions.push(SongAction::AddTempoPoint(at, tempo.tempo_at(at), false).into());
             ui.close();
         }
         if let Some(range) = &state.range {
@@ -3086,7 +3089,7 @@ fn ruler(
             .clicked()
             && let Some((tracks, start, end)) = range
         {
-            actions.push(Action::Range(RangeEdit::DeleteTime, tracks, start, end));
+            actions.push(ClipAction::Range(RangeEdit::DeleteTime, tracks, start, end).into());
             ui.close();
         }
         ui.menu_button("Time signature from this bar", |ui| {
@@ -3096,7 +3099,7 @@ fn ruler(
                 if let Some(signature) = TimeSignature::new(numerator, denominator)
                     && ui.button(signature.to_string()).clicked()
                 {
-                    actions.push(Action::AddSignatureChange(at, signature));
+                    actions.push(SongAction::AddSignatureChange(at, signature).into());
                     ui.close();
                 }
             }
@@ -3112,7 +3115,7 @@ fn ruler(
                         tempo.position(change.tick).bar
                     );
                     if ui.button(label).clicked() {
-                        actions.push(Action::RemoveSignatureChange(index));
+                        actions.push(SongAction::RemoveSignatureChange(index).into());
                         ui.close();
                     }
                 }
@@ -3182,7 +3185,7 @@ fn locators(
                 )
             });
         if response.clicked() {
-            actions.push(Action::LocateLocator(index));
+            actions.push(SongAction::GoToLocator(index).into());
         }
         if response.drag_started() {
             state.locator_drag = Some((index, locator.tick));
@@ -3196,7 +3199,7 @@ fn locators(
         if response.drag_stopped()
             && let Some((dragged, tick)) = state.locator_drag.take()
         {
-            actions.push(Action::MoveLocator(dragged, tick));
+            actions.push(SongAction::MoveLocator(dragged, tick).into());
         }
         if response.secondary_clicked() {
             state.locator_name = locator.name.clone();
@@ -3205,12 +3208,13 @@ fn locators(
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut state.locator_name);
                 if ui.button("Rename").clicked() {
-                    actions.push(Action::RenameLocator(index, state.locator_name.clone()));
+                    actions
+                        .push(SongAction::RenameLocator(index, state.locator_name.clone()).into());
                     ui.close();
                 }
             });
             if ui.button("Remove locator").clicked() {
-                actions.push(Action::RemoveLocator(index));
+                actions.push(SongAction::RemoveLocator(index).into());
                 ui.close();
             }
         });
@@ -3274,11 +3278,11 @@ fn tempo_lane(
     if background.double_clicked()
         && let Some(pointer) = background.interact_pointer_pos()
     {
-        actions.push(Action::AddTempoPoint(
+        actions.push(Action::Song(SongAction::AddTempoPoint(
             state.snapped(state.tick_of(pointer.x), signature),
             bpm_at(pointer.y),
             false,
-        ));
+        )));
     }
     background.hint(
         "Tempo map. Double-click to add a tempo point. Drag a point to move it. \
@@ -3317,10 +3321,10 @@ fn tempo_lane(
         if response.drag_stopped()
             && let Some((dragged, tick, bpm)) = state.tempo_drag.take()
         {
-            actions.push(Action::MoveTempoPoint(dragged, tick, bpm));
+            actions.push(SongAction::MoveTempoPoint(dragged, tick, bpm).into());
         }
         if response.double_clicked() {
-            actions.push(Action::RemoveTempoPoint(index));
+            actions.push(SongAction::RemoveTempoPoint(index).into());
         }
         response.context_menu(|ui| {
             let mut value = point.tempo;
@@ -3333,14 +3337,14 @@ fn tempo_lane(
                 )
                 .changed();
             if changed {
-                actions.push(Action::MoveTempoPoint(index, point.tick, value));
+                actions.push(SongAction::MoveTempoPoint(index, point.tick, value).into());
             }
             let mut ramp = point.ramp;
             if ui.checkbox(&mut ramp, "Ramp to the next point").changed() {
-                actions.push(Action::SetTempoRamp(index, ramp));
+                actions.push(SongAction::SetTempoRamp(index, ramp).into());
             }
             if ui.button("Remove tempo point").clicked() {
-                actions.push(Action::RemoveTempoPoint(index));
+                actions.push(SongAction::RemoveTempoPoint(index).into());
                 ui.close();
             }
         });
@@ -3379,10 +3383,10 @@ fn groove_menu(
                     .clicked()
                     && let Some(clip) = clip
                 {
-                    actions.push(Action::CommitGroove(index, clip, state.groove));
+                    actions.push(SongAction::CommitGroove(index, clip, state.groove).into());
                 }
                 if ui.small_button("✕").hint("Remove the groove").clicked() {
-                    actions.push(Action::RemoveGroove(index));
+                    actions.push(SongAction::RemoveGroove(index).into());
                 }
             });
         }
@@ -3408,13 +3412,13 @@ fn groove_menu(
             .clicked()
             && let Some(clip) = clip
         {
-            actions.push(Action::ExtractGroove(clip, sixteenth, 16));
+            actions.push(SongAction::ExtractGroove(clip, sixteenth, 16).into());
             ui.close();
         }
         ui.menu_button("Add a factory groove", |ui| {
             for (index, groove) in sounder_model::Groove::factory().iter().enumerate() {
                 if ui.button(&groove.name).clicked() {
-                    actions.push(Action::AddFactoryGroove(index));
+                    actions.push(SongAction::AddFactoryGroove(index).into());
                     ui.close();
                 }
             }
@@ -3535,7 +3539,7 @@ fn track_headers(
             .hint_with(|| menus::instrument_hover(controller, track));
         if header.clicked() {
             state.selected_track = Some(track.id);
-            actions.push(Action::SelectTrack(track.id));
+            actions.push(SelectAction::Track(track.id).into());
         }
         header.context_menu(|ui| {
             menus::track_menu(ui, controller, track, View::Arrangement, actions);
@@ -3752,7 +3756,7 @@ fn height_edge(
             sounder_model::MIN_TRACK_HEIGHT,
             sounder_model::MAX_TRACK_HEIGHT,
         );
-        actions.push(Action::TrackHeights(vec![(id, Some(height))]));
+        actions.push(TrackAction::Heights(vec![(id, Some(height))]).into());
     }
 }
 
@@ -3925,7 +3929,7 @@ fn clip_block(
         } else {
             state.selected = Some(clip.id);
             state.extra.clear();
-            actions.push(Action::SelectClip(ClipRef::Timeline(clip.id)));
+            actions.push(ShowAction::Clip(ClipRef::Timeline(clip.id)).into());
         }
         state.selected_track = Some(track.id);
         // A paste goes after the clicked clip, as a copy of it would. The song
@@ -3935,7 +3939,7 @@ fn clip_block(
     }
     let is_midi = matches!(clip.content, TimelineContent::Midi(_));
     if response.double_clicked() {
-        actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
+        actions.push(ShowAction::Editor(ClipRef::Timeline(clip.id)).into());
     }
     // A drag starts after the pointer moved a few points: use the press position.
     let press = ui.input(|input| input.pointer.press_origin());
@@ -4018,14 +4022,14 @@ fn clip_block(
                 let ids = state.selection();
                 if ticks != 0.0 || rows != 0 {
                     actions.push(if copies(ui) {
-                        Action::CopyClipsBy(ids, ticks, rows)
+                        Action::Clip(ClipAction::CopyBy(ids, ticks, rows))
                     } else if state.ripple && rows == 0 {
-                        Action::RippleMoveClips(ids, ticks)
+                        Action::Clip(ClipAction::RippleMove(ids, ticks))
                     } else if ids.len() > 1 {
-                        Action::MoveClips(ids, ticks, rows)
+                        Action::Clip(ClipAction::MoveAll(ids, ticks, rows))
                     } else {
                         let other = (rows != 0).then_some(drag.track);
-                        Action::MoveClip(clip.id, drag.value, other)
+                        Action::Clip(ClipAction::Move(clip.id, drag.value, other))
                     });
                     if let Some((start, _)) = clips_span(controller, &state.selection()) {
                         state.set_start_marker(start + ticks);
@@ -4033,13 +4037,13 @@ fn clip_block(
                 }
             }
             DragKind::TrimStart if drag.value != drag.start => {
-                actions.push(Action::TrimClipStart(clip.id, drag.value));
+                actions.push(ClipAction::TrimStart(clip.id, drag.value).into());
             }
             DragKind::TrimEnd if drag.value != drag.end => {
-                actions.push(Action::TrimClipEnd(clip.id, drag.value));
+                actions.push(ClipAction::TrimEnd(clip.id, drag.value).into());
             }
             DragKind::Stretch if drag.value != drag.end => {
-                actions.push(Action::StretchClip(clip.id, stretch_factor(&drag)));
+                actions.push(ClipAction::Stretch(clip.id, stretch_factor(&drag)).into());
             }
             _ => {}
         }
@@ -4050,7 +4054,7 @@ fn clip_block(
         .map(|p| state.snapped(state.tick_of(p.x), signature));
     response.context_menu(|ui| {
         if is_midi && ui.button("Edit notes…").clicked() {
-            actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
+            actions.push(ShowAction::Editor(ClipRef::Timeline(clip.id)).into());
             ui.close();
         }
         menus::open_tab_item(
@@ -4060,10 +4064,10 @@ fn clip_block(
             actions,
         );
         if ui.button("Split here").clicked() {
-            actions.push(Action::SplitClip(
+            actions.push(ClipAction::Split(
                 clip.id,
                 split_at.unwrap_or(settings.position),
-            ));
+            ).into());
             ui.close();
         }
         // The menu acts on all selected clips when this clip is one of them.
@@ -4076,29 +4080,29 @@ fn clip_block(
             ui.add(Button::new(text).shortcut_text(key)).clicked()
         };
         if item(ui, "Duplicate", "Ctrl+D") {
-            actions.push(Action::DuplicateClips(ids.clone()));
+            actions.push(ClipAction::DuplicateAll(ids.clone()).into());
             ui.close();
         }
         if item(ui, "Copy", "Ctrl+C") {
-            actions.push(Action::CopyClips(ids.clone()));
+            actions.push(ClipAction::Copy(ids.clone()).into());
             ui.close();
         }
         if item(ui, "Cut", "Ctrl+X") {
-            actions.push(Action::CutClips(ids.clone()));
+            actions.push(ClipAction::Cut(ids.clone()).into());
             ui.close();
         }
         if item(ui, "Delete", "Delete") {
             actions.push(if state.ripple {
-                Action::RippleDeleteClips(ids.clone())
+                Action::Clip(ClipAction::RippleDelete(ids.clone()))
             } else {
-                Action::DeleteClips(ids.clone())
+                Action::Clip(ClipAction::DeleteAll(ids.clone()))
             });
             ui.close();
         }
         if item(ui, "Loop this", "Ctrl+Shift+L") {
             if let Some((start, end)) = clips_span(controller, &ids) {
                 let (start, end) = state.loop_on_grid(start, end, signature);
-                actions.push(Action::LoopTicks(start, end));
+                actions.push(TransportAction::LoopTicks(start, end).into());
             }
             ui.close();
         }
@@ -4153,7 +4157,7 @@ fn clip_block(
                 ui.close();
             }
             if item(ui, "Open in the Clip tab", "Ctrl+Shift+W") {
-                actions.push(Action::OpenEditor(ClipRef::Timeline(clip.id)));
+                actions.push(ShowAction::Editor(ClipRef::Timeline(clip.id)).into());
                 ui.close();
             }
             ui.menu_button("Quantize audio", |ui| {
@@ -4622,7 +4626,7 @@ fn draw_new_clip(
     let (start, length) = state.drawn_clip(from, to, signature);
     if row.drag_stopped() {
         state.clip_draw = None;
-        actions.push(Action::InsertTimelineMidiClip(from_track, start, length));
+        actions.push(MidiClipAction::InsertOnTimeline(from_track, start, length).into());
         return;
     }
     let rect = Rect::from_x_y_ranges(
@@ -4798,7 +4802,7 @@ fn keyboard(
         state.lanes.clear();
     }
     if delete && let Some(index) = state.selected_section(&controller.sections()) {
-        actions.push(Action::Section(SectionEdit::Delete(index)));
+        actions.push(SongAction::Section(SectionEdit::Delete(index)).into());
         return;
     }
     // Ctrl+Delete: delete the time selection on all tracks and close the gap.
@@ -4806,12 +4810,12 @@ fn keyboard(
         input.modifiers.command && !input.modifiers.shift && input.key_pressed(Key::Delete)
     });
     if delete_time && let Some(range) = &state.range {
-        actions.push(Action::Range(
+        actions.push(Action::Clip(ClipAction::Range(
             RangeEdit::DeleteTime,
             range.tracks.clone(),
             range.start,
             range.end,
-        ));
+        )));
     }
     nudge_keys(ui, state, settings.time_signature, actions);
     let (insert_clip, insert_time) = ui.input(|input| {
@@ -4832,7 +4836,7 @@ fn keyboard(
                 (state.selected_track.into_iter().collect(), at, at + bar)
             }
         };
-        actions.push(Action::Range(RangeEdit::InsertTime, tracks, start, end));
+        actions.push(ClipAction::Range(RangeEdit::InsertTime, tracks, start, end).into());
     }
     if insert_clip
         && let Some(track) = state.selected_track
@@ -4848,7 +4852,7 @@ fn keyboard(
             || (at, state.new_clip_length(signature)),
             |range| (range.start, range.end - range.start),
         );
-        actions.push(Action::InsertTimelineMidiClip(track, at, length));
+        actions.push(MidiClipAction::InsertOnTimeline(track, at, length).into());
     }
     if let Some(range) = &state.range {
         let edit = if delete {
@@ -4863,41 +4867,37 @@ fn keyboard(
             None
         };
         if let Some(edit) = edit {
-            actions.push(Action::Range(
-                edit,
-                range.tracks.clone(),
-                range.start,
-                range.end,
-            ));
+            actions
+                .push(ClipAction::Range(edit, range.tracks.clone(), range.start, range.end).into());
         }
     } else if delete && state.ripple && state.selected.is_some() {
-        actions.push(Action::RippleDeleteClips(state.selection()));
+        actions.push(ClipAction::RippleDelete(state.selection()).into());
     } else if !state.extra.is_empty() {
         if delete {
-            actions.push(Action::DeleteClips(state.selection()));
+            actions.push(ClipAction::DeleteAll(state.selection()).into());
         }
         if duplicate {
-            actions.push(Action::DuplicateClips(state.selection()));
+            actions.push(ClipAction::DuplicateAll(state.selection()).into());
         }
     } else if let Some(clip) = state.selected {
         if delete {
-            actions.push(Action::DeleteClip(clip));
+            actions.push(ClipAction::Delete(clip).into());
         }
         if duplicate {
-            actions.push(Action::DuplicateClip(clip));
+            actions.push(ClipAction::Duplicate(clip).into());
         }
     }
     if state.range.is_none() && state.selected.is_some() {
         if copy {
-            actions.push(Action::CopyClips(state.selection()));
+            actions.push(ClipAction::Copy(state.selection()).into());
         }
         if cut {
-            actions.push(Action::CutClips(state.selection()));
+            actions.push(ClipAction::Cut(state.selection()).into());
         }
     }
     if let Some(clip) = state.selected {
         if split {
-            actions.push(Action::SplitClip(clip, settings.position));
+            actions.push(ClipAction::Split(clip, settings.position).into());
         }
         if consolidate && let Some((track, model)) = controller.project().clip(clip) {
             let range = (model.start(), model.end(settings.tempo));
@@ -4907,10 +4907,7 @@ fn keyboard(
         }
     }
     if paste && let Some(track) = state.selected_track {
-        actions.push(Action::PasteClip(
-            track,
-            state.paste_position(settings.position),
-        ));
+        actions.push(ClipAction::Paste(track, state.paste_position(settings.position)).into());
     }
 }
 
@@ -4937,7 +4934,7 @@ fn nudge_keys(ui: &Ui, state: &ArrangementUi, signature: TimeSignature, actions:
             .unwrap_or(f64::from(TICKS_PER_QUARTER) / 4.0)
     };
     let ticks = if left { -step } else { step };
-    actions.push(Action::NudgeClips(state.selection(), ticks, state.ripple));
+    actions.push(ClipAction::Nudge(state.selection(), ticks, state.ripple).into());
 }
 
 #[cfg(test)]

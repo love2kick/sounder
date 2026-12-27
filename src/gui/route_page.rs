@@ -22,7 +22,7 @@ use sounder_core::route::{LEVEL_RANGE, Link, Node, RoutePatch};
 use sounder_dsp::synth2::route::Schedule;
 use sounder_engine::TrackId;
 
-use super::actions::Action;
+use super::actions::{Action, SynthAction};
 use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, RoutePreset};
 use crate::gui::info::Hint;
@@ -212,7 +212,7 @@ pub fn presets(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &m
             ),
         ] {
             if ui.small_button(text).hint(hint).clicked() {
-                actions.push(Action::RoutePreset(owner, preset));
+                actions.push(SynthAction::RoutePreset(owner, preset).into());
             }
         }
         if ui
@@ -221,7 +221,7 @@ pub fn presets(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &m
             .on_disabled_hover_text("The route has no links: the fixed flow plays")
             .clicked()
         {
-            actions.push(Action::ClearRoute(owner));
+            actions.push(SynthAction::ClearRoute(owner).into());
         }
         let text = if empty {
             "Fixed flow"
@@ -349,7 +349,7 @@ pub fn graph(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &mut
                     .iter()
                     .find(|l| l.from == from && l.to == to)
                     .map_or(1.0, |l| l.level);
-                actions.push(Action::LinkNodes(owner, from, to, level));
+                actions.push(SynthAction::LinkNodes(owner, from, to, level).into());
             }
             drag = None;
         }
@@ -425,26 +425,22 @@ fn level_label(
     if response.drag_stopped()
         && let Some(Drag::Level(from, to, value)) = drag.take()
     {
-        actions.push(Action::LinkNodes(
-            owner,
-            from,
-            to,
-            (value * 100.0).round() / 100.0,
-        ));
+        actions
+            .push(SynthAction::LinkNodes(owner, from, to, (value * 100.0).round() / 100.0).into());
     }
     if response.double_clicked() {
-        actions.push(Action::LinkNodes(owner, link.from, link.to, 1.0));
+        actions.push(SynthAction::LinkNodes(owner, link.from, link.to, 1.0).into());
     }
     response.context_menu(|ui| {
         for value in MENU_LEVELS {
             if ui.button(format!("Level {}", level_text(value))).clicked() {
-                actions.push(Action::LinkNodes(owner, link.from, link.to, value));
+                actions.push(SynthAction::LinkNodes(owner, link.from, link.to, value).into());
                 ui.close();
             }
         }
         ui.separator();
         if ui.button("Remove link").clicked() {
-            actions.push(Action::UnlinkNodes(owner, link.from, link.to));
+            actions.push(SynthAction::UnlinkNodes(owner, link.from, link.to).into());
             ui.close();
         }
     });

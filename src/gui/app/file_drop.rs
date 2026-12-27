@@ -9,7 +9,7 @@ use super::frame::FrameState;
 use super::panels::Areas;
 use super::tabs_view::View;
 use crate::controller::{Controller, Notice, NoticeKind};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, ClipAction, SampleAction, SlotAction, SynthAction, TrackAction};
 use crate::gui::{browser, devices, dnd, drums, instrument, patch_samples, zones_page};
 
 /// The files that the system dropped in this frame. The targets under the pointer take them in
@@ -97,7 +97,7 @@ impl SounderApp {
                 .drain(..)
                 .partition(|path| crate::midi_file::is_midi_file(path) == midi);
             for path in fits {
-                actions.push(Action::AddClipFromFile(track, path, at));
+                actions.push(ClipAction::AddFromFile(track, path, at).into());
             }
             dropped.files = rest;
         }
@@ -114,10 +114,10 @@ impl SounderApp {
         if let Some((track, scene)) = slot
             && !files.is_empty()
         {
-            actions.push(Action::LoadSlot(files.remove(0), track, scene));
+            actions.push(SlotAction::Load(files.remove(0), track, scene).into());
         }
         if !files.is_empty() {
-            actions.push(Action::Load(files));
+            actions.push(TrackAction::LoadFiles(files).into());
         }
     }
 }
@@ -128,11 +128,11 @@ fn drop_on_panels(frame: &mut FrameState, dropped: &mut DroppedFiles) {
     let FrameState { ctx, actions, .. } = frame;
     // A file dropped on a drum pad goes into the pad, on the sampler into the sampler.
     if let Some(((track, pad), file)) = dropped.take_first(|at| drums::pad_at(ctx, at)) {
-        actions.push(Action::LoadSample(file, track, pad));
+        actions.push(SampleAction::Load(file, track, pad).into());
     }
     // A file dropped on a sample row of a Sounder Patch goes into this sample.
     if let Some(((owner, slot), file)) = dropped.take_first(|at| patch_samples::slot_at(ctx, at)) {
-        actions.push(Action::PatchSample(owner, slot, file));
+        actions.push(SynthAction::PatchSample(owner, slot, file).into());
     }
     // WAV files dropped on the zone map of a Workstation become zones.
     let map = dropped
@@ -140,14 +140,14 @@ fn drop_on_panels(frame: &mut FrameState, dropped: &mut DroppedFiles) {
         .and_then(|at| zones_page::zones_at(ctx, at));
     if let Some((track, key)) = map.filter(|_| !dropped.files.is_empty()) {
         let files = std::mem::take(&mut dropped.files);
-        actions.push(Action::AddZoneFiles(track, files, key));
+        actions.push(SynthAction::AddZoneFiles(track, files, key).into());
     }
     if let Some((track, file)) = dropped.take_first(|at| instrument::sampler_at(ctx, at)) {
         // A folder gives the zones of the sampler, a file its one sample.
         actions.push(if file.is_dir() {
-            Action::LoadSampleFolder(track, file)
+            Action::Sample(SampleAction::LoadFolder(track, file))
         } else {
-            Action::LoadSample(file, track, 0)
+            Action::Sample(SampleAction::Load(file, track, 0))
         });
     }
 }

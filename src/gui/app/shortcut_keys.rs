@@ -6,7 +6,10 @@ use sounder_engine::Source;
 use super::SounderApp;
 use super::tabs_view::View;
 use crate::controller::{ClipRef, Controller, NewTrack, Notice, NoticeKind};
-use crate::gui::actions::Action;
+use crate::gui::actions::{
+    Action, AutomationAction, DialogAction, HistoryAction, MidiClipAction, MixerAction,
+    SceneAction, ShowAction, SlotAction, SongAction, TrackAction, TransportAction, WindowAction,
+};
 use crate::gui::file::FileRequest;
 use crate::gui::monitor::MonitorAction;
 use crate::gui::patch_editor::ZoomRequest;
@@ -29,21 +32,25 @@ impl SounderApp {
         match shortcut {
             // During a count-in the engine does not play yet: a stop ends it.
             Shortcut::PlayStop if controller.wants_play() || controller.count_in_beats() > 0 => {
-                actions.push(Action::Stop);
+                actions.push(TransportAction::Stop.into());
             }
-            Shortcut::PlayStop => actions.push(Action::PlayStart),
+            Shortcut::PlayStop => actions.push(TransportAction::PlayStart.into()),
             Shortcut::JumpBack if self.view_source(controller) == Source::Grid => {
                 self.shortcut(ctx, Shortcut::PlayStop, controller, actions, file_request);
             }
             Shortcut::JumpBack => self.jump_back(controller, actions),
-            Shortcut::ToStart => actions.push(Action::ToStart),
-            Shortcut::Record => actions.push(Action::Record),
+            Shortcut::ToStart => actions.push(TransportAction::ToStart.into()),
+            Shortcut::Record => actions.push(Action::Window(WindowAction::Record)),
             Shortcut::AutomationWrite => {
-                actions.push(Action::AutomationWrite(!controller.automation_write()));
+                actions.push(AutomationAction::Write(!controller.automation_write()).into());
             }
             Shortcut::AddAutomation => self.add_automation(actions),
-            Shortcut::Metronome => actions.push(Action::Metronome(!settings.metronome)),
-            Shortcut::Loop => actions.push(Action::LoopEnabled(!settings.loop_enabled)),
+            Shortcut::Metronome => {
+                actions.push(TransportAction::Metronome(!settings.metronome).into())
+            }
+            Shortcut::Loop => {
+                actions.push(TransportAction::LoopEnabled(!settings.loop_enabled).into())
+            }
             Shortcut::LoopThis => self.loop_selection(controller, actions),
             Shortcut::NextView => self.activate_tab(controller, self.view.next().tab()),
             Shortcut::NextTab => self.step_tab(controller, 1),
@@ -71,28 +78,28 @@ impl SounderApp {
             }
             Shortcut::KeyboardPiano => self.keyboard.enabled = !self.keyboard.enabled,
             Shortcut::KeysInScale => self.toggle_keys_in_scale(controller),
-            Shortcut::Undo => actions.push(Action::Undo),
-            Shortcut::Redo => actions.push(Action::Redo),
+            Shortcut::Undo => actions.push(HistoryAction::Undo.into()),
+            Shortcut::Redo => actions.push(HistoryAction::Redo.into()),
             Shortcut::New => *file_request = Some(FileRequest::New),
             Shortcut::Open => *file_request = Some(FileRequest::Open),
             Shortcut::Save => *file_request = Some(FileRequest::Save),
             Shortcut::SaveAs => *file_request = Some(FileRequest::SaveAs),
             Shortcut::Export => *file_request = Some(FileRequest::ExportWindow),
-            Shortcut::LoadFiles => actions.push(Action::OpenFileDialog),
+            Shortcut::LoadFiles => actions.push(DialogAction::Tracks.into()),
             Shortcut::AddAudioTrack => {
-                actions.push(Action::AddTrack(NewTrack::Audio, self.selection.track()));
+                actions.push(TrackAction::Add(NewTrack::Audio, self.selection.track()).into());
             }
             Shortcut::AddSynthTrack => {
-                actions.push(Action::AddDefaultMidiTrack(self.selection.track()));
+                actions.push(TrackAction::AddDefaultMidi(self.selection.track()).into());
             }
             Shortcut::AddInstrument => {
                 let goal = SoundGoal::Add(self.selection.track());
-                actions.push(Action::ChooseSound(goal));
+                actions.push(ShowAction::ChooseSound(goal).into());
             }
-            Shortcut::AddReturn => actions.push(Action::AddReturn),
-            Shortcut::AddScene => actions.push(Action::AddScene),
-            Shortcut::StopAllClips => actions.push(Action::StopClips(None)),
-            Shortcut::BackToArrangement => actions.push(Action::BackToArrangement),
+            Shortcut::AddReturn => actions.push(MixerAction::AddReturn.into()),
+            Shortcut::AddScene => actions.push(SceneAction::Add.into()),
+            Shortcut::StopAllClips => actions.push(SlotAction::StopClips(None).into()),
+            Shortcut::BackToArrangement => actions.push(TransportAction::BackToArrangement.into()),
             // The zoom keys belong to the patch graph under the pointer.
             Shortcut::ZoomIn if patch_editor::ask_zoom(ctx, ZoomRequest::In) => {}
             Shortcut::ZoomOut if patch_editor::ask_zoom(ctx, ZoomRequest::Out) => {}
@@ -102,16 +109,16 @@ impl SounderApp {
             Shortcut::ZoomOut => self.arrangement.zoom_out(),
             Shortcut::ZoomToFit => self.arrangement.zoom_to_fit(controller),
             Shortcut::ZoomToSelection => self.arrangement.zoom_to_selection(controller),
-            Shortcut::CaptureMidi => actions.push(Action::CaptureMidi),
+            Shortcut::CaptureMidi => actions.push(MidiClipAction::Capture.into()),
             Shortcut::AddLocator => {
-                actions.push(Action::AddLocator(controller.settings().position))
+                actions.push(SongAction::AddLocator(controller.settings().position).into())
             }
-            Shortcut::NextLocator => actions.push(Action::JumpLocator(true)),
-            Shortcut::PreviousLocator => actions.push(Action::JumpLocator(false)),
+            Shortcut::NextLocator => actions.push(SongAction::JumpLocator(true).into()),
+            Shortcut::PreviousLocator => actions.push(SongAction::JumpLocator(false).into()),
             Shortcut::NextClip => self.go_to_clip(ctx, controller, true),
             Shortcut::PreviousClip => self.go_to_clip(ctx, controller, false),
-            Shortcut::Again => actions.push(Action::Again(false)),
-            Shortcut::AgainNext => actions.push(Action::Again(true)),
+            Shortcut::Again => actions.push(Action::Window(WindowAction::Again(false))),
+            Shortcut::AgainNext => actions.push(Action::Window(WindowAction::Again(true))),
             Shortcut::Browser => {
                 let show = !self.settings.saved().show_browser;
                 self.update_settings(move |s| s.show_browser = show);
@@ -131,13 +138,19 @@ impl SounderApp {
             Shortcut::History => self.windows.history = !self.windows.history,
             Shortcut::ParkNote => self.notes.park(ctx, self.work_place(controller)),
             Shortcut::Notes => self.notes.open = !self.notes.open,
-            Shortcut::Dim => actions.push(Action::Listen(MonitorAction::Dim(!controller.dim()))),
+            Shortcut::Dim => actions.push(Action::Window(WindowAction::Listen(
+                MonitorAction::Dim(!controller.dim()),
+            ))),
             Shortcut::Mono => {
-                actions.push(Action::Listen(MonitorAction::Mono(!controller.mono())));
+                actions.push(Action::Window(WindowAction::Listen(MonitorAction::Mono(
+                    !controller.mono(),
+                ))));
             }
             Shortcut::Reference => {
                 let on = !controller.hears_reference();
-                actions.push(Action::Listen(MonitorAction::Reference(on)));
+                actions.push(Action::Window(WindowAction::Listen(
+                    MonitorAction::Reference(on),
+                )));
             }
             Shortcut::AgentPanel => self.show_agent_panel(controller),
             Shortcut::FullScreen => window_state::toggle_fullscreen(ctx),
@@ -151,7 +164,7 @@ impl SounderApp {
     /// Choose an automation for the selected channel, or tell that there is none.
     fn add_automation(&mut self, actions: &mut Vec<Action>) {
         match self.selected_channel() {
-            Some(channel) => actions.push(Action::ChooseAutomation(channel)),
+            Some(channel) => actions.push(ShowAction::ChooseAutomation(channel).into()),
             None => self.add_notice(Notice {
                 kind: NoticeKind::Info,
                 text: "Select a track first (click its header), then add the automation.".into(),
@@ -162,7 +175,7 @@ impl SounderApp {
     /// Loop the selection, or tell why it cannot loop.
     fn loop_selection(&mut self, controller: &Controller, actions: &mut Vec<Action>) {
         match self.loop_this(controller) {
-            Ok((start, end)) => actions.push(Action::LoopTicks(start, end)),
+            Ok((start, end)) => actions.push(TransportAction::LoopTicks(start, end).into()),
             Err(text) => self.add_notice(Notice {
                 kind: NoticeKind::Info,
                 text,

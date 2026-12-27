@@ -12,7 +12,7 @@ use sounder_dsp::Movement;
 use sounder_engine::DeviceKind;
 use sounder_model::DeviceModel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts};
 use super::{history_picture, large_view};
@@ -236,7 +236,7 @@ pub(super) fn edit(
     changes: Vec<(usize, f32)>,
 ) -> Option<Action> {
     let is_new = changes.iter().any(|(n, value)| parts.values[*n] != *value);
-    is_new.then_some(Action::EditDevice(parts.id, label, changes))
+    is_new.then_some(Action::Device(DeviceAction::Edit(parts.id, label, changes)))
 }
 
 /// The state of a panel of now: `None` while the engine does not run the device.

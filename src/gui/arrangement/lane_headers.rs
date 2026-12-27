@@ -15,7 +15,7 @@ use sounder_model::{AutomationLane, AutomationOwner, AutomationTarget};
 
 use super::lane_rect_at;
 use crate::controller::{Controller, ValueScale};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, AutomationAction, SelectAction, ShowAction};
 use crate::gui::info::Hint;
 use crate::gui::mixer::cut_text;
 use crate::gui::theme::Palette;
@@ -83,7 +83,7 @@ fn strip(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     if response.clicked() {
-        actions.push(Action::FoldLanes(channel, false));
+        actions.push(AutomationAction::FoldLanes(channel, false).into());
     }
     Some(response)
 }
@@ -163,7 +163,7 @@ fn fold_arrow(ui: &Ui, channel: ChannelTarget, first: Rect, actions: &mut Vec<Ac
     ui.painter()
         .text(at, Align2::CENTER_CENTER, "▾", arrow_font(ui), color);
     if response.clicked() {
-        actions.push(Action::FoldLanes(channel, true));
+        actions.push(AutomationAction::FoldLanes(channel, true).into());
     }
 }
 
@@ -275,7 +275,7 @@ fn header(
         .hint_with(|| format!("Remove the lane \"{}\" and its points", label.name()))
         .clicked()
     {
-        actions.push(Action::RemoveAutomationLane(owner, lane.target));
+        actions.push(AutomationAction::RemoveLane(owner, lane.target).into());
     }
 }
 
@@ -288,12 +288,12 @@ fn go_to_control(
     target: AutomationTarget,
     actions: &mut Vec<Action>,
 ) {
-    actions.push(Action::SelectChannel(channel));
+    actions.push(SelectAction::Channel(channel).into());
     if matches!(
         target,
         AutomationTarget::Device(..) | AutomationTarget::Instrument(_)
     ) {
-        actions.push(Action::ShowDetail(DetailTab::Devices));
+        actions.push(ShowAction::Detail(DetailTab::Devices).into());
     }
     let color = Palette::of_ui(ui).selected;
     knob_link::open(ui.ctx(), controller, (channel, target), color, actions);

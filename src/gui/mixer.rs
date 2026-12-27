@@ -34,7 +34,7 @@ use sounder_model::{AutomationTarget, Project, ReturnModel, TrackModel};
 use sounder_ui::level::{fader_to_gain, gain_to_fader};
 use sounder_ui::widgets::MeterSide;
 
-use super::actions::Action;
+use super::actions::{Action, MixerAction, SelectAction, ShowAction, TrackAction};
 use super::edge_scroll;
 use super::groups::{self, BAND, Order, Run, Runs};
 use super::routing::PortNames;
@@ -783,11 +783,11 @@ fn strip_place(
     let response = ui.interact(rect, id, Sense::click());
     strip::show(ui, mixer, context, channel, (rect, &response), actions);
     if response.clicked() {
-        actions.push(Action::SelectChannel(target));
+        actions.push(SelectAction::Channel(target).into());
     }
     // A double-click on the name of a track renames it.
     if response.double_clicked() && !super::track_name::is_open(ui.ctx()) {
-        actions.push(Action::ShowDetail(crate::settings::DetailTab::Devices));
+        actions.push(ShowAction::Detail(crate::settings::DetailTab::Devices).into());
     }
     if let ChannelTarget::Return(id) = target
         && response.contains_pointer()
@@ -835,7 +835,7 @@ fn area_titles(ui: &mut Ui, areas: [Rect; 3], actions: &mut Vec<Action>) {
         )
         .clicked()
     {
-        actions.push(Action::AddReturn);
+        actions.push(MixerAction::AddReturn.into());
     }
     let stroke = super::line_light::stroke(ui);
     for area in &areas[1..] {
@@ -908,14 +908,14 @@ fn empty_area(ui: &mut Ui, view: Rect, width: f32, actions: &mut Vec<Action>) {
         .hint("Add a track with an instrument (Ctrl+Shift+T)")
         .clicked()
     {
-        actions.push(Action::AddDefaultMidiTrack(None));
+        actions.push(TrackAction::AddDefaultMidi(None).into());
     }
     if child
         .button("+ Audio track")
         .hint("Add a track for samples and recordings (Ctrl+T)")
         .clicked()
     {
-        actions.push(Action::AddTrack(NewTrack::Audio, None));
+        actions.push(TrackAction::Add(NewTrack::Audio, None).into());
     }
     child.label("or drop an audio file here");
 }
@@ -953,7 +953,7 @@ fn channel_keys(
         });
         if now != Some(next) {
             mixer.reveal = Some(order[next]);
-            actions.push(Action::SelectChannel(order[next]));
+            actions.push(SelectAction::Channel(order[next]).into());
         }
     }
     if db != 0.0
@@ -964,7 +964,7 @@ fn channel_keys(
         // The rounding keeps the steps on whole tenths.
         let level = ((gain_to_fader(volume) + db) * 10.0).round() / 10.0;
         let volume = ChannelParam::Volume(fader_to_gain(level));
-        actions.push(Action::Channel(target, volume));
+        actions.push(MixerAction::Channel(target, volume).into());
     }
 }
 
@@ -976,7 +976,7 @@ pub fn solo_safe_item(ui: &mut Ui, id: ReturnId, safe: bool, actions: &mut Vec<A
         .hint("The return track plays while other return tracks are soloed")
         .clicked()
     {
-        actions.push(Action::SoloSafe(id, checked));
+        actions.push(MixerAction::SoloSafe(id, checked).into());
         ui.close();
     }
 }
@@ -1010,7 +1010,7 @@ pub fn drag_handle(
     // The drag source of egui takes drags only.
     let response = handle.response.interact(Sense::click()).hint(DRAG_HINT);
     if response.clicked() {
-        actions.push(Action::SelectTrack(track.id));
+        actions.push(SelectAction::Track(track.id).into());
     }
     response.context_menu(|ui| menus::track_menu(ui, controller, track, view, actions));
 }

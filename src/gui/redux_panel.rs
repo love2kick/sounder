@@ -12,7 +12,7 @@ use sounder_dsp::effects::redux::{
 };
 use sounder_model::DeviceModel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{Parts, menu_item};
 use super::{large_view, picture};
@@ -101,7 +101,8 @@ impl Panel<'_> {
         let half = self.parts.values[RATE] / 2.0;
         let changes = [CUT_BEFORE, CUT_AFTER].map(|i| (i, self.parts.infos[i].clamp(half)));
         let is_there = (changes.iter()).all(|(i, hz)| self.parts.values[*i] == *hz);
-        (!is_there).then(|| Action::EditDevice(self.parts.id, AT_HALF, changes.to_vec()))
+        (!is_there)
+            .then(|| Action::Device(DeviceAction::Edit(self.parts.id, AT_HALF, changes.to_vec())))
     }
 
     /// Give the action that turns both cuts off, or `None` if they are off.

@@ -193,6 +193,23 @@ impl SettingsUi {
             ui.end_row();
         });
     }
+
+    /// Put the default values of the tab from `new` into the draft.
+    pub(super) fn reset_appearance(&mut self, new: Settings) {
+        let draft = &mut self.draft;
+        draft.theme = new.theme;
+        draft.accent = new.accent;
+        // The user read the warning of the strobe: it does not show again.
+        draft.line_light = LineLight {
+            strobe_allowed: draft.line_light.strobe_allowed,
+            ..new.line_light
+        };
+        draft.synth_looks = new.synth_looks;
+        draft.zoom = new.zoom;
+        draft.larger_text = new.larger_text;
+        draft.play_frame_rate = new.play_frame_rate;
+        draft.show_frame_times = new.show_frame_times;
+    }
 }
 
 /// Show the strength, the speed, the color and the loudness switch of the moving lines.

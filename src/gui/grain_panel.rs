@@ -16,7 +16,7 @@ use sounder_dsp::{Grain, TracePoint};
 use sounder_model::DeviceModel;
 use sounder_ui::wheel;
 
-use super::actions::Action;
+use super::actions::{Action, DeviceAction};
 use super::delay_panel::FEEDBACK_PER_POINT;
 use super::info::Hint;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
@@ -170,7 +170,11 @@ impl Panel<'_> {
             .map(|index| (index, 0.0))
             .collect();
         let name = "No random values";
-        let stop = (!still.is_empty()).then_some(Action::EditDevice(self.parts.id, name, still));
+        let stop = (!still.is_empty()).then_some(Action::Device(DeviceAction::Edit(
+            self.parts.id,
+            name,
+            still,
+        )));
         for (name, action) in [
             reset("Reset time and pitch", &[SYNC, TIME, PITCH]),
             reset(
@@ -193,7 +197,7 @@ impl Panel<'_> {
         if keys.enter {
             let next = (parts.values[GRAINS] + 1.0) % COUNTS.len() as f32;
             let changes = vec![(GRAINS, next)];
-            actions.push(Action::EditDevice(parts.id, "Grains", changes));
+            actions.push(DeviceAction::Edit(parts.id, "Grains", changes).into());
         }
         if along != 0.0 {
             actions.push(if self.is_synced() {

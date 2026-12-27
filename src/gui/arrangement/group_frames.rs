@@ -16,7 +16,7 @@ use sounder_model::{Project, TrackModel};
 
 use super::{ArrangementUi, HEADER_WIDTH, RULER_HEIGHT};
 use crate::controller::Controller;
-use crate::gui::actions::{Action, RoutingAction};
+use crate::gui::actions::{Action, RoutingAction, SelectAction};
 use crate::gui::groups::{self, BAND, LINE_GAP, LINE_STEP, Run, Runs, Target};
 use crate::gui::info::Hint;
 use crate::gui::mixer::cut_text;
@@ -256,7 +256,7 @@ impl Frames {
                     .hint_with(hint)
                     .clicked()
                 {
-                    actions.push(Action::SelectTrack(track.id));
+                    actions.push(SelectAction::Track(track.id).into());
                 }
             }
             let stroke = Stroke::new(LINE, palette.group_line(color));

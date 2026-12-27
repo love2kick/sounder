@@ -13,7 +13,7 @@ use super::{
     ClipEditorUi, EditGrid, Fold, KEY_WIDTH, Lane, NoteCommand, again, quantize_selection,
 };
 use crate::controller::{ClipRef, Controller};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, DialogAction, SongAction, TransportAction};
 use crate::gui::info::Hint;
 
 /// The controller lanes that the lane menu always offers after "Bend" and "Mod".
@@ -97,7 +97,7 @@ pub(super) fn toolbar(
             super::midi_tools::clip_items(ui, state, clip, midi, signature, actions);
             super::super::line_light::separator(ui);
             if ui.button("Export MIDI…").clicked() {
-                actions.push(Action::OpenMidiExportDialog(clip));
+                actions.push(DialogAction::MidiExport(clip).into());
                 ui.close();
             }
         });
@@ -208,7 +208,7 @@ fn scale_items(ui: &mut Ui, state: &mut ClipEditorUi, actions: &mut Vec<Action>)
             root: state.root,
             scale: state.scale,
         });
-        actions.push(Action::ProjectScale(scale));
+        actions.push(SongAction::Scale(scale).into());
     }
     ui.checkbox(&mut state.scale_snap, "Snap new notes to the scale")
         .hint("A new note goes to the nearest note of the scale");
@@ -389,7 +389,8 @@ pub(super) fn quantize_window(
                                 .selectable_value(&mut quantization, value, value.to_string())
                                 .clicked()
                             {
-                                actions.push(Action::RecordQuantization(quantization));
+                                actions
+                                    .push(TransportAction::RecordQuantization(quantization).into());
                             }
                         }
                     })

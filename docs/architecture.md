@@ -163,7 +163,10 @@ The text names the development phase that added or measured a function
   keys (Delete, Ctrl+D, Ctrl+C, Ctrl+V), the collapse of the boxes and the
   drag of devices (egui drag and drop with the payload `DeviceDrag`). The
   panel takes the keys of a selected device before the views read them.
-- `src/gui/menus.rs` has the right-click menus for tracks, instruments and
+- An action goes from a view to `SounderApp::run_action`. A `WindowAction` runs in the
+  window. For each other action, the window first does its own part (`prepare_edit`,
+  `edit_clips`, `edit_song`, `use_sound`), then `actions::apply` calls the controller.
+- `src/gui/menus.rs` and `src/gui/menus/` have the right-click menus for tracks, instruments and
   effects. The Session view, the Arrangement view, the mixer and the device
   panel use them. A background area that takes the right-click is a
   `UiBuilder::sense` scope: egui puts it below the widgets in it, so the
@@ -181,12 +184,12 @@ The text names the development phase that added or measured a function
   insert marker of the paste. The controller knows only the play position:
   `Controller::locate`, `locate_bar` and a second `stop` keep the last jump, and
   the window takes it each frame (`take_located`) and moves the marker. The
-  actions `PlayStart` and `ArrangementRecord(true)` go to the marker first
+  actions `TransportAction::PlayStart` and `TransportAction::ArrangementRecord(true)` go to the marker first
   (`SounderApp::go_to_start_marker`). With `SpaceStart::PlayPosition` (the default)
   `ArrangementUi::follow_song` puts the marker at the place of each stop, or at the
   start of the recording that the stop ended, so Space is a pause. Shift+Space sends
-  `Action::Locate` with `Controller::jump_back`. The
-  Session view sends `PlayGrid` in its place (`SounderApp::play_action`). `Controller::play` does not know the marker, so the
+  `TransportAction::Locate` with `Controller::jump_back`. The
+  Session view sends `TransportAction::PlayGrid` in its place (`SounderApp::play_action`). `Controller::play` does not know the marker, so the
   console and MCP start at the play position. A phase correction of the clock
   follow is not a jump.
 - `src/project_views.rs` keeps the view of each project (`ProjectView`) in
@@ -199,7 +202,7 @@ The text names the development phase that added or measured a function
   Shift on any slot. With Shift, the slot parts get a list of actions that the
   grid throws away. `Controller::move_slots` moves or copies the block.
 - `src/gui/session/record.rs` decides what "●" of the transport bar and Ctrl+R do
-  (`record_press`): the button, its hint and `Action::Record` use the same answer, so the hint
+  (`record_press`): the button, its hint and `WindowAction::Record` use the same answer, so the hint
   is never wrong.
 - A copy of the grid into the arrangement (`Controller::copy_to_arrangement`) is one undo step
   of the full project. `src/controller/arrange_undo_tests.rs` compares the text of the project
@@ -1112,8 +1115,8 @@ and panics. `assets/macos/Info.plist` declares the file type.
   configuration folder. Each value has a default (`#[serde(default)]`), so
   an old file loads.
 - Command line flags change the settings for one start, not the file.
-- The Settings window (`src/gui/settings.rs`, the tabs "Plugins" and
-  "Appearance" in `src/gui/settings/`) applies the values through
+- The Settings window (`src/gui/settings.rs`, one file for
+  each tab in `src/gui/settings/`) applies the values through
   the controller. Each tab scrolls in the window, so the window keeps its size. A change of the output, the sample rate or the threads
   restarts the output with the restart path of a lost device.
 
@@ -1226,11 +1229,11 @@ and panics. `assets/macos/Info.plist` declares the file type.
   only: `touch_parameter` sets it for a person or a MIDI controller, not for an agent.
 - `src/gui/automation_chooser.rs` is the window "Add automation". It belongs to `SounderApp`, not to
   a view. `take_keys` runs before all views and takes the keys, so no letter plays a note; an invisible
-  modal area takes the clicks. It draws only the visible rows. `Action::ShowAutomation` adds the lane
+  modal area takes the clicks. It draws only the visible rows. `ShowAction::Automation` adds the lane
   if it is missing, unfolds the groups around the track and calls `ArrangementUi::reveal_lane`: the next
   frame scrolls to the lane and marks it for 2 s. `menu_item` is the item of all knob menus.
   The clip envelope editor opens the same window with `Goal::Envelope`: a choice gives
-  `Action::ShowClipEnvelope`. The editor keeps the `TargetInfo` of its one parameter and reads it again only
+  `ShowAction::ClipEnvelope`. The editor keeps the `TargetInfo` of its one parameter and reads it again only
   after a change of the project revision, because `target_info` reads all parameters of a plugin.
 - `src/gui/keyboard.rs` makes the notes of the computer keyboard for the live play, the try of a sound, the
   step input and the recording. `ComputerKeyboard::scale` is set in each frame from the setting `keys_in_scale`,
@@ -1355,7 +1358,7 @@ and panics. `assets/macos/Info.plist` declares the file type.
   effects of a voice are in `synth2::insert`. An empty route is the fixed
   flow: the voices take their older code. The Route page of the panel
   (`src/gui/route_page.rs`) draws the route and sends one action for each
-  change (`Action::LinkNodes`, `UnlinkNodes`, `RoutePreset`, `ClearRoute`,
+  change (`SynthAction::LinkNodes`, `UnlinkNodes`, `RoutePreset`, `ClearRoute`,
   `FilterResponse`). `src/gui/point_editor.rs` is the point curve editor of
   the drawn filter response and the remap curve.
 - The effect chain after the voices is `synth2::fx::Chain`: ten effects (the
@@ -1502,7 +1505,7 @@ until the next graph.
   rank of the search (`chooser::rank`) and the use counts. It compares only numbers.
 - `Uses` (`src/browser/uses.rs`) has the use counts in the settings (`browser_uses`), the newest item first,
   at most 500. `SounderApp::item_added` is the one place that counts, together with the recent list. It
-  runs after `Action::UseItem`, `Action::KeepTry`, an effect of a menu (`added_item`) and an edit that keeps a
+  runs after `SoundAction::Use`, `SoundAction::KeepTry`, an effect of a menu (`added_item`) and an edit that keeps a
   try (`Controller::take_kept_item`). The menu writes `browser_sort` at once. A settings file without counts starts with its recent items.
 - `Lists` (`src/gui/browser/lists.rs`) keeps a copy of the counts. A new query, order or catalog
   takes the counts of now. A new favorite, recent item or candidate makes the lists again with the old copy, so a
@@ -2557,7 +2560,10 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/session/cells.rs` | The texts and the menus of the cells of the Session grid |
 | `src/gui/session/record.rs` | The target of the record button of the transport bar |
-| `src/gui/menus.rs`    | Right-click menus for tracks, instruments and effects, track colors |
+| `src/gui/actions.rs` | `Action`: what the views ask for, one variant for each subject, and `apply` |
+| `src/gui/actions/`   | One type of actions for each subject (`ClipAction`, `DeviceAction`, ...) with its `apply`, its "Undo" text and `adds_plugin`. `window.rs`: the actions that only the window runs. `history.rs`: undo and redo with their text. `slot_rows.rs`: the new scenes for a clip under the last one |
+| `src/gui/menus.rs`   | The shared items of the right-click menus and the track colors |
+| `src/gui/menus/`     | The menus: `track.rs`, `freeze.rs`, `instrument.rs`, `device.rs`, `routing.rs` |
 | `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
 | `src/gui/mixer/`      | The parts of the Mixer view: `strip.rs` (a strip), `bars.rs` (the sends and the pan), `routing_rows.rs` ("Routing") |
 | `src/project_views.rs` | The view of each project in the state folder: zoom, scroll, tab, selected track |
@@ -2586,7 +2592,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/clip_editor/midi_tools.rs` | Transform menu items, "Generate…" window, clip operations and step input of the piano roll |
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
-| `src/gui/settings.rs`, `src/gui/settings/` | Settings window: the tabs, the plugin folders, the appearance |
+| `src/gui/settings.rs` | The Settings window: its tabs, the draft and the save |
+| `src/gui/settings/`  | One file for each tab, and `apply.rs`: the values for the controller and the theme |
 | `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
 | `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
 | `src/gui/chooser.rs` | The frame of the windows with a search and a list: keys, place, rank, rows |
@@ -2600,7 +2607,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/fonts.rs` | The symbol fonts of Windows (Segoe UI Symbol, Segoe MDL2 Assets), which the system has |
 | `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |
-| `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
+| `src/gui/shortcuts.rs` | The keys of a shortcut and the Help list |
+| `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` (keys of one view, for the Help list) |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
 | `crates/sounder-engine/src/level.rs`, `graph/returns.rs` | Tracks of a play level and return tracks as jobs of the worker pool |
 | `crates/sounder-io/src/realtime.rs`, `realtime/` | Real-time priority: Linux (kernel, RTKit) with the `SIGXCPU` handler, Windows, macOS |

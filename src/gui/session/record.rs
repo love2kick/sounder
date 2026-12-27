@@ -5,6 +5,7 @@
 //! clear, nothing starts and a message tells what to do.
 
 use super::*;
+use crate::gui::actions::{SlotAction, TransportAction};
 
 /// The way to record a session play, for the messages of the Session view.
 const PERFORMANCE: &str =
@@ -50,13 +51,13 @@ impl RecordPress {
 pub fn record_press(controller: &Controller, state: &SessionUi, session: bool) -> RecordPress {
     if controller.is_arrangement_recording() {
         return RecordPress::end(
-            Action::ArrangementRecord(false),
+            Action::Transport(TransportAction::ArrangementRecord(false)),
             "End the recording to the arrangement (Ctrl+R).".to_owned(),
         );
     }
     if !session {
         return RecordPress::start(
-            Action::ArrangementRecord(true),
+            Action::Transport(TransportAction::ArrangementRecord(true)),
             "Record to the arrangement (Ctrl+R): the armed tracks record into the timeline, and \
              the session clips that play go to the timeline. With no armed track, the notes of \
              the keys track record. In the Session view, ● records into the selected cell."
@@ -89,7 +90,7 @@ pub fn record_press(controller: &Controller, state: &SessionUi, session: bool) -
     let place = place_text(track, row);
     match controller.project().slot(track.id, row) {
         Some(slot) => RecordPress::start(
-            Action::OverdubClip(track.id, row),
+            Action::Slot(SlotAction::Overdub(track.id, row)),
             format!(
                 "Overdub into \"{}\", {place} (Ctrl+R): the clip plays, and the notes that you \
                  play go into it.",
@@ -97,7 +98,7 @@ pub fn record_press(controller: &Controller, state: &SessionUi, session: bool) -
             ),
         ),
         None => RecordPress::start(
-            Action::RecordSlot(track.id, row),
+            Action::Slot(SlotAction::Record(track.id, row)),
             format!(
                 "Record into {place} ({}) (Ctrl+R): the other clips of the line play, and the \
                  recording ends by itself. Play the notes with the computer keyboard or a MIDI \
@@ -129,12 +130,15 @@ fn running(controller: &Controller, selected: Option<Cell>) -> Option<RecordPres
         } else {
             format!("Cancel the recording in {place} before its start (Ctrl+R).")
         };
-        return Some(RecordPress::end(Action::PressSlot(id, row), hint));
+        return Some(RecordPress::end(
+            Action::Slot(SlotAction::Press(id, row)),
+            hint,
+        ));
     }
     let (id, row) = controller.clip_overdub()?;
     let place = place_text(project.track(id)?, row);
     Some(RecordPress::end(
-        Action::OverdubClip(id, row),
+        Action::Slot(SlotAction::Overdub(id, row)),
         format!("End the overdub in {place} (Ctrl+R). The clip continues to play."),
     ))
 }

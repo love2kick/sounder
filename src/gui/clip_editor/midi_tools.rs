@@ -11,7 +11,7 @@ use sounder_model::{MidiClip, Note, ProjectScale, SlotClip, TimelineContent};
 
 use super::{ClipEditorUi, NoteCommand, again};
 use crate::controller::{ClipRef, Controller, Generator, NoteTool};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, MidiClipAction};
 use crate::gui::info::Hint;
 
 /// The values of the tools with settings. The menu keeps them between uses.
@@ -344,14 +344,14 @@ pub(super) fn clip_items(
         ui.close();
     }
     if item(ui, "Crop to loop", "Remove the part before the loop start") {
-        actions.push(Action::CropMidiClip(clip));
+        actions.push(MidiClipAction::Crop(clip).into());
     }
     if item(
         ui,
         "Duplicate loop",
         "Copy the loop after the clip end: the loop gets twice as long",
     ) {
-        actions.push(Action::DuplicateMidiLoop(clip));
+        actions.push(MidiClipAction::DuplicateLoop(clip).into());
     }
     let bar = f64::from(signature.ticks_per_bar());
     if item(
@@ -359,7 +359,7 @@ pub(super) fn clip_items(
         "Insert one bar at the marker",
         "Move the notes after the insert marker one bar later",
     ) {
-        actions.push(Action::ShiftMidiTime(clip, state.insert, bar));
+        actions.push(MidiClipAction::ShiftTime(clip, state.insert, bar).into());
     }
     let can_delete = state.insert + bar <= midi.length();
     if ui
@@ -371,7 +371,7 @@ pub(super) fn clip_items(
         .hint("Remove the notes of one bar from the insert marker and move the later notes earlier")
         .clicked()
     {
-        actions.push(Action::ShiftMidiTime(clip, state.insert, -bar));
+        actions.push(MidiClipAction::ShiftTime(clip, state.insert, -bar).into());
         ui.close();
     }
 }
@@ -389,7 +389,7 @@ pub(super) fn loop_to_selection(
     let beat = f64::from(signature.ticks_per_beat());
     let start = (start / beat).floor() * beat;
     let end = ((end / beat).ceil() * beat).max(start + beat);
-    actions.push(Action::MidiClipLoop(clip, start, end));
+    actions.push(MidiClipAction::Loop(clip, start, end).into());
 }
 
 /// The MIDI clips that a bass line can follow: the slot clips of the same
@@ -579,7 +579,7 @@ pub(super) fn generate_window(
                 .clicked()
                 && let Some(generator) = generator
             {
-                actions.push(Action::GenerateNotes(clip, generator, range.0, range.1, g.replace));
+                actions.push(MidiClipAction::Generate(clip, generator, range.0, range.1, g.replace).into());
             }
         });
     state.generate.open = open;
@@ -637,7 +637,7 @@ pub(super) fn step_input(
         notes.extend(new.iter().copied());
         state.selection = new;
         state.insert = start + step;
-        actions.push(Action::SetNotes(clip, notes, "Step input".into()));
+        actions.push(MidiClipAction::SetNotes(clip, notes, "Step input".into()).into());
     }
 }
 
@@ -695,7 +695,7 @@ pub(super) fn step_keys(
         state.insert = start;
         state.selection.clear();
         if notes.len() != midi.notes().len() {
-            actions.push(Action::SetNotes(clip, notes, "Step back".into()));
+            actions.push(MidiClipAction::SetNotes(clip, notes, "Step back".into()).into());
         }
     }
 }
@@ -753,7 +753,7 @@ mod tests {
         };
         step_keys(&mut state, clip, &midi, 240.0, back, &mut actions);
         assert_eq!(state.insert, 240.0);
-        let [Action::SetNotes(_, notes, _)] = actions.as_slice() else {
+        let [Action::MidiClip(MidiClipAction::SetNotes(_, notes, _))] = actions.as_slice() else {
             panic!("one note edit");
         };
         assert_eq!(notes.len(), 1, "the note of the last step goes away");

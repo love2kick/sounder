@@ -6,7 +6,7 @@ use super::SounderApp;
 use super::edit_keys::text_field_focused;
 use super::startup::{window_from_env, window_size_from_env};
 use crate::controller::{Controller, Notice, NoticeKind};
-use crate::gui::actions::Action;
+use crate::gui::actions::{Action, BrowserAction};
 use crate::gui::file::FileRequest;
 use crate::gui::{again, browser, commands, monitor, notes, palette, window_state};
 use crate::settings::DetailTab;
@@ -150,7 +150,7 @@ impl SounderApp {
                 save = watch.update(ui.ctx());
                 if ui.input(|i| i.viewport().close_requested()) {
                     save = save.or_else(|| watch.take_unsaved());
-                    actions.push(Action::BrowserWindow(false));
+                    actions.push(BrowserAction::OwnWindow(false).into());
                 }
             },
         );

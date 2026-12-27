@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 use sounder_ui::cell;
 
-use super::actions::Action;
+use super::actions::{Action, WindowAction};
 use super::info::Hint;
 use super::theme::Palette;
 use crate::controller::{Controller, DIM_LEVELS, LoadedReference, REFERENCE_STEP};
@@ -105,7 +105,7 @@ impl MonitorUi {
         settings: &Settings,
         actions: &mut Vec<Action>,
     ) {
-        let mut act = |action| actions.push(Action::Listen(action));
+        let mut act = |action| actions.push(Action::Window(WindowAction::Listen(action)));
         let hears = controller.hears_reference();
         let state = match controller.reference_file().map(file_name) {
             None => "No file yet: a click opens \"Choose a file…\"".to_owned(),
@@ -189,14 +189,16 @@ impl MonitorUi {
         }
         if step != 0.0 && controller.loaded_reference().is_some() {
             let to = controller.reference_position() + step;
-            actions.push(Action::Listen(MonitorAction::Seek(to)));
+            actions.push(Action::Window(WindowAction::Listen(MonitorAction::Seek(
+                to,
+            ))));
         }
     }
 
     /// Show the window "Reference".
     pub fn window(&mut self, ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
         if self.open && !self.was_open {
-            actions.push(Action::Listen(MonitorAction::Load));
+            actions.push(Action::Window(WindowAction::Listen(MonitorAction::Load)));
         }
         self.was_open = self.open;
         if !self.open {
@@ -221,7 +223,7 @@ impl MonitorUi {
 }
 
 fn content(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
-    let mut act = |action| actions.push(Action::Listen(action));
+    let mut act = |action| actions.push(Action::Window(WindowAction::Listen(action)));
     let loaded = controller.loaded_reference();
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
