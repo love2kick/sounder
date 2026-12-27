@@ -854,6 +854,13 @@ and panics. `assets/macos/Info.plist` declares the file type.
   panels `send_asked` compares the asked devices with the controller (`Controller::trace_devices`): so the engine
   sends points only for visible pictures. `controller::level_history` keeps the last 5 s. A new dynamics panel needs
   only `take_trace` in its device and this picture.
+- A `TracePoint` also has the level and the gain change of 3 bands (`BandLevel`, `TRACE_BANDS`). Only the multiband
+  compressor fills them. `history_picture::Part` selects the device or one band for the picture.
+- The multiband compressor (`effects::multiband`, phase 170) runs its old formulas while the compression up, Amount, the
+  solo and the trace are off (`step::<false>`). `LiftCurve` has the formula of the gain up for the engine and for the picture. The level for the gain up
+  holds the peaks (50 ms), so a zero crossing is no quiet sound. The times of a band are parts of the common Attack and Release.
+  A moved crossover calculates only its own filter.
+- The solo of a band is one state for the distortion and the multiband compressor (`controller::band_solo`).
 - `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
   use the same `knee_reduction`.
 - `effects::detector::Detector` filters the control signal and gives its peak or RMS level. With the default values the
@@ -921,9 +928,9 @@ and panics. `assets/macos/Info.plist` declares the file type.
   each tail ends. `Device::has_echo` tells the engine that a sound waits in a loop: the chain does not sleep then.
 - The controller has the solo of a band as long as it is on. Each new graph for the engine gets it in
   `compile_graph` (`RenderGraph::add_device_value`) before the swap, so no block plays without it. An
-  export compiles the project and never has it. `check_distortion_solo` ends the solo in each tick if the device is
+  export compiles the project and never has it. `check_band_solo` ends the solo in each tick if the device is
   gone or bypassed, or if the band does not run.
-- `distortion::SOLO` and `distortion::WATCH` are not parameters. `Controller::solo_distortion_band` and
+- `distortion::SOLO` and `distortion::WATCH` are not parameters. `Controller::solo_band` and
   `watch_distortion_band` send them, and no project has them. The watched band gives its level in
   `Device::display_value`. A new graph can have a new instance, so the controller sends the band again
   if no level comes. `split_distortion_band` and `remove_distortion_band` move the values of
@@ -2078,6 +2085,10 @@ the test program `sounder-plugin-host`.
   and high cut) and of a `Glue` (knee, detector, side-chain low cut and high cut), after the 8 old ones, which keep
   their index and their range. A device of an older file gets the defaults: peak detector, no auto release, the
   fixed 6 dB knee of the older Glue, cuts off, with the same samples. A version 39 build cannot open a version 40 file.
+- Version 41 (phase 170) adds 15 values to the `params` of a `Multiband`, after the 14 old ones, which keep their index and
+  their range: the part of the attack and of the release, the up threshold and the up ratio of each band, the up limit, the up
+  floor and the amount. A Multiband of an older file gets the defaults: no compression up, the common times, 100 %
+  amount, with the same samples. A version 40 build cannot open a version 41 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2225,12 +2236,14 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/gui/curves.rs`   | Response curve of the filters with its handle, spectrum and tuner displays |
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
-| `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy, solo and watch a band |
+| `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy and watch a band |
+| `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
 | `src/gui/reverb_panel.rs` | The panel of the reverb with the pictures of the time and of the frequency |
 | `src/gui/delay_panel.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
 | `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
 | `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
 | `src/gui/history_picture.rs`, `src/controller/level_history.rs` | The level and the gain reduction of the last seconds: the picture, and the points from the engine |
+| `src/gui/multiband_panel.rs`, `multiband_panel/{bands,hints}.rs` | The panel of the multiband compressor with the bands over the spectrum |
 | `src/controller/side_listen.rs` | Listen to the side-chain of a compressor |
 | `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
@@ -2323,7 +2336,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/glue.rs` | Bus compressor with fixed steps, auto release and soft clip |
 | `crates/sounder-dsp/src/effects/gain_curve.rs`, `detector.rs` | Common parts of the two compressors: the transfer curve, and the detector with the side-chain filter and RMS |
 | `crates/sounder-dsp/src/trace.rs`, `crates/sounder-engine/src/trace.rs` | The points of the level history |
-| `crates/sounder-dsp/src/effects/multiband.rs` | Three-band compressor with Linkwitz-Riley crossovers |
+| `crates/sounder-dsp/src/effects/multiband.rs`, `multiband/{params,lift}.rs` | Three-band compressor with Linkwitz-Riley crossovers: compression down and up, times and solo for each band |
 | `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |
 | `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: four curves, 2x oversampling |
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |

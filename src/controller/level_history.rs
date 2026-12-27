@@ -142,6 +142,7 @@ mod tests {
             seconds: 0.01,
             level,
             reduction,
+            ..TracePoint::SILENCE
         }
     }
 

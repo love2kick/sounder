@@ -39,6 +39,7 @@ mod arrange_undo_tests;
 pub use agent_marks::Fingerprints;
 mod automation;
 mod automation_groups;
+mod band_solo;
 mod browser;
 mod clipboard;
 mod clips;
@@ -252,8 +253,10 @@ pub struct Controller {
     settings: EngineSettings,
     /// The start of a new EQ and the point that the user listens to.
     eq: eq::EqState,
-    /// The band of a distortion that sounds alone and the one whose level the window shows.
+    /// The band of a distortion whose level the window shows.
     distortion: distortion::DistortionState,
+    /// The band of a device that sounds alone.
+    band_solo: Option<band_solo::BandRef>,
     /// The levels of the last seconds for the pictures of the dynamics devices.
     histories: level_history::Histories,
     /// The device whose side-chain the user hears.
@@ -387,6 +390,7 @@ impl Controller {
             settings: EngineSettings::default(),
             eq: eq::EqState::default(),
             distortion: distortion::DistortionState::default(),
+            band_solo: None,
             histories: level_history::Histories::default(),
             side_listening: None,
             project: Project::new(),
@@ -601,7 +605,7 @@ impl Controller {
         self.autosave_tick();
         self.poll_export();
         self.poll_render();
-        self.check_distortion_solo();
+        self.check_band_solo();
         self.check_side_listen();
         // A stop of the transport ends all automation touches.
         self.end_touches(!self.settings.playing);

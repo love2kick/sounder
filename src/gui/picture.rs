@@ -1,10 +1,13 @@
 //! The common parts of the panels with pictures of the time and of the
-//! frequency (reverb, delay): the handles, their texts, the live bars and the keys.
+//! frequency: the handles, their texts, the line between two bands, the live
+//! bars and the keys.
 
 use eframe::egui::{
-    self, Color32, CursorIcon, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Ui, pos2,
+    self, Color32, CursorIcon, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
+    pos2, vec2,
 };
 use sounder_engine::DeviceId;
+use sounder_ui::graphs::FrequencyAxes;
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
 
 use super::theme::Palette;
@@ -76,6 +79,71 @@ pub fn handle(
         grip,
         hot,
         place: moved.flatten(),
+    }
+}
+
+/// The state of a line between two bands in this frame.
+pub struct SplitLine {
+    /// The input of the line.
+    pub response: Response,
+    /// The place of its handle.
+    pub grip: Rect,
+    /// Tells if the pointer has the line.
+    pub hot: bool,
+    /// The new frequency of a dragged line in Hz, without the limits of the value.
+    pub hz: Option<f32>,
+}
+
+/// Show the line between two bands at `hz` with its handle at the top, and
+/// take its drag. `name` and `position` (from 0 to 1) are for the accessibility tools.
+pub fn split_line(
+    ui: &Ui,
+    axes: &FrequencyAxes,
+    id: Id,
+    hz: f32,
+    name: impl Fn() -> String,
+    position: impl Fn() -> f32,
+) -> SplitLine {
+    let (rect, x) = (axes.rect, axes.x(hz));
+    let top = pos2(x, rect.top() + GRIP.y / 2.0);
+    let line = Rect::from_x_y_ranges(x - 3.0 - REACH..=x + 3.0 + REACH, rect.y_range());
+    let response = ui.interact(line, id, Sense::click_and_drag());
+    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(position()), name()));
+    let moves = response.dragged() && !response.double_clicked();
+    let place = moves.then(|| handle::drag_place(ui, &response, top));
+    let hot = response.hovered() || response.dragged();
+    let painter = ui.painter_at(rect);
+    let visuals = ui.visuals();
+    let color = if hot {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    let edge = Palette::of_ui(ui).line_width.max(1.0);
+    painter.vline(x, rect.y_range(), Stroke::new(edge, color));
+    // The handle: an arrow to each side.
+    let grip = Rect::from_center_size(top, GRIP);
+    let look = Grip {
+        filled: hot,
+        off: false,
+        edge,
+    };
+    handle::grip(ui, &painter, grip, "", label_font(ui.style()), look);
+    let ink = if hot {
+        visuals.panel_fill
+    } else {
+        visuals.text_color()
+    };
+    for side in [-1.0, 1.0] {
+        let at = |dx: f32, dy: f32| top + vec2(side * dx, dy);
+        let arrow = vec![at(4.5, 0.0), at(1.5, -3.0), at(1.5, 3.0)];
+        painter.add(Shape::convex_polygon(arrow, ink, Stroke::NONE));
+    }
+    SplitLine {
+        response: response.on_hover_and_drag_cursor(CursorIcon::ResizeHorizontal),
+        grip,
+        hot,
+        hz: place.flatten().map(|at| axes.hz(at.x)),
     }
 }
 

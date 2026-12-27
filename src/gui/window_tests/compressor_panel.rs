@@ -257,6 +257,7 @@ fn sound(seconds: f32, level: f32, reduction: f32) -> Vec<TracePoint> {
         seconds: 0.005,
         level,
         reduction,
+        ..TracePoint::SILENCE
     };
     vec![point; (seconds / 0.005) as usize]
 }

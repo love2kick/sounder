@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.multiband",
+    name: "Drum room up",
+    state: Some("TG93IHJhdGlvID0gMQpNaWQgdGhyZXNob2xkID0gLTIwCk1pZCByYXRpbyA9IDIKSGlnaCB0aHJlc2hvbGQgPSAtMjQKSGlnaCByYXRpbyA9IDIKTWlkIHVwIHRocmVzaG9sZCA9IC0zMApNaWQgdXAgcmF0aW8gPSA0CkhpZ2ggdXAgdGhyZXNob2xkID0gLTM0CkhpZ2ggdXAgcmF0aW8gPSA0CkF0dGFjayA9IDAuMDAzClJlbGVhc2UgPSAwLjA2ClVwIGZsb29yID0gLTYwCg=="),
+)

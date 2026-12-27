@@ -568,7 +568,7 @@ pub enum Action {
     RemoveBand(DeviceId, usize),
     /// Copy the values of a band (from 0) of a distortion to its other bands.
     CopyBand(DeviceId, usize),
-    /// Let a band of a distortion (from 0) sound alone, or all bands.
+    /// Let a band of a distortion or of a multiband compressor (from 0) sound alone, or all bands.
     SoloBand(Option<(DeviceId, usize)>),
     /// Listen to the side-chain of a compressor, or to the full sound.
     ListenSideChain(Option<DeviceId>),
@@ -1465,7 +1465,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::RemoveBand(id, band) => controller.remove_distortion_band(id, band)?,
         Action::CopyBand(id, band) => controller.copy_distortion_band(id, band)?,
-        Action::SoloBand(band) => controller.solo_distortion_band(band),
+        Action::SoloBand(band) => controller.solo_band(band),
         Action::ListenSideChain(device) => controller.listen_to_side_chain(device),
         Action::TraceDevices(ids) => controller.trace_devices(&ids),
         Action::WatchBand(id, band) => controller.watch_distortion_band((id, band)),

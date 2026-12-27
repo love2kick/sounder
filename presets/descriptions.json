@@ -1055,10 +1055,41 @@
       "multiband"
     ]
   },
+  "builtin.multiband/Dense and loud": {
+    "description": "For a bass, a lead or a drum bus: loud sound goes down and quiet sound comes up in all bands. Amount sets the strength.",
+    "tags": [
+      "dense",
+      "loud",
+      "multiband"
+    ]
+  },
+  "builtin.multiband/Drum room up": {
+    "description": "For drums: the hits stay and the room between them gets louder in the mid and the high band.",
+    "tags": [
+      "drums",
+      "multiband",
+      "room"
+    ]
+  },
+  "builtin.multiband/Gentle master": {
+    "description": "For the master: soft compression, slow in the bass and fast in the high band, with a little lift of quiet sound.",
+    "tags": [
+      "master",
+      "multiband"
+    ]
+  },
   "builtin.multiband/Init": {
     "description": "Multiband with the default values.",
     "tags": [
       "multiband"
+    ]
+  },
+  "builtin.multiband/Lift the details": {
+    "description": "For a voice, a pad or a full mix: only quiet mid and high sound gets louder, loud sound stays as it is.",
+    "tags": [
+      "detail",
+      "multiband",
+      "voice"
     ]
   },
   "builtin.multiband/Master tighten": {

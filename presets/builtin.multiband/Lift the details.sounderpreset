@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.multiband",
+    name: "Lift the details",
+    state: Some("TG93IHJhdGlvID0gMQpNaWQgcmF0aW8gPSAxCkhpZ2ggcmF0aW8gPSAxCk1pZCB1cCByYXRpbyA9IDIKSGlnaCB1cCB0aHJlc2hvbGQgPSAtNDQKSGlnaCB1cCByYXRpbyA9IDIuNQpSZWxlYXNlID0gMC4yNQpVcCBsaW1pdCA9IDkKVXAgZmxvb3IgPSAtNjUK"),
+)

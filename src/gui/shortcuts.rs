@@ -713,6 +713,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Multiband dynamics)",
+        "Band, its threshold, its gain and its solo (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Delay)",
         "Note value or time, mix, feedback and freeze (Shift: fine steps)",
     ),

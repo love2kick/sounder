@@ -108,6 +108,7 @@ fn a_point_has_the_extremes_since_the_last_one() {
             seconds: 0.1,
             level,
             reduction,
+            ..TracePoint::SILENCE
         })
     };
     assert_eq!(detector.take_trace(0.1, -2.0), point(-6.0, -4.0));

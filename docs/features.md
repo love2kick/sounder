@@ -33,7 +33,7 @@ works inside.
   five Sounder synths (Sketch, Mono, Supernova, FM6, Workstation) with the
   Mod kit. Sounder Patch is a modular patch system for instruments and
   effects.
-- **Effects**: EQ with up to 8 points on a picture, compressor and glue compressor with a transfer curve and a level history (peak or RMS, auto release, side-chain filter), multiband compressor,
+- **Effects**: EQ with up to 8 points on a picture, compressor and glue compressor with a transfer curve and a level history (peak or RMS, auto release, side-chain filter), multiband compressor with its bands over the spectrum (compression down and up, times and solo for each band),
   limiter, gate, clipper, saturator, overdrive,
   distortion with up to 4 bands on a picture (each with a gate, dynamics and feedback), redux, filters, auto filter, auto pan,
   chorus and ensemble, phaser and flanger, delay with a picture of its repeats (two times, tape drive, diffusion, reverse, freeze), grain delay, filter delay,

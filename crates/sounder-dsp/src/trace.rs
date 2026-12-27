@@ -6,6 +6,35 @@
 
 use crate::effects::FLOOR_DB;
 
+/// The number of bands of a [`TracePoint`]: the bands of the multiband compressor.
+pub const TRACE_BANDS: usize = 3;
+
+/// The level and the gain change of one band over a short time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BandLevel {
+    /// The highest level of the detector in dB, at least -120 dB.
+    pub level: f32,
+    /// The gain change in dB that is the farthest from 0: under 0 is quieter, over 0 is louder.
+    pub change: f32,
+}
+
+impl BandLevel {
+    /// A time without a sound and without a gain change.
+    pub const SILENCE: Self = Self {
+        level: FLOOR_DB,
+        change: 0.0,
+    };
+
+    /// Add the levels of the time after this one.
+    #[inline]
+    pub fn join(&mut self, next: Self) {
+        self.level = self.level.max(next.level);
+        if next.change.abs() > self.change.abs() {
+            self.change = next.change;
+        }
+    }
+}
+
 /// The levels of a dynamics device over a short time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TracePoint {
@@ -15,6 +44,8 @@ pub struct TracePoint {
     pub level: f32,
     /// The largest gain reduction in dB: 0 or less.
     pub reduction: f32,
+    /// The levels of the bands. A device without bands leaves them silent.
+    pub bands: [BandLevel; TRACE_BANDS],
 }
 
 impl TracePoint {
@@ -23,6 +54,7 @@ impl TracePoint {
         seconds: 0.0,
         level: FLOOR_DB,
         reduction: 0.0,
+        bands: [BandLevel::SILENCE; TRACE_BANDS],
     };
 
     /// Add the time after this point to it.
@@ -30,6 +62,9 @@ impl TracePoint {
         self.seconds += next.seconds;
         self.level = self.level.max(next.level);
         self.reduction = self.reduction.min(next.reduction);
+        for (band, next) in self.bands.iter_mut().zip(next.bands) {
+            band.join(next);
+        }
     }
 }
 
@@ -43,10 +78,15 @@ mod tests {
             seconds,
             level,
             reduction,
+            bands: [(level, reduction), (level, -reduction), (-120.0, 0.0)]
+                .map(|(level, change)| BandLevel { level, change }),
         };
         let mut joined = TracePoint::SILENCE;
         joined.join(point(0.25, -20.0, -1.0));
         joined.join(point(0.5, -30.0, -4.0));
         assert_eq!(joined, point(0.75, -20.0, -4.0));
+        // The largest change stays, up or down.
+        joined.join(point(0.25, -40.0, -2.0));
+        assert_eq!(joined.bands, point(0.0, -20.0, -4.0).bands);
     }
 }

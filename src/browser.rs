@@ -591,7 +591,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Glue => {
             "Bus compressor with fixed steps, auto release, peak or RMS, a filter on the side-chain"
         }
-        DeviceKind::Multiband => "Three bands, each with its own compressor",
+        DeviceKind::Multiband => {
+            "Three bands on a picture: each makes loud sound quieter and quiet sound louder"
+        }
         DeviceKind::Clipper => "Cuts the peaks at a ceiling, with a hard or a soft knee",
         DeviceKind::Saturator => "Warm or hard drive with four curves",
         DeviceKind::Overdrive => {

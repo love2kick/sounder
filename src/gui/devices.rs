@@ -1056,6 +1056,10 @@ pub(crate) fn device_box(
         super::compressor_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if device.kind == sounder_engine::DeviceKind::Multiband {
+        super::multiband_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if curves::has_curve(device.kind) {
         curves::show(ui, controller, device, actions);
     }

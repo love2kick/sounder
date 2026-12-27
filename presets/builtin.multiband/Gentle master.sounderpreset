@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.multiband",
+    name: "Gentle master",
+    state: Some("TG93IHNwbGl0ID0gMTUwCkhpZ2ggc3BsaXQgPSA0MDAwCkxvdyB0aHJlc2hvbGQgPSAtMjAKTG93IHJhdGlvID0gMS44Ck1pZCB0aHJlc2hvbGQgPSAtMjIKTWlkIHJhdGlvID0gMS41CkhpZ2ggdGhyZXNob2xkID0gLTI2CkhpZ2ggcmF0aW8gPSAxLjYKQXR0YWNrID0gMC4wMTUKUmVsZWFzZSA9IDAuMgpMb3cgYXR0YWNrID0gMgpMb3cgcmVsZWFzZSA9IDEuNgpIaWdoIGF0dGFjayA9IDAuNApIaWdoIHJlbGVhc2UgPSAwLjUKTWlkIHVwIHJhdGlvID0gMS4zCkhpZ2ggdXAgcmF0aW8gPSAxLjQKVXAgbGltaXQgPSA0Cg=="),
+)

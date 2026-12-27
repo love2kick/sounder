@@ -19,6 +19,53 @@ use crate::controller::level_history::{HISTORY_SECONDS, LevelHistory};
 /// The top and the bottom of the picture in dB, for the level and for the reduction.
 const RANGE_DB: (f32, f32) = (0.0, -60.0);
 
+/// The top and the bottom of the picture of a band in dB: the scale of a spectrum.
+const BAND_RANGE_DB: (f32, f32) = (0.0, -90.0);
+
+/// The level in dB at which the picture of a band has a gain change of 0 dB.
+/// The change has the scale of the levels: 10 dB louder is 10 dB higher.
+const NO_CHANGE_DB: f32 = -45.0;
+
+/// The part of the device that a picture shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The whole device: its gain reduction goes down from the top.
+    Device,
+    /// One band (from 0): its gain change goes up and down from the middle.
+    Band(usize),
+}
+
+impl Part {
+    fn range_db(self) -> (f32, f32) {
+        match self {
+            Self::Device => RANGE_DB,
+            Self::Band(_) => BAND_RANGE_DB,
+        }
+    }
+
+    /// The levels in dB with a line and a number.
+    fn grid_db(self) -> &'static [f32] {
+        match self {
+            Self::Device => &[-12.0, -24.0, -36.0, -48.0],
+            Self::Band(_) => &BAND_GRID_DB,
+        }
+    }
+
+    /// Give the level and the place of the gain change in dB.
+    fn levels(self, point: &TracePoint) -> [f32; 2] {
+        match self {
+            Self::Device => [point.level, point.reduction],
+            Self::Band(band) => {
+                let band = point.bands[band];
+                [band.level, NO_CHANGE_DB + band.change]
+            }
+        }
+    }
+}
+
+/// The levels in dB with a line and a number in the pictures of bands.
+pub const BAND_GRID_DB: [f32; 4] = [-18.0, -36.0, -54.0, -72.0];
+
 /// The time between two frames of a picture that moves while the song stops.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
@@ -47,14 +94,15 @@ pub fn send_asked(ctx: &Context, controller: &Controller, actions: &mut Vec<Acti
     }
 }
 
-/// Show the history of a device in `size` with a line at the threshold in dB.
-/// Give the axes for the handles of the caller.
+/// Show the history of a part of a device in `size` with a line at each of the
+/// `thresholds` in dB. Give the axes for the handles of the caller.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: DeviceId,
+    part: Part,
     size: Vec2,
-    threshold: f32,
+    thresholds: &[f32],
 ) -> (Response, TimeAxes) {
     let ago = [4.0, 3.0, 2.0, 1.0];
     let grid = ago.map(|seconds: f32| (HISTORY_SECONDS - seconds, format!("-{seconds:.0} s")));
@@ -62,8 +110,8 @@ pub fn show(
         size,
         seconds: HISTORY_SECONDS,
         bend: 1.0,
-        range_db: RANGE_DB,
-        levels: &[-12.0, -24.0, -36.0, -48.0],
+        range_db: part.range_db(),
+        levels: part.grid_db(),
         grid: Some(&grid),
         sense: Sense::click(),
         font: small_mono(ui.style()),
@@ -73,17 +121,21 @@ pub fn show(
         return (response, axes);
     }
     ask(ui.ctx(), device);
+    let painter = ui.painter_at(axes.rect);
+    let line = Stroke::new(1.0, dim_color(ui.visuals()));
+    if part != Part::Device {
+        painter.hline(axes.rect.x_range(), axes.y(NO_CHANGE_DB), line);
+    }
     if let Some(history) = controller.level_history(device) {
-        paint(ui, &axes, history);
+        paint(ui, &axes, part, history);
         if history.moves() {
             ui.ctx().request_repaint_after(FRAME);
         }
     }
-    let y = axes.y(threshold);
-    let line = Stroke::new(1.0, dim_color(ui.visuals()));
-    let ends = [pos2(axes.rect.left(), y), pos2(axes.rect.right(), y)];
-    let painter = ui.painter_at(axes.rect);
-    painter.extend(Shape::dashed_line(&ends, line, 4.0, 4.0));
+    for y in thresholds.iter().map(|db| axes.y(*db)) {
+        let ends = [pos2(axes.rect.left(), y), pos2(axes.rect.right(), y)];
+        painter.extend(Shape::dashed_line(&ends, line, 4.0, 4.0));
+    }
     (response, axes)
 }
 
@@ -113,23 +165,23 @@ fn columns(rect: Rect, history: &LevelHistory) -> Vec<TracePoint> {
     columns
 }
 
-/// Paint the level as an area and the reduction as a line from the top.
-fn paint(ui: &Ui, axes: &TimeAxes, history: &LevelHistory) {
+/// Paint the level as an area and the gain change as a line.
+fn paint(ui: &Ui, axes: &TimeAxes, part: Part, history: &LevelHistory) {
     let rect = axes.rect;
     let painter = ui.painter_at(rect);
     let columns = columns(rect, history);
-    let line = |level: fn(&TracePoint) -> f32| -> Vec<egui::Pos2> {
+    let line = |which: usize| -> Vec<egui::Pos2> {
         let points = columns.iter().enumerate().rev();
         points
-            .map(|(n, column)| pos2(rect.right() - n as f32, axes.y(level(column))))
+            .map(|(n, column)| pos2(rect.right() - n as f32, axes.y(part.levels(column)[which])))
             .collect()
     };
     let accent = ui.visuals().selection.stroke.color;
-    let level = line(|column| column.level);
+    let level = line(0);
     graphs::fill_below(&painter, rect, &level, accent.gamma_multiply(0.45));
     painter.add(Shape::line(level, Stroke::new(1.0, accent)));
     let warning = Stroke::new(2.0, Palette::of_ui(ui).warning);
-    painter.add(Shape::line(line(|column| column.reduction), warning));
+    painter.add(Shape::line(line(1), warning));
 }
 
 #[cfg(test)]
@@ -146,7 +198,7 @@ mod tests {
         let point = |level| TracePoint {
             seconds: 0.005,
             level,
-            reduction: 0.0,
+            ..TracePoint::SILENCE
         };
         let mut points = vec![point(-40.0); 1_000];
         // One second before the end.

@@ -51,6 +51,7 @@ mod lines;
 mod mixer;
 mod mixer_width;
 mod monitor;
+mod multiband_panel;
 mod names;
 mod notes;
 mod notes_editor;

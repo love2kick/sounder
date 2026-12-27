@@ -66,6 +66,7 @@ mod mod_colors;
 mod mod_kit;
 mod modulators;
 mod monitor;
+mod multiband_panel;
 mod notes;
 mod open_event;
 mod palette;

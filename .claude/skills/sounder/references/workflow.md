@@ -202,6 +202,10 @@ written here.
   `Peak` or `RMS`. `Auto release` `On` comes back slowly after long loud parts. `Side-chain low cut` `150 Hz` keeps
   the kick and the bass out of the detector, `Side-chain high cut` the high sound. The sound itself keeps them. `effect:glue` has
   the same filter, `Knee` and `Detector`; its `Ratio`, `Attack` and `Release` are steps (`Release` `Auto`).
+- A multiband compressor (`effect:multiband`): 3 bands with `Low split` and `High split`. Each band has, for example, `Mid threshold`, `Mid ratio`
+  (down), `Mid up threshold`, `Mid up ratio` (quiet sound gets louder, `1` is off), `Mid gain`, and `Mid attack` and
+  `Mid release` as a part of `Attack` and `Release` (`200 %` is two times as long). `Up limit` is the most gain up. Sound under
+  `Up floor` gets none: keep it over the noise. `Amount` `50 %` gives half of all gain changes. The preset `Dense and loud` compresses both ways.
 - A Delay (`effect:delay`): `Sync` and `Triplet` set the note value. With `Sync` `Off`, `Time` sets the
   time. `Right time` `150 %` with `Sync` `1/8` gives 1/8 left and 1/8 dotted right. `Character` is `Tape` or
   `Digital`. `Feedback` goes to 95 %. `Reverse` `On` has no modulation and no diffusion. `Freeze` `On` holds the loop: turn it on

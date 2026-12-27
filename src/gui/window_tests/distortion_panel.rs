@@ -454,7 +454,7 @@ fn the_buttons_change_the_state_and_remove_the_band() {
 
 /// The band that sounds alone in the window.
 fn solo(harness: &Window) -> Option<(DeviceId, usize)> {
-    controller(harness).distortion_solo()
+    controller(harness).band_solo()
 }
 
 /// Tell if a box in the color of the solo is at `at`.

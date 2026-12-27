@@ -12,7 +12,8 @@ use sounder_engine::{DeviceId, DeviceKind};
 use super::actions::Action;
 use super::info::Hint;
 use super::{
-    compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel, reverb_panel,
+    compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel, multiband_panel,
+    reverb_panel,
 };
 use crate::controller::Controller;
 
@@ -27,6 +28,7 @@ fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
         DeviceKind::Compressor | DeviceKind::Glue => {
             ([900.0, 480.0], [compressor_panel::WIDTH + 10.0, 360.0])
         }
+        DeviceKind::Multiband => ([900.0, 480.0], [multiband_panel::WIDTH + 10.0, 360.0]),
         DeviceKind::Delay => ([900.0, 520.0], [delay_panel::WIDTH + 10.0, 360.0]),
         DeviceKind::Reverb => ([900.0, 520.0], [reverb_panel::WIDTH + 10.0, 360.0]),
         _ => ([900.0, 420.0], [eq_panel::WIDTH + 10.0, 300.0]),
@@ -147,6 +149,9 @@ pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
                 }
                 DeviceKind::Compressor | DeviceKind::Glue => {
                     compressor_panel::show(ui, controller, device, true, actions);
+                }
+                DeviceKind::Multiband => {
+                    multiband_panel::show(ui, controller, device, true, actions);
                 }
                 DeviceKind::Delay => delay_panel::show(ui, controller, device, true, actions),
                 DeviceKind::Reverb => reverb_panel::show(ui, controller, device, true, actions),

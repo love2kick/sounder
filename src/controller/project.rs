@@ -946,7 +946,7 @@ impl Controller {
         self.plugin_edits.clear();
         self.new_plugin_window = None;
         self.clear_play_source();
-        self.forget_distortion_solo();
+        self.forget_bands();
         self.side_listening = None;
         self.forget_histories();
         self.project = project;

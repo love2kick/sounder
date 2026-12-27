@@ -1119,6 +1119,48 @@ async fn an_agent_keeps_the_bass_out_of_the_detector_of_a_compressor() {
     client.cancel().await.unwrap();
 }
 
+/// An agent sets the compression up of a band by the names of its parameters: a
+/// quiet bass note gets louder.
+#[tokio::test]
+async fn an_agent_lifts_a_quiet_band_with_the_multiband_compressor() {
+    let home = home("multiband_up");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let notes = notes(&[(28, 0.0, 4.0)]);
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes });
+    ok(&client, "notes_write", clip).await;
+    let add = |key: &str| json!({ "key": key, "track": track });
+    // The gain of the first device makes the note quiet.
+    let utility = ok(&client, "device_add", add("effect:utility")).await;
+    let added = ok(&client, "device_add", add("effect:multiband")).await;
+    let id = |added: &Value| added["new_devices"][0]["device"].clone();
+    let (utility, device) = (id(&utility), id(&added));
+    let mut levels = Vec::new();
+    for (device, name, value) in [
+        (&utility, "Gain", "-24 dB"),
+        (&device, "Low up threshold", "-10 dB"),
+        (&device, "Low threshold", "0 dB"),
+        (&device, "Up floor", "-80 dB"),
+        (&device, "Low up ratio", "8"),
+        (&device, "Amount", "0 %"),
+    ] {
+        let params = ok(&client, "params_read", json!({ "device": device })).await;
+        let items = params.as_array().unwrap();
+        let item = items.iter().find(|item| item["name"] == json!(name));
+        let index = item.unwrap_or_else(|| panic!("no {name}"))["param"].to_string();
+        let set = json!({ "device": device, "param": index, "value": value });
+        ok(&client, "param_set", set).await;
+        let render = ok(&client, "render", json!({ "range": "1-1" })).await;
+        let level = &render["files"][0]["analysis"]["loudness_lufs"];
+        levels.push(level.as_f64().unwrap_or_else(|| panic!("{render}")));
+    }
+    assert!(levels[4] > levels[3] + 6.0, "{levels:?}");
+    assert!((levels[5] - levels[3]).abs() < 0.5, "{levels:?}");
+    client.cancel().await.unwrap();
+}
+
 #[tokio::test]
 async fn an_agent_freezes_and_unfreezes_a_midi_track() {
     let home = home("freeze");

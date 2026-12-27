@@ -95,6 +95,23 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-effects-multiband",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let choice = DeviceChoice::Builtin(DeviceKind::Multiband);
+            let master = ChannelTarget::Master;
+            let id = controller_mut(w).insert_device(master, Some(0), &choice);
+            load_preset(w, Owner::Device(id.unwrap()), "Dense and loud");
+            show_master(w);
+            play_from(w, 57, 6.0);
+            view_area(w)
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-play",
         Song::Neon,
         SYNTH,

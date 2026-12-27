@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use assert_no_alloc::assert_no_alloc;
 use sounder_core::buffer::AudioBuffer;
-use sounder_dsp::effects::{compressor, glue};
+use sounder_dsp::effects::{compressor, glue, multiband};
 use sounder_dsp::param::defaults;
 use sounder_engine::{
     ChannelTarget, ClipParams, ClipSource, Command, DeviceId, DeviceKind, Engine, EngineHandle,
@@ -197,4 +197,37 @@ fn the_trace_goes_on_after_a_graph_swap() {
     let last = *of(&points, external).last().unwrap();
     assert!((last.level + 6.0).abs() < 0.2, "{last:?}");
     assert!(last.reduction < -5.0, "{last:?}");
+}
+
+/// The multiband compressor gives the level and the gain change of each band. A
+/// device without bands leaves them silent.
+#[test]
+fn the_points_of_a_multiband_compressor_have_its_bands() {
+    let (mut project, [compressor, glue, _]) = project();
+    let kind = DeviceKind::Multiband;
+    let mut params = defaults(device_params(kind));
+    // The sound is a constant: only the low band has it. The compressor before
+    // the device gives -15 dB, and the glue compressor -22.5 dB.
+    let low = multiband::BAND[0];
+    params[low.ratio] = 1.0;
+    params[low.up_threshold] = -12.5;
+    params[low.threshold] = -12.5;
+    params[low.up_ratio] = 2.0;
+    let target = ChannelTarget::Track(project.tracks()[0].id);
+    let id = project.add_device(target, kind, params).unwrap();
+    let mut playing = Playing::new(&project);
+    let (untraced, _) = playing.play(0.1);
+    assert!(untraced.is_empty());
+    playing.handle.send(trace(&[compressor, glue, id])).unwrap();
+    let (points, _) = playing.play(1.6);
+    let last = *of(&points, id).last().unwrap();
+    let [low, mid, high] = last.bands;
+    assert!((low.level + 22.5).abs() < 0.3, "{low:?}");
+    assert!((low.change - 5.0).abs() < 0.3, "{low:?}");
+    assert!(mid.level < -60.0 && high.level < -60.0, "{last:?}");
+    assert_eq!(last.level, low.level);
+    // The start of the sound left a small rest in the other bands.
+    assert!(last.reduction <= 0.0 && last.reduction > -0.05, "{last:?}");
+    let other = *of(&points, glue).last().unwrap();
+    assert_eq!(other.bands, TracePoint::SILENCE.bands);
 }

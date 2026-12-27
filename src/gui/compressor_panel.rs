@@ -340,7 +340,14 @@ impl Panel<'_> {
     /// handle on the line of the threshold.
     fn history_picture(&self, ui: &mut Ui, size: Vec2, actions: &mut Vec<Action>) {
         let threshold = self.curve.threshold;
-        let (response, axes) = history_picture::show(ui, self.controller, self.id, size, threshold);
+        let (response, axes) = history_picture::show(
+            ui,
+            self.controller,
+            self.id,
+            history_picture::Part::Device,
+            size,
+            &[threshold],
+        );
         response.widget_info(|| {
             let text = "Level history picture";
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text)

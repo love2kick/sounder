@@ -92,6 +92,8 @@ The documentation uses these terms. Each term has one meaning.
 | Side-chain filter | The cuts of the sound that the detector hears. The sound of the device does not change. |
 | Auto release | The release follows the sound: fast after a short peak, slow after a long loud part. |
 | Listen (side-chain) | You hear the sound of the detector in place of the sound of the device. The project does not keep this state. |
+| Compression up | The gain that makes sound under a threshold louder. Compression without this word makes sound over a threshold quieter. |
+| Crossover  | The frequency between two bands of a device. |
 | MIDI track | A track with an instrument. MIDI clips give notes to the instrument.    |
 | Instrument | A device that makes sound from notes: the synth, the sampler or the drum machine. |
 | Pad        | One sound of the drum machine: a sample or a synthesized voice, played by one MIDI note. |

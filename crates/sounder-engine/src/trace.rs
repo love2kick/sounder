@@ -83,6 +83,7 @@ mod tests {
                 seconds,
                 level: self.0,
                 reduction: -self.0,
+                ..TracePoint::SILENCE
             })
         }
     }

@@ -4328,7 +4328,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Auto filter | The filter types, cutoff and resonance. An LFO (amount in octaves, shape, free rate or sync, phase of the right side) and an envelope follower (amount, attack, release) move the cutoff. Mix. |
 | Gate       | Threshold, return, range, attack, hold, release. Side-chain.            |
 | Glue compressor | A bus compressor: threshold, ratio (2:1, 4:1, 10:1), attack (0.01 ms to 30 ms), release (0.1 s to 1.2 s, or Auto), makeup, range, soft clip, mix, knee, detector (peak or RMS), side-chain filter. Side-chain (see [Compressor and Glue compressor](#compressor-and-glue-compressor)). |
-| Multiband dynamics | Three bands (low and high split). Each band has a threshold, a ratio and a gain. Attack, release and output for all bands. |
+| Multiband dynamics | Three bands (low and high split). Each band has a threshold and a ratio down, a threshold and a ratio up, a gain, and its part of the attack and the release. Attack, release, up limit, up floor, amount and output for all bands (see [Multiband dynamics](#multiband-dynamics)). |
 | Limiter    | Gain, ceiling, release, lookahead, true peak. No sample goes above the ceiling. The lookahead is the latency of the device. With **True peak** on, the limiter also finds the peaks between the samples (4 times oversampling, as the loudness meter): the true peak stays under the ceiling, and the ceiling shows "dBTP". The mode adds 6 frames of latency. The "Mastering chain" and "Safe master" presets have it on. |
 | Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with the level of the input and a clip meter: the part of the peaks that the clip cuts. See "Clipper" below. |
 | Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. Below 100 % mix, the dry part has the same delay as the wet part. |
@@ -4407,8 +4407,8 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 
 The device panel at the bottom of the window shows the devices of one
 channel as compact boxes, side by side. Each box has a title bar and knobs in
-sections. The built-in devices have fixed sections, for example "Low",
-"Mid" and "High" for the multiband dynamics. A plugin has the sections of its
+sections. The built-in devices have fixed sections, for example "Level" and
+"Time" for the gate. A plugin has the sections of its
 parameter groups.
 
 | Control            | Function                                                        |
@@ -4670,6 +4670,69 @@ Ratio, Page Up and Page Down change Makeup, and Enter turns Listen on or off.
 The knobs, the detector and the switches take automation, modulators and
 MIDI learn. Lookahead is latency, so it takes no automation. In a new device all new functions are off,
 and compressors of older projects sound the same.
+
+#### Multiband dynamics
+
+This device divides the sound into three bands and compresses each band
+alone. It works in two directions: loud sound gets quieter (compression down), and quiet
+sound gets louder (compression up).
+
+![The panel of the multiband dynamics](images/guide-effects-multiband.png)
+*The preset "Dense and loud" on the master.*
+
+The left picture shows the bands from 20 Hz to 20 kHz over the spectrum after
+the device. The scale of the levels is the same for the spectrum, the
+thresholds and the bars.
+
+| On the picture | Parameter | Function |
+|----------------|-----------|----------|
+| Line between two bands | Low split, High split | Drag it to the left or to the right |
+| "T" | Threshold | Sound of the band over this level gets quieter |
+| "U" | Up threshold | Sound of the band under this level gets louder. It is weak while Up ratio is 1. It is never over "T" |
+| Shaded areas | | Over "T" the band gets quieter. From "U" down to Up floor it gets louder |
+| Bars at the right of a band | | The level of the band now, and next to it the way to the level after the gain change |
+| Number under a band | | The gain change now in dB |
+
+The right picture shows the last 5 seconds of the selected band. The area is its
+level. The line is its gain change: under the middle line the band gets
+quieter, over it louder.
+
+Drag a handle to change its value. Shift gives fine steps, and a double-click
+sets the default. One drag is one undo step. The wheel on "T" or "U" changes
+the ratio, the wheel on a band changes its gain. Click a band, or
+**Low**, **Mid** or **High**, to see its knobs. Right-click a band for
+"Solo", "Copy this band to all bands" and "Reset band". "Large" opens a large
+window. While the pointer is on the panel, Left and Right select a band, Up and
+Down change its Threshold, Page Up and Page Down its Gain, and Enter turns its solo on or off.
+
+The first row of knobs is for the selected band:
+
+- **Threshold** and **Ratio**: the compression down. Ratio 1 is off.
+- **Up thresh** and **Up ratio**: the compression up. With 4, a sound that is
+  4 dB under the up threshold comes to 1 dB under it. Ratio 1 is off.
+- **Attack** and **Release**: the times of the band as a part of "Attack all" and
+  "Release all". 200 % is two times as long. The hint shows the time.
+- **Gain**: the gain of the band after its compression.
+
+The second row is for all bands:
+
+- **Low split** and **High split**: the frequencies between the bands.
+- **Attack all** and **Release all**: the time in which the gain goes down, and the
+  time in which it comes back.
+- **Up limit**: the most gain that quiet sound gets.
+- **Up floor**: sound under this level gets no gain. Thus noise and silence stay
+  quiet. If you hear noise between the notes, turn it up.
+- **Amount**: the part of all gain changes. 0 % leaves only the gains of the
+  bands. Use it to make a strong preset softer.
+- **Output**: the gain after the bands.
+
+**Solo** lets you hear only the selected band. The status bar shows it: a click on this text
+ends it. It also ends when you turn the device off, remove it or open another
+project. Only one band in the project can sound alone, also with the bands of a Distortion. The solo is not a part of the project, so an
+export, a freeze and a preset never have it.
+
+All knobs take automation, modulators and MIDI learn. In a new device the compression up is
+off, and the devices of older projects sound the same.
 
 #### Distortion
 

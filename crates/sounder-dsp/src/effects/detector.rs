@@ -202,6 +202,7 @@ impl Detector {
             seconds,
             level: seen.level,
             reduction: seen.reduction.min(reduction),
+            ..TracePoint::SILENCE
         })
     }
 

@@ -866,6 +866,86 @@ const MULTIBAND: &[Preset] = &[
             ("High ratio", 1.0),
         ],
     ),
+    // The presets with the functions of phase 170.
+    (
+        "Dense and loud",
+        &[
+            ("Low split", 120.0),
+            ("High split", 2_500.0),
+            ("Low threshold", -30.0),
+            ("Low ratio", 6.0),
+            ("Mid threshold", -30.0),
+            ("Mid ratio", 6.0),
+            ("High threshold", -34.0),
+            ("High ratio", 8.0),
+            ("Low up threshold", -36.0),
+            ("Low up ratio", 3.0),
+            ("Mid up threshold", -36.0),
+            ("Mid up ratio", 3.0),
+            ("High up threshold", -40.0),
+            ("High up ratio", 3.0),
+            ("Low release", 1.5),
+            ("High release", 0.6),
+            ("Up limit", 18.0),
+            ("Low gain", 5.0),
+            ("Mid gain", 5.0),
+            ("High gain", 5.0),
+            ("Amount", 0.7),
+        ],
+    ),
+    (
+        "Lift the details",
+        &[
+            ("Low ratio", 1.0),
+            ("Mid ratio", 1.0),
+            ("High ratio", 1.0),
+            ("Mid up ratio", 2.0),
+            ("High up threshold", -44.0),
+            ("High up ratio", 2.5),
+            ("Release", 0.25),
+            ("Up limit", 9.0),
+            ("Up floor", -65.0),
+        ],
+    ),
+    (
+        "Drum room up",
+        &[
+            ("Low ratio", 1.0),
+            ("Mid threshold", -20.0),
+            ("Mid ratio", 2.0),
+            ("High threshold", -24.0),
+            ("High ratio", 2.0),
+            ("Mid up threshold", -30.0),
+            ("Mid up ratio", 4.0),
+            ("High up threshold", -34.0),
+            ("High up ratio", 4.0),
+            ("Attack", 0.003),
+            ("Release", 0.06),
+            ("Up floor", -60.0),
+        ],
+    ),
+    (
+        "Gentle master",
+        &[
+            ("Low split", 150.0),
+            ("High split", 4_000.0),
+            ("Low threshold", -20.0),
+            ("Low ratio", 1.8),
+            ("Mid threshold", -22.0),
+            ("Mid ratio", 1.5),
+            ("High threshold", -26.0),
+            ("High ratio", 1.6),
+            ("Attack", 0.015),
+            ("Release", 0.2),
+            ("Low attack", 2.0),
+            ("Low release", 1.6),
+            ("High attack", 0.4),
+            ("High release", 0.5),
+            ("Mid up ratio", 1.3),
+            ("High up ratio", 1.4),
+            ("Up limit", 4.0),
+        ],
+    ),
 ];
 
 /// The presets of the saturator.
@@ -2062,15 +2142,15 @@ fn the_distortion_presets_keep_the_level() {
     }
 }
 
-/// Each preset of the two compressors gives a finite sound under +6 dB for a
-/// noise at -6 dB. The older ones have no value of phase 169.
+/// Each preset of the three compressors gives a finite sound under +6 dB for a
+/// noise at -6 dB. The older ones have no value of phase 169 and 170.
 #[test]
 fn the_compressor_presets_keep_the_level() {
     use sounder_dsp::Device;
-    use sounder_dsp::effects::{compressor, glue};
+    use sounder_dsp::effects::{compressor, glue, multiband};
     let check = |list: &[Preset],
                  infos: &[sounder_dsp::ParamInfo],
-                 old_presets: usize,
+                 (old_presets, old_values): (usize, usize),
                  make: &dyn Fn(&[f32]) -> Box<dyn Device>| {
         for (n, (name, changes)) in list.iter().enumerate() {
             let mut values: Vec<f32> = infos.iter().map(|info| info.default).collect();
@@ -2078,7 +2158,7 @@ fn the_compressor_presets_keep_the_level() {
                 let index = infos.iter().position(|info| info.name == *param);
                 values[index.unwrap()] = *value;
             }
-            let is_new = (8..infos.len()).any(|i| values[i] != infos[i].default);
+            let is_new = (old_values..infos.len()).any(|i| values[i] != infos[i].default);
             assert_eq!(n >= old_presets, is_new, "{name}");
             let mut device = make(&values);
             let (mut peak, mut seed) = (0.0_f32, 1_u32);
@@ -2092,10 +2172,13 @@ fn the_compressor_presets_keep_the_level() {
             assert!(peak > 0.02 && peak < 2.0, "{name}: {peak}");
         }
     };
-    check(COMPRESSOR, &compressor::PARAMS, 6, &|values| {
+    check(COMPRESSOR, &compressor::PARAMS, (6, 8), &|values| {
         Box::new(sounder_dsp::Compressor::new(48_000.0, values))
     });
-    check(GLUE, &glue::PARAMS, 4, &|values| {
+    check(GLUE, &glue::PARAMS, (4, 8), &|values| {
         Box::new(sounder_dsp::Glue::new(48_000.0, values))
+    });
+    check(MULTIBAND, &multiband::PARAMS, (4, 14), &|values| {
+        Box::new(sounder_dsp::Multiband::new(48_000.0, values))
     });
 }

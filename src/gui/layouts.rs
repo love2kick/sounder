@@ -27,14 +27,6 @@ const LIMITER: Layout = &[
     ("Time", &["Release", "Lookahead"]),
 ];
 
-const MULTIBAND: Layout = &[
-    ("", &["Low split", "High split"]),
-    ("Low", &["Low threshold", "Low ratio", "Low gain"]),
-    ("Mid", &["Mid threshold", "Mid ratio", "Mid gain"]),
-    ("High", &["High threshold", "High ratio", "High gain"]),
-    ("", &["Attack", "Release", "Output"]),
-];
-
 const SATURATOR: Layout = &[("", &["Drive", "Curve"]), ("Output", &["Output", "Mix"])];
 
 const OVERDRIVE: Layout = &[
@@ -237,7 +229,7 @@ const RACK: Layout = &[
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
 /// EQ, the compressors, the distortion, the reverbs and the delay, which have a panel of
-/// their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// their own ([`super::eq_panel`], [`super::compressor_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
@@ -246,7 +238,6 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Filter => FILTER,
         DeviceKind::Utility => UTILITY,
         DeviceKind::Limiter => LIMITER,
-        DeviceKind::Multiband => MULTIBAND,
         DeviceKind::Clipper => CLIPPER,
         DeviceKind::Saturator => SATURATOR,
         DeviceKind::Overdrive => OVERDRIVE,
@@ -278,6 +269,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Eq
         | DeviceKind::Compressor
         | DeviceKind::Glue
+        | DeviceKind::Multiband
         | DeviceKind::Distortion
         | DeviceKind::Reverb
         | DeviceKind::Convolution

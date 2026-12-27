@@ -32,7 +32,7 @@ use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::theme::Palette;
 use super::track_controls::{self, SOLO_COLOR};
-use super::{knob_link, label_font, label_mono, large_view, small_mono};
+use super::{knob_link, label_font, label_mono, large_view, picture, small_mono};
 use crate::controller::Controller;
 use crate::controller::distortion::split_range;
 
@@ -117,16 +117,17 @@ const MARK: f32 = 5.0;
 /// Show in the status bar which band sounds alone. The solo stays on while
 /// the user works in another place: a click on the text ends it.
 pub fn solo_status(ui: &mut Ui, controller: &mut Controller) {
-    let Some((id, band)) = controller.distortion_solo() else {
+    let Some((id, band)) = controller.band_solo() else {
         return;
     };
     super::line_light::separator(ui);
     let device = controller.device_label(id);
-    let text = RichText::new(format!("Solo: band {} of {device}", band + 1));
+    let band = controller.band_name(id, band);
+    let text = RichText::new(format!("Solo: {band} of {device}"));
     let button = Button::new(text.color(egui::Color32::BLACK)).fill(SOLO_COLOR);
     let hint = "Only this band sounds. Click to hear all bands. An export never has the solo";
     if ui.add(button).hint(hint).clicked() {
-        controller.solo_distortion_band(None);
+        controller.solo_band(None);
     }
 }
 
@@ -284,7 +285,7 @@ impl Panel<'_> {
 
     /// Tell if only band `n` sounds.
     fn is_solo(&self, n: usize) -> bool {
-        self.controller.distortion_solo() == Some((self.id, n))
+        self.controller.band_solo() == Some((self.id, n))
     }
 
     /// Give the action of a click on Solo: this band alone, or all bands again.
@@ -677,26 +678,22 @@ impl Panel<'_> {
     /// Show the line of split `n` with its handle, and move it with a drag.
     fn split_line(&self, ui: &Ui, axes: &FrequencyAxes, n: usize, actions: &mut Vec<Action>) {
         let splits = self.response.splits();
-        let x = axes.x(splits[n]);
-        let rect = axes.rect;
-        let top = pos2(x, rect.top() + GRIP.y / 2.0);
-        let line = Rect::from_x_y_ranges(x - 3.0 - REACH..=x + 3.0 + REACH, rect.y_range());
-        let response = ui.interact(line, self.part_id("split", n), Sense::click_and_drag());
-        response.widget_info(|| {
-            let position = f64::from(self.infos[distortion::SPLIT].to_normalized(splits[n]));
-            egui::WidgetInfo::slider(true, position, format!("Split {} line", n + 1))
-        });
-        if response.dragged()
-            && let Some(at) = handle::drag_place(ui, &response, top)
-        {
+        let line = picture::split_line(
+            ui,
+            axes,
+            self.part_id("split", n),
+            splits[n],
+            || format!("Split {} line", n + 1),
+            || self.infos[distortion::SPLIT].to_normalized(splits[n]),
+        );
+        if let Some(hz) = line.hz {
             let (low, high) = split_range(splits, n);
             // Two lines can be so near that the range is empty: the line stays.
             if low <= high {
-                let hz = axes.hz(at.x).clamp(low, high);
-                actions.push(self.set(distortion::SPLIT + n, hz));
+                actions.push(self.set(distortion::SPLIT + n, hz.clamp(low, high)));
             }
         }
-        response.context_menu(|ui| {
+        line.response.context_menu(|ui| {
             if ui
                 .button("Remove")
                 .hint("Remove the line: the band above it joins the band below it")
@@ -706,52 +703,19 @@ impl Panel<'_> {
                 ui.close();
             }
         });
-        let hot = response.hovered() || response.dragged();
-        let painter = ui.painter_at(rect);
-        let color = if hot {
-            ui.visuals().selection.stroke.color
-        } else {
-            ui.visuals().text_color()
-        };
-        let edge = Palette::of_ui(ui).line_width.max(1.0);
-        painter.vline(x, rect.y_range(), Stroke::new(edge, color));
-        // The handle: an arrow to each side.
-        let grip = Rect::from_center_size(top, GRIP);
-        let look = Grip {
-            filled: hot,
-            off: false,
-            edge,
-        };
-        handle::grip(ui, &painter, grip, "", label_font(ui.style()), look);
-        let ink = if hot {
-            ui.visuals().panel_fill
-        } else {
-            ui.visuals().text_color()
-        };
-        for side in [-1.0, 1.0] {
-            let at = |dx: f32, dy: f32| top + vec2(side * dx, dy);
-            let arrow = vec![at(4.5, 0.0), at(1.5, -3.0), at(1.5, 3.0)];
-            painter.add(Shape::convex_polygon(arrow, ink, Stroke::NONE));
+        let value = || self.infos[distortion::SPLIT].format(splits[n]);
+        if line.hot {
+            self.tag(ui, axes, line.grip, value());
         }
-        if hot {
-            self.tag(
-                ui,
-                axes,
-                grip,
-                self.infos[distortion::SPLIT].format(splits[n]),
-            );
-        }
-        response
-            .on_hover_and_drag_cursor(CursorIcon::ResizeHorizontal)
-            .hint_with(|| {
-                format!(
-                    "Split between band {} and band {}: {}\nDrag: frequency. Shift: fine steps. \
-                     Right-click: remove.",
-                    n + 1,
-                    n + 2,
-                    self.infos[distortion::SPLIT].format(splits[n])
-                )
-            });
+        line.response.hint_with(|| {
+            format!(
+                "Split between band {} and band {}: {}\nDrag: frequency. Shift: fine steps. \
+                 Right-click: remove.",
+                n + 1,
+                n + 2,
+                value()
+            )
+        });
     }
 
     /// Give the box of the handle of band `n`.

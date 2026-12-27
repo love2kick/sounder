@@ -43,6 +43,7 @@ pub fn has_curve(kind: DeviceKind) -> bool {
         kind,
         DeviceKind::Eq
             | DeviceKind::Distortion
+            | DeviceKind::Multiband
             | DeviceKind::Filter
             | DeviceKind::AutoFilter
             | DeviceKind::Spectrum

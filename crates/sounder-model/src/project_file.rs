@@ -138,6 +138,9 @@
 //! 40. Compressor: the detector, the auto release and the two cuts of the side-chain
 //!     filter. Glue compressor: the knee, the detector and the two cuts. Each device
 //!     has 4 values after the 8 old ones, with the same sound by default.
+//! 41. Multiband compressor: the parts of the times, the threshold and the ratio of
+//!     the compression up for each band, its limit and its floor, and the amount: 15
+//!     values after the 14 old ones, with the same sound by default.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -177,7 +180,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 40;
+pub const FORMAT_VERSION: u32 = 41;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2624,6 +2627,54 @@ mod tests {
             let devices = read.devices(master).unwrap();
             assert_eq!(devices, project.devices(master).unwrap());
             assert_eq!([0, 1].map(|n| devices[n].params.clone()), old_values);
+            let lanes = &read.song().master_automation;
+            assert_eq!(lanes, &project.song().master_automation);
+        }
+    }
+
+    /// Version 41 adds 15 values to the multiband compressor: a device of version
+    /// 40 keeps its 14 values. The automation of Attack, the modulator of a
+    /// threshold and the controller of Output keep their place.
+    #[test]
+    fn the_multiband_compressor_of_version_40_keeps_its_values_and_its_controls() {
+        use crate::automation::AutomationLane;
+        let master = ChannelTarget::Master;
+        let old_values = vec![
+            300.0, 2e3, -40.0, 6.0, 3.0, -30.0, 2.0, -2.0, -45.0, 12.0, 1.0, 0.002, 0.08, -3.0,
+        ];
+        let new_values = [
+            0.5, 2.0, -45.0, 4.0, 1.0, 1.0, -40.0, 2.0, 0.2, 0.4, -50.0, 3.0, 9.0, -65.0, 0.7,
+        ];
+        let mut project = Project::new();
+        let kind = DeviceKind::Multiband;
+        let id = (project.add_device(master, kind, old_values.clone())).unwrap();
+        let all = [&old_values[..], &new_values].concat();
+        project.add_device(master, kind, all).unwrap();
+        let lfo = (project.add_device(master, DeviceKind::Lfo, Vec::new())).unwrap();
+        let threshold = AutomationTarget::Device(id, 2);
+        project.set_modulation(lfo, threshold, Some(0.3)).unwrap();
+        let mut lane = AutomationLane::new(AutomationTarget::Device(id, 11));
+        let points = [(0.0, 0.01), (960.0, 0.05)];
+        let points = points.map(|(tick, value)| AutomationPoint::new(tick, value));
+        lane.envelope = Envelope::new(points.to_vec());
+        project.song_mut().master_automation.push(lane);
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = vec![MidiMapping {
+            channel: 0,
+            controller: 20,
+            target: crate::LearnTarget::Device(id, 13),
+        }];
+        let text = file.to_text().unwrap();
+        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 40");
+        assert_ne!(earlier, text);
+        for text in [text, earlier] {
+            let read = ProjectFile::from_text(&text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            assert_eq!(read.midi_map, file.midi_map);
+            let read = read.into_project(None).project;
+            let devices = read.devices(master).unwrap();
+            assert_eq!(devices, project.devices(master).unwrap());
+            assert_eq!(devices[0].params, old_values);
             let lanes = &read.song().master_automation;
             assert_eq!(lanes, &project.song().master_automation);
         }
