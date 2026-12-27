@@ -110,9 +110,9 @@ impl Panel<'_> {
         let half = self.half_width(axes);
         let bar = (half - 1.0).max(1.0);
         if let Some(now) = &self.now {
-            for n in 0..self.bands.count {
+            for (n, level) in now.bank.modulator[..self.bands.count].iter().enumerate() {
                 let x = axes.x(self.bands.hz(n));
-                let top = level_y(room, now.bank.modulator[n].db());
+                let top = level_y(room, level.db());
                 let filled = Rect::from_min_max(pos2(x - bar, top), pos2(x + bar, room.bottom()));
                 painter.rect_filled(filled, 0.0, accent.gamma_multiply(0.35));
             }

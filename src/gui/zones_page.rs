@@ -268,7 +268,7 @@ fn zone_map(
         Some((d, _, zone)) if *d == i => zone.clone(),
         _ => map.zones[i].clone(),
     };
-    for i in 0..map.zones.len() {
+    for (i, wave) in view.waves.iter().enumerate().take(map.zones.len()) {
         let zone = shown(i);
         let r = zone_rect(&zone);
         let color = group_color(zone.group);
@@ -278,7 +278,7 @@ fn zone_map(
             1.0,
             color.gamma_multiply(if selected { 0.55 } else { 0.3 }),
         );
-        if let Some(wave) = &view.waves[i]
+        if let Some(wave) = wave
             && zone_waves::is_on_top(&map.zones, i, state.selected)
         {
             zone_waves::paint(&painter, r, wave, color.gamma_multiply(0.7));

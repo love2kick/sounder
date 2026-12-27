@@ -5,7 +5,9 @@
 
 use std::sync::Arc;
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+#[cfg(debug_assertions)]
+use assert_no_alloc::AllocDisabler;
+use assert_no_alloc::assert_no_alloc;
 use sounder_dsp::param::defaults;
 use sounder_engine::midi_effects::{arp, chord, length, random, scale};
 use sounder_engine::{
@@ -17,6 +19,7 @@ use sounder_model::{
     Project, TimelineContent, TrackId,
 };
 
+#[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 

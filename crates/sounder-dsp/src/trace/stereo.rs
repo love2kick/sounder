@@ -70,7 +70,7 @@ impl SidePowers {
     /// Give the balance from -1 (only left) to 1 (only right), or `None` for silence.
     pub fn balance(&self) -> Option<f32> {
         let sum = self.left + self.right;
-        (sum >= Self::LEAST).then(|| (self.right - self.left) / sum)
+        (sum >= Self::LEAST).then_some((self.right - self.left) / sum)
     }
 }
 
