@@ -1502,13 +1502,6 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                     .use_entry(self.preset_target, entry, place, self.actions);
                 ui.close();
             }
-            if let BrowserItem::Sample(path) = &entry.item {
-                super::menus::ask_agent_item(
-                    ui,
-                    crate::mcp::companion::AskTarget::File(path.clone()),
-                    self.actions,
-                );
-            }
             if ui.button("Add to a new track").clicked() {
                 self.actions
                     .push(Action::UseItem(entry.item.clone(), Place::NewTrack));

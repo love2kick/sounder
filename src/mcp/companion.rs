@@ -26,11 +26,11 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sounder_model::{ChannelTarget, DeviceId, HistoryMark, TrackId};
+use sounder_model::{HistoryMark, TrackId};
 use tokio::sync::oneshot;
 
 use super::Answer;
-use crate::controller::{ClipRef, Controller, Fingerprints};
+use crate::controller::{Controller, Fingerprints};
 
 /// The longest wait of `task_next` in seconds.
 pub const MAX_WAIT_SECONDS: f64 = 50.0;
@@ -62,25 +62,6 @@ impl Level {
     }
 }
 
-/// The thing that the person asks about.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AskTarget {
-    /// The whole project.
-    Project,
-    /// The master channel and its chain.
-    Master,
-    /// One track.
-    Track(TrackId),
-    /// One clip.
-    Clip(ClipRef),
-    /// One device of a chain.
-    Device(ChannelTarget, DeviceId),
-    /// A time selection on tracks: the tracks, the start and the end in ticks.
-    Range(Vec<TrackId>, f64, f64),
-    /// A file from the browser, for example a sample to slice.
-    File(PathBuf),
-}
-
 /// The part of the project that a task can change.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Scope {
@@ -90,6 +71,17 @@ pub struct Scope {
     pub tracks: Option<Vec<TrackId>>,
     /// Tells if the agent can change the return tracks and the master.
     pub buses: bool,
+}
+
+impl Scope {
+    /// The whole project: the scope of each task of the window.
+    pub fn project() -> Self {
+        Self {
+            label: "The project".into(),
+            tracks: None,
+            buses: true,
+        }
+    }
 }
 
 /// The state of a task.
@@ -179,7 +171,8 @@ pub struct Proposal {
 pub struct Template {
     /// The name for people.
     pub name: &'static str,
-    /// The text of the task. The person can change it.
+    /// The text of the task. The person changes it and puts names in place of
+    /// words such as `<TRACK>`.
     pub text: &'static str,
     /// The level that fits the task.
     pub level: Level,
@@ -194,17 +187,17 @@ pub const TEMPLATES: [Template; 11] = [
     },
     Template {
         name: "Slice a sample",
-        text: "Slice this sample at its transients onto the pads of a new drum machine track.",
+        text: "Slice the sample <FILE> at its transients onto the pads of a new drum machine track.",
         level: Level::Apply,
     },
     Template {
         name: "Bass line",
-        text: "Make a bass line for the chords of this clip on a new MIDI track.",
+        text: "Make a bass line for the chords of the clip <CLIP> on a new MIDI track.",
         level: Level::Suggest,
     },
     Template {
         name: "Drum variations",
-        text: "Make three variations of this drum clip in new clips after it.",
+        text: "Make three variations of the drum clip <CLIP> in new clips after it.",
         level: Level::Suggest,
     },
     Template {
@@ -219,12 +212,12 @@ pub const TEMPLATES: [Template; 11] = [
     },
     Template {
         name: "Quantize a recording",
-        text: "Quantize this recording to the grid with a natural feel (strength about 70 %).",
+        text: "Quantize the recording <CLIP> to the grid with a natural feel (strength about 70 %).",
         level: Level::Suggest,
     },
     Template {
         name: "Loop from a selection",
-        text: "Make a clean loop from this time selection: cut it to whole bars and remove clicks at the seam.",
+        text: "Make a clean loop from bars <START> to <END> of track <TRACK>: cut it to whole bars and remove clicks at the seam.",
         level: Level::Suggest,
     },
     Template {
@@ -234,12 +227,12 @@ pub const TEMPLATES: [Template; 11] = [
     },
     Template {
         name: "Brighter lead",
-        text: "Make this lead brighter but not harsh. Read it with synth_patch_read, try 2 to 6 patches with render_variants (change \"patch\"), and write the best one with synth_patch_write. Give the brightness before and after.",
+        text: "Make the lead on track <TRACK> brighter but not harsh. Read it with synth_patch_read, try 2 to 6 patches with render_variants (change \"patch\"), and write the best one with synth_patch_write. Give the brightness before and after.",
         level: Level::Suggest,
     },
     Template {
         name: "Pad like a sample",
-        text: "Design a pad like this sample on a new Synth v2 track. Compare it with timbre_compare, try its moves with render_variants and the sample as reference, and repeat while the distance goes down. Give the MFCC distance before and after.",
+        text: "Design a pad like the sample <FILE> on a new Synth v2 track. Compare it with timbre_compare, try its moves with render_variants and the sample as reference, and repeat while the distance goes down. Give the MFCC distance before and after.",
         level: Level::Suggest,
     },
 ];
@@ -330,12 +323,11 @@ impl Companion {
         text: &str,
         template: Option<&'static str>,
         level: Level,
-        target: AskTarget,
+        scope: Scope,
     ) -> u32 {
         self.next_id += 1;
         let id = self.next_id;
-        let scope = scope_of(c, &target);
-        let context = context_of(c, &target, &scope);
+        let context = context_of(c, &scope);
         self.tasks.push(Task {
             id,
             text: text.trim().to_owned(),
@@ -824,66 +816,9 @@ fn no_task() -> Answer {
     }))
 }
 
-/// Give the scope of a target.
-pub fn scope_of(c: &Controller, target: &AskTarget) -> Scope {
-    let track_label = |id: TrackId| {
-        c.project().track(id).map_or_else(
-            || format!("Track {id}"),
-            |t| format!("Track {id} {}", t.name),
-        )
-    };
-    let tracks = |ids: Vec<TrackId>, label: String| Scope {
-        label,
-        tracks: Some(ids),
-        buses: false,
-    };
-    match target {
-        AskTarget::Project | AskTarget::File(_) => Scope {
-            label: "The project".into(),
-            tracks: None,
-            buses: true,
-        },
-        AskTarget::Master => Scope {
-            label: "The master".into(),
-            tracks: Some(Vec::new()),
-            buses: true,
-        },
-        AskTarget::Track(id) => tracks(vec![*id], track_label(*id)),
-        AskTarget::Clip(ClipRef::Timeline(clip)) => match c.project().clip(*clip) {
-            Some((track, _)) => tracks(
-                vec![track],
-                format!("Clip {clip} on {}", track_label(track)),
-            ),
-            None => tracks(Vec::new(), format!("Clip {clip}")),
-        },
-        AskTarget::Clip(ClipRef::Slot(track, scene)) => tracks(
-            vec![*track],
-            format!("Slot {}:{} on {}", track, scene + 1, track_label(*track)),
-        ),
-        AskTarget::Device(ChannelTarget::Track(track), device) => tracks(
-            vec![*track],
-            format!("Device {device} on {}", track_label(*track)),
-        ),
-        AskTarget::Device(_, device) => Scope {
-            label: format!("Device {device} of a return or the master"),
-            tracks: Some(Vec::new()),
-            buses: true,
-        },
-        AskTarget::Range(ids, start, end) => tracks(
-            ids.clone(),
-            format!(
-                "Bars {:.1} to {:.1} on {} track(s)",
-                start / f64::from(sounder_core::time::TICKS_PER_QUARTER) / 4.0 + 1.0,
-                end / f64::from(sounder_core::time::TICKS_PER_QUARTER) / 4.0 + 1.0,
-                ids.len()
-            ),
-        ),
-    }
-}
-
-/// Give the context of a task at the ask: the target, the scope and the
-/// tracks of the scope as `project_info` gives them.
-fn context_of(c: &Controller, target: &AskTarget, scope: &Scope) -> Value {
+/// Give the context of a task at the ask: the target (the project), the scope
+/// and the tracks of the scope as `project_info` gives them.
+fn context_of(c: &Controller, scope: &Scope) -> Value {
     let info = super::agent::project_info_json(c);
     let tracks: Vec<Value> = info["tracks"]
         .as_array()
@@ -900,34 +835,8 @@ fn context_of(c: &Controller, target: &AskTarget, scope: &Scope) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    let ticks = f64::from(sounder_core::time::TICKS_PER_QUARTER);
-    let target = match target {
-        AskTarget::Project => json!({ "kind": "project" }),
-        AskTarget::Master => json!({ "kind": "master", "devices": info["master_devices"] }),
-        AskTarget::Track(id) => json!({ "kind": "track", "track": id.0 }),
-        AskTarget::Clip(ClipRef::Timeline(clip)) => json!({ "kind": "clip", "clip": clip.0 }),
-        AskTarget::Clip(ClipRef::Slot(track, scene)) => {
-            json!({ "kind": "slot", "track": track.0, "scene": scene + 1 })
-        }
-        AskTarget::Device(chain, device) => json!({
-            "kind": "device",
-            "device": device.0,
-            "channel": match chain {
-                ChannelTarget::Track(t) => json!(t.0),
-                ChannelTarget::Return(r) => json!(format!("r{}", r.0)),
-                ChannelTarget::Master => json!("master"),
-            },
-        }),
-        AskTarget::Range(ids, start, end) => json!({
-            "kind": "range",
-            "tracks": ids.iter().map(|t| t.0).collect::<Vec<_>>(),
-            "start_beat": start / ticks,
-            "end_beat": end / ticks,
-        }),
-        AskTarget::File(path) => json!({ "kind": "file", "path": path.display().to_string() }),
-    };
     json!({
-        "target": target,
+        "target": { "kind": "project" },
         "scope": scope,
         "at_ask": live_context(c),
         "tracks": tracks,
@@ -1093,17 +1002,26 @@ mod tests {
         c.project().track(TrackId(track)).unwrap().name.clone()
     }
 
+    /// A scope with only track 1.
+    fn track_one() -> Scope {
+        Scope {
+            label: "Track 1 One".into(),
+            tracks: Some(vec![TrackId(1)]),
+            buses: false,
+        }
+    }
+
     /// Ask a task about track 1 and let the agent take it.
     fn take(agent: &mut Agent, c: &mut Controller, level: Level) -> u32 {
         let id = agent
             .companion_mut()
-            .ask(c, "Rename", None, level, AskTarget::Track(TrackId(1)));
+            .ask(c, "Rename", None, level, track_one());
         let answer = call(agent, c, "task_next", json!({ "wait_seconds": 0 }));
         let Answer::Json(task) = answer else {
             panic!("a task: {answer:?}");
         };
         assert_eq!(task["task"], id);
-        assert_eq!(task["context"]["target"]["kind"], "track");
+        assert_eq!(task["scope"]["tracks"], json!([1]));
         id
     }
 
@@ -1129,7 +1047,7 @@ mod tests {
             "Master the song",
             None,
             Level::Suggest,
-            AskTarget::Master,
+            Scope::project(),
         );
         agent.tick(&c);
         let Ok(Answer::Json(task)) = answer.try_recv() else {
@@ -1137,6 +1055,8 @@ mod tests {
         };
         assert_eq!(task["text"], "Master the song");
         assert_eq!(task["scope"]["buses"], true);
+        assert!(task["scope"]["tracks"].is_null(), "all tracks");
+        assert_eq!(task["context"]["target"]["kind"], "project");
         // Without a task a short wait ends with no task.
         let answer = call(
             &mut agent,
@@ -1585,7 +1505,11 @@ mod http_tests {
                     "Rename track one",
                     None,
                     Level::Suggest,
-                    AskTarget::Track(TrackId(1)),
+                    Scope {
+                        label: "Track 1".into(),
+                        tracks: Some(vec![TrackId(1)]),
+                        buses: false,
+                    },
                 );
                 asked = true;
             }

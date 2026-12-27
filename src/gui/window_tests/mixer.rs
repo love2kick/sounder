@@ -12,7 +12,7 @@ use crate::gui::theme::Palette;
 pub(super) type Window = Harness<'static, SounderApp>;
 
 /// The names of the menu of a track strip.
-const TRACK_MENU: [&str; 14] = [
+const TRACK_MENU: [&str; 13] = [
     "Add instrument…",
     "Add audio track",
     "Duplicate track",
@@ -25,7 +25,6 @@ const TRACK_MENU: [&str; 14] = [
     "Bounce to new track",
     "Freeze all MIDI tracks",
     "Open the devices as a tab",
-    "Ask the agent",
     "Delete the track",
 ];
 

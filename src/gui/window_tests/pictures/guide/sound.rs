@@ -309,7 +309,8 @@ pub(super) const PICTURES: &[Picture] = &[
         1.5,
         View::Arrangement,
         |w| {
-            open_menu(w, header_place(w, "Bass"), &["Ask the agent…"]);
+            press_key(w, Key::G, Modifiers::COMMAND | Modifiers::SHIFT);
+            live(w, 0.3);
             let field = text_rect(w, "For example: master");
             click_at(w, field.center(), Modifiers::NONE);
             type_text(w, "Make the bass 2 dB quieter in the breakdown");

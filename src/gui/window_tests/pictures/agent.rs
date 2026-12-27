@@ -9,7 +9,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::mcp::companion::{AskTarget, Level};
+use crate::mcp::companion::{Level, Scope};
 use crate::settings::DEFAULT_AGENT_PORT;
 
 /// A token that shows by its text that it is false.
@@ -101,7 +101,7 @@ pub(super) fn session(folder: &Path) {
         "Make the saw layer brighter in the drop.",
         Some("Brighter lead"),
         Level::Suggest,
-        AskTarget::Track(saw),
+        Scope::project(),
     );
     client.call(w, "task_next", json!({ "wait_seconds": 1 }));
     let patch = json!({ "Filter 1 cutoff": "9 kHz" });

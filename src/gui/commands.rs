@@ -387,14 +387,6 @@ fn global_commands() -> Vec<Command> {
         "",
         Run::Shortcut(Shortcut::LineLight),
     ));
-    list.push(Command::new(
-        "Agent",
-        "Ask the agent…",
-        "",
-        Run::Action(Action::Agent(super::agents::AgentAction::Ask(
-            crate::mcp::companion::AskTarget::Project,
-        ))),
-    ));
     list
 }
 

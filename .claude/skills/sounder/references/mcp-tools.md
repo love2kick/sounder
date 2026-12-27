@@ -128,6 +128,9 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 
 ## Companion mode (window only)
 
+The person writes a task in the agent panel. The scope is the whole project:
+the text names the track, the clip or the file.
+
 | Tool | Arguments | Function | `result` |
 |------|-----------|----------|----------|
 | `task_next` | `wait_seconds` | Companion mode: take the next task that the person asks in the Sounder window ("Ask the agent"). | `task`, `text`, `level`, `scope`, `template` (`task` is null without a task). |

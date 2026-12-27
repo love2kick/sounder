@@ -25,6 +25,7 @@ use crate::settings::Theme;
 
 mod add_instrument;
 mod again;
+mod ask_agent;
 mod automation_chooser;
 mod automation_lanes;
 mod browser_walk;
@@ -2952,62 +2953,11 @@ fn whats_new_waits_for_the_second_start_and_is_short() {
     assert_eq!(bullets, WHATS_NEW_SHORT);
 }
 
-/// W-031: "Ask the agent…" in the track menu opens the form with the track
-/// as the scope, and "Ask" puts the task in the queue.
-#[test]
-fn ask_the_agent_from_the_track_menu_puts_a_task_in_the_queue() {
-    let mut harness = window();
-    let handle = rects_of(&harness, super::mixer::DRAG_HINT)[0];
-    play(
-        &mut harness,
-        ui_driver::click_events(
-            handle.right_center() + egui::vec2(40.0, 0.0),
-            PointerButton::Secondary,
-            Modifiers::NONE,
-            1,
-        ),
-    );
-    click_label(&mut harness, "Ask the agent…");
-    assert!(harness.state().agents.show_panel, "the agent panel opens");
-    assert!(shows_text(&harness, "Track 1 "), "the scope is the track");
-    // "Ask" waits for a text.
-    assert!(harness.state().agents.companion().tasks().is_empty());
-    let field = rects_of(&harness, "What to do");
-    click_at(
-        &mut harness,
-        field.last().expect("the text field").center(),
-        Modifiers::NONE,
-    );
-    type_text(&mut harness, "Make the bass darker");
-    click_label(&mut harness, "Ask");
-    let tasks = harness.state().agents.companion().tasks();
-    assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0].text, "Make the bass darker");
-    assert_eq!(
-        tasks[0].scope.tracks.as_deref(),
-        Some(&[sounder_model::TrackId(1)][..])
-    );
-    // Without a server the panel says how to start one.
-    assert!(shows_text(&harness, "The MCP server is off."));
-}
-
-/// W-031: the palette has "Ask the agent…" for the whole project.
-#[test]
-fn the_palette_asks_the_agent_about_the_project() {
-    let mut harness = window();
-    press_key(&mut harness, Key::P, Modifiers::COMMAND | Modifiers::SHIFT);
-    type_text(&mut harness, "Ask the agent");
-    press_key(&mut harness, Key::Enter, Modifiers::NONE);
-    frames(&mut harness, 2);
-    assert!(harness.state().agents.show_panel);
-    assert!(shows_text(&harness, "The project"));
-}
-
 /// W-031: a proposal shows the bar with A, B, Keep and Throw away. "Keep"
 /// keeps the edit as one undo step, "Throw away" removes it.
 #[test]
 fn the_proposal_bar_listens_keeps_and_throws_away() {
-    use crate::mcp::companion::{AskTarget, Level, Side};
+    use crate::mcp::companion::{Level, Scope, Side};
     let mut harness = window();
     let name = |h: &Harness<'static, SounderApp>| controller(h).project().tracks()[0].name.clone();
     let before = name(&harness);
@@ -3016,13 +2966,7 @@ fn the_proposal_bar_listens_keeps_and_throws_away() {
             let app = harness.state_mut();
             let c = app.controller.as_mut().expect("the window runs");
             let companion = app.agents.companion_mut_for_tests();
-            let id = companion.ask(
-                c,
-                "Rename",
-                None,
-                Level::Suggest,
-                AskTarget::Track(sounder_model::TrackId(1)),
-            );
+            let id = companion.ask(c, "Rename", None, Level::Suggest, Scope::project());
             let (reply, answer) = tokio::sync::oneshot::channel();
             companion.task_next(c, 0.0, reply);
             assert!(matches!(answer.blocking_recv(), Ok(Answer::Json(_))));

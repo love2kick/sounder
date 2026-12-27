@@ -380,7 +380,6 @@ fn the_menus_keep_all_old_entries() {
             "Launch settings…",
             "MIDI learn: launch this slot",
             "Open as a tab",
-            "Ask the agent…",
             "Freeze",
             "To the arrangement, at the end",
             "To the arrangement, at the play head",

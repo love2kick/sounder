@@ -143,13 +143,6 @@ fn click_clip(harness: &mut Window, track_name: &str, name: &str) {
     live(harness, 0.2);
 }
 
-/// A free place in the header of a track that is in the view.
-fn header_place(harness: &Window, name: &str) -> Pos2 {
-    let row = harness.state().arrangement.row_rect(track(harness, name));
-    let row = row.expect("the track shows");
-    row.left_top() + vec2(14.0, row.height() - 8.0)
-}
-
 /// Press Space with its text, as a keyboard does.
 fn press_space(harness: &mut Window) {
     let mut events = ui_driver::key_events(Key::Space, Modifiers::NONE);

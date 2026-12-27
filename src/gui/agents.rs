@@ -19,7 +19,7 @@ use super::info::Hint;
 use super::line_light;
 use crate::controller::{Controller, Notice, NoticeKind};
 use crate::mcp::agent::{Agent, LogLine};
-use crate::mcp::companion::{self, AskTarget, Level, Side, TEMPLATES, Task, TaskState};
+use crate::mcp::companion::{self, Level, Scope, Side, TEMPLATES, Task, TaskState};
 use crate::mcp::paths::Roots;
 use crate::mcp::server::{HttpServer, SounderServer};
 use crate::mcp::tools::ScreenshotArgs;
@@ -58,11 +58,9 @@ pub struct AgentsUi {
     history: Option<(Option<std::path::PathBuf>, usize)>,
 }
 
-/// A step of the companion mode from a menu, the panel or the proposal bar.
+/// A step of the companion mode from the panel or the proposal bar.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentAction {
-    /// Open the "Ask the agent" form for a thing.
-    Ask(AskTarget),
     /// Put the task of the form in the queue.
     Submit,
     /// Stop a task and undo its open edits.
@@ -75,11 +73,8 @@ pub enum AgentAction {
     ThrowAway,
 }
 
-/// The "Ask the agent" form.
+/// The "Ask the agent" form. A task is always for the whole project.
 struct AskForm {
-    target: AskTarget,
-    /// The scope for people.
-    label: String,
     text: String,
     template: Option<usize>,
     level: Level,
@@ -88,8 +83,6 @@ struct AskForm {
 impl Default for AskForm {
     fn default() -> Self {
         Self {
-            target: AskTarget::Project,
-            label: "The project".into(),
             text: String::new(),
             template: None,
             level: Level::Suggest,
@@ -153,12 +146,6 @@ impl AgentsUi {
             text,
         };
         let result = match action {
-            AgentAction::Ask(target) => {
-                self.form.label = companion::scope_of(controller, &target).label;
-                self.form.target = target;
-                self.show_panel = true;
-                return None;
-            }
             AgentAction::Submit => {
                 let text = self.form.text.trim().to_owned();
                 if text.is_empty() {
@@ -173,7 +160,7 @@ impl AgentsUi {
                     &text,
                     template,
                     self.form.level,
-                    self.form.target.clone(),
+                    Scope::project(),
                 );
                 self.form.text.clear();
                 self.form.template = None;
@@ -466,14 +453,9 @@ impl AgentsUi {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Scope:");
-            ui.strong(&self.form.label).hint(
-                "The agent can change only this part. Use \"Ask the agent…\" in the menu of a track, a clip, a device or a time selection to choose another part.",
+            ui.strong(Scope::project().label).hint(
+                "The agent can change the whole project. Name the track, the clip or the device in the text.",
             );
-            if self.form.target != AskTarget::Project
-                && ui.small_button("Whole project").clicked()
-            {
-                actions.push(Action::Agent(AgentAction::Ask(AskTarget::Project)));
-            }
         });
         ui.horizontal(|ui| {
             for (level, hint) in [

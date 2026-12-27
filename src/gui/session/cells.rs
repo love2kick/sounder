@@ -421,7 +421,6 @@ fn full_menu(
             crate::settings::ViewTab::SlotClip(track, scene),
             actions,
         );
-        menus::ask_agent_item(ui, crate::mcp::companion::AskTarget::Clip(clip), actions);
         if midi {
             menus::freeze_clip_item(ui, controller, track, actions);
         }

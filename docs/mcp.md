@@ -402,12 +402,13 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      `Agent::renders_running` gives the count for the status bar.
 9. Companion mode (`mcp::companion`): the person asks an external agent for one
    task in the window. Sounder keeps no API key and calls no model.
-   - "Ask the agent…" in the track, clip, slot, device, master, browser and
-     ruler menus and in the palette sends `AgentAction::Ask` with an
-     `AskTarget`. `Companion::ask` puts a task in the queue with the text,
-     the level (`ReadOnly`, `Suggest`, `Apply`), the scope (`scope_of`: the
-     tracks that the agent can change, and if it can change the returns and
-     the master) and the context (`context_of`).
+   - The form "Ask the agent" is only in the agent panel (Ctrl+Shift+G). No
+     menu and no palette entry opens it. `AgentAction::Submit` calls
+     `Companion::ask`, which puts a task in the queue with the text, the level
+     (`ReadOnly`, `Suggest`, `Apply`), the scope (`Scope`: the tracks that the
+     agent can change, and if it can change the returns and the master) and
+     the context (`context_of`). A task of the window has the scope
+     `Scope::project()`: the person names the track or the clip in the text.
    - `task_next` keeps the reply sender of the call until a task comes or the
      wait ends (`Companion::tick` each frame). The resource `sounder://tasks`
      gives the list.

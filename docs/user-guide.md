@@ -810,7 +810,7 @@ mixer. Each change is one undo step: Ctrl+Z puts it back.
 
 | Right-click on                  | Menu                                                     |
 |---------------------------------|----------------------------------------------------------|
-| A track header or a track strip | Add automation (Arrangement view), add an instrument or an audio track next to this track (see [Add an instrument](#add-an-instrument)), duplicate the track, rename it, save it as a preset, select its color, move it to a group ("Routing"), show its instrument, freeze it or bounce it to a new track (MIDI track), open its devices as a tab, ask the agent, delete the track. |
+| A track header or a track strip | Add automation (Arrangement view), add an instrument or an audio track next to this track (see [Add an instrument](#add-an-instrument)), duplicate the track, rename it, save it as a preset, select its color, move it to a group ("Routing"), show its instrument, freeze it or bounce it to a new track (MIDI track), open its devices as a tab, delete the track. |
 | The name of the instrument (track header, mixer strip) | Show the instrument, replace it, add another instrument on a new track. |
 | The empty area of a view        | Add an instrument, an audio track or a return track at the end. In the Session view and the mixer, this is the area right of and below the tracks. In the Arrangement view, it is the area below the last track. The button "+ Track" has the same menu. |
 | The instrument box (device panel) | Replace the instrument, remove it, copy it to another MIDI track ("Copy instrument to": the copy has the same sound, samples and racks), show the plugin window. |
@@ -1258,7 +1258,7 @@ The menu of a full slot:
 | Duplicate to line N | Put a copy into the next line that has a free slot there. The text names the line. "Duplicate to new line N" adds a line at the end. It replaces no clip and moves no line. |
 | Delete | Empty the slot. |
 | To the arrangement, at the end or at the play head | Copy the clip to the timeline (see [Into the arrangement](#into-the-arrangement)). |
-| More | Launch mode, "Launch settings…", MIDI learn, "Map computer key", warp (audio), "Open as a tab", "Ask the agent…", "Freeze track to audio" and "Put on timeline" (MIDI), "Copy from the Arrangement", "Load another file…" and "Cut". |
+| More | Launch mode, "Launch settings…", MIDI learn, "Map computer key", warp (audio), "Open as a tab", "Freeze track to audio" and "Put on timeline" (MIDI), "Copy from the Arrangement", "Load another file…" and "Cut". |
 
 ![The menu of a clip slot](images/guide-session-slot-menu.png)
 *The menu of a MIDI clip. "More" is open.*
@@ -7236,20 +7236,18 @@ and calls no AI model itself.
    the address `http://127.0.0.1:<port>/mcp` and the header
    `Authorization: Bearer <token>` (both are in Settings → Agents). Tell the
    agent to call `task_next`: it then waits for your tasks.
-2. Right-click a track, a clip, a slot, a device, the master strip, a sample in
-   the browser, or the ruler with a time selection, and click "Ask the
-   agent…". The command palette (Ctrl+Shift+P) has "Ask the agent…" for the
-   whole project.
-3. The agent panel opens with the form:
+2. Press Ctrl+Shift+G, or click the agent in the status bar. The agent panel
+   opens.
+3. Fill in the form "Ask the agent" in the panel:
    - **Task:** a template (Master, Slice a sample, Bass line, Drum
      variations, Fix the mix, Tidy, Quantize a recording, Loop from a
      selection, Reese bass, Brighter lead, Pad like a sample) or your own
-     text. The three synth templates tell the agent to use the synth tools
-     (`synth_patch_read`, `synth_patch_write`, `mod_route`, `wavetable_make`)
-     and to measure the result.
-   - **Scope:** the part that the agent can change. An edit on another track
-     is undone, and the agent gets a message. A new track is always allowed,
-     and it stays in the scope of the task.
+     text. Put the name of your track, clip or file in place of words such as
+     `<TRACK>`, `<CLIP>` and `<FILE>`. The three synth templates tell the
+     agent to use the synth tools (`synth_patch_read`, `synth_patch_write`,
+     `mod_route`, `wavetable_make`) and to measure the result.
+   - **Scope:** always the whole project. When the task is for one part, name
+     the track, the clip or the device in the text.
    - **Level:** "Read only" (a report and pictures, no change), "Suggest" (a
      proposal) or "Apply" (the edits stay, as one undo step).
 4. Click "Ask". The task waits until the agent takes it. The panel shows its
@@ -7267,7 +7265,7 @@ and calls no AI model itself.
    project folder.
 
 ![The form Ask the agent](images/guide-agent-ask.png)
-*A task for the track "Bass".*
+*A task that names the bass in its text.*
 
 Keep or throw away a proposal before you edit the same project: after your
 own edit, A and B are no longer two undo states, and Undo removes the steps
