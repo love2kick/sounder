@@ -35,7 +35,7 @@ const MOVE_PART: f32 = 0.4;
 const GAP: f32 = 8.0;
 
 /// The height of the buttons in points.
-const BUTTON_HEIGHT: f32 = 20.0;
+pub(super) const BUTTON_HEIGHT: f32 = 20.0;
 
 /// Tell if a device kind has one of these panels.
 pub fn has_panel(kind: DeviceKind) -> bool {
@@ -141,7 +141,7 @@ fn two_parts<P: TwoParts>(
 }
 
 /// Show a row of buttons over a picture of `width` points.
-fn button_row(ui: &mut Ui, width: f32, show: impl FnOnce(&mut Ui)) {
+pub(super) fn button_row(ui: &mut Ui, width: f32, show: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing.x = 3.0;
@@ -188,13 +188,13 @@ impl Steps<'_> {
 }
 
 /// Show a button that is off, with the reason.
-fn off_button(ui: &mut Ui, name: &str, size: Vec2, reason: &str) {
+pub(super) fn off_button(ui: &mut Ui, name: &str, size: Vec2, reason: &str) {
     ui.add_enabled(false, Button::new(name).min_size(size))
         .why(reason);
 }
 
 /// Show the menu of a parameter with steps.
-fn step_menu(
+pub(super) fn step_menu(
     ui: &mut Ui,
     knobs: &PanelKnobs<'_>,
     index: usize,
@@ -207,14 +207,15 @@ fn step_menu(
 }
 
 /// The hint of a sync menu.
-const SYNC: &str = "Sync: the length of a cycle in note values. Free: the knob Rate sets it";
+pub(super) const SYNC: &str =
+    "Sync: the length of a cycle in note values. Free: the knob Rate sets it";
 
 /// The hint of a rate knob next to a sync menu.
-const RATE: &str = "Rate: the speed of the LFO while Sync is Free";
+pub(super) const RATE: &str = "Rate: the speed of the LFO while Sync is Free";
 
 /// Give the action that moves the speed of the LFO `count` steps: the note value in
 /// sync, else the rate by a sixth of an octave for each step.
-fn faster(
+pub(super) fn faster(
     parts: &Parts<'_>,
     rate: usize,
     sync: Option<usize>,
@@ -229,10 +230,14 @@ fn faster(
 
 /// Give the action that sets some values in an undo step of its own, or `None` if the device
 /// has them.
-fn edit(parts: &Parts<'_>, label: &'static str, changes: Vec<(usize, f32)>) -> Option<Action> {
+pub(super) fn edit(
+    parts: &Parts<'_>,
+    label: &'static str,
+    changes: Vec<(usize, f32)>,
+) -> Option<Action> {
     let is_new = changes.iter().any(|(n, value)| parts.values[*n] != *value);
     is_new.then_some(Action::EditDevice(parts.id, label, changes))
 }
 
 /// The state of a panel of now: `None` while the engine does not run the device.
-type Now = Option<Movement>;
+pub(super) type Now = Option<Movement>;

@@ -13,10 +13,14 @@ use super::actions::Action;
 use super::info::Hint;
 use super::{
     compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel,
-    filter_delay_panel, filter_panel, grain_panel, level_panel, lfo_panel, multiband_panel,
-    redux_panel, repeat_panel, reverb_panel, saturator_panel, shaper_panel, vocoder_panel,
+    filter_delay_panel, filter_panel, grain_panel, level_panel, lfo_panel, modulator_panel,
+    multiband_panel, redux_panel, repeat_panel, reverb_panel, saturator_panel, shaper_panel,
+    vocoder_panel,
 };
 use crate::controller::Controller;
+
+/// The least width of the window of a modulator in points: the LFO has more controls there.
+const LARGE_MODULATOR: f32 = modulator_panel::WIDTH + 280.0;
 
 /// Give the size of a new window and its smallest size in points.
 fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
@@ -39,6 +43,7 @@ fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
         DeviceKind::Chorus | DeviceKind::Phaser | DeviceKind::AutoPan => {
             ([1000.0, 440.0], [lfo_panel::WIDTH + 10.0, 300.0])
         }
+        kind if modulator_panel::has_panel(kind) => ([900.0, 480.0], [LARGE_MODULATOR, 340.0]),
         DeviceKind::Multiband => ([900.0, 480.0], [multiband_panel::WIDTH + 10.0, 360.0]),
         DeviceKind::GrainDelay => ([1000.0, 460.0], [grain_panel::WIDTH + 10.0, 320.0]),
         DeviceKind::FilterDelay => ([1000.0, 460.0], [filter_delay_panel::WIDTH + 10.0, 320.0]),
@@ -114,7 +119,7 @@ pub fn button(ui: &mut Ui, id: DeviceId) {
 /// Give the device whose spectrum the large view needs: the one that opened
 /// last. The pictures of the reverbs, of a delay, of the grain delay, of the compressors, of the gate, of
 /// the limiter, of the clipper, of the saturator, of the chorus, of the auto pan, of the time
-/// shaper and of the vocoder have no spectrum.
+/// shaper, of the vocoder and of the modulators have no spectrum.
 pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
     let on = |id: &DeviceId| {
         let device = controller.project().device(*id);
@@ -132,6 +137,7 @@ pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
                     | DeviceKind::Vocoder
             ) || compressor_panel::has_panel(kind)
                 || level_panel::has_panel(kind)
+                || modulator_panel::has_panel(kind)
         };
         device.is_some_and(|d| !d.bypass && !is_quiet(d.kind))
     };
@@ -202,6 +208,9 @@ pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
                 DeviceKind::Vocoder => vocoder_panel::show(ui, controller, device, true, actions),
                 DeviceKind::Delay => delay_panel::show(ui, controller, device, true, actions),
                 DeviceKind::Reverb => reverb_panel::show(ui, controller, device, true, actions),
+                kind if modulator_panel::has_panel(kind) => {
+                    modulator_panel::show(ui, controller, device, true, actions);
+                }
                 _ => {}
             });
         open

@@ -38,7 +38,8 @@ pub mod tools;
 pub mod utility;
 pub mod vocoder;
 
-mod detector;
+pub(crate) mod detector;
+pub mod drawn_points;
 pub mod drawn_shape;
 mod ducker;
 mod free_curve;
@@ -56,7 +57,7 @@ mod old_times;
 #[cfg(test)]
 mod old_vocoder;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 use crate::device::Device;
 use crate::oversample::PART;

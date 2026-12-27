@@ -46,23 +46,6 @@ const VELOCITY: Layout = &[("", &["Out low", "Out high", "Random"])];
 
 const RANDOM: Layout = &[("", &["Chance", "Range", "Direction"])];
 
-const LFO: Layout = &[("", &["Shape", "Rate", "Sync", "Phase", "Polarity"])];
-
-const FOLLOWER: Layout = &[("", &["Gain", "Attack", "Release"])];
-
-const STEP_MODULATOR: Layout = &[
-    ("Rate", &["Sync", "Rate", "Length", "Glide"]),
-    (
-        "Steps",
-        &[
-            "Step 1", "Step 2", "Step 3", "Step 4", "Step 5", "Step 6", "Step 7", "Step 8",
-            "Step 9", "Step 10", "Step 11", "Step 12", "Step 13", "Step 14", "Step 15", "Step 16",
-        ],
-    ),
-];
-
-const RANDOM_MODULATOR: Layout = &[("", &["Rate", "Sync", "Smooth"])];
-
 const SYNTH: Layout = &[
     ("Oscillator", &["Wave", "Detune", "Osc 2"]),
     (
@@ -124,14 +107,13 @@ const RACK: Layout = &[
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
 /// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
 /// redux, the filter, the auto filter, the chorus, the phaser, the auto pan, the reverbs, the
-/// delay, the grain delay, the filter delay, the beat repeat, the time shaper and the vocoder, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// delay, the grain delay, the filter delay, the beat repeat, the time shaper, the vocoder and the modulators, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
 /// [`super::filter_panel`], [`super::lfo_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`],
-/// [`super::grain_panel`], [`super::filter_delay_panel`],
-/// [`super::repeat_panel`], [`super::shaper_panel`],
-/// [`super::vocoder_panel`]).
+/// [`super::grain_panel`], [`super::filter_delay_panel`], [`super::repeat_panel`],
+/// [`super::shaper_panel`], [`super::vocoder_panel`], [`super::modulator_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Utility => UTILITY,
@@ -146,12 +128,12 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         DeviceKind::Velocity => VELOCITY,
         DeviceKind::Random => RANDOM,
         DeviceKind::AudioRack | DeviceKind::MidiRack => RACK,
-        DeviceKind::Lfo => LFO,
-        DeviceKind::EnvelopeFollower => FOLLOWER,
-        DeviceKind::StepModulator => STEP_MODULATOR,
-        DeviceKind::RandomModulator => RANDOM_MODULATOR,
         DeviceKind::Patch => PATCH,
-        DeviceKind::Eq
+        DeviceKind::Lfo
+        | DeviceKind::EnvelopeFollower
+        | DeviceKind::StepModulator
+        | DeviceKind::RandomModulator
+        | DeviceKind::Eq
         | DeviceKind::Compressor
         | DeviceKind::Glue
         | DeviceKind::Multiband

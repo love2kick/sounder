@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.steps",
+    name: "Note pluck",
+    state: Some("R2xpZGUgPSAxClJldHJpZ2dlciA9IDIKU3RlcCAyID0gMC40ClN0ZXAgMyA9IDAuMQpTdGVwIDQgPSAtMC4yClN0ZXAgNSA9IC0wLjUKU3RlcCA2ID0gLTAuNwpTdGVwIDcgPSAtMC45ClN0ZXAgOCA9IC0xCg=="),
+)

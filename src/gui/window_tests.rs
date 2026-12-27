@@ -57,6 +57,7 @@ mod lines;
 mod mixer;
 mod mixer_width;
 mod modulator_control;
+mod modulator_panel;
 mod monitor;
 mod multiband_panel;
 mod names;
@@ -6210,6 +6211,8 @@ fn targets_of(
 fn the_knob_menu_makes_an_lfo_and_uses_the_modulators_of_the_track() {
     use sounder_model::AutomationTarget;
     let mut harness = window();
+    // All boxes have room next to each other.
+    harness.set_size(WIDE);
     let (track, filter, _) = filter_with_lfos(&mut harness, 0);
     let cutoff = rects_of(&harness, "Cutoff")[0];
     let chain = |harness: &Harness<'static, SounderApp>| -> Vec<sounder_model::DeviceId> {
@@ -6283,6 +6286,9 @@ fn the_knob_menu_makes_an_lfo_and_uses_the_modulators_of_the_track() {
     assert!(card_title(&harness, "LFO 2 → Resonance"));
 }
 
+/// The size of a window with room for a device and three modulators.
+const WIDE: Vec2 = Vec2::new(2_700.0, 860.0);
+
 /// RP-9, RP-10: three LFOs on one knob have their names and colors in the
 /// tooltip, the card, the boxes, the map strip and the lanes. They stay when
 /// the first LFO goes away, in all themes and with a larger interface.
@@ -6290,6 +6296,8 @@ fn the_knob_menu_makes_an_lfo_and_uses_the_modulators_of_the_track() {
 fn modulators_keep_their_names_and_colors_in_the_window() {
     use sounder_model::{AutomationOwner, AutomationTarget};
     let mut harness = window();
+    // All boxes have room next to each other.
+    harness.set_size(WIDE);
     let (track, filter, lfos) = filter_with_lfos(&mut harness, 3);
     let index = sounder_dsp::effects::filter::CUTOFF;
     let cutoff = AutomationTarget::Device(filter, index);
@@ -6317,7 +6325,7 @@ fn modulators_keep_their_names_and_colors_in_the_window() {
     let knob = rects_of(&harness, "Cutoff")[0];
     harness.hover_at(knob.center());
     frames(&mut harness, 90);
-    let all = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let all = Rect::from_min_size(Pos2::ZERO, WIDE);
     let texts = texts_in(&harness, all);
     let lines = ["LFO 1 +30 %: ", "\nLFO 2 +40 %: ", "\nLFO 3 +50 %: "];
     assert!(
@@ -6388,6 +6396,8 @@ fn a_synth_source_and_a_chain_modulator_differ_on_one_knob() {
     use crate::controller::DeviceChoice;
     use sounder_model::{AutomationTarget, DeviceKind};
     let mut harness = window();
+    // All boxes have room next to each other.
+    harness.set_size(WIDE);
     let (track, cutoff, source) = supernova_filter_page(&mut harness);
     drag(&mut harness, source.center(), cutoff.center());
     frames(&mut harness, 2);

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.lfo",
+    name: "Note envelope",
+    state: Some("U2hhcGUgPSA3ClJhdGUgPSAxLjUKUG9sYXJpdHkgPSAxClNvZnRlbiA9IDAuMDAyClJldHJpZ2dlciA9IDIKUG9pbnRzID0gNApQb2ludCAxIGxldmVsID0gMApQb2ludCAyIHRpbWUgPSAwLjAzClBvaW50IDIgbGV2ZWwgPSAxClBvaW50IDMgdGltZSA9IDAuMwpQb2ludCAzIGxldmVsID0gMC4zNQpQb2ludCA0IGxldmVsID0gMAo="),
+)

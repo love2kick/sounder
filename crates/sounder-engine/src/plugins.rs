@@ -186,6 +186,10 @@ pub fn model_params(device: &DeviceModel) -> &'static [ParamInfo] {
             DeviceKind::AutoPan if device.old_ranges => {
                 &sounder_dsp::effects::auto_pan::OLD_RANGE_PARAMS
             }
+            DeviceKind::Lfo if device.old_ranges => &sounder_dsp::modulator::lfo::OLD_RANGE_PARAMS,
+            DeviceKind::StepModulator if device.old_ranges => {
+                &sounder_dsp::modulator::steps::OLD_RANGE_PARAMS
+            }
             kind => device_params(kind),
         },
     }

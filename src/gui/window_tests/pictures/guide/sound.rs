@@ -202,6 +202,54 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-modulator-lfo",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::Lfo, "Drawn rhythm")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-modulator-follower",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::EnvelopeFollower, "Loud hits")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-modulator-steps",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::StepModulator, "Two bar build")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-modulator-random",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::RandomModulator, "Rare jumps")
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-graindelay",
         Song::Neon,
         SYNTH,

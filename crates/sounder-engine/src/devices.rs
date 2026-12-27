@@ -1004,6 +1004,20 @@ impl DeviceChain {
         }
     }
 
+    /// Tell the devices that a note of the track starts `frames` frames after the first frame of
+    /// the next [`DeviceChain::process_block`]. A modulator that is off does not run, so it takes
+    /// no notes. A modulator in a rack moves nothing.
+    pub(crate) fn note_start(&mut self, frames: usize) {
+        for node in &mut self.nodes {
+            if let Processor::Device(device) = &mut node.device
+                && node.kind.is_modulator()
+                && (node.active.current() > 0.0 || node.active.is_moving())
+            {
+                device.note_start(frames);
+            }
+        }
+    }
+
     /// Tell all devices how many frames the transport of
     /// [`DeviceChain::set_transport`] is ahead of the input of the chain. Each
     /// device gets this less the latency of the devices before it.

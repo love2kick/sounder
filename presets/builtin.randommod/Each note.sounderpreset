@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.randommod",
+    name: "Each note",
+    state: Some("TmV3IHZhbHVlID0gMQpMb3cgPSAtMC41CkhpZ2ggPSAwLjUK"),
+)

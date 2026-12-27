@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.randommod",
+    name: "Rare jumps",
+    state: Some("U3luYyA9IDgKQ2hhbmNlID0gMC4yNQpTb2Z0ZW4gPSAwLjAwNQo="),
+)

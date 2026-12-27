@@ -348,6 +348,8 @@ fn only_a_shown_panel_asks_for_the_movement() {
 fn a_device_with_the_old_range_has_four_types() {
     for (window, index) in [(filter as fn() -> _, TYPE), (auto_filter, auto::TYPE)] {
         let (mut harness, id) = window();
+        // The filter and the LFO have room next to each other.
+        harness.set_size(Vec2::new(2_200.0, 860.0));
         let is_old = {
             let c = controller_mut(&mut harness);
             let channel = c.project().device_channel(id).unwrap();

@@ -1911,6 +1911,18 @@ the test program `sounder-plugin-host`.
   10 ms fade of the bypass multiplies the output (`ModOutput::active`), so the targets do not
   jump. After the fade the modulator does not run (`DeviceChain::has_running_modulator`), and
   `ModNode::update` gives `None`: the engine reads and sets nothing, until the base value changes.
+- The LFO and the step modulator can start again at a note (`Retrigger`), and the random modulator can take a
+  new value. `TrackNode` calls `DeviceChain::note_start` with the place of the note in the part of the block.
+  The modulator keeps the notes as bits (`modulator::notes::NoteStarts`), and `process_frames` splits its
+  frames there: the start has the exact frame for each block size. After a note the cycle has the
+  tempo, but not the place of the song. Only the notes of the own track count.
+- The new values of phase 180 come after the old ones, with neutral defaults. With these the
+  modulators run the same code path as before, with the same samples (`modulator/tests/before.rs`). "Soften" needs
+  each frame, so it runs only while it is on.
+- The drawn shape of the LFO has the same parameters as the one of the auto pan (`effects::drawn_points`).
+  The LFO makes its wave again only when a point really changes.
+- `ModulatorTrace` in a `TracePoint` has the input and the lowest and the highest output of a part of a block for the
+  pictures. The window asks for it while a panel is visible.
 - `Command::SetModulation` changes the amount and the polarity of a target in the running graph. Only a new
   target, a removed target and an amount of 0 make a new graph.
 - A modulator moves a list or a switch through the same scale: step k of n is at k / (n - 1), and
@@ -2242,6 +2254,12 @@ the test program `sounder-plugin-host`.
   samples. The carrier and the number of bands now change in a fade, and the filters follow "Low" and "High" in another way: `migrate`
   marks a vocoder of an older file in which something moves one of these four values with `old_ranges`, and it keeps its samples
   (`old_jumps`). A version 49 build cannot open a version 50 file.
+- Version 51 (phase 180) adds values to the modulators after the old ones, which keep their index: 38 to an `Lfo` (line, soften, retrigger,
+  delay, fade in, and a drawn shape with 16 points), 3 to an `EnvelopeFollower` (floor, low cut, high cut), 18 to a `StepModulator`
+  (swing, retrigger, steps 17 to 32) and 5 to a `RandomModulator` (new value, chance, low, high, soften). The shape list and the length
+  became longer: `migrate` (`project_file::old_modulators`) sets `old_ranges` on an LFO whose shape, or a step modulator whose length, a
+  modulator, a MIDI controller or a mapped key moves. The other devices of an older file get the defaults, with the same samples.
+  A version 50 build cannot open a version 51 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2389,7 +2407,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/gui/curves.rs`   | Spectrum, tuner and loudness displays |
 | `src/gui/filter_panel.rs`, `filter_panel/{curve,movement}.rs` | The panel of the filter and of the auto filter with the picture of the frequencies and the picture of the movement |
-| `src/gui/lfo_panel.rs`, `lfo_panel/{chorus,phaser,auto_pan}.rs`, `auto_pan/points.rs` | The panels of the chorus, the phaser and the auto pan with their pictures and the drawn shape |
+| `src/gui/lfo_panel.rs`, `lfo_panel/{chorus,phaser,auto_pan}.rs` | The panels of the chorus, the phaser and the auto pan with their pictures |
+| `src/gui/drawn_points.rs` | The points of a drawn LFO shape: handles, grid, menu. The auto pan and the LFO modulator use it |
+| `src/gui/modulator_panel.rs`, `modulator_panel/{lfo,follower,steps,random,history}.rs` | The panels of the modulators and the output of the last seconds |
 | `src/gui/lfo_picture.rs` | The picture of an LFO over one cycle: axes, lines of both sides, dots of now, handles. The auto filter uses it too |
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
 | `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy and watch a band |
@@ -2530,7 +2550,9 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan, tremolo and gate, tempo sync, drawn shape |
 | `crates/sounder-dsp/src/effects/ensemble.rs`, `ensemble/voices.rs` | Chorus, ensemble and vibrato, and their voices |
 | `crates/sounder-dsp/src/effects/phaser.rs`, `phaser/response.rs` | Phaser and flanger, tempo sync, and the curve for the pictures |
-| `crates/sounder-dsp/src/effects/side_lfo.rs`, `drawn_shape.rs`, `swap.rs` | Common parts of the LFO effects: the LFO of both sides, the shape from points, the fade to a new part |
+| `crates/sounder-dsp/src/effects/side_lfo.rs`, `drawn_shape.rs`, `drawn_points.rs`, `swap.rs` | Common parts of the LFO effects: the LFO of both sides, the shape from points and its parameters, the fade to a new part |
+| `crates/sounder-dsp/src/modulator.rs`, `modulator/{lfo,follower,steps,random,notes}.rs` | The modulators, and the notes that start them again. `old.rs` has the code before phase 180 for a test |
+| `crates/sounder-model/src/project_file/old_modulators.rs` | The migration to version 51: a moved LFO shape or step count |
 | `crates/sounder-model/src/project_file/old_jumps.rs` | The migrations to the versions 45 and 50 |
 | `crates/sounder-dsp/src/effects/time_shaper.rs`, `time_shaper/{curve,reader,tape,volume,drawing}.rs` | Time shaper: reads the last one or two bars along a position curve. The rules of the curves, the pattern in the song, the buffer, the volume curve, and the curves for the pictures |
 | `crates/sounder-dsp/src/effects/beat_repeat.rs`, `beat_repeat/plan.rs` | Beat repeat on the transport grid, and its repeats for the picture |

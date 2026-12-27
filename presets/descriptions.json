@@ -945,6 +945,24 @@
       "follower"
     ]
   },
+  "builtin.follower/Loud hits": {
+    "description": "Follower: Gain 6.0 dB, Attack 1 ms, Release 100 ms, Floor 50 %. Quiet sounds move nothing.",
+    "tags": [
+      "follower"
+    ]
+  },
+  "builtin.follower/Only the hats": {
+    "description": "Follower: Gain 12.0 dB, Attack 1 ms, Release 50 ms, Low cut 2.00 kHz. It follows the hats of a drum loop.",
+    "tags": [
+      "follower"
+    ]
+  },
+  "builtin.follower/Only the kick": {
+    "description": "Follower: Gain 6.0 dB, Attack 2 ms, Release 120 ms, High cut 200 Hz. It follows the kick of a drum loop.",
+    "tags": [
+      "follower"
+    ]
+  },
   "builtin.follower/Slow swell": {
     "description": "Follower: Attack 200 ms, Release 1.00 s.",
     "tags": [
@@ -1136,8 +1154,26 @@
       "lfo"
     ]
   },
+  "builtin.lfo/Drawn rhythm": {
+    "description": "Lfo: Shape Drawn, Sync 1 bar, Polarity Unipolar, Line Steps, Soften 4 ms, a rhythm with 6 points.",
+    "tags": [
+      "lfo"
+    ]
+  },
   "builtin.lfo/Init": {
     "description": "Lfo with the default values.",
+    "tags": [
+      "lfo"
+    ]
+  },
+  "builtin.lfo/Late vibrato": {
+    "description": "Lfo: Rate 5.50 Hz, Retrigger Notes, Delay 250 ms, Fade in 600 ms. A vibrato that comes in after the start of a note.",
+    "tags": [
+      "lfo"
+    ]
+  },
+  "builtin.lfo/Note envelope": {
+    "description": "Lfo: Shape Drawn, Rate 1.50 Hz, Polarity Unipolar, Soften 2 ms, Retrigger Once, a fast rise and a fall with 4 points. Each note plays it one time.",
     "tags": [
       "lfo"
     ]
@@ -1423,8 +1459,26 @@
       "random"
     ]
   },
+  "builtin.randommod/Each note": {
+    "description": "Randommod: New value Notes, Low -50 %, High 50 %. Each note has its own value.",
+    "tags": [
+      "randommod"
+    ]
+  },
   "builtin.randommod/Init": {
     "description": "Randommod with the default values.",
+    "tags": [
+      "randommod"
+    ]
+  },
+  "builtin.randommod/Only up": {
+    "description": "Randommod: Sync 1/4, Smooth Glide, Low 0 %.",
+    "tags": [
+      "randommod"
+    ]
+  },
+  "builtin.randommod/Rare jumps": {
+    "description": "Randommod: Sync 1/16, Chance 25 %, Soften 5 ms.",
     "tags": [
       "randommod"
     ]
@@ -1705,8 +1759,26 @@
       "steps"
     ]
   },
+  "builtin.steps/Note pluck": {
+    "description": "Steps: Glide 100 %, Retrigger Once, 8 falling steps. Each note plays them one time.",
+    "tags": [
+      "steps"
+    ]
+  },
   "builtin.steps/Smooth steps": {
     "description": "Steps: Glide 50 %.",
+    "tags": [
+      "steps"
+    ]
+  },
+  "builtin.steps/Swing steps": {
+    "description": "Steps: Glide 20 %, Swing 33 %.",
+    "tags": [
+      "steps"
+    ]
+  },
+  "builtin.steps/Two bar build": {
+    "description": "Steps: Length 32, a pattern that rises over two bars.",
     "tags": [
       "steps"
     ]

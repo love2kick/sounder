@@ -35,6 +35,8 @@ mod detail;
 mod devices;
 mod distortion_panel;
 mod dnd;
+
+mod drawn_points;
 mod drums;
 mod edge_scroll;
 mod engine_load;
@@ -73,6 +75,7 @@ mod mod_card;
 mod mod_colors;
 mod mod_kit;
 mod mod_steps;
+mod modulator_panel;
 mod modulators;
 mod monitor;
 mod multiband_panel;

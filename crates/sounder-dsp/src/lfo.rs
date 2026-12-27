@@ -68,6 +68,9 @@ pub fn sync_beats(step: f32) -> Option<f64> {
 /// of a position does not reach the wrap at 1 from there.
 const WRAP_MARGIN: f64 = 0.99;
 
+/// The phase at which a cycle that plays one time stops.
+pub(crate) const LAST_PHASE: f64 = 0.999_99;
+
 /// Give the phase step of one frame for a free or a stopped synced LFO.
 fn free_increment(
     rate: f32,
@@ -119,6 +122,16 @@ impl Lfo {
     /// Set the phase in cycles, for example at a note start (key sync).
     pub fn reset(&mut self, phase: f32) {
         self.phase = f64::from(phase.rem_euclid(1.0));
+    }
+
+    /// Give the random value at the start and at the end of the cycle.
+    pub(crate) fn random_ends(&self) -> (f32, f32) {
+        self.random
+    }
+
+    /// Set the random value at the start and at the end of the cycle.
+    pub(crate) fn set_random_ends(&mut self, ends: (f32, f32)) {
+        self.random = ends;
     }
 
     /// Give the phase in cycles, from 0 to 1.
@@ -213,6 +226,20 @@ impl Lfo {
         self.move_to(self.phase + increment * frames as f64);
     }
 
+    /// Move the phase by `frames` frames of a free or a stopped synced LFO. It stops at the end of
+    /// the cycle ([`LAST_PHASE`]).
+    pub(crate) fn advance_to_end(
+        &mut self,
+        frames: u32,
+        rate: f32,
+        sync: Option<f64>,
+        transport: &TransportInfo,
+        sample_rate: f32,
+    ) {
+        let increment = free_increment(rate, sync, transport, sample_rate);
+        self.phase = (self.phase + increment * f64::from(frames)).min(LAST_PHASE);
+    }
+
     /// Give the value at the current phase plus `offset` cycles. The phase does not move.
     ///
     /// Stereo effects use it for the second side: the same LFO with a phase offset.
@@ -257,7 +284,7 @@ impl Lfo {
     }
 
     /// Give a random value from -1 to 1 (xorshift).
-    fn next_random(&mut self) -> f32 {
+    pub(crate) fn next_random(&mut self) -> f32 {
         let mut x = self.seed;
         x ^= x << 13;
         x ^= x >> 17;

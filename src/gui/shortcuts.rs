@@ -793,6 +793,26 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter, Delete (pointer on an LFO)",
+        "Phase, softening, speed, draw this shape, and remove the point under the pointer (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on an Envelope follower)",
+        "Attack, gain and release (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on a Step modulator)",
+        "Move the pattern, value of the step under the pointer, speed (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Random modulator)",
+        "Chance, softening, speed, Hold or Glide (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Ctrl+D, Ctrl+C, Ctrl+V",
         "Duplicate, copy the selected device, paste the copy after it",
     ),

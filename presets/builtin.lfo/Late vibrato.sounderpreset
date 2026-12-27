@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.lfo",
+    name: "Late vibrato",
+    state: Some("UmF0ZSA9IDUuNQpSZXRyaWdnZXIgPSAxCkRlbGF5ID0gMC4yNQpGYWRlIGluID0gMC42Cg=="),
+)

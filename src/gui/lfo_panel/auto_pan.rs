@@ -1,23 +1,20 @@
 //! The panel of the auto pan: the level of both sides over one cycle, and the shape that a
 //! person draws there.
 
-use eframe::egui::{Key, Modifiers, Rect, Stroke, Ui, Vec2, pos2, vec2};
+use eframe::egui::{Rect, Stroke, Ui, Vec2, pos2, vec2};
+use sounder_dsp::LfoWave;
 use sounder_dsp::effects::auto_pan::{
-    self, AMOUNT, DRAWN, LINE, OFFSET, PHASE, POINT_COUNT, RATE, SHAPE, SOFTEN, SYNC,
+    self, AMOUNT, DRAWING, OFFSET, PHASE, RATE, SHAPE, SOFTEN, SYNC,
 };
-use sounder_dsp::{LfoShape, LfoWave};
 use sounder_ui::handle::GRIP;
 
 use super::{BUTTON_HEIGHT, Now, button_row, edit, faster, off_button, step_menu};
 use crate::gui::actions::Action;
+use crate::gui::drawn_points::{Drawing, Places};
 use crate::gui::info::Hint;
 use crate::gui::lfo_picture::{self, Axes, Drag, LfoHandle, Sides};
 use crate::gui::panel_parts::{PanelKnobs, Parts, menu_item};
 use crate::gui::picture;
-
-mod points;
-
-use points::Grid;
 
 /// The short names of the shapes.
 const NAMES: [&str; 8] = [
@@ -45,34 +42,25 @@ const LINES: [(f32, &str); 5] = [
 const OLD_SHAPES: &str = "In this song of an older version something moves the shape, so the \
                           device keeps its seven old shapes. Use a new device to draw one.";
 
-const NOT_DRAWN: &str = "Only a drawn shape has points. Click Drawn first.";
+/// The least amount that the places of the points use: at 0 % all levels are one line.
+const LEAST_AMOUNT: f32 = 0.1;
 
 /// The panel of an auto pan.
 pub(super) struct Panel<'a> {
     parts: &'a Parts<'a>,
     now: Now,
     wave: LfoWave,
-    /// The drawn points, or none for a fixed shape.
-    points: Vec<[f32; 2]>,
+    drawing: Drawing<'a>,
 }
 
 impl<'a> Panel<'a> {
     pub(super) fn new(parts: &'a Parts<'a>, now: Now) -> Self {
-        let is_drawn = parts.values[SHAPE] == DRAWN;
         Self {
             parts,
             now,
             wave: auto_pan::wave(&parts.values),
-            points: if is_drawn {
-                auto_pan::points(&parts.values)
-            } else {
-                Vec::new()
-            },
+            drawing: Drawing::new(parts, DRAWING),
         }
-    }
-
-    fn is_drawn(&self) -> bool {
-        !self.points.is_empty()
     }
 
     /// Show the panel.
@@ -127,43 +115,8 @@ impl<'a> Panel<'a> {
             ui.spacing_mut().item_spacing = vec2(3.0, 4.0);
             ui.spacing_mut().interact_size.y = size.y;
             ui.add_space((self.parts.knob_height() - 2.0 * size.y - 4.0) / 2.0);
-            ui.horizontal(|ui| {
-                for (step, name, hint) in [
-                    (0.0, "Corners", "Straight lines between the points"),
-                    (
-                        1.0,
-                        "Smooth",
-                        "A smooth line through the points. It never goes over a point",
-                    ),
-                    (
-                        2.0,
-                        "Steps",
-                        "The level stays until the next point: a gate or a pattern",
-                    ),
-                ] {
-                    if self.is_drawn() {
-                        let state = (LINE, step, self.parts.values[LINE] == step);
-                        (self.parts).switch(ui, knobs, (size, name, hint), state, actions);
-                    } else {
-                        off_button(ui, name, size, NOT_DRAWN);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                let present = self.grid(ui);
-                for grid in Grid::ALL {
-                    if !self.is_drawn() {
-                        off_button(ui, grid.name(), size, NOT_DRAWN);
-                        continue;
-                    }
-                    let button = eframe::egui::Button::selectable(grid == present, grid.name());
-                    let hint = "The grid of the points over the cycle. Shift moves a point \
-                                without the grid";
-                    if ui.add_sized(size, button).hint(hint).clicked() {
-                        ui.data_mut(|d| d.insert_temp(self.grid_id(), grid));
-                    }
-                }
-            });
+            ui.horizontal(|ui| self.drawing.line_buttons(ui, knobs, size, actions));
+            ui.horizontal(|ui| self.drawing.grid_buttons(ui, size));
         });
     }
 
@@ -175,10 +128,18 @@ impl<'a> Panel<'a> {
             rect.max - vec2(GRIP.x + 6.0, ROW),
         );
         let axes = Axes::new(room, 1.0, 0.0).within(rect);
-        let hot = self.hot_point(ui);
+        let amount = self.parts.values[AMOUNT].max(LEAST_AMOUNT);
+        let places = Places {
+            place: &|[time, level]| {
+                let gain = auto_pan::gain(amount, 2.0 * level - 1.0);
+                pos2(axes.x(time), axes.y(gain))
+            },
+            point: &|at| [axes.part(at.x), 1.0 - (1.0 - axes.value(at.y)) / amount],
+            is_off: self.parts.values[AMOUNT] == 0.0,
+        };
         response.context_menu(|ui| self.menu(ui, None, actions));
-        self.add_point(ui, &response, axes, actions);
-        response.hint(if self.is_drawn() {
+        self.drawing.add_point(ui, &response, &places, actions);
+        response.hint(if self.drawing.is_drawn() {
             "The level of the sides in percent over one cycle. Strong line: the left side, as you \
              draw it. Weak line: the right side. Dots: now. Drag a point to move it, double-click \
              the picture to add one (up to 16), double-click a point to remove it.\nRight-click \
@@ -230,26 +191,17 @@ impl<'a> Panel<'a> {
         ];
         let menu = |ui: &mut Ui, actions: &mut Vec<Action>| self.menu(ui, None, actions);
         lfo_picture::handles(ui, self.parts, rect, &list, actions, menu);
-        self.point_handles(ui, rect, axes, hot, actions);
+        let menu = |ui: &mut Ui, n, actions: &mut Vec<Action>| self.menu(ui, Some(n), actions);
+        self.drawing.handles(ui, rect, &places, actions, menu);
     }
 
     /// Paint the grid, the start of the cycle and the sides.
     fn paint(&self, ui: &Ui, rect: Rect, axes: Axes) {
         lfo_picture::paint_grid(ui, rect, axes, &LINES);
+        self.drawing.paint_grid(ui, rect, axes);
         let values = &self.parts.values;
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
-        let line = visuals.widgets.noninteractive.bg_stroke.color;
-        let columns = match self.grid(ui) {
-            Grid::Parts(count) if self.is_drawn() => count,
-            _ => 4,
-        };
-        for n in 0..=columns {
-            let is_quarter = n % (columns / 4) == 0;
-            let color = line.gamma_multiply(if is_quarter { 1.0 } else { 0.5 });
-            let x = axes.x(f32::from(n) / f32::from(columns));
-            painter.vline(x, axes.rect.y_range(), Stroke::new(1.0, color));
-        }
         if values[OFFSET] % 360.0 != 0.0 {
             let ink = sounder_ui::widgets::dim_color(visuals);
             let x = axes.x(values[OFFSET] / 360.0);
@@ -266,36 +218,16 @@ impl<'a> Panel<'a> {
     /// Show the menu of the picture or of a point.
     fn menu(&self, ui: &mut Ui, point: Option<usize>, actions: &mut Vec<Action>) {
         let parts = self.parts;
-        if let Some(n) = point {
-            menu_item(ui, "Remove point", self.remove_point(n), actions);
-            ui.separator();
-        }
-        menu_item(ui, "Draw this shape", self.draw_this(), actions);
+        self.drawing.menu(ui, point, actions);
         ui.separator();
         for (name, phase) in [("Tremolo", 0.0), ("Pan", 180.0)] {
             menu_item(ui, name, edit(parts, name, vec![(PHASE, phase)]), actions);
         }
         ui.separator();
-        let points: Vec<usize> = (POINT_COUNT..parts.infos.len()).chain([LINE]).collect();
-        let name = "Reset drawn shape";
-        menu_item(ui, name, parts.reset(name, &points), actions);
+        menu_item(ui, "Reset drawn shape", self.drawing.reset(), actions);
         let name = "Reset movement";
         let indices = [AMOUNT, SHAPE, RATE, SYNC, PHASE, OFFSET, SOFTEN];
         menu_item(ui, name, parts.reset(name, &indices), actions);
-    }
-
-    /// Give the action that makes points from the present shape, or `None` for a drawn or a
-    /// random one.
-    fn draw_this(&self) -> Option<Action> {
-        let parts = self.parts;
-        if self.is_drawn() || parts.infos[SHAPE].max < DRAWN {
-            return None;
-        }
-        let shape = LfoShape::from_step(parts.values[SHAPE]);
-        let (line, points) = auto_pan::drawing(shape)?;
-        let mut changes = auto_pan::point_params(&points);
-        changes.extend([(SHAPE, DRAWN), (LINE, line as usize as f32)]);
-        Some(Action::EditDevice(parts.id, "Draw this shape", changes))
     }
 
     /// Do the keys of the panel: Left and Right move the phase by 5 degrees, Up and Down the
@@ -303,14 +235,7 @@ impl<'a> Panel<'a> {
     /// removes the point under the pointer. Shift gives fine steps.
     pub(super) fn keys(&self, ui: &Ui, actions: &mut Vec<Action>) {
         let keys = picture::keys(ui);
-        let removes = ui.input_mut(|input| {
-            [Key::Delete, Key::Backspace]
-                .map(|key| input.consume_key(Modifiers::NONE, key))
-                .contains(&true)
-        });
-        if let Some(n) = self.hot_point(ui).filter(|_| removes) {
-            actions.extend(self.remove_point(n));
-        }
+        self.drawing.keys(ui, actions);
         let [along, up, page] = keys.steps;
         let (parts, fine) = (self.parts, if keys.fine { 0.1 } else { 1.0 });
         if keys.enter {

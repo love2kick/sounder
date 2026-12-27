@@ -27,11 +27,11 @@ impl Hash {
 }
 
 /// White noise from a fixed seed.
-pub(super) struct Noise(pub(super) u32);
+pub(crate) struct Noise(pub(crate) u32);
 
 impl Noise {
     /// Give the next sample from -1 to 1.
-    pub(super) fn next(&mut self) -> f32 {
+    pub(crate) fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;

@@ -167,6 +167,11 @@
 //! 50. Vocoder: the formant shift, the spread, the consonants, the gate, the freeze and the 32
 //!     points of the band gains after the 9 old values, with the same sound by default. A vocoder
 //!     whose carrier, number of bands or range something moves keeps its old jumps (`old_ranges`).
+//! 51. LFO modulator: a drawn shape, softening, starts by notes, a delay and a fade after the 5 old
+//!     values. Envelope follower: a floor and two cuts. Step modulator: swing, starts by notes and
+//!     32 steps. Random modulator: the source, the chance and the range of its values, softening.
+//!     The sound is the same by default. An LFO whose shape, or a step modulator whose length, a
+//!     modulator, a MIDI controller or a key moves keeps its old range (`old_ranges`).
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -200,6 +205,7 @@ use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 use sounder_core::warp::{WarpMarker, WarpMode};
 
 mod old_jumps;
+mod old_modulators;
 
 /// The file name extension of a project file.
 pub const PROJECT_EXTENSION: &str = "sounder";
@@ -208,7 +214,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 50;
+pub const FORMAT_VERSION: u32 = 51;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1188,6 +1194,9 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
     }
     if file.version < 50 {
         old_jumps::keep_old_jumps(file, &old_jumps::JUMPS_49);
+    }
+    if file.version < 51 {
+        old_modulators::keep_old_lists(file);
     }
     file.version = FORMAT_VERSION;
     Ok(())

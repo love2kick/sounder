@@ -518,6 +518,26 @@ impl Controller {
         Ok(())
     }
 
+    /// Change parameters of a device that a drag draws one after the other, for example the steps
+    /// of a step modulator. The changes of one `stroke` (the number of the drag) are one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device or a parameter does not exist.
+    pub fn draw_device_params(
+        &mut self,
+        id: DeviceId,
+        stroke: u64,
+        changes: &[(usize, f32)],
+    ) -> Result<(), String> {
+        self.check_device(id)?;
+        self.checkpoint("Draw values", Some(&format!("draw device {id} {stroke}")));
+        for &(index, value) in changes {
+            self.apply_device_param(id, index, value)?;
+        }
+        Ok(())
+    }
+
     /// Change parameters of a device in an undo step of its own with the name
     /// `label`, for example when the user removes a point of an EQ. The step
     /// does not join the one before it.

@@ -18,10 +18,10 @@ const RMS_SECONDS: f32 = 0.01;
 const SILENT_POWER: f32 = 1e-12;
 
 /// The frequency in Hz that turns the low cut off.
-const LOW_OFF: f32 = 20.0;
+pub(crate) const LOW_OFF: f32 = 20.0;
 
 /// The frequency in Hz that turns the high cut off.
-const HIGH_OFF: f32 = 20_000.0;
+pub(crate) const HIGH_OFF: f32 = 20_000.0;
 
 /// The parameter of the detector type: the highest or the mean level.
 pub(super) const KIND: ParamInfo = ParamInfo::stepped("Detector", &["Peak", "RMS"], 0);
@@ -57,7 +57,7 @@ impl Settings {
 
 /// One cut of the side-chain.
 #[derive(Debug, Clone)]
-struct SideCut {
+pub(crate) struct SideCut {
     is_low: bool,
     /// The frequency in Hz that turns the cut off.
     off_at: f32,
@@ -68,7 +68,8 @@ struct SideCut {
 }
 
 impl SideCut {
-    fn new(is_low: bool, off_at: f32, rate: f32) -> Self {
+    /// Make a low cut or a high cut that is off at the frequency `off_at`.
+    pub(crate) fn new(is_low: bool, off_at: f32, rate: f32) -> Self {
         Self {
             is_low,
             off_at,
@@ -79,7 +80,7 @@ impl SideCut {
     }
 
     /// Turn the filter off and forget its sound.
-    fn rest(&mut self) {
+    pub(crate) fn rest(&mut self) {
         if self.hz.take().is_some() {
             self.states = [Svf::new(); 2];
         }
@@ -88,7 +89,7 @@ impl SideCut {
     /// Filter a frame with the cut at `hz`. The end of the range is nearly the
     /// input, so the cut goes on and off without a fade.
     #[inline]
-    fn process(&mut self, frame: (f32, f32), hz: f32, rate: f32) -> (f32, f32) {
+    pub(crate) fn process(&mut self, frame: (f32, f32), hz: f32, rate: f32) -> (f32, f32) {
         if hz == self.off_at {
             self.rest();
             return frame;

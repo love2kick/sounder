@@ -1,4 +1,5 @@
 use super::*;
+use crate::effects::drawn_shape::LineKind;
 use crate::effects::old_moves::{compare, old_auto_pan};
 use crate::effects::testing::{clicks, sine};
 use crate::param::defaults;
@@ -58,7 +59,7 @@ fn synced_lfo_has_the_period_of_the_note_value() {
 fn drawn(line: LineKind, points: &[[f32; 2]], changes: &[(usize, f32)]) -> Vec<f32> {
     let mut params = defaults(&PARAMS);
     let own = [(SHAPE, DRAWN), (LINE, line as usize as f32)];
-    let points = point_params(points);
+    let points = DRAWING.point_changes(points);
     for (index, value) in own.iter().chain(&points).chain(changes) {
         params[*index] = *value;
     }
@@ -140,13 +141,13 @@ fn a_change_has_no_click() {
 #[test]
 fn a_drawing_copies_its_shape() {
     for shape in LfoShape::ALL {
-        let Some((line, points)) = drawing(shape) else {
+        let Some((line, points)) = drawn_points::drawing(shape) else {
             assert!(LfoWave::Fixed(shape).is_random());
             continue;
         };
         assert!(points.len() <= MAX_POINTS);
         let params = drawn(line, &points, &[]);
-        assert_eq!(super::points(&params), points);
+        assert_eq!(DRAWING.points(|n| params[n]), points);
         let wave = wave(&params);
         for n in 0..200 {
             let mut lfo = crate::lfo::Lfo::new(0.0, 5);

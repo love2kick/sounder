@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.follower",
+    name: "Only the hats",
+    state: Some("R2FpbiA9IDEyCkF0dGFjayA9IDAuMDAxClJlbGVhc2UgPSAwLjA1CkxvdyBjdXQgPSAyMDAwCg=="),
+)

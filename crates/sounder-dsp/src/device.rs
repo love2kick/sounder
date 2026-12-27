@@ -98,6 +98,10 @@ pub trait Device: Send {
     /// others follow the transport as it is.
     fn set_transport_lead(&mut self, _frames: i64) {}
 
+    /// Tell the device that a note of its track starts `frames` frames after the first frame of
+    /// the next [`Device::process_frames`]. The modulators start again there.
+    fn note_start(&mut self, _frames: usize) {}
+
     /// Clear the internal state (delay lines, filter memory, envelopes).
     fn reset(&mut self) {}
 

@@ -174,7 +174,7 @@ pub fn show(
 
 /// Give the extremes of the points for each pixel column of `rect`, from the
 /// newest one at the right edge to the oldest one.
-fn columns(rect: Rect, history: &LevelHistory) -> Vec<TracePoint> {
+pub fn columns(rect: Rect, history: &LevelHistory) -> Vec<TracePoint> {
     let width = rect.width().max(1.0) as usize;
     let per_second = width as f32 / HISTORY_SECONDS;
     let mut columns: Vec<TracePoint> = Vec::with_capacity(width);

@@ -429,6 +429,8 @@ struct TrackNode {
     slicing: bool,
     /// The first frame of the part that the instrument did not render yet.
     instrument_from: usize,
+    /// The first frame of the part of the block that the track makes now.
+    part_start: usize,
     /// The direct output (to the master) of each frame of the block.
     direct_out: Box<[(f32, f32)]>,
     /// The send outputs of the block: frame-major, one value for each return track.
@@ -822,6 +824,7 @@ pub fn compile_with(
                 instrument_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 slicing: false,
                 instrument_from: 0,
+                part_start: 0,
                 direct_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
                 send_out: vec![(0.0, 0.0); MAX_BLOCK * sends.len()].into_boxed_slice(),
                 sends,
@@ -2689,6 +2692,7 @@ impl TrackNode {
             let sources = self.instrument.is_some().then(Instant::now);
             self.slicing = self.slices_instrument();
             self.instrument_from = start;
+            self.part_start = start;
             self.source_frame(start, &mut next_input, context);
             let mut end = start + 1;
             if self.plays_clips_only(context) {
@@ -3089,6 +3093,7 @@ impl TrackNode {
                     self.instrument_meter.notes = true;
                     self.instrument_meter.started |= note_bit(pitch);
                     self.held_notes |= note_bit(pitch);
+                    self.devices.note_start(frame - self.part_start);
                 }
                 MidiEvent::NoteOff { pitch, .. } => self.held_notes &= !note_bit(pitch),
                 MidiEvent::Control { .. } => {}

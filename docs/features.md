@@ -38,8 +38,8 @@ works inside.
   distortion with up to 4 bands on a picture (each with a gate, dynamics and feedback), redux with a picture of its steps (two cuts, dither), filter and auto filter with the live movement on pictures (12 or 24 dB, combs, vowels, drive), auto pan and tremolo
   with a shape that you draw, chorus and ensemble with up to 8 voices on a picture, phaser and flanger with the moving notches on a picture, delay with a picture of its repeats (two times, tape drive, diffusion, reverse, freeze), grain delay with up to 8 grains that play on a picture (random pitch, reverse, stereo spread), filter delay with three lines on a time grid (four filter types each),
   beat repeat with its repeats on a picture (chance, variation, triplets, hold, a filter), time shaper with a time curve and a volume curve that you draw over the sound of the last bars, reverb with five types on two pictures (decay time, damping, ducking, freeze), convolution reverb with a picture of the impulse (start, length, fades, stretch, tone), vocoder with up to 32 bands that you draw (formant shift, consonants, gate, freeze, spread), spectrum analyzer, tuner
-  and utility. MIDI effects and modulators (LFO, envelope follower, steps,
-  random).
+  and utility. MIDI effects. Modulators with live pictures: LFO with a shape that you draw, envelope follower with its input and output,
+  32 steps that you draw with one drag, random values with a range; notes can start them again.
 - **Racks**: audio effect racks, MIDI effect racks, instrument racks (with synths, Sounder Patches, samplers and plugins) and drum
   pad chains, with macros.
 - **Mixer**: channel strips with a width that you set, or all channels in

@@ -185,6 +185,38 @@ impl SoundParts {
     }
 }
 
+/// The input and the output of a modulator over a short time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModulatorTrace {
+    /// The highest level of the input of an envelope follower after its gain, or 0.
+    pub input: f32,
+    /// The lowest output, from -1 to 1.
+    pub low: f32,
+    /// The highest output, from -1 to 1.
+    pub high: f32,
+}
+
+impl ModulatorTrace {
+    /// Give the state of one frame.
+    pub fn of(output: f32, input: f32) -> Self {
+        Self {
+            input,
+            low: output,
+            high: output,
+        }
+    }
+
+    /// Give the extremes of this time and the `next` one.
+    #[inline]
+    pub fn joined(self, next: Self) -> Self {
+        Self {
+            input: self.input.max(next.input),
+            low: self.low.min(next.low),
+            high: self.high.max(next.high),
+        }
+    }
+}
+
 /// The levels of a dynamics device, the movement of a filter or an LFO effect, or the grains of a
 /// grain delay, over a short time.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -210,6 +242,8 @@ pub struct TracePoint {
     pub parts: SoundParts,
     /// What a time shaper or a beat repeat plays at the end of the time.
     pub playback: Playback,
+    /// The input and the output of a modulator. Other devices have none.
+    pub modulator: Option<ModulatorTrace>,
 }
 
 impl TracePoint {
@@ -224,6 +258,7 @@ impl TracePoint {
         movement: Movement::NONE,
         parts: SoundParts::None,
         playback: Playback::Input,
+        modulator: None,
     };
 
     /// Give the grains at the end of the time. Only a grain delay has them.
@@ -247,6 +282,10 @@ impl TracePoint {
         self.movement = next.movement;
         self.parts.join(next.parts);
         self.playback = next.playback;
+        self.modulator = match (self.modulator, next.modulator) {
+            (Some(now), Some(next)) => Some(now.joined(next)),
+            (now, next) => next.or(now),
+        };
     }
 }
 
@@ -306,5 +345,19 @@ mod tests {
         assert!((grain.level() - 0.5).abs() < 1e-6);
         assert_eq!((grain.semitones(), grain.is_reversed()), (12.0, true));
         assert_eq!(grain.sides(), [1.0; 2]);
+        // The output of a modulator has the extremes. A time without one adds nothing.
+        for (output, input) in [(0.5, 0.2), (-0.25, 0.1)] {
+            joined.join(TracePoint {
+                modulator: Some(ModulatorTrace::of(output, input)),
+                ..TracePoint::SILENCE
+            });
+        }
+        joined.join(TracePoint::SILENCE);
+        let wanted = ModulatorTrace {
+            input: 0.2,
+            low: -0.25,
+            high: 0.5,
+        };
+        assert_eq!(joined.modulator, Some(wanted));
     }
 }

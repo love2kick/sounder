@@ -452,7 +452,9 @@ fn devices(c: &mut Criterion) {
             params[auto_pan::SHAPE] = auto_pan::DRAWN;
             params[auto_pan::LINE] = 1.0;
             params[auto_pan::SOFTEN] = 0.01;
-            for (index, value) in auto_pan::point_params(&[[0.1, 0.0], [0.4, 1.0], [0.7, 0.3]]) {
+            for (index, value) in
+                auto_pan::DRAWING.point_changes(&[[0.1, 0.0], [0.4, 1.0], [0.7, 0.3]])
+            {
                 params[index] = value;
             }
             Box::new(AutoPan::new(RATE, &params))

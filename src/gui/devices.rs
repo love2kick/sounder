@@ -1129,10 +1129,10 @@ pub(crate) fn device_box(
             actions,
         );
     };
-    if device.kind.is_modulator() {
-        // The targets go to the right of the knobs: the box stays low.
+    if super::modulator_panel::has_panel(device.kind) {
+        // The targets go to the right of the panel: the box stays low.
         sounder_ui::widgets::parts_row(ui, |ui, lines| {
-            ui.vertical(|ui| knobs(ui, actions));
+            super::modulator_panel::show(ui, controller, device, false, actions);
             lines.next(ui);
             modulators::show(ui, controller, device, actions);
         });

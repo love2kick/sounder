@@ -121,7 +121,11 @@ fn the_box_of_a_modulator_that_is_off_tells_it() {
     c.set_modulation(lfos[0], cutoff, Some(0.2)).unwrap();
     frames(&mut harness, 3);
     let panel = harness.state().layout_rects.1;
-    let off = |h: &Window| texts_in(h, panel).iter().any(|(text, _)| text == "Off");
+    // The list "Retrigger" has the text "Off" too.
+    let off = |h: &Window| {
+        let texts = texts_in(h, panel);
+        texts.iter().filter(|(text, _)| text == "Off").count() > 1
+    };
     assert!(!off(&harness));
     for theme in [Theme::Light, Theme::HighContrast, Theme::Dark] {
         settings::apply_theme(&harness.ctx, theme);

@@ -115,7 +115,8 @@ fn at(h: &Window, time: f32, level: f32) -> Pos2 {
 }
 
 fn points(h: &Window, id: DeviceId) -> Vec<[f32; 2]> {
-    auto_pan::points(&values(h, id))
+    let values = values(h, id);
+    auto_pan::DRAWING.points(|n| values[n])
 }
 
 #[test]

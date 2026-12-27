@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.steps",
+    name: "Swing steps",
+    state: Some("R2xpZGUgPSAwLjIKU3dpbmcgPSAwLjMzCg=="),
+)

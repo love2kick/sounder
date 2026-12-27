@@ -62,9 +62,9 @@ fn song(modulators: usize) -> (Project, Vec<DeviceId>) {
     (project, sources)
 }
 
-/// Play `project` and give the median, the 99.9 % value and the lowest maximum of 5 rounds
-/// of the block time in microseconds.
-fn block_times(project: &Project) -> [f64; 3] {
+/// Play `project` and give the median, the 99 % and the 99.9 % value, and the lowest maximum of
+/// 5 rounds of the block time in microseconds.
+fn block_times(project: &Project) -> [f64; 4] {
     let settings = EngineSettings {
         metronome: false,
         ..EngineSettings::default()
@@ -93,7 +93,8 @@ fn block_times(project: &Project) -> [f64; 3] {
         }
     }
     all.sort_by(f64::total_cmp);
-    [all[all.len() / 2], all[all.len() * 999 / 1_000], highest]
+    let part = |per_mille: usize| all[all.len() * per_mille / 1_000];
+    [part(500), part(990), part(999), highest]
 }
 
 #[test]
@@ -102,8 +103,11 @@ fn eight_modulators_on_four_targets() {
     for modulators in [0, 8] {
         let (mut project, sources) = song(modulators);
         let show = |name: &str, project: &Project| {
-            let [median, high, highest] = block_times(project);
-            println!("{name}: median {median:.1} us, 99.9 % {high:.1} us, highest {highest:.1} us");
+            let [median, high, higher, highest] = block_times(project);
+            println!(
+                "{name}: median {median:.1} us, 99 % {high:.1} us, 99.9 % {higher:.1} us, \
+                 highest {highest:.1} us"
+            );
         };
         show(&format!("{modulators} modulators"), &project);
         if modulators > 0 {

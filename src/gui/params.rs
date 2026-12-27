@@ -1623,6 +1623,7 @@ fn ceiling_is_true_peak(infos: &[ParamInfo], values: &[f32], index: usize) -> bo
 ///   1 voice, if the synth has it).
 /// - `<x> …` while `<x> mode` is `Off`.
 /// - `<x> depth <n>` while `<x> warp <n>` is `Off` (a warp of Synth v2).
+/// - `Delay` and `Fade in` while `Retrigger` is `Off` (an LFO).
 /// - `Osc 2 …` while `Oscillators` is `Single`.
 pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
     let name = infos[index].name.to_ascii_lowercase();
@@ -1645,6 +1646,11 @@ pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
         {
             return true;
         }
+    }
+    if matches!(name.as_str(), "delay" | "fade in")
+        && find("retrigger").is_some_and(|(_, value)| value < 1.0)
+    {
+        return true;
     }
     // `Table detune` follows `Table unison`, the other detunes follow `Unison`.
     let own_unison = name
@@ -1778,6 +1784,19 @@ mod tests {
         let infos = [UNISON, table_unison, table_detune];
         assert!(!inactive(&infos, &[0.0, 1.0, 20.0], 2));
         assert!(inactive(&infos, &[1.0, 0.0, 20.0], 2));
+    }
+
+    #[test]
+    fn the_start_of_an_lfo_needs_the_retrigger() {
+        use sounder_dsp::modulator::lfo::{DELAY, FADE, PARAMS, RETRIGGER, SOFTEN};
+        let mut values = sounder_dsp::param::defaults(&PARAMS);
+        for index in [DELAY, FADE] {
+            values[RETRIGGER] = 0.0;
+            assert!(inactive(&PARAMS, &values, index));
+            values[RETRIGGER] = 2.0;
+            assert!(!inactive(&PARAMS, &values, index));
+        }
+        assert!(!inactive(&PARAMS, &values, SOFTEN));
     }
 
     #[test]

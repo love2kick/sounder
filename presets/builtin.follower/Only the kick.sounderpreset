@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.follower",
+    name: "Only the kick",
+    state: Some("R2FpbiA9IDYKQXR0YWNrID0gMC4wMDIKUmVsZWFzZSA9IDAuMTIKSGlnaCBjdXQgPSAyMDAK"),
+)

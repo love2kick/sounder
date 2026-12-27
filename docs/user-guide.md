@@ -5514,13 +5514,78 @@ no change. Four kinds, in the browser under "Audio effects":
 
 | Modulator          | Output                                                        |
 |--------------------|---------------------------------------------------------------|
-| LFO                | A wave: Shape, Rate (Hz) or Sync (a note value), Phase. Polarity "Unipolar" gives 0 to 1 instead of -1 to 1. |
-| Envelope follower  | The level of its input, or of its side-chain source, from 0 to 1. Gain, Attack, Release. |
-| Step modulator     | Up to 16 step values from -1 to 1. Sync or Rate gives the step length, Length the number of steps, Glide the slide to the next step. |
-| Random modulator   | A new random value at each cycle of Rate or Sync. Smooth "Glide" slides between the values. |
+| LFO                | A wave: Shape (seven fixed shapes, or Drawn), Rate (Hz) or Sync (a note value), Phase. "Unipolar" gives 0 to 1 instead of -1 to 1. |
+| Envelope follower  | The level of its input, or of its side-chain source, from 0 to 1. Gain, Floor, Attack, Release, Low cut, High cut. |
+| Step modulator     | Up to 32 step values from -1 to 1. Sync or Rate gives the step length, Length the number of steps, Glide the slide to the next step, Swing the delay of each second step. |
+| Random modulator   | A new random value at each cycle of Rate or Sync, or with each note. "Glide" slides between the values. Low and High set the range. |
 
 A rate with a note value follows the tempo. While the transport plays, the
-modulator follows the song position.
+modulator follows the song position, if the notes do not start it again.
+
+**The pictures.** Each modulator has a picture with handles. Drag a handle to
+change its value. Shift gives fine steps, and a double-click gives the
+default value back. One drag is one undo step. The wheel over a picture changes
+"Soften" (LFO, random), the gain (envelope follower) or the step under the
+pointer. Right-click the picture for the menu. "Large" opens the panel in a large window. The large window of the LFO
+and of the step modulator also shows the output of the last 5 seconds. The keys work while
+the pointer is on the panel (see the list of the keyboard shortcuts in the
+Help menu).
+
+![The LFO modulator with a drawn shape](images/guide-modulator-lfo.png)
+*An LFO with a drawn shape. The dot is the output of now.*
+
+**LFO.** The picture shows one cycle and a dot at the output of now. "R" sets
+the speed: in sync it goes along the note values. "P" sets the place in the shape where the
+cycle starts. The shape "Drawn" is your own shape from up to 16 points:
+
+- To start from a fixed shape, right-click the picture → "Draw this shape".
+  S&H and Random have no drawing.
+- Double-click the picture to add a point. Drag a point to move it.
+  Double-click a point to remove it.
+- The menu has the line between the points (Corners, Smooth, Steps) and the
+  grid. Shift moves a point without the grid. The large window has buttons for them.
+
+"Soften" makes the edges of a shape round.
+
+**Notes start the cycle again.** The LFO and the step modulator have
+"Retrigger". Notes: each note of the track starts the cycle again. Once: each
+note plays the cycle one time, then the output stays at the end of the cycle. A drawn shape
+with Once is an envelope for any knob. After a note, the LFO waits for "Delay" and
+comes in over the time "Fade in". Both work only with Retrigger. An audio track, a return track and
+the master have no notes: nothing starts their modulators again.
+
+![The envelope follower](images/guide-modulator-follower.png)
+*An envelope follower. Left: the attack and the release. Right: the last 5 seconds.*
+
+**Envelope follower.** The left picture shows how the output answers a loud
+sound that starts and stops. "A" sets the attack and "R" the release. The right picture shows
+the last 5 seconds: the area is the input after the cuts and the gain, the
+line is the output. Set "G" (the gain) so that the loud parts come near 1. "F" is the
+floor: an input under it counts as silence. "Low cut" and "High cut" change only what the
+follower hears. For example, "High cut" 200 Hz follows only the kick of a drum loop.
+
+![The step modulator](images/guide-modulator-steps.png)
+*A step modulator with glide. The bright column is the step that plays now.*
+
+**Step modulator.** Drag over the steps to draw their values. One drag can go over
+many steps. The values go in steps of 5 %, with Shift in steps of 1 %. A
+double-click gives a step its value of the start. The line shows the output
+with the glide and the swing, as the targets get it. "L" sets the number of
+steps and "R" the speed. The picture has 8, 16 or 32 columns. "Left" and "Right" move the
+pattern by a step. "Reverse" and "Random" change the steps that play. The menu has "Double"
+(play a copy of the pattern after it), "Invert" and "Set to 0".
+
+![The random modulator](images/guide-modulator-random.png)
+*A random modulator with a small range.*
+
+**Random modulator.** The picture shows the output of the last 5 seconds.
+"L" and "H" set the range of the values and "R" the speed. "Chance" sets how
+often a new value comes: else the last value stays. With "By notes", each note
+of the track gives a new value. "Soften" makes the jumps round.
+
+In a song of an older version in which something moves the shape of an LFO or
+the length of a step modulator, this device keeps its seven shapes or its 16
+steps. Thus the song sounds the same.
 
 Each modulator has a number in its name: "LFO 1", "LFO 2", "Step modulator 1".
 The name and the color stay when you move or remove another modulator, and
