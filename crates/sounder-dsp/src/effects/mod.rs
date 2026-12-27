@@ -54,6 +54,8 @@ mod old_moves;
 #[cfg(test)]
 mod old_times;
 #[cfg(test)]
+mod old_vocoder;
+#[cfg(test)]
 mod testing;
 
 use crate::device::Device;

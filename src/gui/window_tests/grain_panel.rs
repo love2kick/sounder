@@ -56,7 +56,7 @@ fn point(count: usize) -> TracePoint {
     TracePoint {
         seconds: 0.03,
         level: -12.0,
-        grains: std::array::from_fn(|n| {
+        parts: sounder_dsp::SoundParts::Grains(std::array::from_fn(|n| {
             (n < count).then_some(Grain {
                 delay: 0.25,
                 length: 0.05,
@@ -64,7 +64,7 @@ fn point(count: usize) -> TracePoint {
                 speed: if n % 2 == 0 { 2.0 } else { -2.0 },
                 pan: n as f32 / 8.0,
             })
-        }),
+        })),
         ..TracePoint::SILENCE
     }
 }

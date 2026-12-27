@@ -83,6 +83,10 @@ The documentation uses these terms. Each term has one meaning.
 | Repeat (beat repeat) | One play of the recorded part. The recorded part itself is not a repeat. |
 | Time curve | The curve of the time shaper: how far back in time the output plays at each place of the pattern. |
 | Volume curve | The curve of the time shaper with a level for each place of the pattern. |
+| Modulator (vocoder) | The input of the vocoder, for example a voice. Its level in each band opens the same band of the carrier. |
+| Carrier    | The sound that the vocoder shapes and that you hear: the side-chain, noise, or a saw at the pitch of the modulator. |
+| Formant shift | Moves the bands of the carrier against the bands of the modulator. The voice gets smaller or larger, the notes stay. |
+| Consonant (vocoder) | A part of the modulator with most of its power at high frequencies, for example s, t or f. |
 | Transfer curve | The output level for each input level of a device. |
 | Device chain | The devices of a channel, in signal order.                            |
 | Effect     | A device that changes or shows a signal, for example an EQ, a compressor, a delay or a tuner. |

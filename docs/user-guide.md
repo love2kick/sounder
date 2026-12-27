@@ -2261,7 +2261,7 @@ For a place that does not show, hold the drag at the edge of the view: the track
 
 **Side-chain.** A compressor, a gate, a glue compressor or a vocoder can
 take the signal of another track. The dynamics devices use it as their
-control signal, the vocoder uses it as its carrier. Right-click the device box → **Side-chain** → a track
+control signal, the vocoder uses it as its carrier (see [Vocoder](#vocoder)). Right-click the device box → **Side-chain** → a track
 → a tap. The title of the box shows the source: `SC ← Drums`. For example,
 put a compressor on a pad and take the kick track as the side-chain: the pad
 gets quieter on each kick. A device in a chain of an audio effect rack can
@@ -4375,7 +4375,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Grain delay | Sync or time, spray (a random delay), number of grains (2, 4, 8), frequency (grains in each second), pitch (−24 to +24 semitones), random pitch, reverse, spread, feedback, mix (see [Grain delay and Filter delay](#grain-delay-and-filter-delay)). |
 | Time shaper | Plays the last one or two bars again with another time: tape stop, brake, half-time, reverse, stutter, scratch or a curve that you draw. A gate and a volume curve that you draw. It follows the song position (see [Beat repeat and Time shaper](#beat-repeat-and-time-shaper)). |
 | Beat repeat | Repeats short parts on the tempo grid: interval, offset, grid (also triplets), gate, chance, variation, hold, decay, pitch decay, mode (mix, insert, gate), volume, and a filter for the repeats (see [Beat repeat and Time shaper](#beat-repeat-and-time-shaper)). |
-| Vocoder    | The input is the modulator. The carrier is the side-chain, noise, or "Pitch": a saw wave at the pitch of the input (60 Hz to 1 kHz), so a voice keeps its melody. Bands (8 to 32), low and high band, width, attack, release, gain, mix. |
+| Vocoder    | The input is the modulator. The carrier is the side-chain, noise, or a saw at the pitch of the input. Bands (8 to 32) with a gain for each one, low and high band, width, formant shift, spread, consonants (noise or voice), gate, freeze, attack, release, gain, mix (see [Vocoder](#vocoder)). |
 | Utility    | Gain, pan, stereo width (0 is mono).                                    |
 | Spectrum   | Shows the spectrum of the signal. It does not change the signal.        |
 | Tuner      | Shows the note, the cents and the frequency of the signal. Reference pitch for A4 (415 to 466 Hz). It does not change the signal. |
@@ -5044,6 +5044,69 @@ The keys with the pointer on the panel:
 - Presets of Beat repeat: Stutter sixteenths, Roll 32nds, Random fills, Triplet roll, Dark fall, Changing lengths. Presets
   of the Time shaper: Tape stop, Brake, Half-time, Reverse, Stutter, Stutter gate, Scratch, Trance gate, Break fill, Pump,
   Rewind, Fading stutter.
+
+#### Vocoder
+
+The vocoder has two sounds. The **modulator** is the sound of the track with the device: a voice or drums. The **carrier** is the
+sound that you hear, for example a pad. The device splits both into bands. The level of the modulator in each
+band opens the same band of the carrier: thus the pad speaks.
+
+![The panel of the vocoder](images/guide-effects-vocoder.png)
+*The vocoder: the modulator and the carrier on the left, the bands with their gains on the right.*
+
+To let a synth speak:
+
+1. Put the vocoder on the track with the voice.
+2. Click "Choose a track…" in the panel, select the track of the synth, and select "Post FX".
+3. Turn on the mute of the synth track. With "Post FX" the vocoder still gets its sound, and you hear only the vocoder.
+4. Play the voice and notes on the synth at the same time.
+
+The card on the left has the level of both sounds, and tells in its last lines what is missing:
+
+| Text | What to do |
+|------|------------|
+| No carrier: you hear nothing. | Select the track of a synth, or click "Noise" or "Pitch". |
+| The carrier is silent. | Play notes on the source track, or start its clip. |
+| The source is muted. | Its point is "Post mixer", after the mute. Select "Post FX", or turn the mute off. |
+| The modulator is silent. | Play a voice or drums on the track of the vocoder. |
+
+"Noise" and "Pitch" need no other track. "Noise" is a whisper. "Pitch" is a saw wave at the pitch of the modulator (60 Hz to 1 kHz), so
+a voice keeps its melody.
+
+The picture has the frequency from left to right:
+
+- Filled bars: the level of the modulator in each band. Short lines: the level of the output, at the frequency of the carrier band.
+- Strong lines: the gain of each band, from −36 dB (silence) to +12 dB. Drag over the bands to draw all gains in one movement: one
+  undo step. Double-click a band to set it to 0 dB. "Bands" sets the number of bands (8, 16, 24, 32). The curve keeps its form.
+- "L" and "H" are the lowest and the highest band.
+- "F" is the formant shift, from −24 to +24 semitones. Up makes a small voice, down a large one. The notes of the carrier stay.
+- "C" sets the consonants: up is louder, left and right is the frequency. A sound with much of its power over this frequency is a
+  consonant (s, t, f). The handle gets a frame while the device hears one.
+- "G" is the gate: a modulator under this level does not open the bands. Use it against noise and breath between the words. The bar at
+  the right edge is the level of the modulator.
+
+Shift makes fine steps, a double-click on a handle sets the default value. The wheel changes the width of the bands.
+
+Consonants have no pitch, and a synth has little sound at high frequencies. Without help the words are hard to
+understand. "+Noise" adds noise to the carrier at each consonant, "+Voice" takes the high part of the voice itself.
+
+- "Freeze" holds the bands as they are now: a vowel stays, and you play the carrier through it. If a project starts with Freeze on,
+  the device holds the first sound that it hears.
+- "Spread" pans each second band to the left and the others to the right.
+- "Attack" and "Release" are the times in which a band opens and closes. A long release makes words soft.
+- For more of the dry voice, turn "Mix" down.
+- The band gains are parameters ("Band gain 1" to "Band gain 32", from "Low" to "High"): they work with undo, copy, A/B, macros and automation.
+- A new carrier or a new number of bands comes in a short fade (about 20 ms).
+
+| Keys with the pointer on the panel | Function |
+|------|----------|
+| Left, Right | Formant shift, 1 semitone (with Shift 0.1) |
+| Up, Down | Gain, 1 dB (with Shift 0.1) |
+| Page Up, Page Down | Width of the bands |
+| Enter | Freeze on or off |
+
+- The menu of the picture (right-click) resets the parts of the device. "Large" opens the panel in a large window.
+- Presets: Robot noise, Fine 32, Clear words, Small robot, Wide choir, Bright whisper. "Fine 32", "Clear words" and "Wide choir" need a side-chain source.
 
 #### Saturator and Redux
 

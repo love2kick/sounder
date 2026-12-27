@@ -277,7 +277,7 @@ fn create_device(
         DeviceKind::TimeShaper => Box::new(TimeShaper::new(rate, params)),
         DeviceKind::GrainDelay => Box::new(GrainDelay::new(rate, params)),
         DeviceKind::FilterDelay => Box::new(FilterDelay::new(rate, params)),
-        DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params)),
+        DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params).keep_jumps(is_old)),
         DeviceKind::Spectrum | DeviceKind::Tuner => Box::new(PassThrough),
         DeviceKind::Loudness => Box::new(LoudnessDevice::new(rate)),
         DeviceKind::Convolution => Box::new(crate::impulse::convolution_device(model, sample_rate)),

@@ -570,6 +570,9 @@ pub enum Action {
     DeviceParams(DeviceId, Vec<(usize, f32)>),
     /// Set parameters of an effect device in an undo step of its own with this label.
     EditDevice(DeviceId, &'static str, Vec<(usize, f32)>),
+    /// Set parameters of an effect device while the user draws over them: the whole drag is one
+    /// undo step with this label, also if each step changes other parameters.
+    DrawDevice(DeviceId, &'static str, Vec<(usize, f32)>),
     /// Add a point to an EQ at a frequency in Hz and a gain in dB.
     AddEqPoint(DeviceId, f32, f32),
     /// Listen to a point of an EQ (from 0), or to the full sound.
@@ -1476,6 +1479,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::DeviceParams(id, changes) => controller.set_device_params(id, &changes)?,
         Action::EditDevice(id, label, changes) => controller.edit_device(id, label, &changes)?,
+        Action::DrawDevice(id, label, changes) => controller.draw_device(id, label, &changes)?,
         Action::AddEqPoint(id, hz, gain) => {
             controller.add_eq_point(id, hz, gain)?;
         }

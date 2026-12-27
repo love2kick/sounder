@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.vocoder",
+    name: "Wide choir",
+    state: Some("QmFuZHMgPSAyCldpZHRoID0gMC42CkF0dGFjayA9IDAuMDIKUmVsZWFzZSA9IDAuMzUKU3ByZWFkID0gMC44Cg=="),
+)

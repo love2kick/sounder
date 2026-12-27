@@ -913,6 +913,16 @@ and panics. `assets/macos/Info.plist` declares the file type.
   and `time_shaper::Curves` have the formulas of the engine for the pictures.
 - The variation of beat repeat has its own row of random values, so the row of the chance stays. The gate of an old grid cuts a repeat
   hard, as before; with triplets or another length the cut fades in 2 ms. The filter of the repeats is the `LineFilter` of the filter delay.
+- The vocoder (phase 177) has its filters in groups of 8 bands (`filter::lanes`), so the compiler uses vector instructions. The samples
+  are the ones of the old filters. While a frequency moves, `vocoder::tuning` calculates one group in each frame with a fast tangent,
+  and the exact values after the movement: a movement has no peak of the CPU load. A change of the gain or of the width alone needs no
+  tangent. A mono carrier runs one side only.
+- The gains of the vocoder are 32 points with fixed places between "Low" and "High". A band has the mean of the points that are nearest to it
+  (`vocoder::band_gains_db`), so the drawn form stays with another number of bands. The carrier, the number of bands and the type of the consonants
+  change while the wet sound is off (`Switch`). The envelopes go over to the new bands.
+- The `parts` of a `TracePoint` (`SoundParts`) are the grains of a grain delay or the levels of the bands of a vocoder (`BankLevels`: one byte in
+  steps of 0.5 dB for each level), so a point does not get larger.
+- `Controller::draw_device` is one undo step for a drag that changes other parameters in each step.
 - The dither of the redux has its own seed, apart from the jitter: it does not move the hold clock. `redux::picture` runs the
   real device on a sine for the picture of the steps.
 - `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
@@ -2227,6 +2237,11 @@ the test program `sounder-plugin-host`.
 - Version 49 (phase 185) adds `bipolar` to a target of a modulator: one or both directions. The file has it only for a target with
   its own polarity. `migrate` changes nothing: a target of an older file takes the polarity of its modulator, with the same samples.
   A version 48 build cannot open a version 49 file.
+- Version 50 (phase 177) adds 39 values to a `Vocoder` after the 9 old ones: the formant shift, the spread, the consonants (level, type,
+  frequency), the gate, the freeze and the 32 points of the band gains. A vocoder of an older file gets the defaults, with the same
+  samples. The carrier and the number of bands now change in a fade, and the filters follow "Low" and "High" in another way: `migrate`
+  marks a vocoder of an older file in which something moves one of these four values with `old_ranges`, and it keeps its samples
+  (`old_jumps`). A version 49 build cannot open a version 50 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2385,6 +2400,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/filter_delay_panel.rs`, `filter_delay_panel/{lines,filter}.rs` | The panel of the filter delay with the repeats of its lines and their filters |
 | `src/gui/repeat_panel.rs`, `repeat_panel/{time,filter}.rs` | The panel of beat repeat with its repeats over the interval, the chance and the filter |
 | `src/gui/shaper_panel.rs`, `shaper_panel/{curve,points,sound}.rs` | The panel of the time shaper with the time curve, the volume curve, their points and the sound of the last bars |
+| `src/gui/vocoder_panel.rs`, `vocoder_panel/{sources,bands}.rs` | The panel of the vocoder with the card of the modulator and the carrier, and the picture of the bands |
 | `src/gui/time_grid.rs` | The time grid and the lanes of the three delays |
 | `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
 | `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
@@ -2515,12 +2531,12 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/ensemble.rs`, `ensemble/voices.rs` | Chorus, ensemble and vibrato, and their voices |
 | `crates/sounder-dsp/src/effects/phaser.rs`, `phaser/response.rs` | Phaser and flanger, tempo sync, and the curve for the pictures |
 | `crates/sounder-dsp/src/effects/side_lfo.rs`, `drawn_shape.rs`, `swap.rs` | Common parts of the LFO effects: the LFO of both sides, the shape from points, the fade to a new part |
-| `crates/sounder-model/src/project_file/old_jumps.rs` | The migration to version 45 |
+| `crates/sounder-model/src/project_file/old_jumps.rs` | The migrations to the versions 45 and 50 |
 | `crates/sounder-dsp/src/effects/time_shaper.rs`, `time_shaper/{curve,reader,tape,volume,drawing}.rs` | Time shaper: reads the last one or two bars along a position curve. The rules of the curves, the pattern in the song, the buffer, the volume curve, and the curves for the pictures |
 | `crates/sounder-dsp/src/effects/beat_repeat.rs`, `beat_repeat/plan.rs` | Beat repeat on the transport grid, and its repeats for the picture |
 | `crates/sounder-dsp/src/effects/grain_delay.rs`, `grain_delay/response.rs` | Grain delay with up to 8 grains (spray, pitch, reverse, spread), and the repeats for the pictures |
 | `crates/sounder-dsp/src/effects/filter_delay.rs`, `filter_delay/{filter,response}.rs` | Three delay lines with four filter types, their filter, and the repeats and curves for the pictures |
-| `crates/sounder-dsp/src/effects/vocoder.rs` | Vocoder with fourth-order bands and a side-chain carrier |
+| `crates/sounder-dsp/src/effects/vocoder.rs`, `vocoder/{params,bank,tuning,sources,voice}.rs` | Vocoder with fourth-order bands: the parameters and the rules of the bands, the filters and envelopes, their coefficients, the own carriers, and the gate, the freeze and the consonants |
 | `crates/sounder-dsp/src/effects/tools.rs` | Spectrum analyzer and tuner (the signal passes unchanged) |
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |

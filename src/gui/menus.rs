@@ -794,23 +794,7 @@ pub fn device_menu(
         && (device.kind != DeviceKind::Plugin || controller.plugin_takes_sidechain(id))
     {
         ui.menu_button("Side-chain", |ui| {
-            let own = match target {
-                ChannelTarget::Track(track) => Some(track),
-                _ => None,
-            };
-            source_items(
-                ui,
-                controller,
-                own,
-                device.sidechain.map(|s| (s.track, s.tap)),
-                |pick| {
-                    Action::Routing(RoutingAction::Sidechain(
-                        id,
-                        pick.map(|(track, tap)| sounder_model::Sidechain { track, tap }),
-                    ))
-                },
-                actions,
-            );
+            sidechain_items(ui, controller, target, device, actions);
         });
     }
     plugin_window_item(ui, controller, Owner::Device(id), actions);
@@ -1084,6 +1068,34 @@ pub(super) fn audio_input_items(
         .response
         .hint("The channels of the audio input device that a recording of this track takes");
     }
+}
+
+/// Show the source tracks for the side-chain of a device in the channel `target`.
+pub fn sidechain_items(
+    ui: &mut Ui,
+    controller: &Controller,
+    target: ChannelTarget,
+    device: &sounder_model::DeviceModel,
+    actions: &mut Vec<Action>,
+) {
+    let own = match target {
+        ChannelTarget::Track(track) => Some(track),
+        _ => None,
+    };
+    let id = device.id;
+    source_items(
+        ui,
+        controller,
+        own,
+        device.sidechain.map(|s| (s.track, s.tap)),
+        |pick| {
+            Action::Routing(RoutingAction::Sidechain(
+                id,
+                pick.map(|(track, tap)| sounder_model::Sidechain { track, tap }),
+            ))
+        },
+        actions,
+    );
 }
 
 /// Show the source tracks for an audio input or a side-chain: "Off", then a

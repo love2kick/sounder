@@ -257,6 +257,15 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-effects-vocoder",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        vocoder,
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-saturator",
         Song::Neon,
         SYNTH,
@@ -524,6 +533,32 @@ fn level_panel(
     load_preset(harness, Owner::Device(id.unwrap()), preset);
     show_channel(harness, channel);
     play_from(harness, 57, 6.0);
+    view_area(harness)
+}
+
+/// Show a vocoder on the drums with a synth as its carrier and with drawn gains.
+fn vocoder(harness: &mut Window) -> Rect {
+    use sounder_dsp::effects::vocoder::{BANDS, CONSONANTS, FIRST_GAIN, FORMANT, GAIN_POINTS};
+
+    let channel = ChannelTarget::Track(track(harness, "Drum bus"));
+    level_panel(harness, channel, DeviceKind::Vocoder, "Clear words");
+    let device = controller(harness).project().devices(channel).unwrap()[0].id;
+    let source = sounder_model::Sidechain {
+        track: track(harness, "Hook"),
+        tap: sounder_model::Tap::PostFx,
+    };
+    let mut changes = vec![(BANDS, 2.0), (FORMANT, 5.0), (CONSONANTS, 0.6)];
+    changes.extend((0..GAIN_POINTS).map(|n| {
+        let place = n as f32 / GAIN_POINTS as f32;
+        (
+            FIRST_GAIN + n,
+            6.0 * (place * 9.0).sin() - 8.0 * (1.0 - place),
+        )
+    }));
+    let c = controller_mut(harness);
+    c.set_sidechain(device, Some(source)).unwrap();
+    c.edit_device(device, "Edit", &changes).unwrap();
+    play_from(harness, 83, 6.0);
     view_area(harness)
 }
 

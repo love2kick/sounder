@@ -121,6 +121,7 @@ mod track_name;
 mod transfer_picture;
 mod transport;
 mod ui_driver;
+mod vocoder_panel;
 mod wake_watch;
 mod warp_view;
 mod wave_editor;

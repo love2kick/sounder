@@ -355,7 +355,8 @@ pub struct DeviceModel {
     /// versions 1 to 43. `migrate` sets it for a device whose parameter a modulator, a
     /// MIDI controller or a computer key moves: all move a value as a part of its range.
     /// A chorus, a phaser and an auto pan of the versions 1 to 44 whose mode, stages or shape
-    /// something moves have it too: these jump and do not fade.
+    /// something moves have it too: these jump and do not fade. The same is true for a vocoder of
+    /// the versions 1 to 49 whose carrier, number of bands or range something moves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub old_ranges: bool,
 }

@@ -539,6 +539,26 @@ impl Controller {
         Ok(())
     }
 
+    /// Change parameters of a device while the user draws over them. The steps of one drag are one
+    /// undo step with the name `label`, also if each step changes other parameters.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the device or a parameter does not exist.
+    pub fn draw_device(
+        &mut self,
+        id: DeviceId,
+        label: &str,
+        changes: &[(usize, f32)],
+    ) -> Result<(), String> {
+        self.check_device(id)?;
+        self.checkpoint(label, Some(&format!("draw {id} {label}")));
+        for &(index, value) in changes {
+            self.apply_device_param(id, index, value)?;
+        }
+        Ok(())
+    }
+
     /// Give a copy of the project with parameter `index` of device `id` at
     /// `value`, as [`Self::set_device_param`] sets it, and the clamped value.
     /// The project and the engine do not change.

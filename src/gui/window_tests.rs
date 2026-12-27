@@ -91,6 +91,7 @@ mod system_events;
 mod try_sample;
 mod try_sound;
 mod value_texts;
+mod vocoder_panel;
 mod warp_quality;
 mod workflow;
 

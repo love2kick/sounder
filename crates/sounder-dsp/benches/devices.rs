@@ -351,7 +351,7 @@ fn devices(c: &mut Criterion) {
 
     // The effects of phase 31, each with its default values. Beat repeat
     // runs with a playing transport, so it records and repeats.
-    let new_effects: [(&str, Box<dyn Device>); 30] = [
+    let new_effects: [(&str, Box<dyn Device>); 31] = [
         (
             "limiter",
             Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
@@ -526,6 +526,20 @@ fn devices(c: &mut Criterion) {
             let mut params = defaults(&vocoder::PARAMS);
             params[vocoder::CARRIER] = 1.0;
             params[vocoder::BANDS] = 3.0;
+            Box::new(Vocoder::new(RATE, &params))
+        }),
+        ("vocoder 32 bands with all functions", {
+            let mut params = defaults(&vocoder::PARAMS);
+            for (index, value) in [
+                (vocoder::CARRIER, 1.0),
+                (vocoder::BANDS, 3.0),
+                (vocoder::FORMANT, 5.0),
+                (vocoder::SPREAD, 1.0),
+                (vocoder::CONSONANTS, 1.0),
+                (vocoder::GATE, -40.0),
+            ] {
+                params[index] = value;
+            }
             Box::new(Vocoder::new(RATE, &params))
         }),
     ];

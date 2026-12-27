@@ -98,7 +98,7 @@ fn the_trace_has_the_grains_that_play() {
         run(&mut d, noise(512, 0.5));
         let point = d.take_trace(512.0 / RATE).unwrap();
         assert!(point.level > -60.0 || seen.len() < 200, "{}", point.level);
-        let grains: Vec<Grain> = point.grains.into_iter().flatten().collect();
+        let grains: Vec<Grain> = point.grains().into_iter().flatten().collect();
         assert_eq!(grains.len(), 8);
         seen.extend(grains);
     }
@@ -130,7 +130,7 @@ fn the_grains_of_the_trace_are_the_sound() {
     d.set_traced(true);
     let input = |n: f32| 0.5 * (TAU * 100.0 * n / RATE).sin();
     for n in 0..30_000 {
-        let grains = d.take_trace(0.0).unwrap().grains;
+        let grains = d.take_trace(0.0).unwrap().grains();
         let x = input(n as f32);
         let out = d.process(x, x);
         if n < 24_000 || n % 97 != 0 {

@@ -1088,6 +1088,10 @@ pub(crate) fn device_box(
         super::shaper_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if device.kind == sounder_engine::DeviceKind::Vocoder {
+        super::vocoder_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if super::lfo_panel::has_panel(device.kind) {
         super::lfo_panel::show(ui, controller, device, false, actions);
         return;

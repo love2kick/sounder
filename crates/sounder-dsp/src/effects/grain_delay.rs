@@ -17,7 +17,7 @@ use crate::device::Device;
 use crate::effects::echo::SYNC_STEPS;
 use crate::pan::constant_power_pan;
 use crate::param::{ParamInfo, Unit};
-use crate::trace::{Grain, TRACE_GRAINS, TracePoint};
+use crate::trace::{Grain, SoundParts, TRACE_GRAINS, TracePoint};
 
 mod response;
 
@@ -321,7 +321,7 @@ impl Device for GrainDelay {
         Some(TracePoint {
             seconds,
             level: level_db(peak),
-            grains: self.grains(),
+            parts: SoundParts::Grains(self.grains()),
             ..TracePoint::SILENCE
         })
     }

@@ -126,7 +126,7 @@ impl Panel<'_> {
     /// Give the grains that play a sound now.
     fn grains(&self) -> impl Iterator<Item = Grain> {
         let now = self.now.filter(|point| point.level > SILENT_DB);
-        now.into_iter().flat_map(|point| point.grains).flatten()
+        now.into_iter().flat_map(|point| point.grains()).flatten()
     }
 
     /// Show the note value, the numbers of grains and Large.

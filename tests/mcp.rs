@@ -1657,8 +1657,8 @@ async fn an_agent_puts_candidates_aside() {
     client.cancel().await.unwrap();
 }
 
-/// An agent sets the new values of the grain delay, the filter delay, beat repeat and the time
-/// shaper by their names, and hears them.
+/// An agent sets the new values of the grain delay, the filter delay, beat repeat, the time
+/// shaper and the vocoder by their names, and hears them.
 #[tokio::test]
 async fn an_agent_sets_the_values_of_the_delays_and_the_time_effects() {
     let home = home("grain_and_filter_delay");
@@ -1675,6 +1675,18 @@ async fn an_agent_sets_the_values_of_the_delays_and_the_time_effects() {
     };
     for (key, changes) in [
         (
+            "effect:vocoder",
+            &[
+                ("Carrier", "Noise"),
+                ("Bands", "32"),
+                ("Formant", "7 st"),
+                ("Consonants", "50 %"),
+                ("Consonant type", "Voice"),
+                ("Band gain 3", "-36 dB"),
+                ("Gain", "36 dB"),
+            ][..],
+        ),
+        (
             "effect:beatrepeat",
             &[
                 ("Triplet", "On"),
@@ -1683,7 +1695,7 @@ async fn an_agent_sets_the_values_of_the_delays_and_the_time_effects() {
                 ("Filter freq", "1000 Hz"),
                 ("Filter Q", "2"),
                 ("Mode", "Gate"),
-            ][..],
+            ],
         ),
         (
             "effect:timeshaper",

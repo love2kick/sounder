@@ -164,6 +164,9 @@
 //!     shaper: the lines and the repeats of the drawn curve, and a volume curve after the 40 old
 //!     values. The sound is the same by default.
 //! 49. A target of a modulator can have its own polarity (`bipolar`).
+//! 50. Vocoder: the formant shift, the spread, the consonants, the gate, the freeze and the 32
+//!     points of the band gains after the 9 old values, with the same sound by default. A vocoder
+//!     whose carrier, number of bands or range something moves keeps its old jumps (`old_ranges`).
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -205,7 +208,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 49;
+pub const FORMAT_VERSION: u32 = 50;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1181,7 +1184,10 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
         keep_old_ranges(file, DeviceKind::AutoFilter, &[FILTER_TYPE]);
     }
     if file.version < 45 {
-        old_jumps::keep_old_jumps(file);
+        old_jumps::keep_old_jumps(file, &old_jumps::JUMPS_44);
+    }
+    if file.version < 50 {
+        old_jumps::keep_old_jumps(file, &old_jumps::JUMPS_49);
     }
     file.version = FORMAT_VERSION;
     Ok(())
@@ -2912,9 +2918,17 @@ mod tests {
         );
     }
 
+    /// Version 50 adds 39 values to the vocoder: a vocoder of version 49 keeps its values and its
+    /// automation.
+    #[test]
+    fn the_vocoder_of_version_49_keeps_its_values_and_controls() {
+        let values = [2.0, 3.0, 90.0, 9_000.0, 0.3, 0.01, 0.2, 6.0, 0.5];
+        assert_short_devices_stay(49, [(DeviceKind::Vocoder, &values)]);
+    }
+
     /// Check that a file of `version` keeps devices with less values than now, and the
     /// automation of their last value.
-    fn assert_short_devices_stay(version: u32, devices: [(DeviceKind, &[f32]); 2]) {
+    fn assert_short_devices_stay<const N: usize>(version: u32, devices: [(DeviceKind, &[f32]); N]) {
         use crate::automation::AutomationLane;
         let mut project = Project::new();
         let ids = devices.map(|(kind, params)| {

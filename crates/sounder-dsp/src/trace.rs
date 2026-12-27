@@ -10,6 +10,9 @@
 use crate::effects::FLOOR_DB;
 use crate::pan::constant_power_pan;
 
+mod bank;
+pub use bank::{BANK_BANDS, BankLevels, SmallLevel};
+
 /// The number of bands of a [`TracePoint`]: the bands of the multiband compressor.
 pub const TRACE_BANDS: usize = 3;
 
@@ -161,6 +164,27 @@ pub enum Playback {
     Repeat(RepeatState),
 }
 
+/// The parts of the sound of a device with many parts. Only one kind of device has each of them,
+/// so they share their room in a point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SoundParts {
+    /// A device without such parts.
+    None,
+    /// The grains of a grain delay at the end of the time.
+    Grains([Option<Grain>; TRACE_GRAINS]),
+    /// The levels of the bands of a vocoder.
+    Bank(BankLevels),
+}
+
+impl SoundParts {
+    fn join(&mut self, next: Self) {
+        match (self, next) {
+            (Self::Bank(bank), Self::Bank(next)) => bank.join(next),
+            (parts, next) => *parts = next,
+        }
+    }
+}
+
 /// The levels of a dynamics device, the movement of a filter or an LFO effect, or the grains of a
 /// grain delay, over a short time.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -172,7 +196,8 @@ pub struct TracePoint {
     /// The largest gain reduction in dB: 0 or less.
     pub reduction: f32,
     /// The highest level in dB after the cut of a limiter or a clipper: `level`
-    /// is the same sound before the cut. Other devices leave it silent.
+    /// is the same sound before the cut. For a vocoder it is the level of the carrier, and
+    /// `level` the one of the modulator. Other devices leave it silent.
     pub output: f32,
     /// The most open state of a gate. Other devices leave it closed.
     pub gate: GateState,
@@ -181,8 +206,8 @@ pub struct TracePoint {
     pub bands: [BandLevel; TRACE_BANDS],
     /// The movement at the end of the time. A device without an LFO and a filter has none.
     pub movement: Movement,
-    /// The grains at the end of the time. Only a grain delay has them.
-    pub grains: [Option<Grain>; TRACE_GRAINS],
+    /// The grains of a grain delay, or the bands of a vocoder.
+    pub parts: SoundParts,
     /// What a time shaper or a beat repeat plays at the end of the time.
     pub playback: Playback,
 }
@@ -197,9 +222,17 @@ impl TracePoint {
         gate: GateState::Closed,
         bands: [BandLevel::SILENCE; TRACE_BANDS],
         movement: Movement::NONE,
-        grains: [None; TRACE_GRAINS],
+        parts: SoundParts::None,
         playback: Playback::Input,
     };
+
+    /// Give the grains at the end of the time. Only a grain delay has them.
+    pub fn grains(&self) -> [Option<Grain>; TRACE_GRAINS] {
+        match self.parts {
+            SoundParts::Grains(grains) => grains,
+            _ => [None; TRACE_GRAINS],
+        }
+    }
 
     /// Add the time after this point to it.
     pub fn join(&mut self, next: Self) {
@@ -212,7 +245,7 @@ impl TracePoint {
             band.join(next);
         }
         self.movement = next.movement;
-        self.grains = next.grains;
+        self.parts.join(next.parts);
         self.playback = next.playback;
     }
 }
@@ -260,14 +293,16 @@ mod tests {
             pan: 0.0,
         };
         let mut next = point(0.1, -40.0, 0.0);
-        next.grains[2] = Some(grain);
+        let mut grains = [None; TRACE_GRAINS];
+        grains[2] = Some(grain);
+        next.parts = SoundParts::Grains(grains);
         next.playback = Playback::Read(ReadHead {
             place: 0.5,
             back: 0.25,
         });
         joined.join(next);
         assert_eq!(joined.playback, next.playback);
-        assert_eq!(joined.grains, next.grains);
+        assert_eq!(joined.grains(), grains);
         assert!((grain.level() - 0.5).abs() < 1e-6);
         assert_eq!((grain.semitones(), grain.is_reversed()), (12.0, true));
         assert_eq!(grain.sides(), [1.0; 2]);

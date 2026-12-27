@@ -637,7 +637,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::FilterDelay => {
             "Three echoes on a time grid, each with its own filter, feedback, pan and level"
         }
-        DeviceKind::Vocoder => "The input shapes a side-chain carrier or noise",
+        DeviceKind::Vocoder => {
+            "A voice lets another track, noise or a saw speak: up to 32 bands that you draw, formant shift, consonants and freeze"
+        }
         DeviceKind::Spectrum => "Shows the spectrum of the signal",
         DeviceKind::Tuner => "Shows the note and the cents of the signal",
         DeviceKind::Loudness => "Shows the loudness (LUFS), the range and the true peak",

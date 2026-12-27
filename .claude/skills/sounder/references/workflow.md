@@ -229,6 +229,10 @@ written here.
 - A time shaper (`effect:timeshaper`): `Pattern`, `Length`, `Change`, `Gate`, `Gate width`, `Smooth`, `Mix`. For an own curve set `Pattern` `Drawn`,
   `Points`, and `Point 1 time`, `Point 1 back` (how far back, as a part of the pattern), `Point 1 line` (`Corners`, `Smooth`, `Steps`) and so on, and `Repeats`.
   For a pump set `Volume curve` `On`, `Volume repeats` (`x4` is each beat of a bar), `Volume points`, and `Volume point 1 time`, `Volume point 1 level`.
+- A vocoder (`effect:vocoder`) goes on the track with the voice (the modulator). `Carrier` `Side-chain` needs a source: `sidechain dN <synth track> post`, else
+  the output is silent. Mute the synth track: with `post` the vocoder still gets it. `Noise` and `Pitch` need no source. For clear words set `Bands` `32`, `Width` `35 %`,
+  `Consonants` `60 %`, `Consonant type` `Voice`. `Formant` (-24 to 24 st) makes the voice smaller or larger. `Band gain 1` to `Band gain 32` go from `Low` to `High`
+  with each number of bands (`-36 dB` is silence). Also `Spread`, `Gate`, `Freeze`.
 - A redux (`effect:redux`): `Bits`, `Rate`, `Jitter` and `Mix`. `High cut before` at half of `Rate` stops the sound that folds back,
   `High cut after` rounds the steps (`20 kHz` is off). `Dither` `100 %` makes quiet parts soft in place of harsh.
 - A multiband compressor (`effect:multiband`): 3 bands with `Low split` and `High split`. Each band has, for example, `Mid threshold`, `Mid ratio`

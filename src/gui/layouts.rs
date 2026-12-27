@@ -20,12 +20,6 @@ const OVERDRIVE: Layout = &[
     ("Output", &["Output", "Mix"]),
 ];
 
-const VOCODER: Layout = &[
-    ("Carrier", &["Carrier", "Bands", "Low", "High", "Width"]),
-    ("Envelope", &["Attack", "Release"]),
-    ("Output", &["Gain", "Mix"]),
-];
-
 const SPECTRUM: Layout = &[];
 
 const TUNER: Layout = &[("", &["Reference"])];
@@ -130,18 +124,18 @@ const RACK: Layout = &[
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
 /// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
 /// redux, the filter, the auto filter, the chorus, the phaser, the auto pan, the reverbs, the
-/// delay, the grain delay, the filter delay, the beat repeat and the time shaper, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// delay, the grain delay, the filter delay, the beat repeat, the time shaper and the vocoder, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
 /// [`super::filter_panel`], [`super::lfo_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`],
 /// [`super::grain_panel`], [`super::filter_delay_panel`],
-/// [`super::repeat_panel`], [`super::shaper_panel`]).
+/// [`super::repeat_panel`], [`super::shaper_panel`],
+/// [`super::vocoder_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Utility => UTILITY,
         DeviceKind::Overdrive => OVERDRIVE,
-        DeviceKind::Vocoder => VOCODER,
         DeviceKind::Spectrum => SPECTRUM,
         DeviceKind::Tuner => TUNER,
         DeviceKind::Loudness => LOUDNESS,
@@ -179,6 +173,7 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::FilterDelay
         | DeviceKind::BeatRepeat
         | DeviceKind::TimeShaper
+        | DeviceKind::Vocoder
         | DeviceKind::Plugin => return None,
     })
 }

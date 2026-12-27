@@ -14,6 +14,7 @@ use crate::silence::is_silent;
 
 mod blend;
 pub mod kind;
+pub(crate) mod lanes;
 mod more;
 pub(crate) use blend::{Gliding, near};
 pub use kind::{FILTER_TYPES, FilterKind, FilterUnit};
@@ -159,6 +160,7 @@ impl SvfCoefficients {
     }
 
     /// Make the coefficients for the warped cutoff `g` and the damping `k`.
+    #[inline]
     fn from_g(g: f32, k: f32) -> Self {
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;

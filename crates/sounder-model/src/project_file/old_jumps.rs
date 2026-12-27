@@ -1,29 +1,36 @@
-//! The migration to version 45: a chorus, a phaser or an auto pan whose mode, stages or
-//! shape something moves keeps its jumps.
+//! The migrations to the versions 45 and 50: a chorus, a phaser, an auto pan or a vocoder
+//! whose steps something moves keeps its jumps.
 
 use super::{ProjectFile, controlled_parameters, visit_file_devices};
 use crate::automation::{AutomationLane, AutomationTarget};
 use crate::device::{DeviceId, DeviceKind};
 use crate::rack::{MacroTarget, RackModel};
 
+/// The parameters of a kind of device whose moves the new version plays in another way.
+pub(super) type Jumps = (DeviceKind, &'static [usize]);
+
 /// The steps that jumped before version 45: the mode of the chorus, the mode and the stages of
 /// the phaser, the shape of the auto pan.
-const JUMPS: [(DeviceKind, &[usize]); 3] = [
+pub(super) const JUMPS_44: [Jumps; 3] = [
     (DeviceKind::Chorus, &[0]),
     (DeviceKind::Phaser, &[0, 6]),
     (DeviceKind::AutoPan, &[1]),
 ];
 
-/// Mark each device whose step something moves: a new device fades, so the
+/// The values that a vocoder before version 50 took in another way: the carrier and the number of
+/// bands jumped, and the lowest and the highest frequency moved the filters in each frame.
+pub(super) const JUMPS_49: [Jumps; 1] = [(DeviceKind::Vocoder, &[0, 1, 2, 3])];
+
+/// Mark each device of `jumps` whose value something moves: a new device fades, so the
 /// samples of the song would change.
-pub(super) fn keep_old_jumps(file: &mut ProjectFile) {
+pub(super) fn keep_old_jumps(file: &mut ProjectFile, jumps: &[Jumps]) {
     let mut moved = controlled_parameters(file);
     moved.extend(automated_parameters(file));
     visit_file_devices(file, &mut |device| {
         moved.extend(device.rack.iter().flat_map(|rack| macro_parameters(rack)));
     });
     visit_file_devices(file, &mut |device| {
-        if let Some((_, steps)) = JUMPS.iter().find(|(kind, _)| *kind == device.kind) {
+        if let Some((_, steps)) = jumps.iter().find(|(kind, _)| *kind == device.kind) {
             device.old_ranges = moved
                 .iter()
                 .any(|(id, index)| *id == device.id && steps.contains(index));
@@ -72,16 +79,19 @@ mod tests {
     use crate::project::{ChannelTarget, Project};
     use crate::rack::{MacroMap, RackChain};
 
-    /// A device of a version 44 file keeps its values. Each kind of control of a step sets
+    /// A device of an older file keeps its values. Each kind of control of a step sets
     /// the mark, a control of another value does not.
     #[test]
-    fn the_lfo_effects_of_version_44_keep_their_values_and_jumps() {
+    fn the_devices_of_older_files_keep_their_values_and_jumps() {
         let master = ChannelTarget::Master;
-        for (kind, step, other, count) in [
-            (DeviceKind::Chorus, 0, 1, 7),
-            (DeviceKind::Phaser, 0, 1, 9),
-            (DeviceKind::Phaser, 6, 7, 9),
-            (DeviceKind::AutoPan, 1, 0, 6),
+        for (version, kind, step, other, count) in [
+            (44, DeviceKind::Chorus, 0, 1, 7),
+            (44, DeviceKind::Phaser, 0, 1, 9),
+            (44, DeviceKind::Phaser, 6, 7, 9),
+            (44, DeviceKind::AutoPan, 1, 0, 6),
+            (49, DeviceKind::Vocoder, 0, 4, 9),
+            (49, DeviceKind::Vocoder, 1, 7, 9),
+            (49, DeviceKind::Vocoder, 3, 8, 9),
         ] {
             let mut project = Project::new();
             let values = vec![1.0; count];
@@ -137,7 +147,10 @@ mod tests {
                 }));
                 file.master_devices.push(outer);
                 let text = file.to_text().unwrap();
-                let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 44");
+                let earlier = text.replace(
+                    &format!("version: {FORMAT_VERSION}"),
+                    &format!("version: {version}"),
+                );
                 assert_ne!(earlier, text);
                 for (text, is_kept) in [(&text, false), (&earlier, index == step)] {
                     let mut read = ProjectFile::from_text(text).unwrap();

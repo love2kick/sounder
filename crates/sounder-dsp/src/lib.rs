@@ -89,8 +89,8 @@ pub use smoothed::{SmoothedValue, Switch};
 pub use synth::Synth;
 pub use synth2::Synth2;
 pub use trace::{
-    BandLevel, GateState, Grain, Movement, Playback, ReadHead, RepeatState, RunningRepeat,
-    TRACE_BANDS, TRACE_GRAINS, TracePoint,
+    BANK_BANDS, BandLevel, BankLevels, GateState, Grain, Movement, Playback, ReadHead, RepeatState,
+    RunningRepeat, SmallLevel, SoundParts, TRACE_BANDS, TRACE_GRAINS, TracePoint,
 };
 pub use transport::TransportInfo;
 pub use warp::stretch;

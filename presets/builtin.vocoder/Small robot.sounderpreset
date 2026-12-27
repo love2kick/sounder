@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.vocoder",
+    name: "Small robot",
+    state: Some("Q2FycmllciA9IDIKRm9ybWFudCA9IDYKUmVsZWFzZSA9IDAuMDUKQ29uc29uYW50cyA9IDAuNAo="),
+)

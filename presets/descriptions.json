@@ -2754,6 +2754,18 @@
       "velocity"
     ]
   },
+  "builtin.vocoder/Bright whisper": {
+    "description": "A whisper: noise as the carrier with 32 bands. The drawn gains cut the low bands and raise the high ones.",
+    "tags": [
+      "vocoder"
+    ]
+  },
+  "builtin.vocoder/Clear words": {
+    "description": "Easy to understand: 32 narrow, fast bands, and s, t and f come from the voice itself. A gate keeps the room noise out. Needs a side-chain source.",
+    "tags": [
+      "vocoder"
+    ]
+  },
   "builtin.vocoder/Fine 32": {
     "description": "Vocoder: Bands 32, Width 30 %.",
     "tags": [
@@ -2768,6 +2780,18 @@
   },
   "builtin.vocoder/Robot noise": {
     "description": "Vocoder: Carrier Noise, Bands 8.",
+    "tags": [
+      "vocoder"
+    ]
+  },
+  "builtin.vocoder/Small robot": {
+    "description": "A robot with a small mouth: a saw at the pitch of the voice, the formants 6 semitones up, noise for the consonants.",
+    "tags": [
+      "vocoder"
+    ]
+  },
+  "builtin.vocoder/Wide choir": {
+    "description": "Slow, soft bands on both sides for chords of a pad. Needs a side-chain source.",
     "tags": [
       "vocoder"
     ]

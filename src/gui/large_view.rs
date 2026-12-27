@@ -14,7 +14,7 @@ use super::info::Hint;
 use super::{
     compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel,
     filter_delay_panel, filter_panel, grain_panel, level_panel, lfo_panel, multiband_panel,
-    redux_panel, repeat_panel, reverb_panel, saturator_panel, shaper_panel,
+    redux_panel, repeat_panel, reverb_panel, saturator_panel, shaper_panel, vocoder_panel,
 };
 use crate::controller::Controller;
 
@@ -44,6 +44,7 @@ fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
         DeviceKind::FilterDelay => ([1000.0, 460.0], [filter_delay_panel::WIDTH + 10.0, 320.0]),
         DeviceKind::BeatRepeat => ([1000.0, 440.0], [repeat_panel::WIDTH + 10.0, 300.0]),
         DeviceKind::TimeShaper => ([1000.0, 440.0], [shaper_panel::WIDTH + 10.0, 300.0]),
+        DeviceKind::Vocoder => ([1000.0, 460.0], [vocoder_panel::WIDTH + 10.0, 320.0]),
         DeviceKind::Delay => ([900.0, 520.0], [delay_panel::WIDTH + 10.0, 360.0]),
         DeviceKind::Reverb => ([900.0, 520.0], [reverb_panel::WIDTH + 10.0, 360.0]),
         _ => ([900.0, 420.0], [eq_panel::WIDTH + 10.0, 300.0]),
@@ -112,8 +113,8 @@ pub fn button(ui: &mut Ui, id: DeviceId) {
 
 /// Give the device whose spectrum the large view needs: the one that opened
 /// last. The pictures of the reverbs, of a delay, of the grain delay, of the compressors, of the gate, of
-/// the limiter, of the clipper, of the saturator, of the chorus, of the auto pan and of the time
-/// shaper have no spectrum.
+/// the limiter, of the clipper, of the saturator, of the chorus, of the auto pan, of the time
+/// shaper and of the vocoder have no spectrum.
 pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
     let on = |id: &DeviceId| {
         let device = controller.project().device(*id);
@@ -128,6 +129,7 @@ pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
                     | DeviceKind::Chorus
                     | DeviceKind::AutoPan
                     | DeviceKind::TimeShaper
+                    | DeviceKind::Vocoder
             ) || compressor_panel::has_panel(kind)
                 || level_panel::has_panel(kind)
         };
@@ -197,6 +199,7 @@ pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
                 }
                 DeviceKind::BeatRepeat => repeat_panel::show(ui, controller, device, true, actions),
                 DeviceKind::TimeShaper => shaper_panel::show(ui, controller, device, true, actions),
+                DeviceKind::Vocoder => vocoder_panel::show(ui, controller, device, true, actions),
                 DeviceKind::Delay => delay_panel::show(ui, controller, device, true, actions),
                 DeviceKind::Reverb => reverb_panel::show(ui, controller, device, true, actions),
                 _ => {}
