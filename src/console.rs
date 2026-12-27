@@ -270,7 +270,7 @@ Racks (RACK is a rack device, for example `d3`, or a track with an instrument ra
   addchain <RACK>     Add a chain to a rack. A chain of an instrument rack gets a synth.
   removechain <RACK> <CHAIN>  Remove a chain (from 1) with its devices.
   chainfx <RACK> <CHAIN> <KIND>  Add a device at the end of a chain.
-  chaininst <TRACK> <CHAIN> synth|classic|sampler|none|<PLUGIN>  Set the instrument of a chain of an instrument rack. PLUGIN is a plugin ID from `plugins`.
+  chaininst <TRACK> <CHAIN> synth|classic|patch|sampler|none|<PLUGIN>  Set the instrument of a chain of an instrument rack. PLUGIN is a plugin ID from `plugins`.
   chainsample <TRACK> <CHAIN> <PATH>  Load an audio file into the sampler of a chain.
   chainzone <RACK> <CHAIN> keys|vel|sel <LOW> <HIGH>  Set a zone of a chain (0 to 127).
   chainvol <RACK> <CHAIN> <DB>  Set the volume of a chain.

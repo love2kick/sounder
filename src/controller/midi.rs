@@ -8,7 +8,6 @@ use sounder_core::midi::{ControlKind, MidiEvent};
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
     ChannelParam, Command, InstrumentKind, MidiMessage, TrackId, instrument_model_params,
-    model_params,
 };
 use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
@@ -79,7 +78,8 @@ pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
     }
 }
 
-/// Give the default instrument of a chain of an instrument rack.
+/// Give the default instrument of a chain of an instrument rack. A Sounder
+/// Patch needs an ID from the project too.
 pub fn default_chain_instrument(kind: InstrumentKind) -> sounder_model::ChainInstrument {
     sounder_model::ChainInstrument {
         kind,
@@ -90,6 +90,9 @@ pub fn default_chain_instrument(kind: InstrumentKind) -> sounder_model::ChainIns
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: (kind == InstrumentKind::Patch)
+            .then(|| Box::new(sounder_patch::factory::init_instrument())),
+        patch_samples: Vec::new(),
     }
 }
 
@@ -316,17 +319,14 @@ impl Controller {
             )),
             Some(InstrumentKind::Drums) if index < sounder_dsp::drums::PADS => Ok(()),
             Some(InstrumentKind::Drums) => Err(format!("Pad {} does not exist.", index + 1)),
-            // The samples of an instrument rack belong to its chain samplers.
+            // The samples of an instrument rack belong to its chain samplers and patches.
             Some(InstrumentKind::Rack)
                 if self
                     .project
                     .rack(sounder_model::RackOwner::Instrument(track))
                     .is_some_and(|rack| {
-                        rack.chains.iter().any(|c| {
-                            c.instrument
-                                .as_ref()
-                                .is_some_and(|i| i.sample == Some(index))
-                        })
+                        rack.chain_instruments()
+                            .any(|i| i.used_samples().any(|used| used == index))
                     }) =>
             {
                 Ok(())
@@ -604,9 +604,8 @@ impl Controller {
             }
             LearnTarget::Device(device, index) => {
                 let info = self
-                    .project
-                    .device(device)
-                    .and_then(|d| model_params(d).get(index));
+                    .device_param_list(device)
+                    .and_then(|params| params.get(index));
                 match info {
                     Some(info) => self
                         .set_device_param(device, index, learned_value(info, value))

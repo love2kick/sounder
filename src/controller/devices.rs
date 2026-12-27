@@ -492,9 +492,7 @@ impl Controller {
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
-        self.project
-            .device(id)
-            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
+        self.check_device(id)?;
         self.checkpoint("Device parameter", Some(&format!("device {id} {index}")));
         self.apply_device_param(id, index, value)
     }
@@ -510,9 +508,7 @@ impl Controller {
         id: DeviceId,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
-        self.project
-            .device(id)
-            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
+        self.check_device(id)?;
         let indices: Vec<String> = changes.iter().map(|(index, _)| index.to_string()).collect();
         let key = format!("device {id} {}", indices.join(" "));
         self.checkpoint("Device parameters", Some(&key));
@@ -535,9 +531,7 @@ impl Controller {
         label: &str,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
-        self.project
-            .device(id)
-            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
+        self.check_device(id)?;
         self.checkpoint(label, None);
         for &(index, value) in changes {
             self.apply_device_param(id, index, value)?;
@@ -570,6 +564,9 @@ impl Controller {
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
+        if let Some(result) = self.apply_chain_patch_param(id, index, value) {
+            return result;
+        }
         let value = store_device_param(&mut self.project, id, index, value)?;
         let Some(device) = self.project.device(id) else {
             return Err(format!("Device {id} is gone. Select another device."));
@@ -629,6 +626,9 @@ pub(super) fn store_device_param(
     index: usize,
     value: f32,
 ) -> Result<f32, String> {
+    if let Some(result) = super::chain_patch::store_chain_patch_param(project, id, index, value) {
+        return result;
+    }
     let device = project
         .device_mut(id)
         .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;

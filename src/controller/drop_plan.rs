@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use sounder_engine::{ChannelTarget, DeviceId, DeviceKind, InstrumentKind, TrackId};
-use sounder_model::ChainRef;
+use sounder_model::{ChainRef, RackOwner};
 use sounder_plugin::Owner;
 
 use super::browser::{InstrumentPlace, Place, place_track};
@@ -235,6 +235,7 @@ impl Controller {
             let into = match (place, owner) {
                 (Place::Replace(_), _) => String::new(),
                 (_, Owner::Instrument(track)) => format!(" into {}", self.track_name(track)),
+                (Place::RackChain(chain, _), _) => format!(" into {}", self.chain_name(chain)),
                 _ => String::new(),
             };
             return Ok(DropPlan::new(
@@ -331,6 +332,12 @@ impl Controller {
             | Place::Chain(ChannelTarget::Track(track), _)
             | Place::Replace(Owner::Instrument(track)) => track,
             Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
+                let rack = self.project.rack(RackOwner::Instrument(track));
+                if let Some(id) = rack.and_then(|rack| rack.chain_patch_id(chain)) {
+                    let slot = self.patch_drop_slot(id)? + 1;
+                    let chain = self.chain_name(ChainRef::InstrumentRack(track, chain));
+                    return Ok(load(format!("sample {slot} of {chain}")));
+                }
                 return Ok(load(
                     self.chain_name(ChainRef::InstrumentRack(track, chain)),
                 ));

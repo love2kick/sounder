@@ -13,13 +13,14 @@ use std::borrow::Cow;
 
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
-    ChannelTarget, DeviceId, InstrumentKind, idle_param, instrument_model_params, model_params,
-    param_changes_latency,
+    ChannelTarget, DeviceId, InstrumentKind, idle_param, instrument_model_params,
+    instrument_params, model_params, param_changes_latency,
 };
 use sounder_model::automation::lane;
 use sounder_model::rack::{MACROS, RackModel};
 use sounder_model::{
-    AutomationOwner, AutomationTarget, DeviceModel, InstrumentModel, LearnTarget, PluginRef,
+    AutomationOwner, AutomationTarget, ChainInstrument, DeviceModel, InstrumentModel, LearnTarget,
+    PluginRef,
 };
 
 use super::usual_params::{self, USUAL_MAX};
@@ -234,7 +235,39 @@ impl Controller {
         })
     }
 
-    /// Add the groups of the devices in the chains of `rack`.
+    /// Give the group of the Sounder Patch `id` of the rack chain `place`.
+    fn chain_patch_group(
+        &self,
+        id: DeviceId,
+        patch: &ChainInstrument,
+        place: &str,
+        has_lane: &impl Fn(AutomationTarget) -> bool,
+    ) -> AutomationGroup {
+        let infos = instrument_params(patch.kind);
+        let names = own_names(None, patch.patch.as_deref());
+        let usual = usual_marks(infos, usual_params::instrument(patch.kind), None);
+        let params = infos.iter().enumerate();
+        AutomationGroup {
+            part: ChannelPart::Device(id),
+            name: self.device_label(id),
+            place: Some(place.to_owned()),
+            params: params
+                .map(|(index, info)| {
+                    let target = AutomationTarget::Device(id, index);
+                    AutomationParam {
+                        target,
+                        name: names(index).unwrap_or(info.name.into()),
+                        section: info.group,
+                        usual: usual_at(&usual, index),
+                        scale: ValueScale::Param(info),
+                        has_lane: has_lane(target),
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// Add the groups of the patches and the devices in the chains of `rack`.
     fn chain_groups(
         &self,
         rack: &RackModel,
@@ -244,6 +277,11 @@ impl Controller {
     ) {
         for chain in &rack.chains {
             let place = format!("{place} › {}", chain.name);
+            if let Some(patch) = &chain.instrument
+                && let Some(id) = patch.id.filter(|_| patch.is_patch())
+            {
+                groups.push(self.chain_patch_group(id, patch, &place, has_lane));
+            }
             for device in &chain.devices {
                 self.device_groups(device, Some(&place), has_lane, groups);
             }
@@ -273,6 +311,17 @@ impl Controller {
                     Some(ret) => format!("Send to {}", ret.name).into(),
                     None => "Send to a removed return track".into(),
                 });
+            }
+            AutomationTarget::Device(id, index)
+                if track.is_some_and(|t| t.chain_patch(id).is_some())
+                    || original.is_some_and(|t| t.chain_patch(id).is_some()) =>
+            {
+                let live = track.and_then(|t| t.chain_patch(id));
+                let patch = live.or_else(|| original?.chain_patch(id));
+                let name = self.chain_patch_label(id);
+                let name = name.or_else(|| patch.map(ChainInstrument::name));
+                let names = own_names(None, patch.and_then(|p| p.patch.as_deref()));
+                (name.unwrap_or_default(), names(index), index)
             }
             AutomationTarget::Device(id, index) => {
                 let live = self.project.device(id);

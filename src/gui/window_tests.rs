@@ -31,6 +31,7 @@ mod automation_lanes;
 mod browser_walk;
 mod candidates;
 mod cells;
+mod chain_patch;
 mod clip_edge;
 mod clip_envelope;
 mod compressor_panel;
@@ -66,6 +67,7 @@ mod pad_lights;
 mod pad_mutes;
 mod pad_names;
 mod panel_sizes;
+mod patch_zoom;
 mod pause;
 mod pictures;
 #[cfg(windows)]

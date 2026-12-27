@@ -154,6 +154,10 @@ fn resolve(
             Some((LaneTarget::Send(index), false))
         }
         AutomationTarget::Device(id, index) => {
+            if track.chain_patch(id).is_some() {
+                let info = instrument_params(InstrumentKind::Patch).get(index);
+                return Some((LaneTarget::Device(id, index), stepped(info)?));
+            }
             let device = track.automation_device(id)?;
             // A latency change needs a new render graph: automation cannot change it.
             if param_changes_latency(device.kind, index) {
@@ -326,7 +330,11 @@ pub(crate) fn resolve_track_mod(
         AutomationTarget::Volume | AutomationTarget::Send(_) => ModScale::Gain,
         AutomationTarget::Pan => ModScale::Pan,
         AutomationTarget::Device(id, index) => {
-            ModScale::Param(*model_params(track.automation_device(id)?).get(index)?)
+            let params = match track.automation_device(id) {
+                Some(device) => model_params(device),
+                None => instrument_params(track.chain_patch(id)?.kind),
+            };
+            ModScale::Param(*params.get(index)?)
         }
         AutomationTarget::Instrument(index) => {
             ModScale::Param(*instrument_model_params(track.instrument.as_ref()?).get(index)?)

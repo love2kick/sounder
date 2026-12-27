@@ -11,7 +11,7 @@
 //! pitch, the level or the voice count do not move (see [`FIXED_WORDS`]).
 
 use sounder_dsp::param::ParamInfo;
-use sounder_engine::{TrackId, instrument_model_params};
+use sounder_engine::{DeviceId, instrument_model_params, instrument_params};
 use sounder_plugin::Owner;
 
 use super::Controller;
@@ -146,14 +146,20 @@ impl Controller {
         Ok(())
     }
 
-    /// Move the continuous parameters of the instrument of `track` by random
-    /// steps of up to `amount` (0 to 1) of their range (see [`mutation`]) in
+    /// Move the continuous parameters of the instrument of `owner` (of a track,
+    /// or a Sounder Patch in a rack chain) by random steps of up to `amount` (0 to 1) of their range (see [`mutation`]) in
     /// one undo step. Give the number of changed parameters.
     ///
     /// # Errors
     ///
-    /// Gives a message if the track has no instrument.
-    pub fn mutate(&mut self, track: TrackId, amount: f32, seed: u64) -> Result<usize, String> {
+    /// Gives a message if the track has no instrument or the chain has no patch.
+    pub fn mutate(&mut self, owner: Owner, amount: f32, seed: u64) -> Result<usize, String> {
+        let track = match owner {
+            Owner::Instrument(track) => track,
+            Owner::Device(id) | Owner::Chain(id) => {
+                return self.mutate_chain_patch(id, amount, seed);
+            }
+        };
         let instrument = self
             .project
             .track(track)
@@ -174,6 +180,19 @@ impl Controller {
         for &(index, value) in &changes {
             self.apply_instrument_param(track, index, value)?;
         }
+        Ok(changes.len())
+    }
+
+    /// Do [`Self::mutate`] with the knobs of the Sounder Patch `id` in a chain.
+    fn mutate_chain_patch(
+        &mut self,
+        id: DeviceId,
+        amount: f32,
+        seed: u64,
+    ) -> Result<usize, String> {
+        let patch = (self.project.chain_patch(id)).ok_or("No rack chain has this patch.")?;
+        let changes = mutation(instrument_params(patch.kind), &patch.params, amount, seed);
+        self.edit_device(id, "Mutate", &changes)?;
         Ok(changes.len())
     }
 }

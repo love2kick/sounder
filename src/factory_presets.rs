@@ -2119,6 +2119,8 @@ fn synth_chain(name: &str, changes: &[(&str, f32)], keys: Zone) -> RackChain {
         mods: Default::default(),
         waves: Default::default(),
         route: Default::default(),
+        patch: None,
+        patch_samples: Vec::new(),
     });
     chain
 }

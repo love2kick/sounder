@@ -1342,8 +1342,18 @@ and panics. `assets/macos/Info.plist` declares the file type.
   state by ID, a chain instrument of the same kind keeps its voices, the drum
   machine keeps its voices. `Instrument::as_any_mut` lets the graph find the
   `Rack` of an instrument.
-- Chain instruments: only the built-in synth (`InstrumentKind::CHAIN`). A
-  chain instrument has no samples, so the project file keeps it as plain data.
+- Chain instruments (`InstrumentKind::CHAIN`): the synths, the sampler, a
+  Sounder Patch or a plugin. The samples are in the samples of the rack
+  instrument: a chain sampler has one index, a patch one index for each of its
+  slots (`ChainInstrument::patch_samples`).
+- A Sounder Patch in a chain (`sounder-model/src/chain_patch.rs`) has a device
+  ID, as a chain plugin has. So `PatchOwner::Device`, `AutomationTarget::Device`,
+  `LearnTarget::Device`, `Command::SetDeviceParam` and the device meters work for
+  it with no new types. The owner of its presets is `Owner::Chain`. The engine
+  part is `sounder-engine/src/chain_patch.rs`: a value change needs no new graph,
+  and a new graph takes the voices of a patch by its ID, also after a move of the
+  chain. The track and the chain make a patch with the same function: the
+  samples are the same (`tests/chain_patch.rs`).
 
 ## Try a sound
 
@@ -2184,6 +2194,9 @@ the test program `sounder-plugin-host`.
 - Version 46 (phase 175) adds values after the old ones, which keep their index: 4 to a `GrainDelay` (number of grains, random pitch,
   reverse, spread) and 6 to a `FilterDelay` (type and quality of the filter of each line). `migrate` changes nothing: a device of
   an older file gets the defaults, with the same samples. A version 45 build cannot open a version 46 file.
+- Version 47 (phase 187a) adds the Sounder Patch to the instruments of a rack chain: the kind `Patch`, its device ID, `patch` and
+  `patch_samples`. `migrate` changes nothing: no chain of an older file has a patch. A build before version 47 reads these fields
+  without an error, the chain is silent and a save loses the patch. For this reason, a version 46 build cannot open a version 47 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2353,6 +2366,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
 | `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
+| `src/gui/patch_editor.rs`, `patch_editor/zoom.rs` | The graph of a Sounder Patch, and its camera: the place, the zoom, the zoom keys and buttons |
+| `src/gui/patch_window.rs`, `patch_samples.rs` | The large window of a patch, and the rows of its samples |
+| `src/gui/chain_patch.rs`, `src/controller/chain_patch.rs` | A Sounder Patch in a rack chain: its panel, its samples and its values |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
 | `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text and drag |
 | `crates/sounder-ui/src/wheel.rs` | The mouse wheel on knobs, sliders and graphs |

@@ -14,7 +14,7 @@ use std::path::Path;
 use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{DeviceId, DeviceKind, InstrumentKind, TrackId};
 use sounder_io::import::{ImportOptions, ImportedSource};
-use sounder_model::{ClipId, SamplerSample, TimelineContent};
+use sounder_model::SamplerSample;
 use sounder_patch::Patch;
 use sounder_patch::model::EditError;
 use sounder_plugin::Owner;
@@ -26,7 +26,8 @@ use super::Controller;
 pub enum PatchOwner {
     /// The Sounder Patch instrument of a MIDI track.
     Track(TrackId),
-    /// A Sounder Patch effect device.
+    /// A Sounder Patch effect device, or the Sounder Patch in a chain of an
+    /// instrument rack: both have a device ID.
     Device(DeviceId),
 }
 
@@ -52,12 +53,16 @@ impl Controller {
                 .filter(|i| i.kind == InstrumentKind::Patch)?
                 .patch
                 .as_deref(),
-            PatchOwner::Device(id) => self
-                .project
-                .device(id)
-                .filter(|d| d.kind == DeviceKind::Patch)?
-                .patch
-                .as_deref(),
+            PatchOwner::Device(id) => {
+                if let Some(chain) = self.project.chain_patch(id) {
+                    return chain.patch.as_deref();
+                }
+                let device = self.project.device(id);
+                device
+                    .filter(|d| d.kind == DeviceKind::Patch)?
+                    .patch
+                    .as_deref()
+            }
         }
     }
 
@@ -76,34 +81,8 @@ impl Controller {
                 .device(id)
                 .filter(|d| d.kind == DeviceKind::Patch)
                 .map(|_| PatchOwner::Device(id)),
-            Owner::Chain(_) => None,
+            Owner::Chain(id) => (self.project.chain_patch(id)).map(|_| PatchOwner::Device(id)),
         }
-    }
-
-    /// Start the load of the audio of clip `clip` (its file) into sample
-    /// `index` (from 0) of the Sounder Patch of `track`.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the clip has no audio file or the track has no Sounder Patch.
-    pub fn load_sample_from_clip(
-        &mut self,
-        track: TrackId,
-        index: usize,
-        clip: ClipId,
-    ) -> Result<(), String> {
-        let (_, timeline) = self
-            .project
-            .clip(clip)
-            .ok_or_else(|| format!("No clip {clip}."))?;
-        if !matches!(timeline.content, TimelineContent::Audio(_)) {
-            return Err(format!("Clip {clip} is not an audio clip."));
-        }
-        let file = timeline
-            .file
-            .clone()
-            .ok_or_else(|| format!("Clip {clip} has no audio file. Save the project first."))?;
-        self.load_sample(track, index, file)
     }
 
     /// Give the patch of `owner`. A Sounder Patch without a patch gives the
@@ -128,11 +107,15 @@ impl Controller {
                     .unwrap_or_else(sounder_patch::factory::init_instrument))
             }
             PatchOwner::Device(id) => {
+                if let Some(chain) = self.project.chain_patch(id) {
+                    let patch = chain.patch.as_deref().cloned();
+                    return Ok(patch.unwrap_or_else(sounder_patch::factory::init_instrument));
+                }
                 let device = self
                     .project
                     .device(id)
                     .filter(|d| d.kind == DeviceKind::Patch)
-                    .ok_or_else(|| format!("Device {id} is not a Sounder Patch effect."))?;
+                    .ok_or_else(|| format!("Device {id} is not a Sounder Patch."))?;
                 Ok(device
                     .patch
                     .as_deref()
@@ -209,6 +192,9 @@ impl Controller {
                 .track_mut(track)
                 .and_then(|t| t.instrument.as_mut())
                 .map(|i| &mut i.patch),
+            PatchOwner::Device(id) if self.project.chain_patch(id).is_some() => {
+                self.project.chain_patch_mut(id).map(|i| &mut i.patch)
+            }
             PatchOwner::Device(id) => self.project.device_mut(id).map(|d| &mut d.patch),
         };
         if let Some(slot) = slot {
@@ -258,17 +244,30 @@ impl Controller {
     }
 
     /// Give the warnings about the samples of the Granular modules of the
-    /// Sounder Patch instrument of a track (D123). Empty for other tracks.
+    /// Sounder Patch of a track, or of the patches in the chains of its rack
+    /// (D123). Empty for other tracks.
     pub fn grain_warnings(&self, track: TrackId) -> Vec<String> {
-        let Some(instrument) = self
-            .project
-            .track(track)
-            .and_then(|t| t.instrument.as_ref())
-            .filter(|i| i.kind == InstrumentKind::Patch)
-        else {
+        let model = self.project.track(track);
+        let Some(instrument) = model.and_then(|t| t.instrument.as_ref()) else {
             return Vec::new();
         };
-        let Ok(patch) = self.patch(PatchOwner::Track(track)) else {
+        if instrument.kind == InstrumentKind::Patch {
+            return self.patch_grain_warnings(PatchOwner::Track(track));
+        }
+        let mut warnings = Vec::new();
+        for chain in instrument.rack.iter().flat_map(|rack| &rack.chains) {
+            let patch = chain.instrument.as_ref().filter(|i| i.is_patch());
+            if let Some(id) = patch.and_then(|i| i.id) {
+                let found = self.patch_grain_warnings(PatchOwner::Device(id));
+                warnings.extend(found.iter().map(|text| format!("{}: {text}", chain.name)));
+            }
+        }
+        warnings
+    }
+
+    /// Give the warnings about the samples of one Sounder Patch instrument.
+    pub fn patch_grain_warnings(&self, owner: PatchOwner) -> Vec<String> {
+        let Ok(patch) = self.patch(owner) else {
             return Vec::new();
         };
         // A sample of a project that is not loaded yet comes from its file.
@@ -276,11 +275,9 @@ impl Controller {
             stream_threshold: u64::MAX,
             ..self.import_options(48_000)
         };
-        let samples: Vec<Option<SamplerSample>> = instrument
-            .samples
-            .iter()
-            .map(|sample| {
-                let sample = sample.as_ref()?;
+        let samples: Vec<Option<SamplerSample>> = (0..sounder_patch::library::SAMPLES)
+            .map(|slot| {
+                let sample = self.patch_sample(owner, slot)?;
                 if sample.buffer.frames() > 0 {
                     return Some(sample.clone());
                 }

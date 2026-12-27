@@ -170,6 +170,7 @@ impl Controller {
             .and_then(|r| r.chains.get(index))
             .ok_or("The rack chain is gone. Select another chain.")?;
         let ids: Vec<DeviceId> = chain.devices.iter().map(|d| d.id).collect();
+        let gone = chain.instrument.clone();
         self.store_plugin_states();
         self.checkpoint("Remove chain", None);
         for id in ids {
@@ -179,6 +180,7 @@ impl Controller {
         if let Some(rack) = self.project.rack_mut(owner) {
             rack.remove_chain(index);
         }
+        self.forget_chain_instrument(owner, gone);
         self.rebuild_graph();
         Ok(())
     }
@@ -236,9 +238,15 @@ impl Controller {
         kind: Option<InstrumentKind>,
     ) -> Result<(), String> {
         if kind.is_some_and(|k| !InstrumentKind::CHAIN.contains(&k)) {
-            return Err("A rack chain can have a synth, the sampler or a plugin.".into());
+            return Err(
+                "A rack chain can have a synth, a Sounder Patch, the sampler or a plugin.".into(),
+            );
         }
-        self.put_chain_instrument(track, index, kind.map(default_chain_instrument))
+        let mut instrument = kind.map(default_chain_instrument);
+        if let Some(patch) = instrument.as_mut().filter(|i| i.is_patch()) {
+            patch.id = Some(self.project.new_device_id());
+        }
+        self.put_chain_instrument(track, index, instrument)
     }
 
     /// Put the instrument plugin `plugin_id` into chain `index` of the
@@ -263,6 +271,8 @@ impl Controller {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
+            patch_samples: Vec::new(),
         };
         self.put_chain_instrument(track, index, Some(instrument))
     }
@@ -287,20 +297,36 @@ impl Controller {
             .project
             .rack_mut(owner)
             .ok_or("This device is not a rack. Select a rack first.")?;
-        rack.chains[index].instrument = instrument;
+        let gone = std::mem::replace(&mut rack.chains[index].instrument, instrument);
         rack.maps
             .retain(|map| !matches!(map.target, MacroTarget::ChainInstrument(c, _) if c == index));
+        self.forget_chain_instrument(owner, gone);
         self.rebuild_graph();
         Ok(())
     }
 
-    /// Load the audio file `path` into the sampler of chain `index` of the
-    /// instrument rack of track `track`. The sample goes into the samples of
-    /// the track instrument, at the index of the chain sampler.
+    /// Remove what belongs to a chain instrument that left its chain: its
+    /// samples, its automation and its MIDI learn connections.
+    fn forget_chain_instrument(&mut self, owner: RackOwner, gone: Option<ChainInstrument>) {
+        let (RackOwner::Instrument(track), Some(gone)) = (owner, gone) else {
+            return;
+        };
+        super::chain_patch::drop_chain_samples(&mut self.project, track, &gone);
+        if let Some(id) = gone.id {
+            self.project.forget_lanes(&[id]);
+            self.forget_device_learn(id);
+        }
+    }
+
+    /// Load the audio file `path` into the sampler or the Sounder Patch of
+    /// chain `index` of the instrument rack of track `track`. The sample goes
+    /// into the samples of the track instrument, at the index of the sampler
+    /// or of the slot of the patch.
     ///
     /// # Errors
     ///
-    /// Gives a message if the chain has no sampler or the audio output does not run.
+    /// Gives a message if the chain has no sampler, its patch reads no sample or
+    /// the audio output does not run.
     pub fn load_chain_sample(
         &mut self,
         track: TrackId,
@@ -316,22 +342,19 @@ impl Controller {
             .rack
             .as_deref()
             .ok_or("This device is not a rack. Select a rack first.")?;
+        if let Some(id) = rack.chain_patch_id(index) {
+            return self.drop_patch_sample(id, &path);
+        }
         let chain = rack
             .chains
             .get(index)
             .and_then(|c| c.instrument.as_ref())
             .filter(|i| i.kind == InstrumentKind::Sampler)
-            .ok_or("The chain has no sampler.")?;
+            .ok_or("The chain has no sampler and no Sounder Patch.")?;
         let sample = match chain.sample {
             Some(sample) => sample,
             None => {
-                // The first index that no chain sampler uses.
-                let used: Vec<usize> = rack
-                    .chains
-                    .iter()
-                    .filter_map(|c| c.instrument.as_ref()?.sample)
-                    .collect();
-                let free = (0..).find(|i| !used.contains(i)).unwrap_or_default();
+                let free = instrument.free_sample();
                 let rack = self
                     .project
                     .rack_mut(RackOwner::Instrument(track))
@@ -382,6 +405,10 @@ impl Controller {
             .and_then(|r| r.chains.get(chain))
             .and_then(|c| c.instrument.as_ref())
             .ok_or("The chain has no instrument.")?;
+        if let Some(id) = instrument.id.filter(|_| instrument.is_patch()) {
+            // The engine finds a patch by its ID: no new render graph.
+            return self.set_device_param(id, index, value);
+        }
         let plugin = instrument.id.filter(|_| instrument.plugin.is_some());
         let info = instrument_model_params(&instrument.model())
             .get(index)

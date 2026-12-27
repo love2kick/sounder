@@ -4,6 +4,7 @@
 //! model directly. It gets a compiled render graph instead.
 
 pub mod automation;
+pub mod chain_patch;
 pub mod clip;
 pub mod device;
 pub mod generate;

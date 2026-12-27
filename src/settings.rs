@@ -273,7 +273,7 @@ pub struct DetailState {
 pub enum PatchTab {
     /// The Sounder Patch instrument of a track.
     Track(sounder_model::TrackId),
-    /// A Sounder Patch effect device.
+    /// A Sounder Patch effect device, or the Sounder Patch of a rack chain.
     Device(sounder_model::DeviceId),
 }
 

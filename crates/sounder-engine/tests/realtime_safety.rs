@@ -1389,6 +1389,8 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                         mods: Default::default(),
                         waves: Default::default(),
                         route: Default::default(),
+                        patch: None,
+                        patch_samples: Vec::new(),
                     });
                     chain.keys = sounder_model::Zone {
                         low: (index * 12) as u8,

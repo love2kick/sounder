@@ -393,9 +393,6 @@ fn compare(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec
 
 /// Show Mutate with its amount slider.
 fn mutate(ui: &mut Ui, owner: Owner, actions: &mut Vec<Action>) {
-    let Owner::Instrument(track) = owner else {
-        return;
-    };
     let id = Id::unique(("mutate amount", owner));
     let mut amount = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(MUTATE_AMOUNT);
     if ui
@@ -404,7 +401,7 @@ fn mutate(ui: &mut Ui, owner: Owner, actions: &mut Vec<Action>) {
         .clicked()
     {
         let seed = (ui.input(|i| i.time) * 1e6) as u64;
-        actions.push(Action::Mutate(track, amount, seed));
+        actions.push(Action::Mutate(owner, amount, seed));
     }
     ui.spacing_mut().slider_width = 60.0;
     let response = sounder_ui::cell::plain_slider(ui, &mut amount, 0.01..=1.0);

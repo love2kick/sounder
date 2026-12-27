@@ -38,7 +38,7 @@ use sounder_dsp::param::{ParamInfo, Unit};
 use sounder_dsp::synth2::{self as s2, FX_SLOT1, Fx};
 use sounder_dsp::wavebank::TableForm;
 use sounder_dsp::wavedit::{self, MorphMode};
-use sounder_engine::{DeviceKind, InstrumentKind, TrackId};
+use sounder_engine::{InstrumentKind, TrackId};
 use sounder_model::{ClipId, InstrumentModel};
 use sounder_modkit::{EnvDef, LaneDef, LfoDef, MAX_ROUTES, ModPatch, Route, Source, Target};
 use sounder_patch::{Graph, Module, ModuleId, Patch};
@@ -143,7 +143,8 @@ pub fn owner_of(track: Option<u32>, device: Option<u32>) -> Result<SynthOwner, S
         (Some(track), None) => Ok(SynthOwner::Track(TrackId(track))),
         (None, Some(device)) => Ok(SynthOwner::Device(sounder_engine::DeviceId(device))),
         _ => Err(
-            "Give `track` for the instrument of a track, or `device` for a Sounder Patch effect."
+            "Give `track` for the instrument of a track, or `device` for a Sounder Patch effect \
+             or a Sounder Patch in a rack chain."
                 .into(),
         ),
     }
@@ -198,19 +199,16 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
             })
         }
         SynthOwner::Device(id) => {
-            let device = c
-                .project()
-                .device(id)
-                .filter(|d| d.kind == DeviceKind::Patch)
-                .ok_or_else(|| format!("Device {id} is not a Sounder Patch effect."))?;
-            let infos = sounder_engine::model_params(device);
+            // An effect, or the instrument of a rack chain: both have a device ID.
+            let patch = c.patch(crate::controller::PatchOwner::Device(id))?;
+            let infos = c.device_param_list(id).unwrap_or_default();
             Ok(Synth {
                 name: "Sounder Patch".to_owned(),
                 infos,
-                values: padded(infos, &device.params),
+                values: padded(infos, c.device_param_values(id).unwrap_or_default()),
                 instrument: None,
                 kit: None,
-                patch: Some(c.patch(crate::controller::PatchOwner::Device(id))?),
+                patch: Some(patch),
                 waves: None,
                 zones: None,
             })
@@ -2048,5 +2046,7 @@ impl MoveBase {
     }
 }
 
+#[cfg(test)]
+mod chain_tests;
 #[cfg(test)]
 mod tests;

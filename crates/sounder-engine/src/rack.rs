@@ -35,6 +35,7 @@ use sounder_model::{
     ChainInstrument, DeviceId, InstrumentKind, MacroMap, MacroTarget, RackChain, RackModel, Zone,
 };
 
+use crate::chain_patch::{self, ChainPatch, patch_synth};
 use crate::devices::{DeviceChain, DeviceMeter};
 use crate::graph::MAX_BLOCK;
 use crate::plugins::PluginProvider;
@@ -70,6 +71,8 @@ struct ChainNode {
     sample: usize,
     /// The parameter values of the instrument from the model.
     instrument_params: Vec<f32>,
+    /// The ID and the meter of a Sounder Patch, or `None` for another instrument.
+    patch: Option<ChainPatch>,
     devices: DeviceChain,
     keys: Zone,
     velocities: Zone,
@@ -105,6 +108,29 @@ impl ChainNode {
         };
         self.left.set_target(left);
         self.right.set_target(right);
+    }
+
+    /// Tell if the instrument of the chain is the Sounder Patch `id`.
+    fn has_patch(&self, id: DeviceId) -> bool {
+        self.patch.as_ref().is_some_and(|patch| patch.id == id)
+    }
+
+    /// Set a parameter of the instrument. `store` keeps it as the model value.
+    fn set_instrument_param(&mut self, index: usize, value: f32, store: bool) {
+        if store && let Some(stored) = self.instrument_params.get_mut(index) {
+            *stored = value;
+        }
+        if let Some(instrument) = &mut self.instrument {
+            instrument.set_param(index, value);
+        }
+    }
+
+    /// Process the frames of the current block: the block of a patch, then the devices.
+    fn process_block(&mut self, count: usize) {
+        if let (Some(patch), Some(instrument)) = (&mut self.patch, &mut self.instrument) {
+            patch.render(instrument.as_mut(), &mut self.buffer[..count]);
+        }
+        self.devices.process_block(&mut self.buffer[..count]);
     }
 
     fn accepts(&self, pitch: u8, velocity: u8, selector: u8) -> bool {
@@ -171,7 +197,7 @@ impl Rack {
                 let instrument = c
                     .instrument
                     .as_ref()
-                    .and_then(|i| chain_instrument(i, sample.clone(), sample_rate, plugins));
+                    .and_then(|i| chain_instrument(i, samples, sample_rate, plugins));
                 let mut node = chain_node(c, instrument, sample_rate, plugins);
                 node.sample = sample.map_or(0, |s| Arc::as_ptr(&s) as usize);
                 node
@@ -355,12 +381,7 @@ impl Rack {
             }
             MacroTarget::ChainInstrument(chain, param) => {
                 if let Some(chain) = self.chains.get_mut(chain) {
-                    if let Some(stored) = chain.instrument_params.get_mut(param) {
-                        *stored = value;
-                    }
-                    if let Some(instrument) = &mut chain.instrument {
-                        instrument.set_param(param, value);
-                    }
+                    chain.set_instrument_param(param, value, true);
                 }
             }
         }
@@ -378,8 +399,29 @@ impl Rack {
         }
     }
 
-    /// Change a parameter of a device in a chain. Give `false` if no chain has the device.
+    /// The chain whose instrument is the Sounder Patch `id`.
+    fn patch_chain_mut(&mut self, id: DeviceId) -> Option<&mut ChainNode> {
+        self.chains.iter_mut().find(|c| c.has_patch(id))
+    }
+
+    /// Give the model value of a parameter of a device in a chain, or of the
+    /// Sounder Patch of a chain.
+    pub(crate) fn device_param(&self, id: DeviceId, index: usize) -> Option<f32> {
+        self.chains.iter().find_map(|chain| {
+            if chain.has_patch(id) {
+                return chain.instrument_params.get(index).copied();
+            }
+            chain.devices.param(id, index)
+        })
+    }
+
+    /// Change a parameter of a device in a chain, or of the Sounder Patch of a
+    /// chain. Give `false` if no chain has it.
     pub(crate) fn set_device_param(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
+        if let Some(chain) = self.patch_chain_mut(id) {
+            chain.set_instrument_param(index, value, true);
+            return true;
+        }
         self.chains
             .iter_mut()
             .any(|c| c.devices.set_param(id, index, value))
@@ -400,13 +442,20 @@ impl Rack {
             .any(|c| c.devices.note_param(id, index, value))
     }
 
-    /// Set a parameter of a device in a chain from automation, or back to the model value.
+    /// Set a parameter of a device in a chain (or of the Sounder Patch of a
+    /// chain) from automation, or back to the model value.
     pub(crate) fn automate_device_param(
         &mut self,
         id: DeviceId,
         index: usize,
         value: Option<f32>,
     ) -> bool {
+        if let Some(chain) = self.patch_chain_mut(id) {
+            if let Some(value) = value.or(chain.instrument_params.get(index).copied()) {
+                chain.set_instrument_param(index, value, false);
+            }
+            return true;
+        }
         for chain in &mut self.chains {
             if chain.devices.has_device(id) {
                 match value {
@@ -448,10 +497,13 @@ impl Rack {
             .any(|c| c.devices.has_plugin() || c.instrument.as_ref().is_some_and(|i| i.is_plugin()))
     }
 
-    /// Give the meter values of the devices in the chains to `report`.
+    /// Give the meter values of the devices and the patches in the chains to `report`.
     pub(crate) fn take_meters(&mut self, report: &mut dyn FnMut(DeviceId, DeviceMeter)) {
         for chain in &mut self.chains {
             chain.devices.take_meters(&mut *report);
+            if let Some(patch) = &mut chain.patch {
+                report(patch.id, patch.take_meter());
+            }
         }
     }
 
@@ -513,18 +565,20 @@ impl Rack {
             let Some(new) = &mut chain.instrument else {
                 continue;
             };
-            // A plugin moves to the chain with the same instance, also after a
-            // chain move. A built-in instrument moves to the chain at the same place.
+            // A plugin and a patch move to the chain with the same instance, also after a
+            // chain move. Another instrument moves to the chain at the same place.
             let key = new.instance_key();
+            let patch = chain.patch.as_ref().map(|patch| patch.id);
             let same = |previous: &ChainNode| {
                 previous.instrument.as_ref().is_some_and(|old| {
                     old.instance_key() == key
+                        && previous.patch.as_ref().map(|patch| patch.id) == patch
                         && previous.kind == chain.kind
                         && previous.sample == chain.sample
                         && previous.instrument_params.len() == chain.instrument_params.len()
                 })
             };
-            let previous = if key == 0 {
+            let previous = if key == 0 && patch.is_none() {
                 old.chains.get_mut(index).filter(|previous| same(previous))
             } else {
                 old.chains.iter_mut().find(|previous| same(previous))
@@ -535,6 +589,12 @@ impl Rack {
             if let Some(instrument) = &mut previous.instrument {
                 std::mem::swap(new, instrument);
                 if let (Some(running), Some(fresh)) = (new.voice_route(), instrument.voice_route())
+                {
+                    running.take_from(fresh);
+                }
+                // A running patch takes the program of the new one.
+                if let (Some(running), Some(fresh)) =
+                    (patch_synth(new.as_mut()), patch_synth(instrument.as_mut()))
                 {
                     running.take_from(fresh);
                 }
@@ -565,6 +625,7 @@ fn chain_node(
             .instrument
             .as_ref()
             .map_or_else(Vec::new, |i| i.params.clone()),
+        patch: chain.instrument.as_ref().and_then(ChainPatch::of),
         devices: DeviceChain::new(&chain.devices, sample_rate, plugins),
         keys: chain.keys,
         velocities: chain.velocities,
@@ -583,10 +644,11 @@ fn chain_node(
 
 /// Make the instrument of a chain, or `None` for a kind that a chain cannot have.
 ///
-/// A sampler plays `sample`. A plugin needs its plugin ID: without it the chain is silent.
+/// `samples` are the samples of the track instrument: a sampler plays the one
+/// at its index, a patch plays the ones of its slots. A plugin needs its plugin ID: without it the chain is silent.
 fn chain_instrument(
     model: &ChainInstrument,
-    sample: Option<Arc<AudioBuffer>>,
+    samples: &[Option<Arc<AudioBuffer>>],
     sample_rate: u32,
     plugins: &mut dyn PluginProvider,
 ) -> Option<Box<dyn Instrument>> {
@@ -600,16 +662,16 @@ fn chain_instrument(
             &model.waves,
             &model.route,
         ))),
-        InstrumentKind::Sampler => Some(Box::new(Sampler::new(rate, &model.params, sample))),
+        InstrumentKind::Sampler => {
+            let sample = (model.sample).and_then(|index| samples.get(index)?.clone());
+            Some(Box::new(Sampler::new(rate, &model.params, sample)))
+        }
         InstrumentKind::Plugin => {
             let id = model.id?;
             Some(plugins.chain_instrument(id, model, sample_rate))
         }
-        // A patch renders in blocks: a chain cannot play it.
-        InstrumentKind::Drums
-        | InstrumentKind::Rack
-        | InstrumentKind::External
-        | InstrumentKind::Patch => None,
+        InstrumentKind::Patch => Some(chain_patch::instrument(model, samples, rate)),
+        InstrumentKind::Drums | InstrumentKind::Rack | InstrumentKind::External => None,
     }
 }
 
@@ -777,7 +839,7 @@ impl Instrument for Rack {
         self.frames = 0;
         let drums = matches!(self.source, Source::Drums(_));
         for chain in &mut self.chains {
-            chain.devices.process_block(&mut chain.buffer[..count]);
+            chain.process_block(count);
         }
         for (index, frame) in out.iter_mut().enumerate().take(count) {
             let (left, right) = self.mix_frame(index);
@@ -988,6 +1050,8 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
+            patch_samples: Vec::new(),
         };
         let mut low = RackChain::new("low");
         low.instrument = Some(synth.clone());
@@ -1029,6 +1093,8 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
+            patch_samples: Vec::new(),
         };
         let mut chain = RackChain::new("sampler");
         chain.instrument = Some(sampler);
@@ -1083,6 +1149,8 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
+            patch_samples: Vec::new(),
         });
         let model = RackModel {
             chains: vec![chain],

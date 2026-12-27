@@ -406,6 +406,7 @@ fn body(
                         sounder_model::RackOwner::Instrument(id),
                         rack,
                         false,
+                        preset_favorites,
                         actions,
                     );
                 });
@@ -632,7 +633,7 @@ fn sample_zone(
 
 /// Take files that the user drops on `rect` in this frame as the first
 /// sample of the instrument of `track` (see [`sampler_at`]).
-pub fn register_sample_zone(ui: &Ui, rect: Rect, track: TrackId) {
+fn register_sample_zone(ui: &Ui, rect: Rect, track: TrackId) {
     let pass = ui.ctx().cumulative_pass_nr();
     ui.data_mut(|d| d.insert_temp(zone_id(), SamplerZone { pass, rect, track }));
 }

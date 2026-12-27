@@ -22,6 +22,7 @@ mod arrangement;
 mod audio_panel;
 mod automation_chooser;
 mod browser;
+mod chain_patch;
 mod chooser;
 mod clip_editor;
 mod commands;
@@ -81,6 +82,8 @@ mod panel_parts;
 mod params;
 mod patch_editor;
 mod patch_panel;
+mod patch_samples;
+mod patch_window;
 mod picture;
 mod plugin_params;
 mod point_editor;
@@ -158,6 +161,7 @@ use keyboard::{ComputerKeyboard, KeyNote};
 use midi::MidiPorts;
 use mixer::{MeterDisplay, MixerUi};
 use monitor::MonitorAction;
+use patch_editor::ZoomRequest;
 use session::SessionUi;
 use settings::SettingsUi;
 use shortcuts::Shortcut;
@@ -388,6 +392,8 @@ enum DialogTarget {
     Reference(bool),
     /// The sample of the sampler of a rack chain (track, chain index).
     ChainSample(TrackId, usize),
+    /// A sample (from 0) of a Sounder Patch instrument.
+    PatchSample(crate::controller::PatchOwner, usize),
     /// A folder of samples for the zones of a sampler.
     SampleFolder(TrackId),
     /// The impulse file of a convolution reverb.
@@ -2090,7 +2096,9 @@ impl SounderApp {
                     .set_title("Load an audio file or a MIDI file into the clip slot")
                     .pick_file()
                     .map(|file| vec![file]),
-                DialogTarget::Sample(..) | DialogTarget::ChainSample(..) => dialog
+                DialogTarget::Sample(..)
+                | DialogTarget::ChainSample(..)
+                | DialogTarget::PatchSample(..) => dialog
                     .set_title("Load a sample")
                     .pick_file()
                     .map(|file| vec![file]),
@@ -2226,6 +2234,10 @@ impl SounderApp {
             }
             DialogTarget::ChainSample(track, chain) => {
                 actions.push(Action::ChainSample(track, chain, first));
+                Ok(())
+            }
+            DialogTarget::PatchSample(owner, slot) => {
+                actions.push(Action::PatchSample(owner, slot, first));
                 Ok(())
             }
             DialogTarget::SampleFolder(track) => {
@@ -3184,6 +3196,11 @@ impl SounderApp {
             Shortcut::AddScene => actions.push(Action::AddScene),
             Shortcut::StopAllClips => actions.push(Action::StopClips(None)),
             Shortcut::BackToArrangement => actions.push(Action::BackToArrangement),
+            // The zoom keys belong to the patch graph under the pointer.
+            Shortcut::ZoomIn if patch_editor::ask_zoom(ctx, ZoomRequest::In) => {}
+            Shortcut::ZoomOut if patch_editor::ask_zoom(ctx, ZoomRequest::Out) => {}
+            Shortcut::ZoomToFit if patch_editor::ask_zoom(ctx, ZoomRequest::Fit) => {}
+            Shortcut::ZoomToSelection if patch_editor::ask_zoom(ctx, ZoomRequest::Selection) => {}
             Shortcut::ZoomIn => self.arrangement.zoom_in(),
             Shortcut::ZoomOut => self.arrangement.zoom_out(),
             Shortcut::ZoomToFit => self.arrangement.zoom_to_fit(controller),
@@ -4137,6 +4154,7 @@ impl eframe::App for SounderApp {
                 self.monitor
                     .take_window_keys(&ctx, &controller, &mut actions);
             }
+            patch_editor::hold_keys(&ctx);
             // Mapped keys and a waiting key mapping get the keys before the
             // shortcuts and the piano.
             for key in mapped_keys(&ctx, &controller) {
@@ -4338,6 +4356,15 @@ impl eframe::App for SounderApp {
                     let owner = crate::controller::PatchOwner::Device(device.id);
                     patch_editor::set_view(&ctx, owner, view);
                 }
+                if let Some(rack) = controller
+                    .project()
+                    .rack(sounder_model::RackOwner::Instrument(track))
+                {
+                    for id in (0..rack.chains.len()).filter_map(|i| rack.chain_patch_id(i)) {
+                        let owner = crate::controller::PatchOwner::Device(id);
+                        patch_editor::set_view(&ctx, owner, view);
+                    }
+                }
                 let tab = if tab {
                     ViewTab::Patch(crate::settings::PatchTab::Track(track))
                 } else {
@@ -4524,6 +4551,13 @@ impl eframe::App for SounderApp {
         {
             actions.push(Action::LoadSample(dropped.remove(0), track, pad));
         }
+        // A file dropped on a sample row of a Sounder Patch goes into this sample.
+        if let Some((owner, slot)) =
+            drop_position.and_then(|position| patch_samples::slot_at(&ctx, position))
+            && !dropped.is_empty()
+        {
+            actions.push(Action::PatchSample(owner, slot, dropped.remove(0)));
+        }
         // WAV files dropped on the zone map of a Workstation become zones.
         if let Some((track, key)) =
             drop_position.and_then(|position| zones_page::zones_at(&ctx, position))
@@ -4587,6 +4621,7 @@ impl eframe::App for SounderApp {
             large_view::open_device(&ctx, id);
         }
         large_view::show(&ctx, &controller, &mut actions);
+        patch_window::show(&ctx, &controller, &mut actions);
         eq_panel::end_listening(&ctx, &controller, &mut actions);
         history_picture::send_asked(&ctx, &controller, &mut actions);
         self.help_window(&ctx, &controller, &mut actions, &mut file_request);
@@ -4747,6 +4782,10 @@ impl eframe::App for SounderApp {
                 }
                 Action::OpenChainSampleDialog(track, chain) => {
                     self.open_file_dialog(&ctx, DialogTarget::ChainSample(track, chain));
+                    continue;
+                }
+                Action::OpenPatchSampleDialog(owner, slot) => {
+                    self.open_file_dialog(&ctx, DialogTarget::PatchSample(owner, slot));
                     continue;
                 }
                 Action::OpenSampleFolderDialog(track) => {

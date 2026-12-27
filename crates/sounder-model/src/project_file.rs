@@ -159,6 +159,7 @@
 //! 46. Grain delay: the number of grains, the random pitch, the reverse grains and the spread
 //!     after the 7 old values. Filter delay: the type and the quality of each filter after the 19
 //!     old values. The sound is the same by default.
+//! 47. A chain of an instrument rack can have a Sounder Patch: its ID, its patch and its samples.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -200,7 +201,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 46;
+pub const FORMAT_VERSION: u32 = 47;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -929,7 +930,12 @@ impl ProjectFile {
                         params: instrument.params,
                         samples: samples_of_track,
                         plugin: plugin_paths(instrument.plugin, |f| resolve_path(f, base)),
-                        rack: rack_paths(instrument.rack, |f| resolve_path(f, base)),
+                        rack: rack_paths(instrument.rack, |f| resolve_path(f, base)).map(
+                            |mut rack| {
+                                rack.normalize_patches();
+                                rack
+                            },
+                        ),
                         pad_chains: instrument.pad_chains,
                         zones: instrument.zones,
                         mods: instrument.mods.normalized(),
@@ -3850,6 +3856,8 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
+            patch_samples: Vec::new(),
         });
         chain.keys = Zone { low: 10, high: 20 };
         let synth = project.add_midi_track(

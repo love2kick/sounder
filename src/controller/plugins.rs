@@ -1142,6 +1142,8 @@ mod tests {
             mods: Default::default(),
             waves: Default::default(),
             route: Default::default(),
+            patch: None,
+            patch_samples: Vec::new(),
         };
         let mut synth = host.chain_instrument(DeviceId(900), &chain, 48_000);
         synth.note_on(48, 110);

@@ -618,7 +618,11 @@ pub fn print_rack(project: &Project, owner: sounder_model::RackOwner) -> Result<
             chain.selector.high,
         );
         if let Some(instrument) = &chain.instrument {
-            say!("   instrument: {}", instrument.name());
+            // A patch has a device ID: `patch`, `fxset` and `learn` take it.
+            match instrument.id.filter(|_| instrument.is_patch()) {
+                Some(id) => say!("   instrument: {id} {}", instrument.name()),
+                None => say!("   instrument: {}", instrument.name()),
+            }
         }
         for device in &chain.devices {
             let off = if device.bypass { ", bypass" } else { "" };

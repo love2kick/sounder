@@ -41,6 +41,7 @@ mod automation;
 mod automation_groups;
 mod band_solo;
 mod browser;
+pub mod chain_patch;
 mod clipboard;
 mod clips;
 pub mod compare;

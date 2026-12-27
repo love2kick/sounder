@@ -25,7 +25,8 @@ use sounder_core::midi::ControlPoint;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_dsp::ParamInfo;
 use sounder_engine::{
-    ChannelTarget, Command, TrackId, instrument_model_params, model_params, param_changes_latency,
+    ChannelTarget, Command, InstrumentKind, TrackId, instrument_model_params, instrument_params,
+    model_params, param_changes_latency,
 };
 use sounder_model::automation::{lane, lane_or_insert};
 use sounder_model::{
@@ -361,6 +362,11 @@ impl Controller {
                 self.project.return_track(id)?;
                 ValueScale::Gain
             }
+            AutomationTarget::Device(id, index)
+                if track.is_some_and(|t| t.chain_patch(id).is_some()) =>
+            {
+                ValueScale::Param(instrument_params(InstrumentKind::Patch).get(index)?)
+            }
             AutomationTarget::Device(id, index) => {
                 let device = match track {
                     Some(track) => track.automation_device(id)?,
@@ -427,10 +433,10 @@ impl Controller {
                     .find(|send| send.target == id)
                     .map_or(0.0, |send| send.level),
             ),
-            AutomationTarget::Device(id, index) => self
-                .project
-                .device(id)
-                .and_then(|d| d.params.get(index).copied()),
+            AutomationTarget::Device(id, index) => {
+                let params = self.device_param_values(id);
+                params.and_then(|params| params.get(index).copied())
+            }
             AutomationTarget::Instrument(index) => {
                 track?.instrument.as_ref()?.params.get(index).copied()
             }

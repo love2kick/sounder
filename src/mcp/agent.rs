@@ -2542,7 +2542,8 @@ fn preset_answer(
         }
         ParamOwner::Device(id) => {
             answer["device_id"] = json!(id.0);
-            answer["device"] = json!(c.project().device(id).map(|d| d.name()));
+            let device = c.project().device(id).map(|d| d.name().into_owned());
+            answer["device"] = json!(device.or_else(|| c.chain_patch_label(id)));
         }
     }
     answer
@@ -2567,11 +2568,10 @@ fn stored_params(
 ) -> Result<(&'static [ParamInfo], Vec<f32>), String> {
     match owner {
         ParamOwner::Device(id) => {
-            let device = c
-                .project()
-                .device(id)
-                .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
-            Ok((sounder_engine::model_params(device), device.params.clone()))
+            let params = c.device_param_list(id).zip(c.device_param_values(id));
+            params
+                .map(|(infos, values)| (infos, values.to_vec()))
+                .ok_or_else(|| format!("Device {id} is gone. Select another device."))
         }
         ParamOwner::Instrument(track) => {
             let instrument = c

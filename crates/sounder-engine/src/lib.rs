@@ -16,6 +16,7 @@
 //! ends of the queues. [`compile`] makes a [`RenderGraph`] from the project model.
 
 mod automation;
+mod chain_patch;
 mod clip;
 mod devices;
 mod engine;

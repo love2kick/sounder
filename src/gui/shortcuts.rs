@@ -792,6 +792,16 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Remove, select all, copy, cut, paste at the pointer and duplicate the modules of a Sounder Patch",
     ),
     (
+        "Device panel",
+        "Ctrl+wheel, Ctrl+=, Ctrl+-, Ctrl+0, Ctrl+Shift+0 (pointer on a patch graph)",
+        "Zoom at the pointer, larger, smaller, show all modules, show the selected modules",
+    ),
+    (
+        "Device panel",
+        "Drag, Shift+drag (on the empty patch graph)",
+        "Move the view, select the modules in a rectangle",
+    ),
+    (
         "Session, Mixer",
         "Delete",
         "Delete the selected track (click a track header to select it)",

@@ -32,7 +32,7 @@ works inside.
   drum machine with a step sequencer, kits and pads that light for each clip, the external instrument, and
   five Sounder synths (Sketch, Mono, Supernova, FM6, Workstation) with the
   Mod kit and pictures with handles for envelopes and filters. Sounder Patch is a modular patch system for instruments and
-  effects.
+  effects, with a graph that zooms.
 - **Effects**: EQ with up to 8 points on a picture, compressor and glue compressor with a transfer curve and a level history (peak or RMS, auto release, side-chain filter), multiband compressor with its bands over the spectrum (compression down and up, times and solo for each band),
   limiter with its cut peaks and the loudness, gate with its state over the time and a side-chain filter, clipper with a transfer curve, saturator with 7 curves and one that you draw (tone before and after, DC filter), overdrive,
   distortion with up to 4 bands on a picture (each with a gate, dynamics and feedback), redux with a picture of its steps (two cuts, dither), filter and auto filter with the live movement on pictures (12 or 24 dB, combs, vowels, drive), auto pan and tremolo
@@ -40,7 +40,7 @@ works inside.
   beat repeat, time shaper, reverb with five types on two pictures (decay time, damping, ducking, freeze), convolution reverb with a picture of the impulse (start, length, fades, stretch, tone), vocoder, spectrum analyzer, tuner
   and utility. MIDI effects and modulators (LFO, envelope follower, steps,
   random).
-- **Racks**: audio effect racks, MIDI effect racks, instrument racks and drum
+- **Racks**: audio effect racks, MIDI effect racks, instrument racks (with synths, Sounder Patches, samplers and plugins) and drum
   pad chains, with macros.
 - **Mixer**: channel strips with a width that you set, or all channels in
   view, each with its effects, sends, meter and held peak; volume, pan, mute, solo, sends, return tracks,

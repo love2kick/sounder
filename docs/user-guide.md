@@ -437,7 +437,8 @@ The hover text of a tab shows its keys. A ▶ in the tab "Session" or
     row of the detail area while it shows the devices.
   - "Agent": the agent panel. Click "Open as a tab" in the agent panel.
   - "◇ <track name> patch": the editor of a Sounder Patch. Click "Open as a
-    tab" above the device (see "Sounder Patch").
+    tab" above the device (see "Sounder Patch"). The name of a patch in a
+    rack chain has the name of the chain too.
 - While a clip tab is active, the detail area shows the devices. While a
   device tab is active, the detail area shows the clip editor. In a clip tab the
   area is hidden until you open it (Ctrl+Shift+D).
@@ -3747,7 +3748,8 @@ above the device:
 - **Graph**: the modules and the cables (see "The graph editor").
 
 "Open as a tab" shows the patch in its own tab of the view tab bar (see
-"View tabs"): the editor gets the room of the window. "Save patch…" saves
+"View tabs"): the editor gets the room of the window. "Large" shows it in a
+large window over the other views. A second click closes the window. "Save patch…" saves
 the patch with its knob values as a preset with a name and tags (see
 "Patches in the browser"). You can also edit a patch with the console or
 the MCP `console` tool (see "Build a patch in the console").
@@ -3891,9 +3893,17 @@ module are on the left edge of its box, the outputs on the right edge.
   module menu by group, with a search field (type, then click, or press
   Enter for the first match).
 - **Move and select**: drag a box to move it (with the other selected
-  boxes). Drag on the empty graph to select the boxes in a rectangle. Shift
-  adds to the selection. The mouse wheel moves the view. "Arrange" puts the
+  boxes). A click with Shift adds a box to the selection. Shift+drag on the
+  empty graph selects the boxes in a rectangle. "Arrange" puts the
   modules in columns in the order of the signal.
+- **Move the view and zoom**: drag the empty graph or turn the mouse wheel to
+  move the view. Ctrl+wheel zooms at the pointer, from 10 % to 300 %. "Fit"
+  shows all modules, "100 %" goes back to the normal size. The number next to
+  the buttons is the zoom. With the pointer on the graph, the zoom keys of the
+  Arrangement view zoom the graph: Ctrl+= and Ctrl+- (larger and smaller),
+  Ctrl+0 (all modules) and Ctrl+Shift+0 (the selected modules). In a small
+  graph the names of the ports go away, then the titles: put the pointer on a
+  box to read its title. The project does not keep the zoom.
 - **Keys** (with the pointer on the graph): Delete removes the selection,
   Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes at the pointer (also into
   another patch), Ctrl+D duplicates, Ctrl+A selects all.
@@ -3933,7 +3943,7 @@ remove it. Each change is one undo step. A panel has at most 8 displays.
 
 A `grain` module with the source "Sample N" plays sample N of the
 instrument. The device shows a row for each sample that a grain module
-reads: "Load…" (or drop an audio file on the row of sample 1), "From clip"
+reads: "Load…" (or drop an audio file on the row), "From clip"
 (the audio file of an audio clip of the project) and "✕". The project keeps
 the samples like the samples of the sampler.
 
@@ -4029,8 +4039,12 @@ ready". A render after the command plays the sample.
     Mix.
 
 The device meter of a Sounder Patch instrument (and of a rack or a drum
-machine) shows the level of its sound. Limit of this version: a Sounder
-Patch instrument cannot be in a chain of an instrument rack.
+machine) shows the level of its sound.
+
+A Sounder Patch can also be the instrument of a chain of an instrument rack
+(see "Racks"). It has the same views, presets and samples there. In the
+console, `rack <TRACK>` shows its device number: `patch d5` shows and changes
+the patch.
 
 ### External instrument
 
@@ -5312,10 +5326,17 @@ rack adds their outputs. Three kinds:
 | Instrument rack    | Instruments                     | An instrument and audio effects. The Mix knob is the output level. |
 
 The instrument of a chain of an instrument rack: open the "Instrument" menu of
-the chain. Choose Synth, Synth (classic), Sampler, or a CLAP or VST3
-instrument. A plugin in a chain has "Window" and "Parameters…" buttons. A
-chain sampler has "Load sample…". A rack preset does not keep the samples of
-the chain samplers.
+the chain. Choose Synth, Sounder Patch, Synth (classic), Sampler, or a CLAP or
+VST3 instrument. Or drag an instrument or a preset from the browser onto the
+instrument of the chain. A plugin in a chain has "Window" and "Parameters…"
+buttons. A chain sampler has "Load sample…". A rack preset does not keep the
+samples of the chain samplers and of the patches.
+
+A Sounder Patch in a chain has the presets, the A/B compare, "Mutate", the
+samples and the graph of a patch on a track (see "Sounder Patch"). "Open as a
+tab" and "Large" give the graph more room. Right-click a knob of the patch to
+map it to a macro, to automate it or to learn a MIDI control. Modulators of the
+track can move it too.
 
 Make a rack:
 
@@ -5360,9 +5381,9 @@ The factory presets are "Parallel compression", "Wide echoes" (audio),
 A gate, a compressor or a vocoder in a rack chain (also in an instrument
 rack or a drum pad chain) can have a side-chain input.
 
-Limits: a chain of an instrument rack can have only the synth or the classic
-synth (no sampler, no drum machine and no plugin instrument). The meters of the
-devices in an instrument rack do not show in the console `cpu` list.
+Limits: a chain of an instrument rack cannot have a drum machine, an external
+instrument or another instrument rack. The meters of the devices in an
+instrument rack do not show in the console `cpu` list.
 
 ### Modulators
 
@@ -7140,8 +7161,8 @@ these names:
 | `addchain <RACK>`                | Add a chain. A chain of an instrument rack gets a synth. |
 | `removechain <RACK> <CHAIN>`     | Remove a chain (from 1) with its devices.          |
 | `chainfx <RACK> <CHAIN> <KIND>`  | Add a device at the end of a chain.                |
-| `chaininst <TRACK> <CHAIN> synth\|classic\|sampler\|none\|<PLUGIN>` | Set the instrument of a chain of an instrument rack. PLUGIN is a plugin ID from `plugins`. |
-| `chainsample <TRACK> <CHAIN> <PATH>` | Load an audio file into the sampler of a chain. |
+| `chaininst <TRACK> <CHAIN> synth\|classic\|patch\|sampler\|none\|<PLUGIN>` | Set the instrument of a chain of an instrument rack. PLUGIN is a plugin ID from `plugins`. |
+| `chainsample <TRACK> <CHAIN> <PATH>` | Load an audio file into the sampler of a chain, or into the first empty sample that its Sounder Patch reads. |
 | `chainzone <RACK> <CHAIN> keys\|vel\|sel <LOW> <HIGH>` | Set the key, velocity or selector zone of a chain (0 to 127). |
 | `chainvol <RACK> <CHAIN> <DB>`   | Set the volume of a chain.                         |
 | `macro <RACK> <M> <DEVICE> <N>`  | Connect macro M (1 to 8) to parameter N of a device in the rack. |

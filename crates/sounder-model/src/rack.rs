@@ -92,18 +92,20 @@ impl MacroMap {
 ///
 /// The project file keeps the kind, the values, the plugin, the plugin ID and
 /// the sample index. A chain sampler keeps its sample in the samples of the
-/// track instrument (the rack), at the index `sample`.
+/// track instrument (the rack), at the index `sample`. A Sounder Patch keeps
+/// its patch and its sample slots (see [`crate::chain_patch`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChainInstrument {
-    /// The kind of instrument: a built-in synth, the sampler or a plugin. Not a rack.
+    /// The kind of instrument: a built-in synth, a Sounder Patch, the sampler or
+    /// a plugin. Not a rack.
     pub kind: InstrumentKind,
     /// The parameter values.
     pub params: Vec<f32>,
     /// The external plugin, or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginRef>,
-    /// The ID of the plugin instance of a plugin chain instrument: the plugin
-    /// host knows the instance by it. `None` for a built-in instrument.
+    /// The ID of a plugin (the plugin host knows the instance by it) or of a
+    /// Sounder Patch. `None` for the other built-in instruments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<DeviceId>,
     /// The index of the sample of a chain sampler in the samples of the track
@@ -125,6 +127,14 @@ pub struct ChainInstrument {
         skip_serializing_if = "sounder_core::route::RoutePatch::is_empty"
     )]
     pub route: sounder_core::route::RoutePatch,
+    /// The modules and cables of a Sounder Patch, or `None` for the other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<Box<sounder_patch::Patch>>,
+    /// The samples of a Sounder Patch: for each slot the index in the samples
+    /// of the track instrument, or `None`. The list can be shorter than the
+    /// number of slots.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patch_samples: Vec<Option<usize>>,
 }
 
 impl ChainInstrument {
@@ -141,13 +151,16 @@ impl ChainInstrument {
             mods: self.mods.clone(),
             waves: self.waves.clone(),
             route: self.route.clone(),
-            patch: None,
+            patch: self.patch.clone(),
         }
     }
 
     /// The name for people.
     pub fn name(&self) -> String {
-        self.model().name().to_owned()
+        match &self.plugin {
+            Some(plugin) => plugin.name.clone(),
+            None => self.kind.name().to_owned(),
+        }
     }
 }
 

@@ -10,8 +10,9 @@
 //! cable or a module with a compile error is red, and the hover text tells
 //! the error.
 //!
-//! A drag on a box moves the selected boxes, a drag on the empty graph
-//! selects the boxes in a rectangle, the mouse wheel moves the view. Delete
+//! A drag on a box moves the selected boxes, a drag on the empty graph and
+//! the mouse wheel move the view, a drag with Shift selects the boxes in a
+//! rectangle. The wheel with Ctrl zooms (see [`zoom`]). Delete
 //! removes the selection, Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut,
 //! paste and duplicate modules (also into another patch), Ctrl+A selects
 //! all. A double-click on a sub-patch opens it, "↑" goes back up. The side
@@ -42,6 +43,13 @@ use super::tabs::ViewTab;
 use crate::controller::{Controller, PatchOwner};
 use crate::gui::info::Hint;
 use crate::settings::PatchTab;
+use keys::Keys;
+pub use keys::hold as hold_keys;
+use zoom::Camera;
+pub use zoom::{Request as ZoomRequest, ask as ask_zoom};
+
+mod keys;
+mod zoom;
 
 /// The name of the graph for the screen readers and the window tests.
 pub const GRAPH_LABEL: &str = "Patch graph";
@@ -90,10 +98,12 @@ pub enum View {
 enum Drag {
     /// A new cable from an output port: the module and the port.
     Cable(ModuleId, u8),
-    /// The selected modules move by the drag.
+    /// The selected modules move by the drag, in graph points.
     Move(Vec2),
     /// A selection rectangle from a point of the graph.
     Select(Pos2),
+    /// The view moves with the pointer.
+    View,
 }
 
 /// A thing under the pointer in the graph.
@@ -114,8 +124,10 @@ struct State {
     selected: Vec<ModuleId>,
     /// The index of the selected cable of the open graph.
     cable: Option<usize>,
-    /// The move of the view in points.
-    pan: Vec2,
+    /// The place and the zoom of the view.
+    camera: Camera,
+    /// The zoom button that the user clicked in this frame.
+    zoom: Option<ZoomRequest>,
     drag: Option<Drag>,
     /// The place of the right-click menu in the graph, and its target.
     menu: Option<(Pos2, Option<Hit>)>,
@@ -361,18 +373,17 @@ fn show(
             .hint("Save the patch with its knobs as a preset with a name and tags: it shows in the browser under Patches")
             .clicked()
         {
-            actions.push(Action::OpenSavePreset(match owner {
-                PatchOwner::Track(track) => sounder_plugin::Owner::Instrument(track),
-                PatchOwner::Device(id) => sounder_plugin::Owner::Device(id),
-            }));
+            actions.push(Action::OpenSavePreset(controller.patch_preset_owner(owner)));
         }
-        if !in_tab
-            && ui
+        if !in_tab {
+            if ui
                 .small_button("Open as a tab")
                 .hint("Show this patch as a tab of the view tab bar: the editor gets the room of the window")
                 .clicked()
-        {
-            actions.push(Action::OpenTab(ViewTab::Patch(patch_tab(owner))));
+            {
+                actions.push(Action::OpenTab(ViewTab::Patch(patch_tab(owner))));
+            }
+            super::patch_window::button(ui, patch_tab(owner));
         }
     });
     match state.view {
@@ -424,10 +435,8 @@ pub fn device<L, A>(
     L: Fn(usize) -> Option<crate::controller::LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
-    if let PatchOwner::Track(track) = owner
-        && let Some(patch) = controller.patch_ref(owner)
-    {
-        samples(ui, controller, track, patch, actions);
+    if let Some(patch) = controller.patch_ref(owner) {
+        super::patch_samples::show(ui, controller, owner, patch, actions);
     }
     show(
         ui,
@@ -441,96 +450,12 @@ pub fn device<L, A>(
     );
 }
 
-/// Show the samples that the granular modules of the patch of `track`
-/// read: the file name, "Load", "From clip" and "✕". A file dropped on the
-/// row of sample 1 goes into it.
-fn samples(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: sounder_engine::TrackId,
-    patch: &Patch,
-    actions: &mut Vec<Action>,
-) {
-    let mut used = [false; sounder_patch::library::SAMPLES];
-    mark_samples(&patch.graph, &mut used);
-    let instrument = controller
-        .project()
-        .track(track)
-        .and_then(|t| t.instrument.as_ref());
-    for (index, _) in used.iter().enumerate().filter(|(_, used)| **used) {
-        let sample = instrument.and_then(|i| i.sample(index));
-        let row = ui.horizontal(|ui| {
-            ui.label(format!("Sample {}", index + 1));
-            let name = sample
-                .and_then(|s| s.file.as_ref())
-                .and_then(|f| f.file_name())
-                .map_or_else(
-                    || "none: the grains read their input".to_owned(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
-            ui.label(RichText::new(name).weak());
-            if ui
-                .small_button("Load…")
-                .hint("Load an audio file into this sample, or drop a file on the row")
-                .clicked()
-            {
-                actions.push(Action::OpenSampleDialog(track, index));
-            }
-            let clips = controller.audio_clips();
-            ui.add_enabled_ui(!clips.is_empty(), |ui| {
-                ui.menu_button("From clip", |ui| {
-                    for (clip, _, name) in clips {
-                        if ui.button(name).clicked() {
-                            actions.push(Action::PatchSampleFromClip(track, index, clip));
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .hint("Load the audio file of an audio clip of the project")
-                .on_disabled_hover_text("The project has no audio clips");
-            });
-            if sample.is_some()
-                && ui
-                    .small_button("✕")
-                    .hint("Remove the sample: the grains read their input")
-                    .clicked()
-            {
-                actions.push(Action::ClearSample(track, index));
-            }
-        });
-        if index == 0 {
-            super::instrument::register_sample_zone(ui, row.response.rect, track);
-        }
-    }
-}
-
-/// Mark the samples that the granular modules of `graph` read.
-fn mark_samples(graph: &Graph, used: &mut [bool; sounder_patch::library::SAMPLES]) {
-    for module in &graph.modules {
-        if module.kind == ModuleKind::Grain {
-            let source = module
-                .params
-                .get(sounder_patch::library::GRAIN_SOURCE)
-                .copied()
-                .unwrap_or(0.0)
-                .round() as usize;
-            if let Some(slot) = source.checked_sub(1).and_then(|i| used.get_mut(i)) {
-                *slot = true;
-            }
-        }
-        if let Some(sub) = &module.sub {
-            mark_samples(sub, used);
-        }
-    }
-}
-
-/// Give the device of a patch tab.
-pub fn tab_owner(tab: PatchTab) -> sounder_plugin::Owner {
-    match tab {
-        PatchTab::Track(track) => sounder_plugin::Owner::Instrument(track),
-        PatchTab::Device(id) => sounder_plugin::Owner::Device(id),
-    }
+/// Give the instrument, the device or the rack chain of a patch tab.
+pub fn tab_owner(controller: &Controller, tab: PatchTab) -> sounder_plugin::Owner {
+    controller.patch_preset_owner(match tab {
+        PatchTab::Track(track) => PatchOwner::Track(track),
+        PatchTab::Device(id) => PatchOwner::Device(id),
+    })
 }
 
 /// Give the patch tab of `owner`.
@@ -541,7 +466,8 @@ fn patch_tab(owner: PatchOwner) -> PatchTab {
     }
 }
 
-/// Give the name of a patch tab: "<track> patch" or "<track> <effect> patch".
+/// Give the name of a patch tab: "<track> patch", "<track> <chain> patch" or
+/// "<track> effect patch".
 pub fn tab_label(controller: &Controller, tab: PatchTab) -> String {
     let project = controller.project();
     match tab {
@@ -554,24 +480,32 @@ pub fn tab_label(controller: &Controller, tab: PatchTab) -> String {
                 .device_channel(id)
                 .map(|c| project.channel_label(c))
                 .unwrap_or_default();
-            format!("◇ {channel} effect patch")
+            match controller.chain_patch_chain(id) {
+                Some(chain) => format!("◇ {channel} {chain} patch"),
+                None => format!("◇ {channel} effect patch"),
+            }
         }
     }
 }
 
 /// Show the content of a patch tab: the editor of the patch with the room of the tab.
 pub fn tab_content(ui: &mut Ui, controller: &Controller, tab: PatchTab, actions: &mut Vec<Action>) {
-    let Some(owner) = controller.patch_owner(tab_owner(tab)) else {
+    ui.label(RichText::new(tab_label(controller, tab)).strong());
+    content(ui, controller, tab, actions);
+}
+
+/// Show the editor of the patch of `tab` with all the room of `ui`.
+pub fn content(ui: &mut Ui, controller: &Controller, tab: PatchTab, actions: &mut Vec<Action>) {
+    let Some(owner) = controller.patch_owner(tab_owner(controller, tab)) else {
         return;
     };
-    ui.label(RichText::new(tab_label(controller, tab)).strong());
     let project = controller.project();
     let values: &[f32] = match owner {
         PatchOwner::Track(track) => project
             .track(track)
             .and_then(|t| t.instrument.as_ref())
             .map_or(&[], |i| i.params.as_slice()),
-        PatchOwner::Device(id) => project.device(id).map_or(&[], |d| d.params.as_slice()),
+        PatchOwner::Device(id) => controller.device_param_values(id).unwrap_or_default(),
     };
     let target = super::params::ParamTarget {
         learn: |index| {
@@ -588,7 +522,10 @@ pub fn tab_content(ui: &mut Ui, controller: &Controller, tab: PatchTab, actions:
         },
         favorites_of: None,
         favorites: Vec::new(),
-        mapping: None,
+        mapping: match owner {
+            PatchOwner::Track(_) => None,
+            PatchOwner::Device(id) => super::chain_patch::mapping(controller, id),
+        },
     };
     device(ui, controller, owner, values, &target, true, actions);
 }
@@ -612,10 +549,13 @@ fn status(ui: &mut Ui, cache: &Cache) {
     }
 }
 
-/// Show the path of the open graph: "Patch" and the open sub-patches, a
+/// Show the zoom buttons and the path of the open graph: "Patch" and the open sub-patches, a
 /// click goes back to that level.
 fn path_bar(ui: &mut Ui, patch: &Patch, state: &mut State) {
     ui.horizontal(|ui| {
+        // First in the row: the path of the open sub-patch does not move them.
+        state.zoom = zoom::buttons(ui, state.camera);
+        ui.separator();
         if ui
             .add_enabled(!state.path.is_empty(), egui::Button::new("↑").small())
             .hint("Go up to the graph around this sub-patch")
@@ -656,15 +596,17 @@ fn leave(state: &mut State, depth: usize) {
     state.path.truncate(depth);
     state.selected.clear();
     state.cable = None;
-    state.pan = Vec2::ZERO;
+    state.camera.pan = Vec2::ZERO;
 }
 
 /// The places of the modules of the open graph on the screen.
 struct Layout<'a> {
-    origin: Pos2,
+    /// The top left of the view on the screen.
+    corner: Pos2,
+    camera: Camera,
     graph: &'a Graph,
     cache: &'a Cache,
-    /// The move of the selected modules while a drag moves them.
+    /// The move of the selected modules in graph points while a drag moves them.
     moved: Vec2,
     selected: &'a [ModuleId],
 }
@@ -675,26 +617,43 @@ impl Layout<'_> {
         let module = self.graph.module(id)?;
         let ports = self.cache.ports.get(&id)?;
         let rows = ports.inputs.len().max(ports.outputs.len()).max(1);
-        let mut min = self.origin + vec2(module.position.0, module.position.1);
+        let mut min = pos2(module.position.0, module.position.1);
         if self.selected.contains(&id) {
             min += self.moved;
         }
         Some(Rect::from_min_size(
-            min,
-            vec2(BOX_WIDTH, BOX_TITLE + PORT_ROW * rows as f32 + 4.0),
+            self.camera.to_screen(self.corner, min),
+            vec2(BOX_WIDTH, BOX_TITLE + PORT_ROW * rows as f32 + 4.0) * self.camera.zoom(),
         ))
+    }
+
+    /// Give the graph place under the screen place `pos`.
+    fn to_graph(&self, pos: Pos2) -> Pos2 {
+        self.camera.to_graph(self.corner, pos)
+    }
+
+    /// Give the area of the modules `ids` in graph points, or `None` without modules.
+    fn area(&self, ids: impl Iterator<Item = ModuleId>) -> Option<Rect> {
+        ids.filter_map(|id| self.rect(id))
+            .reduce(|a, b| a.union(b))
+            .map(|r| Rect::from_min_max(self.to_graph(r.min), self.to_graph(r.max)))
+    }
+
+    /// Give the height of port row `port` of the box `rect`.
+    fn port_y(&self, rect: Rect, port: u8) -> f32 {
+        rect.top() + (BOX_TITLE + PORT_ROW * (f32::from(port) + 0.5)) * self.camera.zoom()
     }
 
     /// Give the place of input port `port` of `id`.
     fn input(&self, id: ModuleId, port: u8) -> Option<Pos2> {
         let rect = self.rect(id)?;
-        Some(pos2(rect.left(), port_y(rect, port)))
+        Some(pos2(rect.left(), self.port_y(rect, port)))
     }
 
     /// Give the place of output port `port` of `id`.
     fn output(&self, id: ModuleId, port: u8) -> Option<Pos2> {
         let rect = self.rect(id)?;
-        Some(pos2(rect.right(), port_y(rect, port)))
+        Some(pos2(rect.right(), self.port_y(rect, port)))
     }
 
     /// Give the points of the curve of cable `index`.
@@ -702,7 +661,29 @@ impl Layout<'_> {
         let cable = self.graph.cables.get(index)?;
         let from = self.output(cable.from, cable.output)?;
         let to = self.input(cable.to, cable.input)?;
-        Some(curve(from, to))
+        Some(curve(from, to, self.camera.zoom()))
+    }
+
+    /// Give the port of module `id` at `pos`: the nearest one. The ports of a
+    /// small graph are close together.
+    fn port_hit(&self, id: ModuleId, pos: Pos2) -> Option<Hit> {
+        let ports = self.cache.ports.get(&id)?;
+        let outputs = (0..ports.outputs.len() as u8)
+            .filter_map(|port| Some((self.output(id, port)?, Hit::Output(id, port))));
+        let inputs = (0..ports.inputs.len() as u8)
+            .filter_map(|port| Some((self.input(id, port)?, Hit::Input(id, port))));
+        outputs
+            .chain(inputs)
+            .map(|(at, hit)| (at.distance(pos), hit))
+            .filter(|(distance, _)| *distance <= self.port_grab())
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, hit)| hit)
+    }
+
+    /// Give the distance in points from a port that grabs it: it leaves room
+    /// for the box in a small graph.
+    fn port_grab(&self) -> f32 {
+        (PORT_GRAB * self.camera.zoom()).clamp(3.0, 10.0)
     }
 
     /// Give the thing at `pos`: a port first, then a box, then a cable.
@@ -711,19 +692,11 @@ impl Layout<'_> {
             let Some(rect) = self.rect(module.id) else {
                 continue;
             };
-            if !rect.expand(PORT_GRAB).contains(pos) {
+            if !rect.expand(self.port_grab()).contains(pos) {
                 continue;
             }
-            let ports = &self.cache.ports[&module.id];
-            for port in 0..ports.outputs.len() as u8 {
-                if self.output(module.id, port)?.distance(pos) <= PORT_GRAB {
-                    return Some(Hit::Output(module.id, port));
-                }
-            }
-            for port in 0..ports.inputs.len() as u8 {
-                if self.input(module.id, port)?.distance(pos) <= PORT_GRAB {
-                    return Some(Hit::Input(module.id, port));
-                }
+            if let Some(hit) = self.port_hit(module.id, pos) {
+                return Some(hit);
             }
             if rect.contains(pos) {
                 return Some(Hit::Module(module.id));
@@ -739,15 +712,11 @@ impl Layout<'_> {
     }
 }
 
-/// Give the height of port row `port` of a box.
-fn port_y(rect: Rect, port: u8) -> f32 {
-    rect.top() + BOX_TITLE + PORT_ROW * (f32::from(port) + 0.5)
-}
-
 /// Give the points of a cable curve from an output to an input: a cubic
-/// Bezier curve that leaves to the right and comes in from the left.
-fn curve(from: Pos2, to: Pos2) -> Vec<Pos2> {
-    let reach = ((to.x - from.x).abs() * 0.5).clamp(30.0, 160.0);
+/// Bezier curve that leaves to the right and comes in from the left. It has the
+/// same form at each `zoom`.
+fn curve(from: Pos2, to: Pos2, zoom: f32) -> Vec<Pos2> {
+    let reach = ((to.x - from.x).abs() * 0.5).clamp(30.0 * zoom, 160.0 * zoom);
     let p = [from, from + vec2(reach, 0.0), to - vec2(reach, 0.0), to];
     (0..=CURVE_POINTS)
         .map(|n| {
@@ -826,41 +795,40 @@ fn graph(
     let visuals = ui.visuals().clone();
     painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
     let pointer = ui.input(|i| i.pointer.hover_pos());
-    let hovered = pointer.is_some_and(|p| rect.contains(p));
+    // A window over the graph takes the wheel and the keys.
+    let hovered = ui.rect_contains_pointer(rect);
+    let mut request = state.zoom.take();
     if hovered {
         let pass = ui.ctx().cumulative_pass_nr();
         ui.data_mut(|d| d.insert_temp(hover_id(), pass));
-        let scroll = ui.input(|i| i.smooth_scroll_delta);
-        state.pan += scroll;
+        request = zoom::take_input(ui, rect, &mut state.camera).or(request);
     }
     let moved = match &state.drag {
         Some(Drag::Move(delta)) => *delta,
         _ => Vec2::ZERO,
     };
     let selected = state.selected.clone();
-    let layout = Layout {
-        origin: rect.min + state.pan,
+    let mut layout = Layout {
+        corner: rect.min,
+        camera: state.camera,
         graph,
         cache,
         moved,
         selected: &selected,
     };
-    let to_graph = |pos: Pos2| pos - layout.origin.to_vec2();
-
-    // The grid of the background moves with the view.
-    let grid = 40.0;
-    let stroke = Stroke::new(1.0, visuals.faint_bg_color);
-    let mut x = rect.left() + state.pan.x.rem_euclid(grid);
-    while x < rect.right() {
-        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], stroke);
-        x += grid;
+    if let Some(request) = request {
+        let all = layout.area(graph.modules.iter().map(|m| m.id));
+        let chosen = layout.area(selected.iter().copied());
+        let anchor = pointer.filter(|_| hovered).unwrap_or(rect.center()) - rect.min;
+        state
+            .camera
+            .apply(request, rect.size(), anchor, (all, chosen));
+        layout.camera = state.camera;
     }
-    let mut y = rect.top() + state.pan.y.rem_euclid(grid);
-    while y < rect.bottom() {
-        painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], stroke);
-        y += grid;
-    }
+    let layout = layout;
+    let zoom = state.camera.zoom();
 
+    zoom::paint_grid(&painter, rect, state.camera, visuals.faint_bg_color);
     interact(ui, owner, patch, graph, &layout, &response, state, actions);
     let hit = pointer.filter(|_| hovered).and_then(|p| layout.hit(p));
 
@@ -923,8 +891,17 @@ fn graph(
             visuals.widgets.inactive.bg_fill
         };
         painter.rect_filled(module_rect, 4.0, fill);
-        let title_rect = Rect::from_min_size(module_rect.min, vec2(BOX_WIDTH, BOX_TITLE));
-        painter.rect_filled(title_rect, 4.0, visuals.widgets.active.bg_fill);
+        let small = super::small_font(ui.style());
+        let port_text = state.camera.text_size(small.size);
+        // Without the port names, the title gets the whole box.
+        let title_rect = match port_text {
+            Some(_) => Rect::from_min_size(module_rect.min, vec2(BOX_WIDTH, BOX_TITLE) * zoom),
+            None => module_rect,
+        };
+        // A selected box keeps its color when the title has the whole box.
+        if port_text.is_some() || !selected {
+            painter.rect_filled(title_rect, 4.0, visuals.widgets.active.bg_fill);
+        }
         let outline = match problems {
             Some(_) => Stroke::new(2.0, ERROR_COLOR),
             None if hit == Some(Hit::Module(module.id)) => visuals.widgets.hovered.fg_stroke,
@@ -935,54 +912,62 @@ fn graph(
         if module.sub.is_some() {
             title = format!("▣ {title}");
         }
-        painter.text(
-            title_rect.left_center() + vec2(5.0, 0.0),
-            Align2::LEFT_CENTER,
-            fit(&title, 22),
-            FontId::proportional(11.0),
-            visuals.strong_text_color(),
-        );
+        let title_font = zoom::title_size(state.camera, title_rect);
+        if let Some(size) = title_font {
+            painter.text(
+                title_rect.left_center() + vec2(5.0, 0.0),
+                Align2::LEFT_CENTER,
+                fit(&title, zoom::chars_in(title_rect.width() - 10.0, size)),
+                FontId::proportional(size),
+                visuals.strong_text_color(),
+            );
+        } else if hit == Some(Hit::Module(module.id)) && problems.is_none() {
+            response.clone().hint(title);
+        }
         let poly = cache
             .analysis
             .signals
             .get(&format!("{}{}", path_prefix(&state.path), module.id))
             .is_some_and(|s| s.poly);
-        if poly {
+        if let Some(size) = title_font.filter(|_| poly && port_text.is_some()) {
             painter.text(
                 title_rect.right_center() - vec2(4.0, 0.0),
                 Align2::RIGHT_CENTER,
                 "≡",
-                FontId::proportional(11.0),
+                FontId::proportional(size),
                 visuals.weak_text_color(),
             );
         }
-        let small = super::small_font(ui.style());
+        let radius = (3.5 * zoom).max(1.5);
+        let port_name = |at: Pos2, align: Align2, name: &str| {
+            let Some(size) = port_text else { return };
+            let side = if align == Align2::LEFT_CENTER {
+                6.0
+            } else {
+                -6.0
+            };
+            painter.text(
+                at + vec2(side * zoom, 0.0),
+                align,
+                fit(name, 11),
+                FontId::new(size, small.family.clone()),
+                visuals.text_color(),
+            );
+        };
         for (port, (name, rate)) in ports.inputs.iter().enumerate() {
-            let at = pos2(module_rect.left(), port_y(module_rect, port as u8));
+            let at = pos2(module_rect.left(), layout.port_y(module_rect, port as u8));
             let color = match rate {
                 Rate::Audio => AUDIO_COLOR,
                 Rate::Control => CONTROL_COLOR,
             };
-            painter.circle_filled(at, 3.5, color);
-            painter.text(
-                at + vec2(6.0, 0.0),
-                Align2::LEFT_CENTER,
-                fit(name, 11),
-                small.clone(),
-                visuals.text_color(),
-            );
+            painter.circle_filled(at, radius, color);
+            port_name(at, Align2::LEFT_CENTER, name);
         }
         for (port, (name, _)) in ports.outputs.iter().enumerate() {
-            let at = pos2(module_rect.right(), port_y(module_rect, port as u8));
+            let at = pos2(module_rect.right(), layout.port_y(module_rect, port as u8));
             let (stroke, _) = signal_stroke(cache.signal(graph, module.id, port as u8));
-            painter.circle_filled(at, 3.5, stroke.color);
-            painter.text(
-                at - vec2(6.0, 0.0),
-                Align2::RIGHT_CENTER,
-                fit(name, 11),
-                small.clone(),
-                visuals.text_color(),
-            );
+            painter.circle_filled(at, radius, stroke.color);
+            port_name(at, Align2::RIGHT_CENTER, name);
         }
         if let Some(problems) = problems
             && hit == Some(Hit::Module(module.id))
@@ -996,12 +981,17 @@ fn graph(
         Some(Drag::Cable(from, output)) => {
             if let (Some(start), Some(end)) = (layout.output(*from, *output), pointer) {
                 let (stroke, solid) = signal_stroke(cache.signal(graph, *from, *output));
-                paint_line(&painter, curve(start, end), stroke, solid);
+                paint_line(
+                    &painter,
+                    curve(start, end, state.camera.zoom()),
+                    stroke,
+                    solid,
+                );
             }
         }
         Some(Drag::Select(start)) => {
             if let Some(end) = pointer {
-                let area = Rect::from_two_pos(layout.origin + start.to_vec2(), end);
+                let area = Rect::from_two_pos(state.camera.to_screen(rect.min, *start), end);
                 painter.rect_stroke(
                     area,
                     2.0,
@@ -1024,11 +1014,12 @@ fn graph(
     if hovered && hit.is_none() && state.drag.is_none() {
         response.clone().hint(
             "The modules of the patch. Drag from an output (right) to an input (left): a cable. \
-             Drag a box to move it, drag on the empty graph to select. Wheel: move the view. \
+             Drag a box to move it, drag the empty graph or turn the wheel to move the view. \
+             Shift+drag: select. Ctrl+wheel: zoom. \
              Orange: audio, blue: control. Solid: each voice, dashed: one for all voices.",
         );
     }
-    let menu_place = to_graph(pointer.unwrap_or(rect.center()));
+    let menu_place = layout.to_graph(pointer.unwrap_or(rect.center()));
     if response.secondary_clicked() {
         state.menu = Some((menu_place, pointer.and_then(|p| layout.hit(p))));
     }
@@ -1068,11 +1059,12 @@ fn interact(
     let path = state.path.clone();
     let press = ui.input(|i| i.pointer.press_origin());
     let pointer = ui.input(|i| i.pointer.interact_pos());
-    let to_graph = |pos: Pos2| pos - layout.origin.to_vec2();
     if response.drag_started()
         && let Some(start) = press
     {
         let shift = ui.input(|i| i.modifiers.shift);
+        // The way of the pointer before egui knew that this is a drag.
+        let before = pointer.map_or(Vec2::ZERO, |p| p - start - response.drag_delta());
         state.drag = match layout.hit(start) {
             Some(Hit::Output(id, port)) => Some(Drag::Cable(id, port)),
             Some(Hit::Input(id, port)) => {
@@ -1097,13 +1089,22 @@ fn interact(
                     }
                     state.selected.push(id);
                 }
-                Some(Drag::Move(Vec2::ZERO))
+                Some(Drag::Move(before / layout.camera.zoom()))
             }
-            Some(Hit::Cable(_)) | None => Some(Drag::Select(to_graph(start))),
+            Some(Hit::Cable(_)) | None if shift => Some(Drag::Select(layout.to_graph(start))),
+            Some(Hit::Cable(_)) | None => {
+                state.camera.pan += before;
+                Some(Drag::View)
+            }
         };
     }
-    if let Some(Drag::Move(delta)) = &mut state.drag {
-        *delta += response.drag_delta();
+    match &mut state.drag {
+        Some(Drag::Move(delta)) => *delta += response.drag_delta() / layout.camera.zoom(),
+        Some(Drag::View) if response.dragged() => {
+            state.camera.pan += response.drag_delta();
+            ui.set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        _ => {}
     }
     if response.drag_stopped() {
         match state.drag.take() {
@@ -1134,16 +1135,11 @@ fn interact(
             }
             Some(Drag::Select(start)) => {
                 if let Some(end) = pointer {
-                    let area = Rect::from_two_pos(start, to_graph(end));
-                    let shift = ui.input(|i| i.modifiers.shift);
-                    if !shift {
-                        state.selected.clear();
-                    }
+                    let start = layout.camera.to_screen(layout.corner, start);
+                    let area = Rect::from_two_pos(start, end);
+                    state.selected.clear();
                     for module in &graph.modules {
-                        let inside = layout.rect(module.id).is_some_and(|r| {
-                            area.intersects(r.translate(-layout.origin.to_vec2()))
-                        });
-                        if inside && !state.selected.contains(&module.id) {
+                        if layout.rect(module.id).is_some_and(|r| area.intersects(r)) {
                             state.selected.push(module.id);
                         }
                     }
@@ -1185,16 +1181,16 @@ fn interact(
         state.path.push(id);
         state.selected.clear();
         state.cable = None;
-        state.pan = Vec2::ZERO;
+        state.camera.pan = Vec2::ZERO;
         return;
     }
     if has_keys(ui.ctx()) && !ui.ctx().egui_wants_keyboard_input() {
-        keys(ui, owner, patch, graph, layout, state, actions);
+        do_keys(ui, owner, patch, graph, layout, state, actions);
     }
 }
 
 /// Handle the keys of the graph: Delete, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D.
-fn keys(
+fn do_keys(
     ui: &Ui,
     owner: PatchOwner,
     patch: &Patch,
@@ -1203,17 +1199,14 @@ fn keys(
     state: &mut State,
     actions: &mut Vec<Action>,
 ) {
-    let (delete, all, copy, cut, paste, duplicate) = ui.input_mut(|input| {
-        (
-            input.consume_key(Modifiers::NONE, Key::Delete)
-                || input.consume_key(Modifiers::NONE, Key::Backspace),
-            input.consume_key(Modifiers::COMMAND, Key::A),
-            input.consume_key(Modifiers::COMMAND, Key::C),
-            input.consume_key(Modifiers::COMMAND, Key::X),
-            input.consume_key(Modifiers::COMMAND, Key::V),
-            input.consume_key(Modifiers::COMMAND, Key::D),
-        )
-    });
+    let Keys {
+        delete,
+        all,
+        copy,
+        cut,
+        paste,
+        duplicate,
+    } = keys::take(ui.ctx());
     let path = state.path.clone();
     if all {
         state.selected = graph.modules.iter().map(|m| m.id).collect();
@@ -1253,7 +1246,7 @@ fn keys(
         // The copy goes to the pointer: its first module under it.
         let pointer = ui
             .input(|i| i.pointer.hover_pos())
-            .map(|p| p - layout.origin.to_vec2());
+            .map(|p| layout.to_graph(p));
         let first = part.modules.first().map(|m| m.position);
         let offset = match (pointer, first) {
             (Some(p), Some((x, y))) => vec2(p.x - x, p.y - y),
@@ -1332,7 +1325,7 @@ fn context_menu(
             if module.sub.is_some() && ui.button("Open the sub-patch").clicked() {
                 state.path.push(id);
                 state.selected.clear();
-                state.pan = Vec2::ZERO;
+                state.camera.pan = Vec2::ZERO;
                 ui.close();
             }
             if ui.button("Duplicate (Ctrl+D)").clicked() {
@@ -1492,7 +1485,7 @@ fn side(
         return;
     };
     ui.horizontal(|ui| {
-        let center = Pos2::new(160.0, 120.0) - state.pan;
+        let center = zoom::new_module_place(state.camera);
         ui.menu_button("+ Module", |ui| {
             add_menu(ui, owner, patch, state, center, actions);
         })
@@ -1511,7 +1504,7 @@ fn side(
                 "Arrange modules",
                 Graph::arrange,
             ));
-            state.pan = Vec2::ZERO;
+            state.camera.pan = Vec2::ZERO;
         }
     });
     ui.separator();
@@ -1702,7 +1695,7 @@ fn module_side(
     if module.sub.is_some() && ui.button("Open the sub-patch").clicked() {
         state.path.push(id);
         state.selected.clear();
-        state.pan = Vec2::ZERO;
+        state.camera.pan = Vec2::ZERO;
         return;
     }
     if module.kind == ModuleKind::Core {
@@ -1947,7 +1940,8 @@ pub fn selected(ctx: &egui::Context, owner: PatchOwner) -> Vec<ModuleId> {
 pub fn test_ports(patch: &Patch, from: (ModuleId, u8), to: (ModuleId, u8)) -> (Vec2, Vec2) {
     let cache = Cache::new(patch, &[]);
     let layout = Layout {
-        origin: Pos2::ZERO,
+        corner: Pos2::ZERO,
+        camera: Camera::default(),
         graph: &patch.graph,
         cache: &cache,
         moved: Vec2::ZERO,
@@ -1956,6 +1950,14 @@ pub fn test_ports(patch: &Patch, from: (ModuleId, u8), to: (ModuleId, u8)) -> (V
     let out = layout.output(from.0, from.1).unwrap_or(Pos2::ZERO);
     let input = layout.input(to.0, to.1).unwrap_or(Pos2::ZERO);
     (out.to_vec2(), input.to_vec2())
+}
+
+/// Give the camera of the graph of `owner`, for the window tests.
+#[cfg(test)]
+pub fn camera(ctx: &egui::Context, owner: PatchOwner) -> Camera {
+    ctx.data(|d| d.get_temp::<State>(state_id(owner)))
+        .unwrap_or_default()
+        .camera
 }
 
 #[cfg(test)]
@@ -1968,7 +1970,7 @@ mod tests {
         assert_eq!(local_id("5/2/7", "5/"), Some(ModuleId(2)));
         assert_eq!(local_id("4", "5/"), None);
         assert_eq!(fit("Oscillator", 4), "Osc…");
-        let curve = curve(pos2(0.0, 0.0), pos2(100.0, 50.0));
+        let curve = curve(pos2(0.0, 0.0), pos2(100.0, 50.0), 1.0);
         assert_eq!(curve.first(), Some(&pos2(0.0, 0.0)));
         assert_eq!(curve.last(), Some(&pos2(100.0, 50.0)));
         assert!(distance_to_segment(pos2(5.0, 1.0), pos2(0.0, 0.0), pos2(10.0, 0.0)) < 1.01);

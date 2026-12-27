@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sounder_core::time::{TempoTimeline, TimeSignature};
 
 use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
+use crate::chain_patch::follow_lane;
 use crate::clip::ClipModel;
 use crate::device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget, ModulatorMark};
 use crate::lines::free_name;
@@ -1388,7 +1389,7 @@ impl Project {
             }
             if let Some(rack) = &mut instrument.rack {
                 follow_maps(rack, &new_ids);
-                self.renumber_chain_plugins(rack);
+                self.renumber_chain_instruments(rack, &mut new_ids);
             }
         }
         // A modulator can move a device of its track in another list (an instrument chain).
@@ -1398,13 +1399,7 @@ impl Project {
                 follow_modulation(list, &new_ids);
             }
         }
-        let follow = |lane: &mut AutomationLane| {
-            if let AutomationTarget::Device(old, param) = lane.target
-                && let Some(&(_, new)) = new_ids.iter().find(|(from, _)| *from == old)
-            {
-                lane.target = AutomationTarget::Device(new, param);
-            }
-        };
+        let follow = |lane: &mut AutomationLane| follow_lane(lane, &new_ids);
         copy.automation.iter_mut().for_each(&follow);
         copy.slots
             .iter_mut()
@@ -1427,12 +1422,12 @@ impl Project {
         for list in copy.device_lists_mut() {
             self.renumber_list(list, &mut new_ids);
         }
-        for list in copy.device_lists_mut() {
-            follow_modulation(list, &new_ids);
-        }
         if let Some(rack) = &mut copy.rack {
             follow_maps(rack, &new_ids);
-            self.renumber_chain_plugins(rack);
+            self.renumber_chain_instruments(rack, &mut new_ids);
+        }
+        for list in copy.device_lists_mut() {
+            follow_modulation(list, &new_ids);
         }
         Some(copy)
     }
@@ -1905,7 +1900,8 @@ impl Project {
         .unwrap_or_default()
     }
 
-    /// Give the channel of a device, also of a device in a rack chain or a pad chain.
+    /// Give the channel of a device, also of a device in a rack chain or a pad
+    /// chain, and of a Sounder Patch that is the instrument of a rack chain.
     pub fn device_channel(&self, id: DeviceId) -> Option<ChannelTarget> {
         let tracks = self.tracks.iter().flat_map(|t| {
             std::iter::once(&t.devices)
@@ -1923,6 +1919,7 @@ impl Project {
                 &self.master_devices,
             )))
             .find_map(|(target, list)| find_device(list, id).map(|_| target))
+            .or_else(|| self.chain_patch_track(id).map(ChannelTarget::Track))
     }
 
     /// Give the chain and the position of a device: also of a device in a rack
@@ -2156,13 +2153,17 @@ impl Project {
         let mut gone = Vec::new();
         for chain in &old.chains {
             all_device_ids(&chain.devices, &mut gone);
+            gone.extend(chain.instrument.as_ref().and_then(|i| i.id));
         }
         let mut new_ids = Vec::new();
         for chain in &mut rack.chains {
             self.renumber_list(&mut chain.devices, &mut new_ids);
         }
         follow_maps(&mut rack, &new_ids);
-        self.renumber_chain_plugins(&mut rack);
+        self.renumber_chain_instruments(&mut rack, &mut new_ids);
+        for chain in &mut rack.chains {
+            follow_modulation(&mut chain.devices, &new_ids);
+        }
         if let Some(place) = self.rack_mut(owner) {
             *place = rack;
         }
@@ -2173,13 +2174,11 @@ impl Project {
         if let Some(channel) = channel {
             self.mark_modulators(channel);
         }
-        self.retain_lanes(
-            |target| !matches!(target, AutomationTarget::Device(d, _) if gone.contains(&d)),
-        );
+        self.forget_lanes(&gone);
         true
     }
 
-    /// Give a new ID for a device or a plugin chain instrument.
+    /// Give a new ID for a device, or for a plugin or a Sounder Patch in a rack chain.
     pub fn new_device_id(&mut self) -> DeviceId {
         self.touch();
         let id = DeviceId(self.next_device);
@@ -2187,12 +2186,19 @@ impl Project {
         id
     }
 
-    /// Give new plugin IDs to the plugin chain instruments of `rack`: a copy
-    /// must not share a plugin instance with the original.
-    fn renumber_chain_plugins(&mut self, rack: &mut RackModel) {
+    /// Give new IDs to the plugins and the patches in the chains of `rack`: a
+    /// copy must not share an instance with the original. `new_ids` gets the
+    /// pairs (old, new).
+    fn renumber_chain_instruments(
+        &mut self,
+        rack: &mut RackModel,
+        new_ids: &mut Vec<(DeviceId, DeviceId)>,
+    ) {
         for chain in &mut rack.chains {
             if let Some(id) = chain.instrument.as_mut().and_then(|i| i.id.as_mut()) {
-                *id = self.new_device_id();
+                let new = self.new_device_id();
+                new_ids.push((*id, new));
+                *id = new;
             }
         }
     }
@@ -2402,7 +2408,7 @@ impl Project {
     }
 
     /// Keep only the lanes (of all channels and slots) with a target that `keep` accepts.
-    fn retain_lanes(&mut self, keep: impl Fn(AutomationTarget) -> bool) {
+    pub(crate) fn retain_lanes(&mut self, keep: impl Fn(AutomationTarget) -> bool) {
         for track in &mut self.tracks {
             track.automation.retain(|lane| keep(lane.target));
             for slot in track.slots.iter_mut().flatten() {

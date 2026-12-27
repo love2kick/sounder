@@ -54,10 +54,12 @@ impl Controller {
     /// follows: `Filter`, `Filter 2`. The devices of the chain come first, then the
     /// devices in its rack chains. A device in a pad chain has no number.
     /// A modulator always has its own number, which stays: `LFO 1`
-    /// (see [`sounder_model::ModulatorMark`]).
+    /// (see [`sounder_model::ModulatorMark`]). A Sounder Patch in a rack chain
+    /// has the name of its chain: `Sounder Patch (Chain 2)`.
     pub fn device_label(&self, device: DeviceId) -> String {
         let Some(model) = self.project.device(device) else {
-            return "Device".to_owned();
+            let patch = self.chain_patch_label(device);
+            return patch.unwrap_or_else(|| "Device".to_owned());
         };
         let name = model.name();
         let channel = self.project.device_channel(device);

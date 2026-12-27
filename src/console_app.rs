@@ -924,18 +924,17 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
             }),
         ConsoleCommand::Bypass(id, bypass) => controller.set_device_bypass(id, bypass),
         ConsoleCommand::FxParam(id, index, value) => controller
-            .project()
-            .device(id)
+            .device_param_list(id)
             .ok_or_else(|| format!("Device {id} is gone. Select another device."))
-            .and_then(|device| param_of(sounder_engine::model_params(device), index))
+            .and_then(|params| param_of(params, index))
             .and_then(|info| {
                 let value = console::parse_param_value(info, &value)?;
                 let value = controller.set_device_param(id, index, value)?;
                 say!("{}: {}", info.name, info.format(value));
                 Ok(())
             }),
-        ConsoleCommand::LearnFx(id, index) => match controller.project().device(id) {
-            Some(device) if index < sounder_engine::model_params(device).len() => {
+        ConsoleCommand::LearnFx(id, index) => match controller.device_param_list(id) {
+            Some(params) if index < params.len() => {
                 controller.start_learn(controller::LearnTarget::Device(id, index));
                 say!("Move a MIDI controller. `learn off` stops the wait.");
                 Ok(())
@@ -2232,7 +2231,7 @@ fn run_route(
 /// ready: a render right after the command must play the sample (D122).
 fn sample_ready(
     controller: &mut Controller,
-    track: sounder_engine::TrackId,
+    owner: controller::PatchOwner,
     index: usize,
 ) -> Result<(), String> {
     if !controller.wait_for_imports(SAMPLE_WAIT) {
@@ -2242,30 +2241,20 @@ fn sample_ready(
         );
         return Ok(());
     }
-    match controller.sample_file(track, index) {
+    let sample = controller.patch_sample(owner, index);
+    match sample.and_then(|s| s.file.as_deref()) {
         Some(file) => {
             say!(
                 "Sample {} is ready: {}.",
                 index + 1,
                 file.file_name().unwrap_or(file.as_os_str()).display()
             );
-            for warning in controller.grain_warnings(track) {
+            for warning in controller.patch_grain_warnings(owner) {
                 say!("Warning: {warning}");
             }
             Ok(())
         }
         None => Err(format!("Sample {} did not load.", index + 1)),
-    }
-}
-
-/// Give the track of an instrument patch, or an error for an effect: only
-/// an instrument has samples.
-fn patch_track(owner: controller::PatchOwner) -> Result<sounder_engine::TrackId, String> {
-    match owner {
-        controller::PatchOwner::Track(track) => Ok(track),
-        controller::PatchOwner::Device(_) => {
-            Err("Only a Sounder Patch instrument (a track) has samples.".into())
-        }
     }
 }
 
@@ -2462,17 +2451,15 @@ fn run_patch(
             return Ok(());
         }
         PatchCommand::Sample(index, path) => {
-            let track = patch_track(owner)?;
-            controller.load_sample(track, index, path)?;
-            return sample_ready(controller, track, index);
+            controller.load_patch_sample(owner, index, path)?;
+            return sample_ready(controller, owner, index);
         }
         PatchCommand::SampleClip(index, clip) => {
-            let track = patch_track(owner)?;
-            controller.load_sample_from_clip(track, index, clip)?;
-            return sample_ready(controller, track, index);
+            controller.load_sample_from_clip(owner, index, clip)?;
+            return sample_ready(controller, owner, index);
         }
         PatchCommand::SampleClear(index) => {
-            controller.clear_sample(patch_track(owner)?, index)?;
+            controller.clear_patch_sample(owner, index)?;
             return Ok(());
         }
     }

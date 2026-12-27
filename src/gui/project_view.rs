@@ -13,7 +13,7 @@ pub(super) fn tab_exists(controller: &Controller, tab: ViewTab) -> bool {
     match tab {
         ViewTab::Devices(target) => controller.project().has_channel(target),
         ViewTab::Patch(patch) => controller
-            .patch_owner(patch_editor::tab_owner(patch))
+            .patch_owner(patch_editor::tab_owner(controller, patch))
             .is_some(),
         ViewTab::Agent => true,
         tab => {

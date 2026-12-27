@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sounder_core::buffer::AudioBuffer;
-use sounder_engine::{ChannelTarget, Command, DeviceKind, InstrumentKind, TrackId};
-use sounder_model::ChainRef;
+use sounder_engine::{ChannelTarget, Command, DeviceId, DeviceKind, InstrumentKind, TrackId};
+use sounder_model::{ChainRef, RackOwner};
 use sounder_plugin::Owner;
 
 use super::mods::ModOwner;
@@ -177,8 +177,14 @@ impl Controller {
         let midi = |track| model(track).is_some_and(|t| t.is_midi());
         let empty = |track| model(track).is_some_and(|t| t.is_midi() && t.instrument.is_none());
         Ok(match place {
-            Place::Replace(Owner::Device(_) | Owner::Chain(_)) => {
+            Place::Replace(Owner::Device(_)) => {
                 return Err("Drop an instrument on an instrument or a track.".into());
+            }
+            Place::Replace(Owner::Chain(id)) => {
+                let place = self.project.chain_instrument_place(id);
+                let (track, chain) =
+                    place.ok_or("The rack chain is gone. Select another chain.")?;
+                InstrumentPlace::Chain(track, chain)
             }
             Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
                 InstrumentPlace::Chain(track, chain)
@@ -219,6 +225,9 @@ impl Controller {
     pub(super) fn preset_owner(&self, device: &str, place: Place) -> Option<Owner> {
         let owner = match place {
             Place::Replace(owner) => owner,
+            Place::RackChain(ChainRef::InstrumentRack(track, chain), _) => {
+                Owner::Chain(self.chain_owner(track, chain)?)
+            }
             Place::Track(track)
             | Place::Timeline(track, _)
             | Place::Slot(track, _)
@@ -226,6 +235,13 @@ impl Controller {
             _ => return None,
         };
         (self.preset_id(owner).as_deref() == Some(device)).then_some(owner)
+    }
+
+    /// Give the ID of the plugin or the Sounder Patch in chain `chain` of the
+    /// instrument rack of `track`. Another chain instrument has no ID.
+    fn chain_owner(&self, track: TrackId, chain: usize) -> Option<DeviceId> {
+        let rack = self.project.rack(RackOwner::Instrument(track))?;
+        rack.chains.get(chain)?.instrument.as_ref()?.id
     }
 
     /// Give the track with a drum machine that takes a kit at `place`.
@@ -251,6 +267,9 @@ impl Controller {
                         self.set_chain_instrument(track, chain, Some(*kind))?;
                     }
                     InstrumentChoice::Plugin(id) => self.set_chain_plugin(track, chain, id)?,
+                }
+                if let Some(id) = self.chain_owner(track, chain) {
+                    return Ok(Owner::Chain(id));
                 }
                 track
             }

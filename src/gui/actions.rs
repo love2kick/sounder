@@ -310,8 +310,14 @@ pub enum Action {
         String,
         Option<String>,
     ),
-    /// Load the audio file of a clip into a sample (from 0) of the Sounder Patch of a track.
-    PatchSampleFromClip(TrackId, usize, ClipId),
+    /// Load the audio file of a clip into a sample (from 0) of a Sounder Patch instrument.
+    PatchSampleFromClip(crate::controller::PatchOwner, usize, ClipId),
+    /// Open the file dialog for a sample (from 0) of a Sounder Patch instrument.
+    OpenPatchSampleDialog(crate::controller::PatchOwner, usize),
+    /// Load an audio file into a sample (from 0) of a Sounder Patch instrument.
+    PatchSample(crate::controller::PatchOwner, usize, PathBuf),
+    /// Remove a sample (from 0) of a Sounder Patch instrument.
+    ClearPatchSample(crate::controller::PatchOwner, usize),
     /// Link two nodes of the voice route of a Synth v2 with a level (or set the level of the link).
     LinkNodes(
         crate::controller::mods::ModOwner,
@@ -340,9 +346,9 @@ pub enum Action {
     CompareSelect(sounder_plugin::Owner, bool),
     /// Copy the state that plays to the other side of the A/B compare.
     CompareCopy(sounder_plugin::Owner),
-    /// Move the continuous parameters of the instrument of a track by random
-    /// steps: the amount (0 to 1) and the seed (see `Controller::mutate`).
-    Mutate(TrackId, f32, u64),
+    /// Move the continuous parameters of an instrument by random steps: the
+    /// amount (0 to 1) and the seed (see `Controller::mutate`).
+    Mutate(Owner, f32, u64),
     /// Open the file dialog for a sample: the sampler of a track (index 0) or a drum pad.
     OpenSampleDialog(TrackId, usize),
     /// Open the file dialog for the sample of the sampler of a rack chain (track, chain index).
@@ -1036,6 +1042,7 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::ChooseSampleFolder
         | Action::OpenImpulseDialog(..)
         | Action::OpenChainSampleDialog(..)
+        | Action::OpenPatchSampleDialog(..)
         | Action::OpenKitDialog(..)
         | Action::OpenEditor(_)
         | Action::SelectClip(_)
@@ -1290,9 +1297,13 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::SetPatch(owner, patch, label, merge) => {
             controller.set_patch_merged(owner, *patch, &label, merge.as_deref())?;
         }
-        Action::PatchSampleFromClip(track, index, clip) => {
-            controller.load_sample_from_clip(track, index, clip)?;
+        Action::PatchSampleFromClip(owner, slot, clip) => {
+            controller.load_sample_from_clip(owner, slot, clip)?;
         }
+        Action::PatchSample(owner, slot, path) => {
+            controller.load_patch_sample(owner, slot, path)?
+        }
+        Action::ClearPatchSample(owner, slot) => controller.clear_patch_sample(owner, slot)?,
         Action::LinkNodes(owner, from, to, level) => {
             controller.link_nodes(owner, from, to, level)?;
         }
@@ -1307,8 +1318,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         }
         Action::CompareSelect(owner, b) => controller.compare_select(owner, b)?,
         Action::CompareCopy(owner) => controller.compare_copy(owner)?,
-        Action::Mutate(track, amount, seed) => {
-            controller.mutate(track, amount, seed)?;
+        Action::Mutate(owner, amount, seed) => {
+            controller.mutate(owner, amount, seed)?;
         }
         Action::ImportWavetable(track, osc, path) => controller.import_wavetable(
             ModOwner::Track(track),

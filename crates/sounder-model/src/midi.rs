@@ -799,8 +799,8 @@ impl InstrumentKind {
         Self::Synth,
     ];
 
-    /// The built-in kinds that a chain of an instrument rack can have: no samples, no rack.
-    pub const CHAIN: [Self; 3] = [Self::Synth2, Self::Synth, Self::Sampler];
+    /// The built-in kinds that a chain of an instrument rack can have, in the order of the menu.
+    pub const CHAIN: [Self; 4] = [Self::Synth2, Self::Patch, Self::Synth, Self::Sampler];
 
     /// The lower-case name.
     pub fn label(self) -> &'static str {
@@ -813,6 +813,20 @@ impl InstrumentKind {
             Self::Rack => "instrumentrack",
             Self::External => "external",
             Self::Patch => "patch",
+        }
+    }
+
+    /// The name for people.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Synth => "Synth (classic)",
+            Self::Synth2 => "Synth",
+            Self::Sampler => "Sampler",
+            Self::Drums => "Drum machine",
+            Self::Plugin => "Plugin",
+            Self::Rack => "Instrument rack",
+            Self::External => "External instrument",
+            Self::Patch => "Sounder Patch",
         }
     }
 
@@ -996,16 +1010,9 @@ impl InstrumentModel {
 
     /// The name for people: the plugin name or the kind name.
     pub fn name(&self) -> &str {
-        match (&self.plugin, self.kind) {
-            (Some(plugin), _) => &plugin.name,
-            (None, InstrumentKind::Synth) => "Synth (classic)",
-            (None, InstrumentKind::Synth2) => "Synth",
-            (None, InstrumentKind::Sampler) => "Sampler",
-            (None, InstrumentKind::Drums) => "Drum machine",
-            (None, InstrumentKind::Plugin) => "Plugin",
-            (None, InstrumentKind::Rack) => "Instrument rack",
-            (None, InstrumentKind::External) => "External instrument",
-            (None, InstrumentKind::Patch) => "Sounder Patch",
+        match &self.plugin {
+            Some(plugin) => &plugin.name,
+            None => self.kind.name(),
         }
     }
 }

@@ -209,10 +209,15 @@ impl Controller {
                     super::devices::store_device_param(&mut project, id, index, value)?;
                 }
                 if let Some(patch) = &edit.patch {
-                    let device = project
-                        .device_mut(id)
-                        .ok_or_else(|| format!("Device {id} does not exist."))?;
-                    device.patch = Some(Box::new(patch.clone().normalized()));
+                    let patch = Some(Box::new(patch.clone().normalized()));
+                    if let Some(chain) = project.chain_patch_mut(id) {
+                        chain.patch = patch;
+                    } else {
+                        let device = project.device_mut(id);
+                        device
+                            .ok_or_else(|| format!("Device {id} does not exist."))?
+                            .patch = patch;
+                    }
                 }
             }
         }

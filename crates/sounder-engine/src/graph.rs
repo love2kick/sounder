@@ -67,6 +67,7 @@ use crate::automation::{
     AUTOMATION_STEP, Automated, LaneNode, LaneTarget, ModNode, automate, compile_channel_lanes,
     compile_lanes, compile_mods, resolve_channel_mod, resolve_track_mod,
 };
+use crate::chain_patch::patch_synth;
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::devices::{DeviceChain, DeviceMeter};
 use crate::level::Level;
@@ -1136,11 +1137,6 @@ fn renders_blocks(kind: InstrumentKind) -> bool {
         kind,
         InstrumentKind::Rack | InstrumentKind::Drums | InstrumentKind::Patch
     )
-}
-
-/// The patch of an instrument: a Sounder Patch instrument.
-fn patch_synth(instrument: &mut dyn Instrument) -> Option<&mut PatchSynth> {
-    instrument.as_any_mut()?.downcast_mut::<PatchSynth>()
 }
 
 impl RenderGraph {
@@ -3659,7 +3655,7 @@ impl TrackNode {
                     .instrument
                     .as_mut()
                     .and_then(rack_of)
-                    .and_then(|rack| rack.chain_devices().find_map(|c| c.param(id, index)))
+                    .and_then(|rack| rack.device_param(id, index))
                     .unwrap_or(0.0),
             },
             LaneTarget::Instrument(index) => self

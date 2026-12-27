@@ -19,12 +19,14 @@ use crate::controller::{ChainChange, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 
 /// Show the chains of a rack under the rack knobs. `midi` tells if the rack is a MIDI rack.
+/// `favorites` are the favourite browser items of the settings, for the presets of a patch.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
     owner: RackOwner,
     rack: &RackModel,
     midi: bool,
+    favorites: &[String],
     actions: &mut Vec<Action>,
 ) {
     let selected_id = Id::unique(("rack chain", owner));
@@ -33,10 +35,10 @@ pub fn show(
         .unwrap_or(0)
         .min(rack.chains.len().saturating_sub(1));
     if let Some((_, AutomationTarget::Device(id, _))) = super::knob_link::wanted(ui.ctx())
-        && let Some(chain) = rack
-            .chains
-            .iter()
-            .position(|c| sounder_model::rack::find_device(&c.devices, id).is_some())
+        && let Some(chain) = rack.chains.iter().position(|c| {
+            sounder_model::rack::find_device(&c.devices, id).is_some()
+                || c.instrument.as_ref().is_some_and(|i| i.id == Some(id))
+        })
     {
         selected = chain;
     }
@@ -62,6 +64,7 @@ pub fn show(
                 (track, rack),
                 selected,
                 chain.instrument.as_ref(),
+                favorites,
                 actions,
             );
         }
@@ -273,9 +276,13 @@ fn target_name(controller: &Controller, rack: &RackModel, map: &MacroMap) -> Str
         },
         MacroTarget::ChainInstrument(chain, param) => {
             let instrument = rack.chains.get(chain).and_then(|c| c.instrument.as_ref());
-            let name = instrument
-                .and_then(|i| instrument_params(i.kind).get(param))
-                .map_or("?", |info| info.name);
+            let name = match instrument.and_then(|i| i.patch.as_deref()) {
+                Some(patch) => patch.knob_name(param),
+                None => instrument
+                    .and_then(|i| instrument_params(i.kind).get(param))
+                    .map_or("?", |info| info.name)
+                    .to_owned(),
+            };
             let chain = rack.chains.get(chain).map_or("?", |c| c.name.as_str());
             format!("{chain} {name}")
         }
@@ -289,9 +296,10 @@ fn chain_instrument(
     (track, rack): (sounder_engine::TrackId, &RackModel),
     chain: usize,
     instrument: Option<&sounder_model::ChainInstrument>,
+    favorites: &[String],
     actions: &mut Vec<Action>,
 ) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+    let frame = egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 let name = instrument.map_or_else(|| "No instrument".to_owned(), |i| i.name());
@@ -324,6 +332,9 @@ fn chain_instrument(
                         actions.push(Action::OpenPluginParams(owner));
                     }
                 }
+                if let Some(id) = instrument.and_then(|i| i.id.filter(|_| i.is_patch())) {
+                    super::chain_patch::title_row(ui, controller, id, actions);
+                }
             });
             let Some(instrument) = instrument else {
                 ui.weak("The chain plays no notes.");
@@ -333,6 +344,10 @@ fn chain_instrument(
                 chain_sample_row(ui, controller, track, chain, instrument, actions);
             }
             macro_row(ui, controller, track, rack, actions);
+            if instrument.is_patch() {
+                super::chain_patch::show(ui, controller, instrument, favorites, actions);
+                return;
+            }
             let owner = ModOwner::Chain(track, chain);
             let kit = controller.mods(owner).ok().map(|place| KitView {
                 owner,
@@ -366,6 +381,8 @@ fn chain_instrument(
             }
         });
     });
+    let place = Place::RackChain(ChainRef::InstrumentRack(track, chain), None);
+    super::dnd::item_target(ui, &frame.response, controller, place, actions);
 }
 
 /// Show the sample of a chain sampler with a button that loads another one.

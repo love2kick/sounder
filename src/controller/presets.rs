@@ -38,8 +38,8 @@ impl Controller {
         }
         let label = match owner {
             Owner::Device(id) => self.project.device(id)?.kind.label(),
-            // A chain instrument with an owner is a plugin: it has a plugin ID.
-            Owner::Chain(_) => return None,
+            // A chain instrument with an ID is a plugin or a Sounder Patch.
+            Owner::Chain(id) => self.project.chain_patch(id)?.kind.label(),
             Owner::Instrument(track) => {
                 let kind = self.project.track(track)?.instrument.as_ref()?.kind;
                 (kind != InstrumentKind::Plugin).then(|| kind.label())?
@@ -65,7 +65,7 @@ impl Controller {
             Owner::Chain(id) => self
                 .project
                 .chain_instrument(id)
-                .map(|i| instrument_model_params(&i.model())),
+                .map(|i| sounder_engine::instrument_params(i.kind)),
             Owner::Instrument(track) => self
                 .project
                 .track(track)?
@@ -299,12 +299,7 @@ impl Controller {
         {
             state.extend(presets::encode_route(route).into_bytes());
         }
-        let patch_owner = match owner {
-            Owner::Instrument(track) => Some(super::PatchOwner::Track(track)),
-            Owner::Device(id) => Some(super::PatchOwner::Device(id)),
-            Owner::Chain(_) => None,
-        };
-        if let Some(patch) = patch_owner.and_then(|o| self.patch(o).ok()) {
+        if let Some(patch) = self.patch_owner(owner).and_then(|o| self.patch(o).ok()) {
             state.extend(presets::encode_patch(&patch).into_bytes());
         }
         Some(state)
@@ -564,7 +559,9 @@ fn put_preset(
             .and_then(|t| t.instrument.as_mut())
             .filter(|i| i.kind == InstrumentKind::Patch)
             .map(|i| (&mut i.patch, sounder_patch::PatchKind::Instrument)),
-        Owner::Chain(_) => None,
+        Owner::Chain(id) => project
+            .chain_patch_mut(id)
+            .map(|i| (&mut i.patch, sounder_patch::PatchKind::Instrument)),
     };
     if let (Some((slot, kind)), Some(patch)) = (slot, patch)
         && patch.kind == kind

@@ -1133,7 +1133,15 @@ pub(crate) fn device_box(
                 ui.vertical(|ui| knobs(ui, actions));
                 let midi = device.kind == sounder_engine::DeviceKind::MidiRack;
                 ui.vertical(|ui| {
-                    racks::show(ui, controller, RackOwner::Device(id), rack, midi, actions);
+                    racks::show(
+                        ui,
+                        controller,
+                        RackOwner::Device(id),
+                        rack,
+                        midi,
+                        &[],
+                        actions,
+                    );
                 });
             });
         }
