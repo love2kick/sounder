@@ -140,10 +140,31 @@ mod tests {
     use windows_sys::Win32::System::Console::CTRL_C_EVENT;
     use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 
-    /// One test for the full way: the state belongs to the process. It sends the messages
-    /// only to its own window: the session of the computer goes on.
+    /// The variable that tells the test that it runs in its own process.
+    const OWN_PROCESS: &str = "SOUNDER_TEST_STOP_WATCH";
+
+    /// One test for the full way. The state belongs to the process, and the window tests set its
+    /// stage when they close the program. So the test starts itself again in its own process.
     #[test]
     fn the_end_of_the_session_and_a_closed_console_wait_for_the_autosave() {
+        if std::env::var_os(OWN_PROCESS).is_some() {
+            return check_the_full_way();
+        }
+        let name = "stop_watch::windows::tests::\
+            the_end_of_the_session_and_a_closed_console_wait_for_the_autosave";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(OWN_PROCESS, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}{errors}");
+        assert!(text.contains("1 passed"), "{text}{errors}");
+    }
+
+    /// Send the messages only to the own window: the session of the computer goes on.
+    fn check_the_full_way() {
         let (sender, woken) = mpsc::channel();
         assert!(WAKE.set(Box::new(move || sender.send(()).unwrap())).is_ok());
         let main = std::thread::spawn(move || {
