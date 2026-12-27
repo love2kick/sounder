@@ -1,5 +1,5 @@
 (
     plugin_id: "builtin.gate",
     name: "Tight drums",
-    state: Some("VGhyZXNob2xkID0gLTMwCkhvbGQgPSAwLjAxClJlbGVhc2UgPSAwLjA1Cg=="),
+    state: Some("VGhyZXNob2xkID0gLTMwClJhbmdlID0gLTI0CkhvbGQgPSAwLjAxClJlbGVhc2UgPSAwLjA1Cg=="),
 )

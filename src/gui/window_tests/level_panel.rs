@@ -41,6 +41,7 @@ fn labels(kind: DeviceKind) -> &'static [&'static str] {
             "Closing line handle",
             "Range line handle",
             "Listen",
+            "Set threshold",
             "Large",
         ],
         DeviceKind::Limiter => &[
@@ -427,6 +428,44 @@ fn the_gate_shows_when_it_is_open() {
     let strips = strips(&harness);
     assert_eq!(strips.len(), 2, "{strips:?}");
     assert!(strips.iter().all(|w| (w - width / 5.0).abs() < 3.0));
+}
+
+/// The line over the picture tells why the gate stays closed, and one click on "Set threshold"
+/// opens it in one undo step.
+#[test]
+fn the_gate_tells_why_it_is_closed_and_sets_its_threshold() {
+    let (mut harness, id) = window_of(DeviceKind::Gate);
+    assert!(shows_text(&harness, "Play the song: here you see"));
+    let before = values(&harness, id);
+    // The detector heard nothing: the button does nothing.
+    click(&mut harness, "Set threshold");
+    assert_eq!(values(&harness, id), before);
+
+    let changes = [(gate::THRESHOLD, -20.0), (gate::HIGH_CUT, 200.0)];
+    edit(&mut harness, id, &changes);
+    let steps = depth(&harness);
+    let point = TracePoint {
+        level: -31.2,
+        output: -6.0,
+        ..TracePoint::SILENCE
+    };
+    controller_mut(&mut harness).report_trace(id, &sound(1.0, point));
+    frames(&mut harness, 1);
+    let closed = "Closed: only -31.2 dB under 200 Hz. The gate opens at -20.0 dB.";
+    assert!(shows_text(&harness, closed));
+    click(&mut harness, "Set threshold");
+    assert_eq!(value(&harness, id, gate::THRESHOLD), -39.0);
+    assert_eq!(depth(&harness), steps + 1);
+    let open = TracePoint {
+        gate: GateState::Open,
+        ..point
+    };
+    controller_mut(&mut harness).report_trace(id, &sound(1.0, open));
+    frames(&mut harness, 1);
+    let hears = "It hears up to -31.2 dB under 200 Hz. The gate opens at -39.0 dB.";
+    assert!(shows_text(&harness, hears));
+    undo(&mut harness);
+    assert_eq!(value(&harness, id, gate::THRESHOLD), -20.0);
 }
 
 /// The large view edits the same device.

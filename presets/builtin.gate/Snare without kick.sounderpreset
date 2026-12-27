@@ -1,5 +1,5 @@
 (
     plugin_id: "builtin.gate",
     name: "Snare without kick",
-    state: Some("VGhyZXNob2xkID0gLTMwClJldHVybiA9IDQKQXR0YWNrID0gMC4wMDAzCkhvbGQgPSAwLjA1ClJlbGVhc2UgPSAwLjEyClNpZGUtY2hhaW4gbG93IGN1dCA9IDcwMApTaWRlLWNoYWluIGhpZ2ggY3V0ID0gOTAwMAo="),
+    state: Some("VGhyZXNob2xkID0gLTI0ClJldHVybiA9IDQKUmFuZ2UgPSAtMjQKQXR0YWNrID0gMC4wMDAzCkhvbGQgPSAwLjA1ClJlbGVhc2UgPSAwLjEyClNpZGUtY2hhaW4gbG93IGN1dCA9IDIwMDAK"),
 )

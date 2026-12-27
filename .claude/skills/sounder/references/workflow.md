@@ -203,7 +203,7 @@ written here.
   the kick and the bass out of the detector, `Side-chain high cut` the high sound. The sound itself keeps them. `effect:glue` has
   the same filter, `Knee` and `Detector`; its `Ratio`, `Attack` and `Release` are steps (`Release` `Auto`).
 - A gate (`effect:gate`): it opens over `Threshold` and closes at `Threshold` minus `Return`, after `Hold`. `Range` is the gain of the
-  closed gate (`-80 dB` is silence). `Side-chain low cut` `700 Hz` stops a kick from opening the gate of a snare,
+  closed gate (`-80 dB` is silence). `Side-chain low cut` `2000 Hz` stops a kick without a loud click from opening the gate of a snare,
   `Side-chain high cut` `200 Hz` lets only the kick open it. The sound itself keeps all frequencies.
 - A saturator (`effect:saturator`): `Drive`, `Curve` (`Soft`, `Tape`, `Hard`, `Fold`, `Tube`, `Diode`, `Fuzz`, `Free`), `Output` and `Mix`.
   `Tone before` `6 dB` drives the high sound more, `Tone after` `-6 dB` takes the brightness back. Turn `DC filter` `On` with

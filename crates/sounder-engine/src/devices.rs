@@ -256,7 +256,7 @@ fn create_device(
         )),
         DeviceKind::Eq => Box::new(Eq::new(rate, params)),
         DeviceKind::Compressor => Box::new(Compressor::new(rate, params)),
-        DeviceKind::Gate => Box::new(Gate::new(rate, params)),
+        DeviceKind::Gate => Box::new(Gate::new(rate, params).keep_hold(is_old)),
         DeviceKind::Delay => Box::new(Echo::new(rate, params)),
         DeviceKind::Reverb => Box::new(Reverb::new(rate, params)),
         DeviceKind::Filter => Box::new(FilterEffect::new(rate, params)),

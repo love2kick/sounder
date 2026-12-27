@@ -4693,6 +4693,17 @@ The area is the level that the detector hears. The line from the top is the gain
 of the gate. The strip at the bottom shows when the gate is open. It is weak in the hold
 time. The lamp at the top left shows the state now: Open, Holds or Closed.
 
+The line over the picture tells what the gate hears in the last 3 seconds, and why it stays closed:
+
+| Line | What to do |
+|------|------------|
+| "Closed: only -31.2 dB under 200 Hz. The gate opens at -20.0 dB." | The sound that the detector hears is too quiet. Click "Set threshold" |
+| "Closed: nothing under 200 Hz in this sound. Move the SC cuts." | The side-chain filter removes the sound. Move SC low cut or SC high cut, or select "Side-chain filter off" in the menu of the picture |
+| "Closed: the side-chain 2 Drums is silent." | Play the track of the side-chain |
+
+**Set threshold** puts the threshold 8 dB under the loudest sound that the detector heard in the last
+5 seconds. Play the song first.
+
 | Handle | Parameter | Function |
 |--------|-----------|----------|
 | "T" | Threshold | Louder sound opens the gate |
@@ -4700,14 +4711,27 @@ time. The lamp at the top left shows the state now: Open, Holds or Closed.
 | "R" | Range | The gain of the closed gate. -80 dB is silence, -10 dB makes the pauses only quieter |
 
 - **Attack**: the time in which the gate opens. **Hold**: the time that it stays open
-  after the level fell. **Release**: the time in which the sound goes down.
+  after the level fell under "C". Each peak over "C" starts this time again. **Release**: the time in which the sound goes down.
 - **SC low cut** and **SC high cut**: the side-chain filter. Only the detector hears
-  it, the sound itself does not change. With SC low cut at 700 Hz the kick does not open
-  the gate of a snare. The filter also acts on the side-chain from
+  it, the sound itself does not change. With SC low cut at 2 kHz a kick without a loud click
+  does not open the gate of a snare. The filter also acts on the side-chain from
   another track. At 20 Hz and at 20 kHz the cuts are off.
 - **Listen**: you hear what the detector hears, as in the
   [Compressor](#compressor-and-glue-compressor). Use it to find the cuts.
 - The menu of the picture also has "Side-chain filter off".
+- A gate of a project of version 0.6.1 or older keeps its old hold time, so the song sounds the same: peaks between
+  "C" and "T" do not start the time again. For the new hold time, remove the gate and add a new one.
+
+| Preset | Use |
+|--------|-----|
+| Tight drums | Drums: the time between the hits gets quieter |
+| Side-chain chop | A pad with drums as its side-chain: the pad plays in the rhythm of the hits |
+| Kick only | A drum loop: the kick stays. The detector hears only the sound under 200 Hz, so a voice or a lead does not open the gate |
+| Snare without kick | A snare with other drums in its sound: a kick without a loud click gets quieter. Hi-hats open the gate too |
+| Quiet voice pauses | A voice: the pauses get 14 dB quieter |
+
+The first four presets make the sound 24 dB quieter while the gate is closed. If the sound stays quiet, read the
+line over the picture and click "Set threshold".
 
 **Limiter**
 
@@ -5483,7 +5507,7 @@ rack adds their outputs. Three kinds:
 | Rack               | Where                           | Chains                                    |
 |--------------------|---------------------------------|-------------------------------------------|
 | Audio effect rack  | Audio effects                   | Audio effects. The Mix knob fades from the input (0 %) to the chains (100 %). A rack without chains lets the input pass. |
-| MIDI effect rack   | MIDI effects (MIDI tracks only) | MIDI effects.                             |
+| MIDI effect rack   | MIDI effects (MIDI tracks only) | MIDI effects. A rack without chains plays no notes: click "+ Chain" first. |
 | Instrument rack    | Instruments                     | An instrument and audio effects. The Mix knob is the output level. |
 
 The instrument of a chain of an instrument rack: open the "Instrument" menu of

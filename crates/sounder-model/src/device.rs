@@ -357,6 +357,7 @@ pub struct DeviceModel {
     /// A chorus, a phaser and an auto pan of the versions 1 to 44 whose mode, stages or shape
     /// something moves have it too: these jump and do not fade. The same is true for a vocoder of
     /// the versions 1 to 49 whose carrier, number of bands or range something moves.
+    /// Each gate of the versions 1 to 55 has it: its hold time adds up over the peaks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub old_ranges: bool,
 }

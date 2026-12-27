@@ -1020,7 +1020,7 @@
     ]
   },
   "builtin.gate/Kick only": {
-    "description": "For a drum loop: only the kick opens the gate. The detector does not hear the sound over 200 Hz.",
+    "description": "For a drum loop: the kick stays and the time without it gets 24 dB quieter. The detector hears only the sound under 200 Hz, so a voice or a lead does not open the gate. Set the threshold between the kick and the snare.",
     "tags": [
       "drums",
       "gate",
@@ -1035,13 +1035,13 @@
     ]
   },
   "builtin.gate/Side-chain chop": {
-    "description": "Gate: Threshold -24.0 dB, Range -40.0 dB, Attack 0 ms, Hold 5 ms, Release 30 ms.",
+    "description": "For a pad or a noise with drums as the side-chain: the sound plays in the rhythm of the hits and is 24 dB quieter between them. Without a side-chain it hears its own sound.",
     "tags": [
       "gate"
     ]
   },
   "builtin.gate/Snare without kick": {
-    "description": "For a snare with other drums in its sound: the kick does not open the gate. The detector hears 700 Hz to 9 kHz.",
+    "description": "For a snare with other drums in its sound: a kick without a loud click gets 24 dB quieter. The detector hears only the sound over 2 kHz, so hi-hats open the gate too.",
     "tags": [
       "drums",
       "gate",
@@ -1049,7 +1049,7 @@
     ]
   },
   "builtin.gate/Tight drums": {
-    "description": "Gate: Threshold -30.0 dB, Hold 10 ms, Release 50 ms.",
+    "description": "For drums: the time between the hits gets 24 dB quieter, with a short release. Quiet drums need a lower threshold.",
     "tags": [
       "gate"
     ]
@@ -1296,7 +1296,7 @@
     ]
   },
   "builtin.midirack/Init": {
-    "description": "MIDI effect rack with 0 chains: .",
+    "description": "MIDI effect rack with 1 chain: Chain 1. The notes pass until you add an effect.",
     "tags": [
       "midi effect rack",
       "rack"
@@ -2933,7 +2933,7 @@
     ]
   },
   "builtin.utility/Side only": {
-    "description": "Utility: only the difference of both sides. With a second chain \"Mid only\" in a rack you can work on mid and side.",
+    "description": "Utility: only the difference of both sides, so a mono sound is silent. With a second chain \"Mid only\" in a rack you can work on mid and side.",
     "tags": [
       "utility",
       "side",

@@ -3,7 +3,28 @@
     name: "Init",
     state: Some(""),
     rack: Some((
-        chains: [],
+        chains: [
+            (
+                name: "Chain 1",
+                devices: [],
+                keys: (
+                    low: 0,
+                    high: 127,
+                ),
+                velocities: (
+                    low: 0,
+                    high: 127,
+                ),
+                selector: (
+                    low: 0,
+                    high: 127,
+                ),
+                volume_db: 0.0,
+                pan: 0.0,
+                mute: false,
+                solo: false,
+            ),
+        ],
         maps: [],
         macro_names: [],
     )),

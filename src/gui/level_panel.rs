@@ -1,7 +1,8 @@
 //! The panel of the gate, of the limiter and of the clipper: their levels over
 //! the last seconds with the threshold or the ceiling to drag, and the knobs.
 //!
-//! The rows: the switches with Large, the pictures, and the knobs. The history
+//! The rows: the switches with Large, the pictures, and the knobs. The gate has a line over its
+//! picture that tells why it is closed ([`gate_status`]). The history
 //! ([`super::history_picture`]) shows the state of the gate, or the peaks that
 //! the limiter and the clipper cut. The limiter has the loudness of its output
 //! next to it ([`loudness`]), the clipper its transfer curve ([`clip_curve`]).
@@ -23,6 +24,7 @@ use super::{history_picture, large_view};
 use crate::controller::Controller;
 
 mod clip_curve;
+mod gate_status;
 mod loudness;
 mod places;
 
@@ -72,10 +74,19 @@ pub fn show(
         parts: Parts::new(controller, device, large, "level panel", "Reset value"),
         places,
     };
-    let height = panel.parts.picture_height(ui, SWITCH.y, 1.0);
+    let is_gate = device.kind == DeviceKind::Gate;
+    let line = if is_gate {
+        Panel::status_height(ui)
+    } else {
+        0.0
+    };
+    let height = panel.parts.picture_height(ui, SWITCH.y + line, 1.0);
     let shown = ui.vertical(|ui| {
         panel.parts.with_knobs(|knobs| {
             panel.switches(ui, width, knobs, actions);
+            if is_gate {
+                panel.gate_status(ui, width);
+            }
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 panel.pictures(ui, vec2(width, height), actions);
@@ -139,6 +150,7 @@ impl Panel<'_> {
                     self.lamp(ui);
                     ui.add_space(6.0);
                     self.parts.listen_button(ui, SWITCH, actions);
+                    self.set_threshold_button(ui, actions);
                 }
                 DeviceKind::Limiter => {
                     let is_on = self.parts.values[limiter::TRUE_PEAK] >= 0.5;

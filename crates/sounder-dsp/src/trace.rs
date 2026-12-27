@@ -237,7 +237,8 @@ pub struct TracePoint {
     pub reduction: f32,
     /// The highest level in dB after the cut of a limiter or a clipper: `level`
     /// is the same sound before the cut. For a vocoder it is the level of the carrier, and
-    /// `level` the one of the modulator. Other devices leave it silent.
+    /// `level` the one of the modulator. For a gate it is the level of the side-chain before its
+    /// filter. Other devices leave it silent.
     pub output: f32,
     /// The most open state of a gate. Other devices leave it closed.
     pub gate: GateState,

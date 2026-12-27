@@ -182,6 +182,8 @@
 //!     default: 2x, as before.
 //! 55. Instruments and chain instruments: the other side and the letter of the A/B compare. An older
 //!     file has none.
+//! 56. Gate: each peak over the closing level starts the hold time again. A gate of an older file
+//!     keeps its old hold time, which adds up over the peaks (`old_ranges`).
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -224,6 +226,8 @@ mod version_53;
 mod version_54;
 #[cfg(test)]
 mod version_55;
+#[cfg(test)]
+mod version_56;
 
 /// The file name extension of a project file.
 pub const PROJECT_EXTENSION: &str = "sounder";
@@ -232,7 +236,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 55;
+pub const FORMAT_VERSION: u32 = 56;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1226,6 +1230,11 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
     }
     if file.version < 51 {
         old_modulators::keep_old_lists(file);
+    }
+    if file.version < 56 {
+        visit_file_devices(file, &mut |device| {
+            device.old_ranges |= device.kind == DeviceKind::Gate;
+        });
     }
     file.version = FORMAT_VERSION;
     Ok(())
@@ -2816,12 +2825,16 @@ mod tests {
         let text = file.to_text().unwrap();
         let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 41");
         assert_ne!(earlier, text);
-        for text in [text, earlier] {
+        for (text, is_old) in [(text, false), (earlier, true)] {
             let read = ProjectFile::from_text(&text).unwrap();
             assert_eq!(read.version, FORMAT_VERSION);
             assert_eq!(read.midi_map, file.midi_map);
             let read = read.into_project(None).project;
-            let devices = read.devices(master).unwrap();
+            let mut devices = read.devices(master).unwrap().to_vec();
+            // Version 56 marks the old gates.
+            for gate in &mut devices[..2] {
+                assert_eq!(std::mem::take(&mut gate.old_ranges), is_old);
+            }
             assert_eq!(devices, project.devices(master).unwrap());
             assert_eq!(devices[0].params, old_values);
             let lanes = &read.song().master_automation;

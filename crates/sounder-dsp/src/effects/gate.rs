@@ -2,7 +2,8 @@
 //!
 //! The gate opens when the level of the detector signal goes above the
 //! threshold. It closes when the level stays below the threshold minus the
-//! hysteresis ("Return") for the hold time. When it is closed, the signal
+//! hysteresis ("Return") for the hold time: each peak over this closing level starts
+//! the hold time again. When it is closed, the signal
 //! falls by the range. The detector is the louder side of the input, or of the
 //! side-chain input if the engine gives one.
 //!
@@ -71,8 +72,13 @@ pub struct Gate {
     attack: f32,
     release: f32,
     detector: Detector,
+    /// Tells if the hold time adds up all frames under the closing level, also with
+    /// louder ones between them.
+    adds_hold: bool,
     /// The most open state since the last point of the trace.
     seen: GateState,
+    /// The highest level of the side-chain before its filter since the last point of the trace.
+    seen_input: f32,
     /// Tells if the detector runs. Else the plain path runs.
     is_full: bool,
     /// The side-chain frame for the next frame, if the engine gave one.
@@ -96,13 +102,23 @@ impl Gate {
             attack: 0.0,
             release: 0.0,
             detector: Detector::new(rate),
+            adds_hold: false,
             seen: GateState::Closed,
+            seen_input: 0.0,
             is_full: true,
             side: None,
         };
         gate.update_times();
         gate.choose_path();
         gate
+    }
+
+    /// Add up the hold time over the peaks if `is_old`: a gate of an older project keeps its
+    /// samples. There a sound between the threshold and the closing level closes the gate,
+    /// because each wave goes through 0 and uses a part of the hold time.
+    pub fn keep_hold(mut self, is_old: bool) -> Self {
+        self.adds_hold = is_old;
+        self
     }
 
     fn update_times(&mut self) {
@@ -149,8 +165,8 @@ impl Gate {
         };
         let threshold = self.ramps.get(THRESHOLD);
         self.is_under = level < threshold - self.ramps.get(RETURN);
-        if level >= threshold {
-            self.open = true;
+        self.open |= level >= threshold;
+        if level >= threshold || self.open && !self.is_under && !self.adds_hold {
             self.hold_left = (self.ramps.get(HOLD) * self.rate) as u32;
         } else if self.is_under {
             if self.hold_left > 0 {
@@ -174,6 +190,7 @@ impl Gate {
             return out;
         }
         self.seen = self.seen.max(self.state());
+        self.seen_input = self.seen_input.max(side.0.abs()).max(side.1.abs());
         // The gain moves slowly: `take_trace` measures it one time for each point.
         self.detector.finish(out, level, 0.0)
     }
@@ -240,6 +257,7 @@ impl Device for Gate {
     fn set_traced(&mut self, on: bool) {
         self.detector.set_traced(on);
         self.seen = self.state();
+        self.seen_input = 0.0;
         self.choose_path();
     }
 
@@ -247,7 +265,12 @@ impl Device for Gate {
         let point = self.detector.take_trace(seconds, self.gain_reduction())?;
         let now = self.state();
         let gate = std::mem::replace(&mut self.seen, now);
-        Some(TracePoint { gate, ..point })
+        let output = level_db(std::mem::take(&mut self.seen_input));
+        Some(TracePoint {
+            gate,
+            output,
+            ..point
+        })
     }
 
     fn reset(&mut self) {

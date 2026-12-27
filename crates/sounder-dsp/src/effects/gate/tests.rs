@@ -128,7 +128,7 @@ fn neutral_values_keep_the_bits_of_the_old_gate() {
         (&old_values, true, true),
     ] {
         let mut old = Old::new(&old_values);
-        let mut new = Gate::new(RATE, values);
+        let mut new = Gate::new(RATE, values).keep_hold(true);
         new.set_traced(traced);
         for (n, part) in input.chunks(100).enumerate() {
             let change = match n % 40 {
@@ -264,4 +264,145 @@ fn listen_gives_the_filtered_side_chain_until_new_values_come() {
     }
     let click = clicks(&frames[30_000..]);
     assert!(click < 3e-3, "{click}");
+}
+
+/// A slow calculation of the text of the guide, in 64 bits: Butterworth cuts, the peak, the two
+/// levels, a hold time that each peak over the closing level starts again, and the two times.
+/// Gives the output, the part of the time in which the gate is open, and how often it opens.
+fn reference(input: &[(f32, f32)], values: &[f32]) -> (Vec<(f64, f64)>, f64, usize) {
+    let rate = f64::from(RATE);
+    let value = |index: usize| f64::from(values[index]);
+    let coefficient = |index: usize| (-1.0 / (value(index) * rate)).exp();
+    // A cut of the second order from its bilinear transform, for one side.
+    let cut = |input: Vec<f64>, hz: f64, is_low: bool| -> Vec<f64> {
+        if hz == 20.0 || hz == 20_000.0 {
+            return input;
+        }
+        let k = (std::f64::consts::PI * hz / rate).tan();
+        let scale = 1.0 / (1.0 + std::f64::consts::SQRT_2 * k + k * k);
+        let [b0, b1] = if is_low {
+            [scale, -2.0 * scale]
+        } else {
+            [k * k * scale, 2.0 * k * k * scale]
+        };
+        let a1 = 2.0 * (k * k - 1.0) * scale;
+        let a2 = (1.0 - std::f64::consts::SQRT_2 * k + k * k) * scale;
+        let (mut x, mut y) = ([0.0; 2], [0.0; 2]);
+        let filter = |now: f64| {
+            let out = b0 * (now + x[1]) + b1 * x[0] - a1 * y[0] - a2 * y[1];
+            (x, y) = ([now, x[0]], [out, y[0]]);
+            out
+        };
+        input.into_iter().map(filter).collect()
+    };
+    let side = |side: Vec<f64>| cut(cut(side, value(LOW_CUT), true), value(HIGH_CUT), false);
+    let left = side(input.iter().map(|frame| f64::from(frame.0)).collect());
+    let right = side(input.iter().map(|frame| f64::from(frame.1)).collect());
+    let gain_of = |db: f64| 10.0_f64.powf(db / 20.0);
+    let opens_at = gain_of(value(THRESHOLD));
+    let closes_at = gain_of(value(THRESHOLD) - value(RETURN));
+    let closed = gain_of(value(RANGE));
+    let hold = (value(HOLD) * rate) as usize;
+    let (mut is_open, mut under, mut gain) = (false, 0, closed);
+    let (mut open_frames, mut openings) = (0, 0);
+    let mut out = Vec::with_capacity(input.len());
+    for (n, frame) in input.iter().enumerate() {
+        let peak = left[n].abs().max(right[n].abs());
+        under = if peak >= closes_at { 0 } else { under + 1 };
+        let was_open = is_open;
+        is_open = peak >= opens_at || is_open && under <= hold;
+        openings += usize::from(is_open && !was_open);
+        open_frames += usize::from(is_open);
+        let (target, index) = if is_open {
+            (1.0, ATTACK)
+        } else {
+            (closed, RELEASE)
+        };
+        gain = target + coefficient(index) * (gain - target);
+        out.push((f64::from(frame.0) * gain, f64::from(frame.1) * gain));
+    }
+    (out, open_frames as f64 / input.len() as f64, openings)
+}
+
+/// Notes of three pitches that fade out, with quiet noise between them.
+fn notes() -> Vec<(f32, f32)> {
+    let mut frames = noise(192_000, 0.002);
+    for (n, frame) in frames.iter_mut().enumerate() {
+        let time = (n % 24_000) as f32 / RATE;
+        let hz = [55.0, 220.0, 1_760.0][n / 24_000 % 3];
+        let tone = 0.8 * (-16.0 * time).exp() * (std::f32::consts::TAU * hz * time).sin();
+        *frame = (frame.0 + tone, frame.1 + 0.5 * tone);
+    }
+    frames
+}
+
+/// The gate gives the samples of the slow calculation for each part: levels, hysteresis, hold,
+/// attack, release and both cuts.
+#[test]
+fn the_gate_is_equal_to_a_slow_calculation() {
+    let input = notes();
+    for changes in [
+        &[][..],
+        &[(THRESHOLD, -20.0), (RETURN, 12.0), (HOLD, 0.005)],
+        &[(THRESHOLD, -30.0), (RETURN, 0.0), (HOLD, 0.001)],
+        &[(ATTACK, 0.03), (RELEASE, 0.4), (RANGE, -12.0)],
+        &[(HIGH_CUT, 200.0), (THRESHOLD, -18.0), (RETURN, 6.0)],
+        &[(LOW_CUT, 2_000.0), (HIGH_CUT, 9_000.0), (HOLD, 0.05)],
+    ] {
+        let mut values = defaults(&PARAMS);
+        for (index, value) in changes {
+            values[*index] = *value;
+        }
+        let mut got = input.clone();
+        gate_with(changes).process_frames(&mut got);
+        let (wanted, open, openings) = reference(&input, &values);
+        assert!(open > 0.05 && open < 0.95 && openings > 1, "{changes:?}");
+        let error = |error: f64, (got, wanted): (&(f32, f32), &(f64, f64))| {
+            let left = (f64::from(got.0) - wanted.0).abs();
+            error.max(left).max((f64::from(got.1) - wanted.1).abs())
+        };
+        let error = got.iter().zip(&wanted).fold(0.0, error);
+        assert!(error < 2e-3, "{changes:?}: {error}");
+    }
+}
+
+/// A sound between the threshold and the closing level keeps the gate open, for each pitch. The
+/// gate of an older project closes there: the waves use up its hold time.
+#[test]
+fn a_sound_over_the_closing_level_keeps_the_gate_open() {
+    for hz in [50.0, 440.0, 5_000.0] {
+        for (db, is_old, stays) in [
+            (-42.0, false, true),
+            (-44.0, false, false),
+            (-42.0, true, false),
+        ] {
+            let mut g = gate().keep_hold(is_old);
+            g.process_frames(&mut sine(hz, 0.5, 4_800));
+            assert!(g.open);
+            g.process_frames(&mut sine(hz, db_to_gain(db), 48_000));
+            assert_eq!(g.open, stays, "{hz} Hz at {db} dB, old {is_old}");
+        }
+    }
+}
+
+/// The trace has the level of the side-chain before and after the filter, so the window can tell
+/// that the filter keeps the gate closed.
+#[test]
+fn the_trace_has_the_level_before_the_filter() {
+    let mut g = gate_with(&[(HIGH_CUT, 200.0)]);
+    let mut tone = sine(3_200.0, 0.5, 19_200);
+    let (start, rest) = tone.split_at_mut(9_600);
+    g.process_frames(start);
+    // The start of the tone has a click with low sound.
+    g.set_traced(true);
+    g.process_frames(rest);
+    let point = g.take_trace(0.2).unwrap();
+    assert!((point.output + 6.02).abs() < 0.1, "{point:?}");
+    // 4 octaves over a cut of 12 dB for each octave.
+    assert!((point.level + 54.0).abs() < 3.0, "{point:?}");
+    for _ in 0..100 {
+        g.set_sidechain(0.1, 0.0);
+        g.process(0.5, 0.5);
+    }
+    assert!((g.take_trace(0.1).unwrap().output + 20.0).abs() < 0.1);
 }

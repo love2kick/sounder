@@ -2308,6 +2308,10 @@ the test program `sounder-plugin-host`.
     makes the text, on the worker thread for the unsaved mark and the autosave. Thus a swap of equal sides is no change of the project.
   - `sounder_model::compare::in_file` reads each wrong form of the field as a compare without a state.
     `Controller::check_compares` removes such a compare and one whose state the synth cannot read, with a notice.
+- Version 56 (phase 232) changes the hold time of a `Gate`: each peak over the closing level (threshold minus Return) starts it
+  again. Before, all frames under the closing level used it up, also the zero crossings of a sound between the two levels, so Return had
+  nearly no effect on a real sound. `migrate` sets `old_ranges` on each gate of an older file: it keeps the old hold time, with the same
+  samples. There is no new field. A version 55 build cannot open a version 56 file.
   - The paths of the sample zones in the state become relative as in the state that plays.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to

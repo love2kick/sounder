@@ -1,5 +1,5 @@
 (
     plugin_id: "builtin.gate",
     name: "Kick only",
-    state: Some("VGhyZXNob2xkID0gLTIyClJldHVybiA9IDYKSG9sZCA9IDAuMDQKUmVsZWFzZSA9IDAuMDgKU2lkZS1jaGFpbiBoaWdoIGN1dCA9IDIwMAo="),
+    state: Some("VGhyZXNob2xkID0gLTIwClJldHVybiA9IDQKUmFuZ2UgPSAtMjQKSG9sZCA9IDAuMDMKUmVsZWFzZSA9IDAuMDUKU2lkZS1jaGFpbiBoaWdoIGN1dCA9IDIwMAo="),
 )

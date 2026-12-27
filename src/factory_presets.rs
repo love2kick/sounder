@@ -17,6 +17,8 @@ use sounder_model::{
 use crate::presets;
 
 mod design;
+mod effect_tests;
+mod gate_tests;
 mod synth2;
 mod tracks;
 
@@ -260,18 +262,24 @@ const EQ: &[Preset] = &[
     ),
 ];
 
-/// The presets of the compressor.
+/// The presets of the gate. The closed gate is 24 dB quieter, not silent: a sound that never opens
+/// the gate must not look like a defect (phase 232).
 const GATE: &[Preset] = &[
     ("Init", &[]),
     (
         "Tight drums",
-        &[("Threshold", -30.0), ("Hold", 0.01), ("Release", 0.05)],
+        &[
+            ("Threshold", -30.0),
+            ("Range", -24.0),
+            ("Hold", 0.01),
+            ("Release", 0.05),
+        ],
     ),
     (
         "Side-chain chop",
         &[
-            ("Threshold", -24.0),
-            ("Range", -40.0),
+            ("Threshold", -30.0),
+            ("Range", -24.0),
             ("Attack", 0.000_5),
             ("Hold", 0.005),
             ("Release", 0.03),
@@ -281,23 +289,24 @@ const GATE: &[Preset] = &[
     (
         "Kick only",
         &[
-            ("Threshold", -22.0),
-            ("Return", 6.0),
-            ("Hold", 0.04),
-            ("Release", 0.08),
+            ("Threshold", -20.0),
+            ("Return", 4.0),
+            ("Range", -24.0),
+            ("Hold", 0.03),
+            ("Release", 0.05),
             ("Side-chain high cut", 200.0),
         ],
     ),
     (
         "Snare without kick",
         &[
-            ("Threshold", -30.0),
+            ("Threshold", -24.0),
             ("Return", 4.0),
+            ("Range", -24.0),
             ("Attack", 0.000_3),
             ("Hold", 0.05),
             ("Release", 0.12),
-            ("Side-chain low cut", 700.0),
-            ("Side-chain high cut", 9_000.0),
+            ("Side-chain low cut", 2_000.0),
         ],
     ),
     (
@@ -315,6 +324,7 @@ const GATE: &[Preset] = &[
     ),
 ];
 
+/// The presets of the compressor.
 const COMPRESSOR: &[Preset] = &[
     ("Init", &[]),
     (
@@ -2680,7 +2690,13 @@ fn rack_presets() -> Vec<PluginPreset> {
             ],
             &["Loudness", "Glue", "Air"],
         ),
-        rack(midi, "Init", Vec::new(), Vec::new()),
+        // A MIDI rack without a chain drops the notes: the instrument would be silent.
+        rack(
+            midi,
+            "Init",
+            vec![chain("Chain 1", Vec::new(), Zone::FULL)],
+            Vec::new(),
+        ),
         rack(
             midi,
             "Chords on top",
