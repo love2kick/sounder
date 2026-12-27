@@ -69,8 +69,10 @@ mod plugin_real_window;
 #[cfg(any(target_os = "linux", windows))]
 mod plugin_windows;
 mod record_target;
+mod redux_panel;
 mod repairs;
 mod reverb_panel;
+mod saturator_panel;
 mod settings_tabs;
 mod shapers;
 mod space;

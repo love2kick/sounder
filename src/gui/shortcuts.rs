@@ -728,6 +728,16 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Saturator)",
+        "Curve, output, drive and the DC filter (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on a Redux)",
+        "Rate, bits and dither (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Multiband dynamics)",
         "Band, its threshold, its gain and its solo (Shift: fine steps)",
     ),

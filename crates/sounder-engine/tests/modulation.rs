@@ -175,6 +175,40 @@ fn a_modulator_moves_an_old_eq_in_its_old_range() {
     assert!(new > 1.05 * expected, "{new} {expected}");
 }
 
+/// The modulator of an old saturator moves the curve in the old range: a full
+/// movement up from the first curve is the fourth one, and not the eighth one.
+#[test]
+fn a_modulator_moves_the_curve_of_an_old_saturator_in_its_old_range() {
+    use sounder_dsp::effects::saturator;
+    let song = |old: bool, curve: f32, amount: f32| {
+        let mut project = synth_with_lfo(0.0);
+        let mut params = defaults(&saturator::PARAMS);
+        params[saturator::CURVE] = curve;
+        // The free curve is silent here.
+        params[saturator::POINT..].fill(0.0);
+        let id = project
+            .add_device(ChannelTarget::Master, DeviceKind::Saturator, params)
+            .unwrap();
+        project.device_mut(id).unwrap().old_ranges = old;
+        let mut square = defaults(&lfo::PARAMS);
+        square[lfo::SHAPE] = 4.0;
+        square[lfo::RATE] = 0.01; // the first half of a cycle: +1
+        let lfo = project
+            .add_device(ChannelTarget::Master, DeviceKind::Lfo, square)
+            .unwrap();
+        let target = AutomationTarget::Device(id, saturator::CURVE);
+        project.set_modulation(lfo, target, Some(amount)).unwrap();
+        render(&project)
+    };
+    let last = |samples: &[f32]| rms(around(samples, 3.0));
+    let fold = last(&song(false, 3.0, 0.0));
+    let free = last(&song(false, 7.0, 0.0));
+    let (old, new) = (last(&song(true, 0.0, 1.0)), last(&song(false, 0.0, 1.0)));
+    assert!(fold > 0.05 && free < 1e-4, "{fold} {free}");
+    assert!((old / fold - 1.0).abs() < 0.01, "{old} {fold}");
+    assert!(new < 1e-4, "{new}");
+}
+
 /// The automation of a point that an old project does not have works on its
 /// short value list, and the point is silent without it.
 #[test]

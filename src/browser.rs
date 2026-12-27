@@ -599,14 +599,18 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
             "Three bands on a picture: each makes loud sound quieter and quiet sound louder"
         }
         DeviceKind::Clipper => "Cuts the peaks at a ceiling, with a hard or a soft knee",
-        DeviceKind::Saturator => "Warm or hard drive with four curves",
+        DeviceKind::Saturator => {
+            "Warm or hard drive with seven curves and one that you draw, tone before and after"
+        }
         DeviceKind::Overdrive => {
             "Simple tube-like drive on one frequency band. For more bands and types: Distortion"
         }
         DeviceKind::Distortion => {
             "Up to 4 bands, each with its own drive, filter, level and pan. For a simple drive: Overdrive"
         }
-        DeviceKind::Redux => "Bit depth and sample rate reduction",
+        DeviceKind::Redux => {
+            "Bit depth and sample rate reduction with a picture of the steps, two cuts and dither"
+        }
         DeviceKind::AutoFilter => "A filter that an LFO and the input level move",
         DeviceKind::AutoPan => "Moves the sound between the sides, or a tremolo",
         DeviceKind::Chorus => "Chorus, ensemble and vibrato",

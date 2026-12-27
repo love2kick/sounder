@@ -15,6 +15,7 @@
 use sounder_core::level::db_to_gain;
 
 use super::crossover::{BandParts, Crossover, MAX_BANDS, MAX_SPLITS, Splits};
+use super::tone::DC_CUTOFF;
 use super::{OnePole, Ramps, level_db};
 use crate::device::Device;
 use crate::filter::{Svf, SvfCoefficients};
@@ -77,9 +78,6 @@ pub const STATE_MUTE: f32 = 2.0;
 
 /// The latency in frames.
 pub const LATENCY: u32 = oversample::LATENCY as u32;
-
-/// The cutoff of the DC blockers in Hz.
-const DC_CUTOFF: f32 = 10.0;
 
 /// The time in seconds in which the shown level falls to about 1/3.
 const WATCH_SECONDS: f32 = 0.25;

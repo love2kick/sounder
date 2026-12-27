@@ -4331,10 +4331,10 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Multiband dynamics | Three bands (low and high split). Each band has a threshold and a ratio down, a threshold and a ratio up, a gain, and its part of the attack and the release. Attack, release, up limit, up floor, amount and output for all bands (see [Multiband dynamics](#multiband-dynamics)). |
 | Limiter    | Gain, ceiling, release, lookahead, true peak. No sample goes above the ceiling. The lookahead is the latency of the device. With **True peak** on, the limiter also finds the peaks between the samples (4 times oversampling, as the loudness meter): the true peak stays under the ceiling, and the ceiling shows "dBTP". The mode adds 6 frames of latency. The "Mastering chain" and "Safe master" presets have it on. The panel shows the peaks that are cut and the loudness of the output (see [Gate, Limiter and Clipper](#gate-limiter-and-clipper)). |
 | Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with handles, the peaks that are cut and a clip meter (see [Gate, Limiter and Clipper](#gate-limiter-and-clipper)). |
-| Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. Below 100 % mix, the dry part has the same delay as the wet part. |
+| Saturator  | Drive, curve (soft, tape, hard, fold, tube, diode, fuzz or a free one that you draw), tone before and after the curve, DC filter, output, mix (see [Saturator and Redux](#saturator-and-redux)). It runs at twice the sample rate, so it has a latency of 15 frames. Below 100 % mix, the dry part has the same delay as the wet part. |
 | Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. The dry part has the same delay as the wet part. |
 | Distortion | Up to 4 bands on a picture. Each band has a type, drive, shape, bias, filter, gate, dynamics, feedback, width, level, pan and mix. Input, output and mix for the device. Latency 15 frames (see [Distortion](#distortion)). For one simple drive, use the Overdrive. |
-| Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, mix.            |
+| Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, high cut before and after the steps, dither, mix (see [Saturator and Redux](#saturator-and-redux)). |
 | Chorus-ensemble | Mode (chorus, ensemble, vibrato), rate, amount, delay, feedback, width, mix. |
 | Phaser-flanger | Mode (phaser, flanger), rate or sync, amount, center, feedback, stages (2 to 12), spread of the right side, mix. |
 | Auto pan   | Amount, shape, free rate or sync, phase of the right side (180° pans, 0° is a tremolo), offset. |
@@ -4750,6 +4750,90 @@ shows the output and the part of the peaks that is gone, as in the limiter.
   about two times the CPU. 4x helps with a soft knee. For a hard knee the
   difference is small.
 - Presets: Kick, Hardcore kick, Drum bus, Master.
+
+#### Saturator and Redux
+
+Shift gives fine steps, and a double-click on a handle sets the default. One drag
+is one undo step. Right-click a picture for its menu. "Large" opens a
+large window. While the pointer is on the panel, these keys work (with Shift in
+fine steps):
+
+| Keys | Saturator | Redux |
+|------|-----------|-------|
+| Up, Down | Output | Bits |
+| Left, Right | Curve | Rate |
+| Page Up, Page Down | Drive | Dither |
+| Enter | DC filter on or off | |
+
+**Saturator**
+
+A saturator bends the sound with one curve. For bands, filters and dynamics, use the
+[Distortion](#distortion).
+
+![The panel of the saturator](images/guide-effects-saturator.png)
+*The saturator with the preset "Drawn edge" on the drum bus.*
+
+The left picture is the curve after the drive: the input goes from left to right, the
+output from bottom to top. The thick part is the level now. The right picture is
+the output level over the input level, from -48 dB to +12 dB. The weak line is the sound without
+the curve. In the light area the drive brings the sound over 0 dB. The dot is the
+level now.
+
+| Handle | Parameter | Function |
+|--------|-----------|----------|
+| "D" | Drive | The input level that the drive brings to 0 dB. Drag it to the left for more drive |
+| "O" | Output | The level of a full sample of the curve |
+
+| Curve | Sound |
+|-------|-------|
+| Soft | A round clip that starts early |
+| Tape | A round clip that keeps quiet sound |
+| Hard | A clip with a corner |
+| Fold | Loud peaks fold back |
+| Tube | The upper half clips earlier: even harmonics, warm |
+| Diode | The lower half gets much quieter: strong even harmonics |
+| Fuzz | A steep clip with a small gap at quiet sound |
+| Free | The curve that you draw |
+
+- **Free curve**: click "Free" and drag the 8 points in the left picture up and down.
+  With "Mirror" on, the point on the other side makes the opposite move. Turn it off for an uneven
+  curve. "Draw this curve" in the menu sets the points to the present curve, so you can
+  start from "Tube". "Reset the free curve" gives a straight line.
+- **Tone before** and **Tone after** are tilts around 1 kHz: a value over 0 dB lifts the high
+  sound and lowers the low sound by the same value. Tone before selects what the curve bends most. The menu
+  item "Tone after takes Tone before back" sets the opposite value, so a quiet
+  sound keeps its tone.
+- **DC filter**: an uneven curve (Tube, Diode, or a free one) adds an offset to the sound. The
+  filter removes it, under 10 Hz.
+- In a song of an older version in which a modulator, a MIDI controller or a key moves the
+  curve, the device keeps its four old curves. Then the movement stays the same.
+- Presets: Warm, Hot, Fold, Tube warmth, Bright tape, Diode bass, Drawn edge.
+
+**Redux**
+
+Redux makes the sound rough: less bits and a lower sample rate.
+
+![The panel of the redux](images/guide-effects-redux.png)
+*The redux with the preset "Smooth 8-bit" on the drum bus.*
+
+The left picture is a loud sine of 400 Hz after the device. The weak line is the sine before
+it. Bits sets the height of the steps, Rate their length. The right picture is the
+spectrum of the output with the gain of the two cuts. In the colored area, over half of
+the rate, the sound folds back to lower pitches.
+
+| Handle | Parameter | Function |
+|--------|-----------|----------|
+| "B" | Bits | Less bits give less and larger steps |
+| Line with arrows | Rate | The line is at half of the rate |
+| "1" | Cut before | The high cut before the steps: less sound folds back |
+| "2" | Cut after | The high cut after the steps: it rounds the edges |
+
+- **Cuts at half** sets both cuts to half of the rate. **Cuts off** sets both to 20 kHz: then
+  they are off and do not change the sound.
+- **Dither** adds noise before the rounding. Without it, a quiet sound ends in harsh steps
+  and then in silence. With it, the sound fades into a soft noise. 100 % is noise of
+  one step. Silence stays silence, and two exports have the same samples.
+- Presets: 8-bit, Lo-fi, Crushed, Smooth 8-bit, Old sampler, Dark dust.
 
 #### Multiband dynamics
 

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.redux",
+    name: "Dark dust",
+    state: Some("Qml0cyA9IDYKUmF0ZSA9IDYwMDAKSml0dGVyID0gMC4xNQpIaWdoIGN1dCBiZWZvcmUgPSAyNTAwCkhpZ2ggY3V0IGFmdGVyID0gMzAwMApEaXRoZXIgPSAwLjgK"),
+)

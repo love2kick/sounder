@@ -142,6 +142,30 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-effects-saturator",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::Saturator, "Drawn edge")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-redux",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::Redux, "Smooth 8-bit")
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-play",
         Song::Neon,
         SYNTH,

@@ -1060,6 +1060,14 @@ pub(crate) fn device_box(
         super::level_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if device.kind == sounder_engine::DeviceKind::Saturator {
+        super::saturator_panel::show(ui, controller, device, false, actions);
+        return;
+    }
+    if device.kind == sounder_engine::DeviceKind::Redux {
+        super::redux_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if device.kind == sounder_engine::DeviceKind::Multiband {
         super::multiband_panel::show(ui, controller, device, false, actions);
         return;

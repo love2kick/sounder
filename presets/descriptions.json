@@ -1291,6 +1291,12 @@
       "redux"
     ]
   },
+  "builtin.redux/Dark dust": {
+    "description": "Redux: 6 bits at 6 kHz with jitter, two high cuts and dither. Dark and dusty.",
+    "tags": [
+      "redux"
+    ]
+  },
   "builtin.redux/Init": {
     "description": "Redux with the default values.",
     "tags": [
@@ -1299,6 +1305,18 @@
   },
   "builtin.redux/Lo-fi": {
     "description": "Redux: Bits 10.00, Rate 8.00 kHz, Jitter 20 %.",
+    "tags": [
+      "redux"
+    ]
+  },
+  "builtin.redux/Old sampler": {
+    "description": "Redux: 12 bits at 26 kHz with a high cut after the steps. For drums.",
+    "tags": [
+      "redux"
+    ]
+  },
+  "builtin.redux/Smooth 8-bit": {
+    "description": "Redux: 8 bits at 22.05 kHz with two high cuts and dither. A soft form of the 8-bit sound.",
     "tags": [
       "redux"
     ]
@@ -1435,6 +1453,24 @@
       "sampler"
     ]
   },
+  "builtin.saturator/Bright tape": {
+    "description": "Saturator: the high sound drives the Tape curve more than the bass, and Tone after takes most of the brightness back.",
+    "tags": [
+      "saturator"
+    ]
+  },
+  "builtin.saturator/Diode bass": {
+    "description": "Saturator: the Diode curve at 60 % mix makes a bass louder on small speakers. The DC filter is on.",
+    "tags": [
+      "saturator"
+    ]
+  },
+  "builtin.saturator/Drawn edge": {
+    "description": "Saturator: a drawn uneven curve with a hard edge. An example for the curve Free.",
+    "tags": [
+      "saturator"
+    ]
+  },
   "builtin.saturator/Fold": {
     "description": "Saturator: Drive 12.0 dB, Curve Fold, Output -6.0 dB, Mix 60 %.",
     "tags": [
@@ -1449,6 +1485,12 @@
   },
   "builtin.saturator/Init": {
     "description": "Saturator with the default values.",
+    "tags": [
+      "saturator"
+    ]
+  },
+  "builtin.saturator/Tube warmth": {
+    "description": "Saturator: the Tube curve with a little drive, for a warm sound with even harmonics. The DC filter is on.",
     "tags": [
       "saturator"
     ]

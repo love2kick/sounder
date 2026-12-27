@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.redux",
+    name: "Old sampler",
+    state: Some("Qml0cyA9IDEyClJhdGUgPSAyNjAwMApIaWdoIGN1dCBhZnRlciA9IDEwMDAwCkRpdGhlciA9IDAuNQo="),
+)

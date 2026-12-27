@@ -350,7 +350,7 @@ fn devices(c: &mut Criterion) {
 
     // The effects of phase 31, each with its default values. Beat repeat
     // runs with a playing transport, so it records and repeats.
-    let new_effects: [(&str, Box<dyn Device>); 21] = [
+    let new_effects: [(&str, Box<dyn Device>); 23] = [
         (
             "limiter",
             Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
@@ -367,6 +367,15 @@ fn devices(c: &mut Criterion) {
         ("saturator 50 % mix", {
             let mut params = defaults(&saturator::PARAMS);
             params[saturator::MIX] = 0.5;
+            Box::new(Saturator::new(RATE, &params))
+        }),
+        ("saturator with all functions", {
+            let mut params = defaults(&saturator::PARAMS);
+            params[saturator::CURVE] = saturator::FREE;
+            params[saturator::POINT] = -0.5;
+            params[saturator::TONE_BEFORE] = 6.0;
+            params[saturator::TONE_AFTER] = -6.0;
+            params[saturator::DC_FILTER] = 1.0;
             Box::new(Saturator::new(RATE, &params))
         }),
         ("overdrive 50 % mix", {
@@ -393,6 +402,13 @@ fn devices(c: &mut Criterion) {
             "redux",
             Box::new(Redux::new(RATE, &defaults(&redux::PARAMS))),
         ),
+        ("redux with all functions", {
+            let mut params = defaults(&redux::PARAMS);
+            params[redux::CUT_BEFORE] = 5_000.0;
+            params[redux::CUT_AFTER] = 5_000.0;
+            params[redux::DITHER] = 1.0;
+            Box::new(Redux::new(RATE, &params))
+        }),
         (
             "auto filter",
             Box::new(AutoFilter::new(RATE, &defaults(&auto_filter::PARAMS))),

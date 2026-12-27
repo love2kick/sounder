@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.saturator",
+    name: "Bright tape",
+    state: Some("RHJpdmUgPSAxMgpDdXJ2ZSA9IDEKT3V0cHV0ID0gLTYKVG9uZSBiZWZvcmUgPSA2ClRvbmUgYWZ0ZXIgPSAtNC41Cg=="),
+)

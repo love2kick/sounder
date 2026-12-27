@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.saturator",
+    name: "Tube warmth",
+    state: Some("RHJpdmUgPSA2CkN1cnZlID0gNApPdXRwdXQgPSAtMgpUb25lIGJlZm9yZSA9IC0yCkRDIGZpbHRlciA9IDEK"),
+)

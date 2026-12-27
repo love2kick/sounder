@@ -205,6 +205,11 @@ written here.
 - A gate (`effect:gate`): it opens over `Threshold` and closes at `Threshold` minus `Return`, after `Hold`. `Range` is the gain of the
   closed gate (`-80 dB` is silence). `Side-chain low cut` `700 Hz` stops a kick from opening the gate of a snare,
   `Side-chain high cut` `200 Hz` lets only the kick open it. The sound itself keeps all frequencies.
+- A saturator (`effect:saturator`): `Drive`, `Curve` (`Soft`, `Tape`, `Hard`, `Fold`, `Tube`, `Diode`, `Fuzz`, `Free`), `Output` and `Mix`.
+  `Tone before` `6 dB` drives the high sound more, `Tone after` `-6 dB` takes the brightness back. Turn `DC filter` `On` with
+  `Tube` and `Diode`. `Free` uses the 8 values `Curve at -100 %` to `Curve at 100 %`: the output for each input after the drive.
+- A redux (`effect:redux`): `Bits`, `Rate`, `Jitter` and `Mix`. `High cut before` at half of `Rate` stops the sound that folds back,
+  `High cut after` rounds the steps (`20 kHz` is off). `Dither` `100 %` makes quiet parts soft in place of harsh.
 - A multiband compressor (`effect:multiband`): 3 bands with `Low split` and `High split`. Each band has, for example, `Mid threshold`, `Mid ratio`
   (down), `Mid up threshold`, `Mid up ratio` (quiet sound gets louder, `1` is off), `Mid gain`, and `Mid attack` and
   `Mid release` as a part of `Attack` and `Release` (`200 %` is two times as long). `Up limit` is the most gain up. Sound under

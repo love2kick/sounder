@@ -39,7 +39,9 @@ pub mod vocoder;
 
 mod detector;
 mod ducker;
+mod free_curve;
 mod line;
+mod tone;
 
 #[cfg(test)]
 mod testing;

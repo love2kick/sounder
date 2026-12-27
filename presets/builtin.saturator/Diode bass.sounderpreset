@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.saturator",
+    name: "Diode bass",
+    state: Some("RHJpdmUgPSAxNQpDdXJ2ZSA9IDUKT3V0cHV0ID0gLTYKTWl4ID0gMC42ClRvbmUgYWZ0ZXIgPSAtMwpEQyBmaWx0ZXIgPSAxCg=="),
+)

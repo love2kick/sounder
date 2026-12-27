@@ -17,7 +17,7 @@ use sounder_ui::handle::GRIP;
 
 use super::actions::Action;
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts};
+use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::picture::{self, Shown, Spot};
 use super::{history_picture, large_view};
 use crate::controller::Controller;
@@ -146,7 +146,7 @@ impl Panel<'_> {
                     let hint = "True peak: the ceiling also holds the peaks between the samples. It \
                                 adds 6 frames of latency";
                     let button = (WIDE_SWITCH, "True peak", hint);
-                    self.switch(ui, knobs, button, (limiter::TRUE_PEAK, to, is_on), actions);
+                    self.parts.switch(ui, knobs, button, (limiter::TRUE_PEAK, to, is_on), actions);
                     ui.add_space(6.0);
                     let hint = "Start the integrated loudness and the true peak again (Enter)";
                     let reset = ui.add_sized(WIDE_SWITCH, Button::new("Reset loudness"));
@@ -166,31 +166,12 @@ impl Panel<'_> {
                         ),
                     ] {
                         let state = (clipper::OVERSAMPLING, to, value == to);
-                        self.switch(ui, knobs, (SWITCH, name, hint), state, actions);
+                        self.parts.switch(ui, knobs, (SWITCH, name, hint), state, actions);
                     }
                 }
             }
             self.parts.large_button(ui);
         });
-    }
-
-    /// Show a button with a size, a name and a hint that sets the parameter
-    /// `index` to `to`. The button is lit while `is_on`.
-    fn switch(
-        &self,
-        ui: &mut Ui,
-        knobs: &PanelKnobs<'_>,
-        (size, name, hint): (Vec2, &str, &str),
-        (index, to, is_on): (usize, f32, bool),
-        actions: &mut Vec<Action>,
-    ) {
-        let button = Button::selectable(is_on, name);
-        let response = ui.add_sized(size, button).hint(hint);
-        let is_click = knobs.attach(ui, &response, index, actions) && response.clicked();
-        if is_click && self.parts.values[index] != to {
-            let label = self.parts.infos[index].name;
-            actions.push(Action::EditDevice(self.parts.id, label, vec![(index, to)]));
-        }
     }
 
     /// Show if the gate is open now.
@@ -304,22 +285,17 @@ impl Panel<'_> {
 
     /// Show the menu of the pictures.
     fn menu(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let mut item = |ui: &mut Ui, name: &str, action: Option<Action>| {
-            let button = Button::new(name);
-            if ui.add_enabled(action.is_some(), button).clicked() {
-                actions.extend(action);
-                ui.close();
-            }
-        };
         let levels = self.parts.reset("Reset levels", self.places.levels);
-        item(ui, "Reset levels", levels);
+        menu_item(ui, "Reset levels", levels, actions);
         match self.kind() {
             DeviceKind::Gate => {
                 let name = "Side-chain filter off";
                 let cuts = [gate::LOW_CUT, gate::HIGH_CUT];
-                item(ui, name, self.parts.reset(name, &cuts));
+                menu_item(ui, name, self.parts.reset(name, &cuts), actions);
             }
-            DeviceKind::Limiter => item(ui, "Reset loudness", Some(self.reset_loudness())),
+            DeviceKind::Limiter => {
+                menu_item(ui, "Reset loudness", Some(self.reset_loudness()), actions);
+            }
             _ => {}
         }
     }

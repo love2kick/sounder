@@ -8,6 +8,7 @@
 
 use sounder_core::level::db_to_gain;
 
+use super::tone::DC_CUTOFF;
 use super::{OnePole, Ramps, mix};
 use crate::approx;
 use crate::device::Device;
@@ -33,9 +34,6 @@ pub const LATENCY: u32 = oversample::LATENCY as u32;
 
 /// The bias that makes the curve asymmetric.
 const BIAS: f32 = 0.3;
-
-/// The cutoff of the DC blocker in Hz.
-const DC_CUTOFF: f32 = 10.0;
 
 /// The parameters of the overdrive.
 pub static PARAMS: [ParamInfo; 6] = [

@@ -120,6 +120,17 @@ mod tests {
                 &with(&saturator::PARAMS, &[(3, 0.5)]),
             ))
         });
+        check("saturator with all functions", || {
+            use saturator::{CURVE, DC_FILTER, FREE, PARAMS, POINT, TONE_AFTER, TONE_BEFORE};
+            let changes = [
+                (CURVE, FREE),
+                (POINT + 1, -0.9),
+                (TONE_BEFORE, 6.0),
+                (TONE_AFTER, -6.0),
+                (DC_FILTER, 1.0),
+            ];
+            Box::new(saturator::Saturator::new(RATE, &with(&PARAMS, &changes)))
+        });
         check("overdrive", || {
             Box::new(overdrive::Overdrive::new(
                 RATE,
@@ -203,6 +214,16 @@ mod tests {
                 RATE,
                 &with(&redux::PARAMS, &[(1, 9_000.0), (2, 0.7)]),
             ))
+        });
+        check("redux with all functions", || {
+            use redux::{CUT_AFTER, CUT_BEFORE, DITHER, PARAMS, RATE as NEW_RATE};
+            let changes = [
+                (NEW_RATE, 9_000.0),
+                (CUT_BEFORE, 3_000.0),
+                (CUT_AFTER, 5_000.0),
+                (DITHER, 1.0),
+            ];
+            Box::new(redux::Redux::new(RATE, &with(&PARAMS, &changes)))
         });
         check("chorus", || {
             Box::new(chorus::Chorus::new(

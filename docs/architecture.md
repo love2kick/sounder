@@ -866,6 +866,11 @@ and panics. `assets/macos/Info.plist` declares the file type.
 - `Device::loudness` of a limiter gives values only while the engine traces it: without its panel the meter costs no time. The memory of the
   meter is a part of each limiter, because the audio thread cannot allocate it. `Device::reset_loudness` (`Command::ResetLoudness`) clears the
   values without a change of the sound, also in a rack.
+- The saturator and the redux (phase 172) take their old formulas while the new functions are off. The saturator goes frame by frame, with one loop for each curve while the tone and the DC filter are off:
+  the block form of the oversampler does not give the same bits. A new curve or a moved point fades in 10 ms (`saturator::shape::Shaper`), so
+  the engine calculates the free curve at most once in this time. `saturator::Transfer` is the curve for the pictures.
+- The dither of the redux has its own seed, apart from the jitter: it does not move the hold clock. `redux::picture` runs the
+  real device on a sine for the picture of the steps.
 - `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
   use the same `knee_reduction`.
 - `effects::detector::Detector` filters the control signal and gives its peak or RMS level. With the default values the
@@ -2097,6 +2102,11 @@ the test program `sounder-plugin-host`.
 - Version 42 (phase 171) adds 2 values to the `params` of a `Gate`, after the 6 old ones, which keep their index and their
   range: the low cut and the high cut of the side-chain. A Gate of an older file gets the defaults: both cuts off, with
   the same samples. A version 41 build cannot open a version 42 file.
+- Version 43 (phase 172) adds 11 values to the `params` of a `Saturator` (tone before and after, DC filter, 8 points of the
+  free curve) and 3 values to a `Redux` (high cut before and after, dither), after the 4 old ones, which keep their index.
+  The curve of the saturator has 4 more steps after the old ones. A device of an older file gets the defaults: all new functions
+  are off, with the same samples. `migrate` sets `old_ranges` on a saturator whose curve a modulator, a MIDI controller or a
+  mapped key moves: it keeps the range of its 4 old curves. A version 42 build cannot open a version 43 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2253,7 +2263,10 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/history_picture.rs`, `src/controller/level_history.rs` | The level and the gain reduction of the last seconds: the picture, and the points from the engine |
 | `src/gui/multiband_panel.rs`, `multiband_panel/{bands,hints}.rs` | The panel of the multiband compressor with the bands over the spectrum |
 | `src/gui/level_panel.rs`, `level_panel/{places,loudness,clip_curve}.rs` | The panel of the gate, the limiter and the clipper |
-| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the panels of the compressors, the gate, the limiter and the clipper: values, knobs, handles, and the picture of a transfer curve |
+| `src/gui/saturator_panel.rs`, `saturator_panel/{shape,levels}.rs` | The panel of the saturator with the picture of the curve and its points, and the picture of the levels |
+| `src/gui/redux_panel.rs`, `redux_panel/{steps,tones}.rs` | The panel of the redux with the picture of the steps and the picture of the frequencies |
+| `src/gui/shape_picture.rs` | The picture of a curve from -1 to 1 for the distortion and the saturator |
+| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the panels of the compressors, the gate, the limiter, the clipper, the saturator and the redux: values, knobs, handles, and the picture of a transfer curve |
 | `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
 | `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
@@ -2349,16 +2362,18 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/trace.rs`, `crates/sounder-engine/src/trace.rs` | The points of the level history |
 | `crates/sounder-dsp/src/effects/multiband.rs`, `multiband/{params,lift}.rs` | Three-band compressor with Linkwitz-Riley crossovers: compression down and up, times and solo for each band |
 | `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |
-| `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: four curves, 2x oversampling |
+| `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: the device, 2x oversampling, and the numbers of its pictures |
+| `crates/sounder-dsp/src/effects/saturator/shape.rs`, `free_curve.rs` | The curves of the saturator with their fade, and the curve through 8 points |
+| `crates/sounder-dsp/src/effects/tone.rs` | Common tone parts: the tilt and the DC filter of the saturator, the cutoff of the DC filters |
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
 | `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs`, `distortion/dynamics.rs` | Distortion with up to 4 bands: the bands, the curves of its 10 types, and the gate, the dynamics, the feedback and the width |
 | `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
 | `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, and the numbers of the pictures |
 | `crates/sounder-dsp/src/effects/echo.rs`, `echo/{full,shape,movement,blur,windows,response}.rs` | Delay: the device with the plain path, the full path, the formulas, the modulation, the diffusion, the reverse windows, and the numbers of the pictures |
 | `crates/sounder-dsp/src/effects/convolution.rs`, `convolution/{kernel,segment,exchange,device,shape,wet,picture}.rs`, `crates/sounder-engine/src/impulse.rs` | Convolution reverb: the parameters, the spectra, the two segments, the exchange of the impulse, the device, the shape, the tone, the picture, and the store of the impulses |
-| `crates/sounder-dsp/src/effects/cut.rs` | The cuts of the wet sound of the two reverbs |
+| `crates/sounder-dsp/src/effects/cut.rs` | The cuts of the wet sound of the two reverbs and the cuts of the redux |
 | `crates/sounder-dsp/src/effects/line.rs`, `ducker.rs` | Common parts of the reverb and the delay: read positions with a cross-fade, allpass filters, ducking |
-| `crates/sounder-dsp/src/effects/redux.rs` | Bit depth and sample rate reduction |
+| `crates/sounder-dsp/src/effects/redux.rs` | Redux: bit depth and sample rate reduction with two cuts and dither, and the numbers of its picture |
 | `crates/sounder-dsp/src/effects/auto_filter.rs` | Filter with LFO and envelope follower, tempo sync |
 | `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan and tremolo, tempo sync |
 | `crates/sounder-dsp/src/effects/ensemble.rs` | Chorus, ensemble and vibrato |

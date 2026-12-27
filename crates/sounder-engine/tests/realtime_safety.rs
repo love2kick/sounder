@@ -784,6 +784,7 @@ fn devices_do_not_allocate() {
     let equalizer = device_of(DeviceKind::Eq);
     let distortion = device_of(DeviceKind::Distortion);
     let space = device_of(DeviceKind::Reverb);
+    let drives = [DeviceKind::Saturator, DeviceKind::Redux].map(|kind| (kind, device_of(kind)));
     let mut verb = defaults(&reverb::PARAMS);
     verb[reverb::MIX] = 1.0;
     let delay = project
@@ -894,6 +895,18 @@ fn devices_do_not_allocate() {
                 handle
                     .send(Command::SetDeviceParam(delay, index, value))
                     .unwrap();
+            }
+            // The curves, the points and the cuts of the saturator and the redux.
+            for (kind, device) in drives {
+                for (index, info) in device_params(kind).iter().enumerate() {
+                    let value = match info.steps.len() {
+                        0 => info.from_normalized((i % (index + 3)) as f32 / (index + 2) as f32),
+                        steps => (i / 2 % steps) as f32,
+                    };
+                    handle
+                        .send(Command::SetDeviceParam(device, index, value))
+                        .unwrap();
+                }
             }
             // The bands of the distortion change in the same way.
             let mut changes = vec![

@@ -1150,6 +1150,56 @@ async fn an_agent_keeps_a_gate_closed_for_the_bass() {
     client.cancel().await.unwrap();
 }
 
+/// An agent sets the new functions of the saturator and of the redux by their
+/// names and with the texts of the values.
+#[tokio::test]
+async fn an_agent_sets_the_tone_of_a_saturator_and_a_redux() {
+    let home = home("saturator_redux");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let notes = notes(&[(48, 0.0, 4.0)]);
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes });
+    ok(&client, "notes_write", clip).await;
+    let loudness = async || {
+        let render = ok(&client, "render", json!({ "range": "1-1" })).await;
+        let level = &render["files"][0]["analysis"]["loudness_lufs"];
+        level.as_f64().unwrap_or_else(|| panic!("{render}"))
+    };
+    for (key, changes) in [
+        (
+            "effect:saturator",
+            &[
+                ("Tone after", "-6 dB"),
+                ("DC filter", "On"),
+                ("Curve", "Free"),
+                ("Curve at 100 %", "0 %"),
+            ][..],
+        ),
+        (
+            "effect:redux",
+            &[("Dither", "50 %"), ("High cut after", "200 Hz")],
+        ),
+    ] {
+        let add = json!({ "key": key, "track": track });
+        let added = ok(&client, "device_add", add).await;
+        let device = added["new_devices"][0]["device"].clone();
+        let before = loudness().await;
+        for (name, value) in changes {
+            let params = ok(&client, "params_read", json!({ "device": device })).await;
+            let items = params.as_array().unwrap();
+            let item = items.iter().find(|item| item["name"] == json!(name));
+            let index = item.unwrap_or_else(|| panic!("no {name}"))["param"].to_string();
+            let set = json!({ "device": device, "param": index, "value": value });
+            ok(&client, "param_set", set).await;
+        }
+        let after = loudness().await;
+        assert!((after - before).abs() > 0.5, "{key}: {before} {after}");
+    }
+    client.cancel().await.unwrap();
+}
+
 /// An agent sets the compression up of a band by the names of its parameters: a
 /// quiet bass note gets louder.
 #[tokio::test]

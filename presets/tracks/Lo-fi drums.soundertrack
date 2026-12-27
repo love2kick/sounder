@@ -1,6 +1,6 @@
 (
   format: "sounder-project",
-  version: 42,
+  version: 43,
   saved_by: Some("Sounder 0.6.0"),
   transport: (
     tempo: 120.0,
@@ -493,7 +493,7 @@
         (
           id: 1,
           kind: Redux,
-          params: [10.0, 8000.0, 0.2, 1.0],
+          params: [10.0, 8000.0, 0.2, 1.0, 20000.0, 20000.0, 0.0],
           bypass: false,
         ),
         (

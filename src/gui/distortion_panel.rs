@@ -32,7 +32,7 @@ use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::theme::Palette;
 use super::track_controls::{self, SOLO_COLOR};
-use super::{knob_link, label_font, label_mono, large_view, picture, small_mono};
+use super::{knob_link, label_font, label_mono, large_view, picture, shape_picture, small_mono};
 use crate::controller::Controller;
 use crate::controller::distortion::split_range;
 
@@ -883,43 +883,20 @@ impl Panel<'_> {
 
     /// Paint the transfer curve of band `n`, from the input -1 to 1.
     fn paint_transfer(&self, ui: &Ui, rect: Rect, n: usize) {
-        let painter = ui.painter_at(rect);
-        let visuals = ui.visuals();
-        painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
-        let line = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
-        painter.hline(rect.x_range(), rect.center().y, line);
-        painter.vline(rect.center().x, rect.y_range(), line);
-
         let transfer = self.response.transfer(n);
-        // Two points for each pixel column: folds and steps stay sharp.
-        let count = 2 * rect.width() as usize;
-        let samples: Vec<(f32, f32)> = (0..=count)
-            .map(|step| 2.0 * step as f32 / count as f32 - 1.0)
-            .map(|x| (x, transfer.at(x)))
-            .collect();
-        // A bias or an offset can lift the curve over 1: it always fits.
-        let peak = samples
-            .iter()
-            .fold(1.0_f32, |peak, (_, y)| peak.max(y.abs()));
-        let half = rect.size() / 2.0 - vec2(0.0, 4.0);
-        let at = |(x, y): (f32, f32)| rect.center() + vec2(x * half.x, -y / peak * half.y);
-        let color = if self.off_reason(n).is_some() {
-            sounder_ui::widgets::dim_color(visuals)
+        let is_off = self.off_reason(n).is_some();
+        let color = if is_off {
+            sounder_ui::widgets::dim_color(ui.visuals())
         } else {
-            visuals.selection.stroke.color
+            ui.visuals().selection.stroke.color
         };
-        let points: Vec<Pos2> = samples.iter().copied().map(at).collect();
-        painter.add(Shape::line(points, Stroke::new(1.5, color)));
         let level = (self.controller.scope() == Some(self.id))
             .then(|| self.controller.distortion_level((self.id, n)))
             .flatten();
-        if let Some(db) = level.filter(|_| self.off_reason(n).is_none()) {
-            // The level is after the drive, the axis is before it.
-            let reach = sounder_core::level::db_to_gain(db) / transfer.drive;
-            let used = samples.into_iter().filter(|(x, _)| x.abs() <= reach);
-            let points: Vec<Pos2> = used.map(at).collect();
-            painter.add(Shape::line(points, Stroke::new(3.5, color)));
-        }
+        // The level is after the drive, the axis is before it.
+        let reach = (level.filter(|_| !is_off))
+            .map(|db| sounder_core::level::db_to_gain(db) / transfer.drive);
+        shape_picture::paint(ui, rect, color, reach, |x| transfer.at(x));
     }
 
     /// Show the controls of the selected band and of the device.

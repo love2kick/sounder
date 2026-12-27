@@ -143,6 +143,11 @@
 //!     values after the 14 old ones, with the same sound by default.
 //! 42. Gate: the low cut and the high cut of the side-chain filter, after the 6 old
 //!     values, with the same sound by default.
+//! 43. Saturator: four more curves, the tone before and after the curve, the DC filter
+//!     and the 8 points of the free curve, 11 values after the 4 old ones. Redux: the
+//!     high cuts before and after the steps and the dither, 3 values after the 4 old
+//!     ones. The sound is the same by default. A saturator whose curve a modulator, a MIDI
+//!     controller or a key moves keeps its old curves (`old_ranges`).
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -182,7 +187,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 42;
+pub const FORMAT_VERSION: u32 = 43;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1143,7 +1148,10 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
         }
     }
     if file.version < 32 {
-        keep_old_eq_ranges(file);
+        keep_old_ranges(file, DeviceKind::Eq, &EQ_FREQUENCIES_31);
+    }
+    if file.version < 43 {
+        keep_old_ranges(file, DeviceKind::Saturator, &[SATURATOR_CURVE]);
     }
     file.version = FORMAT_VERSION;
     Ok(())
@@ -1152,10 +1160,14 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
 /// The frequency parameters of an EQ before version 32: the four bands.
 const EQ_FREQUENCIES_31: [usize; 4] = [0, 2, 5, 8];
 
-/// Keep the old frequency ranges of each EQ whose frequency a modulator, a
-/// MIDI controller or a mapped computer key moves. All move a value as a part
-/// of its range, so the wider range of version 32 would change the sound.
-fn keep_old_eq_ranges(file: &mut ProjectFile) {
+/// The parameter of the curve of a saturator. Version 43 gives it more steps.
+const SATURATOR_CURVE: usize = 1;
+
+/// Keep the old parameter ranges of each device of a `kind` if a modulator, a
+/// MIDI controller or a mapped computer key moves one of the parameters
+/// `indices`. All move a value as a part of its range, so the wider range of the
+/// new version would change the sound.
+fn keep_old_ranges(file: &mut ProjectFile, kind: DeviceKind, indices: &[usize]) {
     let mut moved = Vec::new();
     let controllers = file.midi_map.iter().map(|mapping| mapping.target);
     let keys = file.key_map.iter().map(|mapping| mapping.target);
@@ -1171,10 +1183,11 @@ fn keep_old_eq_ranges(file: &mut ProjectFile) {
             }
         }
     });
-    moved.retain(|(_, index)| EQ_FREQUENCIES_31.contains(index));
+    moved.retain(|(_, index)| indices.contains(index));
     visit_file_devices(file, &mut |device| {
-        device.old_ranges =
-            device.kind == DeviceKind::Eq && moved.iter().any(|(id, _)| *id == device.id);
+        if device.kind == kind {
+            device.old_ranges = moved.iter().any(|(id, _)| *id == device.id);
+        }
     });
 }
 
@@ -2721,6 +2734,61 @@ mod tests {
             assert_eq!(devices[0].params, old_values);
             let lanes = &read.song().master_automation;
             assert_eq!(lanes, &project.song().master_automation);
+        }
+    }
+
+    /// Version 43 adds 11 values to the saturator and 3 to the redux: the devices of
+    /// version 42 keep their 4 values and their automation. A saturator whose curve
+    /// something moves keeps the range of its 4 curves.
+    #[test]
+    fn the_saturator_and_the_redux_of_version_42_keep_their_values_and_controls() {
+        use crate::automation::AutomationLane;
+        let master = ChannelTarget::Master;
+        let mut project = Project::new();
+        let mut add = |kind, params: &[f32]| project.add_device(master, kind, params.to_vec());
+        let old_values = [12.0, 3.0, -6.0, 0.6];
+        let saturators = [(); 4].map(|()| add(DeviceKind::Saturator, &old_values).unwrap());
+        let redux = add(DeviceKind::Redux, &[6.0, 9_000.0, 0.2, 0.7]).unwrap();
+        let lfo = add(DeviceKind::Lfo, &[]).unwrap();
+        // The curve of the first one, the drive of the second one.
+        for (id, index) in saturators.into_iter().zip([1, 0]) {
+            let target = AutomationTarget::Device(id, index);
+            project.set_modulation(lfo, target, Some(0.3)).unwrap();
+        }
+        for (id, index, value) in [(saturators[3], 1, 2.0), (redux, 0, 4.0)] {
+            let mut lane = AutomationLane::new(AutomationTarget::Device(id, index));
+            lane.envelope = Envelope::new(vec![AutomationPoint::new(0.0, value)]);
+            project.song_mut().master_automation.push(lane);
+        }
+        let (mut file, _) = ProjectFile::new(&project, transport(), None);
+        file.midi_map = vec![MidiMapping {
+            channel: 0,
+            controller: 20,
+            target: crate::LearnTarget::Device(saturators[2], 1),
+        }];
+        let text = file.to_text().unwrap();
+        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 42");
+        assert_ne!(earlier, text);
+        for (text, flags) in [(text, [false; 4]), (earlier, [true, false, true, false])] {
+            let read = ProjectFile::from_text(&text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            assert_eq!(read.midi_map, file.midi_map);
+            let read = read.into_project(None).project;
+            let device = |id| read.device(id).unwrap();
+            assert_eq!(saturators.map(|id| device(id).old_ranges), flags);
+            assert!(saturators.iter().all(|id| device(*id).params == old_values));
+            assert_eq!(device(redux).params, [6.0, 9_000.0, 0.2, 0.7]);
+            assert!(!device(redux).old_ranges);
+            let lanes = &read.song().master_automation;
+            assert_eq!(lanes, &project.song().master_automation);
+            // The flag stays in the next file.
+            let (again, _) = ProjectFile::new(&read, transport(), None);
+            let again = ProjectFile::from_text(&again.to_text().unwrap()).unwrap();
+            let again = again.into_project(None).project;
+            assert_eq!(
+                saturators.map(|id| again.device(id).unwrap().old_ranges),
+                flags
+            );
         }
     }
 

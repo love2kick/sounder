@@ -998,6 +998,54 @@ const SATURATOR: &[Preset] = &[
             ("Mix", 0.6),
         ],
     ),
+    (
+        "Tube warmth",
+        &[
+            ("Drive", 6.0),
+            ("Curve", 4.0),
+            ("Output", -2.0),
+            ("Tone before", -2.0),
+            ("DC filter", 1.0),
+        ],
+    ),
+    (
+        "Bright tape",
+        &[
+            ("Drive", 12.0),
+            ("Curve", 1.0),
+            ("Output", -6.0),
+            ("Tone before", 6.0),
+            ("Tone after", -4.5),
+        ],
+    ),
+    (
+        "Diode bass",
+        &[
+            ("Drive", 15.0),
+            ("Curve", 5.0),
+            ("Output", -6.0),
+            ("Mix", 0.6),
+            ("Tone after", -3.0),
+            ("DC filter", 1.0),
+        ],
+    ),
+    (
+        "Drawn edge",
+        &[
+            ("Drive", 6.0),
+            ("Curve", 7.0),
+            ("Output", -5.0),
+            ("DC filter", 1.0),
+            ("Curve at -100 %", -0.8),
+            ("Curve at -75 %", -0.9),
+            ("Curve at -50 %", -0.75),
+            ("Curve at -25 %", -0.5),
+            ("Curve at 25 %", 0.6),
+            ("Curve at 50 %", 0.85),
+            ("Curve at 75 %", 0.8),
+            ("Curve at 100 %", 1.0),
+        ],
+    ),
 ];
 
 /// The presets of the clipper.
@@ -1301,6 +1349,36 @@ const REDUX: &[Preset] = &[
         &[("Bits", 10.0), ("Rate", 8_000.0), ("Jitter", 0.2)],
     ),
     ("Crushed", &[("Bits", 3.0), ("Rate", 4_000.0), ("Mix", 0.7)]),
+    (
+        "Smooth 8-bit",
+        &[
+            ("Bits", 8.0),
+            ("Rate", 22_050.0),
+            ("High cut before", 9_000.0),
+            ("High cut after", 11_000.0),
+            ("Dither", 1.0),
+        ],
+    ),
+    (
+        "Old sampler",
+        &[
+            ("Bits", 12.0),
+            ("Rate", 26_000.0),
+            ("High cut after", 10_000.0),
+            ("Dither", 0.5),
+        ],
+    ),
+    (
+        "Dark dust",
+        &[
+            ("Bits", 6.0),
+            ("Rate", 6_000.0),
+            ("Jitter", 0.15),
+            ("High cut before", 2_500.0),
+            ("High cut after", 3_000.0),
+            ("Dither", 0.8),
+        ],
+    ),
 ];
 
 /// The presets of the auto filter.
@@ -2178,12 +2256,12 @@ fn the_distortion_presets_keep_the_level() {
     }
 }
 
-/// Each preset of the three compressors and of the gate gives a finite sound under +6 dB for a
-/// noise at -6 dB. The older ones have no value of the phases 169 to 171.
+/// Each preset of the compressors, the gate, the saturator and the redux gives a finite
+/// sound under +6 dB for a noise at -6 dB. The older ones have no value of the phases 169 to 172.
 #[test]
-fn the_compressor_presets_keep_the_level() {
+fn the_dynamics_and_drive_presets_keep_the_level() {
     use sounder_dsp::Device;
-    use sounder_dsp::effects::{compressor, gate, glue, multiband};
+    use sounder_dsp::effects::{compressor, gate, glue, multiband, redux, saturator};
     let check = |list: &[Preset],
                  infos: &[sounder_dsp::ParamInfo],
                  (old_presets, old_values): (usize, usize),
@@ -2219,5 +2297,11 @@ fn the_compressor_presets_keep_the_level() {
     });
     check(GATE, &gate::PARAMS, (3, 6), &|values| {
         Box::new(sounder_dsp::Gate::new(48_000.0, values))
+    });
+    check(SATURATOR, &saturator::PARAMS, (4, 4), &|values| {
+        Box::new(sounder_dsp::Saturator::new(48_000.0, values))
+    });
+    check(REDUX, &redux::PARAMS, (4, 4), &|values| {
+        Box::new(sounder_dsp::Redux::new(48_000.0, values))
     });
 }

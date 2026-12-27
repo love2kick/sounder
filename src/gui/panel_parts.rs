@@ -1,8 +1,9 @@
 //! The common parts of the device panels with a level history: the values, the
 //! knobs, the handles and the resets of one device.
 //!
-//! The panels of the compressors ([`super::compressor_panel`]) and of the gate,
-//! the limiter and the clipper ([`super::level_panel`]) use it.
+//! The panels of the compressors ([`super::compressor_panel`]), of the gate,
+//! the limiter and the clipper ([`super::level_panel`]), of the saturator
+//! ([`super::saturator_panel`]) and of the redux ([`super::redux_panel`]) use it.
 
 use eframe::egui::{self, Button, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2};
 use sounder_dsp::ParamInfo;
@@ -148,6 +149,25 @@ impl<'a> Parts<'a> {
         });
     }
 
+    /// Show a button with a size, a name and a hint that sets the parameter
+    /// `index` to `to`. The button is lit while `is_on`.
+    pub fn switch(
+        &self,
+        ui: &mut Ui,
+        knobs: &PanelKnobs<'_>,
+        (size, name, hint): (Vec2, &str, &str),
+        (index, to, is_on): (usize, f32, bool),
+        actions: &mut Vec<Action>,
+    ) {
+        let button = Button::selectable(is_on, name);
+        let response = ui.add_sized(size, button).hint(hint);
+        let is_click = knobs.attach(ui, &response, index, actions) && response.clicked();
+        if is_click && self.values[index] != to {
+            let label = self.infos[index].name;
+            actions.push(Action::EditDevice(self.id, label, vec![(index, to)]));
+        }
+    }
+
     /// Show the button of the large view at the right end of the row.
     pub fn large_button(&self, ui: &mut Ui) {
         if !self.large {
@@ -212,11 +232,25 @@ impl<'a> Parts<'a> {
         actions: &mut Vec<Action>,
         menu: impl FnOnce(&mut Ui, &mut Vec<Action>),
     ) -> Shown {
+        self.handle_of(ui, room, spot, (place, &[spot.index]), actions, menu)
+    }
+
+    /// Show a handle like [`Parts::handle`]. A double-click sets all parameters
+    /// `resets` to their defaults.
+    pub fn handle_of(
+        &self,
+        ui: &Ui,
+        room: Rect,
+        spot: &Spot,
+        (place, resets): (Pos2, &[usize]),
+        actions: &mut Vec<Action>,
+        menu: impl FnOnce(&mut Ui, &mut Vec<Action>),
+    ) -> Shown {
         let shown = picture::handle(ui, room, self.part_id(spot.name), spot, place, || {
             self.infos[spot.index].to_normalized(self.values[spot.index])
         });
         if shown.response.double_clicked() {
-            actions.extend(self.reset(self.reset_label, &[spot.index]));
+            actions.extend(self.reset(self.reset_label, resets));
         }
         shown.response.context_menu(|ui| menu(ui, actions));
         shown
@@ -233,5 +267,14 @@ impl<'a> Parts<'a> {
             let default = info.format(info.default);
             format!("{text}: {help}\nDrag to change. Shift: fine steps. Double-click: {default}.")
         });
+    }
+}
+
+/// Show an item of the menu of a picture. Without an action it is off.
+pub fn menu_item(ui: &mut Ui, name: &str, action: Option<Action>, actions: &mut Vec<Action>) {
+    let button = Button::new(name);
+    if ui.add_enabled(action.is_some(), button).clicked() {
+        actions.extend(action);
+        ui.close();
     }
 }

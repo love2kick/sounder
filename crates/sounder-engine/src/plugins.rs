@@ -172,10 +172,13 @@ fn plugin_unit(param: &sounder_model::PluginParam) -> Unit {
 pub fn model_params(device: &DeviceModel) -> &'static [ParamInfo] {
     match &device.plugin {
         Some(plugin) => plugin_params(plugin),
-        None if device.old_ranges && device.kind == DeviceKind::Eq => {
-            &sounder_dsp::effects::eq::OLD_RANGE_PARAMS
-        }
-        None => device_params(device.kind),
+        None => match device.kind {
+            DeviceKind::Eq if device.old_ranges => &sounder_dsp::effects::eq::OLD_RANGE_PARAMS,
+            DeviceKind::Saturator if device.old_ranges => {
+                &sounder_dsp::effects::saturator::OLD_RANGE_PARAMS
+            }
+            kind => device_params(kind),
+        },
     }
 }
 

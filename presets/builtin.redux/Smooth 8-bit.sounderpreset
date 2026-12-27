@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.redux",
+    name: "Smooth 8-bit",
+    state: Some("Qml0cyA9IDgKUmF0ZSA9IDIyMDUwCkhpZ2ggY3V0IGJlZm9yZSA9IDkwMDAKSGlnaCBjdXQgYWZ0ZXIgPSAxMTAwMApEaXRoZXIgPSAxCg=="),
+)

@@ -17,15 +17,11 @@ const FILTER: Layout = &[("Filter", &["Type", "Cutoff", "Resonance"]), ("", &["M
 
 const UTILITY: Layout = &[("", &["Gain", "Pan", "Width"])];
 
-const SATURATOR: Layout = &[("", &["Drive", "Curve"]), ("Output", &["Output", "Mix"])];
-
 const OVERDRIVE: Layout = &[
     ("Band", &["Low", "High"]),
     ("", &["Drive", "Tone"]),
     ("Output", &["Output", "Mix"]),
 ];
-
-const REDUX: Layout = &[("", &["Bits", "Rate", "Jitter", "Mix"])];
 
 const AUTO_FILTER: Layout = &[
     ("Filter", &["Type", "Cutoff", "Resonance"]),
@@ -213,18 +209,17 @@ const RACK: Layout = &[
 ];
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
-/// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the reverbs and the
-/// delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
+/// redux, the reverbs and the delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
-/// [`super::distortion_panel`], [`super::reverb_panel`],
+/// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
+/// [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Filter => FILTER,
         DeviceKind::Utility => UTILITY,
-        DeviceKind::Saturator => SATURATOR,
         DeviceKind::Overdrive => OVERDRIVE,
-        DeviceKind::Redux => REDUX,
         DeviceKind::AutoFilter => AUTO_FILTER,
         DeviceKind::AutoPan => AUTO_PAN,
         DeviceKind::Chorus => CHORUS,
@@ -257,6 +252,8 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::Limiter
         | DeviceKind::Clipper
         | DeviceKind::Distortion
+        | DeviceKind::Saturator
+        | DeviceKind::Redux
         | DeviceKind::Reverb
         | DeviceKind::Convolution
         | DeviceKind::Delay

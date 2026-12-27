@@ -917,8 +917,8 @@ impl ModuleKind {
             Self::Phaser => &phaser::PARAMS,
             Self::Compressor => &compressor::OLD_PARAMS,
             Self::Eq => &eq::OLD_PARAMS,
-            Self::Saturator => &saturator::PARAMS,
-            Self::Redux => &redux::PARAMS,
+            Self::Saturator => &saturator::OLD_PARAMS,
+            Self::Redux => &redux::OLD_PARAMS,
             Self::SubIn | Self::SubOut => &SUB_PARAMS,
             Self::VoiceIn
             | Self::MpeIn
