@@ -2,6 +2,7 @@
 //! slot, the button on the slot, the menu and the selected slots.
 
 use super::cells::{cell, cell_texts, cells_window, menu, put_clip};
+use super::file_drops::drop_files;
 use super::*;
 use sounder_model::ClipRepeat;
 
@@ -9,20 +10,6 @@ use sounder_model::ClipRepeat;
 fn sample(name: &str) -> PathBuf {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     root.join("demo/audio").join(name)
-}
-
-/// A file that the user drags from the file manager.
-#[derive(Debug)]
-struct ManagerFile(PathBuf);
-
-impl egui::DroppedFile for ManagerFile {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        std::fs::read(&self.0).map_err(|e| e.to_string())
-    }
 }
 
 /// Drop a file of the file manager on a slot and wait for the clip.
@@ -33,8 +20,7 @@ fn drop_file(
 ) {
     let at = cell(harness, track, row).center();
     hover(harness, at);
-    let file = std::sync::Arc::new(ManagerFile(sample(name)));
-    harness.input_mut().dropped_files.push(file);
+    drop_files(harness, vec![sample(name)]);
     frames(harness, 2);
     wait_for(harness, "the clip", |h| {
         controller(h).project().slot(track, row).is_some()

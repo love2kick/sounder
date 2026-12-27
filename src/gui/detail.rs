@@ -9,15 +9,14 @@
 use eframe::egui::{self, Align, Layout, Pos2, Rect, RichText, Sense, Ui};
 use sounder_model::AutomationTarget;
 
+use super::actions::Action;
 use super::info::Hint;
-use super::{
-    Action, MAX_PANEL_PART, SounderApp, ViewTab, clip_editor, devices, first_clip, line_light, tabs,
-};
+use super::{MAX_PANEL_PART, SounderApp, clip_editor, devices, first_clip, line_light, tabs};
 use crate::controller::Controller;
 use crate::project_views::ProjectView;
 use crate::settings::{
     DetailState, DetailTab, MAX_SIDE_PART, MIN_SIDE_PART, PANEL_HEIGHTS, SIDE_BY_SIDE_WIDTH,
-    TabKind,
+    TabKind, ViewTab,
 };
 
 /// The smallest height of the open detail area in points.

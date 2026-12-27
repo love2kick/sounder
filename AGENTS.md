@@ -221,7 +221,7 @@ and no logic can stay, with its reason. Run them alone with
 - The synth panels take their colors from their skin (`src/gui/synth_skin.rs`).
 - The arm, mute and solo buttons and the small track sliders come from
   `src/gui/track_controls.rs` in all views.
-- Use the text styles and the label fonts of `src/gui/mod.rs`
+- Use the text styles and the label fonts of `src/gui/text.rs`
   (`label_font`), not fixed font sizes. The interface size must scale all
   text.
 - Give each control a hint (the `Hint` trait in `src/gui/info.rs`) for the

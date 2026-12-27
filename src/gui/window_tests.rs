@@ -10,18 +10,27 @@
 //! Run them with `cargo test window_tests`.
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use eframe::egui::{self, Color32, Key};
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use sounder_engine::InstrumentKind;
-use sounder_model::ClipId;
+use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
+use sounder_model::{AutomationTarget, ClipId};
 use sounder_modkit::Source;
 
+use super::actions::Action;
+use super::app::{DialogTarget, WHATS_NEW, WHATS_NEW_SHORT, whats_new_title, window_id};
+use super::sound_chooser::SoundGoal;
 use super::*;
-use crate::controller::offline_controller;
+use crate::controller::{
+    ArrangePlace, ClipRef, NewTrack, NotePlace, Notice, NoticeKind, Place, TrySound, TryView,
+    offline_controller,
+};
 use crate::mcp::{Answer, Call};
-use crate::settings::Theme;
+use crate::settings::{DetailTab, LightMode, Theme, ViewTab};
 
 mod add_instrument;
 mod again;
@@ -52,11 +61,13 @@ mod drum_header;
 mod edge_scroll;
 mod edge_scroll_notes;
 mod eq_panel;
+mod file_drops;
 mod filter_delay_panel;
 mod filter_panel;
 mod grain_panel;
 mod grid_play;
 mod groups;
+mod input_order;
 mod keys_scale;
 mod knob_wheel;
 mod layout_rules;

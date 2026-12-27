@@ -638,6 +638,14 @@ fn register_sample_zone(ui: &Ui, rect: Rect, track: TrackId) {
     ui.data_mut(|d| d.insert_temp(zone_id(), SamplerZone { pass, rect, track }));
 }
 
+/// Put the drop zone of the sampler of `track` on `rect` for a test, until the next panel
+/// of a sampler shows.
+#[cfg(test)]
+pub fn put_sampler_zone(ctx: &egui::Context, rect: Rect, track: TrackId) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(zone_id(), SamplerZone { pass, rect, track }));
+}
+
 /// Show "Loop follows the tempo" for the first sample of a sampler: the
 /// switch, the original tempo with ÷2 and ×2, and the warp mode.
 fn sample_warp(

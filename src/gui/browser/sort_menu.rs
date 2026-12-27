@@ -6,7 +6,7 @@ use super::super::{SounderApp, Toast, ToastUndo};
 use crate::browser::BrowserItem;
 use crate::browser::sort::SortOrder;
 use crate::browser::uses::Uses;
-use crate::gui::NoticeKind;
+use crate::controller::NoticeKind;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
 use crate::settings::Settings;

@@ -50,6 +50,19 @@ fn note_row(ui: &Ui, rect: Rect, owner: PatchOwner, slot: usize) {
     });
 }
 
+/// Put the row of the sample `slot` of `owner` on `rect` for a test, for one frame.
+#[cfg(test)]
+pub fn put_row(ctx: &Context, rect: Rect, owner: PatchOwner, slot: usize) {
+    let pass = ctx.cumulative_pass_nr();
+    let row = Row {
+        pass,
+        rect,
+        owner,
+        slot,
+    };
+    ctx.data_mut(|d| d.insert_temp(rows_id(), vec![row]));
+}
+
 /// Show the samples that `patch` of `owner` reads: the file name, "Load…",
 /// "From clip" and "✕". An effect has no samples.
 pub fn show(

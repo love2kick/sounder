@@ -370,7 +370,7 @@ fn the_view_scrolls_to_the_new_track() {
     frames(&mut harness, 2);
     // "+ Track" is under the last header: scroll down, then back up.
     let app = harness.state_mut();
-    app.choose_sound(&app_ctx(), super::super::SoundGoal::Add(None));
+    app.choose_sound(&app_ctx(), SoundGoal::Add(None));
     frames(&mut harness, 2);
     let new = choose_supernova(&mut harness);
     let row = harness.state().arrangement.row_rect(new).unwrap();
@@ -393,7 +393,7 @@ fn the_window_stays_in_the_screen() {
         harness.ctx.set_zoom_factor(zoom);
         frames(&mut harness, 4);
         let ctx = harness.ctx.clone();
-        let goal = super::super::SoundGoal::Add(Some(voice));
+        let goal = SoundGoal::Add(Some(voice));
         harness.state_mut().choose_sound(&ctx, goal);
         for theme in [Theme::Light, Theme::HighContrast, Theme::Dark] {
             settings::apply_theme(&harness.ctx, theme);
@@ -433,7 +433,7 @@ fn the_window_stays_in_the_screen() {
 fn a_double_click_adds_the_sound() {
     let (mut harness, [.., voice]) = bus_window(View::Arrangement);
     let ctx = harness.ctx.clone();
-    let goal = super::super::SoundGoal::Add(Some(voice));
+    let goal = SoundGoal::Add(Some(voice));
     harness.state_mut().choose_sound(&ctx, goal);
     frames(&mut harness, 3);
     let area = window_rect(&harness);

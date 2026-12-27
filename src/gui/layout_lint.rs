@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// The value labels that may change their width: (file, start of the line).
 /// A menu text that changes only with a user action does not move a row.
 const ALLOWED_LABELS: [(&str, &str); 1] = [(
-    "src/gui/mod.rs",
+    "src/gui/app/main_menus.rs",
     "ui.weak(format!(\"Interface size {:.0} %\"",
 )];
 

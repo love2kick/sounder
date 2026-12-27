@@ -94,6 +94,20 @@ pub fn zones_at(ctx: &egui::Context, position: Pos2) -> Option<(TrackId, u8)> {
         })
 }
 
+/// Put the zone map of `track` on `rect` for a test, for one frame. Each point is one key
+/// from the key 60.
+#[cfg(test)]
+pub fn put_map(ctx: &egui::Context, rect: Rect, track: TrackId) {
+    let zone = DropZone {
+        pass: ctx.cumulative_pass_nr(),
+        rect,
+        track,
+        first: 60,
+        key_width: 1.0,
+    };
+    ctx.data_mut(|d| d.insert_temp(drop_id(), zone));
+}
+
 /// Give the width of one key of the zone map in the last frame in points.
 #[cfg(test)]
 pub fn key_width(ctx: &egui::Context) -> Option<f32> {

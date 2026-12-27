@@ -4,9 +4,10 @@
 
 use std::path::Path;
 
-use super::{SounderApp, ViewTab, patch_editor, tabs};
+use super::{SounderApp, patch_editor, tabs};
 use crate::controller::Controller;
 use crate::project_views::ProjectView;
+use crate::settings::ViewTab;
 
 /// Tell if the content of a clip, device or patch tab is in the project.
 pub(super) fn tab_exists(controller: &Controller, tab: ViewTab) -> bool {
