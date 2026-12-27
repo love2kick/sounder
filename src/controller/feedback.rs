@@ -3,9 +3,9 @@
 //!
 //! The engine sends the meter values of each device and instrument about
 //! every 30 ms. One device at a time sends its output samples for the
-//! spectrum display: the device panel tells which one (the first open tuner
-//! or spectrum, else the first open EQ, distortion or filter of the channel that it
-//! shows). For a tuner, the controller also finds the pitch of the samples.
+//! spectrum display: the window tells which one (a tuner or a spectrum analyzer
+//! that is visible, else the first open EQ, distortion or filter of the channel that it
+//! shows). [`super::analyzers`] takes the samples of a tuner and of a spectrum analyzer.
 //!
 //! One instrument at a time sends its output samples too: the synth panel
 //! shows them as a scope and a spectrum.
@@ -14,9 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use sounder_dsp::drums::PADS;
-use sounder_engine::{
-    Command, DeviceId, DeviceKind, DeviceStatus, InstrumentStatus, PadHits, TrackId,
-};
+use sounder_engine::{Command, DeviceId, DeviceStatus, InstrumentStatus, PadHits, TrackId};
 use sounder_ui::spectrum::Spectrum;
 
 use super::Controller;
@@ -169,10 +167,8 @@ pub(crate) struct Feedback {
     /// The device of the spectrum display.
     scope: Option<DeviceId>,
     spectrum: Spectrum,
-    /// The pitch in Hz of the signal of a tuner scope, or `None`.
-    pitch: Option<f32>,
-    /// The samples from the engine since the last analysis.
-    samples: Vec<f32>,
+    /// The stereo samples from the engine since the last analysis.
+    samples: Vec<[f32; 2]>,
     last_analysis: Instant,
     /// The track of the instrument scope.
     instrument_scope: Option<TrackId>,
@@ -199,7 +195,6 @@ impl Default for Feedback {
             last_hits: HashMap::new(),
             scope: None,
             spectrum: Spectrum::default(),
-            pitch: None,
             samples: Vec::new(),
             last_analysis: Instant::now(),
             instrument_scope: None,
@@ -295,6 +290,9 @@ impl Controller {
     /// tests without an audio device.
     #[cfg(test)]
     pub(crate) fn report_device(&mut self, id: DeviceId, status: DeviceStatus) {
+        if let Some(values) = &status.loudness {
+            (self.analyzers.loudness).report(&self.project, id, values, true);
+        }
         self.feedback.device(id, status);
     }
 
@@ -393,8 +391,8 @@ impl Controller {
         }
         self.feedback.scope = device;
         self.feedback.spectrum.clear();
-        self.feedback.pitch = None;
         self.feedback.samples.clear();
+        self.analyzers.choose(device);
         self.send(Command::SetScope(device));
     }
 
@@ -406,13 +404,6 @@ impl Controller {
     /// The spectrum of a device, if the display shows this device.
     pub fn spectrum(&self, device: DeviceId) -> Option<&Spectrum> {
         (self.feedback.scope == Some(device)).then_some(&self.feedback.spectrum)
-    }
-
-    /// The pitch in Hz that a tuner shows, if the display shows this device and the signal has a pitch.
-    pub fn tuner_pitch(&self, device: DeviceId) -> Option<f32> {
-        self.feedback
-            .pitch
-            .filter(|_| self.feedback.scope == Some(device))
     }
 
     /// Show the output of the instrument of a track in the scope, or of no instrument (`None`).
@@ -481,20 +472,16 @@ impl Controller {
             feedback.instrument_spectrum.update(elapsed.as_secs_f32());
         }
         feedback.instrument_samples.clear();
-        if feedback.scope.is_none() {
-            return;
+        let device = feedback.scope.and_then(|id| self.project.device(id));
+        if let Some(device) = device {
+            let rate = audio.output.device().sample_rate() as f32;
+            if !self.analyzers.push(device, &feedback.samples, rate) {
+                let mono = feedback.samples.iter().map(|[l, r]| 0.5 * (l + r));
+                feedback.spectrum.push(&mono.collect::<Vec<f32>>());
+                feedback.spectrum.update(elapsed.as_secs_f32());
+            }
         }
-        feedback.spectrum.push(&feedback.samples);
         feedback.samples.clear();
-        feedback.spectrum.update(elapsed.as_secs_f32());
-        let tuner = feedback
-            .scope
-            .and_then(|id| self.project.device(id))
-            .is_some_and(|d| d.kind == DeviceKind::Tuner);
-        let rate = audio.output.device().sample_rate() as f32;
-        feedback.pitch = tuner
-            .then(|| sounder_dsp::analysis::detect_pitch(&feedback.spectrum.latest(), rate))
-            .flatten();
     }
 }
 

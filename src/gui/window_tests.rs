@@ -89,6 +89,7 @@ mod space;
 mod synth_pictures;
 mod synth_times;
 mod system_events;
+mod tool_panels;
 mod try_sample;
 mod try_sound;
 mod value_texts;

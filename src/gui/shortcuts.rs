@@ -793,6 +793,26 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Utility)",
+        "Pan, width and gain, and mono or stereo (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Spectrum)",
+        "Tilt, range and average, and Freeze on or off (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Up, Down, Enter (pointer on a Tuner)",
+        "Reference pitch, and Mute on or off (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Loudness)",
+        "Time of the history, target and peak limit, and start the measurement again (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter, Delete (pointer on an LFO)",
         "Phase, softening, speed, draw this shape, and remove the point under the pointer (Shift: fine steps)",
     ),

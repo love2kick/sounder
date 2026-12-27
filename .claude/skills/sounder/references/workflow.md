@@ -250,6 +250,8 @@ written here.
   `bias`, `filter`, `cutoff`, `resonance`, `level`, `pan`, `mix` and `state`. The level stays
   almost the same when the drive changes, so set the sound with the drive and the
   loudness with the level. Keep the low band `Clean` for a firm low end.
+- `utility`: `Bass mono` with `Bass mono freq` makes the low end mono and keeps the width over it.
+  `Channels` = Mid and Side in two chains of an audio rack: an effect for the middle or the sides alone.
   Each band also has `Band 2 gate` (-80 dB is off), `gate amount`, `gate release`, `dynamics`
   (below 0 % lifts quiet parts, above 0 % lifts attacks), `feedback` (0 to 95 %, rings at
   `feedback freq`), `feedback spread` and `width`. They work with the type `Clean` too.

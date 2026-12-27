@@ -33,6 +33,7 @@ use crate::importer::{ImportDone, ImportKind, Importer};
 use crate::midi_io::MidiIo;
 
 mod agent_marks;
+pub mod analyzers;
 mod arrange_lines;
 #[cfg(test)]
 mod arrange_undo_tests;
@@ -263,6 +264,8 @@ pub struct Controller {
     band_solo: Option<band_solo::BandRef>,
     /// The levels of the last seconds for the pictures of the dynamics devices.
     histories: level_history::Histories,
+    /// What the window shows of the analyzer devices.
+    analyzers: analyzers::Analyzers,
     /// The device whose side-chain the user hears.
     side_listening: Option<sounder_engine::DeviceId>,
     /// The mix: tracks, return tracks, master. A new render graph comes from it.
@@ -402,6 +405,7 @@ impl Controller {
             band_solo: None,
             histories: level_history::Histories::default(),
             side_listening: None,
+            analyzers: analyzers::Analyzers::default(),
             project: Project::new(),
             audio: None,
             peak: 0.0,
@@ -682,6 +686,7 @@ impl Controller {
         match device {
             Some(id) => {
                 self.feedback.clear_loudness(id);
+                self.analyzers.loudness.clear(id);
             }
             None => self.meters.master_loudness = None,
         }
@@ -1791,7 +1796,13 @@ impl Controller {
                 Status::TrackLoad(track, load) => {
                     self.load.add_track(track, load, Instant::now());
                 }
-                Status::Device(id, status) => self.feedback.device(id, status),
+                Status::Device(id, status) => {
+                    if let Some(values) = &status.loudness {
+                        let is_playing = self.settings.playing;
+                        (self.analyzers.loudness).report(&self.project, id, values, is_playing);
+                    }
+                    self.feedback.device(id, status);
+                }
                 Status::Trace(id, point) => self.histories.push(id, point),
                 Status::Instrument(track, status) => {
                     self.feedback.instrument(track, status);

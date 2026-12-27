@@ -949,6 +949,7 @@ impl Controller {
         self.forget_bands();
         self.side_listening = None;
         self.forget_histories();
+        self.analyzers.forget();
         self.project = project;
         self.file.loads += 1;
         self.history.clear();

@@ -25,6 +25,7 @@ pub mod oscillator;
 pub mod oversample;
 pub mod pan;
 pub mod param;
+pub mod pitch;
 pub mod rack;
 pub mod sampler;
 pub mod silence;
@@ -70,7 +71,7 @@ pub use effects::reverb::Reverb;
 pub use effects::saturator::Saturator;
 pub use effects::side_lfo::LfoWave;
 pub use effects::time_shaper::TimeShaper;
-pub use effects::tools::{LoudnessDevice, PassThrough};
+pub use effects::tools::{LoudnessDevice, PassThrough, TunerDevice};
 pub use effects::utility::Utility;
 pub use effects::vocoder::Vocoder;
 pub use envelope::Adsr;
@@ -90,8 +91,9 @@ pub use synth::Synth;
 pub use synth2::Synth2;
 pub use trace::{
     BANK_BANDS, BandLevel, BankLevels, GateState, Grain, ModulatorTrace, Movement, Playback,
-    ReadHead, RepeatState, RunningRepeat, SmallLevel, SoundParts, TRACE_BANDS, TRACE_GRAINS,
-    TracePoint,
+    ReadHead, RepeatState, RunningRepeat, STEREO_BANDS, STEREO_POINTS, SidePowers, SmallLevel,
+    SoundParts, SoundPoints, StereoParts, TRACE_BANDS, TRACE_GRAINS, TracePoint, stereo_band_hz,
+    stereo_band_range,
 };
 pub use transport::TransportInfo;
 pub use warp::stretch;

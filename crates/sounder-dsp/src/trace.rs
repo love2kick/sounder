@@ -11,7 +11,12 @@ use crate::effects::FLOOR_DB;
 use crate::pan::constant_power_pan;
 
 mod bank;
+mod stereo;
 pub use bank::{BANK_BANDS, BankLevels, SmallLevel};
+pub use stereo::{
+    STEREO_BANDS, STEREO_POINTS, SidePowers, SoundPoints, StereoParts, stereo_band_hz,
+    stereo_band_range,
+};
 
 /// The number of bands of a [`TracePoint`]: the bands of the multiband compressor.
 pub const TRACE_BANDS: usize = 3;
@@ -174,12 +179,15 @@ pub enum SoundParts {
     Grains([Option<Grain>; TRACE_GRAINS]),
     /// The levels of the bands of a vocoder.
     Bank(BankLevels),
+    /// The stereo picture of a utility.
+    Stereo(StereoParts),
 }
 
 impl SoundParts {
     fn join(&mut self, next: Self) {
         match (self, next) {
             (Self::Bank(bank), Self::Bank(next)) => bank.join(next),
+            (Self::Stereo(stereo), Self::Stereo(next)) => stereo.join(&next),
             (parts, next) => *parts = next,
         }
     }
@@ -238,7 +246,7 @@ pub struct TracePoint {
     pub bands: [BandLevel; TRACE_BANDS],
     /// The movement at the end of the time. A device without an LFO and a filter has none.
     pub movement: Movement,
-    /// The grains of a grain delay, or the bands of a vocoder.
+    /// The grains of a grain delay, the bands of a vocoder, or the stereo picture of a utility.
     pub parts: SoundParts,
     /// What a time shaper or a beat repeat plays at the end of the time.
     pub playback: Playback,

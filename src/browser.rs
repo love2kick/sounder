@@ -590,7 +590,7 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Filter => {
             "Low-pass, high-pass, band-pass and notch with 12 or 24 dB, combs and vowels, with drive"
         }
-        DeviceKind::Utility => "Gain, pan and stereo width",
+        DeviceKind::Utility => "Gain, pan, stereo width, mid and side, polarity and mono bass",
         DeviceKind::Limiter => {
             "Keeps the peaks below a ceiling, with lookahead and the loudness of its output"
         }
@@ -640,9 +640,11 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Vocoder => {
             "A voice lets another track, noise or a saw speak: up to 32 bands that you draw, formant shift, consonants and freeze"
         }
-        DeviceKind::Spectrum => "Shows the spectrum of the signal",
-        DeviceKind::Tuner => "Shows the note and the cents of the signal",
-        DeviceKind::Loudness => "Shows the loudness (LUFS), the range and the true peak",
+        DeviceKind::Spectrum => "Shows the spectrum of the signal and a spectrogram",
+        DeviceKind::Tuner => "Shows the note and the cents of the signal, and mutes the output",
+        DeviceKind::Loudness => {
+            "Shows the loudness (LUFS) over the time, the range and the true peak"
+        }
         DeviceKind::Plugin => "A CLAP effect",
         DeviceKind::Arpeggiator => "Plays the held notes one after the other",
         DeviceKind::Chord => "Adds notes at fixed intervals to each note",

@@ -1,28 +1,12 @@
-//! The displays of the spectrum analyzer, the tuner and the loudness meter in the device panel.
+//! Which device panels have a curve with a spectrum behind it, and the text of a loudness.
 //!
-//! The spectrum display follows one device of the channel ([`has_curve`]). The devices with
+//! The spectrum follows one device of the channel ([`has_curve`]). The devices with
 //! a curve have panels of their own (for example [`super::filter_panel`]).
-//! The tuner shows the note name and a cents bar.
-//! The loudness meter shows its values, a bar with the target and a reset button.
 
-use eframe::egui::{Align2, FontId, Rect, Sense, Ui, vec2};
-use sounder_dsp::effects::tools;
-use sounder_engine::{DeviceKind, Loudness};
-use sounder_model::DeviceModel;
-use sounder_ui::graphs::FrequencyPlot;
+use sounder_engine::DeviceKind;
 
-use super::actions::Action;
-use crate::controller::Controller;
-use crate::gui::info::Hint;
-
-/// The size of a curve in points.
-const PLOT_SIZE: [f32; 2] = [300.0, 110.0];
-
-/// The dB range of the spectrum display.
-const SPECTRUM_RANGE: (f32, f32) = (18.0, -18.0);
-
-/// Tell if a device kind shows a curve or a display. The spectrum display
-/// follows these devices.
+/// Tell if a device kind shows the spectrum of its output behind its curve. The spectrum
+/// analyzer and the tuner are not here: they ask for the samples (see [`super::scope_choice`]).
 pub fn has_curve(kind: DeviceKind) -> bool {
     matches!(
         kind,
@@ -34,114 +18,9 @@ pub fn has_curve(kind: DeviceKind) -> bool {
             | DeviceKind::AutoFilter
             | DeviceKind::FilterDelay
             | DeviceKind::Phaser
-            | DeviceKind::Spectrum
-            | DeviceKind::Tuner
-            | DeviceKind::Loudness
             | DeviceKind::BeatRepeat
     )
 }
-
-/// Tell if a device kind is the loudness meter: its display needs no spectrum queue.
-pub fn is_loudness(kind: DeviceKind) -> bool {
-    kind == DeviceKind::Loudness
-}
-
-/// Tell if a device kind is a tool whose display needs the spectrum queue first.
-pub fn is_meter(kind: DeviceKind) -> bool {
-    matches!(kind, DeviceKind::Spectrum | DeviceKind::Tuner)
-}
-
-/// Show the display of a device. Other devices show nothing.
-pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions: &mut Vec<Action>) {
-    let rate = controller.sample_rate().unwrap_or(48_000) as f32;
-    let params = &device.params;
-    let spectrum = controller.spectrum(device.id);
-    let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
-    let level = level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32);
-    let size = vec2(PLOT_SIZE[0], PLOT_SIZE[1]);
-    match device.kind {
-        DeviceKind::Spectrum => {
-            let (response, _) = FrequencyPlot {
-                spectrum: level,
-                ..FrequencyPlot::new(size, SPECTRUM_RANGE)
-            }
-            .show(ui, |_| SPECTRUM_RANGE.1);
-            if spectrum.is_none() {
-                response.hint("Turn on the device to see the spectrum");
-            }
-        }
-        DeviceKind::Tuner => {
-            let reference = value(&tools::TUNER_PARAMS, params, tools::REFERENCE);
-            tuner(ui, controller.tuner_pitch(device.id), reference);
-        }
-        DeviceKind::Loudness => {
-            let target = value(&tools::LOUDNESS_PARAMS, params, tools::TARGET);
-            let values = controller
-                .device_status(device.id)
-                .and_then(|s| s.loudness)
-                .unwrap_or_default();
-            if loudness(ui, &values, target) {
-                actions.push(Action::ResetLoudness(Some(device.id)));
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Show the note and the cents of a pitch against a reference pitch for A4, or a dash.
-fn tuner(ui: &mut Ui, pitch: Option<f32>, reference: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(PLOT_SIZE[0], 60.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    let visuals = ui.visuals();
-    painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
-    let Some(hz) = pitch else {
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "—",
-            FontId::proportional(22.0),
-            visuals.weak_text_color(),
-        );
-        return;
-    };
-    let note = 69.0 + 12.0 * (hz / reference).log2();
-    let nearest = note.round();
-    let cents = (note - nearest) * 100.0;
-    let name = sounder_dsp::param::note_name(nearest.clamp(0.0, 127.0) as u8);
-    let color = if cents.abs() < 5.0 {
-        visuals.selection.stroke.color
-    } else {
-        visuals.text_color()
-    };
-    painter.text(
-        rect.center_top() + vec2(0.0, 18.0),
-        Align2::CENTER_CENTER,
-        format!("{name}  {cents:+.0} ct  ({hz:.1} Hz)"),
-        FontId::proportional(18.0),
-        color,
-    );
-    // A bar from -50 to +50 cents, with the mark at the current cents.
-    let bar = Rect::from_center_size(
-        rect.center_bottom() - vec2(0.0, 14.0),
-        vec2(rect.width() - 20.0, 6.0),
-    );
-    painter.rect_filled(bar, 2.0, visuals.widgets.inactive.bg_fill);
-    let x = bar.center().x + bar.width() * 0.5 * (cents / 50.0).clamp(-1.0, 1.0);
-    painter.rect_filled(
-        Rect::from_center_size(eframe::egui::pos2(x, bar.center().y), vec2(4.0, 14.0)),
-        1.0,
-        color,
-    );
-}
-
-/// The lowest loudness of the loudness bar in LUFS.
-const LOUDNESS_BOTTOM: f32 = -40.0;
-
-/// The highest loudness of the loudness bar in LUFS.
-const LOUDNESS_TOP: f32 = 0.0;
-
-/// The characters of a loudness value cell: `-100.0 LUFS`.
-const LOUDNESS_CHARS: usize = 11;
 
 /// Give a loudness value as text: one decimal, or a dash without a value.
 pub fn lufs_text(value: f32) -> String {
@@ -150,85 +29,4 @@ pub fn lufs_text(value: f32) -> String {
     } else {
         "—".to_owned()
     }
-}
-
-/// Show the values of a loudness meter: the short-term loudness as a bar
-/// with a mark at `target`, the numbers and a reset button. Tell if the user
-/// clicked the reset button.
-fn loudness(ui: &mut Ui, values: &Loudness, target: f32) -> bool {
-    let visuals = ui.visuals().clone();
-    let (rect, response) = ui.allocate_exact_size(vec2(PLOT_SIZE[0], 14.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, visuals.extreme_bg_color);
-    let x = |lufs: f32| {
-        let part = (lufs - LOUDNESS_BOTTOM) / (LOUDNESS_TOP - LOUDNESS_BOTTOM);
-        rect.left() + rect.width() * part.clamp(0.0, 1.0)
-    };
-    if values.short_term.is_finite() {
-        let over = values.short_term > target + 1.0;
-        let color = if over {
-            visuals.warn_fg_color
-        } else {
-            visuals.selection.bg_fill
-        };
-        let bar = Rect::from_min_max(
-            rect.min,
-            eframe::egui::pos2(x(values.short_term), rect.max.y),
-        );
-        painter.rect_filled(bar, 2.0, color);
-    }
-    if values.momentary.is_finite() {
-        let mark = x(values.momentary);
-        painter.vline(mark, rect.y_range(), (1.0, visuals.text_color()));
-    }
-    let target_x = x(target);
-    painter.vline(
-        target_x,
-        rect.y_range(),
-        (2.0, visuals.selection.stroke.color),
-    );
-    response.hint_with(|| {
-        format!(
-            "Bar: the short-term loudness (3 s). Line: the momentary loudness (400 ms). \
-         Mark: the target {target:.0} LUFS. Streaming services play at about -14 LUFS \
-         with the true peak under -1 dBTP."
-        )
-    });
-    let mut reset = false;
-    eframe::egui::Grid::new(ui.scope_id().with("loudness values"))
-        .num_columns(4)
-        .spacing([12.0, 2.0])
-        .show(ui, |ui| {
-            // Fixed cells: the grid columns keep their width while the values change.
-            let text = format!("{} LUFS", lufs_text(values.integrated));
-            ui.small("Integrated");
-            sounder_ui::cell::strong_value_text(ui, &text, LOUDNESS_CHARS);
-            ui.small("Short-term");
-            let text = format!("{} LUFS", lufs_text(values.short_term));
-            sounder_ui::cell::value_text(ui, &text, LOUDNESS_CHARS);
-            ui.end_row();
-            ui.small("True peak");
-            let text = format!("{} dBTP", lufs_text(values.true_peak));
-            let peak = sounder_ui::cell::value_text(ui, &text, LOUDNESS_CHARS);
-            if values.true_peak > -1.0 {
-                peak.hint("The true peak is above -1 dBTP: lossy encoders can clip");
-            }
-            ui.small("Range");
-            let text = format!("{:.1} LU", values.range);
-            sounder_ui::cell::value_text(ui, &text, LOUDNESS_CHARS);
-            ui.end_row();
-        });
-    if ui
-        .small_button("Reset")
-        .hint("Start the integrated loudness, the range and the true peak again")
-        .clicked()
-    {
-        reset = true;
-    }
-    reset
-}
-
-/// Give the value of parameter `index` of `params`, or the default of `infos`.
-fn value(infos: &[sounder_dsp::ParamInfo], params: &[f32], index: usize) -> f32 {
-    params.get(index).copied().unwrap_or(infos[index].default)
 }

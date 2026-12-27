@@ -1999,7 +1999,7 @@ impl RenderGraph {
         }
     }
 
-    /// Send the output of device `id` to the spectrum queue `scope`.
+    /// Send the output of device `id`, also in a rack, to the spectrum queue `scope`.
     ///
     /// # Errors
     ///
@@ -2007,20 +2007,32 @@ impl RenderGraph {
     pub(crate) fn set_scope(
         &mut self,
         id: DeviceId,
-        mut scope: Producer<f32>,
-    ) -> Result<(), Producer<f32>> {
+        mut scope: Producer<[f32; 2]>,
+    ) -> Result<(), Producer<[f32; 2]>> {
         for chain in self.chains_mut() {
             match chain.set_scope(id, scope) {
                 Ok(()) => return Ok(()),
                 Err(back) => scope = back,
             }
         }
+        for rack in self.instrument_racks_mut() {
+            for chain in rack.device_chains_mut() {
+                match chain.set_scope(id, scope) {
+                    Ok(()) => return Ok(()),
+                    Err(back) => scope = back,
+                }
+            }
+        }
         Err(scope)
     }
 
     /// Take the spectrum queue back from the device that has it.
-    pub(crate) fn take_scope(&mut self) -> Option<Producer<f32>> {
-        self.chains_mut().find_map(DeviceChain::take_scope)
+    pub(crate) fn take_scope(&mut self) -> Option<Producer<[f32; 2]>> {
+        let found = self.chains_mut().find_map(DeviceChain::take_scope);
+        found.or_else(|| {
+            let mut racks = self.instrument_racks_mut();
+            racks.find_map(|rack| rack.device_chains_mut().find_map(DeviceChain::take_scope))
+        })
     }
 
     /// Send the output of the instrument of `track` to the instrument scope queue `scope`.

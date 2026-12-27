@@ -6,6 +6,7 @@
 //! This crate has no engine types. The window code in the `sounder` binary
 //! connects these widgets to the controller.
 
+pub mod analyzer;
 pub mod cell;
 pub mod format;
 pub mod graphs;

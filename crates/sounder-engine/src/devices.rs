@@ -25,7 +25,7 @@ use sounder_dsp::{
     Distortion, Echo, Ensemble, EnvelopeFollower, Eq, FilterDelay, FilterEffect, Gate, Glue,
     GrainDelay, LfoModulator, LimiterEffect, LoudnessDevice, Multiband, Overdrive, ParamInfo,
     PassThrough, Phaser, RandomModulator, Redux, Reverb, Saturator, SmoothedValue, StepModulator,
-    TimeShaper, TracePoint, TransportInfo, Utility, Vocoder,
+    TimeShaper, TracePoint, TransportInfo, TunerDevice, Utility, Vocoder,
 };
 use std::time::Instant;
 
@@ -278,8 +278,9 @@ fn create_device(
         DeviceKind::GrainDelay => Box::new(GrainDelay::new(rate, params)),
         DeviceKind::FilterDelay => Box::new(FilterDelay::new(rate, params)),
         DeviceKind::Vocoder => Box::new(Vocoder::new(rate, params).keep_jumps(is_old)),
-        DeviceKind::Spectrum | DeviceKind::Tuner => Box::new(PassThrough),
-        DeviceKind::Loudness => Box::new(LoudnessDevice::new(rate)),
+        DeviceKind::Spectrum => Box::new(PassThrough),
+        DeviceKind::Tuner => Box::new(TunerDevice::new(rate)),
+        DeviceKind::Loudness => Box::new(LoudnessDevice::new(rate, params)),
         DeviceKind::Convolution => Box::new(crate::impulse::convolution_device(model, sample_rate)),
         DeviceKind::Lfo => Box::new(LfoModulator::new(rate, params)),
         DeviceKind::EnvelopeFollower => Box::new(EnvelopeFollower::new(rate, params)),
@@ -346,7 +347,7 @@ struct DeviceNode {
     dry: DelayLine,
     meter: DeviceMeter,
     /// The queue of the spectrum display, if the display shows this device.
-    scope: Option<Producer<f32>>,
+    scope: Option<Producer<[f32; 2]>>,
     /// The points for the history on the panel, while the engine traces this device.
     trace: Option<Trace>,
     /// The side-chain source of the model: the track and the tap.
@@ -409,6 +410,14 @@ pub(crate) struct DeviceChain {
     latency: u32,
     /// The next frame of the side-chain buffers in the current block.
     side_position: usize,
+}
+
+/// Send frames to the spectrum queue. A full queue drops the last ones: the display is slow.
+fn send_scope(scope: &mut Producer<[f32; 2]>, frames: &[(f32, f32)]) {
+    let count = frames.len().min(scope.slots());
+    if let Ok(chunk) = scope.write_chunk_uninit(count) {
+        chunk.fill_from_iter(frames.iter().map(|frame| [frame.0, frame.1]));
+    }
 }
 
 /// Give the highest absolute sample of `frames` and `peak`.
@@ -637,6 +646,11 @@ impl DeviceChain {
         self.side_position = self.side_position.wrapping_add(frames.len());
         for node in &mut self.nodes {
             let mut peak = node.meter.peak;
+            // A tuner can be silent while a person tunes: its display gets the input.
+            let is_tuner = node.kind == DeviceKind::Tuner;
+            if let Some(scope) = node.scope.as_mut().filter(|_| is_tuner) {
+                send_scope(scope, frames);
+            }
             // Silence in and no tail: the result and the state are the same as
             // with the calls (see `Device::skip_silence`).
             let quiet = silence::skips()
@@ -729,11 +743,8 @@ impl DeviceChain {
             if let Some(trace) = &mut node.trace {
                 trace.add(frames.len(), node.device.device_mut());
             }
-            if let Some(scope) = &mut node.scope {
-                for frame in frames.iter() {
-                    // A full queue drops the samples: the display is slow.
-                    let _ = scope.push(0.5 * (frame.0 + frame.1));
-                }
+            if let Some(scope) = node.scope.as_mut().filter(|_| !is_tuner) {
+                send_scope(scope, frames);
             }
             let now = Instant::now();
             node.meter.nanos += now.duration_since(last).as_nanos() as u64;
@@ -771,7 +782,7 @@ impl DeviceChain {
         });
     }
 
-    /// Send the output of device `id` to the spectrum queue `scope`.
+    /// Send the output of device `id`, also in a rack, to the spectrum queue `scope`.
     ///
     /// # Errors
     ///
@@ -779,20 +790,37 @@ impl DeviceChain {
     pub(crate) fn set_scope(
         &mut self,
         id: DeviceId,
-        scope: Producer<f32>,
-    ) -> Result<(), Producer<f32>> {
+        scope: Producer<[f32; 2]>,
+    ) -> Result<(), Producer<[f32; 2]>> {
         match self.nodes.iter_mut().find(|n| n.id == id) {
             Some(node) => {
                 node.scope = Some(scope);
                 Ok(())
             }
-            None => Err(scope),
+            None => {
+                let racks = self.nodes.iter_mut().filter_map(|n| n.device.rack_mut());
+                (racks.flat_map(Rack::chain_devices_mut))
+                    .try_fold(scope, |scope, chain| {
+                        match chain.set_scope(id, scope) {
+                            // The error stops the search: the queue has its place.
+                            Ok(()) => Err(()),
+                            Err(scope) => Ok(scope),
+                        }
+                    })
+                    .map_or(Ok(()), Err)
+            }
         }
     }
 
     /// Take the spectrum queue back from the device that has it.
-    pub(crate) fn take_scope(&mut self) -> Option<Producer<f32>> {
-        self.nodes.iter_mut().find_map(|n| n.scope.take())
+    pub(crate) fn take_scope(&mut self) -> Option<Producer<[f32; 2]>> {
+        self.nodes.iter_mut().find_map(|n| {
+            let scope = n.scope.take();
+            scope.or_else(|| {
+                let mut chains = n.device.rack_mut()?.chain_devices_mut();
+                chains.find_map(DeviceChain::take_scope)
+            })
+        })
     }
 
     /// Continue the state of the same devices in `old`.

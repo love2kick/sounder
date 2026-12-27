@@ -771,6 +771,11 @@ const UTILITY: &[Preset] = &[
     ("Mono", &[("Width", 0.0)]),
     ("Wide", &[("Width", 1.6)]),
     ("Minus 6 dB", &[("Gain", -6.0)]),
+    ("Mono bass", &[("Bass mono", 1.0)]),
+    ("Mid only", &[("Channels", 4.0)]),
+    ("Side only", &[("Channels", 5.0)]),
+    ("Swap sides", &[("Channels", 3.0)]),
+    ("Remove DC", &[("DC filter", 1.0)]),
 ];
 
 /// The presets of the arpeggiator.
@@ -1900,8 +1905,13 @@ const VOCODER: &[Preset] = &[
     ),
 ];
 
-/// The presets of the spectrum analyzer: it has no parameters.
-const SPECTRUM: &[Preset] = &[("Init", &[])];
+/// The presets of the spectrum analyzer.
+const SPECTRUM: &[Preset] = &[
+    ("Init", &[]),
+    ("Mix balance", &[("Average", 3.0), ("Tilt", 4.5)]),
+    ("Low notes", &[("View", 2.0), ("Resolution", 2.0)]),
+    ("Left against right", &[("Channels", 1.0), ("Average", 2.0)]),
+];
 
 /// The presets of the tuner.
 const TUNER: &[Preset] = &[("Init", &[]), ("Baroque 415", &[("Reference", 415.0)])];

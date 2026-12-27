@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.utility",
+    name: "Mono bass",
+    state: Some("QmFzcyBtb25vID0gMQo="),
+)

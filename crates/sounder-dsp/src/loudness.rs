@@ -18,7 +18,7 @@ use std::f64::consts::PI;
 use crate::analysis::{LOUDNESS_FLOOR, k_weighting_coefficients};
 
 /// The length of one measure step in seconds. The momentary window has 4 steps.
-const STEP_SECONDS: f64 = 0.1;
+pub const STEP_SECONDS: f64 = 0.1;
 
 /// The steps of the momentary window (400 ms).
 const MOMENTARY_STEPS: usize = 4;
@@ -41,6 +41,9 @@ const OVERSAMPLING: usize = 4;
 /// The filter taps of one oversampling phase.
 const PHASE_TAPS: usize = 12;
 
+/// The frames whose true peak the meter looks for together.
+const PEAK_PART: usize = 32;
+
 /// All taps of the oversampling filter.
 const TAPS: usize = OVERSAMPLING * PHASE_TAPS;
 
@@ -58,6 +61,8 @@ pub struct Loudness {
     pub range: f32,
     /// The largest true peak since the last reset.
     pub true_peak: f32,
+    /// The time since the last reset in steps of 100 ms ([`STEP_SECONDS`]).
+    pub steps: u32,
 }
 
 impl Default for Loudness {
@@ -68,6 +73,7 @@ impl Default for Loudness {
             integrated: f32::NEG_INFINITY,
             range: 0.0,
             true_peak: f32::NEG_INFINITY,
+            steps: 0,
         }
     }
 }
@@ -187,12 +193,24 @@ impl TruePeak {
         sample.abs().max(self.interpolate(sample, phases))
     }
 
-    /// Add a sample and give the largest absolute value of the interpolated
-    /// samples, about [`TRUE_PEAK_DELAY`] frames before it.
-    fn interpolate(&mut self, sample: f32, phases: &[[f32; PHASE_TAPS]; OVERSAMPLING]) -> f32 {
+    /// Add a sample to the history.
+    #[inline]
+    fn push(&mut self, sample: f32) {
         self.position = crate::delay::wrap_next(self.position, PHASE_TAPS);
         self.history[self.position] = sample;
         self.history[self.position + PHASE_TAPS] = sample;
+    }
+
+    /// Give the largest absolute sample of the history.
+    fn highest(&self) -> f32 {
+        let newest = &self.history[..PHASE_TAPS];
+        newest.iter().fold(0.0, |peak: f32, x| peak.max(x.abs()))
+    }
+
+    /// Add a sample and give the largest absolute value of the interpolated
+    /// samples, about [`TRUE_PEAK_DELAY`] frames before it.
+    fn interpolate(&mut self, sample: f32, phases: &[[f32; PHASE_TAPS]; OVERSAMPLING]) -> f32 {
+        self.push(sample);
         // The newest sample is last in the window.
         let window = &self.history[self.position + 1..=self.position + PHASE_TAPS];
         let mut peak = 0.0_f32;
@@ -314,6 +332,8 @@ pub struct LoudnessMeter {
     filters: [[Biquad; 2]; 2],
     peaks: [TruePeak; 2],
     phases: [[f32; PHASE_TAPS]; OVERSAMPLING],
+    /// The most that an interpolated value can be over the highest sample.
+    overshoot: f32,
     /// The frames of one step.
     step_frames: usize,
     /// The frames and the weighted energy of the current step.
@@ -339,10 +359,15 @@ impl LoudnessMeter {
             coefficients,
             state: [0.0; 4],
         };
+        let phases = interpolation_phases();
+        // A little more than the exact value: the rounding of the sum must not count.
+        let sum = |taps: &[f32; PHASE_TAPS]| taps.iter().map(|tap| tap.abs()).sum::<f32>();
+        let overshoot = 1.001 * phases.iter().map(sum).fold(1.0, f32::max);
         Self {
             filters: [[stage(shelf), stage(high_pass)]; 2],
             peaks: [TruePeak::new(); 2],
-            phases: interpolation_phases(),
+            phases,
+            overshoot,
             step_frames: ((f64::from(sample_rate) * STEP_SECONDS).round() as usize).max(1),
             frames: 0,
             energy: 0.0,
@@ -385,30 +410,56 @@ impl LoudnessMeter {
     }
 
     /// Measure stereo frames. The result is the same as [`LoudnessMeter::process`]
-    /// for each frame: the frames of one step run in one loop with the energy
-    /// and the peak in registers.
+    /// for each frame: the frames of one step run in one loop with the energy in a register.
     pub fn process_block(&mut self, frames: &[(f32, f32)]) {
         let mut rest = frames;
         while !rest.is_empty() {
             let run = (self.step_frames - self.frames).clamp(1, rest.len());
             let (now, later) = rest.split_at(run);
-            let mut energy = self.energy;
-            let mut true_peak = self.true_peak;
-            for &(left, right) in now {
-                for (channel, sample) in [left, right].into_iter().enumerate() {
-                    let [shelf, high_pass] = &mut self.filters[channel];
-                    let weighted = high_pass.process(shelf.process(f64::from(sample)));
-                    energy += weighted * weighted;
-                    true_peak = true_peak.max(self.peaks[channel].process(sample, &self.phases));
-                }
+            self.add_energy(now);
+            for part in now.chunks(PEAK_PART) {
+                self.add_peaks(part);
             }
-            self.energy = energy;
-            self.true_peak = true_peak;
             self.frames += run;
             if self.frames >= self.step_frames {
                 self.end_step();
             }
             rest = later;
+        }
+    }
+
+    /// Add the weighted energy of frames of one step.
+    fn add_energy(&mut self, frames: &[(f32, f32)]) {
+        let mut energy = self.energy;
+        // Copies: the compiler keeps the states in registers.
+        let [mut left, mut right] = self.filters;
+        for frame in frames {
+            for (stages, sample) in [(&mut left, frame.0), (&mut right, frame.1)] {
+                let [shelf, high_pass] = stages;
+                let weighted = high_pass.process(shelf.process(f64::from(sample)));
+                energy += weighted * weighted;
+            }
+        }
+        self.filters = [left, right];
+        self.energy = energy;
+    }
+
+    /// Find the true peak of at most [`PEAK_PART`] frames. The values between the samples need
+    /// much work: a part that cannot be over the highest peak so far goes without it.
+    fn add_peaks(&mut self, frames: &[(f32, f32)]) {
+        let highest = (frames.iter()).fold([0.0_f32; 2], |high, frame| {
+            [high[0].max(frame.0.abs()), high[1].max(frame.1.abs())]
+        });
+        for (channel, now) in highest.into_iter().enumerate() {
+            let state = &mut self.peaks[channel];
+            let samples = frames.iter().map(|frame| [frame.0, frame.1][channel]);
+            if now.max(state.highest()) * self.overshoot <= self.true_peak {
+                samples.for_each(|sample| state.push(sample));
+            } else {
+                self.true_peak = samples.fold(self.true_peak, |peak, sample| {
+                    peak.max(state.process(sample, &self.phases))
+                });
+            }
         }
     }
 
@@ -440,6 +491,7 @@ impl LoudnessMeter {
         self.step = (self.step + 1) % SHORT_TERM_STEPS;
         self.steps[self.step] = self.energy;
         self.filled = (self.filled + 1).min(SHORT_TERM_STEPS);
+        self.values.steps = self.values.steps.saturating_add(1);
         self.frames = 0;
         self.energy = 0.0;
         if self.filled >= MOMENTARY_STEPS {
@@ -587,6 +639,74 @@ mod tests {
         assert!((values.true_peak + 1.0).abs() < 0.1, "{values:?}");
     }
 
+    /// Give noise with loud and quiet parts: the true peak goes up at some places only.
+    fn hits(frames: usize) -> Vec<(f32, f32)> {
+        let mut noise = crate::effects::testing::Noise(3);
+        let mut frame = |n: usize| {
+            let level = 0.9 * (-((n % 24_000) as f32) / 3_000.0).exp();
+            let grow = 0.3 + n as f32 / frames as f32;
+            (noise.next() * level * grow, noise.next() * level)
+        };
+        (0..frames).map(&mut frame).collect()
+    }
+
+    /// The meter does not calculate the values between the samples where they cannot be the
+    /// highest ones: the result is the same bit for bit.
+    #[test]
+    fn a_block_finds_the_true_peak_of_all_frames() {
+        let sound = hits(200_000);
+        let (mut by_frame, mut by_block) = (LoudnessMeter::new(RATE), LoudnessMeter::new(RATE));
+        let mut rest = &sound[..];
+        for size in [32, 96, 240, 441, 1, 7, 256].into_iter().cycle() {
+            let (now, later) = rest.split_at(size.min(rest.len()));
+            now.iter().for_each(|f| by_frame.process(f.0, f.1));
+            by_block.process_block(now);
+            assert_eq!(by_frame.loudness(), by_block.loudness());
+            rest = later;
+            if rest.is_empty() {
+                break;
+            }
+        }
+        assert!(by_block.loudness().true_peak > -3.0);
+    }
+
+    /// The time of a block of 256 frames. It is ignored: the time depends on the computer. Run
+    /// it in a release build.
+    #[test]
+    #[ignore = "timing"]
+    fn block_times() {
+        let sound = hits(20_000 * 256);
+        type Run<'a> = &'a dyn Fn(&mut LoudnessMeter, &[(f32, f32)]);
+        let print = |name: &str, run: Run<'_>| {
+            let mut meter = LoudnessMeter::new(RATE);
+            let mut times: Vec<f64> = (sound.chunks(256))
+                .map(|block| {
+                    let start = std::time::Instant::now();
+                    run(&mut meter, std::hint::black_box(block));
+                    start.elapsed().as_secs_f64() * 1e6
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let [a, b, c] = [0.5, 0.99, 0.999].map(|p| times[(p * times.len() as f64) as usize]);
+            println!("{name}: {a:.2} / {b:.2} / {c:.2} us");
+        };
+        print("each value, as before version 52", &|meter, block| {
+            meter.add_energy(block);
+            let mut peak = meter.true_peak;
+            for frame in block {
+                for (channel, sample) in [frame.0, frame.1].into_iter().enumerate() {
+                    peak = peak.max(meter.peaks[channel].process(sample, &meter.phases));
+                }
+            }
+            meter.true_peak = peak;
+            meter.frames += block.len();
+            if meter.frames >= meter.step_frames {
+                meter.end_step();
+            }
+        });
+        print("now", &|meter, block| meter.process_block(block));
+    }
+
     #[test]
     fn a_block_gives_the_values_of_frame_by_frame() {
         let left = sine(1_000.0, -20.0, 1.3, 0.0);
@@ -611,7 +731,11 @@ mod tests {
         for x in &silence {
             meter.process(*x, *x);
         }
-        assert_eq!(meter.loudness(), Loudness::default());
+        let silent = |steps| Loudness {
+            steps,
+            ..Loudness::default()
+        };
+        assert_eq!(meter.loudness(), silent(40));
         let signal = sine(1_000.0, -23.0, 4.0, 0.0);
         for x in &signal {
             meter.process(*x, *x);

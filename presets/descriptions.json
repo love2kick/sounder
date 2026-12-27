@@ -1747,6 +1747,27 @@
       "spectrum"
     ]
   },
+  "builtin.spectrum/Left against right": {
+    "description": "Spectrum: one curve for each side, to compare them.",
+    "tags": [
+      "spectrum",
+      "stereo"
+    ]
+  },
+  "builtin.spectrum/Low notes": {
+    "description": "Spectrum: the finest resolution with the spectrogram, for bass notes and kicks.",
+    "tags": [
+      "spectrum",
+      "bass"
+    ]
+  },
+  "builtin.spectrum/Mix balance": {
+    "description": "Spectrum: a slow average with a tilt of 4.5 dB for each octave. A usual mix looks almost flat.",
+    "tags": [
+      "spectrum",
+      "mix"
+    ]
+  },
   "builtin.steps/Eighth gate": {
     "description": "Steps: Sync 1/8, Length 2, Step 2 -100 %.",
     "tags": [
@@ -2784,6 +2805,14 @@
       "utility"
     ]
   },
+  "builtin.utility/Mid only": {
+    "description": "Utility: only the sum of both sides. With a second chain \"Side only\" in a rack you can work on mid and side.",
+    "tags": [
+      "utility",
+      "mid",
+      "mono"
+    ]
+  },
   "builtin.utility/Minus 6 dB": {
     "description": "Utility: Gain -6.0 dB.",
     "tags": [
@@ -2794,6 +2823,36 @@
     "description": "Utility: Width 0 %.",
     "tags": [
       "utility"
+    ]
+  },
+  "builtin.utility/Mono bass": {
+    "description": "Utility: the sound under 120 Hz is mono, the sound over it keeps its places.",
+    "tags": [
+      "utility",
+      "bass",
+      "mono"
+    ]
+  },
+  "builtin.utility/Remove DC": {
+    "description": "Utility: removes a constant offset of the wave.",
+    "tags": [
+      "utility",
+      "repair"
+    ]
+  },
+  "builtin.utility/Side only": {
+    "description": "Utility: only the difference of both sides. With a second chain \"Mid only\" in a rack you can work on mid and side.",
+    "tags": [
+      "utility",
+      "side",
+      "stereo"
+    ]
+  },
+  "builtin.utility/Swap sides": {
+    "description": "Utility: the left and the right side change their places.",
+    "tags": [
+      "utility",
+      "stereo"
     ]
   },
   "builtin.utility/Wide": {

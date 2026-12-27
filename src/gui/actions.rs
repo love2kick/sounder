@@ -590,6 +590,12 @@ pub enum Action {
     SoloBand(Option<(DeviceId, usize)>),
     /// Listen to the side-chain of a compressor or a gate, or to the full sound.
     ListenSideChain(Option<DeviceId>),
+    /// Stop the picture of the spectrum analyzer, or let it run again.
+    FreezeAnalyzer(bool),
+    /// Start the highest levels of the spectrum analyzer again.
+    ClearHeldLevels,
+    /// Keep the curve of the spectrum analyzer under a name, or forget the kept curve.
+    KeepCurve(Option<String>),
     /// Ask for the level history of these devices, and of no other one.
     TraceDevices(Vec<DeviceId>),
     /// Show the level of a band of a distortion (from 0).
@@ -1497,6 +1503,9 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::CopyBand(id, band) => controller.copy_distortion_band(id, band)?,
         Action::SoloBand(band) => controller.solo_band(band),
         Action::ListenSideChain(device) => controller.listen_to_side_chain(device),
+        Action::FreezeAnalyzer(is_frozen) => controller.freeze_analyzer(is_frozen),
+        Action::ClearHeldLevels => controller.clear_held_levels(),
+        Action::KeepCurve(name) => controller.keep_curve(name),
         Action::TraceDevices(ids) => controller.trace_devices(&ids),
         Action::WatchBand(id, band) => controller.watch_distortion_band((id, band)),
         Action::EqStartPoints(points) => controller.set_eq_start_points(points),

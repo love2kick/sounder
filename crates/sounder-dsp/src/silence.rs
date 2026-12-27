@@ -171,6 +171,11 @@ mod tests {
         check("utility", || {
             Box::new(utility::Utility::new(RATE, &with(&utility::PARAMS, &[])))
         });
+        check("utility with its filters", || {
+            use utility::{BASS_MONO, CHANNELS, DC_FILTER, PARAMS, Utility};
+            let changes = [(CHANNELS, 3.0), (BASS_MONO, 1.0), (DC_FILTER, 1.0)];
+            Box::new(Utility::new(RATE, &with(&PARAMS, &changes)))
+        });
         check("filter", || {
             Box::new(filter::FilterEffect::new(RATE, &with(&filter::PARAMS, &[])))
         });

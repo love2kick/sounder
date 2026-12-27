@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.spectrum",
+    name: "Left against right",
+    state: Some("Q2hhbm5lbHMgPSAxCkF2ZXJhZ2UgPSAyCg=="),
+)

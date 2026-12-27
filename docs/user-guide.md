@@ -4376,9 +4376,10 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Time shaper | Plays the last one or two bars again with another time: tape stop, brake, half-time, reverse, stutter, scratch or a curve that you draw. A gate and a volume curve that you draw. It follows the song position (see [Beat repeat and Time shaper](#beat-repeat-and-time-shaper)). |
 | Beat repeat | Repeats short parts on the tempo grid: interval, offset, grid (also triplets), gate, chance, variation, hold, decay, pitch decay, mode (mix, insert, gate), volume, and a filter for the repeats (see [Beat repeat and Time shaper](#beat-repeat-and-time-shaper)). |
 | Vocoder    | The input is the modulator. The carrier is the side-chain, noise, or a saw at the pitch of the input. Bands (8 to 32) with a gain for each one, low and high band, width, formant shift, spread, consonants (noise or voice), gate, freeze, attack, release, gain, mix (see [Vocoder](#vocoder)). |
-| Utility    | Gain, pan, stereo width (0 is mono).                                    |
-| Spectrum   | Shows the spectrum of the signal. It does not change the signal.        |
-| Tuner      | Shows the note, the cents and the frequency of the signal. Reference pitch for A4 (415 to 466 Hz). It does not change the signal. |
+| Utility    | Gain, pan, stereo width (0 is mono), channels (left, right, swapped, mid, side), polarity of each side, mono bass, DC filter (see [Utility](#utility)). |
+| Spectrum   | Shows the spectrum of the signal as curves and as a spectrogram. It does not change the signal (see [Spectrum](#spectrum)). |
+| Tuner      | Shows the note, the cents and the frequency of the signal. Reference pitch for A4 (415 to 466 Hz). It can mute the output while you tune (see [Tuner](#tuner)). |
+| Loudness meter | Shows the loudness over the time, the range and the true peak. It does not change the signal (see [Loudness meter](#loudness-meter)). |
 
 The device panel at the bottom of the window shows the devices of one
 channel as compact boxes, side by side. Each box has a title bar and knobs in
@@ -4415,8 +4416,7 @@ What the boxes show:
 | GR (dynamics)      | The gain reduction of the compressor, the gate, the glue compressor, the multiband dynamics (the band with the most reduction) and the limiter, from 0 to −24 dB. |
 | Clip (clipper)     | The part of the peaks that the clip cuts, 0 to -24 dB. The bar falls slowly, so you can read short peaks. |
 | Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB (see [EQ](#eq)), the filter curve from +24 dB to −36 dB (see [Filter and Auto filter](#filter-and-auto-filter)). |
-| Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, distortion, filter or auto filter that is on. An EQ or a distortion with an open large window comes before them. |
-| Tuner display      | The nearest note, the cents (−50 to +50, with a bar) and the frequency. The text has the selection color from −5 to +5 cents. A dash means: no clear pitch (noise, a chord or silence). The tuner finds pitches from about 47 Hz. |
+| Spectrum           | One device of the channel shows the spectrum of its output: a visible spectrum analyzer or tuner, else the first EQ, distortion, filter or auto filter that is on. An EQ or a distortion with an open large window comes before the others of its kind. |
 | Envelope graph     | A section with attack, decay, sustain and release shows the shape of the envelope. The widths follow the knob positions. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. If the envelope has a curve parameter, drag up or down inside the shape. |
 | Instrument title   | The MIDI activity mark (green when a note starts), the number of voices that play, the output meter and the CPU load. For a plugin, the number is the keys that are down: a plugin does not tell its voices. |
 
@@ -5691,24 +5691,108 @@ inside a rack chain does not run: put it in the chain of the track. The mute
 and the crossfader cannot be modulated. A target of a removed device shows
 "(gone)" and has no effect.
 
+### Utility
+
+The utility changes the level and the stereo picture of a sound. The left picture shows the sound: a
+line up is mono, a line to a corner is only one side, a flat line is a sound that cancels in mono. The
+bar under it shows the **correlation**: 1 is the same sound on both sides, 0 is nothing in common.
+Under 0 the sound gets quiet in mono: the bar has the color of a warning. The right picture shows the
+correlation for 8 bands of the frequency.
+
+![The utility with its stereo picture](images/guide-utility.png)
+*The utility: the sound of a full song, and the correlation of each band with mono bass.*
+
+| Control      | Function |
+|--------------|----------|
+| Handle "W"   | The width: 0 % in the middle is mono, 200 % at the right end. |
+| Handle "P"   | The pan. |
+| Handle "B"   | The frequency of the mono bass (30 to 500 Hz). |
+| Channels     | Stereo, Left or Right (one side on both), Swapped, Mid (the sum of the sides), Side (the difference). |
+| Inv L, Inv R | Turn the polarity of one side of the input. |
+| Bass mono    | The sound under the frequency "B" is the same on both sides. The sound over it keeps its places. |
+| DC           | Removes a constant offset of the wave. |
+
+The wheel over a picture changes the gain. Keys with the pointer on the panel: Left and Right for the
+pan, Up and Down for the width, Page Up and Page Down for the gain, Enter to hear the sound in mono and
+in stereo again. The right-click menu has "Bass mono under 120 Hz" and "Swap sides".
+
+To work on mid and side separately, make an audio effect rack with two chains. Put a utility with the
+preset "Mid only" first in one chain and a utility with "Side only" in the other. Both chains together give the
+full sound. Then add an EQ or a compressor to one of them.
+
+### Spectrum
+
+The spectrum analyzer shows the level of each frequency. It does not change the sound. The pointer
+shows the frequency, its nearest note and the level. "Strongest" tells the same for the loudest frequency.
+
+![The spectrum analyzer in the large view](images/guide-spectrum.png)
+*The spectrum analyzer in the large view: the curves of mid and side with hold, and the spectrogram.*
+
+| Control    | Function |
+|------------|----------|
+| View       | Curve, Spectrogram (the last 8 seconds, now is at the top) or Both. |
+| Channels   | Sum (one curve), Left and right, or Mid and side (two curves). |
+| Hold       | A line at the highest level of each frequency. "Clear hold" in the right-click menu starts it again. |
+| Freeze     | Stops the picture. The sound goes on. The project does not keep it. |
+| Average    | Peaks (up at once, down slowly), Fast (0.3 s), Medium (1 s) or Slow (4 s). |
+| Resolution | Normal, Fine or Finest. A finer one parts low notes, and follows the time more slowly. |
+| Tilt, handle "T" | Makes the high frequencies higher in the picture, 0 to 6 dB for each octave around 1 kHz. A mix often looks flat with 3 to 4.5 dB. |
+| Range      | The levels from the top (0 dB) to the bottom: 40 to 120 dB. |
+
+**Compare two sounds**: right-click the picture and select "Keep this curve". The curve stays in the picture
+with the name of its track, also in the analyzer of another track, until "Forget the kept curve" or
+the end of the program.
+
+Keys with the pointer on the panel: Left and Right for the tilt, Up and Down for the range, Page Up
+and Page Down for the average, Enter for Freeze. The wheel changes the range.
+
+One analyzer at a time gets the sound. If two of them are visible, click the picture of the one that
+you want. An analyzer that is not visible uses almost no CPU time.
+
+### Tuner
+
+The tuner shows the nearest note in large letters, its error in cents (100 cents are one semitone) and
+"too low", "in tune" (less than 5 cents) or "too high". The line shows the error over the last 10
+seconds. The tuner finds one note at a time, from about 27 Hz: the lowest string of a bass with
+5 strings. After the end of a note, it stays weak on the display for 2 seconds. "Large" makes the
+note readable from a distance.
+
+![The tuner](images/guide-tuner.png)
+*The tuner with a note that is a little too low.*
+
+- **Mute** (Enter) makes the output of the tuner silent while you tune. The tuner still hears its
+  input. The mute ends when the tuner is not visible. The project and an export never have it.
+- The buttons 415, 432, 440 and 442 and the knob "Reference" (415 to 466 Hz) set the pitch of A4. The
+  wheel and Up and Down change it by small steps.
+
 ### Loudness meter
 
 The loudness meter (Audio effects → Loudness meter) measures the signal at its
-place in the chain. The audio goes through it with no change. The box shows:
-
-| Value       | Meaning |
-|-------------|---------|
-| Bar         | The short-term loudness: the last 3 s, in LUFS. Orange more than 1 LU above the target. |
-| Line        | The momentary loudness: the last 400 ms. |
-| Mark        | The target (parameter "Target", -14 LUFS by default). |
-| Integrated  | The loudness since the reset, with the gates of EBU R 128. |
-| True peak   | The highest peak since the reset, from a 4 times oversampled signal (dBTP). |
-| Range       | The loudness range (LRA) since the reset, in LU. |
+place in the chain. The audio goes through it with no change. It also measures while
+its panel is not visible.
 
 ![The loudness meter](images/guide-effects-loudness.png)
 *The loudness meter with the preset "Streaming -14".*
 
-"Reset" starts the integrated value, the range and the true peak again. The
+| Value          | Meaning |
+|----------------|---------|
+| Integrated     | The loudness since the reset, with the gates of EBU R 128. |
+| To target      | The integrated loudness against the target. It has the color of a warning more than 1 LU over the target. |
+| Short-term     | The loudness of the last 3 s. |
+| Momentary      | The loudness of the last 400 ms. |
+| Max short-term, Max momentary | The highest values since the reset. |
+| Range          | The loudness range (LRA) since the reset, in LU. |
+| True peak      | The highest peak since the reset, from a 4 times oversampled signal (dBTP). It has the color of a warning over the "Peak limit" (-1 dBTP by default). |
+| Time           | The time of the measurement. The silence of a stopped song does not count. |
+
+The picture shows the loudness over the time: the strong line is the short-term loudness, the area the
+momentary loudness, the dashed line the target and the dotted line the integrated loudness. The menu
+"History" selects 30 s, 2 min, 10 min or the whole measurement. Drag the handle "T" or use the
+buttons -14, -16 and -23 for the target.
+
+"Reset" (Enter) starts the measurement again. With "Start with song", each start of the song does
+it. Keys with the pointer on the panel: Up and Down for the target, Page Up and Page Down for the peak
+limit, Left and Right for the time of the history. The
 presets set the target: "Streaming -14", "Broadcast -23", "Loud master -9".
 
 The master strip of the Mixer view shows the integrated loudness and the true

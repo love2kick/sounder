@@ -108,6 +108,10 @@ The documentation uses these terms. Each term has one meaning.
 | Side-chain filter | The cuts of the sound that the detector hears. The sound of the device does not change. |
 | Auto release | The release follows the sound: fast after a short peak, slow after a long loud part. |
 | Listen (side-chain) | You hear the sound of the detector in place of the sound of the device. The project does not keep this state. |
+| Correlation | How much the left and the right side have in common: 1 is mono, 0 is nothing, under 0 the sound gets quiet in mono. |
+| Mid, Side  | The sum and the difference of the left and the right side.             |
+| Spectrogram | A picture of the level of each frequency over the time.               |
+| Tilt       | A change of the picture of a spectrum: the levels go up by the same number of dB for each octave. |
 | Modulator  | A device that moves parameters of other devices: LFO, envelope follower, step modulator, random modulator. |
 | Retrigger  | A note starts the cycle of a modulator again.                           |
 | Floor (envelope follower) | The input level that gives the output 0.                 |

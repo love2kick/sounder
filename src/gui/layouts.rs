@@ -12,19 +12,11 @@ use sounder_engine::{DeviceKind, InstrumentKind};
 /// A section with an empty name has no header.
 pub type Layout = &'static [(&'static str, &'static [&'static str])];
 
-const UTILITY: Layout = &[("", &["Gain", "Pan", "Width"])];
-
 const OVERDRIVE: Layout = &[
     ("Band", &["Low", "High"]),
     ("", &["Drive", "Tone"]),
     ("Output", &["Output", "Mix"]),
 ];
-
-const SPECTRUM: Layout = &[];
-
-const TUNER: Layout = &[("", &["Reference"])];
-
-const LOUDNESS: Layout = &[("", &["Target"])];
 
 const EXTERNAL: Layout = &[
     ("Audio input", &["Input", "Channels", "Gain"]),
@@ -107,20 +99,19 @@ const RACK: Layout = &[
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
 /// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
 /// redux, the filter, the auto filter, the chorus, the phaser, the auto pan, the reverbs, the
-/// delay, the grain delay, the filter delay, the beat repeat, the time shaper, the vocoder and the modulators, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// delay, the grain delay, the filter delay, the beat repeat, the time shaper, the vocoder, the utility, the
+/// spectrum analyzer, the tuner, the loudness meter and the modulators, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
 /// [`super::filter_panel`], [`super::lfo_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`],
 /// [`super::grain_panel`], [`super::filter_delay_panel`], [`super::repeat_panel`],
-/// [`super::shaper_panel`], [`super::vocoder_panel`], [`super::modulator_panel`]).
+/// [`super::shaper_panel`], [`super::vocoder_panel`], [`super::utility_panel`],
+/// [`super::analyzer_panel`], [`super::tuner_panel`], [`super::loudness_panel`],
+/// [`super::modulator_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
-        DeviceKind::Utility => UTILITY,
         DeviceKind::Overdrive => OVERDRIVE,
-        DeviceKind::Spectrum => SPECTRUM,
-        DeviceKind::Tuner => TUNER,
-        DeviceKind::Loudness => LOUDNESS,
         DeviceKind::Arpeggiator => ARPEGGIATOR,
         DeviceKind::Chord => CHORD,
         DeviceKind::Scale => SCALE,
@@ -156,6 +147,10 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::BeatRepeat
         | DeviceKind::TimeShaper
         | DeviceKind::Vocoder
+        | DeviceKind::Utility
+        | DeviceKind::Spectrum
+        | DeviceKind::Tuner
+        | DeviceKind::Loudness
         | DeviceKind::Plugin => return None,
     })
 }
@@ -164,8 +159,8 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
 pub const MAIN_PARAMS: usize = 3;
 
 /// Give the names of the most used parameters of a built-in effect: a
-/// collapsed box shows them in one row. An empty list (a plugin, the
-/// spectrum) lets the box take the favorites or the first parameters.
+/// collapsed box shows them in one row. An empty list (a plugin)
+/// lets the box take the favorites or the first parameters.
 pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
     match kind {
         DeviceKind::Eq => &["Point 1 gain", "Point 2 gain", "Point 3 gain"],
@@ -203,7 +198,8 @@ pub fn main_params(kind: DeviceKind) -> &'static [&'static str] {
         DeviceKind::StepModulator => &["Sync", "Length", "Glide"],
         DeviceKind::RandomModulator => &["Rate", "Sync", "Smooth"],
         DeviceKind::Patch => &["Knob 1", "Knob 2", "Knob 3"],
-        DeviceKind::Spectrum | DeviceKind::Plugin => &[],
+        DeviceKind::Spectrum => &["Average", "Tilt", "Range"],
+        DeviceKind::Plugin => &[],
     }
 }
 

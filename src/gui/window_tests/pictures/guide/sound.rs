@@ -55,10 +55,55 @@ pub(super) const PICTURES: &[Picture] = &[
             show_master(w);
             play_from(w, 30, 6.0);
             go_to_box(w, "● Loudness meter");
-            let title = text_rect(w, "Loudness meter").left_top();
-            Rect::from_min_size(title - vec2(62.0, 16.0), vec2(582.0, 190.0))
+            tool_box(w, "Loudness meter")
         },
     )
+    .with(wide),
+    Picture::new("guide-utility", Song::Neon, SYNTH, 1.5, View::Mixer, |w| {
+        level_panel(w, ChannelTarget::Master, DeviceKind::Utility, "Mono bass");
+        tool_box(w, "Utility")
+    })
+    .with(wide),
+    Picture::new(
+        "guide-spectrum",
+        Song::Neon,
+        (1200.0, 760.0),
+        1.25,
+        View::Mixer,
+        |w| {
+            use sounder_dsp::effects::tools::{CHANNELS, HOLD, TILT, VIEW};
+
+            level_panel(w, ChannelTarget::Master, DeviceKind::Spectrum, "Init");
+            let changes = [(VIEW, 2.0), (CHANNELS, 2.0), (HOLD, 1.0), (TILT, 3.0)];
+            let device = edit_first(w, ChannelTarget::Master, &changes);
+            large_view::open_device(&w.ctx, device);
+            play_from(w, 57, 10.0);
+            let window = egui::Id::unique(("large device view", device.0));
+            w.ctx.memory(|memory| memory.area_rect(window)).unwrap()
+        },
+    )
+    .with(wide),
+    Picture::new("guide-tuner", Song::Neon, SYNTH, 1.5, View::Mixer, |w| {
+        let channel = ChannelTarget::Track(track(w, "Drum bus"));
+        level_panel(w, channel, DeviceKind::Tuner, "Init");
+        controller_mut(w).stop();
+        live(w, 0.5);
+        // A string that goes slowly to its pitch.
+        let mut phase = 0.0_f32;
+        for step in 0..300 {
+            let cents = -12.0 - 25.0 * (-(step as f32) / 60.0).exp();
+            let hz = 110.0 * (cents / 1_200.0).exp2();
+            let block: Vec<[f32; 2]> = (0..1_440)
+                .map(|_| {
+                    phase = (phase + hz / 48_000.0).fract();
+                    [0.4 * (std::f32::consts::TAU * phase).sin(); 2]
+                })
+                .collect();
+            controller_mut(w).report_scope(&block);
+        }
+        w.step();
+        tool_box(w, "Tuner")
+    })
     .with(wide),
     Picture::new(
         "guide-effects-convolution",
@@ -582,6 +627,28 @@ fn level_panel(
     show_channel(harness, channel);
     play_from(harness, 57, 6.0);
     view_area(harness)
+}
+
+/// Change values of the first device of a channel. Give its ID.
+fn edit_first(
+    harness: &mut Window,
+    channel: ChannelTarget,
+    changes: &[(usize, f32)],
+) -> sounder_model::DeviceId {
+    let id = controller(harness).project().devices(channel).unwrap()[0].id;
+    (controller_mut(harness).edit_device(id, "Edit", changes)).unwrap();
+    id
+}
+
+/// The area of the box of a tool with the title `name`.
+fn tool_box(harness: &Window, name: &str) -> Rect {
+    let title = text_rect(harness, name).left_top();
+    let area = view_area(harness);
+    let start = title - vec2(62.0, 16.0);
+    Rect::from_min_max(
+        start,
+        Pos2::new((start.x + 582.0).min(area.right()), area.bottom()),
+    )
 }
 
 /// Show a vocoder on the drums with a synth as its carrier and with drawn gains.

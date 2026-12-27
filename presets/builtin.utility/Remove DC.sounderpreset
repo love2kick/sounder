@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.utility",
+    name: "Remove DC",
+    state: Some("REMgZmlsdGVyID0gMQo="),
+)

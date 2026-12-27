@@ -76,7 +76,7 @@ const STATUS_QUEUE_CAPACITY: usize = 8192;
 /// window while the transport stops (about -100 dB).
 const WAKE_LEVEL: f32 = 1e-5;
 
-/// The number of samples that the spectrum queue holds: about 170 ms at 48 kHz.
+/// The number of frames that a scope queue holds: about 170 ms at 48 kHz.
 const SCOPE_CAPACITY: usize = 8192;
 
 /// The time between two meter reports in seconds.
@@ -518,7 +518,7 @@ impl Default for EngineSettings {
 pub struct EngineHandle {
     commands: Producer<Command>,
     status: Consumer<Status>,
-    scope: Consumer<f32>,
+    scope: Consumer<[f32; 2]>,
     instrument_scope: Consumer<f32>,
     returned: Consumer<Box<RenderGraph>>,
     midi_input: Option<Producer<TimedMidi>>,
@@ -569,10 +569,11 @@ impl EngineHandle {
         self.status.pop().ok()
     }
 
-    /// Move all samples of the spectrum queue to the end of `out`.
+    /// Move all frames of the spectrum queue to the end of `out`.
     ///
-    /// The samples are the mono output of the device of [`Command::SetScope`].
-    pub fn read_scope(&mut self, out: &mut Vec<f32>) {
+    /// The frames are the left and the right output of the device of [`Command::SetScope`]. A
+    /// tuner gives its input.
+    pub fn read_scope(&mut self, out: &mut Vec<[f32; 2]>) {
         let count = self.scope.slots();
         if let Ok(chunk) = self.scope.read_chunk(count) {
             let (first, second) = chunk.as_slices();
@@ -693,7 +694,7 @@ pub struct Engine {
     status: Producer<Status>,
     returned: Producer<Box<RenderGraph>>,
     /// The spectrum queue while no device has it.
-    scope: Option<Producer<f32>>,
+    scope: Option<Producer<[f32; 2]>>,
     /// The device whose output goes to the spectrum queue.
     scope_device: Option<DeviceId>,
     /// The devices whose history the engine sends.
@@ -1232,7 +1233,7 @@ impl Engine {
     }
 
     /// Give the spectrum queue to the device of the spectrum display, or keep it.
-    fn place_scope(&mut self, scope: Producer<f32>) {
+    fn place_scope(&mut self, scope: Producer<[f32; 2]>) {
         self.scope = match self.scope_device {
             Some(device) => self.graph.set_scope(device, scope).err(),
             None => Some(scope),
@@ -2631,8 +2632,8 @@ mod tests {
         let mut samples = Vec::new();
         handle.read_scope(&mut samples);
         assert_eq!(samples.len(), 4 * BLOCK_FRAMES);
-        // The clip has +0.5 left and -0.5 right: the mono sum is 0.
-        assert!(samples.iter().all(|s| s.abs() < 1e-6));
+        // The clip has +0.5 left and -0.5 right.
+        assert!(samples.iter().all(|s| *s == [0.5, -0.5]));
 
         handle
             .send(Command::SwapGraph(crate::graph::compile(&project, 48_000)))

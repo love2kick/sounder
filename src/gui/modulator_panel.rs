@@ -123,7 +123,13 @@ fn heights(ui: &Ui, parts: &Parts<'_>, height: f32) -> (f32, Option<f32>) {
 }
 
 /// Change the parameter `index` with the wheel over a picture.
-fn turn(ui: &Ui, parts: &Parts<'_>, response: &Response, index: usize, actions: &mut Vec<Action>) {
+pub(super) fn turn(
+    ui: &Ui,
+    parts: &Parts<'_>,
+    response: &Response,
+    index: usize,
+    actions: &mut Vec<Action>,
+) {
     let points = wheel::turn_points(ui, response, parts.part_id("wheel"));
     if points != 0.0 {
         let info = &parts.infos[index];
@@ -202,7 +208,13 @@ impl Speed {
 }
 
 /// Show a control with its name in a cell as high as the knobs.
-fn named(ui: &mut Ui, knobs: &PanelKnobs<'_>, index: usize, hint: &str, actions: &mut Vec<Action>) {
+pub(super) fn named(
+    ui: &mut Ui,
+    knobs: &PanelKnobs<'_>,
+    index: usize,
+    hint: &str,
+    actions: &mut Vec<Action>,
+) {
     use super::info::Hint;
     if let Some(response) = knobs.control(ui, index, "", actions) {
         response.hint(hint);

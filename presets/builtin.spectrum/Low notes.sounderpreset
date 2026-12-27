@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.spectrum",
+    name: "Low notes",
+    state: Some("VmlldyA9IDIKUmVzb2x1dGlvbiA9IDIK"),
+)

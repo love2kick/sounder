@@ -12,10 +12,10 @@ use sounder_engine::{DeviceId, DeviceKind};
 use super::actions::Action;
 use super::info::Hint;
 use super::{
-    compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel,
-    filter_delay_panel, filter_panel, grain_panel, level_panel, lfo_panel, modulator_panel,
-    multiband_panel, redux_panel, repeat_panel, reverb_panel, saturator_panel, shaper_panel,
-    vocoder_panel,
+    analyzer_panel, compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel,
+    filter_delay_panel, filter_panel, grain_panel, level_panel, lfo_panel, loudness_panel,
+    modulator_panel, multiband_panel, redux_panel, repeat_panel, reverb_panel, saturator_panel,
+    shaper_panel, tuner_panel, utility_panel, vocoder_panel,
 };
 use crate::controller::Controller;
 
@@ -50,6 +50,10 @@ fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
         DeviceKind::BeatRepeat => ([1000.0, 440.0], [repeat_panel::WIDTH + 10.0, 300.0]),
         DeviceKind::TimeShaper => ([1000.0, 440.0], [shaper_panel::WIDTH + 10.0, 300.0]),
         DeviceKind::Vocoder => ([1000.0, 460.0], [vocoder_panel::WIDTH + 10.0, 320.0]),
+        DeviceKind::Utility => ([900.0, 460.0], [utility_panel::WIDTH + 10.0, 300.0]),
+        DeviceKind::Spectrum => ([1100.0, 640.0], [analyzer_panel::WIDTH + 10.0, 320.0]),
+        DeviceKind::Tuner => ([800.0, 560.0], [tuner_panel::WIDTH + 10.0, 300.0]),
+        DeviceKind::Loudness => ([1000.0, 460.0], [loudness_panel::WIDTH + 10.0, 320.0]),
         DeviceKind::Delay => ([900.0, 520.0], [delay_panel::WIDTH + 10.0, 360.0]),
         DeviceKind::Reverb => ([900.0, 520.0], [reverb_panel::WIDTH + 10.0, 360.0]),
         _ => ([900.0, 420.0], [eq_panel::WIDTH + 10.0, 300.0]),
@@ -119,7 +123,8 @@ pub fn button(ui: &mut Ui, id: DeviceId) {
 /// Give the device whose spectrum the large view needs: the one that opened
 /// last. The pictures of the reverbs, of a delay, of the grain delay, of the compressors, of the gate, of
 /// the limiter, of the clipper, of the saturator, of the chorus, of the auto pan, of the time
-/// shaper, of the vocoder and of the modulators have no spectrum.
+/// shaper, of the vocoder, of the utility, of the loudness meter and of the modulators have no
+/// spectrum. The spectrum analyzer and the tuner ask for it (see [`super::scope_choice`]).
 pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
     let on = |id: &DeviceId| {
         let device = controller.project().device(*id);
@@ -135,6 +140,10 @@ pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
                     | DeviceKind::AutoPan
                     | DeviceKind::TimeShaper
                     | DeviceKind::Vocoder
+                    | DeviceKind::Utility
+                    | DeviceKind::Spectrum
+                    | DeviceKind::Tuner
+                    | DeviceKind::Loudness
             ) || compressor_panel::has_panel(kind)
                 || level_panel::has_panel(kind)
                 || modulator_panel::has_panel(kind)
@@ -144,15 +153,31 @@ pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
     open(ctx).into_iter().rfind(on)
 }
 
+/// Show the panel of a utility, a spectrum analyzer, a tuner or a loudness meter. Give `false` for
+/// another device.
+pub fn show_tool(
+    ui: &mut Ui,
+    controller: &Controller,
+    device: &sounder_model::DeviceModel,
+    large: bool,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let show = match device.kind {
+        DeviceKind::Utility => utility_panel::show,
+        DeviceKind::Spectrum => analyzer_panel::show,
+        DeviceKind::Tuner => tuner_panel::show,
+        DeviceKind::Loudness => loudness_panel::show,
+        _ => return false,
+    };
+    show(ui, controller, device, large, actions);
+    true
+}
+
 /// Show the open windows. The window of a removed device closes.
 pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
     let mut list = open(ctx);
     if list.is_empty() {
         return;
-    }
-    let scope = scope(ctx, controller);
-    if scope.is_some() && scope != controller.scope() {
-        actions.push(Action::Scope(scope));
     }
     list.retain(|id| {
         let Some(device) = controller.project().device(*id) else {
@@ -211,7 +236,9 @@ pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
                 kind if modulator_panel::has_panel(kind) => {
                     modulator_panel::show(ui, controller, device, true, actions);
                 }
-                _ => {}
+                _ => {
+                    show_tool(ui, controller, device, true, actions);
+                }
             });
         open
     });

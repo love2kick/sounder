@@ -356,20 +356,11 @@ pub fn show(
         panel.select_device(target, device);
     }
     selection_keys(ui, controller, panel, target, devices, actions);
-    // A tuner or a spectrum analyzer comes first: else the first EQ or filter.
-    let open = |d: &&sounder_model::DeviceModel| {
-        curves::has_curve(d.kind) && !curves::is_loudness(d.kind) && !d.bypass
-    };
-    let scope = devices
+    // A visible tuner or spectrum analyzer comes first: else the first EQ or filter.
+    let curve = devices
         .iter()
-        .filter(open)
-        .find(|d| curves::is_meter(d.kind))
-        .or_else(|| devices.iter().find(open))
-        .map(|d| d.id);
-    let scope = super::large_view::scope(ui.ctx(), controller).or(scope);
-    if scope != controller.scope() {
-        actions.push(Action::Scope(scope));
-    }
+        .find(|d| curves::has_curve(d.kind) && !d.bypass);
+    super::scope_choice::offer(ui.ctx(), curve.map(|d| d.id));
 
     if devices.len() > 1 {
         chain_strip(ui, controller, panel, target, devices, actions);
@@ -1092,6 +1083,9 @@ pub(crate) fn device_box(
         super::vocoder_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if super::large_view::show_tool(ui, controller, device, false, actions) {
+        return;
+    }
     if super::lfo_panel::has_panel(device.kind) {
         super::lfo_panel::show(ui, controller, device, false, actions);
         return;
@@ -1099,9 +1093,6 @@ pub(crate) fn device_box(
     if device.kind == sounder_engine::DeviceKind::Multiband {
         super::multiband_panel::show(ui, controller, device, false, actions);
         return;
-    }
-    if curves::has_curve(device.kind) {
-        curves::show(ui, controller, device, actions);
     }
     if device.kind == sounder_engine::DeviceKind::Patch {
         super::patch_editor::device(

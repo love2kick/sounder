@@ -973,15 +973,25 @@ and panics. `assets/macos/Info.plist` declares the file type.
     the lowest and the highest value. The key of a waveform is a hash of the embedded frames, or of the
     path, the size and the change time of the file. `src/gui/zone_waves.rs` paints it.
 - The spectrum display: `Command::SetScope(device)` gives one fixed queue
-  (`rtrb`, 8192 samples) to one effect device. The device pushes the mono sum
-  of its output. The engine takes the queue back before an old graph goes to
+  (`rtrb`, 8192 stereo frames) to one effect device, also in a rack. The device pushes
+  its output, a tuner its input (its output can be muted). The engine takes the queue back before an old graph goes to
   the UI thread and gives it to the device in the new graph.
 - The controller (`src/controller/feedback.rs`) keeps the last values and the
   samples. `sounder_ui::spectrum` makes the levels with an FFT of 2048 samples
   (Hann window) every 30 ms. The levels fall 48 dB per second.
-- The tuner: the controller finds the pitch of the last 2048 samples of the
-  spectrum queue with `sounder_dsp::analysis::detect_pitch` (YIN) at each
-  analysis. Only a tuner device that the display shows starts this work.
+- The choice of the scope device (`src/gui/scope_choice.rs`): the spectrum analyzer and the tuner ask for it in each frame in
+  which their picture is visible, and the device panel offers the first EQ or filter. At the end of the frame the window
+  sends the choice. A picture that nobody sees has no queue, no FFT and no texture work.
+- The spectrum analyzer (`sounder_ui::analyzer`): one complex FFT for both sides every 1024 frames (at 48 kHz), two curves with an
+  average or falling peaks, the highest levels, and a ring of 400 lines with 512 levels of one byte for the spectrogram.
+  The texture of the spectrogram is the same ring (`src/gui/analyzer_panel/spectrogram.rs`): a frame writes only its new lines
+  (`TextureHandle::set_partial`) and paints the ring as two pictures. All lines go again only for another range, tilt or theme.
+- The tuner: `sounder_dsp::pitch::PitchFinder` finds the pitch of the last 85 ms every 30 ms: YIN at a quarter to a half of the sample rate
+  down to 27 Hz, then more and more periods of the full signal. The mute (`tools::TUNER_MUTE`) is no parameter: it uses the
+  way of the side-chain listening (`src/controller/side_listen.rs`), and `scope_choice::send` ends it when no tuner is visible.
+- The utility: the panel traces the device (`TracePoint::parts`, `StereoParts`): the powers of the sides and of their product for the whole
+  sound and for 8 bands, and 16 frames of the sound. The bands run only while the engine traces the device. The device with
+  the default switches uses the formula of the first versions (`utility::plain`), bit for bit.
 - The curves come from the parameters, not from the signal:
   `sounder_dsp::effects::eq::Response` (the coefficients of the engine) and
   `sounder_dsp::effects::filter::response_db` (the analog prototype of the
@@ -1064,7 +1074,10 @@ and panics. `assets/macos/Info.plist` declares the file type.
   `DeviceStatus::loudness`. The engine measures the master output (before the
   metronome, the preview and the output limiter) while the transport plays,
   sends `Status::MasterLoudness` with the meter values, and starts again at
-  each play start. `Command::ResetLoudness` clears a meter device or the
+  each play start. The interpolation of the true peak runs only where the samples can give a higher peak than
+  the one of now: the result is the same. `Loudness::steps` counts the steps of 100 ms: the controller makes the history of a meter
+  device from it (`src/controller/analyzers/loudness_history.rs`), 10 minutes with all steps and the whole measurement with at most
+  2048 points. `Command::ResetLoudness` clears a meter device or the
   master. The mix export measures the written samples (`ExportSummary::loudness`).
 
 ## Settings
@@ -2260,6 +2273,9 @@ the test program `sounder-plugin-host`.
   became longer: `migrate` (`project_file::old_modulators`) sets `old_ranges` on an LFO whose shape, or a step modulator whose length, a
   modulator, a MIDI controller or a mapped key moves. The other devices of an older file get the defaults, with the same samples.
   A version 50 build cannot open a version 51 file.
+- Version 52 (phase 178) adds values after the old ones, which keep their index: 6 to a `Utility` (channels, two polarities, mono bass with its
+  frequency, DC filter), 7 to a `Spectrum`, which had none, and 3 to a `Loudness` (peak limit, start with the song, history). `migrate`
+  changes nothing: a device of an older file gets the defaults, with the same samples. A version 51 build cannot open a version 52 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2405,7 +2421,12 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/arrangement/section_bar.rs` | The section bar above the ruler |
 | `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
-| `src/gui/curves.rs`   | Spectrum, tuner and loudness displays |
+| `src/controller/analyzers.rs`, `analyzers/{tuner,loudness_history}.rs` | What the window shows of the spectrum analyzer, the tuner and the loudness meters |
+| `src/gui/curves.rs`   | Which device panels have a spectrum behind their curve, and the text of a loudness |
+| `src/gui/scope_choice.rs` | The device whose samples come to the window |
+| `src/gui/analyzer_panel.rs`, `analyzer_panel/{curves,spectrogram,pointer}.rs` | The panel of the spectrum analyzer |
+| `src/gui/utility_panel.rs`, `utility_panel/paint.rs` | The panel of the utility with the stereo picture and the correlation of the bands |
+| `src/gui/tuner_panel.rs`, `src/gui/loudness_panel.rs` | The panels of the tuner and of the loudness meter |
 | `src/gui/filter_panel.rs`, `filter_panel/{curve,movement}.rs` | The panel of the filter and of the auto filter with the picture of the frequencies and the picture of the movement |
 | `src/gui/lfo_panel.rs`, `lfo_panel/{chorus,phaser,auto_pan}.rs` | The panels of the chorus, the phaser and the auto pan with their pictures |
 | `src/gui/drawn_points.rs` | The points of a drawn LFO shape: handles, grid, menu. The auto pan and the LFO modulator use it |
@@ -2447,7 +2468,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/mod_steps.rs` | The bars, the hints and the depth drag of the modulation on lists and switches |
 | `src/gui/mod_card.rs` | The rings, the depth mode and the modulation card of a knob, for the routes of the Mod kit and the targets of the chain modulators |
 | `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
-| `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |
+| `crates/sounder-ui/src/spectrum.rs` | The spectrum behind the curve of a device (FFT) |
+| `crates/sounder-ui/src/analyzer.rs` | The analysis of the spectrum analyzer device: curves, averages, hold and the lines of the spectrogram |
 | `src/controller/mixing/bounce.rs` | Bounce of a time range to a new track or in place |
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/track_place.rs` | The place and the group of a new track |
@@ -2559,7 +2581,9 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/grain_delay.rs`, `grain_delay/response.rs` | Grain delay with up to 8 grains (spray, pitch, reverse, spread), and the repeats for the pictures |
 | `crates/sounder-dsp/src/effects/filter_delay.rs`, `filter_delay/{filter,response}.rs` | Three delay lines with four filter types, their filter, and the repeats and curves for the pictures |
 | `crates/sounder-dsp/src/effects/vocoder.rs`, `vocoder/{params,bank,tuning,sources,voice}.rs` | Vocoder with fourth-order bands: the parameters and the rules of the bands, the filters and envelopes, their coefficients, the own carriers, and the gate, the freeze and the consonants |
-| `crates/sounder-dsp/src/effects/tools.rs` | Spectrum analyzer and tuner (the signal passes unchanged) |
+| `crates/sounder-dsp/src/effects/tools.rs` | Spectrum analyzer, tuner and loudness meter (the signal passes unchanged) |
+| `crates/sounder-dsp/src/effects/utility.rs`, `utility/{sides,stereo}.rs` | Utility: the channels, the mono bass, the DC filter, and the measurement for its pictures |
+| `crates/sounder-dsp/src/pitch.rs` | The pitch of one note for the tuner |
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `docs/user-guide.md`  | The user guide                                |

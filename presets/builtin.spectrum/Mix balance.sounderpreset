@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.spectrum",
+    name: "Mix balance",
+    state: Some("QXZlcmFnZSA9IDMKVGlsdCA9IDQuNQo="),
+)

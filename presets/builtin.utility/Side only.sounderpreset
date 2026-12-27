@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.utility",
+    name: "Side only",
+    state: Some("Q2hhbm5lbHMgPSA1Cg=="),
+)

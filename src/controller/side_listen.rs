@@ -1,22 +1,24 @@
 //! Listen to the side-chain of a dynamics device: the user hears what its
-//! detector hears, after the side-chain filter.
+//! detector hears, after the side-chain filter. The mute of a tuner works in the same way:
+//! while it is on, the output of the tuner is silent.
 //!
 //! The project never has this state. The controller sends it to the engine
 //! that plays, and adds it to each new graph of this engine. An export, a
 //! render and a freeze make their own graph from the project, so they do not have it.
 
-use sounder_dsp::effects::{compressor, gate, glue};
+use sounder_dsp::effects::{compressor, gate, glue, tools};
 use sounder_engine::{Command, DeviceId, DeviceKind, RenderGraph};
 
 use super::Controller;
 
-/// Give the index of the value that lets the user listen to the side-chain,
+/// Give the index of the value that lets the user listen to the side-chain or mutes a tuner,
 /// or `None` for a device without this function.
 fn listen_index(kind: DeviceKind) -> Option<usize> {
     match kind {
         DeviceKind::Compressor => Some(compressor::LISTEN),
         DeviceKind::Glue => Some(glue::LISTEN),
         DeviceKind::Gate => Some(gate::LISTEN),
+        DeviceKind::Tuner => Some(tools::TUNER_MUTE),
         _ => None,
     }
 }
@@ -92,7 +94,12 @@ mod tests {
     /// The listening is not in the project: so it is not in a file, a preset or an export.
     #[test]
     fn listening_changes_neither_the_project_nor_the_history() {
-        for kind in [DeviceKind::Compressor, DeviceKind::Glue, DeviceKind::Gate] {
+        for kind in [
+            DeviceKind::Compressor,
+            DeviceKind::Glue,
+            DeviceKind::Gate,
+            DeviceKind::Tuner,
+        ] {
             let (mut c, id) = with(kind);
             let (device, undo) = (c.project().device(id).cloned(), c.undo_label().is_some());
             c.listen_to_side_chain(Some(id));
@@ -140,6 +147,10 @@ mod tests {
             DeviceKind::BeatRepeat,
             DeviceKind::TimeShaper,
             DeviceKind::Vocoder,
+            DeviceKind::Utility,
+            DeviceKind::Spectrum,
+            DeviceKind::Tuner,
+            DeviceKind::Loudness,
         ] {
             let (mut c, id) = with(kind);
             let infos = sounder_engine::device_params(kind);
