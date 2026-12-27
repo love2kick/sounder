@@ -193,6 +193,7 @@ fn song(host: &mut PluginHost, id: &str, changes: Changes<'_>) -> (Project, Trac
         mode: LaunchMode::Trigger,
         envelopes: Vec::new(),
         launch: ClipLaunch::default(),
+        line: None,
     };
     project.set_slot(track, 0, Some(slot));
     (project, track, filter)

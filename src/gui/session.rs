@@ -60,6 +60,7 @@
 
 mod cells;
 mod record;
+mod repeat;
 
 use std::ops::Range;
 
@@ -77,6 +78,8 @@ use cells::{
     RecordText, bars_text, duplicate, launch_hover, line_length_items, new_clip, record_text,
     slot_length_text, slot_menu,
 };
+
+use repeat::{free_part, repeat_button, repeat_text};
 
 pub use record::{RecordPress, record_press};
 
@@ -1875,7 +1878,7 @@ fn info_area(body: Rect) -> Rect {
 
 /// Give the area of the note or step picture of a cell body, right of the length.
 fn picture_area(body: Rect) -> Rect {
-    let info = info_area(body).shrink2(vec2(0.0, 1.5));
+    let info = free_part(info_area(body)).shrink2(vec2(0.0, 1.5));
     info.with_min_x(info.left() + LENGTH_WIDTH)
 }
 
@@ -2211,7 +2214,7 @@ fn full_slot(
     );
     let length = slot_length_text(controller, cell, slot);
     let ink = palette.cell_text.gamma_multiply(0.8);
-    let place = info_area(body);
+    let place = free_part(info_area(body));
     let place = if slot.clip.midi().is_some() {
         place.with_max_x(place.left() + LENGTH_WIDTH - 2.0)
     } else {
@@ -2237,6 +2240,10 @@ fn full_slot(
             palette.cell_text.gamma_multiply(0.45),
         );
     }
+    // The overdub mark needs the right end of the slot.
+    let overdub = controller.clip_overdub() == Some(cell);
+    let repeat =
+        (!overdub).then(|| repeat_button(ui, controller, (body, cell), slot, state, actions));
     if name.double_clicked() {
         actions.push(Action::OpenEditor(ClipRef::Slot(track, scene)));
     } else if name.clicked() {
@@ -2251,7 +2258,10 @@ fn full_slot(
         .is_pointer_button_down_on()
         .then_some(Action::PressSlot(track, scene));
     let mut whole = launch.union(name);
-    if controller.clip_overdub() == Some(cell) {
+    if let Some(repeat) = repeat {
+        whole = whole.union(repeat);
+    }
+    if overdub {
         whole = whole.union(overdub_mark(ui, body, cell, actions));
     }
     (press, whole)
@@ -2615,16 +2625,12 @@ fn slot_hover(
         })
         .unwrap_or_default();
     format!(
-        "{}: {} clip, {length}, {}. Mode: {}. {}{warp} A click selects the clip, a double-click edits it, a drag moves it (Ctrl+drag copies it).",
+        "{}: {} clip, {length}, {}. Mode: {}. {}.{warp} A click selects the clip, a double-click edits it, a drag moves it (Ctrl+drag copies it).",
         slot.name,
         kind_text(&slot.clip),
         state_text(state),
         slot.mode.label(),
-        if slot.clip.looped() {
-            "Looped."
-        } else {
-            "One time."
-        }
+        repeat_text(slot.repeat())
     )
 }
 

@@ -2578,6 +2578,7 @@ mod tests {
             mode: crate::LaunchMode::Trigger,
             envelopes: Vec::new(),
             launch: crate::ClipLaunch::default(),
+            line: None,
         }
     }
 

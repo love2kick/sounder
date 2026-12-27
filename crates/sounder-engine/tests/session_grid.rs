@@ -62,6 +62,7 @@ fn sine(hz: f32, level: f32, frames: usize, looped: bool) -> ClipModel {
 
 fn slot(clip: SlotClip) -> SlotModel {
     SlotModel {
+        line: None,
         color: None,
         name: "slot".into(),
         file: None,

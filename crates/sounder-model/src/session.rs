@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sounder_core::time::{TICKS_PER_QUARTER, TempoTimeline, TimeSignature};
 
 use crate::automation::AutomationLane;
+use crate::line_repeat::LineRepeat;
 use crate::midi::MidiClip;
 use crate::timeline::AudioTimelineClip;
 
@@ -383,6 +384,9 @@ pub struct SlotModel {
     pub envelopes: Vec<AutomationLane>,
     /// The launch grid, legato, velocity and follow action.
     pub launch: ClipLaunch,
+    /// The repeats of the clip on the grid of its line. With `None`, the clip plays one time or in
+    /// a loop of its own length. See [`SlotModel::repeat`].
+    pub line: Option<LineRepeat>,
     /// The color index of the clip, or `None` for the color of the track.
     pub color: Option<u8>,
 }
@@ -398,6 +402,7 @@ impl SlotModel {
             mode: LaunchMode::Toggle,
             envelopes: Vec::new(),
             launch: ClipLaunch::default(),
+            line: None,
             color: None,
         }
     }

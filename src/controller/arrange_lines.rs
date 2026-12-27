@@ -18,8 +18,9 @@ use sounder_engine::{ChannelTarget, Command, OrderStatus, TrackId};
 use sounder_model::automation::lane_or_insert;
 use sounder_model::{
     AudioTimelineClip, AutomationLane, AutomationOwner, AutomationPoint, AutomationTarget, ClipId,
-    ClipModel, ClipParams, ClipSource, Locator, MAX_BARS, MAX_LINE_BARS, MAX_LINE_REPEATS, Project,
-    Quantization, SceneModel, SlotClip, SlotModel, TimelineClip, TimelineContent, free_name,
+    ClipModel, ClipParams, ClipRepeat, ClipSource, Locator, MAX_BARS, MAX_LINE_BARS,
+    MAX_LINE_REPEATS, Project, Quantization, SceneModel, SlotClip, SlotModel, TimelineClip,
+    TimelineContent, free_name,
 };
 
 use super::Controller;
@@ -412,7 +413,13 @@ impl Controller {
                 slots = vec![(*track, self.fitted_slot(slots.swap_remove(0).1, *track)?)];
             }
             if let (Some([_]), [(_, only)]) = (cells, &slots[..]) {
-                place.length = only.clip.length_ticks(tempo);
+                place.length = match only.repeat_plan(tempo, &place.grid) {
+                    Some(plan) => {
+                        let fills = only.repeat() == ClipRepeat::Fill;
+                        plan.step() * f64::from(if fills { 1 } else { plan.passes() })
+                    }
+                    None => only.clip.length_ticks(tempo),
+                };
             }
             at = place.end();
             rows.push(Row {
@@ -567,6 +574,10 @@ impl Controller {
             let mut slot = SlotModel::new(first.name.clone(), file, content);
             slot.color = first.color;
             slot.envelopes = envelopes;
+            if slot.repeat() == ClipRepeat::Once {
+                // The line sounds like the section in each of its passes.
+                slot.set_repeat(ClipRepeat::Times(1));
+            }
             slots.push((track.id, slot));
         }
         if slots.is_empty() {

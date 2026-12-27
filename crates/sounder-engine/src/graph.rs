@@ -1287,11 +1287,12 @@ impl RenderGraph {
             let Some(model) = project.track(track.id) else {
                 continue;
             };
-            let restarts = (model.slots.iter().zip(&places)).map(|(slot, place)| {
+            let lines = (model.slots.iter().zip(&places)).map(|(slot, place)| {
                 let slot = slot.as_ref();
-                slot.is_some_and(|slot| !slot.clip.loops_into(place.length, place.tempo))
+                let restarts = slot.is_some_and(|slot| !slot.goes_into(&place.grid, place.tempo));
+                (restarts, place.grid)
             });
-            track.session.set_restarts(restarts);
+            track.session.set_lines(lines);
         }
     }
 
@@ -2917,26 +2918,37 @@ impl TrackNode {
     /// transport to the devices. The idle session lane takes the last frame
     /// only.
     fn clip_frames(&mut self, frames: std::ops::Range<usize>, context: &TrackContext<'_>) {
+        if frames.is_empty() {
+            return;
+        }
         let input = context.input;
-        let mut last = None;
-        for frame in frames {
-            let transport = input.transports[frame];
-            let ahead = context.ahead(&transport);
-            let clips = self.arrangement_frame(&ahead);
-            let (mut left, mut right) = (0.0, 0.0);
-            for (_, player) in &mut self.players {
-                let (l, r) = player.next_frame(&clips);
-                left += l;
-                right += r;
+        let first = self.arrangement_frame(&context.ahead(&input.transports[frames.start]));
+        let steady = frames.clone().all(|frame| {
+            let ahead = context.ahead(&input.transports[frame]);
+            self.arrangement_frame(&ahead).is_steady_with(&first)
+        });
+        self.chain[frames.clone()].fill((0.0, 0.0));
+        // The players one after the other: a sum of each frame has the same order as in
+        // `source_frame`. A clip that is silent in the full part costs one check.
+        let arrangement = self.session.is_arrangement();
+        for (_, player) in &mut self.players {
+            if steady && player.skip_silent_frames(&first, frames.len()) {
+                continue;
             }
+            for frame in frames.clone() {
+                let mut clips = context.ahead(&input.transports[frame]);
+                clips.playing &= arrangement;
+                let (left, right) = player.next_frame(&clips);
+                self.chain[frame].0 += left;
+                self.chain[frame].1 += right;
+            }
+        }
+        for (left, right) in &self.chain[frames.clone()] {
             self.source_peak = self.source_peak.max(left.abs()).max(right.abs());
-            self.chain[frame] = (left, right);
-            last = Some(ahead);
         }
-        if let Some(ahead) = last {
-            self.session
-                .advance(&ahead, (input.grid, input.bar_origin), input.signature);
-        }
+        let last = context.ahead(&input.transports[frames.end - 1]);
+        self.session
+            .advance(&last, (input.grid, input.bar_origin), input.signature);
     }
 
     /// Tell if no clip, note or input reaches the frames after frame `start`

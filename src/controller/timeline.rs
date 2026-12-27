@@ -1606,6 +1606,7 @@ impl Controller {
             length: end - since,
             repeats: 1,
             tempo,
+            grid: self.line_grid(slot),
         };
         let Some(owner) = self.project.track(track) else {
             return;
@@ -2345,6 +2346,36 @@ mod tests {
             .and_then(|s| s.clip.audio())
             .cloned()
             .expect("an audio slot")
+    }
+
+    /// Phase 233: "Record to the arrangement" writes each repeat of a clip at its place.
+    #[test]
+    fn the_session_recording_keeps_the_repeats_in_the_line() {
+        let mut controller = offline_controller();
+        let track = slot_loop(&mut controller);
+        controller.set_scene_bars(0, Some(4)).unwrap();
+        let repeat = sounder_model::ClipRepeat::Times(2);
+        let slot = controller.project.slot_mut(track, 0).unwrap();
+        slot.set_repeat(repeat);
+        // 1.3 bars: a start on each second bar.
+        let SlotClip::Audio(audio) = &mut slot.clip else {
+            panic!("an audio clip");
+        };
+        let buffer = AudioBuffer::new(48_000, vec![vec![0.1; 124_800]]);
+        audio.clip.source = ClipSource::Memory(Arc::new(buffer));
+        audio.clip.params.source_end = 124_800;
+        let capture = Capture {
+            slot: 0,
+            since: 0.0,
+            start: 3_840.0,
+        };
+        controller.capture_clip(track, capture, 5.0 * 3_840.0);
+        let clips = &controller.project.track(track).unwrap().clips;
+        let bars = |clip: &TimelineClip| {
+            [clip.start(), clip.end(120.0)].map(|t| (t / 384.0).round() / 10.0)
+        };
+        let clips: Vec<_> = clips.iter().map(bars).collect();
+        assert_eq!(clips, [[1.0, 1.3], [2.0, 3.3], [4.0, 5.0]]);
     }
 
     #[test]

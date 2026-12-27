@@ -4,7 +4,7 @@
 //! is the length of a new clip and of a recording. It cuts no clip.
 
 use sounder_engine::TrackId;
-use sounder_model::{AudioTimelineClip, MAX_LINE_BARS, SceneModel};
+use sounder_model::{AudioTimelineClip, LineGrid, MAX_LINE_BARS, SceneModel};
 
 use super::{ClipRef, Controller};
 
@@ -55,11 +55,30 @@ impl Controller {
         Some(slot.clip.length_ticks(tempo) / self.line_bar_ticks(scene))
     }
 
+    /// The bars from one repeat of the clip in a slot to the next, or `None` for a clip without
+    /// repeats on the grid of its line.
+    pub fn slot_repeat_step(&self, track: TrackId, scene: usize) -> Option<f64> {
+        let slot = self.project.slot(track, scene)?;
+        slot.line?;
+        let settings = &self.settings;
+        let (tempo, _) = (self.project).line_time(scene, settings.tempo, settings.time_signature);
+        let grid = self.line_grid(scene);
+        Some(slot.repeat_plan(tempo, &grid)?.step() / grid.bar)
+    }
+
     /// The length of a line in bars (see [`SceneModel::length_bars`]). A row
     /// without a scene has the length of an empty line.
     pub fn line_bars(&self, scene: usize) -> u32 {
         let settings = &self.settings;
         (self.project).line_bars(scene, settings.tempo, settings.time_signature)
+    }
+
+    /// The grid of the clips in a line: its length, its bar and its beat.
+    pub fn line_grid(&self, scene: usize) -> LineGrid {
+        let settings = &self.settings;
+        (self.project)
+            .line_place(scene, 0.0, settings.tempo, settings.time_signature)
+            .grid
     }
 
     /// Set the length of a line in bars, or give it the length of its longest

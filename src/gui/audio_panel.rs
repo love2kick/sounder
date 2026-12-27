@@ -369,8 +369,13 @@ fn loop_rows(
     let params = audio.clip.params;
     match clip {
         ClipRef::Slot(track, scene) => {
-            let mut looped = params.looped;
-            if ui.checkbox(&mut looped, "Repeat the clip").changed() {
+            let slot = controller.project().slot(track, scene);
+            let mut looped = slot.is_some_and(sounder_model::SlotModel::plays_on);
+            if ui
+                .checkbox(&mut looped, "Repeat the clip")
+                .hint("Repeat the clip in its line. The slot menu has a number of times too.")
+                .changed()
+            {
                 actions.push(Action::SlotLoop(track, scene, looped));
             }
         }

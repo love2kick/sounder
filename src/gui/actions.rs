@@ -13,9 +13,9 @@ use sounder_engine::{
     ChannelParam, ChannelTarget, DeviceId, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
 };
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, ExternalInput, FollowAction,
-    GrooveAmounts, InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note,
-    ProjectNote, RackOwner, Section, StepSettings, WarpMode,
+    AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, ClipRepeat, ExternalInput,
+    FollowAction, GrooveAmounts, InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute,
+    Monitor, Note, ProjectNote, RackOwner, Section, StepSettings, WarpMode,
 };
 use sounder_plugin::Owner;
 
@@ -292,6 +292,10 @@ pub enum Action {
     SlotMode(TrackId, usize, LaunchMode),
     /// Set if the clip of a slot repeats (track, scene index).
     SlotLoop(TrackId, usize, bool),
+    /// Let the clips of some slots repeat, or play one time (one undo step).
+    SlotsLoop(Vec<(TrackId, usize)>, bool),
+    /// Set how often the clips of some slots play in their lines (one undo step).
+    SlotsRepeat(Vec<(TrackId, usize)>, ClipRepeat),
     /// Set a parameter of the instrument of a track (track, parameter index, value).
     InstrumentParam(TrackId, usize, f32),
     /// Set more than one instrument parameter in one undo step (track, index and value pairs).
@@ -1301,6 +1305,8 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::SlotLoop(track, scene, looped) => {
             controller.set_slot_looped(track, scene, looped)?;
         }
+        Action::SlotsLoop(cells, looped) => controller.set_slots_looped(&cells, looped)?,
+        Action::SlotsRepeat(cells, repeat) => controller.set_slots_repeat(&cells, repeat)?,
         Action::InstrumentParam(track, index, value) => {
             controller.set_instrument_param(track, index, value)?;
         }

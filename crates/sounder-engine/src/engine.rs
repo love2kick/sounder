@@ -2734,6 +2734,7 @@ mod tests {
                     mode: LaunchMode::Trigger,
                     envelopes: Vec::new(),
                     launch: sounder_model::ClipLaunch::default(),
+                    line: None,
                 }),
             )
             .unwrap();

@@ -12,6 +12,7 @@ use sounder_core::time::TimeSignature;
 
 use crate::automation::{AutomationLane, AutomationTarget};
 use crate::clip::ClipParams;
+use crate::line_repeat::{LineGrid, Round};
 use crate::midi::MidiArrangementClip;
 use crate::project::Project;
 use crate::session::{SceneModel, SlotClip, SlotModel};
@@ -55,6 +56,9 @@ pub struct LinePlace {
     pub repeats: u32,
     /// The tempo of the line in BPM.
     pub tempo: f64,
+    /// The grid of the clips in the line. A copy of one clip, and of a play in the grid, has
+    /// another `length` than the line.
+    pub grid: LineGrid,
 }
 
 impl LinePlace {
@@ -104,7 +108,8 @@ impl SlotModel {
     ///
     /// A loop that fits into the line (see [`SlotClip::loops_into`]) gives one
     /// clip for all passes. Each other clip gives one clip for each pass, and
-    /// the end of the line cuts it. The clip envelopes repeat with the loop.
+    /// the end of the line cuts it. A clip with repeats on the grid of the line
+    /// gives one clip for each [`Round`]. The clip envelopes repeat with the loop.
     /// `holds` tells which targets hold their values between the points.
     ///
     /// The launch settings stay in the slot: a timeline clip has none. A looped
@@ -115,6 +120,17 @@ impl SlotModel {
         place: &LinePlace,
         holds: &dyn Fn(AutomationTarget) -> bool,
     ) -> Vec<TimelineClip> {
+        let plan = self.repeat_plan(place.tempo, &place.grid);
+        if let Some(plan) = plan.filter(|plan| !plan.is_endless()) {
+            return (0..place.repeats)
+                .flat_map(|pass| {
+                    let start = place.start + f64::from(pass) * place.length;
+                    plan.rounds(place.length)
+                        .map(move |round| (start + round.start, round))
+                })
+                .map(|(start, round)| self.round_clip(start, &round, place.tempo, holds))
+                .collect();
+        }
         let one = self.clip.loops_into(place.length, place.tempo);
         let (count, length) = if one {
             (1, place.end() - place.start)
@@ -127,6 +143,22 @@ impl SlotModel {
                 self.timeline_clip(start, length, place.tempo, holds)
             })
             .collect()
+    }
+
+    /// Give the clip of one round at `start`: it is a loop only if its content repeats there.
+    fn round_clip(
+        &self,
+        start: f64,
+        round: &Round,
+        tempo: f64,
+        holds: &dyn Fn(AutomationTarget) -> bool,
+    ) -> TimelineClip {
+        if self.clip.looped() == round.looped {
+            return self.timeline_clip(start, round.length, tempo, holds);
+        }
+        let mut slot = self.clone();
+        slot.clip.set_looped(round.looped);
+        slot.timeline_clip(start, round.length, tempo, holds)
     }
 
     /// Give the clip from its start at `start` for at most `length` ticks.
@@ -258,9 +290,11 @@ impl Project {
     ) -> LinePlace {
         let bars = self.line_bars(scene, tempo, signature);
         let (tempo, signature) = self.line_time(scene, tempo, signature);
+        let grid = LineGrid::new(bars, signature);
         LinePlace {
             start,
-            length: f64::from(bars) * f64::from(signature.ticks_per_bar()),
+            length: grid.length,
+            grid,
             repeats: (self.scenes().get(scene)).map_or(1, SceneModel::repeat_count),
             tempo,
         }
@@ -296,6 +330,11 @@ mod tests {
             length,
             repeats,
             tempo: 120.0,
+            grid: LineGrid {
+                length,
+                bar: BAR,
+                beat: BAR / 4.0,
+            },
         }
     }
 

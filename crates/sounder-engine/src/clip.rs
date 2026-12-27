@@ -25,6 +25,8 @@ use sounder_core::time::{TempoTimeline, samples_per_tick};
 use sounder_dsp::SmoothedValue;
 use sounder_model::{ClipParams, ClipSource};
 
+mod waiting;
+
 /// The length of the fade for a jump or a stop, in seconds.
 const DECLICK_SECONDS: f32 = 0.004;
 
@@ -272,6 +274,11 @@ impl ClipPlayer {
         &self.source
     }
 
+    /// The sample rate of the output in Hz.
+    pub(crate) fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
     /// The clip settings.
     pub fn params(&self) -> &ClipParams {
         &self.params
@@ -369,6 +376,13 @@ impl ClipPlayer {
         self.next_fade_in = Some(ramp);
     }
 
+    /// Fade from the sound of `old`, a player of the same audio whose state this player took, to
+    /// the new settings of this player: a change of the repeats of a slot clip.
+    pub(crate) fn fade_from(&mut self, old: &ClipPlayer) {
+        self.current = Voice::silent(self.declick);
+        self.take_handover_from(old);
+    }
+
     /// Fade out now. The player reads the content during the fade and ignores
     /// the transport until the next [`ClipPlayer::set_params`].
     pub(crate) fn release(&mut self) {
@@ -415,6 +429,14 @@ impl ClipPlayer {
 
     /// Give the left and right sample for the current transport sample.
     pub fn next_frame(&mut self, transport: &TransportFrame) -> (f32, f32) {
+        if self.skip_silent_frame(transport) {
+            return (0.0, 0.0);
+        }
+        self.full_frame(transport)
+    }
+
+    /// Do the full work of [`ClipPlayer::next_frame`].
+    fn full_frame(&mut self, transport: &TransportFrame) -> (f32, f32) {
         let moved =
             self.generation != Some(transport.generation) || self.playing != transport.playing;
         if moved && !self.released {

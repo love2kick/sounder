@@ -317,6 +317,14 @@ The text names the development phase that added or measured a function
   compares them. Known differences: the last milliseconds at the end of an audio clip (the grid
   fades 4 ms after the end, the arrangement before it), random notes (another seed), and one tick
   at a jump of an envelope.
+- The repeats of a clip in its line (`SlotModel::line`, `sounder-model/src/line_repeat.rs`): `RepeatPlan` gives the step on the grid,
+  the passes and the rounds. A round is one start of the player: a loop that joins without a cut has one round for all its passes, each
+  other clip has one round for each pass. The lane (`sounder-engine/src/session/rounds.rs`) starts the player again at each round and
+  at each pass of the line, `SlotModel::timeline_clips` makes one clip for each round, and the window reads the play position and the
+  "×2" of a slot from the same plan. A change while the clip plays fades from the old sound to the new one in 20 ms.
+- A track can have hundreds of clips on the timeline, for example the repeats of a short sample. A clip that waits for its start or
+  has ended takes a short path with the same samples: one check for each part of a block
+  (`ClipPlayer::skip_silent_frames`, `sounder-engine/src/clip/waiting.rs`).
 - Read-ahead of tracks with latency (`TrackContext::ahead`) uses the new tempo after the
   next tempo change of the song or the grid.
 
@@ -2312,6 +2320,9 @@ the test program `sounder-plugin-host`.
   again. Before, all frames under the closing level used it up, also the zero crossings of a sound between the two levels, so Return had
   nearly no effect on a real sound. `migrate` sets `old_ranges` on each gate of an older file: it keeps the old hold time, with the same
   samples. There is no new field. A version 55 build cannot open a version 56 file.
+- Version 57 (phase 233) adds the repeats of a slot clip on the grid of its line (`line` in `SlotFile`: `Fill` or `Times`). `migrate`
+  changes nothing: a clip of an older file has none, so it plays one time or in a loop of its own length, with the same samples. A
+  version 56 build cannot open a version 57 file.
   - The paths of the sample zones in the state become relative as in the state that plays.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
@@ -2455,6 +2466,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/engine_link.rs` | Commands that wait for the engine, "Stop all sound" |
 | `src/controller/sections.rs` | Sections of the song: move, copy, delete |
 | `src/controller/shapes.rs` | Automation shapes, scale and stretch of automation points |
+| `src/gui/session/repeat.rs` | The repeat button of a slot and the choices of the menu "Loop" |
 | `src/gui/arrangement/section_bar.rs` | The section bar above the ruler |
 | `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
@@ -2520,6 +2532,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
 | `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |
 | `src/controller/lines.rs` | The length of a line and of a slot clip, whole bars for warped loops |
+| `src/controller/clip_repeat.rs` | How often the clips of the slots play in their lines |
 | `src/controller/arrange_lines.rs` | The lines in order, a part of the grid into the arrangement, a section into the grid |
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |

@@ -170,7 +170,7 @@ project. Thus Sounder loads the demo project (see "At start" in
   and 12. The chord clip is also on the timeline, from bar 9.
 - Three scenes in the Session view: "Intro", "Groove" and "Full". The clip
   slots have the same files as the arrangement. Loops repeat until a stop,
-  vocals play one time.
+  vocals play one time after a launch.
 - Automation: the filter hats fade in over bars 1 and 2 (a Volume lane).
   The cutoff of the chord synth opens and closes from bar 9 to bar 17
   (a "Synth: Cutoff" lane). The chord clip in the scene "Full" has a clip
@@ -1226,6 +1226,7 @@ and "Empty" in an empty slot. A slot of a group has no text: a group has no clip
 | Launch area (left, ▷ ◌ ▶ ■ ●) | Click: launch the clip. Click a clip that plays: it stops at the next grid step. Click a clip that waits: the launch is canceled. (See the launch modes for clips with another mode.) |
 | Clip name (right)     | Click: select the slot (white frame). Double-click: open the clip editor. Drag to another slot: move the clip. Ctrl+drag: copy the clip. Right-click: the slot menu. |
 | Length ("4 bars")     | The length of the clip. "2 bars ×2": the clip is shorter than its line and plays two times in it. "2 bars, once": the clip does not loop. |
+| Repeat button (right end of the second line) | A ring: the clip repeats. An arrow to a line: it plays one time. "×3": it plays 3 times in the line. Click: change between "repeats" and "one time". See [Repeat a clip in its line](#repeat-a-clip-in-its-line). |
 | Thin line (lower edge) | The part of the clip that is over, while it plays. |
 
 The button of an empty slot shows under the pointer and in the selected slot. A click on the
@@ -1253,7 +1254,7 @@ The menu of a full slot:
 | Edit | Open the clip editor. |
 | ● Overdub (MIDI) | Record more notes into this clip while it plays. |
 | Length | 1 to 32 bars. A MIDI clip keeps the notes after a new end. An audio clip changes its speed with warp. |
-| Loop | Off: the clip plays one time. |
+| Loop | How often the clip plays (see [Repeat a clip in its line](#repeat-a-clip-in-its-line)). |
 | Rename…, Color | The name and the color of the clip. |
 | Copy, Paste | The clipboard of the slots. |
 | Duplicate to line N | Put a copy into the next line that has a free slot there. The text names the line. "Duplicate to new line N" adds a line at the end. It replaces no clip and moves no line. |
@@ -1312,6 +1313,35 @@ Launch modes:
 New clips have the mode "Toggle": from the window, a recording, a file, the console
 or an AI agent. The clips of older projects, templates and demo songs keep the mode that they
 have ("Trigger" in most of them). A copy of a clip keeps its mode.
+
+### Repeat a clip in its line
+
+A new audio clip in a slot repeats until its line ends, and starts again with each pass of the line. This is
+the same for a file from the browser or the file manager, "Load another file…" and a clip from the Arrangement that
+plays one time.
+
+To change it, click the small button at the right end of the slot, or use "Loop" in the slot menu:
+
+| Choice | The clip plays |
+|--------|----------------|
+| Fill the line | Again and again to the end of the line, in each pass of the line. |
+| One time after a launch | One time. Then it is silent, also when the line plays on in a loop. |
+| Own length, until a stop | Again and again without silence. The line has no effect. This is the loop of older projects and of MIDI clips. |
+| ×1 to ×16 | This many times from the start of the line, then silence to the line end. The next pass of the line plays them again. |
+
+- The button changes between "repeats" and "one time". An audio clip then fills its line, a MIDI clip gets its own length.
+- When the slot is one of more selected slots, the button and the menu change all of them. One Ctrl+Z takes all back.
+- The repeats stay on the grid of the line. A clip of whole beats repeats with its length. A shorter or longer
+  clip starts again on the next beat that divides the bar (1, 2 or 4 beats in 4/4), and a clip longer than a bar on the next bar. Between
+  the repeats is silence. Thus a sample of 1.3 bars starts on bars 1 and 3, and it never moves against the drums.
+- The end of the line cuts the last repeat. When a clip is longer than a line with a fixed length, it keeps all
+  its bars while the line plays alone.
+- A clip with a long fade plays its fade in each repeat.
+- A change while the clip plays has no click. "One time" lets the repeat that plays go to its end. A clip that
+  ended plays again after the next launch.
+- "In order", "Make song", "To the arrangement" and the export give the same result as the grid. On the timeline, a clip
+  with silence between its repeats becomes one clip for each repeat.
+- The clips of older projects play as before, until you change them.
 
 ### Select slots with the mouse
 
@@ -1455,7 +1485,7 @@ drop it on the timeline. A line starts on the nearest bar line.
 - The copies replace the clips in their range. A line clears its range on all tracks, because a
   track with an empty slot is silent in the line. One Ctrl+Z takes all back.
 - The arrangement sounds like the grid: a short loop repeats to the end of its line, and a loop
-  that does not fit is cut there. A clip that plays one time plays one time.
+  that does not fit is cut there. A clip that plays one time plays one time in each pass of the line.
 - All values go along: notes, steps, controllers, envelopes, gain, transpose, reverse, warp,
   color and name. The launch settings of a slot (mode, grid, legato, velocity, follow action) have
   no function on the timeline.
@@ -1581,9 +1611,9 @@ into the song.
   their end.
 - A stop of the transport stops all session clips and cancels the queued
   launches.
-- A looped slot clip repeats until a stop. A slot clip that is not looped
-  plays one time.
-- Drop an audio file on a clip slot to load it into the slot (looped).
+- A slot clip repeats in its line, or it plays one time (see
+  [Repeat a clip in its line](#repeat-a-clip-in-its-line)).
+- Drop an audio file on a clip slot to load it into the slot. It fills its line.
 - Drop a clip from the Arrangement view on a slot to put a copy into the
   slot: drag the clip, hold the pointer on the "Session" tab for 0.4 s, then
   drop the clip on the slot. A full slot gets the copy in place of its clip.
@@ -7570,9 +7600,9 @@ Session. `<SCENE>` is a scene number from 1:
 | `dupslot <TRACK> <SCENE>`        | Put a copy of a slot clip into the next free slot under it. |
 | `moveslot <TRACK> <SCENE> <TRACK> <SCENE> [copy]` | Move (or copy) a clip to another slot.          |
 | `learnscene <SCENE>\|selected\|up\|down` | Connect the next MIDI button to a scene launch or the scene selection. |
-| `loadslot <TRACK> <SCENE> <PATH>` | Load an audio file into a clip slot (looped). The path can have spaces. |
+| `loadslot <TRACK> <SCENE> <PATH>` | Load an audio file into a clip slot. It fills its line. The path can have spaces. |
 | `slotmode <TRACK> <SCENE> <MODE>` | Set the launch mode: `trigger`, `gate`, `toggle` or `repeat`. |
-| `slotloop <TRACK> <SCENE> on\|off` | Repeat the slot clip until a stop, or play it one time.  |
+| `slotloop <TRACK> <SCENE> on\|off\|fill\|free\|<N>` | `on`: repeat the slot clip (an audio clip fills its line). `off`: play it one time. `fill`: to the line end. `free`: with its own length, until a stop. `<N>`: this many times in each pass of the line. |
 
 Mixer. `<CHANNEL>` is a track number (`2`), a return track (`r1`) or `master`:
 

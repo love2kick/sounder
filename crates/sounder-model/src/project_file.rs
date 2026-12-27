@@ -197,6 +197,7 @@ use sounder_core::buffer::AudioBuffer;
 use crate::automation::{AutomationLane, AutomationTarget};
 use crate::clip::{ClipModel, ClipParams, ClipSource};
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
+use crate::line_repeat::LineRepeat;
 use crate::mapping::{KeyMapping, LearnTarget, MidiMapping};
 use crate::midi::{
     InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SampleWarp, SampleZone,
@@ -228,6 +229,8 @@ mod version_54;
 mod version_55;
 #[cfg(test)]
 mod version_56;
+#[cfg(test)]
+mod version_57;
 
 /// The file name extension of a project file.
 pub const PROJECT_EXTENSION: &str = "sounder";
@@ -236,7 +239,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 56;
+pub const FORMAT_VERSION: u32 = 57;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -384,6 +387,9 @@ pub struct SlotFile {
     /// The launch settings (version 3 and later).
     #[serde(default, skip_serializing_if = "is_default_launch")]
     pub launch: ClipLaunch,
+    /// The repeats of the clip on the grid of its line (version 57 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<LineRepeat>,
     /// The color index, or `None` for the color of the track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u8>,
@@ -708,6 +714,7 @@ impl ProjectFile {
                             mode: slot.mode,
                             envelopes: slot.envelopes.clone(),
                             launch: slot.launch,
+                            line: slot.line,
                             color: slot.color,
                             content,
                             warp: slot.clip.audio().and_then(|a| a.warp),
@@ -944,6 +951,7 @@ impl ProjectFile {
                                 mode: slot.mode,
                                 envelopes: slot.envelopes,
                                 launch: slot.launch,
+                                line: slot.line,
                                 color: slot.color,
                             }
                         })
@@ -1673,6 +1681,7 @@ mod tests {
         }
         let slot = SlotModel {
             color: None,
+            line: None,
             name: "loop".into(),
             file: Some(PathBuf::from("/elsewhere/loop.wav")),
             clip: SlotClip::Audio(audio_clip(500, 0.0).into()),

@@ -10,6 +10,7 @@ pub mod compare;
 pub mod device;
 pub mod generate;
 pub mod history;
+pub mod line_repeat;
 pub mod lines;
 pub mod mapping;
 pub mod midi;
@@ -36,6 +37,7 @@ pub use automation::{
 pub use clip::{ClipModel, ClipParams, ClipSource, DEFAULT_FADE_SECONDS};
 pub use device::{DeviceId, DeviceKind, DeviceModel, ModulationTarget, ModulatorMark};
 pub use history::{History, HistoryMark, MAX_STEPS as MAX_UNDO_STEPS};
+pub use line_repeat::{ClipRepeat, LineGrid, LineRepeat, MAX_CLIP_REPEATS, RepeatPlan, Round};
 pub use lines::{LINE_NAMES, LinePlace, free_name};
 pub use mapping::{KeyMapping, LearnTarget, MidiMapping};
 pub use midi::{

@@ -23,8 +23,8 @@ use sounder_engine::{
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_io::import::ImportedAudio;
 use sounder_model::{
-    AudioTimelineClip, AutomationTarget, ClipModel, DeviceModel, History, Project, SlotClip,
-    SlotModel, SlotState, TimelineClip, TimelineContent, TransportValues,
+    AudioTimelineClip, AutomationTarget, ClipModel, ClipRepeat, DeviceModel, History, Project,
+    SlotClip, SlotModel, SlotState, TimelineClip, TimelineContent, TransportValues,
 };
 use sounder_plugin::{Catalog, PluginHost};
 
@@ -43,6 +43,7 @@ mod automation_groups;
 mod band_solo;
 mod browser;
 pub mod chain_patch;
+mod clip_repeat;
 mod clipboard;
 mod clips;
 pub mod compare;
@@ -1431,7 +1432,7 @@ impl Controller {
     /// Start the import of an audio file into a clip slot.
     ///
     /// The clip goes into the slot when the import is complete. A looped clip
-    /// repeats until a stop. A clip that is not looped plays one time.
+    /// fills its line ([`ClipRepeat::Fill`]). A clip that is not looped plays one time.
     ///
     /// # Errors
     ///
@@ -1488,24 +1489,6 @@ impl Controller {
         self.checkpoint("Launch mode", None);
         self.slot_mut(track, scene)?.mode = mode;
         self.send(Command::SetSlotMode(track, scene, mode));
-        Ok(())
-    }
-
-    /// Set if the clip of a slot repeats until a stop.
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if the slot is empty or does not exist.
-    pub fn set_slot_looped(
-        &mut self,
-        track: TrackId,
-        scene: usize,
-        looped: bool,
-    ) -> Result<(), String> {
-        self.slot_mut(track, scene)?;
-        self.checkpoint("Slot loop", None);
-        self.slot_mut(track, scene)?.clip.set_looped(looped);
-        self.rebuild_graph();
         Ok(())
     }
 
@@ -2118,8 +2101,11 @@ impl Controller {
                     let bpm = lines::whole_bar_tempo(&slot_clip, bpm, self.line_bar_ticks(scene));
                     (slot_clip.warp, slot_clip.warp_mode) = (Some(bpm), mode);
                 }
-                let slot =
+                let mut slot =
                     SlotModel::new(slot_name, Some(path.clone()), SlotClip::Audio(slot_clip));
+                if looped {
+                    slot.set_repeat(ClipRepeat::Fill);
+                }
                 self.checkpoint("Load into slot", None);
                 let _ = self.project.set_slot(track, scene, Some(slot));
                 if warp.is_some() {

@@ -215,7 +215,8 @@ impl Controller {
             }
             self.play_source.cells.insert(track, scene);
         } else if let Some((old, scene)) = old.and_then(|old| Some((old, old.playing?))) {
-            let loops = (self.project.slot(track, scene)).is_none_or(|slot| slot.clip.looped());
+            let loops =
+                (self.project.slot(track, scene)).is_none_or(sounder_model::SlotModel::plays_on);
             if loops || old.queued == Some(Queued::Stop) {
                 self.play_source.leaving.push(track);
             }

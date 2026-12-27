@@ -10,8 +10,8 @@ use std::sync::Arc;
 use sounder_core::time::TimeSignature;
 use sounder_engine::{Command, FULL_VELOCITY, Queued, SceneStatus, TrackId};
 use sounder_model::{
-    AudioTimelineClip, AutomationLane, AutomationTarget, ClipId, ClipLaunch, FollowAction, Project,
-    SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel, free_name,
+    AudioTimelineClip, AutomationLane, AutomationTarget, ClipId, ClipLaunch, ClipRepeat,
+    FollowAction, Project, SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel, free_name,
 };
 
 use super::{Controller, NoticeKind};
@@ -706,6 +706,10 @@ impl Controller {
         let mut slot = SlotModel::new(clip.name.clone(), clip.file.clone(), content);
         slot.color = clip.color;
         slot.envelopes = clip.envelopes.clone();
+        // The line plays in a loop: a sample that was a part of the song repeats with it.
+        if slot.clip.audio().is_some() && slot.repeat() == ClipRepeat::Once {
+            slot.set_repeat(ClipRepeat::Fill);
+        }
         let slot = self.fitted_slot(slot, track)?;
         self.checkpoint("Copy from the arrangement", None);
         let _ = self.project.set_slot(track, scene, Some(slot));

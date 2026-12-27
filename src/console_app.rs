@@ -14,7 +14,7 @@ use crate::audio_edit::SliceMode;
 use crate::browser;
 use crate::candidates::MAX_CANDIDATES;
 use crate::console::{
-    self, ConsoleCommand, EditCommand, PortChoice, SceneChoice, SliceSpec, SongCommand,
+    self, ConsoleCommand, EditCommand, PortChoice, SceneChoice, SliceSpec, SlotLoop, SongCommand,
 };
 use crate::controller::{
     self, ArrangeError, Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind, Place,
@@ -457,8 +457,11 @@ pub fn execute(controller: &mut Controller, command: ConsoleCommand) -> Result<(
         ConsoleCommand::SlotMode(track, scene, mode) => {
             controller.set_slot_mode(track, scene, mode)
         }
-        ConsoleCommand::SlotLoop(track, scene, looped) => {
-            controller.set_slot_looped(track, scene, looped)
+        ConsoleCommand::SlotLoop(track, scene, SlotLoop::On) => {
+            controller.set_slot_looped(track, scene, true)
+        }
+        ConsoleCommand::SlotLoop(track, scene, SlotLoop::Set(repeat)) => {
+            controller.set_slots_repeat(&[(track, scene)], repeat)
         }
         ConsoleCommand::Clips => {
             views::print_clips(controller.project(), controller.settings());

@@ -21,9 +21,9 @@ use sounder_engine::{
     compile,
 };
 use sounder_model::{
-    AudioTimelineClip, AutomationLane, AutomationPoint, AutomationTarget, ClipModel, ClipTempo,
-    Envelope, FollowAction, FollowKind, InstrumentModel, MidiClip, Note, Project, SlotClip,
-    SlotModel, Stretched,
+    AudioTimelineClip, AutomationLane, AutomationPoint, AutomationTarget, ClipModel, ClipRepeat,
+    ClipTempo, Envelope, FollowAction, FollowKind, InstrumentModel, MidiClip, Note, Project,
+    SlotClip, SlotModel, Stretched,
 };
 
 /// Each block of these tests runs without an allocation (in debug builds).
@@ -236,6 +236,59 @@ fn the_arrangement_of_the_lines_sounds_like_the_lines_in_order() {
         p.set_slot(a, 3, Some(audio(1_000.0, 0.75, true))).unwrap();
         p.scene_mut(3).unwrap().bars = Some(1);
         same_sound(&p, BAR * 8, &format!("latency {lookahead}"));
+    }
+}
+
+/// Phase 233: the repeats on the grid of the line sound the same in the grid, in order and in the
+/// arrangement: audio without whole beats, a long fade, a warped loop that does not fit, a cut at
+/// the line end, a clip that is longer than its line, and MIDI. The line alone gives the same too.
+#[test]
+fn the_repeats_in_a_line_sound_the_same_in_the_arrangement() {
+    let repeated = |mut slot: SlotModel, repeat: ClipRepeat| {
+        slot.set_repeat(repeat);
+        slot
+    };
+    let mut faded = audio(300.0, 1.0, false);
+    if let SlotClip::Audio(clip) = &mut faded.clip {
+        clip.clip.params.fade_out = 24_000;
+    }
+    let mut reverse = audio(700.0, 1.01, false);
+    if let SlotClip::Audio(clip) = &mut reverse.clip {
+        clip.clip.params.reverse = true;
+    }
+    let mut warped = sine(440.0, 72_000, false);
+    warped.warp = Some(120.0);
+    let warped = slot(SlotClip::Audio(warped));
+    let (fill, times) = (ClipRepeat::Fill, ClipRepeat::Times);
+    let cases = [
+        ("a one-shot", audio(500.0, 0.07, false), fill),
+        ("an odd length", audio(500.0, 1.3, false), fill),
+        ("an odd length, 2 times", audio(500.0, 0.3, false), times(2)),
+        ("a long fade", faded, fill),
+        ("too long, backwards", reverse, fill),
+        ("a warped loop of 3 beats", warped.clone(), fill),
+        ("a warped loop of 3 beats, 2 times", warped, times(2)),
+        ("longer than its line", audio(500.0, 4.6, false), fill),
+        ("MIDI", midi(60, 3, true), fill),
+        ("MIDI, 2 times", midi(60, 3, true), times(2)),
+    ];
+    for lookahead in [0, 480] {
+        for (what, clip, repeat) in cases.clone() {
+            let (mut p, [a, m]) = project(&[(None, 2), (None, 1)], lookahead);
+            let track = if clip.clip.midi().is_some() { m } else { a };
+            p.set_slot(track, 0, Some(repeated(clip, repeat))).unwrap();
+            p.set_slot(a, 1, Some(audio(900.0, 1.0, true))).unwrap();
+            p.scene_mut(0).unwrap().bars = Some(4);
+            let what = format!("{what}, latency {lookahead}");
+            same_sound(&p, BAR * 10, &what);
+            if what.starts_with("longer") {
+                // Alone, the clip keeps its length.
+                continue;
+            }
+            let [alone, order] = [Command::LaunchScene(0, 127), Command::PlayLines(Some(0))]
+                .map(|command| Rig::new(&p).act(command, BAR * 8 - BLOCK * 4));
+            assert!(alone == order, "{what}: the line alone");
+        }
     }
 }
 

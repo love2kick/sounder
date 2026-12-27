@@ -76,6 +76,7 @@ fn drum_track(project: &mut Project, song: Arc<MidiClip>, lines: &[Arc<MidiClip>
             mode: LaunchMode::Trigger,
             envelopes: Vec::new(),
             launch: ClipLaunch::default(),
+            line: None,
         };
         project.set_slot(track, line, Some(slot)).unwrap();
     }

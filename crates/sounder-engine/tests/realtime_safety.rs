@@ -256,6 +256,7 @@ fn session_slot(mode: LaunchMode, looped: bool) -> SlotModel {
         mode,
         envelopes: Vec::new(),
         launch: sounder_model::ClipLaunch::default(),
+        line: None,
     }
 }
 
@@ -581,6 +582,7 @@ fn midi_project() -> Project {
             mode: LaunchMode::Trigger,
             envelopes: Vec::new(),
             launch: sounder_model::ClipLaunch::default(),
+            line: None,
         };
         project
             .set_slot(track, 0, Some(slot))

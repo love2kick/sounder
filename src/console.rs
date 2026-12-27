@@ -13,8 +13,8 @@ use sounder_engine::{
     Quantization, ReturnId, TrackId,
 };
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ClipId, ExternalInput, FollowAction, FollowKind,
-    GrooveAmounts, LearnTarget, Monitor, RackOwner, WarpMode,
+    AutomationOwner, AutomationTarget, ClipId, ClipRepeat, ExternalInput, FollowAction, FollowKind,
+    GrooveAmounts, LearnTarget, MAX_CLIP_REPEATS, Monitor, RackOwner, WarpMode,
 };
 
 use crate::controller::{
@@ -239,9 +239,11 @@ Session (SCENE is a scene number from 1):
   moveslot <TRACK> <SCENE> <TRACK> <SCENE> [copy]  Move (or copy) a clip to another slot.
   learnscene <SCENE>|selected|up|down  Connect the next MIDI button to a scene launch or
                       to the scene selection.
-  loadslot <TRACK> <SCENE> <PATH>  Load an audio file into a clip slot (looped).
+  loadslot <TRACK> <SCENE> <PATH>  Load an audio file into a clip slot. It fills its line.
   slotmode <TRACK> <SCENE> <MODE>  Set the launch mode: trigger, gate, toggle or repeat.
-  slotloop <TRACK> <SCENE> on|off  Repeat the slot clip until a stop, or play it one time.
+  slotloop <TRACK> <SCENE> on|off|fill|free|<N>  Repeat the slot clip, or play it one time (off).
+                                   fill: to the line end. free: with its own length, until a
+                                   stop. <N>: this many times in each pass of the line.
 Mixer (CHANNEL is a track number, a return track such as `r1`, or `master`):
   mixer               Show the mixer: volume, pan, mute, solo and sends.
   meters              Show the peak and RMS levels of all channels.
@@ -872,7 +874,7 @@ pub enum ConsoleCommand {
     /// Set the launch mode of a clip slot (track, scene index).
     SlotMode(TrackId, usize, LaunchMode),
     /// Set if a slot clip repeats (track, scene index).
-    SlotLoop(TrackId, usize, bool),
+    SlotLoop(TrackId, usize, SlotLoop),
     /// Add a MIDI track with an instrument, or without one (`None`).
     MidiTrack(Option<InstrumentKind>, Option<TrackId>),
     /// Replace the instrument of a MIDI track, or remove it (`None`).
@@ -2057,7 +2059,7 @@ pub fn parse(line: &str) -> Result<Option<ConsoleCommand>, String> {
         ("slotloop", [track, scene, state]) => ConsoleCommand::SlotLoop(
             parse_track(track)?,
             parse_scene(scene)?,
-            parse_on_off(state)?,
+            parse_slot_loop(state)?,
         ),
         ("miditrack", [kind, after @ ..]) => {
             ConsoleCommand::MidiTrack(parse_instrument(kind)?, parse_after(after)?)
@@ -2607,6 +2609,30 @@ fn parse_channel(value: &str) -> Result<u8, String> {
         .filter(|c| (1..=16).contains(c))
         .map(|c| c - 1)
         .ok_or_else(|| format!("`{value}` is not a MIDI channel from 1 to 16."))
+}
+
+/// The value of the command `slotloop`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotLoop {
+    /// Repeat the clip in its usual way.
+    On,
+    /// Set how often the clip plays.
+    Set(ClipRepeat),
+}
+
+fn parse_slot_loop(value: &str) -> Result<SlotLoop, String> {
+    Ok(SlotLoop::Set(match value {
+        "on" => return Ok(SlotLoop::On),
+        "off" => ClipRepeat::Once,
+        "fill" => ClipRepeat::Fill,
+        "free" => ClipRepeat::Loop,
+        times => (times.parse().ok())
+            .filter(|times| (1..=MAX_CLIP_REPEATS).contains(times))
+            .map(ClipRepeat::Times)
+            .ok_or_else(|| {
+                format!("Type on, off, fill, free or 1 to {MAX_CLIP_REPEATS}, not `{value}`.")
+            })?,
+    }))
 }
 
 fn parse_on_off(value: &str) -> Result<bool, String> {
@@ -4305,8 +4331,21 @@ mod tests {
         );
         assert_eq!(
             parse("slotloop 1 2 off"),
-            Ok(Some(C::SlotLoop(TrackId(1), 1, false)))
+            Ok(Some(C::SlotLoop(
+                TrackId(1),
+                1,
+                SlotLoop::Set(ClipRepeat::Once)
+            )))
         );
+        let value = |text: &str| match parse(&format!("slotloop 1 2 {text}")) {
+            Ok(Some(C::SlotLoop(_, _, value))) => Some(value),
+            _ => None,
+        };
+        assert_eq!(value("on"), Some(SlotLoop::On));
+        assert_eq!(value("fill"), Some(SlotLoop::Set(ClipRepeat::Fill)));
+        assert_eq!(value("free"), Some(SlotLoop::Set(ClipRepeat::Loop)));
+        assert_eq!(value("3"), Some(SlotLoop::Set(ClipRepeat::Times(3))));
+        assert_eq!((value("0"), value("65"), value("x")), (None, None, None));
         assert!(parse("scene 0").is_err());
         assert!(parse("quant 3").is_err());
         assert!(parse("slotmode 1 1 hold").is_err());

@@ -234,16 +234,15 @@ impl Controller {
                     return None;
                 }
                 let slot = self.project.slot(track, scene)?;
+                let elapsed = position - lane.since;
+                if let Some(plan) = slot.repeat_plan(self.play_tempo(), &self.line_grid(scene)) {
+                    return plan.position(elapsed);
+                }
                 let (length, loop_start) = match &slot.clip {
                     SlotClip::Midi(midi) => (midi.length(), midi.loop_start()),
                     SlotClip::Audio(audio) => (audio.content_ticks(self.play_tempo()), 0.0),
                 };
-                content_tick(
-                    position - lane.since,
-                    length,
-                    loop_start,
-                    slot.clip.looped(),
-                )
+                content_tick(elapsed, length, loop_start, slot.clip.looped())
             }
             ClipRef::Timeline(id) => {
                 let (track, timeline) = self.project.clip(id)?;

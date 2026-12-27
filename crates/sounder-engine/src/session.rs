@@ -47,6 +47,9 @@ use sounder_model::{
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::midi::NoteBuffer;
 use crate::midi_player::MidiPlayer;
+use rounds::Rounds;
+
+mod rounds;
 
 /// The tolerance in ticks for float errors in grid positions.
 pub(crate) const GRID_EPSILON: f64 = 1e-6;
@@ -378,6 +381,8 @@ struct SlotNode {
     /// Tells if the clip starts again at each pass of its line in the order
     /// mode: it is no loop that fits into the line.
     restarts: bool,
+    /// The repeats on the grid of the line.
+    rounds: Rounds,
 }
 
 /// The session clips of one track.
@@ -467,6 +472,7 @@ impl SessionLane {
                     state: VoiceState::Idle,
                     gain: 1.0,
                     restarts: false,
+                    rounds: Rounds::new(slot.line, slot.clip.can_join()),
                 })
             })
             .collect();
@@ -571,7 +577,7 @@ impl SessionLane {
     /// Tell if the clip in the slot repeats.
     pub(crate) fn loops(&self, slot: usize) -> bool {
         let node = self.slots.get(slot).and_then(Option::as_ref);
-        node.is_some_and(|n| n.player.length(self.samples_per_tick).1)
+        node.is_some_and(|n| n.rounds.repeat.is_some() || n.player.length(self.samples_per_tick).1)
     }
 
     /// Keep a finished recording for the next report.
@@ -587,7 +593,8 @@ impl SessionLane {
     /// Give the slot that plays and the position in its content in ticks, or `None`.
     ///
     /// The position counts from the launch. A looped clip starts again at its
-    /// content length. The clip envelopes of the slot use this position.
+    /// content length. The clip envelopes of the slot use this position. There is
+    /// none in the silence between two repeats on the grid of the line.
     pub(crate) fn playing_phase(
         &self,
         position: f64,
@@ -599,7 +606,7 @@ impl SessionLane {
         if node.state != VoiceState::Playing || elapsed < 0.0 {
             return None;
         }
-        Some((slot, node.player.phase(elapsed, samples_per_tick)))
+        Some((slot, node.position(elapsed, samples_per_tick)?))
     }
 
     /// Give the content length of a slot clip in ticks at `samples_per_tick`, or `None` for an empty slot.
@@ -736,6 +743,8 @@ impl SessionLane {
                     kept_notes &= node.player.take_play_state_from(&old_node.player);
                     node.state = old_node.state;
                     node.gain = old_node.gain;
+                    let elapsed = old.position - old.since;
+                    node.follow_rounds(old_node, old.since, elapsed, old.samples_per_tick);
                 }
                 None => {
                     if let SlotPlayer::Midi(player) = &old_node.player {
@@ -941,16 +950,6 @@ impl SessionLane {
         self.dirty = true;
     }
 
-    /// Set for each slot if its clip starts again at each pass of its line.
-    /// Slots without a value do not change.
-    pub(crate) fn set_restarts(&mut self, restarts: impl Iterator<Item = bool>) {
-        for (slot, restarts) in self.slots.iter_mut().zip(restarts) {
-            if let Some(node) = slot {
-                node.restarts = restarts;
-            }
-        }
-    }
-
     /// Follow the order mode of the lines. The follow actions rest in it.
     pub(crate) fn set_in_order(&mut self, on: bool) {
         self.in_order = on;
@@ -1124,6 +1123,7 @@ impl SessionLane {
             self.update_recording(transport);
             self.update_follow(transport, grid);
             self.update_pending(transport, (grid, origin), signature);
+            self.update_rounds(transport);
         }
     }
 
@@ -1144,7 +1144,7 @@ impl SessionLane {
             out.1 += right;
             let ended = match node.state {
                 VoiceState::Releasing => node.player.is_silent(),
-                _ => node.player.has_ended(transport),
+                _ => node.rounds.repeat.is_none() && node.player.has_ended(transport),
             };
             if ended {
                 node.state = VoiceState::Idle;
@@ -1429,7 +1429,7 @@ impl SessionLane {
             tick
         };
         node.gain = node.launch.velocity_gain(launch.velocity);
-        node.player.launch(start, node.gain);
+        node.launch_clip(start, tick - start, samples_per_tick);
         node.state = VoiceState::Playing;
         self.follow_at = node.launch.follow.filter(|_| !in_order).and_then(|follow| {
             let time = if follow.linked {
@@ -1559,6 +1559,7 @@ mod tests {
             mode,
             envelopes: Vec::new(),
             launch: ClipLaunch::default(),
+            line: None,
         }
     }
 
@@ -1584,6 +1585,7 @@ mod tests {
             mode: LaunchMode::Trigger,
             envelopes: Vec::new(),
             launch: ClipLaunch::default(),
+            line: None,
         }
     }
 
