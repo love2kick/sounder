@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.phaser",
+    name: "Hollow flanger",
+    state: Some("TW9kZSA9IDEKU2hhcGUgPSAxClJhdGUgPSAwLjE1CkNlbnRlciA9IDQwMApGZWVkYmFjayA9IC0wLjYK"),
+)

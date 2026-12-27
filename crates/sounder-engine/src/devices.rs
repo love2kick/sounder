@@ -228,6 +228,7 @@ fn create_device(
 ) -> Box<dyn Device> {
     let rate = sample_rate as f32;
     let params = &model.params;
+    let is_old = model.old_ranges;
     match model.kind {
         DeviceKind::Plugin => plugins.effect(model, sample_rate),
         // A rack without chains: the input passes.
@@ -251,9 +252,9 @@ fn create_device(
         DeviceKind::Distortion => Box::new(Distortion::new(rate, params)),
         DeviceKind::Redux => Box::new(Redux::new(rate, params)),
         DeviceKind::AutoFilter => Box::new(AutoFilter::new(rate, params)),
-        DeviceKind::AutoPan => Box::new(AutoPan::new(rate, params)),
-        DeviceKind::Chorus => Box::new(Ensemble::new(rate, params)),
-        DeviceKind::Phaser => Box::new(Phaser::new(rate, params)),
+        DeviceKind::AutoPan => Box::new(AutoPan::new(rate, params).keep_jumps(is_old)),
+        DeviceKind::Chorus => Box::new(Ensemble::new(rate, params).keep_jumps(is_old)),
+        DeviceKind::Phaser => Box::new(Phaser::new(rate, params).keep_jumps(is_old)),
         DeviceKind::BeatRepeat => Box::new(BeatRepeat::new(rate, params)),
         DeviceKind::TimeShaper => Box::new(TimeShaper::new(rate, params)),
         DeviceKind::GrainDelay => Box::new(GrainDelay::new(rate, params)),

@@ -132,6 +132,9 @@ mod tests {
             DeviceKind::Redux,
             DeviceKind::Filter,
             DeviceKind::AutoFilter,
+            DeviceKind::Chorus,
+            DeviceKind::Phaser,
+            DeviceKind::AutoPan,
         ] {
             let (mut c, id) = with(kind);
             let infos = sounder_engine::device_params(kind);

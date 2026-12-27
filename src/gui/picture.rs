@@ -7,7 +7,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use sounder_engine::DeviceId;
-use sounder_ui::graphs::FrequencyAxes;
+use sounder_ui::graphs::{FrequencyAxes, MAX_HZ, MIN_HZ};
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
 
 use super::theme::Palette;
@@ -19,6 +19,15 @@ const REACH: f32 = 2.0;
 
 /// The width of a live bar in points.
 pub const BAR: f32 = 4.0;
+
+/// The height of the bar of a range of frequencies in points, and the space over it.
+pub const RANGE_BAR: (f32, f32) = (4.0, 2.0);
+
+/// The part of a frequency under which a movement does not show.
+const STILL: f32 = 0.003;
+
+/// The space between two points of the curve of now in points.
+const NOW_STEP: f32 = 2.0;
 
 /// A handle on a picture.
 pub struct Spot {
@@ -116,6 +125,49 @@ impl FilterSpot {
         };
         (cutoff, resonance)
     }
+}
+
+/// Paint a thin curve for each side of a filter that moves: the left one is stronger. `now`
+/// has the frequency of each side, `still` the one without a movement, and
+/// `db` gives the gain for a frequency of the filter at a frequency of the picture. A side that is
+/// at its still place has no curve.
+pub fn paint_now(
+    ui: &Ui,
+    axes: &FrequencyAxes,
+    now: [f32; 2],
+    still: f32,
+    db: impl Fn(f32, f32) -> f32,
+) {
+    let is_far = |a: f32, b: f32| (a / b - 1.0).abs() > STILL;
+    let [left, right] = now;
+    let strong = ui.visuals().strong_text_color();
+    let rect = axes.rect;
+    let count = (rect.width() / NOW_STEP) as usize;
+    for (at, part, is_shown) in [
+        (right, 0.35, is_far(right, left)),
+        (left, 0.7, is_far(left, still) || is_far(right, left)),
+    ] {
+        if is_shown && at > 0.0 {
+            let line = (0..=count)
+                .map(|n| rect.left() + n as f32 * NOW_STEP)
+                .map(|x| pos2(x, axes.y(db(at, axes.hz(x)))));
+            let stroke = Stroke::new(1.0, strong.gamma_multiply(part));
+            ui.painter_at(rect).add(Shape::line(line.collect(), stroke));
+        }
+    }
+}
+
+/// Paint a bar from one frequency to another one, `foot` points over the bottom: how far
+/// something moves a filter.
+pub fn paint_range(ui: &Ui, axes: &FrequencyAxes, foot: f32, [from, to]: [f32; 2], color: Color32) {
+    if from == to {
+        return;
+    }
+    let x = |hz: f32| axes.x(hz.clamp(MIN_HZ, MAX_HZ));
+    let bottom = axes.rect.bottom() - 1.0 - foot;
+    let bar = Rect::from_min_max(pos2(x(from), bottom - RANGE_BAR.0), pos2(x(to), bottom));
+    let painter = ui.painter_at(axes.rect);
+    painter.rect_filled(bar, 1.0, color.gamma_multiply(0.7));
 }
 
 /// The state of a line between two bands in this frame.

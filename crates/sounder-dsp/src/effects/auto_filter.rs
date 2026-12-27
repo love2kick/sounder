@@ -18,7 +18,7 @@ use crate::device::Device;
 use crate::filter::{SvfCoefficients, damping};
 use crate::lfo::{Lfo, LfoShape, SYNC_NAMES, sync_beats};
 use crate::param::{ParamInfo, Unit};
-use crate::trace::{FilterMove, TracePoint};
+use crate::trace::{Movement, TracePoint};
 use crate::transport::TransportInfo;
 
 /// The parameter index of the filter type.
@@ -97,7 +97,7 @@ pub struct AutoFilter {
     /// The frames until the next cutoff.
     countdown: u32,
     /// The state at the last cutoff.
-    now: FilterMove,
+    now: Movement,
     is_traced: bool,
 }
 
@@ -118,9 +118,9 @@ impl AutoFilter {
             attack: 0.0,
             release: 0.0,
             countdown: 0,
-            now: FilterMove {
+            now: Movement {
                 cutoff: [f32::NAN; 2],
-                ..FilterMove::NONE
+                ..Movement::NONE
             },
             is_traced: false,
         };
@@ -259,7 +259,7 @@ impl Device for AutoFilter {
         self.is_traced.then(|| TracePoint {
             seconds,
             level: level_db(self.envelope),
-            filter: FilterMove {
+            movement: Movement {
                 phase: self.lfo.phase(),
                 envelope: self.envelope.min(1.0),
                 ..self.now

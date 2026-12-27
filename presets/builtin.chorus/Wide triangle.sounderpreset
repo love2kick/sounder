@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chorus",
+    name: "Wide triangle",
+    state: Some("Vm9pY2VzID0gNApTaGFwZSA9IDEKUmF0ZSA9IDAuNApTcHJlYWQgPSAyCg=="),
+)

@@ -39,11 +39,16 @@ pub mod utility;
 pub mod vocoder;
 
 mod detector;
+pub mod drawn_shape;
 mod ducker;
 mod free_curve;
 mod line;
+pub mod side_lfo;
+mod swap;
 mod tone;
 
+#[cfg(test)]
+mod old_moves;
 #[cfg(test)]
 mod testing;
 

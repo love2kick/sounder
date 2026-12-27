@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chorus",
+    name: "Eight voices",
+    state: Some("Vm9pY2VzID0gOApSYXRlID0gMC41CkFtb3VudCA9IDAuNgpNaXggPSAwLjYK"),
+)

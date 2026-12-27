@@ -406,3 +406,56 @@ fn an_lfo_on_the_master_moves_the_master_volume() {
         );
     }
 }
+
+/// An auto pan, a chorus or a phaser with the mark of an old project keeps its old range and its
+/// jumps: a full movement up from the first shape is the seventh one, and not the drawn one.
+#[test]
+fn a_modulator_moves_an_old_lfo_effect_as_before() {
+    use sounder_dsp::effects::{auto_pan, ensemble, phaser};
+    let song = |kind: DeviceKind, values: &[(usize, f32)], target: Option<usize>, old: bool| {
+        let mut project = synth_with_lfo(0.0);
+        let mut params = defaults(sounder_engine::device_params(kind));
+        for (index, value) in values {
+            params[*index] = *value;
+        }
+        let id = project
+            .add_device(ChannelTarget::Master, kind, params)
+            .unwrap();
+        project.device_mut(id).unwrap().old_ranges = old;
+        let mut square = defaults(&lfo::PARAMS);
+        square[lfo::SHAPE] = 4.0;
+        square[lfo::RATE] = 3.0;
+        let lfo = project
+            .add_device(ChannelTarget::Master, DeviceKind::Lfo, square)
+            .unwrap();
+        if let Some(index) = target {
+            let target = AutomationTarget::Device(id, index);
+            project.set_modulation(lfo, target, Some(1.0)).unwrap();
+        }
+        render(&project)
+    };
+    // The drawn shape is silent here. The LFO never goes down from the first shape.
+    let silent = [
+        (auto_pan::POINT_COUNT, 1.0),
+        (auto_pan::FIRST_POINT + 1, 0.0),
+    ];
+    let last = |old: bool| {
+        let samples = song(DeviceKind::AutoPan, &silent, Some(auto_pan::SHAPE), old);
+        (samples.chunks(480))
+            .map(rms)
+            .filter(|level| *level < 1e-4)
+            .count()
+    };
+    let (old, new) = (last(true), last(false));
+    assert!(new > old + 100, "{new} {old}");
+    for (kind, index) in [
+        (DeviceKind::Chorus, ensemble::MODE),
+        (DeviceKind::Phaser, phaser::MODE),
+        (DeviceKind::Phaser, phaser::STAGES),
+    ] {
+        let play = |target, old| song(kind, &[], target, old);
+        assert_eq!(play(None, false), play(None, true));
+        // The fades of 10 ms are the difference.
+        assert_ne!(play(Some(index), false), play(Some(index), true));
+    }
+}

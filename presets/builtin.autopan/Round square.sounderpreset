@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autopan",
+    name: "Round square",
+    state: Some("U2hhcGUgPSA0ClN5bmMgPSA1CkFtb3VudCA9IDAuNwpTb2Z0ZW4gPSAwLjAzCg=="),
+)

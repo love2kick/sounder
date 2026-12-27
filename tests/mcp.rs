@@ -1200,6 +1200,20 @@ async fn an_agent_sets_the_tone_of_a_saturator_and_a_redux() {
     client.cancel().await.unwrap();
 }
 
+/// Set a parameter of a device by its name to a value text. Give the item of the new value.
+async fn set_by_name(client: &Client, device: &Value, name: &str, value: &str) -> String {
+    let find = async || {
+        let params = ok(client, "params_read", json!({ "device": device })).await;
+        let items = params.as_array().expect("a list");
+        let item = items.iter().find(|item| item["name"] == json!(name));
+        item.unwrap_or_else(|| panic!("no {name}")).clone()
+    };
+    let index = find().await["param"].to_string();
+    let set = json!({ "device": device, "param": index, "value": value });
+    ok(client, "param_set", set).await;
+    find().await.to_string()
+}
+
 /// An agent sets the new types, the slope and the drive of the two filters by their names and
 /// with the texts of the values.
 #[tokio::test]
@@ -1227,12 +1241,7 @@ async fn an_agent_sets_the_type_and_the_slope_of_the_filters() {
         ] {
             let before = loudness().await;
             for (name, value) in changes {
-                let params = ok(&client, "params_read", json!({ "device": device })).await;
-                let items = params.as_array().unwrap();
-                let item = items.iter().find(|item| item["name"] == json!(name));
-                let index = item.unwrap_or_else(|| panic!("no {name}"))["param"].to_string();
-                let set = json!({ "device": device, "param": index, "value": value });
-                ok(&client, "param_set", set).await;
+                set_by_name(&client, &device, name, value).await;
             }
             let after = loudness().await;
             assert!((after - before).abs() > 0.5, "{key}: {before} {after}");
@@ -1645,5 +1654,56 @@ async fn an_agent_puts_candidates_aside() {
     assert_eq!(list["items"].as_array().unwrap().len(), 2, "{list}");
     let empty = ok(&client, "candidates", json!({ "action": "clear" })).await;
     assert_eq!(empty["items"], json!([]), "{empty}");
+    client.cancel().await.unwrap();
+}
+
+/// An agent sets the new values of the chorus, the phaser and the auto pan by their names, also
+/// the points of the drawn shape.
+#[tokio::test]
+async fn an_agent_draws_the_shape_of_an_auto_pan() {
+    let home = home("lfo_effects");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes(&[(48, 0.0, 4.0)]) });
+    ok(&client, "notes_write", clip).await;
+    for (key, changes) in [
+        (
+            "effect:chorus",
+            &[("Voices", "8"), ("Shape", "Triangle"), ("Spread", "200 %")][..],
+        ),
+        ("effect:phaser", &[("Shape", "Square")]),
+    ] {
+        let add = json!({ "key": key, "track": track });
+        let added = ok(&client, "device_add", add).await;
+        for (name, value) in changes {
+            let device = &added["new_devices"][0]["device"];
+            let now = set_by_name(&client, device, name, value).await;
+            let number = value.trim_end_matches(" %");
+            assert!(now.contains(number), "{name}: {now}");
+        }
+    }
+    let loudness = async || {
+        let render = ok(&client, "render", json!({ "range": "1-1" })).await;
+        let level = &render["files"][0]["analysis"]["loudness_lufs"];
+        level.as_f64().unwrap_or_else(|| panic!("{render}"))
+    };
+    let before = loudness().await;
+    let add = json!({ "key": "effect:autopan", "track": track });
+    let added = ok(&client, "device_add", add).await;
+    // One point is a constant level of 25 %: -12 dB.
+    for (name, value) in [
+        ("Shape", "Drawn"),
+        ("Points", "1"),
+        ("Point 1 level", "25 %"),
+        ("Line", "Smooth"),
+        ("Soften", "10 ms"),
+    ] {
+        let device = &added["new_devices"][0]["device"];
+        set_by_name(&client, device, name, value).await;
+    }
+    let fall = before - loudness().await;
+    assert!((fall - 12.0).abs() < 1.5, "{fall}");
     client.cancel().await.unwrap();
 }

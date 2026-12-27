@@ -1072,6 +1072,10 @@ pub(crate) fn device_box(
         super::filter_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if super::lfo_panel::has_panel(device.kind) {
+        super::lfo_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if device.kind == sounder_engine::DeviceKind::Multiband {
         super::multiband_panel::show(ui, controller, device, false, actions);
         return;

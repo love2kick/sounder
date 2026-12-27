@@ -151,6 +151,11 @@
 //! 44. Filter and Auto filter: three more types (two combs and the vowels), and the slope and
 //!     the drive after the 4 and the 12 old values. The sound is the same by default. A device
 //!     whose type a modulator, a MIDI controller or a key moves keeps its old types (`old_ranges`).
+//! 45. Chorus-ensemble: the voices, the shape and the spread after the 7 old values.
+//!     Phaser-flanger: the shape of the LFO after the 9 old ones. Auto pan: the shape Drawn, and the
+//!     line, the soft edges and 16 points after the 6 old values. The sound is the same by default. A
+//!     device whose mode, stages or shape something moves (also an automation lane or a
+//!     macro) keeps its old jumps (`old_ranges`), and an auto pan its 7 shapes. The others fade.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -163,7 +168,7 @@ use sounder_core::buffer::AudioBuffer;
 
 use crate::automation::{AutomationLane, AutomationTarget};
 use crate::clip::{ClipModel, ClipParams, ClipSource};
-use crate::device::{DeviceKind, DeviceModel};
+use crate::device::{DeviceId, DeviceKind, DeviceModel};
 use crate::mapping::{KeyMapping, LearnTarget, MidiMapping};
 use crate::midi::{
     InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SampleWarp, SampleZone,
@@ -183,6 +188,8 @@ use crate::takes::TakeLane;
 use crate::timeline::{AudioTimelineClip, ClipId, TimelineClip, TimelineContent};
 use sounder_core::warp::{WarpMarker, WarpMode};
 
+mod old_jumps;
+
 /// The file name extension of a project file.
 pub const PROJECT_EXTENSION: &str = "sounder";
 
@@ -190,7 +197,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 44;
+pub const FORMAT_VERSION: u32 = 45;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1160,6 +1167,9 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
         keep_old_ranges(file, DeviceKind::Filter, &[FILTER_TYPE]);
         keep_old_ranges(file, DeviceKind::AutoFilter, &[FILTER_TYPE]);
     }
+    if file.version < 45 {
+        old_jumps::keep_old_jumps(file);
+    }
     file.version = FORMAT_VERSION;
     Ok(())
 }
@@ -1178,6 +1188,18 @@ const FILTER_TYPE: usize = 0;
 /// `indices`. All move a value as a part of its range, so the wider range of the
 /// new version would change the sound.
 fn keep_old_ranges(file: &mut ProjectFile, kind: DeviceKind, indices: &[usize]) {
+    let mut moved = controlled_parameters(file);
+    moved.retain(|(_, index)| indices.contains(index));
+    visit_file_devices(file, &mut |device| {
+        if device.kind == kind {
+            device.old_ranges = moved.iter().any(|(id, _)| *id == device.id);
+        }
+    });
+}
+
+/// Give the device parameters that a modulator, a MIDI controller or a mapped
+/// computer key moves.
+fn controlled_parameters(file: &mut ProjectFile) -> Vec<(DeviceId, usize)> {
     let mut moved = Vec::new();
     let controllers = file.midi_map.iter().map(|mapping| mapping.target);
     let keys = file.key_map.iter().map(|mapping| mapping.target);
@@ -1193,12 +1215,7 @@ fn keep_old_ranges(file: &mut ProjectFile, kind: DeviceKind, indices: &[usize]) 
             }
         }
     });
-    moved.retain(|(_, index)| indices.contains(index));
-    visit_file_devices(file, &mut |device| {
-        if device.kind == kind {
-            device.old_ranges = moved.iter().any(|(id, _)| *id == device.id);
-        }
-    });
+    moved
 }
 
 /// Call `visit` for each device of a file: in the tracks, the frozen tracks,
@@ -1440,7 +1457,7 @@ mod tests {
     use crate::project::{ChannelTarget, ReturnId};
     use crate::session::{FollowAction, FollowKind};
 
-    fn transport() -> TransportFile {
+    pub(super) fn transport() -> TransportFile {
         TransportFile {
             tempo: 128.0,
             numerator: 7,

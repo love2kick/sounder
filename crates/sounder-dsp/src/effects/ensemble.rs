@@ -6,13 +6,22 @@
 //!   second, faster LFO for a richer movement.
 //! - Vibrato: one voice for each side and only the wet signal.
 //!
-//! "Width" moves the wet signal from mono (0) to full stereo (1).
+//! "Voices" gives another number of voices for the chorus and the ensemble, evenly over
+//! the cycle ([`Voices`]). "Spread" moves the right side along the cycle. "Width" moves
+//! the wet signal from mono (0) to full stereo (1). A new mode, a new
+//! number of voices and a new shape fade in 10 ms.
 
-use std::f32::consts::TAU;
-
+use super::side_lfo::Tap;
+use super::swap::{Swap, blend};
 use super::{FractionalDelay, Ramps, flush_tiny, mix};
 use crate::device::Device;
 use crate::param::{ParamInfo, Unit};
+use crate::trace::{Movement, TracePoint};
+
+mod voices;
+
+use voices::{Clock, Player};
+pub use voices::{MAX_VOICES, Voices};
 
 /// The parameter index of the mode.
 pub const MODE: usize = 0;
@@ -28,9 +37,20 @@ pub const FEEDBACK: usize = 4;
 pub const WIDTH: usize = 5;
 /// The parameter index of the dry and wet mix.
 pub const MIX: usize = 6;
+/// The parameter index of the number of voices of each side.
+pub const VOICES: usize = 7;
+/// The parameter index of the shape of the LFO.
+pub const SHAPE: usize = 8;
+/// The parameter index of the place of the right side in the cycle.
+pub const SPREAD: usize = 9;
 
-/// The parameters of the chorus and ensemble effect.
-pub static PARAMS: [ParamInfo; 7] = [
+/// The step of [`MODE`] with one voice and without the dry sound.
+pub const VIBRATO: f32 = 2.0;
+
+const OLD_COUNT: usize = 7;
+const COUNT: usize = OLD_COUNT + 3;
+
+const OLD: [ParamInfo; OLD_COUNT] = [
     ParamInfo::stepped("Mode", &["Chorus", "Ensemble", "Vibrato"], 0),
     ParamInfo::log("Rate", 0.05, 8.0, 0.8, Unit::Hertz),
     ParamInfo::linear("Amount", 0.0, 1.0, 0.5, Unit::Percent),
@@ -40,85 +60,150 @@ pub static PARAMS: [ParamInfo; 7] = [
     ParamInfo::linear("Mix", 0.0, 1.0, 0.5, Unit::Percent),
 ];
 
+/// The parameters of the effect before project version 45. The modules of the patches keep them.
+pub static OLD_PARAMS: [ParamInfo; OLD_COUNT] = OLD;
+
+/// The parameters of the chorus and ensemble effect. The first ones are [`OLD_PARAMS`]. The
+/// defaults of the others do not change the sound.
+pub static PARAMS: [ParamInfo; COUNT] = [
+    OLD[MODE],
+    OLD[RATE],
+    OLD[AMOUNT],
+    OLD[DELAY],
+    OLD[FEEDBACK],
+    OLD[WIDTH],
+    OLD[MIX],
+    ParamInfo::stepped(
+        "Voices",
+        &["Auto", "1", "2", "3", "4", "5", "6", "7", "8"],
+        0,
+    ),
+    ParamInfo::stepped("Shape", &["Sine", "Triangle"], 0),
+    ParamInfo::linear("Spread", 0.0, 4.0, 1.0, Unit::Percent),
+];
+
 /// The largest swing of the delay at full amount, in seconds.
-const MAX_SWING_SECONDS: f32 = 0.004;
+pub const MAX_SWING_SECONDS: f32 = 0.004;
 
 /// The rate of the second ensemble LFO as a factor of the first.
-const ENSEMBLE_FAST: f32 = 5.3;
+pub const ENSEMBLE_FAST: f32 = 5.3;
 
 /// The chorus and ensemble effect.
 #[derive(Debug, Clone)]
 pub struct Ensemble {
     rate: f32,
-    ramps: Ramps<7>,
+    ramps: Ramps<COUNT>,
     lines: [FractionalDelay; 2],
+    voices: Swap<Player>,
+    /// Tells if the mode, the number of voices or the shape changed since the last frame.
+    is_changed: bool,
     /// The phases in cycles of the slow and the fast LFO.
     phase: (f32, f32),
     feedback: (f32, f32),
+    tap: Tap,
+}
+
+/// Give the voices for the values.
+fn voices(ramps: &Ramps<COUNT>) -> Voices {
+    Voices::new(ramps.get(MODE), ramps.get(VOICES), ramps.get(SHAPE))
 }
 
 impl Ensemble {
     /// Make the effect for a sample rate in Hz with the parameter values `params`.
     pub fn new(rate: f32, params: &[f32]) -> Self {
         let frames = ((PARAMS[DELAY].max + MAX_SWING_SECONDS) * rate) as usize + 4;
+        let ramps = Ramps::new(&PARAMS, params, rate);
         Self {
             rate,
-            ramps: Ramps::new(&PARAMS, params, rate),
             lines: [FractionalDelay::new(frames), FractionalDelay::new(frames)],
+            voices: Swap::new(Player::new(voices(&ramps)), rate),
+            is_changed: false,
             phase: (0.0, 0.0),
             feedback: (0.0, 0.0),
+            tap: Tap::default(),
+            ramps,
         }
     }
 
-    /// Give the wet sample of one side: the mean of the voices.
-    fn voices(&self, side: usize, mode: usize, center: f32, swing: f32) -> f32 {
-        let (count, spacing): (usize, f32) = match mode {
-            0 => (2, 0.25),
-            1 => (3, 1.0 / 3.0),
-            _ => (1, 0.0),
-        };
-        // The right side starts half a voice spacing later, for a wide image.
-        let side_offset = side as f32 * 0.5 * spacing.max(0.25);
-        let mut sum = 0.0;
-        for voice in 0..count {
-            let offset = side_offset + voice as f32 * spacing;
-            let mut lfo = ((self.phase.0 + offset) * TAU).sin();
-            if mode == 1 {
-                lfo = 0.8 * lfo + 0.2 * ((self.phase.1 + offset) * TAU).sin();
-            }
-            sum += self.lines[side].read(center + swing * lfo).0;
-        }
-        sum / count as f32
+    /// Change the mode at once if `is_old`: a device of an older project whose mode
+    /// something moves keeps its samples.
+    pub fn keep_jumps(mut self, is_old: bool) -> Self {
+        self.voices.set_soft(!is_old);
+        self
     }
 }
 
 impl Device for Ensemble {
     fn set_param(&mut self, index: usize, value: f32) {
         self.ramps.set(index, value);
+        self.is_changed |= matches!(index, MODE | VOICES | SHAPE);
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         self.ramps.advance();
-        let mode = self.ramps.get(MODE) as usize;
+        if self.is_changed && !self.voices.is_fading() {
+            self.is_changed = false;
+            let voices = voices(&self.ramps);
+            if voices != self.voices.now.voices {
+                self.voices.go_to(Player::new(voices));
+            }
+        }
         let swing = self.ramps.get(AMOUNT) * MAX_SWING_SECONDS * self.rate;
-        let center = (self.ramps.get(DELAY) * self.rate).max(swing + 1.0);
-        let wet = (
-            self.voices(0, mode, center, swing),
-            self.voices(1, mode, center, swing),
-        );
+        let step = self.ramps.get(RATE) / self.rate;
+        let clock = Clock {
+            phase: self.phase,
+            step,
+            spread: self.ramps.get(SPREAD),
+            center: (self.ramps.get(DELAY) * self.rate).max(swing + 1.0),
+            swing,
+        };
+        let part = self.voices.advance();
+        let now = &mut self.voices.now;
+        let mut mean = now.read(&self.lines, &clock);
+        let mut gain = now.voices.gain();
+        // The vibrato has no dry sound.
+        let dry_mix = self.ramps.get(MIX);
+        let amount_of = |voices: &Voices| if voices.is_vibrato() { 1.0 } else { dry_mix };
+        let mut amount = amount_of(&now.voices);
+        if let (Some(part), Some(next)) = (part, &mut self.voices.next) {
+            let new = next.read(&self.lines, &clock);
+            mean = (blend(mean.0, new.0, part), blend(mean.1, new.1, part));
+            gain = blend(gain, next.voices.gain(), part);
+            amount = blend(amount, amount_of(&next.voices), part);
+        }
+        // The feedback has the mean of the voices: more voices do not make it louder.
         let feedback = self.ramps.get(FEEDBACK);
         self.lines[0].write(left + self.feedback.0 * feedback, 0.0);
         self.lines[1].write(right + self.feedback.1 * feedback, 0.0);
-        self.feedback = (flush_tiny(wet.0), flush_tiny(wet.1));
-        let step = self.ramps.get(RATE) / self.rate;
+        self.feedback = (flush_tiny(mean.0), flush_tiny(mean.1));
         self.phase.0 = (self.phase.0 + step).fract();
         self.phase.1 = (self.phase.1 + step * ENSEMBLE_FAST).fract();
 
+        let wet = (mean.0 * gain, mean.1 * gain);
         let width = self.ramps.get(WIDTH);
         let mid = 0.5 * (wet.0 + wet.1);
         let wet = (mid + (wet.0 - mid) * width, mid + (wet.1 - mid) * width);
-        let amount = if mode == 2 { 1.0 } else { self.ramps.get(MIX) };
         mix((left, right), wet, amount)
+    }
+
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        self.tap.read(frames);
+        for frame in frames {
+            *frame = self.process(frame.0, frame.1);
+        }
+    }
+
+    fn set_traced(&mut self, on: bool) {
+        self.tap.set(on);
+    }
+
+    fn take_trace(&mut self, seconds: f32) -> Option<TracePoint> {
+        let movement = Movement {
+            phase: self.phase.0,
+            fast_phase: self.phase.1,
+            ..Movement::NONE
+        };
+        self.tap.take(seconds, movement)
     }
 
     fn reset(&mut self) {
@@ -130,57 +215,4 @@ impl Device for Ensemble {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::analysis::{has_subnormal, rms, zero_crossing_pitch};
-    use crate::param::defaults;
-
-    const RATE_HZ: f32 = 48_000.0;
-
-    fn run(changes: &[(usize, f32)], frames: usize) -> Vec<(f32, f32)> {
-        let mut params = defaults(&PARAMS);
-        for (index, value) in changes {
-            params[*index] = *value;
-        }
-        let mut device = Ensemble::new(RATE_HZ, &params);
-        (0..frames)
-            .map(|n| {
-                let x = 0.5 * (TAU * 440.0 * n as f32 / RATE_HZ).sin();
-                device.process(x, x)
-            })
-            .collect()
-    }
-
-    #[test]
-    fn dry_mix_passes_the_input() {
-        for (n, (l, _)) in run(&[(MIX, 0.0)], 1_000).into_iter().enumerate() {
-            let x = 0.5 * (TAU * 440.0 * n as f32 / RATE_HZ).sin();
-            assert_eq!(l, x);
-        }
-    }
-
-    #[test]
-    fn modes_keep_the_level_and_make_stereo() {
-        for mode in 0..2 {
-            let out = run(&[(MODE, mode as f32), (MIX, 1.0), (FEEDBACK, 0.5)], 48_000);
-            let left: Vec<f32> = out.iter().map(|f| f.0).collect();
-            let right: Vec<f32> = out.iter().map(|f| f.1).collect();
-            let level = rms(&left[4_800..]);
-            assert!(level > 0.2 && level < 0.8, "mode {mode}: {level}");
-            assert!(left != right, "mode {mode}");
-            assert!(!has_subnormal(&left));
-        }
-    }
-
-    #[test]
-    fn vibrato_moves_the_pitch_around_the_input_pitch() {
-        let out = run(&[(MODE, 2.0), (AMOUNT, 1.0), (RATE, 1.0)], 48_000);
-        let left: Vec<f32> = out.iter().map(|f| f.0).collect();
-        // Over whole LFO cycles the mean pitch stays the input pitch.
-        let mean = zero_crossing_pitch(&left[2_000..], RATE_HZ).unwrap();
-        assert!((mean - 440.0).abs() < 2.0, "{mean}");
-        let rising = zero_crossing_pitch(&left[0..4_000], RATE_HZ).unwrap();
-        let falling = zero_crossing_pitch(&left[24_000..28_000], RATE_HZ).unwrap();
-        assert!((rising - falling).abs() > 2.0, "{rising} {falling}");
-    }
-}
+mod tests;

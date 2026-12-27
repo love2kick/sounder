@@ -1,7 +1,8 @@
 //! The short history of a dynamics device for the window: how loud its
 //! detector was and how much the gain went down.
 //!
-//! A filter has its state here too: where its LFO and its envelope move it.
+//! A filter and an effect with an LFO have their state here too: where their LFO and their
+//! envelope move them.
 //!
 //! The engine asks a device for its points only while a panel shows them
 //! (see [`crate::Device::set_traced`]).
@@ -48,30 +49,34 @@ pub enum GateState {
     Open,
 }
 
-/// Where a filter is now, with the movement of its LFO and of its envelope.
+/// The movement of a device now: its LFO and its envelope, and the filter that they move.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FilterMove {
-    /// The cutoff of the left and of the right side in Hz. 0 is a device without a filter.
+pub struct Movement {
+    /// The cutoff of the left and of the right side in Hz: of a filter, or the
+    /// frequency of the stages of a phaser. 0 is a device without a filter.
     pub cutoff: [f32; 2],
     /// The LFO of the left and of the right side, from -1 to 1.
     pub lfo: [f32; 2],
     /// The place of the left side in the cycle of the LFO, from 0 to 1.
     pub phase: f32,
+    /// The place in the cycle of the second, faster LFO of an ensemble, from 0 to 1.
+    pub fast_phase: f32,
     /// The envelope of the input, from 0 to 1.
     pub envelope: f32,
 }
 
-impl FilterMove {
-    /// The state of a device without a filter.
+impl Movement {
+    /// The state of a device without a movement.
     pub const NONE: Self = Self {
         cutoff: [0.0; 2],
         lfo: [0.0; 2],
         phase: 0.0,
+        fast_phase: 0.0,
         envelope: 0.0,
     };
 }
 
-/// The levels of a dynamics device, or the state of a filter, over a short time.
+/// The levels of a dynamics device, or the movement of a filter or an LFO effect, over a short time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TracePoint {
     /// The length of the time in seconds.
@@ -87,8 +92,8 @@ pub struct TracePoint {
     pub gate: GateState,
     /// The levels of the bands. A device without bands leaves them silent.
     pub bands: [BandLevel; TRACE_BANDS],
-    /// The state of a filter at the end of the time. Other devices have none.
-    pub filter: FilterMove,
+    /// The movement at the end of the time. A device without an LFO and a filter has none.
+    pub movement: Movement,
 }
 
 impl TracePoint {
@@ -100,7 +105,7 @@ impl TracePoint {
         output: FLOOR_DB,
         gate: GateState::Closed,
         bands: [BandLevel::SILENCE; TRACE_BANDS],
-        filter: FilterMove::NONE,
+        movement: Movement::NONE,
     };
 
     /// Add the time after this point to it.
@@ -113,7 +118,7 @@ impl TracePoint {
         for (band, next) in self.bands.iter_mut().zip(next.bands) {
             band.join(next);
         }
-        self.filter = next.filter;
+        self.movement = next.movement;
     }
 }
 
@@ -135,17 +140,17 @@ mod tests {
             },
             bands: [(level, reduction), (level, -reduction), (-120.0, 0.0)]
                 .map(|(level, change)| BandLevel { level, change }),
-            filter: FilterMove {
+            movement: Movement {
                 phase: seconds,
-                ..FilterMove::NONE
+                ..Movement::NONE
             },
         };
         let mut joined = TracePoint::SILENCE;
         joined.join(point(0.25, -20.0, -1.0));
         joined.join(point(0.5, -30.0, -4.0));
-        // The state of a filter is the newest one.
-        assert_eq!(joined.filter.phase, 0.5);
-        joined.filter.phase = 0.75;
+        // The movement is the newest one.
+        assert_eq!(joined.movement.phase, 0.5);
+        joined.movement.phase = 0.75;
         assert_eq!(joined, point(0.75, -20.0, -4.0));
         // The largest change stays, up or down.
         joined.join(point(0.25, -40.0, -2.0));

@@ -198,8 +198,8 @@ fn the_general_tab_has_the_switch() {
 
 #[test]
 fn a_menu_of_steps_moves_by_one_step() {
-    let (mut harness, id) = window_with(DeviceKind::AutoPan);
-    let infos = sounder_engine::device_params(DeviceKind::AutoPan);
+    let (mut harness, id) = window_with(DeviceKind::BeatRepeat);
+    let infos = sounder_engine::device_params(DeviceKind::BeatRepeat);
     let index = infos.iter().position(|i| i.steps.len() > 2).unwrap();
     let value = |h: &Window| controller(h).project().device(id).unwrap().params[index];
     let start = value(&harness);

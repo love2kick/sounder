@@ -10,7 +10,7 @@ use super::{FLOOR_DB, Ramps, mix};
 use crate::device::Device;
 use crate::filter::{SvfCoefficients, damping};
 use crate::param::{ParamInfo, Unit};
-use crate::trace::{FilterMove, TracePoint};
+use crate::trace::{Movement, TracePoint};
 
 /// The parameter index of the filter type.
 pub const TYPE: usize = 0;
@@ -182,9 +182,9 @@ impl Device for FilterEffect {
             seconds,
             // The filter does not measure its input.
             level: FLOOR_DB,
-            filter: FilterMove {
+            movement: Movement {
                 cutoff: [self.ramps.get(CUTOFF); 2],
-                ..FilterMove::NONE
+                ..Movement::NONE
             },
             ..TracePoint::SILENCE
         })

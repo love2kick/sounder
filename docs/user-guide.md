@@ -4345,9 +4345,9 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. The dry part has the same delay as the wet part. |
 | Distortion | Up to 4 bands on a picture. Each band has a type, drive, shape, bias, filter, gate, dynamics, feedback, width, level, pan and mix. Input, output and mix for the device. Latency 15 frames (see [Distortion](#distortion)). For one simple drive, use the Overdrive. |
 | Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, high cut before and after the steps, dither, mix (see [Saturator and Redux](#saturator-and-redux)). |
-| Chorus-ensemble | Mode (chorus, ensemble, vibrato), rate, amount, delay, feedback, width, mix. |
-| Phaser-flanger | Mode (phaser, flanger), rate or sync, amount, center, feedback, stages (2 to 12), spread of the right side, mix. |
-| Auto pan   | Amount, shape, free rate or sync, phase of the right side (180° pans, 0° is a tremolo), offset. |
+| Chorus-ensemble | Mode (chorus, ensemble, vibrato), voices (Auto or 1 to 8), shape (sine, triangle), rate, amount, spread of the right side, delay, feedback, width, mix (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
+| Phaser-flanger | Mode (phaser, flanger), stages (2 to 12), center, feedback, shape of the LFO, rate or sync, amount, spread of the right side, mix (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
+| Auto pan   | Amount, shape (seven shapes or one that you draw with up to 16 points), free rate or sync, phase of the right side (180° pans, 0° is a tremolo), offset, soften (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
 | Filter delay | Three echoes: line 1 takes the left side, line 2 the mono sum, line 3 the right side. Each line has sync or time, a band-pass frequency, feedback, pan and volume (the lowest volume turns the line off). Dry level. |
 | Grain delay | Sync or time, spray (a random delay), frequency (grains in each second), pitch (−24 to +24 semitones), feedback, mix. |
 | Time shaper | Plays the last one or two bars again with another time: tape stop, brake, half-time, reverse, stutter, scratch or a curve that you draw, with a gate. It follows the song position. See "Time shaper" below. |
@@ -4827,6 +4827,85 @@ bar shows the range of the LFO and the bar under it the range of the envelope.
 - Presets of the Filter: Low-pass dark, High-pass thin, Band-pass radio, Resonant sweep, Steep low-pass,
   Dirty low-pass, Ringing comb, Hollow comb, Vowel O. Presets of the Auto filter: Slow sweep, Wah,
   Gated eighths, Wobble, Talking wah, Wide comb, Random steps.
+
+#### Chorus, Phaser and Auto pan
+
+These three devices have an LFO. Each panel shows one cycle of the LFO from left to right.
+The strong line is the left side, the weak line the right side. The dots are the LFO now.
+
+![The panel of the chorus-ensemble](images/guide-effects-chorus.png)
+*The chorus-ensemble with the preset "String machine" on the drum bus.*
+
+**Chorus-ensemble.** The left picture shows the voices over the time in milliseconds. The thick
+line at the left is the dry sound. Each line with a dot is a voice with its delay now: up for the left side, down for the
+right side. The height is the level. The right picture shows how far each delay moves.
+
+- **Voices**: "Auto" has the number of the mode, 2 for the chorus and 3 for the ensemble. The numbers 1 to 8
+  set the voices of each side. More voices sound wider and denser. The vibrato has one voice.
+- **Shape**: with "Triangle", each voice has a constant detune, first up and then down.
+- **Spread**: how far the voices of the right side run ahead. With 0 % both sides have the same voices.
+
+![The panel of the phaser-flanger](images/guide-effects-phaser.png)
+*The phaser-flanger with the preset "Slow phase" on the drum bus.*
+
+**Phaser-flanger.** The left picture has the gain with its notches while the LFO is at 0, and thin
+lines for the gain of now. The filled area is the spectrum of the output. The bar at the bottom is the
+range of the LFO. The right picture shows the movement in octaves.
+
+- **Stages**: each two stages of the phaser make one notch. The flanger is a short delay with many
+  notches, so it has no stages.
+- The two menus over the right picture are the shape of the LFO and Sync. The edges of the shapes "Saw
+  up", "Saw down", "Square" and "S&H" take 3 ms, so they do not click.
+
+![The panel of the auto pan](images/guide-effects-autopan.png)
+*The auto pan with the preset "Trance gate" on the drum bus.*
+
+**Auto pan.** The picture shows the level of each side in percent. A Phase of 180° moves the sound
+from side to side, 0° is a tremolo. Offset is the place in the shape at which the cycle starts.
+**Soften** is the time in which the level goes to a new value: it makes the edges of a gate round.
+
+To draw a shape:
+
+1. Click "Drawn", or right-click the picture and select "Draw this shape". The second way copies the
+   present shape.
+2. Double-click the picture to add a point. A shape has 1 to 16 points.
+3. Drag a point to move it. It goes to the lines of "Grid 16" or "Grid 8". With "Grid free" or
+   with Shift it moves without the grid.
+4. Select the line between the points: "Corners", "Smooth" or "Steps". Steps make a gate.
+5. Double-click a point to remove it, or press Delete while the pointer is on it.
+
+After the last point, the line goes back to the first point. Two points at the same time make a jump.
+
+| Device | Handle | Parameter |
+|--------|--------|-----------|
+| Chorus-ensemble | "D" | Delay (left and right) and Mix (up and down) |
+| Phaser-flanger | "C" | Center (left and right) and Feedback (up and down) |
+| All | "A" | Amount |
+| Chorus-ensemble, Phaser-flanger | "S" | Spread |
+| Auto pan | "P" | Phase |
+| Auto pan | "O" | Offset |
+| Auto pan | "1" to "16" | The time and the level of a point |
+
+Shift gives fine steps, and a double-click sets the default value. One drag is one undo step.
+"Large" opens a large window. Right-click a picture for its menu.
+
+While the pointer is on the panel, these keys work (with Shift in fine steps):
+
+| Keys | Chorus-ensemble | Phaser-flanger | Auto pan |
+|------|-----------------|----------------|----------|
+| Left, Right | Delay | Center, one semitone | Phase, 5° |
+| Up, Down | Amount | Feedback | Amount |
+| Page Up, Page Down | Rate | Rate, or the note value in sync | Rate, or the note value in sync |
+| Enter | Next mode | Phaser or flanger | Pan or tremolo |
+| Delete | | | Remove the point under the pointer |
+
+- A new mode, a new number of voices or stages, and a new shape fade in 10 ms.
+- In a song of an older version in which something moves the mode, the stages or the shape (for example an
+  automation lane or a modulator), the device changes them at once, as before. Such an auto pan keeps its seven old
+  shapes. Use a new device to draw a shape.
+- Presets of the Chorus-ensemble: Ensemble, Vibrato, Thick, Eight voices, String machine, Wide triangle. Presets of the
+  Phaser-flanger: Flanger, Slow phase, Synced 1 bar, Random notches, Endless rise, Hollow flanger. Presets of the Auto pan:
+  Tremolo, Ping eighths, Slow wide, Trance gate, Drawn pump, Round square.
 
 #### Saturator and Redux
 

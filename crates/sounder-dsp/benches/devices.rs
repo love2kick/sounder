@@ -350,7 +350,7 @@ fn devices(c: &mut Criterion) {
 
     // The effects of phase 31, each with its default values. Beat repeat
     // runs with a playing transport, so it records and repeats.
-    let new_effects: [(&str, Box<dyn Device>); 25] = [
+    let new_effects: [(&str, Box<dyn Device>); 27] = [
         (
             "limiter",
             Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
@@ -440,6 +440,22 @@ fn devices(c: &mut Criterion) {
             "phaser",
             Box::new(Phaser::new(RATE, &defaults(&phaser::PARAMS))),
         ),
+        ("chorus with 8 voices", {
+            let mut params = defaults(&ensemble::PARAMS);
+            params[ensemble::MODE] = 1.0;
+            params[ensemble::VOICES] = 8.0;
+            Box::new(Ensemble::new(RATE, &params))
+        }),
+        ("auto pan with a drawn shape", {
+            let mut params = defaults(&auto_pan::PARAMS);
+            params[auto_pan::SHAPE] = auto_pan::DRAWN;
+            params[auto_pan::LINE] = 1.0;
+            params[auto_pan::SOFTEN] = 0.01;
+            for (index, value) in auto_pan::point_params(&[[0.1, 0.0], [0.4, 1.0], [0.7, 0.3]]) {
+                params[index] = value;
+            }
+            Box::new(AutoPan::new(RATE, &params))
+        }),
         ("beat repeat", {
             let mut device = BeatRepeat::new(RATE, &defaults(&beat_repeat::PARAMS));
             device.set_transport(&TransportInfo {

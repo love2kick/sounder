@@ -117,6 +117,12 @@
       "autofilter"
     ]
   },
+  "builtin.autopan/Drawn pump": {
+    "description": "Autopan: Shape Drawn, Sync 1/4, Phase 0.00 °, Amount 80 %, Line Smooth, 3 points: the level goes down on each beat.",
+    "tags": [
+      "autopan"
+    ]
+  },
   "builtin.autopan/Init": {
     "description": "Autopan with the default values.",
     "tags": [
@@ -129,8 +135,20 @@
       "autopan"
     ]
   },
+  "builtin.autopan/Round square": {
+    "description": "Autopan: Shape Square, Sync 1/4, Amount 70 %, Soften 30 ms.",
+    "tags": [
+      "autopan"
+    ]
+  },
   "builtin.autopan/Slow wide": {
     "description": "Autopan: Amount 50 %, Rate 0.25 Hz.",
+    "tags": [
+      "autopan"
+    ]
+  },
+  "builtin.autopan/Trance gate": {
+    "description": "Autopan: Shape Drawn, Sync 1 bar, Phase 0.00 °, Line Steps, Soften 2.0 ms, a gate pattern with 12 points.",
     "tags": [
       "autopan"
     ]
@@ -195,6 +213,12 @@
       "chord"
     ]
   },
+  "builtin.chorus/Eight voices": {
+    "description": "Chorus: Voices 8, Rate 0.50 Hz, Amount 60 %, Mix 60 %.",
+    "tags": [
+      "chorus"
+    ]
+  },
   "builtin.chorus/Ensemble": {
     "description": "Chorus: Mode Ensemble, Amount 70 %, Mix 60 %.",
     "tags": [
@@ -207,6 +231,12 @@
       "chorus"
     ]
   },
+  "builtin.chorus/String machine": {
+    "description": "Chorus: Mode Ensemble, Voices 6, Rate 0.60 Hz, Mix 70 %.",
+    "tags": [
+      "chorus"
+    ]
+  },
   "builtin.chorus/Thick": {
     "description": "Chorus: Delay 20 ms, Feedback 40 %, Mix 70 %.",
     "tags": [
@@ -215,6 +245,12 @@
   },
   "builtin.chorus/Vibrato": {
     "description": "Chorus: Mode Vibrato, Rate 5.00 Hz, Amount 40 %.",
+    "tags": [
+      "chorus"
+    ]
+  },
+  "builtin.chorus/Wide triangle": {
+    "description": "Chorus: Voices 4, Shape Triangle, Rate 0.40 Hz, Spread 200 %.",
     "tags": [
       "chorus"
     ]
@@ -1273,14 +1309,32 @@
       "patchfx"
     ]
   },
+  "builtin.phaser/Endless rise": {
+    "description": "Phaser: Shape Saw up, Rate 0.20 Hz, Stages 12, Feedback 70 %.",
+    "tags": [
+      "phaser"
+    ]
+  },
   "builtin.phaser/Flanger": {
     "description": "Phaser: Mode Flanger, Center 500 Hz, Feedback 70 %.",
     "tags": [
       "phaser"
     ]
   },
+  "builtin.phaser/Hollow flanger": {
+    "description": "Phaser: Mode Flanger, Shape Triangle, Rate 0.15 Hz, Center 400 Hz, Feedback -60 %.",
+    "tags": [
+      "phaser"
+    ]
+  },
   "builtin.phaser/Init": {
     "description": "Phaser with the default values.",
+    "tags": [
+      "phaser"
+    ]
+  },
+  "builtin.phaser/Random notches": {
+    "description": "Phaser: Shape S&H, Sync 1/16, Stages 6, Feedback 60 %.",
     "tags": [
       "phaser"
     ]

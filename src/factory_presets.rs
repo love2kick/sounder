@@ -1491,6 +1491,56 @@ const AUTO_PAN: &[Preset] = &[
     ("Tremolo", &[("Phase", 0.0), ("Amount", 0.6), ("Rate", 6.0)]),
     ("Ping eighths", &[("Sync", 6.0), ("Shape", 4.0)]),
     ("Slow wide", &[("Rate", 0.25), ("Amount", 0.5)]),
+    (
+        "Trance gate",
+        &[
+            ("Shape", 7.0),
+            ("Sync", 3.0),
+            ("Phase", 0.0),
+            ("Line", 2.0),
+            ("Soften", 0.002),
+            ("Points", 12.0),
+            ("Point 2 time", 0.0625),
+            ("Point 3 time", 0.125),
+            ("Point 4 time", 0.25),
+            ("Point 4 level", 0.0),
+            ("Point 5 time", 0.375),
+            ("Point 6 time", 0.4375),
+            ("Point 6 level", 0.0),
+            ("Point 7 time", 0.5),
+            ("Point 8 time", 0.5625),
+            ("Point 8 level", 0.0),
+            ("Point 9 time", 0.625),
+            ("Point 10 time", 0.75),
+            ("Point 10 level", 0.0),
+            ("Point 11 time", 0.8125),
+            ("Point 12 time", 0.9375),
+            ("Point 12 level", 0.0),
+        ],
+    ),
+    (
+        "Drawn pump",
+        &[
+            ("Shape", 7.0),
+            ("Sync", 5.0),
+            ("Phase", 0.0),
+            ("Amount", 0.8),
+            ("Line", 1.0),
+            ("Points", 3.0),
+            ("Point 1 level", 0.0),
+            ("Point 2 level", 0.9),
+            ("Point 3 time", 0.95),
+        ],
+    ),
+    (
+        "Round square",
+        &[
+            ("Shape", 4.0),
+            ("Sync", 5.0),
+            ("Amount", 0.7),
+            ("Soften", 0.03),
+        ],
+    ),
 ];
 
 /// The presets of the chorus and ensemble effect.
@@ -1499,6 +1549,28 @@ const CHORUS: &[Preset] = &[
     ("Ensemble", &[("Mode", 1.0), ("Amount", 0.7), ("Mix", 0.6)]),
     ("Vibrato", &[("Mode", 2.0), ("Rate", 5.0), ("Amount", 0.4)]),
     ("Thick", &[("Feedback", 0.4), ("Mix", 0.7), ("Delay", 0.02)]),
+    (
+        "Eight voices",
+        &[
+            ("Voices", 8.0),
+            ("Rate", 0.5),
+            ("Amount", 0.6),
+            ("Mix", 0.6),
+        ],
+    ),
+    (
+        "String machine",
+        &[("Mode", 1.0), ("Voices", 6.0), ("Rate", 0.6), ("Mix", 0.7)],
+    ),
+    (
+        "Wide triangle",
+        &[
+            ("Voices", 4.0),
+            ("Shape", 1.0),
+            ("Rate", 0.4),
+            ("Spread", 2.0),
+        ],
+    ),
 ];
 
 /// The presets of the phaser and flanger.
@@ -1513,6 +1585,34 @@ const PHASER: &[Preset] = &[
         &[("Rate", 0.1), ("Stages", 3.0), ("Feedback", 0.6)],
     ),
     ("Synced 1 bar", &[("Sync", 3.0), ("Amount", 0.8)]),
+    (
+        "Random notches",
+        &[
+            ("Shape", 5.0),
+            ("Sync", 8.0),
+            ("Stages", 2.0),
+            ("Feedback", 0.6),
+        ],
+    ),
+    (
+        "Endless rise",
+        &[
+            ("Shape", 2.0),
+            ("Rate", 0.2),
+            ("Stages", 4.0),
+            ("Feedback", 0.7),
+        ],
+    ),
+    (
+        "Hollow flanger",
+        &[
+            ("Mode", 1.0),
+            ("Shape", 1.0),
+            ("Rate", 0.15),
+            ("Center", 400.0),
+            ("Feedback", -0.6),
+        ],
+    ),
 ];
 
 /// The presets of beat repeat.
@@ -2343,7 +2443,8 @@ fn the_distortion_presets_keep_the_level() {
 fn the_dynamics_and_drive_presets_keep_the_level() {
     use sounder_dsp::Device;
     use sounder_dsp::effects::{
-        auto_filter, compressor, filter, gate, glue, multiband, redux, saturator,
+        auto_filter, auto_pan, compressor, ensemble, filter, gate, glue, multiband, phaser, redux,
+        saturator,
     };
     let check = |list: &[Preset],
                  infos: &[sounder_dsp::ParamInfo],
@@ -2395,5 +2496,14 @@ fn the_dynamics_and_drive_presets_keep_the_level() {
     });
     check(AUTO_FILTER, &auto_filter::PARAMS, (4, 12), &|values| {
         Box::new(sounder_dsp::AutoFilter::new(48_000.0, values))
+    });
+    check(AUTO_PAN, &auto_pan::PARAMS, (4, 6), &|values| {
+        Box::new(sounder_dsp::AutoPan::new(48_000.0, values))
+    });
+    check(CHORUS, &ensemble::PARAMS, (4, 7), &|values| {
+        Box::new(sounder_dsp::Ensemble::new(48_000.0, values))
+    });
+    check(PHASER, &phaser::PARAMS, (4, 9), &|values| {
+        Box::new(sounder_dsp::Phaser::new(48_000.0, values))
     });
 }

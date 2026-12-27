@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chorus",
+    name: "String machine",
+    state: Some("TW9kZSA9IDEKVm9pY2VzID0gNgpSYXRlID0gMC42Ck1peCA9IDAuNwo="),
+)

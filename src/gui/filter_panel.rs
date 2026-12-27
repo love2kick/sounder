@@ -9,7 +9,7 @@
 
 use eframe::egui::{Button, Ui, Vec2, vec2};
 use sounder_dsp::effects::{auto_filter as auto, filter};
-use sounder_dsp::{FilterMove, FilterShape};
+use sounder_dsp::{FilterShape, Movement};
 use sounder_engine::DeviceKind;
 use sounder_model::DeviceModel;
 
@@ -97,7 +97,9 @@ pub fn show(
         } else {
             filter::shape(&parts.values)
         },
-        now: history.and_then(|history| history.now()).map(|p| p.filter),
+        now: history
+            .and_then(|history| history.now())
+            .map(|p| p.movement),
         rate: controller.sample_rate().unwrap_or(48_000) as f32,
         is_auto,
         parts,
@@ -166,7 +168,7 @@ struct Panel<'a> {
     /// The values of the curve without a movement.
     shape: FilterShape,
     /// The filter of now, while the engine runs it.
-    now: Option<FilterMove>,
+    now: Option<Movement>,
     /// The sample rate of the engine in Hz.
     rate: f32,
     is_auto: bool,

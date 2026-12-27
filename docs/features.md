@@ -35,8 +35,8 @@ works inside.
   effects.
 - **Effects**: EQ with up to 8 points on a picture, compressor and glue compressor with a transfer curve and a level history (peak or RMS, auto release, side-chain filter), multiband compressor with its bands over the spectrum (compression down and up, times and solo for each band),
   limiter with its cut peaks and the loudness, gate with its state over the time and a side-chain filter, clipper with a transfer curve, saturator with 7 curves and one that you draw (tone before and after, DC filter), overdrive,
-  distortion with up to 4 bands on a picture (each with a gate, dynamics and feedback), redux with a picture of its steps (two cuts, dither), filter and auto filter with the live movement on pictures (12 or 24 dB, combs, vowels, drive), auto pan,
-  chorus and ensemble, phaser and flanger, delay with a picture of its repeats (two times, tape drive, diffusion, reverse, freeze), grain delay, filter delay,
+  distortion with up to 4 bands on a picture (each with a gate, dynamics and feedback), redux with a picture of its steps (two cuts, dither), filter and auto filter with the live movement on pictures (12 or 24 dB, combs, vowels, drive), auto pan and tremolo
+  with a shape that you draw, chorus and ensemble with up to 8 voices on a picture, phaser and flanger with the moving notches on a picture, delay with a picture of its repeats (two times, tape drive, diffusion, reverse, freeze), grain delay, filter delay,
   beat repeat, time shaper, reverb with five types on two pictures (decay time, damping, ducking, freeze), convolution reverb with a picture of the impulse (start, length, fades, stretch, tone), vocoder, spectrum analyzer, tuner
   and utility. MIDI effects and modulators (LFO, envelope follower, steps,
   random).

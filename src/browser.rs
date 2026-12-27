@@ -616,9 +616,15 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::AutoFilter => {
             "A filter that an LFO and the input level move, with the movement on a picture"
         }
-        DeviceKind::AutoPan => "Moves the sound between the sides, or a tremolo",
-        DeviceKind::Chorus => "Chorus, ensemble and vibrato",
-        DeviceKind::Phaser => "Phaser and flanger with tempo sync",
+        DeviceKind::AutoPan => {
+            "Moves the sound between the sides, a tremolo or a gate, with a shape that you draw"
+        }
+        DeviceKind::Chorus => {
+            "Chorus, ensemble and vibrato with up to 8 voices, which move on a picture"
+        }
+        DeviceKind::Phaser => {
+            "Phaser and flanger with tempo sync and the moving notches on a picture"
+        }
         DeviceKind::BeatRepeat => "Repeats short parts on the tempo grid",
         DeviceKind::TimeShaper => {
             "Tape stop, half-time, reverse and stutter on the beat, or a drawn time curve"

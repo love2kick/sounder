@@ -461,7 +461,7 @@ fn the_trace_tells_where_the_filter_is() {
         device.process(x, x);
     }
     let point = device.take_trace(0.125).unwrap();
-    let state = point.filter;
+    let state = point.movement;
     // An eighth of a second at 2 Hz is a quarter of the cycle: the crest of the sine.
     assert!((state.phase - 0.25).abs() < 1e-3, "{state:?}");
     assert!(state.lfo[0] > 0.999 && state.lfo[1] < -0.999, "{state:?}");
@@ -473,7 +473,7 @@ fn the_trace_tells_where_the_filter_is() {
     let mut device = filter_of(&[(filter::CUTOFF, 700.0)]);
     assert!(device.take_trace(0.1).is_none());
     device.set_traced(true);
-    assert_eq!(device.take_trace(0.1).unwrap().filter.cutoff, [700.0; 2]);
+    assert_eq!(device.take_trace(0.1).unwrap().movement.cutoff, [700.0; 2]);
 }
 
 /// The block size does not change the samples.

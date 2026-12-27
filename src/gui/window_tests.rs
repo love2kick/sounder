@@ -48,6 +48,7 @@ mod groups;
 mod keys_scale;
 mod knob_wheel;
 mod level_panel;
+mod lfo_panel;
 mod line_light;
 mod lines;
 mod mixer;

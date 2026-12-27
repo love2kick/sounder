@@ -354,6 +354,8 @@ pub struct DeviceModel {
     /// 42, or the type of a filter and of an auto filter its four steps of the
     /// versions 1 to 43. `migrate` sets it for a device whose parameter a modulator, a
     /// MIDI controller or a computer key moves: all move a value as a part of its range.
+    /// A chorus, a phaser and an auto pan of the versions 1 to 44 whose mode, stages or shape
+    /// something moves have it too: these jump and do not fade.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub old_ranges: bool,
 }

@@ -1,31 +1,22 @@
 //! The picture of the frequencies: the spectrum of the output, the curve of the filter with
 //! its handle, the curve of now, and the ranges of the LFO and of the envelope.
 
-use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2};
+use eframe::egui::{self, Align2, CursorIcon, Sense, Ui, Vec2, pos2};
 use sounder_dsp::FilterShape;
 use sounder_dsp::effects::auto_filter as auto;
-use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, MAX_HZ, MIN_HZ};
+use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 
 use super::Panel;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
-use crate::gui::picture::{self, FilterSpot, Spot};
+use crate::gui::picture::{self, FilterSpot, RANGE_BAR, Spot};
 use crate::gui::small_mono;
 
 /// The top and the bottom of the picture in dB.
 const RANGE_DB: (f32, f32) = (24.0, -36.0);
 
-/// The height of the bar of a range in points, and the space over it.
-const BAR: (f32, f32) = (4.0, 2.0);
-
 /// The vowels in the order of the cutoff.
 const VOWELS: [&str; 5] = ["A", "E", "I", "O", "U"];
-
-/// The part of the cutoff under which a movement does not show.
-const STILL: f32 = 0.003;
-
-/// The space between two points of the curve of now in points.
-const STEP: f32 = 2.0;
 
 impl Panel<'_> {
     /// Show the gain of the filter over the frequency.
@@ -35,7 +26,7 @@ impl Panel<'_> {
         let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
         let font = small_mono(ui.style());
         let bars = if self.is_auto {
-            2.0 * (BAR.0 + BAR.1)
+            2.0 * (RANGE_BAR.0 + RANGE_BAR.1)
         } else {
             0.0
         };
@@ -62,7 +53,10 @@ impl Panel<'_> {
             if self.is_auto {
                 self.paint_ranges(ui, &axes);
             }
-            self.paint_now(ui, &axes);
+            if let Some(now) = self.now {
+                let db = |cutoff: f32, hz: f32| FilterShape { cutoff, ..shape }.db(hz, rate);
+                picture::paint_now(ui, &axes, now.cutoff, shape.cutoff, db);
+            }
         }
         self.cutoff_handle(ui, &axes, actions);
     }
@@ -80,60 +74,18 @@ impl Panel<'_> {
         }
     }
 
-    /// Paint the curve of each side where the filter is now, if it is not at its values.
-    fn paint_now(&self, ui: &Ui, axes: &FrequencyAxes) {
-        let Some(now) = self.now else {
-            return;
-        };
-        let is_far = |a: f32, b: f32| (a / b - 1.0).abs() > STILL;
-        let [left, right] = now.cutoff;
-        let strong = ui.visuals().strong_text_color();
-        // The right side is weaker.
-        for (cutoff, part, is_shown) in [
-            (right, 0.35, is_far(right, left)),
-            (
-                left,
-                0.7,
-                is_far(left, self.shape.cutoff) || is_far(right, left),
-            ),
-        ] {
-            if is_shown && cutoff > 0.0 {
-                let shape = FilterShape {
-                    cutoff,
-                    ..self.shape
-                };
-                self.paint_curve(ui, axes, &shape, strong.gamma_multiply(part));
-            }
-        }
-    }
-
-    fn paint_curve(&self, ui: &Ui, axes: &FrequencyAxes, shape: &FilterShape, color: Color32) {
-        let rect = axes.rect;
-        let count = (rect.width() / STEP) as usize;
-        let line = (0..=count)
-            .map(|n| rect.left() + n as f32 * STEP)
-            .map(|x| pos2(x, axes.y(shape.db(axes.hz(x), self.rate))));
-        let line = Shape::line(line.collect(), Stroke::new(1.0, color));
-        ui.painter_at(rect).add(line);
-    }
-
     /// Paint how far the LFO and the envelope can move the cutoff.
     fn paint_ranges(&self, ui: &Ui, axes: &FrequencyAxes) {
         let values = &self.parts.values;
         let (lfo, envelope) = (values[auto::LFO_AMOUNT], values[auto::ENV_AMOUNT]);
-        let x = |octaves: f32| axes.x((self.shape.cutoff * octaves.exp2()).clamp(MIN_HZ, MAX_HZ));
-        let painter = ui.painter_at(axes.rect);
         let [first, second] = super::movement::colors(ui);
         for (row, from, to, color) in [
             (1.0, -lfo, lfo, first),
             (0.0, envelope.min(0.0), envelope.max(0.0), second),
         ] {
-            if from == to {
-                continue;
-            }
-            let bottom = axes.rect.bottom() - 1.0 - row * (BAR.0 + BAR.1);
-            let bar = Rect::from_min_max(pos2(x(from), bottom - BAR.0), pos2(x(to), bottom));
-            painter.rect_filled(bar, 1.0, color.gamma_multiply(0.7));
+            let foot = row * (RANGE_BAR.0 + RANGE_BAR.1);
+            let ends = [from, to].map(|octaves: f32| self.shape.cutoff * octaves.exp2());
+            picture::paint_range(ui, axes, foot, ends, color);
         }
     }
 

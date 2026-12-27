@@ -21,22 +21,6 @@ const OVERDRIVE: Layout = &[
     ("Output", &["Output", "Mix"]),
 ];
 
-const AUTO_PAN: Layout = &[
-    ("", &["Amount", "Shape"]),
-    ("LFO", &["Rate", "Sync", "Phase", "Offset"]),
-];
-
-const CHORUS: Layout = &[
-    ("", &["Mode", "Rate", "Amount", "Delay", "Feedback"]),
-    ("Output", &["Width", "Mix"]),
-];
-
-const PHASER: Layout = &[
-    ("", &["Mode", "Center", "Stages"]),
-    ("LFO", &["Rate", "Sync", "Amount", "Spread"]),
-    ("Output", &["Feedback", "Mix"]),
-];
-
 const BEAT_REPEAT: Layout = &[
     ("Timing", &["Interval", "Offset", "Grid", "Gate", "Chance"]),
     ("Output", &["Decay", "Pitch decay", "Mode", "Volume"]),
@@ -201,18 +185,16 @@ const RACK: Layout = &[
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
 /// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
-/// redux, the filter, the auto filter, the reverbs and the delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// redux, the filter, the auto filter, the chorus, the phaser, the auto pan, the reverbs and the
+/// delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
-/// [`super::filter_panel`], [`super::reverb_panel`],
+/// [`super::filter_panel`], [`super::lfo_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Utility => UTILITY,
         DeviceKind::Overdrive => OVERDRIVE,
-        DeviceKind::AutoPan => AUTO_PAN,
-        DeviceKind::Chorus => CHORUS,
-        DeviceKind::Phaser => PHASER,
         DeviceKind::BeatRepeat => BEAT_REPEAT,
         DeviceKind::TimeShaper => TIME_SHAPER,
         DeviceKind::GrainDelay => GRAIN_DELAY,
@@ -245,6 +227,9 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::Redux
         | DeviceKind::Filter
         | DeviceKind::AutoFilter
+        | DeviceKind::Chorus
+        | DeviceKind::Phaser
+        | DeviceKind::AutoPan
         | DeviceKind::Reverb
         | DeviceKind::Convolution
         | DeviceKind::Delay

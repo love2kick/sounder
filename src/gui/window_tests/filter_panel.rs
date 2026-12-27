@@ -4,7 +4,7 @@
 use sounder_dsp::effects::auto_filter as auto;
 use sounder_dsp::effects::filter::{CUTOFF, DRIVE, MIX, PARAMS, RESONANCE, SLOPE, TYPE};
 use sounder_dsp::param::defaults;
-use sounder_dsp::{FilterMove, TracePoint};
+use sounder_dsp::{Movement, TracePoint};
 use sounder_model::DeviceKind;
 
 use super::pad_editor::panel;
@@ -67,11 +67,11 @@ fn octave(harness: &Window) -> Vec2 {
 }
 
 /// Report a point of the engine with the filter of now.
-fn report(harness: &mut Window, id: DeviceId, filter: FilterMove) {
+pub(super) fn report(harness: &mut Window, id: DeviceId, movement: Movement) {
     let point = TracePoint {
         seconds: 0.03,
         level: -12.0,
-        filter,
+        movement,
         ..TracePoint::SILENCE
     };
     controller_mut(harness).report_trace(id, &[point]);
@@ -79,7 +79,7 @@ fn report(harness: &mut Window, id: DeviceId, filter: FilterMove) {
 }
 
 /// The lines of the picture in `area` with their widths and points.
-fn lines(h: &Window, area: Rect) -> Vec<(f32, Vec<Pos2>)> {
+pub(super) fn lines(h: &Window, area: Rect) -> Vec<(f32, Vec<Pos2>)> {
     let shapes = h.output().shapes.iter();
     let paths = shapes.filter_map(|clipped| match &clipped.shape {
         egui::Shape::Path(path) if !path.closed && path.points.len() > 100 => {
@@ -92,7 +92,7 @@ fn lines(h: &Window, area: Rect) -> Vec<(f32, Vec<Pos2>)> {
 }
 
 /// The centers of the dots of now in `area`.
-fn dots(h: &Window, area: Rect) -> Vec<Pos2> {
+pub(super) fn dots(h: &Window, area: Rect) -> Vec<Pos2> {
     let shapes = h.output().shapes.iter();
     let circles = shapes.filter_map(|clipped| match &clipped.shape {
         egui::Shape::Circle(circle) if area.expand(1.0).contains_rect(clipped.clip_rect) => {
@@ -300,11 +300,12 @@ fn the_pictures_show_the_filter_of_now() {
     };
     let still = thin(&harness);
     assert_eq!(dots(&harness, movement), []);
-    let now = FilterMove {
+    let now = Movement {
         cutoff: [4_000.0, 250.0],
         lfo: [1.0, -1.0],
         phase: 0.25,
         envelope: 0.5,
+        ..Movement::NONE
     };
     report(&mut harness, id, now);
     assert_eq!(thin(&harness), still + 2);
@@ -433,11 +434,12 @@ fn the_controls_keep_their_places() {
             let ends = infos.map(|i| if is_max { i.max } else { i.min });
             let changes: Vec<_> = ends.enumerate().collect();
             edit(&mut harness, id, &changes);
-            let now = FilterMove {
+            let now = Movement {
                 cutoff: [20_000.0, 20.0],
                 lfo: [1.0, -1.0],
                 phase: 1.0,
                 envelope: 1.0,
+                ..Movement::NONE
             };
             report(&mut harness, id, now);
             assert_eq!(places(&harness), before);
@@ -489,9 +491,9 @@ fn frame_budget_of_the_filter_panels() {
     ] {
         let (mut harness, id) = window();
         edit(&mut harness, id, &[(TYPE, 6.0), (MIX, 0.7)]);
-        let now = FilterMove {
+        let now = Movement {
             cutoff: [4_000.0, 250.0],
-            ..FilterMove::NONE
+            ..Movement::NONE
         };
         report(&mut harness, id, now);
         let with = mean_ui_ms(&mut harness);

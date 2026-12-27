@@ -58,6 +58,8 @@ mod large_view;
 mod layout_lint;
 mod layouts;
 mod level_panel;
+mod lfo_panel;
+mod lfo_picture;
 mod line_light;
 mod main_loop;
 mod menus;

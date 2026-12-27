@@ -743,6 +743,21 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Chorus-ensemble)",
+        "Delay, amount, rate and the mode (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Phaser-flanger)",
+        "Center, feedback, speed and the mode (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter, Delete (pointer on an Auto pan)",
+        "Phase, amount, speed, pan or tremolo, and remove the point under the pointer (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Multiband dynamics)",
         "Band, its threshold, its gain and its solo (Shift: fine steps)",
     ),

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autopan",
+    name: "Drawn pump",
+    state: Some("U2hhcGUgPSA3ClN5bmMgPSA1ClBoYXNlID0gMApBbW91bnQgPSAwLjgKTGluZSA9IDEKUG9pbnRzID0gMwpQb2ludCAxIGxldmVsID0gMApQb2ludCAyIGxldmVsID0gMC45ClBvaW50IDMgdGltZSA9IDAuOTUK"),
+)

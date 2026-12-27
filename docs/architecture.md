@@ -886,8 +886,14 @@ and panics. `assets/macos/Info.plist` declares the file type.
   no drive take the old formulas with the same samples. For this reason the auto filter changes these types without a fade.
 - The coefficients of the other types move from one step of 8 frames to the next one frame by frame (`filter::Gliding`), so a fast
   LFO makes no steps in the sound. `FilterShape` calculates the curve of the pictures from the coefficients that sound.
-- A `TracePoint` has the filter of now (`FilterMove`: the two cutoffs, the LFO, its phase, the envelope).
+- A `TracePoint` has the `Movement` of now: the two cutoffs, the LFO, its phase, the envelope.
   The devices fill it only while the engine traces them.
+- The phaser and the auto pan (phase 174) share `effects::side_lfo::SideLfo`: one LFO value for each side, a fade of 10 ms from the old wave to
+  a new one, and a smoother for the edges. An `LfoWave` is a shape of `Lfo` or a `DrawnShape`, which has the rules of the
+  points of the Mod kit with its lines ready. `effects::swap::Swap` is the fade: the old and the new part run next to each other.
+- The voices of the chorus with "Auto" and the sine calculate their delays in each frame, for the same samples as before. The
+  others calculate each 16 frames and go in a line between, so 8 voices cost less than the ensemble. Their feedback has the mean of the voices.
+- `phaser::Response` is the curve of the phaser and of the flanger for the pictures. A test compares it with sines through the device.
 - The dither of the redux has its own seed, apart from the jitter: it does not move the hold clock. `redux::picture` runs the
   real device on a sine for the picture of the steps.
 - `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
@@ -2148,6 +2154,11 @@ the test program `sounder-plugin-host`.
   ones, which keep their index. The type has 3 more steps after the old ones. A device of an older file gets the defaults: 12 dB
   and no drive, with the same samples. `migrate` sets `old_ranges` on a device whose type a modulator, a MIDI controller or a
   mapped key moves: it keeps the range of its 4 old types. A version 43 build cannot open a version 44 file.
+- Version 45 (phase 174) adds values after the old ones, which keep their index: 3 to a `Chorus` (voices, shape, spread), 1 to a `Phaser`
+  (shape) and 35 to an `AutoPan` (line, soften, number of points, 16 points). The shape of the auto pan has 1 more step. A device of an
+  older file gets the defaults, with the same samples. The new devices fade between modes, stages and shapes, the old ones jumped: `migrate`
+  (`project_file::old_jumps`) sets `old_ranges` on a device if a lane, a clip envelope, a macro, a modulator, a MIDI controller or a
+  mapped key moves such a step. This device keeps its jumps, and an auto pan the range of its 7 shapes. A version 44 build cannot open a version 45 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2295,6 +2306,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/gui/curves.rs`   | Spectrum, tuner and loudness displays |
 | `src/gui/filter_panel.rs`, `filter_panel/{curve,movement}.rs` | The panel of the filter and of the auto filter with the picture of the frequencies and the picture of the movement |
+| `src/gui/lfo_panel.rs`, `lfo_panel/{chorus,phaser,auto_pan}.rs`, `auto_pan/points.rs` | The panels of the chorus, the phaser and the auto pan with their pictures and the drawn shape |
+| `src/gui/lfo_picture.rs` | The picture of an LFO over one cycle: axes, lines of both sides, dots of now, handles. The auto filter uses it too |
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
 | `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy and watch a band |
 | `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
@@ -2420,9 +2433,11 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/filter.rs`, `auto_filter.rs` | Filter, and filter with LFO and envelope follower, tempo sync |
 | `crates/sounder-dsp/src/effects/filter_core.rs`, `filter_core/{comb,drive,response}.rs` | The common part of the two filters: types, slope, fade, comb, drive, and the curve for the pictures |
 | `crates/sounder-dsp/src/filter/blend.rs` | Filter coefficients that move from one value to the next frame by frame |
-| `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan and tremolo, tempo sync |
-| `crates/sounder-dsp/src/effects/ensemble.rs` | Chorus, ensemble and vibrato |
-| `crates/sounder-dsp/src/effects/phaser.rs` | Phaser and flanger, tempo sync |
+| `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan, tremolo and gate, tempo sync, drawn shape |
+| `crates/sounder-dsp/src/effects/ensemble.rs`, `ensemble/voices.rs` | Chorus, ensemble and vibrato, and their voices |
+| `crates/sounder-dsp/src/effects/phaser.rs`, `phaser/response.rs` | Phaser and flanger, tempo sync, and the curve for the pictures |
+| `crates/sounder-dsp/src/effects/side_lfo.rs`, `drawn_shape.rs`, `swap.rs` | Common parts of the LFO effects: the LFO of both sides, the shape from points, the fade to a new part |
+| `crates/sounder-model/src/project_file/old_jumps.rs` | The migration to version 45 |
 | `crates/sounder-dsp/src/effects/time_shaper.rs` | Time shaper: reads the last one or two bars along a position curve |
 | `crates/sounder-dsp/src/effects/beat_repeat.rs` | Beat repeat on the transport grid |
 | `crates/sounder-dsp/src/effects/grain_delay.rs` | Grain delay with pitch and spray |

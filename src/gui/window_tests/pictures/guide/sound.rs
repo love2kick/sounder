@@ -166,6 +166,42 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-effects-chorus",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::Chorus, "String machine")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-phaser",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::Phaser, "Slow phase")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-autopan",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::AutoPan, "Trance gate")
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-saturator",
         Song::Neon,
         SYNTH,

@@ -32,6 +32,7 @@ pub fn has_curve(kind: DeviceKind) -> bool {
             | DeviceKind::Redux
             | DeviceKind::Filter
             | DeviceKind::AutoFilter
+            | DeviceKind::Phaser
             | DeviceKind::Spectrum
             | DeviceKind::Tuner
             | DeviceKind::Loudness

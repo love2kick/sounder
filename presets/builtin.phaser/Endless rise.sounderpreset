@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.phaser",
+    name: "Endless rise",
+    state: Some("U2hhcGUgPSAyClJhdGUgPSAwLjIKU3RhZ2VzID0gNApGZWVkYmFjayA9IDAuNwo="),
+)

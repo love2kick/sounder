@@ -213,6 +213,12 @@ written here.
   the cutoff selects the vowel: `20 Hz` A, `112 Hz` E, `632 Hz` I, `3560 Hz` O, `20 kHz` U.
 - An auto filter (`effect:autofilter`) has the same values, an LFO (`LFO amount` in octaves, `Shape`, `Rate` or `Sync`, `Phase`) and an
   envelope (`Env amount`, `Env attack`, `Env release`). A wobble bass: `Slope` `24 dB`, `LFO amount` `2.5`, `Sync` `1/8`.
+- A chorus (`effect:chorus`): `Mode` (`Chorus`, `Ensemble`, `Vibrato`), `Voices` (`Auto`, `1` to `8`), `Shape` (`Sine`, `Triangle`), `Rate`,
+  `Amount`, `Spread`, `Delay`, `Feedback`, `Width` and `Mix`. More `Voices` make a pad wider and denser.
+- A phaser (`effect:phaser`): `Mode` (`Phaser`, `Flanger`), `Stages`, `Center`, `Feedback`, `Shape`, `Rate` or `Sync`, `Amount`, `Spread` and `Mix`.
+- An auto pan (`effect:autopan`): `Shape` (seven shapes or `Drawn`), `Rate` or `Sync`, `Amount`, `Phase` (`180°` pans, `0°` is a tremolo), `Offset`, `Soften`. For
+  a gate set `Shape` `Drawn`, `Line` `Steps`, `Phase` `0`, `Sync` `1 bar`, `Points`, and `Point 1 time`, `Point 1 level` and so on: each
+  level stays until the time of the next point.
 - A redux (`effect:redux`): `Bits`, `Rate`, `Jitter` and `Mix`. `High cut before` at half of `Rate` stops the sound that folds back,
   `High cut after` rounds the steps (`20 kHz` is off). `Dither` `100 %` makes quiet parts soft in place of harsh.
 - A multiband compressor (`effect:multiband`): 3 bands with `Low split` and `High split`. Each band has, for example, `Mid threshold`, `Mid ratio`
