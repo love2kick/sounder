@@ -38,7 +38,7 @@ The root crate `sounder` is the program. The library crates are in `crates/`.
 | `sounder-synths` | Shared code of the Sounder synths: CLAP glue, parameters, state, voices, test harness (`testing`). |
 | `sounder-sketch`, `sounder-mono`, `sounder-supernova`, `sounder-fm6`, `sounder-workstation` | The Sounder synths (libraries). The program links them as built-in plugins. |
 | `sounder-<synth>-clap` | The `.clap` file of each synth for other hosts. Only `export_synth!`. |
-| `sounder-test-dir` | Folders for the tests that remove themselves (`TestDir`). Only a dev-dependency. |
+| `sounder-test-dir` | Folders for the tests that remove themselves (`TestDir`), and the test of the code structure (`tests/code_rules.rs`). Only a dev-dependency. |
 | `sounder-test-plugins` | CLAP and VST3 test plugins for the tests. |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -90,6 +90,7 @@ The CI (`.github/workflows/ci.yml`) runs format, clippy and
 | Release package | `scripts/package.sh` (profile `dist`) |
 | Release on GitHub | A tag `v<version>`, see [docs/development.md](docs/development.md#make-a-release) |
 | Window tests only | `cargo test window_tests` |
+| Size and direction of the modules | `cargo test -p sounder-test-dir --test code_rules` |
 | Frame budget (timing, ignored) | `cargo test --release -- --ignored frame_budget --nocapture` |
 | MCP end-to-end tests | `cargo test --test mcp` |
 | Benchmarks (`criterion`) | `cargo bench -p sounder-engine`, `cargo bench -p sounder-supernova` (also `sounder-dsp`, `-fm6`, `-mono`, `-sketch`, `-workstation`, `-patch`) |
@@ -119,6 +120,36 @@ measurements. Details are in [docs/development.md](docs/development.md#checks).
 - Keep the output the same when you make code faster: compare the export of
   the demo songs before and after (the same bytes, or name the difference).
 - Format: `rustfmt.toml` (style edition 2024, line width 100).
+
+### Structure of the code
+
+These rules are for new code and for each change of old code.
+
+- One module has one responsibility. Aim at 500 lines of code in a file at
+  most. The limit is 800. Empty lines and comments do not count. The tests of a
+  module go into their own file (`<module>/tests.rs`), 1000 lines at most.
+- Keep fields private and the public interface small. Use `pub(super)` or
+  `pub(crate)` only where another module needs the item. A type keeps its own
+  rules correct: other code cannot put it in a wrong state.
+- Make a large type from parts with a name and their own state, for example the
+  drag, the zoom and the selection of a view. Do not use `Deref` as inheritance.
+- Use a trait when there are two or more real forms, in place of the same
+  long `match` in more than one file. Do not make a trait for one form. The audio
+  thread keeps static calls where the speed needs them.
+- Dependencies go in one direction: model, engine, controller, then the window,
+  the console and the MCP server. These three change the project and the engine
+  only through the controller. They can read the types of the model, the engine
+  and the DSP.
+- Aim at 60 lines and 5 parameters in a function at most. Put more parameters
+  into a type with a name.
+- A change of the structure has its own commits, without a change of the behavior:
+  first a commit that only moves code, then a commit that changes it.
+
+The tests in `crates/sounder-test-dir/tests/code_rules.rs` check the sizes and the
+directions. They have lists of the old files over the limit. Such a file can
+only get shorter. Do not add a file to a list: split it. Only a file with data
+and no logic can stay, with its reason. Run them alone with
+`cargo test -p sounder-test-dir --test code_rules`.
 
 ### Real-time rules
 

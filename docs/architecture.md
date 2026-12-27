@@ -2674,7 +2674,7 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`) |
 | `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
 | `crates/`             | Library crates of the workspace               |
-| `crates/sounder-test-dir/` | Folders for the tests that remove themselves (`TestDir`) |
+| `crates/sounder-test-dir/` | Folders for the tests that remove themselves (`TestDir`). `tests/code_rules.rs` checks the size of the files and the direction of the dependencies |
 | `crates/sounder-test-plugins/` | CLAP and VST3 test plugins (gain effects, sine instruments, a fault effect) |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |
 | `rustfmt.toml`        | Format rules                                  |

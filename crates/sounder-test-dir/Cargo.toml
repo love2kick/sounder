@@ -7,5 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The reader of Rust code for the test of the code structure (tests/code_rules.rs).
+[dev-dependencies]
+proc-macro2.workspace = true
+
 [lints]
 workspace = true
