@@ -20,7 +20,7 @@ use crate::smoothed::SmoothedValue;
 use crate::trace::{BandLevel, TracePoint};
 use filter::{Kind, LineFilter, Shape};
 
-mod filter;
+pub(super) mod filter;
 mod response;
 
 pub use response::{Repeat, Response};

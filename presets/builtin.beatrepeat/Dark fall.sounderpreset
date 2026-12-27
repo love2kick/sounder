@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.beatrepeat",
+    name: "Dark fall",
+    state: Some("R3JpZCA9IDEKR2F0ZSA9IDgKTW9kZSA9IDEKRGVjYXkgPSAwLjEKUGl0Y2ggZGVjYXkgPSAxCkZpbHRlciA9IDIKRmlsdGVyIGZyZXEgPSAxODAwCkZpbHRlciBRID0gMS41Cg=="),
+)

@@ -6,6 +6,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use sounder_core::denormal::flush_denormals;
+use sounder_dsp::effects::drawn_shape::LineKind;
 use sounder_dsp::effects::{
     auto_filter, auto_pan, beat_repeat, clipper, compressor, distortion, echo, ensemble, eq,
     filter, filter_delay, glue, grain_delay, limiter, multiband, overdrive, phaser, redux, reverb,
@@ -350,7 +351,7 @@ fn devices(c: &mut Criterion) {
 
     // The effects of phase 31, each with its default values. Beat repeat
     // runs with a playing transport, so it records and repeats.
-    let new_effects: [(&str, Box<dyn Device>); 28] = [
+    let new_effects: [(&str, Box<dyn Device>); 30] = [
         (
             "limiter",
             Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
@@ -464,6 +465,38 @@ fn devices(c: &mut Criterion) {
                 ..TransportInfo::default()
             });
             Box::new(device)
+        }),
+        ("beat repeat with a filter", {
+            let mut params = defaults(&beat_repeat::PARAMS);
+            for (index, value) in [
+                (beat_repeat::GRID, 0.0),
+                (beat_repeat::GATE, 16.0),
+                (beat_repeat::DECAY, 0.1),
+                (beat_repeat::PITCH_DECAY, 1.0),
+                (beat_repeat::TRIPLET, 1.0),
+                (beat_repeat::FILTER, 1.0),
+            ] {
+                params[index] = value;
+            }
+            let mut device = BeatRepeat::new(RATE, &params);
+            device.set_transport(&TransportInfo {
+                playing: true,
+                beats_per_frame: 2.0 / f64::from(RATE),
+                ..TransportInfo::default()
+            });
+            Box::new(device)
+        }),
+        ("time shaper smooth curve and volume", {
+            let mut device = shaper(time_shaper::DRAWN as f32);
+            let point = |time, value| time_shaper::CurvePoint::new(time, value, LineKind::Smooth);
+            let points = [point(0.0, 0.0), point(0.5, 0.2), point(1.0, 0.1)];
+            for curve in [time_shaper::TIME_CURVE, time_shaper::VOLUME_CURVE] {
+                for (index, value) in time_shaper::point_params(&curve, &points) {
+                    device.set_param(index, value);
+                }
+            }
+            device.set_param(time_shaper::VOLUME_ON, 1.0);
+            device
         }),
         (
             "grain delay",

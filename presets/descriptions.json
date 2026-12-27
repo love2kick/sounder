@@ -159,6 +159,18 @@
       "autopan"
     ]
   },
+  "builtin.beatrepeat/Changing lengths": {
+    "description": "Beat repeat: repeats by chance on the second beat of each half bar. Many of them have half or double the length.",
+    "tags": [
+      "beatrepeat"
+    ]
+  },
+  "builtin.beatrepeat/Dark fall": {
+    "description": "Beat repeat: 1/16 repeats through a low-pass. Each one is quieter and a semitone lower than the one before it.",
+    "tags": [
+      "beatrepeat"
+    ]
+  },
   "builtin.beatrepeat/Init": {
     "description": "Beatrepeat with the default values.",
     "tags": [
@@ -179,6 +191,12 @@
   },
   "builtin.beatrepeat/Stutter sixteenths": {
     "description": "Beatrepeat: Mode Insert.",
+    "tags": [
+      "beatrepeat"
+    ]
+  },
+  "builtin.beatrepeat/Triplet roll": {
+    "description": "Beat repeat: a roll of 1/16 triplets for half a bar in the place of the input. Each repeat is a little quieter.",
     "tags": [
       "beatrepeat"
     ]
@@ -2610,6 +2628,12 @@
       "timeshaper"
     ]
   },
+  "builtin.timeshaper/Fading stutter": {
+    "description": "Time shaper: slices of 1/8 play four times, and the volume curve makes each one quieter.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
   "builtin.timeshaper/Half-time": {
     "description": "Time shaper: Pattern Half-time, Length 2 bars.",
     "tags": [
@@ -2622,8 +2646,20 @@
       "timeshaper"
     ]
   },
+  "builtin.timeshaper/Pump": {
+    "description": "Time shaper: a volume curve that is low at each beat and rises after it. The time stays.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
   "builtin.timeshaper/Reverse": {
     "description": "Time shaper: Pattern Reverse 1/4.",
+    "tags": [
+      "timeshaper"
+    ]
+  },
+  "builtin.timeshaper/Rewind": {
+    "description": "Time shaper: a drawn curve. The last beat of the bar runs backward, faster and faster.",
     "tags": [
       "timeshaper"
     ]

@@ -6,7 +6,6 @@
 //! names of the devices. A parameter that a layout does not name goes to a
 //! last section "More", so a new parameter is never lost.
 
-use sounder_dsp::ParamInfo;
 use sounder_engine::{DeviceKind, InstrumentKind};
 
 /// A layout: the sections with their names and the parameter names in them.
@@ -19,18 +18,6 @@ const OVERDRIVE: Layout = &[
     ("Band", &["Low", "High"]),
     ("", &["Drive", "Tone"]),
     ("Output", &["Output", "Mix"]),
-];
-
-const BEAT_REPEAT: Layout = &[
-    ("Timing", &["Interval", "Offset", "Grid", "Gate", "Chance"]),
-    ("Output", &["Decay", "Pitch decay", "Mode", "Volume"]),
-];
-
-/// The points of the curve have no knobs: the editor of the pattern "Drawn"
-/// shows them (see [`panel_params`]).
-const TIME_SHAPER: Layout = &[
-    ("Time", &["Pattern", "Length", "Change", "Smooth"]),
-    ("Output", &["Gate", "Gate width", "Mix"]),
 ];
 
 const VOCODER: Layout = &[
@@ -143,18 +130,17 @@ const RACK: Layout = &[
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
 /// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
 /// redux, the filter, the auto filter, the chorus, the phaser, the auto pan, the reverbs, the
-/// delay, the grain delay and the filter delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// delay, the grain delay, the filter delay, the beat repeat and the time shaper, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
 /// [`super::filter_panel`], [`super::lfo_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`],
-/// [`super::grain_panel`], [`super::filter_delay_panel`]).
+/// [`super::grain_panel`], [`super::filter_delay_panel`],
+/// [`super::repeat_panel`], [`super::shaper_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Utility => UTILITY,
         DeviceKind::Overdrive => OVERDRIVE,
-        DeviceKind::BeatRepeat => BEAT_REPEAT,
-        DeviceKind::TimeShaper => TIME_SHAPER,
         DeviceKind::Vocoder => VOCODER,
         DeviceKind::Spectrum => SPECTRUM,
         DeviceKind::Tuner => TUNER,
@@ -191,6 +177,8 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::Delay
         | DeviceKind::GrainDelay
         | DeviceKind::FilterDelay
+        | DeviceKind::BeatRepeat
+        | DeviceKind::TimeShaper
         | DeviceKind::Plugin => return None,
     })
 }
@@ -270,17 +258,9 @@ pub fn instrument_layout(kind: InstrumentKind) -> Option<Layout> {
     }
 }
 
-/// Give the parameters of a device that its panel shows as knobs, from `infos`
-/// (all parameters). The points of the time shaper are only in its editor.
-pub fn panel_params(kind: DeviceKind, infos: &[ParamInfo]) -> &[ParamInfo] {
-    match kind {
-        DeviceKind::TimeShaper => &infos[..sounder_dsp::effects::time_shaper::POINT_COUNT],
-        _ => infos,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use sounder_dsp::ParamInfo;
     use sounder_engine::{device_params, instrument_params};
 
     use super::*;
@@ -298,7 +278,7 @@ mod tests {
     fn layouts_name_each_parameter_one_time() {
         for kind in DeviceKind::ALL.into_iter().chain(DeviceKind::MIDI_EFFECTS) {
             if let Some(layout) = device_layout(kind) {
-                assert_complete(layout, panel_params(kind, device_params(kind)), kind.name());
+                assert_complete(layout, device_params(kind), kind.name());
             }
         }
         for kind in [InstrumentKind::Synth, InstrumentKind::Sampler] {

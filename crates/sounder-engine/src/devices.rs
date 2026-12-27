@@ -124,7 +124,8 @@ pub struct IdleParam {
 
 /// Tell if parameter `index` of a device with the values `params` belongs to
 /// a part that is not there: a band or a split of the distortion over the
-/// number of bands, or a point that the EQ does not have. `None` for a
+/// number of bands, or a point that the EQ or a drawn curve of the time shaper does not
+/// have. `None` for a
 /// parameter of a part that is there, also if the part is off.
 pub fn idle_param(kind: DeviceKind, params: &[f32], index: usize) -> Option<IdleParam> {
     let value = |index: usize| {
@@ -158,6 +159,22 @@ pub fn idle_param(kind: DeviceKind, params: &[f32], index: usize) -> Option<Idle
                     "The EQ has no point {0}. Set `Point {0} state` to `On` to add it.",
                     point + 1
                 ),
+            })
+        }
+        DeviceKind::TimeShaper => {
+            let curves = [time_shaper::TIME_CURVE, time_shaper::VOLUME_CURVE];
+            let (curve, point) =
+                (curves.iter()).find_map(|curve| Some((curve, curve.point_of(index)?)))?;
+            let count = value(curve.count).round();
+            (point as f32 >= count).then(|| {
+                let name = device_params(kind)[curve.count].name;
+                IdleParam {
+                    switch: curve.count,
+                    reason: format!(
+                        "The curve has no point {0}. Set `{name}` to {0} or more to add it.",
+                        point + 1
+                    ),
+                }
             })
         }
         _ => None,
@@ -1317,5 +1334,22 @@ mod tests {
             "The EQ has no point 6. Set `Point 6 state` to `On` to add it."
         );
         assert_eq!(idle_param(DeviceKind::Reverb, &[], 0), None);
+
+        // The default curves of the time shaper have 4 and 3 points.
+        let kind = DeviceKind::TimeShaper;
+        for (curve, count) in [(time_shaper::TIME_CURVE, 4), (time_shaper::VOLUME_CURVE, 3)] {
+            for point in 0..time_shaper::MAX_POINTS {
+                for index in [curve.time(point), curve.value(point), curve.line(point)] {
+                    let idle = idle_param(kind, &[], index);
+                    assert_eq!(idle.is_some(), point >= count, "{index}");
+                }
+            }
+        }
+        let last = idle_param(kind, &[], time_shaper::VOLUME_CURVE.line(3)).unwrap();
+        assert_eq!(
+            last.reason,
+            "The curve has no point 4. Set `Volume points` to 4 or more to add it."
+        );
+        assert_eq!(idle_param(kind, &[], time_shaper::MIX), None);
     }
 }

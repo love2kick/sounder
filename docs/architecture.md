@@ -700,6 +700,10 @@ function of the song position and of the audio since the last start or jump:
 - The buffer has 8 quarter notes at 20 BPM (24 s). It is made with the device,
   never on the audio thread. Each 64 frames the device notes the song
   position of the buffer, so a tempo change does not move a slice.
+- A pattern is a list of pieces without a step (`time_shaper::curve`): a line, a tape stop, a sine or a cubic. A smooth line of a drawn
+  curve goes over no point, and three points of a parabola give the parabola: so "Draw this" of a tape stop has the same curve. All
+  points are sorted when a value changes, not in each frame. A new curve fades in like a new pattern.
+- The volume curve (`time_shaper::volume`) works after the reader, before the mix. Each edge takes 1 ms, a new curve fades in 10 ms.
 - In front of each step the device fades to the audio before the next slice.
   Thus the first frame of a slice has its full level.
 - Return tracks and the master get a jump of the transport at the start of
@@ -864,7 +868,8 @@ and panics. `assets/macos/Info.plist` declares the file type.
   not in the list measures nothing. The controller sends the list again to a new engine.
 - In the window `gui::history_picture::show` paints the history and asks for its device (`ask`). After all
   panels `send_asked` compares the asked devices with the controller (`Controller::trace_devices`): so the engine
-  sends points only for visible pictures. `controller::level_history` keeps the last 5 s. A new dynamics panel needs
+  sends points only for visible pictures. `controller::level_history` keeps the last 12 s: the
+  dynamics pictures show 5 s, the time shaper up to two bars. A new dynamics panel needs
   only `take_trace` in its device and this picture.
 - A `TracePoint` also has the level and the gain change of 3 bands (`BandLevel`, `TRACE_BANDS`). Only the multiband
   compressor fills them. `history_picture::Part` selects the device or one band for the picture.
@@ -903,6 +908,11 @@ and panics. `assets/macos/Info.plist` declares the file type.
   fades in with `Swap` on the same filter state. The `bands` of its `TracePoint` have the levels of the three lines.
 - `grain_delay::Response` and `filter_delay::Response` give the repeats and the curves for the pictures. Tests compare them with the sound.
 - The pictures of the three delays share `gui::time_grid`: the grid in seconds or in notes, the axis that stays during a drag, and the lanes of both sides.
+- Beat repeat and the time shaper (phase 176) tell their state in the `playback` of a `TracePoint`: the place in the interval, the random
+  value and the repeats that play (`RepeatState`), or the place in the pattern and the read position (`ReadHead`). `beat_repeat::Plan`
+  and `time_shaper::Curves` have the formulas of the engine for the pictures.
+- The variation of beat repeat has its own row of random values, so the row of the chance stays. The gate of an old grid cuts a repeat
+  hard, as before; with triplets or another length the cut fades in 2 ms. The filter of the repeats is the `LineFilter` of the filter delay.
 - The dither of the redux has its own seed, apart from the jitter: it does not move the hold clock. `redux::picture` runs the
   real device on a sine for the picture of the steps.
 - `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
@@ -2197,6 +2207,10 @@ the test program `sounder-plugin-host`.
 - Version 47 (phase 187a) adds the Sounder Patch to the instruments of a rack chain: the kind `Patch`, its device ID, `patch` and
   `patch_samples`. `migrate` changes nothing: no chain of an older file has a patch. A build before version 47 reads these fields
   without an error, the chain is silent and a save loses the patch. For this reason, a version 46 build cannot open a version 47 file.
+- Version 48 (phase 176) adds values after the old ones, which keep their index: 6 to a `BeatRepeat` (variation, triplet, hold, and the
+  type, the frequency and the Q of a filter) and 68 to a `TimeShaper` (the line after each point, the repeats of the drawn curve, and a
+  volume curve with its switch, its repeats and 16 points). `migrate` changes nothing: a device of an older file gets the
+  defaults, with the same samples. A version 47 build cannot open a version 48 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2353,6 +2367,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/delay_panel.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
 | `src/gui/grain_panel.rs`, `grain_panel/{cloud,stereo}.rs` | The panel of the grain delay with the grains over the time and the pitch, and over the pan and the level |
 | `src/gui/filter_delay_panel.rs`, `filter_delay_panel/{lines,filter}.rs` | The panel of the filter delay with the repeats of its lines and their filters |
+| `src/gui/repeat_panel.rs`, `repeat_panel/{time,filter}.rs` | The panel of beat repeat with its repeats over the interval, the chance and the filter |
+| `src/gui/shaper_panel.rs`, `shaper_panel/{curve,points,sound}.rs` | The panel of the time shaper with the time curve, the volume curve, their points and the sound of the last bars |
 | `src/gui/time_grid.rs` | The time grid and the lanes of the three delays |
 | `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
 | `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
@@ -2482,8 +2498,8 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/phaser.rs`, `phaser/response.rs` | Phaser and flanger, tempo sync, and the curve for the pictures |
 | `crates/sounder-dsp/src/effects/side_lfo.rs`, `drawn_shape.rs`, `swap.rs` | Common parts of the LFO effects: the LFO of both sides, the shape from points, the fade to a new part |
 | `crates/sounder-model/src/project_file/old_jumps.rs` | The migration to version 45 |
-| `crates/sounder-dsp/src/effects/time_shaper.rs` | Time shaper: reads the last one or two bars along a position curve |
-| `crates/sounder-dsp/src/effects/beat_repeat.rs` | Beat repeat on the transport grid |
+| `crates/sounder-dsp/src/effects/time_shaper.rs`, `time_shaper/{curve,reader,tape,volume,drawing}.rs` | Time shaper: reads the last one or two bars along a position curve. The rules of the curves, the pattern in the song, the buffer, the volume curve, and the curves for the pictures |
+| `crates/sounder-dsp/src/effects/beat_repeat.rs`, `beat_repeat/plan.rs` | Beat repeat on the transport grid, and its repeats for the picture |
 | `crates/sounder-dsp/src/effects/grain_delay.rs`, `grain_delay/response.rs` | Grain delay with up to 8 grains (spray, pitch, reverse, spread), and the repeats for the pictures |
 | `crates/sounder-dsp/src/effects/filter_delay.rs`, `filter_delay/{filter,response}.rs` | Three delay lines with four filter types, their filter, and the repeats and curves for the pictures |
 | `crates/sounder-dsp/src/effects/vocoder.rs` | Vocoder with fourth-order bands and a side-chain carrier |

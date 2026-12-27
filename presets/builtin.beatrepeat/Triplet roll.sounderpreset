@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.beatrepeat",
+    name: "Triplet roll",
+    state: Some("R3JpZCA9IDEKVHJpcGxldCA9IDEKR2F0ZSA9IDgKRGVjYXkgPSAwLjA1Ck1vZGUgPSAxCg=="),
+)

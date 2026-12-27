@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.timeshaper",
+    name: "Pump",
+    state: Some("Vm9sdW1lIGN1cnZlID0gMQpWb2x1bWUgcG9pbnQgMSBsZXZlbCA9IDAuMQpWb2x1bWUgcG9pbnQgMSBsaW5lID0gMQo="),
+)

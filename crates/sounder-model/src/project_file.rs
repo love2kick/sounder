@@ -160,6 +160,9 @@
 //!     after the 7 old values. Filter delay: the type and the quality of each filter after the 19
 //!     old values. The sound is the same by default.
 //! 47. A chain of an instrument rack can have a Sounder Patch: its ID, its patch and its samples.
+//! 48. Beat repeat: the variation, the triplets, the hold and a filter after the 9 old values. Time
+//!     shaper: the lines and the repeats of the drawn curve, and a volume curve after the 40 old
+//!     values. The sound is the same by default.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -201,7 +204,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 47;
+pub const FORMAT_VERSION: u32 = 48;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2882,15 +2885,38 @@ mod tests {
     /// version 45 keep their values and their automation.
     #[test]
     fn the_delays_of_version_45_keep_their_values_and_controls() {
-        use crate::automation::AutomationLane;
-        let mut project = Project::new();
         let short = [2.0, 0.3, 0.1, 9.0, 7.0, 0.5, 0.4];
         let long: [f32; 19] = std::array::from_fn(|n| n as f32 / 20.0);
-        let ids = [
-            (DeviceKind::GrainDelay, &short[..]),
-            (DeviceKind::FilterDelay, &long[..]),
-        ]
-        .map(|(kind, params)| {
+        assert_short_devices_stay(
+            45,
+            [
+                (DeviceKind::GrainDelay, &short),
+                (DeviceKind::FilterDelay, &long),
+            ],
+        );
+    }
+
+    /// Version 48 adds 6 values to beat repeat and 68 to the time shaper: the devices of
+    /// version 47 keep their values and their automation.
+    #[test]
+    fn the_time_effects_of_version_47_keep_their_values_and_controls() {
+        let repeat = [1.0, 3.0, 2.0, 7.0, 0.5, 0.25, 1.0, -6.0, 2.0];
+        let shaper: [f32; 40] = std::array::from_fn(|n| n as f32 / 40.0);
+        assert_short_devices_stay(
+            47,
+            [
+                (DeviceKind::BeatRepeat, &repeat),
+                (DeviceKind::TimeShaper, &shaper),
+            ],
+        );
+    }
+
+    /// Check that a file of `version` keeps devices with less values than now, and the
+    /// automation of their last value.
+    fn assert_short_devices_stay(version: u32, devices: [(DeviceKind, &[f32]); 2]) {
+        use crate::automation::AutomationLane;
+        let mut project = Project::new();
+        let ids = devices.map(|(kind, params)| {
             let id = project.add_device(ChannelTarget::Master, kind, params.to_vec());
             (id.unwrap(), params)
         });
@@ -2902,7 +2928,10 @@ mod tests {
         }
         let (file, _) = ProjectFile::new(&project, transport(), None);
         let text = file.to_text().unwrap();
-        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 45");
+        let earlier = text.replace(
+            &format!("version: {FORMAT_VERSION}"),
+            &format!("version: {version}"),
+        );
         assert_ne!(earlier, text);
         let read = ProjectFile::from_text(&earlier).unwrap();
         assert_eq!(read.version, FORMAT_VERSION);

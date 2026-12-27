@@ -52,6 +52,8 @@ mod old_delays;
 #[cfg(test)]
 mod old_moves;
 #[cfg(test)]
+mod old_times;
+#[cfg(test)]
 mod testing;
 
 use crate::device::Device;

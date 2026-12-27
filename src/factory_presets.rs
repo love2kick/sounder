@@ -1159,6 +1159,42 @@ const TIME_SHAPER: &[Preset] = &[
             ("Point 10 back", 0.96875),
         ],
     ),
+    (
+        "Pump",
+        // The volume curve starts low in each quarter note.
+        &[
+            ("Volume curve", 1.0),
+            ("Volume point 1 level", 0.1),
+            ("Volume point 1 line", 1.0),
+        ],
+    ),
+    (
+        "Rewind",
+        // The last beat runs backward, faster and faster.
+        &[
+            ("Pattern", 10.0),
+            ("Points", 3.0),
+            ("Point 2 time", 0.75),
+            ("Point 2 back", 0.0),
+            ("Point 2 line", 1.0),
+            ("Point 3 time", 1.0),
+            ("Point 3 back", 0.9),
+        ],
+    ),
+    (
+        "Fading stutter",
+        // The volume falls over the four slices of 1/8.
+        &[
+            ("Pattern", 6.0),
+            ("Volume curve", 1.0),
+            ("Volume repeats", 1.0),
+            ("Volume points", 2.0),
+            ("Volume point 1 level", 1.0),
+            ("Volume point 1 line", 1.0),
+            ("Volume point 2 time", 1.0),
+            ("Volume point 2 level", 0.25),
+        ],
+    ),
 ];
 
 /// The presets of the overdrive.
@@ -1633,6 +1669,39 @@ const BEAT_REPEAT: &[Preset] = &[
             ("Interval", 1.0),
             ("Grid", 2.0),
             ("Offset", 4.0),
+        ],
+    ),
+    (
+        "Triplet roll",
+        &[
+            ("Grid", 1.0),
+            ("Triplet", 1.0),
+            ("Gate", 8.0),
+            ("Decay", 0.05),
+            ("Mode", 1.0),
+        ],
+    ),
+    (
+        "Dark fall",
+        &[
+            ("Grid", 1.0),
+            ("Gate", 8.0),
+            ("Mode", 1.0),
+            ("Decay", 0.1),
+            ("Pitch decay", 1.0),
+            ("Filter", 2.0),
+            ("Filter freq", 1_800.0),
+            ("Filter Q", 1.5),
+        ],
+    ),
+    (
+        "Changing lengths",
+        &[
+            ("Interval", 1.0),
+            ("Offset", 4.0),
+            ("Chance", 0.6),
+            ("Variation", 0.6),
+            ("Mode", 1.0),
         ],
     ),
 ];
@@ -2524,8 +2593,8 @@ fn the_distortion_presets_keep_the_level() {
 fn the_dynamics_and_drive_presets_keep_the_level() {
     use sounder_dsp::Device;
     use sounder_dsp::effects::{
-        auto_filter, auto_pan, compressor, ensemble, filter, filter_delay, gate, glue, grain_delay,
-        multiband, phaser, redux, saturator,
+        auto_filter, auto_pan, beat_repeat, compressor, ensemble, filter, filter_delay, gate, glue,
+        grain_delay, multiband, phaser, redux, saturator, time_shaper,
     };
     let check = |list: &[Preset],
                  infos: &[sounder_dsp::ParamInfo],
@@ -2554,6 +2623,22 @@ fn the_dynamics_and_drive_presets_keep_the_level() {
             assert!(peak > 0.02 && peak < 2.0, "{name}: {peak}");
         }
     };
+    // These two work only while the song plays.
+    let playing = |mut device: Box<dyn Device>| {
+        device.set_transport(&sounder_dsp::TransportInfo {
+            playing: true,
+            beats: -0.1,
+            beats_per_frame: 2.0 / 48_000.0,
+            ..Default::default()
+        });
+        device
+    };
+    check(BEAT_REPEAT, &beat_repeat::PARAMS, (4, 9), &|values| {
+        playing(Box::new(sounder_dsp::BeatRepeat::new(48_000.0, values)))
+    });
+    check(TIME_SHAPER, &time_shaper::PARAMS, (10, 40), &|values| {
+        playing(Box::new(sounder_dsp::TimeShaper::new(48_000.0, values)))
+    });
     check(COMPRESSOR, &compressor::PARAMS, (6, 8), &|values| {
         Box::new(sounder_dsp::Compressor::new(48_000.0, values))
     });

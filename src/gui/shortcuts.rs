@@ -778,6 +778,16 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Beat repeat)",
+        "Grid, gate and chance, and Hold on or off (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter, Delete (pointer on a Time shaper)",
+        "Pattern, mix and gate width, the time or the volume curve, and remove the point under the pointer (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Ctrl+D, Ctrl+C, Ctrl+V",
         "Duplicate, copy the selected device, paste the copy after it",
     ),

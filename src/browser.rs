@@ -625,9 +625,11 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Phaser => {
             "Phaser and flanger with tempo sync and the moving notches on a picture"
         }
-        DeviceKind::BeatRepeat => "Repeats short parts on the tempo grid",
+        DeviceKind::BeatRepeat => {
+            "Repeats short parts on the tempo grid by chance, with a filter and a picture of the repeats"
+        }
         DeviceKind::TimeShaper => {
-            "Tape stop, half-time, reverse and stutter on the beat, or a drawn time curve"
+            "Tape stop, half-time, reverse and stutter on the beat, or a time and a volume curve that you draw"
         }
         DeviceKind::GrainDelay => {
             "A delay of up to 8 short grains with random pitch, direction and pan, which play on a picture"

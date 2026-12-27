@@ -117,6 +117,50 @@ impl Grain {
     }
 }
 
+/// Where a time shaper reads its buffer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReadHead {
+    /// The place in the pattern, from 0 to 1.
+    pub place: f32,
+    /// How far back the sound is, as a part of the pattern length.
+    pub back: f32,
+}
+
+/// The repeats that play now. All times are in quarter notes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunningRepeat {
+    /// The length of the recorded part.
+    pub grid: f32,
+    /// The time from the start of the recorded part to the end of the last repeat, or infinity
+    /// for Hold.
+    pub gate: f32,
+    /// The time since the start of the recorded part.
+    pub elapsed: f32,
+}
+
+/// The state of a beat repeat.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RepeatState {
+    /// The place in the interval in quarter notes, without the offset.
+    pub place: f32,
+    /// The random value of the last interval, from 0 to 1: repeats play if it is under the
+    /// chance. `None` before the first interval.
+    pub draw: Option<f32>,
+    /// The repeats that play, or `None`.
+    pub running: Option<RunningRepeat>,
+}
+
+/// What a device plays that can repeat its input.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Playback {
+    /// The input, or a device without a buffer.
+    Input,
+    /// The buffer of a time shaper.
+    Read(ReadHead),
+    /// The repeats of a beat repeat.
+    Repeat(RepeatState),
+}
+
 /// The levels of a dynamics device, the movement of a filter or an LFO effect, or the grains of a
 /// grain delay, over a short time.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,6 +183,8 @@ pub struct TracePoint {
     pub movement: Movement,
     /// The grains at the end of the time. Only a grain delay has them.
     pub grains: [Option<Grain>; TRACE_GRAINS],
+    /// What a time shaper or a beat repeat plays at the end of the time.
+    pub playback: Playback,
 }
 
 impl TracePoint {
@@ -152,6 +198,7 @@ impl TracePoint {
         bands: [BandLevel::SILENCE; TRACE_BANDS],
         movement: Movement::NONE,
         grains: [None; TRACE_GRAINS],
+        playback: Playback::Input,
     };
 
     /// Add the time after this point to it.
@@ -166,6 +213,7 @@ impl TracePoint {
         }
         self.movement = next.movement;
         self.grains = next.grains;
+        self.playback = next.playback;
     }
 }
 
@@ -213,7 +261,12 @@ mod tests {
         };
         let mut next = point(0.1, -40.0, 0.0);
         next.grains[2] = Some(grain);
+        next.playback = Playback::Read(ReadHead {
+            place: 0.5,
+            back: 0.25,
+        });
         joined.join(next);
+        assert_eq!(joined.playback, next.playback);
         assert_eq!(joined.grains, next.grains);
         assert!((grain.level() - 0.5).abs() < 1e-6);
         assert_eq!((grain.semitones(), grain.is_reversed()), (12.0, true));

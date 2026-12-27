@@ -11,7 +11,7 @@ use crate::filter::{Svf, SvfCoefficients, SvfOutput};
 
 /// The type of a filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(in crate::effects) enum Kind {
     Band,
     Low,
     High,
@@ -20,10 +20,10 @@ pub(super) enum Kind {
 
 impl Kind {
     /// The names of the types in the order of the steps.
-    pub(super) const NAMES: &[&str] = &["Band-pass", "Low-pass", "High-pass", "Notch"];
+    pub(in crate::effects) const NAMES: &[&str] = &["Band-pass", "Low-pass", "High-pass", "Notch"];
 
     /// Give the type of a step.
-    pub(super) fn from_step(step: f32) -> Self {
+    pub(in crate::effects) fn from_step(step: f32) -> Self {
         match step as usize {
             1 => Self::Low,
             2 => Self::High,
@@ -39,7 +39,7 @@ impl Kind {
 
 /// The filter of a frequency and a quality, for all types.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Shape {
+pub(in crate::effects) struct Shape {
     coefficients: SvfCoefficients,
     /// The damping: the band-pass output times it has the gain 1 at its middle.
     damping: f32,
@@ -49,7 +49,7 @@ pub(super) struct Shape {
 
 impl Shape {
     /// Make the filter for a frequency in Hz, a quality and a sample rate in Hz.
-    pub(super) fn new(hz: f32, quality: f32, rate: f32) -> Self {
+    pub(in crate::effects) fn new(hz: f32, quality: f32, rate: f32) -> Self {
         let damping = 1.0 / quality;
         Self {
             coefficients: SvfCoefficients::new(hz, damping, rate),
@@ -70,12 +70,12 @@ impl Shape {
     }
 
     /// Give the factor of the feedback of a type.
-    pub(super) fn loop_gain(&self, kind: Kind) -> f32 {
+    pub(in crate::effects) fn loop_gain(&self, kind: Kind) -> f32 {
         if kind.is_cut() { self.cut_gain } else { 1.0 }
     }
 
     /// Give the gain of a type at its loudest frequency.
-    pub(super) fn loudest(&self, kind: Kind) -> f32 {
+    pub(in crate::effects) fn loudest(&self, kind: Kind) -> f32 {
         if kind.is_cut() {
             1.0 / self.cut_gain
         } else {
@@ -84,7 +84,7 @@ impl Shape {
     }
 
     /// Give the gain of a type at a frequency in Hz.
-    pub(super) fn gain(&self, kind: Kind, hz: f32, rate: f32) -> f32 {
+    pub(in crate::effects) fn gain(&self, kind: Kind, hz: f32, rate: f32) -> f32 {
         let [low, band, high] = self.coefficients.powers(hz, rate);
         let gain = match kind {
             Kind::Band => band.sqrt() as f32 * self.damping,
@@ -108,16 +108,16 @@ fn peak(quality: f32) -> f32 {
 
 /// A filter that plays. A new type fades in.
 #[derive(Debug, Clone)]
-pub(super) struct LineFilter {
+pub(in crate::effects) struct LineFilter {
     state: Svf,
     kind: Swap<Kind>,
-    pub(super) shape: Shape,
+    pub(in crate::effects) shape: Shape,
     /// The part of the new type in this frame, while a fade runs.
     part: Option<f32>,
 }
 
 impl LineFilter {
-    pub(super) fn new(kind: Kind, shape: Shape, rate: f32) -> Self {
+    pub(in crate::effects) fn new(kind: Kind, shape: Shape, rate: f32) -> Self {
         Self {
             state: Svf::new(),
             kind: Swap::new(kind, rate),
@@ -128,7 +128,7 @@ impl LineFilter {
 
     /// Go one frame on with the type `wanted`. Give the factor of the feedback.
     #[inline]
-    pub(super) fn advance(&mut self, wanted: Kind) -> f32 {
+    pub(in crate::effects) fn advance(&mut self, wanted: Kind) -> f32 {
         // A change waits for the end of the fade that runs.
         if wanted != self.kind.now && !self.kind.is_fading() {
             self.kind.go_to(wanted);
@@ -139,7 +139,7 @@ impl LineFilter {
 
     /// Filter a sample.
     #[inline]
-    pub(super) fn process(&mut self, input: f32) -> f32 {
+    pub(in crate::effects) fn process(&mut self, input: f32) -> f32 {
         let out = self.state.process_with(input, &self.shape.coefficients);
         self.mixed(|shape, kind| shape.output(kind, out))
     }
@@ -154,7 +154,7 @@ impl LineFilter {
         }
     }
 
-    pub(super) fn reset(&mut self) {
+    pub(in crate::effects) fn reset(&mut self) {
         self.state.reset();
     }
 }

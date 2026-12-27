@@ -80,6 +80,9 @@ The documentation uses these terms. Each term has one meaning.
 | Ping-pong  | The repeats of a delay go from the left side to the right side and back. |
 | Drive      | The gain into the curve of a device. More drive gives more overtones. |
 | Reverse    | The delay plays each part of the sound backwards. |
+| Repeat (beat repeat) | One play of the recorded part. The recorded part itself is not a repeat. |
+| Time curve | The curve of the time shaper: how far back in time the output plays at each place of the pattern. |
+| Volume curve | The curve of the time shaper with a level for each place of the pattern. |
 | Transfer curve | The output level for each input level of a device. |
 | Device chain | The devices of a channel, in signal order.                            |
 | Effect     | A device that changes or shows a signal, for example an EQ, a compressor, a delay or a tuner. |

@@ -223,6 +223,12 @@ written here.
   `Spray`, `Reverse`, `Spread`, `Feedback` and `Mix`. For a wide cloud set `Grains` `8`, `Frequency` `6 Hz`, `Spray` `200 ms`, `Spread` `100 %`.
 - A filter delay (`effect:filterdelay`): for each line `Line 1 sync` or `Line 1 time`, `Line 1 type` (`Band-pass`, `Low-pass`, `High-pass`, `Notch`),
   `Line 1 freq`, `Line 1 Q`, `Line 1 feedback`, `Line 1 pan`, `Line 1 volume`, and `Dry`. Line 2 is off by default: raise `Line 2 volume`.
+- Beat repeat (`effect:beatrepeat`): `Interval`, `Offset` and `Gate` (in 1/16 notes), `Grid`, `Triplet`, `Chance`, `Variation` (half or double the
+  length by chance), `Decay`, `Pitch decay`, `Mode` (`Mix`, `Insert`, `Gate`), `Volume`, and `Filter`, `Filter freq`, `Filter Q` for the repeats. For a fill
+  automate `Hold`: it repeats from the next line of the grid until it goes off.
+- A time shaper (`effect:timeshaper`): `Pattern`, `Length`, `Change`, `Gate`, `Gate width`, `Smooth`, `Mix`. For an own curve set `Pattern` `Drawn`,
+  `Points`, and `Point 1 time`, `Point 1 back` (how far back, as a part of the pattern), `Point 1 line` (`Corners`, `Smooth`, `Steps`) and so on, and `Repeats`.
+  For a pump set `Volume curve` `On`, `Volume repeats` (`x4` is each beat of a bar), `Volume points`, and `Volume point 1 time`, `Volume point 1 level`.
 - A redux (`effect:redux`): `Bits`, `Rate`, `Jitter` and `Mix`. `High cut before` at half of `Rate` stops the sound that folds back,
   `High cut after` rounds the steps (`20 kHz` is off). `Dither` `100 %` makes quiet parts soft in place of harsh.
 - A multiband compressor (`effect:multiband`): 3 bands with `Low split` and `High split`. Each band has, for example, `Mid threshold`, `Mid ratio`

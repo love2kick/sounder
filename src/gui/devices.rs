@@ -1080,6 +1080,14 @@ pub(crate) fn device_box(
         super::filter_delay_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if device.kind == sounder_engine::DeviceKind::BeatRepeat {
+        super::repeat_panel::show(ui, controller, device, false, actions);
+        return;
+    }
+    if device.kind == sounder_engine::DeviceKind::TimeShaper {
+        super::shaper_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if super::lfo_panel::has_panel(device.kind) {
         super::lfo_panel::show(ui, controller, device, false, actions);
         return;
@@ -1108,7 +1116,7 @@ pub(crate) fn device_box(
             ui,
             controller,
             ("device", id.0),
-            layouts::panel_params(device.kind, model_params(device)),
+            model_params(device),
             &device.params,
             layouts::device_layout(device.kind),
             &target,

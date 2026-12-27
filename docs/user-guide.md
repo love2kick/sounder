@@ -4370,53 +4370,12 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Auto pan   | Amount, shape (seven shapes or one that you draw with up to 16 points), free rate or sync, phase of the right side (180° pans, 0° is a tremolo), offset, soften (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
 | Filter delay | Three echoes: line 1 takes the left side, line 2 the mono sum, line 3 the right side. Each line has sync or time, a filter (type, frequency, Q), feedback, pan and volume (the lowest volume turns the line off). Dry level (see [Grain delay and Filter delay](#grain-delay-and-filter-delay)). |
 | Grain delay | Sync or time, spray (a random delay), number of grains (2, 4, 8), frequency (grains in each second), pitch (−24 to +24 semitones), random pitch, reverse, spread, feedback, mix (see [Grain delay and Filter delay](#grain-delay-and-filter-delay)). |
-| Time shaper | Plays the last one or two bars again with another time: tape stop, brake, half-time, reverse, stutter, scratch or a curve that you draw, with a gate. It follows the song position. See "Time shaper" below. |
-| Beat repeat | On the tempo grid: interval, offset (sixteenths), grid, gate (sixteenths), chance, decay, pitch decay (each repeat plays lower by 0 to 12 semitones, like a slower tape), mode (mix, insert, gate), volume. It repeats only while the transport plays. |
+| Time shaper | Plays the last one or two bars again with another time: tape stop, brake, half-time, reverse, stutter, scratch or a curve that you draw. A gate and a volume curve that you draw. It follows the song position (see [Beat repeat and Time shaper](#beat-repeat-and-time-shaper)). |
+| Beat repeat | Repeats short parts on the tempo grid: interval, offset, grid (also triplets), gate, chance, variation, hold, decay, pitch decay, mode (mix, insert, gate), volume, and a filter for the repeats (see [Beat repeat and Time shaper](#beat-repeat-and-time-shaper)). |
 | Vocoder    | The input is the modulator. The carrier is the side-chain, noise, or "Pitch": a saw wave at the pitch of the input (60 Hz to 1 kHz), so a voice keeps its melody. Bands (8 to 32), low and high band, width, attack, release, gain, mix. |
 | Utility    | Gain, pan, stereo width (0 is mono).                                    |
 | Spectrum   | Shows the spectrum of the signal. It does not change the signal.        |
 | Tuner      | Shows the note, the cents and the frequency of the signal. Reference pitch for A4 (415 to 466 Hz). It does not change the signal. |
-
-**Time shaper**
-
-- The device keeps the last one or two bars of its input. The pattern tells
-  how far back in time the output plays at each place of the bar.
-
-| Pattern | Function |
-|---------|----------|
-| Off | The input. The gate still works. |
-| Tape stop, Brake | The tape gets slower until it stops: over the full pattern, or over its last quarter. |
-| Half-time | The first half of the pattern plays at half speed, one octave lower. |
-| Reverse 1/4, 1/8 | Each part plays the part before it backward. |
-| Stutter 1/8, 1/16, 1/32 | Each group of four parts plays its first part four times. |
-| Scratch | The tape moves back and forward. |
-| Drawn | Your own curve. |
-
-- "Length" is one or two bars. "Change" is the grid for a new pattern: with
-  "1/16", a pattern from a click, an automation lane, a clip envelope or a
-  modulator starts on the next 1/16. Draw steps in an automation lane of
-  "Pattern" to change patterns in the song.
-- "Gate" cuts the sound on a grid from 1/4 to 1/32, "Gate width" is the open
-  part. "Smooth" is the length of the fades at the steps (3 ms by default):
-  longer is softer, shorter is harder.
-- The display shows the pattern. The top is the sound now, the bottom is the
-  full length back in time. Dark parts are closed by the gate. The line is the
-  play position.
-- "Drawn" makes the display an editor with up to 16 points on a grid of 1/16.
-  Drag on the empty part to add a point, drag a point to move it (with Shift
-  without the grid), right-click a point to remove it. A flat line plays at
-  the normal speed, a line down plays slower, a steep line down plays
-  backward, a line up plays faster, a step down plays a part again. Two points at the same time make a
-  step.
-- The curve reads only the past. After the start of the play, after a jump and
-  after each pass of the loop the device has no old audio: where the pattern
-  asks for it, you hear the input. Thus the first quarter note of "Reverse
-  1/4" is the input. Start one bar earlier to hear the full pattern.
-- The pattern follows the song position, so the export has the sound of the
-  playback. It works with tempo changes and with each time signature. Bars
-  longer than 24 seconds play the input. When the transport stops, the input
-  goes through.
-- The latency is 0.
 
 The device panel at the bottom of the window shows the devices of one
 channel as compact boxes, side by side. Each box has a title bar and knobs in
@@ -4986,6 +4945,102 @@ While the pointer is on the panel, these keys work (with Shift in fine steps):
   grain by grain, and a new filter type fades in 10 ms.
 - Presets of the Grain delay: Octave up, Shimmer, Cloud, Wide cloud, Reverse shimmer, Scattered pitches. Presets of the Filter
   delay: Three echoes, Telephone echo, Dark to bright, Three resonant tones, Hollow repeats.
+
+#### Beat repeat and Time shaper
+
+Both devices follow the song position and work only while the transport plays. An export has the sound of the
+playback. Their latency is 0.
+
+**Beat repeat** records a short part of its input and plays it again some times. The chance and the variation use a
+fixed row of random numbers.
+
+![The panel of beat repeat](images/guide-effects-beatrepeat.png)
+*Beat repeat: the repeats of one interval, their chance and their filter.*
+
+- The picture shows one interval. The upper boxes have the length and the level of each repeat, the first box is the
+  part that the device records. The lower steps show the pitch. Weak boxes are the plan, strong boxes are what plays
+  now. The vertical line is the place of now.
+- The rail on the right side is the chance. The dot is the random number of this interval: under the top of the bar the
+  repeats play. If they do not play, the picture shows "No repeats this time".
+
+| Control | Function |
+|---------|----------|
+| Interval, "O" (Offset) | How often the repeats start, and where in the interval (in 1/16 notes). |
+| Grid, "L" | The length of a repeat, 1/32 to 1/2. "Triplet" makes it two thirds as long. |
+| "G" (Gate) | The time from the start to the end of the last repeat (in 1/16 notes). |
+| "C" (Chance) | How often the repeats play. |
+| Variation | How often the repeats have half or double the length of the grid. The picture shows the length of this time. |
+| Hold | Repeats from the next line of the grid until you turn it off, without Chance and Gate. The last repeat plays to its end. Map Hold to a pad to play it. |
+| "V" (Volume), "D" (Decay) | The level of the repeats, and how much quieter each next one is. |
+| "P" (Pitch) | Each repeat plays lower by 0 to 12 semitones than the one before it, like a slower tape. |
+| Mix, Insert, Gate | The repeats over the input, the repeats in the place of the input, or only the repeats. |
+| Off, Band, Low, High, Notch, "F" | A filter for the repeats, with its frequency and its Q. The input has no filter. |
+
+The wheel on the pictures changes the chance.
+
+**Time shaper** keeps the last one or two bars of its input. The pattern tells how far back in time the output plays
+at each place of the bar.
+
+![The panel of the time shaper](images/guide-effects-timeshaper.png)
+*Time shaper: the level of the last bar on the left, a drawn time curve and a volume curve.*
+
+| Pattern | Function |
+|---------|----------|
+| Off | The input. The gate and the volume curve still work. |
+| Tape stop, Brake | The tape gets slower until it stops: over the full pattern, or over its last quarter. |
+| Half-time | The first half of the pattern plays at half speed, one octave lower. |
+| Reverse 1/4, 1/8 | Each part plays the part before it backward. |
+| Stutter 1/8, 1/16, 1/32 | Each group of four parts plays its first part four times. |
+| Scratch | The tape moves back and forward. |
+| Drawn | Your own curve. |
+
+- The picture shows the pattern. The top is the sound now, the bottom is the full length back in time. The dot is the
+  place that plays now. The left picture has the level of the input on the same axis: you see which part of the last
+  bars the device reads. The filled area is the level of the gate and of the volume curve.
+- "Length" is one or two bars. "Change" is the grid for a new pattern or curve: with "1/16", a pattern from a click, an
+  automation lane, a clip envelope or a modulator starts on the next 1/16. Draw steps in an automation lane of
+  "Pattern" to change patterns in the song.
+- The gate menu cuts the sound on a grid from 1/4 to 1/32. "W" (Gate width) is the open part. "Smooth" is the length
+  of the fades at the steps (3 ms by default): longer is softer, shorter is harder.
+
+To draw a time curve:
+
+1. Select a pattern that is near to your idea, and click "Draw this". The pattern becomes points.
+2. Drag a point to move it. Double-click the picture to add a point (up to 16). Double-click a point, or press Delete on
+   it, to remove it.
+3. Click a point, and select the line after it: "Corners" (straight), "Smooth line" or "Steps". Without a selected
+   point the buttons change all lines.
+4. "Grid 1/16", "Grid 1/8" and "Grid free" set the grid. Shift moves a point without the grid.
+5. The menu "x1" to "x16" sets how often the curve runs in the pattern. The points are in the first run.
+
+A flat line plays at the normal speed. A line down plays slower, a steep line down plays backward, a line up plays
+faster. A step down plays a part again. Two points at the same time make a step.
+
+To draw a volume curve, click "Volume curve" to turn it on and "Volume" to see its points. It works with each pattern,
+also with "Off": for a pump in each quarter note, a gate of your own, or repeats that fade. "Time" shows the points of the time curve again.
+
+To keep your curves, save a preset of the device. The points are parameters: they work with undo, copy, A/B, macros and automation.
+
+- The curve reads only the past. After the start of the play, after a jump and after each pass of the loop the device
+  has no old audio: where the pattern asks for it, you hear the input. Thus the first quarter note of "Reverse 1/4" is
+  the input. Start one bar earlier to hear the full pattern.
+- The device works with tempo changes and with each time signature. Bars longer than 24 seconds play the input.
+  When the transport stops, the input goes through.
+
+The keys with the pointer on the panel:
+
+| Keys | Beat repeat | Time shaper |
+|------|-------------|-------------|
+| Left, Right | Grid | Pattern |
+| Up, Down | Gate | Mix |
+| Page Up, Page Down | Chance | Gate width |
+| Enter | Hold on or off | The points of the time or of the volume curve |
+| Delete | | Removes the point under the pointer |
+
+- The menu of the pictures (right-click) resets the parts of the device. "Large" opens the panel in a large window.
+- Presets of Beat repeat: Stutter sixteenths, Roll 32nds, Random fills, Triplet roll, Dark fall, Changing lengths. Presets
+  of the Time shaper: Tape stop, Brake, Half-time, Reverse, Stutter, Stutter gate, Scratch, Trance gate, Break fill, Pump,
+  Rewind, Fading stutter.
 
 #### Saturator and Redux
 

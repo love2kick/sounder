@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.timeshaper",
+    name: "Rewind",
+    state: Some("UGF0dGVybiA9IDEwClBvaW50cyA9IDMKUG9pbnQgMiB0aW1lID0gMC43NQpQb2ludCAyIGJhY2sgPSAwClBvaW50IDIgbGluZSA9IDEKUG9pbnQgMyB0aW1lID0gMQpQb2ludCAzIGJhY2sgPSAwLjkK"),
+)

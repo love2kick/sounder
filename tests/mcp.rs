@@ -1657,10 +1657,10 @@ async fn an_agent_puts_candidates_aside() {
     client.cancel().await.unwrap();
 }
 
-/// An agent sets the new values of the grain delay and of the filter delay by their names, and
-/// hears them.
+/// An agent sets the new values of the grain delay, the filter delay, beat repeat and the time
+/// shaper by their names, and hears them.
 #[tokio::test]
-async fn an_agent_sets_the_grains_and_the_lines_of_the_delays() {
+async fn an_agent_sets_the_values_of_the_delays_and_the_time_effects() {
     let home = home("grain_and_filter_delay");
     let client = start(&home).await;
     let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
@@ -1675,6 +1675,27 @@ async fn an_agent_sets_the_grains_and_the_lines_of_the_delays() {
     };
     for (key, changes) in [
         (
+            "effect:beatrepeat",
+            &[
+                ("Triplet", "On"),
+                ("Variation", "50 %"),
+                ("Filter", "Band-pass"),
+                ("Filter freq", "1000 Hz"),
+                ("Filter Q", "2"),
+                ("Mode", "Gate"),
+            ][..],
+        ),
+        (
+            "effect:timeshaper",
+            &[
+                ("Point 1 line", "Smooth"),
+                ("Repeats", "x2"),
+                ("Volume curve", "On"),
+                ("Volume points", "1"),
+                ("Volume point 1 level", "25 %"),
+            ],
+        ),
+        (
             "effect:graindelay",
             &[
                 ("Grains", "8"),
@@ -1682,7 +1703,7 @@ async fn an_agent_sets_the_grains_and_the_lines_of_the_delays() {
                 ("Reverse", "50 %"),
                 ("Spread", "100 %"),
                 ("Mix", "100 %"),
-            ][..],
+            ],
         ),
         (
             "effect:filterdelay",
@@ -1705,7 +1726,8 @@ async fn an_agent_sets_the_grains_and_the_lines_of_the_delays() {
             let start = value.split(' ').next().unwrap().trim_end_matches("000");
             assert!(now.contains(start), "{name}: {now}");
         }
-        assert!((before - loudness().await).abs() > 1.0, "{key}");
+        let after = loudness().await;
+        assert!((before - after).abs() > 1.0, "{key}: {before} {after}");
     }
     client.cancel().await.unwrap();
 }

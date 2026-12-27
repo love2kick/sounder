@@ -11,8 +11,11 @@ use sounder_engine::{Command, DeviceId, MAX_TRACED, TracePoint};
 
 use super::Controller;
 
-/// The time that a history keeps in seconds.
+/// The time that the pictures of a history show in seconds.
 pub const HISTORY_SECONDS: f32 = 5.0;
+
+/// The time that a history keeps in seconds: the time shaper shows two bars.
+const KEPT_SECONDS: f32 = 12.0;
 
 /// The time after the last point in which a history counts as running.
 const RUNNING: Duration = Duration::from_millis(250);
@@ -33,7 +36,7 @@ impl LevelHistory {
         self.points.push_back(point);
         self.seconds += f64::from(point.seconds);
         while let Some(oldest) = self.points.front().map(|point| f64::from(point.seconds))
-            && self.seconds - oldest >= f64::from(HISTORY_SECONDS)
+            && self.seconds - oldest >= f64::from(KEPT_SECONDS)
         {
             self.seconds -= oldest;
             self.points.pop_front();
@@ -72,7 +75,12 @@ impl LevelHistory {
     /// must draw it again.
     pub fn moves(&self) -> bool {
         let has_sound = |point: &TracePoint| point.level > -90.0 || point.reduction < -0.05;
-        self.is_running() && self.points.iter().any(has_sound)
+        let mut ago = 0.0;
+        let mut shown = self.newest_first().take_while(|point| {
+            ago += point.seconds;
+            ago <= HISTORY_SECONDS
+        });
+        self.is_running() && shown.any(has_sound)
     }
 }
 
@@ -161,15 +169,19 @@ mod tests {
         let id = DeviceId(1);
         c.trace_devices(&[id]);
         assert!(!c.level_history(id).unwrap().moves());
-        let points: Vec<_> = (0..700).map(|n| point(-(n as f32) / 10.0, 0.0)).collect();
+        let points: Vec<_> = (0..1_700).map(|n| point(-(n as f32) / 10.0, 0.0)).collect();
         c.report_trace(id, &points);
         let history = c.level_history(id).unwrap();
         let seconds: f32 = history.newest_first().map(|point| point.seconds).sum();
-        assert!((seconds - HISTORY_SECONDS).abs() < 0.02, "{seconds}");
-        assert_eq!(history.newest_first().next(), Some(&points[699]));
+        assert!((seconds - KEPT_SECONDS).abs() < 0.02, "{seconds}");
+        assert_eq!(history.newest_first().next(), Some(&points[1_699]));
+        // The points of the last seconds are under -90 dB: only an older one has a sound.
+        assert!(!history.moves());
+        c.report_trace(id, &[point(-20.0, 0.0)]);
+        let history = c.level_history(id).unwrap();
         assert!(history.moves());
         // The loudest one of the last three points.
-        assert_eq!(history.recent(0.025).level, -69.7);
+        assert_eq!(history.recent(0.025).level, -20.0);
     }
 
     #[test]

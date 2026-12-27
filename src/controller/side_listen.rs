@@ -137,6 +137,8 @@ mod tests {
             DeviceKind::AutoPan,
             DeviceKind::GrainDelay,
             DeviceKind::FilterDelay,
+            DeviceKind::BeatRepeat,
+            DeviceKind::TimeShaper,
         ] {
             let (mut c, id) = with(kind);
             let infos = sounder_engine::device_params(kind);

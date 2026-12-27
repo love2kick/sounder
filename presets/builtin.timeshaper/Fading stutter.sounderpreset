@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.timeshaper",
+    name: "Fading stutter",
+    state: Some("UGF0dGVybiA9IDYKVm9sdW1lIGN1cnZlID0gMQpWb2x1bWUgcmVwZWF0cyA9IDEKVm9sdW1lIHBvaW50cyA9IDIKVm9sdW1lIHBvaW50IDEgbGV2ZWwgPSAxClZvbHVtZSBwb2ludCAxIGxpbmUgPSAxClZvbHVtZSBwb2ludCAyIHRpbWUgPSAxClZvbHVtZSBwb2ludCAyIGxldmVsID0gMC4yNQo="),
+)

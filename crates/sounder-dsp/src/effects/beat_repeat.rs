@@ -10,15 +10,28 @@
 //! - Insert: the repeats replace the input while they play.
 //! - Gate: only the repeats.
 //!
+//! "Triplet" makes the grid shorter, "Variation" gives a repeat half or double the grid by
+//! chance, "Hold" repeats from the next grid line until it goes off, and a filter shapes only
+//! the repeats.
+//!
 //! The effect follows the transport: it repeats nothing while the transport
 //! is stopped. Each repeat has short fades, so the loop seams do not click.
 
 use sounder_core::level::db_to_gain;
 
 use super::Ramps;
+use super::filter_delay::filter::{Kind, LineFilter, Shape};
+use super::side_lfo::Tap;
+use super::swap::blend;
 use crate::device::Device;
 use crate::param::{ParamInfo, Unit};
+use crate::smoothed::Switch;
+use crate::trace::{Movement, Playback, RepeatState, RunningRepeat, TracePoint};
 use crate::transport::TransportInfo;
+
+mod plan;
+
+pub use plan::{Plan, Repeat};
 
 /// The parameter index of the interval step.
 pub const INTERVAL: usize = 0;
@@ -38,6 +51,21 @@ pub const MODE: usize = 6;
 pub const VOLUME: usize = 7;
 /// The parameter index of the pitch decay: semitones lower for each repeat.
 pub const PITCH_DECAY: usize = 8;
+/// The parameter index of the chance of a repeat with half or double the grid.
+pub const VARIATION: usize = 9;
+/// The parameter index of the switch of a triplet grid.
+pub const TRIPLET: usize = 10;
+/// The parameter index of the switch that repeats until it goes off.
+pub const HOLD: usize = 11;
+/// The parameter index of the type of the filter of the repeats. 0 is off.
+pub const FILTER: usize = 12;
+/// The parameter index of the frequency of the filter.
+pub const FREQUENCY: usize = 13;
+/// The parameter index of the quality of the filter.
+pub const QUALITY: usize = 14;
+
+/// The number of parameters.
+const COUNT: usize = 15;
 
 /// The interval of each interval step in quarter notes.
 const INTERVALS: [f64; 5] = [1.0, 2.0, 4.0, 8.0, 16.0];
@@ -47,9 +75,14 @@ const GRIDS: [f64; 5] = [0.125, 0.25, 0.5, 1.0, 2.0];
 const MAX_SECONDS: f32 = 4.0;
 /// The fade at each end of a repeat in seconds.
 const FADE_SECONDS: f32 = 0.002;
+/// Hold starts at once if the last grid line is at most this many frames ago: the
+/// engine reads the automation some frames after its place.
+const LATE: f64 = 300.0;
+/// The length of the repeats while Hold is on.
+const ENDLESS: usize = usize::MAX;
 
 /// The parameters of beat repeat.
-pub static PARAMS: [ParamInfo; 9] = [
+pub static PARAMS: [ParamInfo; COUNT] = [
     ParamInfo::stepped("Interval", &["1/4", "1/2", "1 bar", "2 bars", "4 bars"], 2),
     ParamInfo::linear("Offset", 0.0, 15.0, 8.0, Unit::Integer),
     ParamInfo::stepped("Grid", &["1/32", "1/16", "1/8", "1/4", "1/2"], 1),
@@ -59,7 +92,90 @@ pub static PARAMS: [ParamInfo; 9] = [
     ParamInfo::stepped("Mode", &["Mix", "Insert", "Gate"], 0),
     ParamInfo::linear("Volume", -36.0, 6.0, 0.0, Unit::Decibels),
     ParamInfo::linear("Pitch decay", 0.0, 12.0, 0.0, Unit::Semitones),
+    ParamInfo::linear("Variation", 0.0, 1.0, 0.0, Unit::Percent),
+    ParamInfo::stepped("Triplet", &["Off", "On"], 0),
+    ParamInfo::stepped("Hold", &["Off", "On"], 0),
+    ParamInfo::stepped(
+        "Filter",
+        &["Off", "Band-pass", "Low-pass", "High-pass", "Notch"],
+        0,
+    ),
+    ParamInfo::log("Filter freq", 50.0, 18_000.0, 1_000.0, Unit::Hertz),
+    ParamInfo::log("Filter Q", 0.5, 8.0, 0.707, Unit::None),
 ];
+
+/// Give the grid of a step in quarter notes.
+fn grid_beats(step: f32, triplet: f32) -> f64 {
+    let grid = GRIDS[(step as usize).min(GRIDS.len() - 1)];
+    if triplet >= 0.5 {
+        grid * 2.0 / 3.0
+    } else {
+        grid
+    }
+}
+
+/// Give the filter type of a step of [`FILTER`], or `None` for off.
+fn filter_kind(step: f32) -> Option<Kind> {
+    (step >= 0.5).then(|| Kind::from_step(step - 1.0))
+}
+
+/// A random row of numbers from 0 to 1 (xorshift).
+#[derive(Debug, Clone)]
+struct Random(u32);
+
+impl Random {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        self.0 as f32 / u32::MAX as f32
+    }
+}
+
+/// A value that stays while its inputs stay.
+#[derive(Debug, Clone, Copy, Default)]
+struct Kept {
+    inputs: (f32, usize),
+    value: Option<f32>,
+}
+
+impl Kept {
+    #[inline]
+    fn get(&mut self, inputs: (f32, usize), make: impl FnOnce() -> f32) -> f32 {
+        if let Some(value) = self.value.filter(|_| self.inputs == inputs) {
+            return value;
+        }
+        let value = make();
+        *self = Self {
+            inputs,
+            value: Some(value),
+        };
+        value
+    }
+}
+
+/// The filter of the repeats.
+#[derive(Debug, Clone)]
+struct RepeatFilter {
+    sides: [LineFilter; 2],
+    kind: Kind,
+    on: Switch,
+    /// Tells if the frequency or the quality changed since the last shape.
+    is_stale: bool,
+}
+
+impl RepeatFilter {
+    fn new(rate: f32) -> Self {
+        let kind = Kind::Band;
+        let side = LineFilter::new(kind, Shape::new(1_000.0, 1.0, rate), rate);
+        Self {
+            sides: [side.clone(), side],
+            kind,
+            on: Switch::new(false, rate),
+            is_stale: true,
+        }
+    }
+}
 
 /// The state of a repeat.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,7 +192,7 @@ enum State {
 #[derive(Debug, Clone)]
 pub struct BeatRepeat {
     rate: f32,
-    ramps: Ramps<9>,
+    ramps: Ramps<COUNT>,
     transport: TransportInfo,
     buffer: Box<[(f32, f32)]>,
     state: State,
@@ -88,7 +204,20 @@ pub struct BeatRepeat {
     gate_frames: usize,
     /// The number of the current interval, to find the next interval start.
     interval: i64,
-    seed: u32,
+    chance: Random,
+    /// The random value of the last interval.
+    draw: Option<f32>,
+    /// The random row of the variation: the chance keeps its own row.
+    variation: Random,
+    /// Tells if a repeat that the gate cuts fades out. The old grids have a hard end.
+    has_soft_end: bool,
+    /// The number of the current grid line while Hold is on.
+    held_line: Option<i64>,
+    decay: Kept,
+    volume: Kept,
+    speed: Kept,
+    filter: RepeatFilter,
+    tap: Tap,
 }
 
 impl BeatRepeat {
@@ -104,16 +233,17 @@ impl BeatRepeat {
             elapsed: 0,
             gate_frames: 0,
             interval: i64::MIN,
-            seed: 0x2545_F491,
+            chance: Random(0x2545_F491),
+            draw: None,
+            variation: Random(0x9E37_79B9),
+            has_soft_end: false,
+            held_line: None,
+            decay: Kept::default(),
+            volume: Kept::default(),
+            speed: Kept::default(),
+            filter: RepeatFilter::new(rate),
+            tap: Tap::default(),
         }
-    }
-
-    /// Give a random value from 0 to 1 (xorshift).
-    fn random(&mut self) -> f32 {
-        self.seed ^= self.seed << 13;
-        self.seed ^= self.seed >> 17;
-        self.seed ^= self.seed << 5;
-        self.seed as f32 / u32::MAX as f32
     }
 
     /// Start a repeat at the current frame if an interval starts here.
@@ -128,29 +258,121 @@ impl BeatRepeat {
         let first = self.interval == i64::MIN;
         self.interval = number;
         // The first frame after a start or a jump only sets the interval number.
-        if first || self.random() >= self.ramps.get(CHANCE) {
+        if first {
+            return;
+        }
+        let draw = self.chance.next();
+        self.draw = Some(draw);
+        // Hold keeps its repeats.
+        if draw >= self.ramps.get(CHANCE) || self.held_line.is_some() {
             return;
         }
         let frames_per_beat = 1.0 / t.beats_per_frame.max(1e-12);
-        let grid = GRIDS[(self.ramps.get(GRID) as usize).min(4)];
-        self.grid_frames = ((grid * frames_per_beat) as usize).clamp(1, self.buffer.len());
+        let step = self.varied_grid();
+        let triplet = self.ramps.get(TRIPLET);
+        self.has_soft_end = triplet >= 0.5 || step != self.ramps.get(GRID);
         let gate = f64::from(self.ramps.get(GATE).round()) * 0.25;
-        self.gate_frames = (gate * frames_per_beat) as usize;
+        self.start(grid_beats(step, triplet), (gate * frames_per_beat) as usize);
+    }
+
+    /// Give the step of the grid of the next repeats: by chance one step shorter or longer.
+    fn varied_grid(&mut self) -> f32 {
+        let grid = self.ramps.get(GRID);
+        let [draw, way] = [self.variation.next(), self.variation.next()];
+        if draw >= self.ramps.get(VARIATION) {
+            return grid;
+        }
+        let last = (GRIDS.len() - 1) as f32;
+        let is_longer = grid == 0.0 || way >= 0.5 && grid < last;
+        if is_longer { grid + 1.0 } else { grid - 1.0 }
+    }
+
+    /// Record a part of `grid` quarter notes and repeat it until `gate_frames` frames are over.
+    fn start(&mut self, grid: f64, gate_frames: usize) {
+        let frames_per_beat = 1.0 / self.transport.beats_per_frame.max(1e-12);
+        self.grid_frames = ((grid * frames_per_beat) as usize).clamp(1, self.buffer.len());
+        self.gate_frames = gate_frames;
         self.elapsed = 0;
         self.state = State::Recording;
+        self.start_filter();
+    }
+
+    /// Start or end the repeats of Hold.
+    fn check_hold(&mut self) {
+        if self.ramps.get(HOLD) < 0.5 {
+            if self.held_line.take().is_some() && self.gate_frames == ENDLESS {
+                // The repeat of now plays to its end.
+                let count = self.elapsed.div_ceil(self.grid_frames).max(1);
+                self.gate_frames = count * self.grid_frames;
+            }
+            return;
+        }
+        let t = self.transport;
+        let grid = grid_beats(self.ramps.get(GRID), self.ramps.get(TRIPLET));
+        let place = t.beats / grid;
+        let line = place.floor() as i64;
+        let last = self.held_line.replace(line);
+        if self.state != State::Idle {
+            self.gate_frames = ENDLESS;
+            return;
+        }
+        let late = (place - place.floor()) * grid / t.beats_per_frame.max(1e-12);
+        if last.map_or(late <= LATE, |last| last != line) {
+            self.start(grid, ENDLESS);
+        }
+    }
+
+    /// Start the filter for new repeats: without the old sound and without a fade.
+    fn start_filter(&mut self) {
+        let kind = filter_kind(self.ramps.get(FILTER));
+        let filter = &mut self.filter;
+        filter.on = Switch::new(kind.is_some(), self.rate);
+        filter.kind = kind.unwrap_or(filter.kind);
+        let shape = filter.sides[0].shape;
+        filter.sides = [0, 1].map(|_| LineFilter::new(filter.kind, shape, self.rate));
+    }
+
+    /// Filter a frame of the repeats.
+    #[inline]
+    fn filtered(&mut self, frame: (f32, f32)) -> (f32, f32) {
+        let kind = filter_kind(self.ramps.get(FILTER));
+        let filter = &mut self.filter;
+        if kind.is_none() && filter.on.is_off() {
+            return frame;
+        }
+        filter.on.set(kind.is_some());
+        let level = filter.on.next_level();
+        filter.kind = kind.unwrap_or(filter.kind);
+        if std::mem::take(&mut filter.is_stale) {
+            let (hz, quality) = (self.ramps.get(FREQUENCY), self.ramps.get(QUALITY));
+            let shape = Shape::new(hz, quality, self.rate);
+            filter.sides.iter_mut().for_each(|side| side.shape = shape);
+        }
+        let mut side = |n: usize, x: f32| {
+            filter.sides[n].advance(filter.kind);
+            blend(x, filter.sides[n].process(x), level)
+        };
+        (side(0, frame.0), side(1, frame.1))
     }
 
     /// Give the repeat frame at the current position, with the fades and the decay.
-    fn repeat_frame(&self) -> (f32, f32) {
+    fn repeat_frame(&mut self) -> (f32, f32) {
         let position = self.elapsed % self.grid_frames;
         let count = self.elapsed / self.grid_frames;
         let fade = (FADE_SECONDS * self.rate).max(1.0);
         let edge = (position as f32 + 0.5)
             .min((self.grid_frames - position) as f32 - 0.5)
             .max(0.0);
-        let window = (edge / fade).min(1.0);
-        let decay = (1.0 - self.ramps.get(DECAY)).powi(count as i32);
-        let gain = window * decay * db_to_gain(self.ramps.get(VOLUME));
+        let mut window = (edge / fade).min(1.0);
+        if self.has_soft_end {
+            let left = self.gate_frames.saturating_sub(self.elapsed) as f32 - 0.5;
+            window = window.min((left / fade).clamp(0.0, 1.0));
+        }
+        let decay = self.ramps.get(DECAY);
+        let decay = (self.decay).get((decay, count), || (1.0 - decay).powi(count as i32));
+        let volume = self.ramps.get(VOLUME);
+        let volume = self.volume.get((volume, 0), || db_to_gain(volume));
+        let gain = window * decay * volume;
         let (l, r) = self.read(position, count);
         (l * gain, r * gain)
     }
@@ -158,12 +380,13 @@ impl BeatRepeat {
     /// Read the recorded part at `position` for repeat number `count`. With a
     /// pitch decay, repeat `count` reads slower by `count` times the decay
     /// (one octave lower is half speed), so it plays the first part of the grid.
-    fn read(&self, position: usize, count: usize) -> (f32, f32) {
+    fn read(&mut self, position: usize, count: usize) -> (f32, f32) {
         let semitones = self.ramps.get(PITCH_DECAY) * count as f32;
         if semitones <= 0.0 {
             return self.buffer[position];
         }
-        let at = position as f32 * (-semitones / 12.0).exp2();
+        let speed = (self.speed).get((semitones, 0), || (-semitones / 12.0).exp2());
+        let at = position as f32 * speed;
         let index = at as usize;
         let next = (index + 1).min(self.grid_frames - 1);
         let fraction = at - index as f32;
@@ -178,12 +401,17 @@ impl Device for BeatRepeat {
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
-        self.ramps.advance();
+        let mut is_moved = false;
+        self.ramps
+            .advance_each(|index, _| is_moved |= matches!(index, FREQUENCY | QUALITY));
+        self.filter.is_stale |= is_moved;
         if self.transport.playing {
             self.check_start();
+            self.check_hold();
         } else {
             self.state = State::Idle;
             self.interval = i64::MIN;
+            self.held_line = None;
         }
         self.transport = self.transport.advanced(1);
         let mode = self.ramps.get(MODE) as usize;
@@ -204,6 +432,7 @@ impl Device for BeatRepeat {
             }
             State::Repeating => {
                 let repeat = self.repeat_frame();
+                let repeat = self.filtered(repeat);
                 self.elapsed += 1;
                 if self.elapsed >= self.gate_frames {
                     self.state = State::Idle;
@@ -220,92 +449,50 @@ impl Device for BeatRepeat {
         self.transport = *transport;
     }
 
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        self.tap.read(frames);
+        for frame in frames {
+            *frame = self.process(frame.0, frame.1);
+        }
+    }
+
+    fn set_traced(&mut self, on: bool) {
+        self.tap.set(on);
+    }
+
+    fn take_trace(&mut self, seconds: f32) -> Option<TracePoint> {
+        let t = self.transport;
+        let interval = INTERVALS[(self.ramps.get(INTERVAL) as usize).min(4)];
+        let beats = |frames: usize| (frames as f64 * t.beats_per_frame) as f32;
+        let running = (self.state != State::Idle).then(|| RunningRepeat {
+            grid: beats(self.grid_frames),
+            gate: if self.gate_frames == ENDLESS {
+                f32::INFINITY
+            } else {
+                beats(self.gate_frames)
+            },
+            elapsed: beats(self.elapsed),
+        });
+        let playback = if t.playing {
+            Playback::Repeat(RepeatState {
+                place: t.beats.rem_euclid(interval) as f32,
+                draw: self.draw,
+                running,
+            })
+        } else {
+            Playback::Input
+        };
+        let point = self.tap.take(seconds, Movement::NONE)?;
+        Some(TracePoint { playback, ..point })
+    }
+
     fn reset(&mut self) {
         self.state = State::Idle;
         self.interval = i64::MIN;
+        self.held_line = None;
+        self.draw = None;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::param::defaults;
-
-    const RATE: f32 = 48_000.0;
-
-    fn playing() -> TransportInfo {
-        TransportInfo {
-            playing: true,
-            tempo: 120.0,
-            beats: -0.5,
-            beats_per_frame: 2.0 / RATE as f64,
-            ..TransportInfo::default()
-        }
-    }
-
-    #[test]
-    fn repeats_the_first_grid_on_the_bar_until_the_gate_ends() {
-        // Interval 1 bar, offset 0, grid 1/16 (6000 frames), gate 4/16 (24000 frames), insert.
-        let mut params = defaults(&PARAMS);
-        params[OFFSET] = 0.0;
-        params[MODE] = 1.0;
-        let mut device = BeatRepeat::new(RATE, &params);
-        device.set_transport(&playing());
-        // Half a beat (12000 frames) before the bar. Each input frame has its own value.
-        let out: Vec<f32> = (0..60_000)
-            .map(|n| device.process(n as f32, 0.0).0)
-            .collect();
-        // The start can be one frame late: the beat position adds up in steps.
-        let start = out[12_000 + 6_000 + 3_000] as usize - 3_000;
-        assert!((12_000..=12_001).contains(&start), "{start}");
-        // The first grid plays as it is.
-        assert_eq!(out[start + 100], (start + 100) as f32);
-        // The second and the third grid repeat the first (away from the fades).
-        for k in [200, 3_000, 5_800] {
-            assert_eq!(out[start + 6_000 + k], (start + k) as f32, "{k}");
-            assert_eq!(out[start + 12_000 + k], (start + k) as f32, "{k}");
-        }
-        // After the gate the input plays again.
-        assert_eq!(out[start + 24_100], (start + 24_100) as f32);
-    }
-
-    #[test]
-    fn pitch_decay_reads_each_repeat_slower() {
-        // The same set-up as above, with 12 semitones of pitch decay: the
-        // first repeat reads at half speed, the second at a quarter.
-        let mut params = defaults(&PARAMS);
-        params[OFFSET] = 0.0;
-        params[MODE] = 1.0;
-        params[PITCH_DECAY] = 12.0;
-        let mut device = BeatRepeat::new(RATE, &params);
-        device.set_transport(&playing());
-        let out: Vec<f32> = (0..60_000)
-            .map(|n| device.process(n as f32, 0.0).0)
-            .collect();
-        let start = out[12_000 + 3_000] as usize - 3_000;
-        assert_eq!(out[start + 3_000], (start + 3_000) as f32);
-        let first = out[start + 6_000 + 3_000] - start as f32;
-        let second = out[start + 12_000 + 3_000] - start as f32;
-        assert!((first - 1_500.0).abs() < 1.0, "{first}");
-        assert!((second - 750.0).abs() < 1.0, "{second}");
-    }
-
-    #[test]
-    fn stopped_transport_repeats_nothing() {
-        let mut device = BeatRepeat::new(RATE, &defaults(&PARAMS));
-        for n in 0..96_000 {
-            let x = n as f32;
-            assert_eq!(device.process(x, x), (x, x));
-        }
-    }
-
-    #[test]
-    fn zero_chance_repeats_nothing() {
-        let mut params = defaults(&PARAMS);
-        params[CHANCE] = 0.0;
-        params[MODE] = 2.0;
-        let mut device = BeatRepeat::new(RATE, &params);
-        device.set_transport(&playing());
-        assert!((0..200_000).all(|_| device.process(1.0, 1.0) == (0.0, 0.0)));
-    }
-}
+mod tests;

@@ -226,6 +226,37 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-effects-beatrepeat",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::BeatRepeat, "Dark fall")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-timeshaper",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            let area = level_panel(w, channel, DeviceKind::TimeShaper, "Rewind");
+            let device = controller(w).project().devices(channel).unwrap()[0].id;
+            let volume = sounder_dsp::effects::time_shaper::VOLUME_ON;
+            controller_mut(w)
+                .set_device_param(device, volume, 1.0)
+                .unwrap();
+            live(w, 0.4);
+            area
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-saturator",
         Song::Neon,
         SYNTH,
