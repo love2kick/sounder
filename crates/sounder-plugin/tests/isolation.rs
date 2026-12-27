@@ -309,6 +309,7 @@ fn isolated_instrument_takes_the_audio_input_of_its_track() {
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     };
     let owner = Owner::Instrument(TrackId(1));
     let mut instrument = host.instrument(TrackId(1), &model, RATE);

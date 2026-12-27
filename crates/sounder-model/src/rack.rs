@@ -135,6 +135,13 @@ pub struct ChainInstrument {
     /// number of slots.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub patch_samples: Vec<Option<usize>>,
+    /// The A/B compare: the state that does not play now, or `None` before its first use.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::compare::in_file"
+    )]
+    pub compare: Option<crate::compare::Compare>,
 }
 
 impl ChainInstrument {
@@ -152,6 +159,7 @@ impl ChainInstrument {
             waves: self.waves.clone(),
             route: self.route.clone(),
             patch: self.patch.clone(),
+            compare: None,
         }
     }
 

@@ -1112,6 +1112,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             };
             let mut synth = host.instrument(TrackId(index as u32 + 1), &model, 48_000);
             // P-1: the Sounder synths are part of the program, so the workers can run them.
@@ -1144,6 +1145,7 @@ mod tests {
             route: Default::default(),
             patch: None,
             patch_samples: Vec::new(),
+            compare: None,
         };
         let mut synth = host.chain_instrument(DeviceId(900), &chain, 48_000);
         synth.note_on(48, 110);

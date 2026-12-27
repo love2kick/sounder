@@ -2530,6 +2530,7 @@ fn synth_chain(name: &str, changes: &[(&str, f32)], keys: Zone) -> RackChain {
         route: Default::default(),
         patch: None,
         patch_samples: Vec::new(),
+        compare: None,
     });
     chain
 }

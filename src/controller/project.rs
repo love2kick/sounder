@@ -26,6 +26,7 @@ use sounder_model::{
     project_file::write_atomic,
 };
 
+use super::compare::saved::drop_equal;
 use super::{Controller, ImportKind, NoticeKind};
 use crate::project_io::{
     self, AutosaveLock, EXPORT_RATE, ExportProgress, ExportRequest, ExportSummary,
@@ -307,13 +308,14 @@ impl Controller {
     /// for the project folder `base`. The window thread copies the project
     /// (the audio and the MIDI data are shared), the work runs on any thread.
     fn text_maker(&self, base: Option<&Path>) -> TextMaker {
-        let project = self.project_to_save();
+        let mut project = self.project_to_save();
         let transport = transport_file(&self.settings);
         let base = base.map(Path::to_owned);
         let midi_map = self.midi_map();
         let key_map = self.key_map();
         let (notes, last_edits) = self.notes.for_file();
         Box::new(move || {
+            drop_equal(&mut project);
             let (mut file, _) = ProjectFile::new(&project, transport, base.as_deref());
             file.midi_map = midi_map;
             file.key_map = key_map;
@@ -853,11 +855,9 @@ impl Controller {
 
     /// Give the file data of the project for the project folder `base`.
     pub(super) fn document(&self, base: Option<&Path>) -> (ProjectFile, Vec<String>) {
-        let (mut file, warnings) = ProjectFile::new(
-            &self.project_to_save(),
-            transport_file(&self.settings),
-            base,
-        );
+        let mut project = self.project_to_save();
+        drop_equal(&mut project);
+        let (mut file, warnings) = ProjectFile::new(&project, transport_file(&self.settings), base);
         file.midi_map = self.midi_map();
         file.key_map = self.key_map();
         (file.notes, file.last_edits) = self.notes.for_file();
@@ -951,6 +951,7 @@ impl Controller {
         self.forget_histories();
         self.analyzers.forget();
         self.project = project;
+        self.check_compares();
         self.file.loads += 1;
         self.history.clear();
         self.session.clear();

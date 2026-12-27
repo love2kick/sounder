@@ -123,6 +123,7 @@ fn song(arrangement: bool, lookahead: usize) -> (Project, Song) {
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     };
     let m = project.add_midi_track("M", Some(synth));
     project.add_group("Group", 0, &[a]);

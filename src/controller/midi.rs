@@ -75,6 +75,7 @@ pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
         route: Default::default(),
         patch: (kind == InstrumentKind::Patch)
             .then(|| Box::new(sounder_patch::factory::init_instrument())),
+        compare: None,
     }
 }
 
@@ -93,6 +94,7 @@ pub fn default_chain_instrument(kind: InstrumentKind) -> sounder_model::ChainIns
         patch: (kind == InstrumentKind::Patch)
             .then(|| Box::new(sounder_patch::factory::init_instrument())),
         patch_samples: Vec::new(),
+        compare: None,
     }
 }
 

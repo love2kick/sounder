@@ -180,6 +180,8 @@
 //!     interval grid and late notes of the random pitch. The notes are the same by default.
 //! 54. Distortion: the oversampling (2x or 4x) after the 83 old values. The sound is the same by
 //!     default: 2x, as before.
+//! 55. Instruments and chain instruments: the other side and the letter of the A/B compare. An older
+//!     file has none.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -220,6 +222,8 @@ mod version_52;
 mod version_53;
 #[cfg(test)]
 mod version_54;
+#[cfg(test)]
+mod version_55;
 
 /// The file name extension of a project file.
 pub const PROJECT_EXTENSION: &str = "sounder";
@@ -228,7 +232,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 54;
+pub const FORMAT_VERSION: u32 = 55;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -444,6 +448,13 @@ pub struct InstrumentFile {
     /// The modules and cables of a Sounder Patch instrument (version 21 and later).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<Box<sounder_patch::Patch>>,
+    /// The A/B compare (see [`crate::compare`]). Older files have none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::compare::in_file"
+    )]
+    pub compare: Option<crate::compare::Compare>,
 }
 
 /// A track in a project file.
@@ -739,6 +750,8 @@ impl ProjectFile {
                         waves: instrument.waves.clone(),
                         route: instrument.route.clone(),
                         patch: instrument.patch.clone(),
+                        compare: (instrument.compare.clone())
+                            .map(|c| c.with_paths(|f| relative_path(f, base))),
                     }),
                     armed: track.armed,
                     midi_out: false,
@@ -969,6 +982,8 @@ impl ProjectFile {
                         waves: instrument.waves.normalized(),
                         route: instrument.route.normalized(),
                         patch: instrument.patch.map(|p| Box::new(p.normalized())),
+                        compare: (instrument.compare)
+                            .map(|c| c.with_paths(|f| resolve_path(f, base))),
                     }
                 });
                 TrackModel {
@@ -1421,7 +1436,8 @@ fn plugin_paths(plugin: Option<PluginRef>, change: impl Fn(&Path) -> PathBuf) ->
 }
 
 /// Give `rack` with the sample file paths of the plugin states of its chain
-/// instruments changed by `change` (see [`plugin_paths`]).
+/// instruments changed by `change` (see [`plugin_paths`]), also in the other
+/// side of an A/B compare.
 fn rack_paths(
     rack: Option<Box<RackModel>>,
     change: impl Fn(&Path) -> PathBuf,
@@ -1429,6 +1445,7 @@ fn rack_paths(
     rack.map(|mut rack| {
         for instrument in rack.chains.iter_mut().filter_map(|c| c.instrument.as_mut()) {
             instrument.plugin = plugin_paths(instrument.plugin.take(), &change);
+            instrument.compare = (instrument.compare.take()).map(|c| c.with_paths(&change));
         }
         rack
     })
@@ -1686,6 +1703,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             }),
         );
         let id = project.new_clip_id();
@@ -1862,6 +1880,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             }),
         );
         let (file, _) = ProjectFile::new(&project, transport(), Some(base));
@@ -1915,6 +1934,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             }),
         );
         let device = project
@@ -2205,6 +2225,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             }),
         );
         let clip = project
@@ -2281,6 +2302,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             }),
         );
         project.set_midi_input_track(sampler, Some(source)).unwrap();
@@ -2339,6 +2361,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: Some(Box::new(sounder_patch::factory::subtractive())),
+                compare: None,
             }),
         );
         let effect = project
@@ -3250,6 +3273,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             };
             let track = project.add_midi_track("drums", Some(instrument));
             // The original of a frozen track gets the new values too.
@@ -3341,6 +3365,7 @@ mod tests {
             },
             route: Default::default(),
             patch: None,
+            compare: None,
         };
         let mut project = Project::new();
         let ids = [
@@ -3925,6 +3950,7 @@ mod tests {
             route: Default::default(),
             patch: None,
             patch_samples: Vec::new(),
+            compare: None,
         });
         chain.keys = Zone { low: 10, high: 20 };
         let synth = project.add_midi_track(
@@ -3944,6 +3970,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             }),
         );
         let (file, _) = ProjectFile::new(&project, transport(), None);

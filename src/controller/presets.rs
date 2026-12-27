@@ -10,6 +10,7 @@ use sounder_engine::{instrument_model_params, model_params};
 use sounder_model::{InstrumentKind, PluginPreset, RackOwner};
 use sounder_plugin::Owner;
 
+use super::compare::saved::instrument_state;
 use super::{Controller, NoticeKind};
 use crate::presets::{self, PresetEntry};
 
@@ -269,36 +270,19 @@ impl Controller {
     /// Give the state of the built-in device of `owner` as
     /// [`Self::preset_state`] saves it, or `None` if it does not exist.
     pub fn builtin_state(&self, owner: Owner) -> Option<Vec<u8>> {
-        let params = self.builtin_params(owner)?;
-        let values = match owner {
-            Owner::Device(id) => self.project.device(id).map(|d| d.params.as_slice()),
-            Owner::Chain(id) => self
-                .project
-                .chain_instrument(id)
-                .map(|i| i.params.as_slice()),
-            Owner::Instrument(track) => self
-                .project
-                .track(track)
-                .and_then(|t| t.instrument.as_ref())
-                .map(|i| i.params.as_slice()),
-        }
-        .unwrap_or_default();
-        let mut state = presets::encode_values(params, values);
-        if let Owner::Instrument(track) = owner
-            && let Ok(place) = self.mods(super::mods::ModOwner::Track(track))
-        {
-            state.extend(sounder_synths::kit::encode_kit(&place.mods).into_bytes());
-        }
-        if let Owner::Instrument(track) = owner
-            && let Ok(waves) = self.waves(super::mods::ModOwner::Track(track))
-        {
-            state.extend(presets::encode_waves(&waves).into_bytes());
-        }
-        if let Owner::Instrument(track) = owner
-            && let Ok(route) = self.route(super::mods::ModOwner::Track(track))
-        {
-            state.extend(presets::encode_route(route).into_bytes());
-        }
+        let id = match owner {
+            Owner::Instrument(track) => {
+                let instrument = self.project.track(track)?.instrument.as_ref()?;
+                return Some(instrument_state(instrument));
+            }
+            Owner::Chain(id) => {
+                let instrument = self.project.chain_instrument(id)?;
+                return Some(instrument_state(&instrument.model()));
+            }
+            Owner::Device(id) => id,
+        };
+        let device = self.project.device(id)?;
+        let mut state = presets::encode_values(model_params(device), &device.params);
         if let Some(patch) = self.patch_owner(owner).and_then(|o| self.patch(o).ok()) {
             state.extend(presets::encode_patch(&patch).into_bytes());
         }
@@ -361,10 +345,13 @@ impl Controller {
         }
         let state = self.preset_state(owner)?;
         let root = presets::user_root().ok_or("The data folder is unknown.")?;
-        let rack = self
+        let mut rack = self
             .rack_owner(owner)
             .and_then(|rack| self.project.rack(rack))
             .cloned();
+        if let Some(rack) = &mut rack {
+            rack.forget_compares();
+        }
         let preset = PluginPreset {
             plugin_id,
             name: name.trim().to_owned(),

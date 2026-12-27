@@ -39,6 +39,9 @@ fn without_song(track: &mut TrackModel) {
     track.routing.folded = false;
     track.channel.mute = false;
     track.channel.solo = false;
+    if let Some(instrument) = &mut track.instrument {
+        instrument.forget_compares();
+    }
 }
 
 impl Project {
@@ -229,6 +232,7 @@ mod tests {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         };
         let bass = project.add_midi_track("Bass", Some(synth));
         let echo = project.add_return("Echo");

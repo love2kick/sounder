@@ -18,7 +18,7 @@ const RATE: u32 = 48_000;
 const BEAT: f64 = 960.0;
 
 /// A controller that knows the Sounder synths and the CLAP test plugins.
-fn controller() -> Controller {
+pub(super) fn controller() -> Controller {
     super::plugins::register_builtin_synths();
     let path = Path::new("/sounder-tests/sounder-test.clap");
     let entry = PluginEntry::load_from_clack::<TestEntry>(c"/sounder-tests/sounder-test.clap")

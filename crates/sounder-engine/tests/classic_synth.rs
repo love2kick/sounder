@@ -87,6 +87,7 @@ fn write_fixture() {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         }),
     );
     let note = |start: f64, pitch: u8, velocity: u8| Note {

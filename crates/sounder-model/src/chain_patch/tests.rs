@@ -36,6 +36,7 @@ fn patch(id: u32) -> ChainInstrument {
         route: Default::default(),
         patch: Some(Box::new(sounder_patch::factory::subtractive())),
         patch_samples: vec![None, Some(2)],
+        compare: None,
     }
 }
 
@@ -62,6 +63,7 @@ fn project() -> (Project, TrackId) {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         }),
     );
     let lfo = project

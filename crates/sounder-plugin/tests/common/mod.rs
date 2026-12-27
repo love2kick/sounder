@@ -64,5 +64,6 @@ pub fn instrument(host: &mut PluginHost, plugin_id: &str) -> InstrumentModel {
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     }
 }

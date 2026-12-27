@@ -1052,6 +1052,7 @@ mod tests {
             route: Default::default(),
             patch: None,
             patch_samples: Vec::new(),
+            compare: None,
         };
         let mut low = RackChain::new("low");
         low.instrument = Some(synth.clone());
@@ -1095,6 +1096,7 @@ mod tests {
             route: Default::default(),
             patch: None,
             patch_samples: Vec::new(),
+            compare: None,
         };
         let mut chain = RackChain::new("sampler");
         chain.instrument = Some(sampler);
@@ -1151,6 +1153,7 @@ mod tests {
             route: Default::default(),
             patch: None,
             patch_samples: Vec::new(),
+            compare: None,
         });
         let model = RackModel {
             chains: vec![chain],

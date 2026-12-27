@@ -3282,7 +3282,8 @@ an old project sounds as before. Supernova and Mono run the kit once each
 
 **Presets.** A Synth v2 preset keeps its routes and kit modulators (a line
 `kit 1 …` after the values). A preset without the line loads with no routes.
-The A/B compare, "Init" and the random preset change the values only.
+"Init", "Random" and the A/B compare change the routes too (see "Init, Random
+and A/B").
 
 #### Wavetables and warps
 
@@ -3636,6 +3637,26 @@ and the default effect chain). "Random" loads a preset of the category with
 all its parts. The A/B compare keeps two full states: the values, the Mod
 kit routes and modulators, the user tables, the voice route and the effect
 chain. A swap is one undo step.
+
+**A/B compare.** The header of each synth of a track, and of a Sounder Patch in
+a rack chain, has "A", "B" and a copy button ("A→B" or "B→A").
+
+- The first click on "B" makes B a copy of A. Then change B and click "A" and
+  "B" to compare. A click with two equal sides changes nothing.
+- "A→B" copies the side that plays to the other side. It is one undo step.
+- Undo and redo also put back the letter and the other side.
+- The project keeps the other side and the letter: also an autosave, a version
+  and a template. The file grows by one state of the synth. If the two sides
+  are equal, the file keeps no other side, and the project opens with "A".
+- A copy of a track or an instrument has both sides, and each copy is on its own. A
+  move keeps them. Another instrument removes them, and undo gives them back.
+- A preset loads into the side that plays. A preset that you save has only this
+  side, also a track preset and a rack preset.
+- If the plugin of a synth is missing, the project keeps both sides, but
+  you cannot swap them.
+- If the other side in a file is damaged, the project opens without it, and a
+  message names the track. The side that plays does not change.
+- The samples of a Sounder Patch are the same for both sides.
 
 A change of the route makes a new graph. A synth that plays takes the new
 route: with new links the voices fade out in 5 ms and fade in with the new

@@ -257,6 +257,8 @@ impl Controller {
         if let Some(instrument) = &mut model.instrument {
             instrument.kind = InstrumentKind::Synth2;
             instrument.params = params;
+            // The other side of an A/B compare is a state of the classic synth.
+            instrument.compare = None;
         }
         remap_instrument_lanes(&mut model.automation);
         for slot in model.slots.iter_mut().flatten() {
@@ -299,6 +301,7 @@ impl Controller {
                     waves: Default::default(),
                     route: Default::default(),
                     patch: None,
+                    compare: None,
                 })
             }
         }

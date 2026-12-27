@@ -424,6 +424,7 @@ fn midi_project() -> Project {
             waves: synth2_waves(),
             route: synth2_route(),
             patch: None,
+            compare: None,
         }),
     );
     let sampler = project.add_midi_track(
@@ -455,6 +456,7 @@ fn midi_project() -> Project {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         }),
     );
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -483,6 +485,7 @@ fn midi_project() -> Project {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         }),
     );
     // A sampler with zones: two velocity layers and a round-robin pair.
@@ -519,6 +522,7 @@ fn midi_project() -> Project {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         }),
     );
     // A layer track that plays the MIDI of the synth, and an external instrument.
@@ -536,6 +540,7 @@ fn midi_project() -> Project {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         }),
     );
     project
@@ -555,6 +560,7 @@ fn midi_project() -> Project {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         }),
     );
     project.add_return("pads");
@@ -1410,6 +1416,7 @@ fn rack_chains(chains: usize, first: u32, instrument: bool) -> sounder_model::Ra
                         route: Default::default(),
                         patch: None,
                         patch_samples: Vec::new(),
+                        compare: None,
                     });
                     chain.keys = sounder_model::Zone {
                         low: (index * 12) as u8,
@@ -1506,6 +1513,7 @@ fn racks_need_no_allocation() {
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     };
     let synth = project.add_midi_track("rack", Some(instrument));
     let mut drum_params = defaults(sounder_dsp::drums::params());
@@ -1528,6 +1536,7 @@ fn racks_need_no_allocation() {
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     };
     let drum_track = project.add_midi_track("drums", Some(drums));
     engine.set_graph(compile(&project, 48_000));
@@ -1824,6 +1833,7 @@ fn sounder_patches_play_and_swap_without_allocation() {
             waves: Default::default(),
             route: Default::default(),
             patch: Some(Box::new(factory::subtractive())),
+            compare: None,
         }),
     );
     let content = TimelineContent::Midi(MidiArrangementClip {

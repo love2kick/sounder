@@ -88,6 +88,7 @@ fn instrument(host: &mut PluginHost, id: &str, changes: Changes<'_>) -> Instrume
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     };
     if id.is_empty() {
         return model;

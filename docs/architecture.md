@@ -2300,6 +2300,15 @@ the test program `sounder-plugin-host`.
   an older file gets the defaults, with the same notes. A version 52 build cannot open a version 53 file.
 - Version 54 (phase 188b) adds the oversampling (2x or 4x) to a `Distortion` after the 83 old values, which keep their index. `migrate`
   changes nothing: a device of an older file gets the default 2x, with the same samples. A version 53 build cannot open a version 54 file.
+- Version 55 (phase 187b) adds the A/B compare: `compare` to an instrument (`InstrumentFile`) and to a chain instrument: the letter (`b`, only
+  for B) and the preset state that does not play (`text`, or `data` as Base64 for bytes that are not UTF-8). `migrate` changes
+  nothing: an instrument of an older file has no compare, with the same samples. A version 54 build cannot open a version 55
+  file.
+  - `compare::saved::drop_equal` leaves out a compare with two equal sides. It works on the copy of the project that
+    makes the text, on the worker thread for the unsaved mark and the autosave. Thus a swap of equal sides is no change of the project.
+  - `sounder_model::compare::in_file` reads each wrong form of the field as a compare without a state.
+    `Controller::check_compares` removes such a compare and one whose state the synth cannot read, with a notice.
+  - The paths of the sample zones in the state become relative as in the state that plays.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2483,6 +2492,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/large_view.rs` | The large window of a device panel |
 | `src/gui/patch_editor.rs`, `patch_editor/zoom.rs` | The graph of a Sounder Patch, and its camera: the place, the zoom, the zoom keys and buttons |
 | `src/gui/patch_window.rs`, `patch_samples.rs` | The large window of a patch, and the rows of its samples |
+| `src/controller/compare.rs`, `compare/saved.rs`, `crates/sounder-model/src/compare.rs` | The A/B compare and "Mutate", the A/B part of the project file, and the other side in the model |
 | `src/gui/chain_patch.rs`, `src/controller/chain_patch.rs` | A Sounder Patch in a rack chain: its panel, its samples and its values |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
 | `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text and drag |

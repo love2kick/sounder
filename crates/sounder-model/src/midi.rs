@@ -961,6 +961,8 @@ pub struct InstrumentModel {
     /// The modules and cables of a Sounder Patch instrument, or `None` for
     /// the other kinds (a patch instrument without one plays the default patch).
     pub patch: Option<Box<sounder_patch::Patch>>,
+    /// The A/B compare: the state that does not play now, or `None` before its first use.
+    pub compare: Option<crate::compare::Compare>,
 }
 
 impl InstrumentModel {

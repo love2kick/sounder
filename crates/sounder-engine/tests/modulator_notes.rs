@@ -32,6 +32,7 @@ fn synth_track(project: &mut Project) -> TrackId {
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     };
     let track = project.add_midi_track("synth", Some(instrument));
     let note = Note {

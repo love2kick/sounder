@@ -333,8 +333,6 @@ pub struct Controller {
     preset_names: HashMap<sounder_plugin::Owner, String>,
     /// The track preset for new MIDI tracks, from the settings.
     default_midi_track: Option<PathBuf>,
-    /// The A/B compare of each instrument (see [`compare`]).
-    compare: HashMap<sounder_plugin::Owner, compare::Compare>,
     /// The automated plugin values that the VST3 controllers have, by owner and
     /// parameter index (see [`Controller::sync_automated_plugins`]).
     synced_automation: HashMap<(sounder_plugin::Owner, usize), f32>,
@@ -444,7 +442,6 @@ impl Controller {
             history: History::new(),
             preset_names: HashMap::new(),
             default_midi_track: None,
-            compare: HashMap::new(),
             synced_automation: HashMap::new(),
             plugin_edits: HashMap::new(),
             new_plugin_window: None,

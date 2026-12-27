@@ -3963,6 +3963,7 @@ mod tests {
                     waves: Default::default(),
                     route: Default::default(),
                     patch: None,
+                    compare: None,
                 }),
             );
             let mut graph = compile(&project, RATE);
@@ -4268,6 +4269,7 @@ mod tests {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         };
         let keys = project.add_midi_track("Keys", Some(instrument));
         let gate = project
@@ -4631,6 +4633,7 @@ mod tests {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut graph = compile(&project, RATE);
@@ -4655,6 +4658,7 @@ mod tests {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         };
         let track = project.add_midi_track("synth", Some(instrument));
         let mut transport = playing_transport();
@@ -4734,6 +4738,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             };
             let mut project = Project::new();
             let track = project.add_midi_track("sampler", Some(instrument));
@@ -4787,6 +4792,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             };
             let drums = project.add_midi_track("drums", Some(instrument));
             let mut source = drums;
@@ -4861,6 +4867,7 @@ mod tests {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         };
         let track = project.add_midi_track("drums", Some(instrument));
         (project, track)
@@ -4983,6 +4990,7 @@ mod tests {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         };
         let track = project.add_midi_track("drums", Some(instrument));
         let peak = |project: &Project, note: u8| {

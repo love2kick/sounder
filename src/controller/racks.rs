@@ -273,6 +273,7 @@ impl Controller {
             route: Default::default(),
             patch: None,
             patch_samples: Vec::new(),
+            compare: None,
         };
         self.put_chain_instrument(track, index, Some(instrument))
     }

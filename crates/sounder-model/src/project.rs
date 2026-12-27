@@ -2809,6 +2809,7 @@ mod tests {
             waves: Default::default(),
             route: Default::default(),
             patch: None,
+            compare: None,
         }
     }
 

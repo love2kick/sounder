@@ -57,6 +57,7 @@ fn drum_track(project: &mut Project, song: Arc<MidiClip>, lines: &[Arc<MidiClip>
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     };
     let track = project.add_midi_track("drums", Some(instrument));
     let content = TimelineContent::Midi(MidiArrangementClip {

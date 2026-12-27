@@ -6,25 +6,23 @@
 //! the values, and for a Synth v2 also the Mod kit, the tables and the
 //! voice route. A plugin gives its own state, with its Mod kit.
 //!
+//! The other state and the letter are in the instrument of the project (see
+//! [`sounder_model::compare`]): a save, a copy, an undo and a redo take them along.
+//!
 //! "Mutate" moves each continuous parameter of an instrument by a random
 //! step around its value in one undo step. The parameters that change the
 //! pitch, the level or the voice count do not move (see [`FIXED_WORDS`]).
 
 use sounder_dsp::param::ParamInfo;
 use sounder_engine::{DeviceId, instrument_model_params, instrument_params};
+use sounder_model::compare::Compare;
 use sounder_plugin::Owner;
 
 use super::Controller;
 
-/// The two states of the A/B compare of one instrument.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Compare {
-    /// Tells if B plays now.
-    b: bool,
-    /// The state that does not play now. `None` until the first swap: then
-    /// the other state is a copy of the state that plays.
-    other: Option<Vec<u8>>,
-}
+pub(super) mod saved;
+#[cfg(test)]
+mod tests;
 
 /// The words of the parameter names that "Mutate" does not change: the
 /// pitch, the output level, the voice count, the split and the arpeggiator
@@ -79,42 +77,94 @@ fn is_fixed(name: &str) -> bool {
 }
 
 impl Controller {
-    /// Tell if B of the A/B compare of `owner` plays now.
-    pub fn compare_b(&self, owner: Owner) -> bool {
-        self.compare.get(&owner).is_some_and(|c| c.b)
+    /// Give the A/B compare of the instrument of `owner`, or `None` before its first use.
+    fn compare(&self, owner: Owner) -> Option<&Compare> {
+        match owner {
+            Owner::Instrument(track) => {
+                let instrument = self.project.track(track)?.instrument.as_ref()?;
+                instrument.compare.as_ref()
+            }
+            Owner::Chain(id) => self.project.chain_instrument(id)?.compare.as_ref(),
+            Owner::Device(_) => None,
+        }
     }
 
-    /// Play A (`b` false) or B (`b` true) of the A/B compare of `owner`. A
-    /// swap is one undo step. The first swap makes the other state a copy.
+    /// Set the A/B compare of the instrument of `owner`.
+    fn set_compare(&mut self, owner: Owner, compare: Compare) {
+        let place = match owner {
+            Owner::Instrument(track) => (self.project.track_mut(track))
+                .and_then(|t| t.instrument.as_mut())
+                .map(|i| &mut i.compare),
+            Owner::Chain(id) => (self.project.chain_instrument_mut(id)).map(|i| &mut i.compare),
+            Owner::Device(_) => None,
+        };
+        if let Some(place) = place {
+            *place = Some(compare);
+        }
+    }
+
+    /// Give the state that plays, for a side of the A/B compare of `owner`. A
+    /// plugin also puts it into the project, so an undo gives back this state.
+    fn playing_side(&mut self, owner: Owner) -> Result<Vec<u8>, String> {
+        if matches!(owner, Owner::Device(_)) {
+            return Err("Only an instrument has an A/B compare.".into());
+        }
+        let current = self.preset_state(owner)?;
+        // The same state is not a change of the project.
+        if (self.plugin_ref(owner)).is_some_and(|p| p.state.as_ref() != Some(&current))
+            && let Some(plugin) = self.plugin_ref_mut(owner)
+        {
+            plugin.state = Some(current.clone());
+        }
+        Ok(current)
+    }
+
+    /// Tell if B of the A/B compare of `owner` plays now.
+    pub fn compare_b(&self, owner: Owner) -> bool {
+        self.compare(owner).is_some_and(|c| c.b)
+    }
+
+    /// Play A (`b` false) or B (`b` true) of the A/B compare of `owner`. A swap
+    /// of two different states is one undo step. The first swap makes the other
+    /// state a copy: it changes no sound and adds no step.
     ///
     /// # Errors
     ///
-    /// Gives a message if the instrument does not exist or its state cannot load.
+    /// Gives a message if the instrument does not exist or its state cannot
+    /// load, for example of a plugin that does not run. Then nothing changes.
     pub fn compare_select(&mut self, owner: Owner, b: bool) -> Result<(), String> {
-        let mut compare = self.compare.get(&owner).cloned().unwrap_or_default();
-        if compare.b == b {
+        if self.compare_b(owner) == b {
             return Ok(());
         }
-        let current = self.preset_state(owner)?;
-        let other = compare.other.take().unwrap_or_else(|| current.clone());
-        if other != current {
+        let current = self.playing_side(owner)?;
+        let other = (self.compare(owner))
+            .and_then(|c| c.other.as_deref())
+            .filter(|other| *other != current)
+            .map(<[u8]>::to_vec);
+        if let Some(other) = other {
             let label = format!("A/B compare: {}", if b { "B" } else { "A" });
             self.apply_state(owner, other, &label)?;
         }
-        compare.other = Some(current);
-        compare.b = b;
-        self.compare.insert(owner, compare);
+        self.set_compare(owner, Compare::new(b, current));
         Ok(())
     }
 
-    /// Copy the state that plays to the other side of the A/B compare of `owner`.
+    /// Copy the state that plays to the other side of the A/B compare of
+    /// `owner`. It is one undo step if the other side changes.
     ///
     /// # Errors
     ///
     /// Gives a message if the instrument does not exist or a plugin does not run.
     pub fn compare_copy(&mut self, owner: Owner) -> Result<(), String> {
-        let current = self.preset_state(owner)?;
-        self.compare.entry(owner).or_default().other = Some(current);
+        let current = self.playing_side(owner)?;
+        let compare = self.compare(owner);
+        if compare.and_then(|c| c.other.as_deref()) == Some(&current[..]) {
+            return Ok(());
+        }
+        let b = compare.is_some_and(|c| c.b);
+        let label = if b { "Copy B to A" } else { "Copy A to B" };
+        self.checkpoint(label, None);
+        self.set_compare(owner, Compare::new(b, current));
         Ok(())
     }
 
@@ -194,55 +244,5 @@ impl Controller {
         let changes = mutation(instrument_params(patch.kind), &patch.params, amount, seed);
         self.edit_device(id, "Mutate", &changes)?;
         Ok(changes.len())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn infos() -> Vec<ParamInfo> {
-        vec![
-            ParamInfo::linear("Cutoff", 0.0, 100.0, 50.0, sounder_dsp::param::Unit::None),
-            ParamInfo::linear(
-                "Volume",
-                -48.0,
-                6.0,
-                0.0,
-                sounder_dsp::param::Unit::Decibels,
-            ),
-            ParamInfo::stepped("Wave", &["Saw", "Square"], 0),
-            ParamInfo::linear(
-                "Osc 2 coarse",
-                -24.0,
-                24.0,
-                0.0,
-                sounder_dsp::param::Unit::None,
-            ),
-        ]
-    }
-
-    #[test]
-    fn mutate_moves_only_free_continuous_values_within_the_amount() {
-        let infos = infos();
-        let values = [50.0, 0.0, 1.0, 7.0];
-        for seed in 1..50 {
-            let changes = mutation(&infos, &values, 0.1, seed);
-            assert!(changes.iter().all(|(index, _)| *index == 0), "{changes:?}");
-            for (_, value) in changes {
-                assert!((value - 50.0).abs() <= 10.0 + 1e-4, "{value}");
-            }
-        }
-        // The same seed gives the same steps, another seed other steps.
-        assert_eq!(
-            mutation(&infos, &values, 0.5, 7),
-            mutation(&infos, &values, 0.5, 7)
-        );
-        assert_ne!(
-            mutation(&infos, &values, 0.5, 7),
-            mutation(&infos, &values, 0.5, 8)
-        );
-        // No amount, no change.
-        assert!(mutation(&infos, &values, 0.0, 3).is_empty());
     }
 }

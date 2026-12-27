@@ -97,6 +97,7 @@ fn project(lines: &[(Option<(f64, u8)>, u32)], lookahead: usize) -> (Project, [T
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     };
     let m = project.add_midi_track("M", Some(synth));
     if lookahead > 0 {

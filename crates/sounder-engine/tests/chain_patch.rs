@@ -48,6 +48,7 @@ fn instrument(kind: InstrumentKind, params: Vec<f32>) -> InstrumentModel {
         waves: Default::default(),
         route: Default::default(),
         patch: None,
+        compare: None,
     }
 }
 
@@ -83,6 +84,7 @@ fn in_chain(patch: &Patch, params: &[f32]) -> InstrumentModel {
         route: Default::default(),
         patch: Some(Box::new(patch.clone())),
         patch_samples: vec![Some(3)],
+        compare: None,
     });
     model.rack = Some(Box::new(RackModel {
         chains: vec![chain],

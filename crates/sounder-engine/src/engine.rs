@@ -2587,6 +2587,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             }),
         );
         engine.set_graph(crate::graph::compile(&project, 48_000));
@@ -2774,6 +2775,7 @@ mod tests {
                 waves: Default::default(),
                 route: Default::default(),
                 patch: None,
+                compare: None,
             }),
         );
         project.track_mut(track).unwrap().armed = true;

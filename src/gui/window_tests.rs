@@ -34,6 +34,7 @@ mod cells;
 mod chain_patch;
 mod clip_edge;
 mod clip_envelope;
+mod compare;
 mod compressor_panel;
 mod convolution_panel;
 mod delay_panel;
