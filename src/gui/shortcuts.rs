@@ -833,6 +833,36 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on an Arpeggiator)",
+        "Move the pattern, value of the step under the pointer, rate (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on a Chord)",
+        "Interval and velocity of the selected voice, select a voice (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on a Scale)",
+        "Root, shift and scale",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Page Up, Page Down (pointer on a Note length)",
+        "Gate or time, and note value (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on a Velocity)",
+        "Curve louder or softer, the point under the pointer, random (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on a Random)",
+        "Range, chance and interval (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Ctrl+D, Ctrl+C, Ctrl+V",
         "Duplicate, copy the selected device, paste the copy after it",
     ),

@@ -539,6 +539,8 @@ pub(crate) struct NoteBuffer {
     /// The tags of the events, by event index.
     tags: [NoteTag; NOTE_BUFFER_CAPACITY],
     len: usize,
+    /// The note ends that had no room (see [`NoteBuffer::take_lost_ends`]).
+    lost_ends: u128,
     /// The tag that the next events get (see [`NoteBuffer::set_tag`]).
     current: NoteTag,
 }
@@ -549,6 +551,7 @@ impl Default for NoteBuffer {
             events: [MidiEvent::default(); NOTE_BUFFER_CAPACITY],
             tags: [NoteTag::default(); NOTE_BUFFER_CAPACITY],
             len: 0,
+            lost_ends: 0,
             current: NoteTag::default(),
         }
     }
@@ -579,7 +582,15 @@ impl NoteBuffer {
             self.events[self.len] = event;
             self.tags[self.len] = self.current;
             self.len += 1;
+        } else if let MidiEvent::NoteOff { pitch, .. } = event {
+            self.lost_ends |= 1 << (pitch & 0x7f);
         }
+    }
+
+    /// Give the pitches of the note ends that had no room, one bit for each, and forget them. The
+    /// MIDI effects give them in the next frame: without its end a note hangs.
+    pub(crate) fn take_lost_ends(&mut self) -> u128 {
+        std::mem::take(&mut self.lost_ends)
     }
 
     /// Set the tag that the next events get, until the next call or

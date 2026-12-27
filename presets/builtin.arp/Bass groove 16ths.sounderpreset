@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.arp",
+    name: "Bass groove 16ths",
+    state: Some("R2F0ZSA9IDAuNgpTdGVwIDIgdmVsb2NpdHkgPSAwClN0ZXAgMyB2ZWxvY2l0eSA9IDAuNwpTdGVwIDMgdHJhbnNwb3NlID0gMTIKU3RlcCA1IHZlbG9jaXR5ID0gMApTdGVwIDYgdmVsb2NpdHkgPSAwLjgKU3RlcCA3IHRpZSA9IDEKU3RlcCA4IHZlbG9jaXR5ID0gMC42ClN0ZXAgOCB0cmFuc3Bvc2UgPSAxMgo="),
+)

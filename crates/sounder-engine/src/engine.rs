@@ -24,6 +24,7 @@ use crate::midi::{
     INPUT_CAPACITY, MidiClock, MidiMessage, ScheduledMidi, TimedMidi, input_frame, output_time,
 };
 use crate::midi_clock::{ClockOut, ClockSettings};
+use crate::midi_fx::trace::MidiPoint;
 use crate::mixer::{ChannelParam, MeterLevels};
 use crate::monitor::{Monitor as MonitorStage, MonitorState, MonitorStatus, Reference};
 use crate::preview::Preview;
@@ -350,6 +351,8 @@ pub enum Status {
     /// The next part of the history of a traced device ([`Command::SetTraced`]).
     /// The engine sends some of them with each meter report, the oldest first.
     Trace(DeviceId, TracePoint),
+    /// The next notes and the state of a traced MIDI effect ([`Command::SetTraced`]).
+    MidiTrace(DeviceId, MidiPoint),
     /// The meter values of the instrument of a MIDI track over the last meter interval.
     Instrument(TrackId, InstrumentStatus),
     /// Pads of the drum machine of a track started a hit. The engine sends it
@@ -1196,6 +1199,9 @@ impl Engine {
             if is_tracing {
                 self.graph.take_traces(|device, point| {
                     let _ = status.push(Status::Trace(device, point));
+                });
+                self.graph.take_midi_traces(|device, point| {
+                    let _ = status.push(Status::MidiTrace(device, point));
                 });
             }
             self.graph

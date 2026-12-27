@@ -796,6 +796,43 @@ const ARP: &[Preset] = &[
         "Up and down triplets",
         &[("Style", 2.0), ("Rate", 2.0), ("Octaves", 2.0)],
     ),
+    (
+        "Bass groove 16ths",
+        &[
+            ("Gate", 0.6),
+            ("Step 2 velocity", 0.0),
+            ("Step 3 velocity", 0.7),
+            ("Step 3 transpose", 12.0),
+            ("Step 5 velocity", 0.0),
+            ("Step 6 velocity", 0.8),
+            ("Step 7 tie", 1.0),
+            ("Step 8 velocity", 0.6),
+            ("Step 8 transpose", 12.0),
+        ],
+    ),
+    (
+        "Accents 3 3 2",
+        &[
+            ("Octaves", 2.0),
+            ("Step 2 velocity", 0.45),
+            ("Step 3 velocity", 0.45),
+            ("Step 5 velocity", 0.45),
+            ("Step 6 velocity", 0.45),
+            ("Step 8 velocity", 0.45),
+        ],
+    ),
+    (
+        "Held chord pulse",
+        &[
+            ("Style", 5.0),
+            ("Rate", 3.0),
+            ("Hold", 1.0),
+            ("Steps", 4.0),
+            ("Step 1 velocity", 0.5),
+            ("Step 3 velocity", 0.6),
+            ("Step 4 tie", 1.0),
+        ],
+    ),
 ];
 
 /// The presets of the chord effect.
@@ -805,6 +842,31 @@ const CHORD: &[Preset] = &[
     ("Seventh", &[("Shift 3", 10.0)]),
     ("Octaves", &[("Shift 1", 12.0), ("Shift 2", -12.0)]),
     ("Power", &[("Shift 1", 7.0), ("Shift 2", 12.0)]),
+    (
+        "Minor 9 strum",
+        &[
+            ("Shift 1", 3.0),
+            ("Shift 3", 10.0),
+            ("Shift 4", 14.0),
+            ("Velocity 3", 0.8),
+            ("Velocity 4", 0.7),
+            ("Strum", 0.025),
+        ],
+    ),
+    (
+        "Soft octave above",
+        &[("Shift 1", 12.0), ("Shift 2", 0.0), ("Velocity 1", 0.4)],
+    ),
+    (
+        "Open major 7",
+        &[
+            ("Shift 1", 7.0),
+            ("Shift 2", 16.0),
+            ("Shift 3", 23.0),
+            ("Velocity 2", 0.8),
+            ("Velocity 3", 0.7),
+        ],
+    ),
 ];
 
 /// The presets of the scale effect.
@@ -813,6 +875,18 @@ const SCALE: &[Preset] = &[
     ("A minor", &[("Root", 9.0), ("Scale", 1.0)]),
     ("C minor pentatonic", &[("Scale", 10.0)]),
     ("D dorian", &[("Root", 2.0), ("Scale", 2.0)]),
+    ("Third above in C major", &[("Shift", 2.0)]),
+    ("Only C minor keys", &[("Scale", 1.0), ("Outside", 3.0)]),
+    (
+        "Own keys C F G",
+        &[
+            ("Keys", 1.0),
+            ("Own key 3", 0.0),
+            ("Own key 5", 0.0),
+            ("Own key 10", 0.0),
+            ("Own key 12", 0.0),
+        ],
+    ),
 ];
 
 /// The presets of the note length effect.
@@ -820,6 +894,8 @@ const LENGTH: &[Preset] = &[
     ("Eighth", &[]),
     ("Staccato", &[("Length", 0.0)]),
     ("Whole bar", &[("Length", 5.0)]),
+    ("Short 40 ms", &[("Unit", 1.0), ("Time", 0.04)]),
+    ("Quarter at most", &[("Length", 3.0), ("Key up", 1.0)]),
 ];
 
 /// The presets of the velocity effect.
@@ -828,6 +904,32 @@ const VELOCITY: &[Preset] = &[
     ("Soft", &[("Out high", 80.0)]),
     ("Fixed 100", &[("Out low", 100.0), ("Out high", 100.0)]),
     ("Human", &[("Random", 12.0)]),
+    (
+        "Soft start",
+        &[
+            ("Curve at 12.5 %", 0.03),
+            ("Curve at 25 %", 0.08),
+            ("Curve at 37.5 %", 0.16),
+            ("Curve at 50 %", 0.28),
+            ("Curve at 62.5 %", 0.42),
+            ("Curve at 75 %", 0.6),
+            ("Curve at 87.5 %", 0.79),
+        ],
+    ),
+    (
+        "Two levels",
+        &[
+            ("Out low", 50.0),
+            ("Out high", 115.0),
+            ("Curve at 12.5 %", 0.0),
+            ("Curve at 25 %", 0.0),
+            ("Curve at 37.5 %", 0.0),
+            ("Curve at 50 %", 0.0),
+            ("Curve at 62.5 %", 1.0),
+            ("Curve at 75 %", 1.0),
+            ("Curve at 87.5 %", 1.0),
+        ],
+    ),
 ];
 
 /// The presets of the random pitch effect.
@@ -835,6 +937,20 @@ const RANDOM: &[Preset] = &[
     ("Init", &[]),
     ("Octave jumps", &[("Chance", 0.3), ("Range", 12.0)]),
     ("Small steps", &[("Chance", 0.5), ("Range", 2.0)]),
+    (
+        "Fifths and ninths up",
+        &[
+            ("Chance", 0.25),
+            ("Range", 14.0),
+            ("Direction", 0.0),
+            ("Interval", 7.0),
+        ],
+    ),
+    ("Loose timing", &[("Chance", 0.0), ("Late", 0.015)]),
+    (
+        "Octaves both ways",
+        &[("Chance", 0.4), ("Range", 24.0), ("Interval", 12.0)],
+    ),
 ];
 
 /// The presets of the limiter.
@@ -2800,6 +2916,40 @@ fn the_distortion_presets_keep_the_level() {
 }
 
 /// Each new preset of the modulators uses a value of phase 180, and its output moves in its range.
+/// Each new preset of a MIDI effect uses a new value and changes a chord, and the old presets use
+/// none.
+#[test]
+fn the_midi_effect_presets_use_the_new_values() {
+    use sounder_engine::midi_effect_params;
+    use sounder_model::DeviceKind;
+    for (kind, list, old_presets, old_values) in [
+        (DeviceKind::Arpeggiator, ARP, 7, 6),
+        (DeviceKind::Chord, CHORD, 5, 3),
+        (DeviceKind::Scale, SCALE, 4, 2),
+        (DeviceKind::NoteLength, LENGTH, 3, 2),
+        (DeviceKind::Velocity, VELOCITY, 4, 3),
+        (DeviceKind::Random, RANDOM, 3, 3),
+    ] {
+        let infos = midi_effect_params(kind).unwrap();
+        assert!((2..=3).contains(&(list.len() - old_presets)), "{kind:?}");
+        for (n, (name, changes)) in list.iter().enumerate() {
+            let mut is_new = false;
+            for (param, value) in *changes {
+                let index = infos.iter().position(|info| info.name == *param);
+                let index = index.unwrap_or_else(|| panic!("{name}: {param}"));
+                let info = &infos[index];
+                assert_eq!(info.clamp(*value), *value, "{name}: {param}");
+                assert!(
+                    n < old_presets || *value != info.default,
+                    "{name}: {param} is the default"
+                );
+                is_new |= index >= old_values;
+            }
+            assert_eq!(is_new, n >= old_presets, "{name}");
+        }
+    }
+}
+
 #[test]
 fn the_modulator_presets_move_in_their_range() {
     use sounder_dsp::Device;

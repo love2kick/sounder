@@ -101,7 +101,7 @@ impl<'a> Panel<'a> {
         let (rect, response) = lfo_picture::area(ui, size, "Random modulator picture");
         let axes = Axes::new(super::room_of(rect), 1.0, -1.0).within(rect);
         response.context_menu(|ui| self.menu(ui, actions));
-        super::turn(ui, self.parts, &response, SOFTEN, actions);
+        self.parts.turn(ui, &response, SOFTEN, actions);
         response.hint(
             "The output over the last 5 seconds. Dashed lines: the range of the values.\n\
              Wheel: soften. Right-click for the menu.",

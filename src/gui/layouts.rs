@@ -23,21 +23,6 @@ const EXTERNAL: Layout = &[
     ("Hardware", &["Latency"]),
 ];
 
-const ARPEGGIATOR: Layout = &[(
-    "",
-    &["Style", "Rate", "Octaves", "Gate", "Swing", "Retrigger"],
-)];
-
-const CHORD: Layout = &[("", &["Shift 1", "Shift 2", "Shift 3"])];
-
-const SCALE: Layout = &[("", &["Root", "Scale"])];
-
-const NOTE_LENGTH: Layout = &[("", &["Length", "Gate"])];
-
-const VELOCITY: Layout = &[("", &["Out low", "Out high", "Random"])];
-
-const RANDOM: Layout = &[("", &["Chance", "Range", "Direction"])];
-
 const SYNTH: Layout = &[
     ("Oscillator", &["Wave", "Detune", "Osc 2"]),
     (
@@ -100,7 +85,7 @@ const RACK: Layout = &[
 /// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
 /// redux, the filter, the auto filter, the chorus, the phaser, the auto pan, the reverbs, the
 /// delay, the grain delay, the filter delay, the beat repeat, the time shaper, the vocoder, the utility, the
-/// spectrum analyzer, the tuner, the loudness meter and the modulators, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// spectrum analyzer, the tuner, the loudness meter, the modulators and the MIDI effects, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
 /// [`super::filter_panel`], [`super::lfo_panel`], [`super::reverb_panel`],
@@ -108,16 +93,10 @@ const RACK: Layout = &[
 /// [`super::grain_panel`], [`super::filter_delay_panel`], [`super::repeat_panel`],
 /// [`super::shaper_panel`], [`super::vocoder_panel`], [`super::utility_panel`],
 /// [`super::analyzer_panel`], [`super::tuner_panel`], [`super::loudness_panel`],
-/// [`super::modulator_panel`]).
+/// [`super::modulator_panel`], [`super::midi_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Overdrive => OVERDRIVE,
-        DeviceKind::Arpeggiator => ARPEGGIATOR,
-        DeviceKind::Chord => CHORD,
-        DeviceKind::Scale => SCALE,
-        DeviceKind::NoteLength => NOTE_LENGTH,
-        DeviceKind::Velocity => VELOCITY,
-        DeviceKind::Random => RANDOM,
         DeviceKind::AudioRack | DeviceKind::MidiRack => RACK,
         DeviceKind::Patch => PATCH,
         DeviceKind::Lfo
@@ -151,6 +130,12 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::Spectrum
         | DeviceKind::Tuner
         | DeviceKind::Loudness
+        | DeviceKind::Arpeggiator
+        | DeviceKind::Chord
+        | DeviceKind::Scale
+        | DeviceKind::NoteLength
+        | DeviceKind::Velocity
+        | DeviceKind::Random
         | DeviceKind::Plugin => return None,
     })
 }

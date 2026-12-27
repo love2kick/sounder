@@ -113,6 +113,12 @@ The documentation uses these terms. Each term has one meaning.
 | Spectrogram | A picture of the level of each frequency over the time.               |
 | Tilt       | A change of the picture of a spectrum: the levels go up by the same number of dB for each octave. |
 | Modulator  | A device that moves parameters of other devices: LFO, envelope follower, step modulator, random modulator. |
+| MIDI effect | A device that changes the notes before the instrument gets them.       |
+| Pattern    | The steps of an arpeggiator. Each step has a velocity, a transposition and a tie. |
+| Rest       | A step of an arpeggiator that plays nothing.                            |
+| Tie        | A step of an arpeggiator that holds the note of the step before.        |
+| Strum      | The time between the starts of the voices of a chord.                   |
+| Voice (chord effect) | A note that the Chord effect adds at a fixed interval to each played note. |
 | Retrigger  | A note starts the cycle of a modulator again.                           |
 | Floor (envelope follower) | The input level that gives the output 0.                 |
 | Hold       | The time that a gate stays open after the level fell. |

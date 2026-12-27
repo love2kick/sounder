@@ -5,10 +5,11 @@
 //! the limiter and the clipper ([`super::level_panel`]), of the saturator
 //! ([`super::saturator_panel`]) and of the redux ([`super::redux_panel`]) use it.
 
-use eframe::egui::{self, Button, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2};
+use eframe::egui::{self, Button, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, vec2};
 use sounder_dsp::ParamInfo;
 use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
+use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::info::Hint;
@@ -29,6 +30,9 @@ const MARK: f32 = 5.0;
 
 /// The lowest and the highest pictures in the device panel in points.
 const HEIGHTS: (f32, f32) = (80.0, 170.0);
+
+/// The part of the range of a value for one point of the wheel: 5 % for 50 points.
+const PART_PER_POINT: f32 = 0.001;
 
 const IS_BYPASSED: &str = "The device is off. Turn it on to listen to its side-chain.";
 
@@ -147,6 +151,16 @@ impl<'a> Parts<'a> {
                 actions.push(self.toggle_listen());
             }
         });
+    }
+
+    /// Change the parameter `index` with the wheel over a picture.
+    pub fn turn(&self, ui: &Ui, response: &Response, index: usize, actions: &mut Vec<Action>) {
+        let points = wheel::turn_points(ui, response, self.part_id("wheel"));
+        if points != 0.0 {
+            let info = &self.infos[index];
+            let part = info.to_normalized(self.values[index]) + points * PART_PER_POINT;
+            actions.push(self.set(index, info.from_normalized(part.clamp(0.0, 1.0))));
+        }
     }
 
     /// Show a button with a size, a name and a hint that sets the parameter

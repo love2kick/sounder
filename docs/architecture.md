@@ -358,6 +358,18 @@ The text names the development phase that added or measured a function
    the instrument (`Instrument::control` for controller values) and to the
    output route (port, channel) with the output time of the frame. The MIDI
    clock messages join the output in time order.
+   - The effects are in `sounder-engine/src/midi_fx/`, one module for each kind. The chain (`MidiChain`)
+     runs them frame by frame, so the size of a block does not change their notes.
+   - The public functions of the modules (`arp::plan`, `chord::chord_name`, `scale::KeyMap`,
+     `length::seconds`, `velocity::output`, `random::chances`) give the window the same rules as the engine.
+   - A note always gets its end. An effect that delays starts or ends keeps them in a fixed queue (`waiting.rs`).
+     The ends that have no room in the 64 events of a frame come in the next frame (`NoteBuffer::take_lost_ends`).
+     A bypass ends the notes of the effect. If a new graph removes an effect, changes the order or puts an effect in
+     that swallows ends (arpeggiator, note length, rack), `MidiChain::take_state_from` gives `false`: the
+     instrument releases its notes, and `TrackNode::end_lost_notes` ends them for the MIDI output and for the
+     tracks that get the notes.
+   - While the window shows an effect, `NoteTrace` keeps up to 256 starts and ends between two meter reports
+     and sends them as `Status::MidiTrace` (see `Command::SetTraced`). `controller::note_history` keeps the last 8 s.
 6. A track with a source track in its input route (`midi_input.track`)
    takes the events of the source after its MIDI effects, and no port input.
    The source keeps its events of the block in a list with a fixed capacity.
@@ -2276,6 +2288,10 @@ the test program `sounder-plugin-host`.
 - Version 52 (phase 178) adds values after the old ones, which keep their index: 6 to a `Utility` (channels, two polarities, mono bass with its
   frequency, DC filter), 7 to a `Spectrum`, which had none, and 3 to a `Loudness` (peak limit, start with the song, history). `migrate`
   changes nothing: a device of an older file gets the defaults, with the same samples. A version 51 build cannot open a version 52 file.
+- Version 53 (phase 179) adds values to the MIDI effects after the old ones, which keep their index: 50 to an `Arpeggiator` (hold, and a
+  pattern of 16 steps), 9 to a `Chord` (velocities, voices 4 and 5, strum), 15 to a `Scale` (own keys, notes outside, shift), 3 to a
+  `NoteLength` (unit, time, key up), 9 to a `Velocity` (curve) and 2 to a `Random` (interval, late). `migrate` changes nothing: a device of
+  an older file gets the defaults, with the same notes. A version 52 build cannot open a version 53 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2445,6 +2461,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/time_grid.rs` | The time grid and the lanes of the three delays |
 | `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
 | `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
+| `src/gui/midi_panel.rs`, `src/gui/midi_panel/`, `src/controller/note_history.rs` | The panels of the MIDI effects, the picture of the notes, and the notes from the engine |
+| `src/gui/drawn_steps.rs` | Values of steps that a person draws with one drag |
 | `src/gui/history_picture.rs`, `src/controller/level_history.rs` | The level and the gain reduction of the last seconds: the picture, and the points from the engine |
 | `src/gui/multiband_panel.rs`, `multiband_panel/{bands,hints}.rs` | The panel of the multiband compressor with the bands over the spectrum |
 | `src/gui/level_panel.rs`, `level_panel/{places,loudness,clip_curve}.rs` | The panel of the gate, the limiter and the clipper |

@@ -14,7 +14,6 @@ use super::curves::lufs_text;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit, step_menu};
 use super::lfo_picture::{self, Axes, Drag, LfoHandle};
-use super::modulator_panel::turn;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::theme::Palette;
 use super::{large_view, picture, small_mono};
@@ -234,7 +233,7 @@ impl Panel<'_> {
         let parts = self.parts;
         let (rect, response) = lfo_picture::area(ui, size, "Loudness picture");
         response.context_menu(|ui| self.menu(ui, actions));
-        turn(ui, parts, &response, TARGET, actions);
+        parts.turn(ui, &response, TARGET, actions);
         response.hint(
             "The loudness over the time. Strong line: short-term (3 s). Area: momentary \
              (400 ms). Dashed line: the target. Dotted line: the integrated loudness.\nWheel: \

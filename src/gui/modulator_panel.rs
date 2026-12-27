@@ -7,12 +7,11 @@
 //!
 //! While the pointer is on a panel, the keys of its `keys` belong to it.
 
-use eframe::egui::{Rect, Response, Ui, Vec2, pos2, vec2};
+use eframe::egui::{Rect, Ui, Vec2, pos2, vec2};
 use sounder_dsp::TracePoint;
 use sounder_engine::DeviceKind;
 use sounder_model::DeviceModel;
 use sounder_ui::handle::GRIP;
-use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::lfo_picture::{Drag, LfoHandle};
@@ -41,9 +40,6 @@ const ROW: f32 = 18.0;
 
 /// The part of the height of a large panel that the output of the last seconds takes.
 const HISTORY_PART: f32 = 0.35;
-
-/// The part of the range of a value for one point of the wheel: 5 % for 50 points.
-const PART_PER_POINT: f32 = 0.001;
 
 /// The time between two frames of a picture that moves while the song stops.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(66);
@@ -120,22 +116,6 @@ fn heights(ui: &Ui, parts: &Parts<'_>, height: f32) -> (f32, Option<f32>) {
     }
     let lower = (height * HISTORY_PART).round();
     (height - lower - ui.spacing().item_spacing.y, Some(lower))
-}
-
-/// Change the parameter `index` with the wheel over a picture.
-pub(super) fn turn(
-    ui: &Ui,
-    parts: &Parts<'_>,
-    response: &Response,
-    index: usize,
-    actions: &mut Vec<Action>,
-) {
-    let points = wheel::turn_points(ui, response, parts.part_id("wheel"));
-    if points != 0.0 {
-        let info = &parts.infos[index];
-        let part = info.to_normalized(parts.values[index]) + points * PART_PER_POINT;
-        actions.push(parts.set(index, info.from_normalized(part.clamp(0.0, 1.0))));
-    }
 }
 
 /// Give the area of the values in a picture: the space around it has the numbers and the handles.

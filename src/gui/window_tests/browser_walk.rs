@@ -437,7 +437,8 @@ fn the_keys_try_presets() {
     let (mut harness, [_, bass, ..]) = bus_window(View::Arrangement);
     harness.state_mut().selected_track = Some(bass);
     click_exact(&mut harness, "Preview");
-    find_in_browser(&mut harness, "arp");
+    // Only the synth presets: the arpeggiator has presets of its own.
+    find_in_browser(&mut harness, "arp tonal");
     wait_for(&mut harness, "the preset", |h| row(h, "Arp acid").is_some());
     click_row(&mut harness, "Arp acid");
     let name = |h: &Window| controller(h).trying().map(|t| t.request().name.clone());

@@ -1,7 +1,7 @@
 //! The panel of the step modulator: the values of the steps, which a person draws with one drag,
 //! and the output with the swing and the glide.
 
-use eframe::egui::{Id, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2};
+use eframe::egui::{Id, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2};
 use sounder_dsp::modulator::steps::{
     GLIDE, LENGTH, RATE, RETRIGGER, STEPS, SWING, SYNC, length, output, param_of,
 };
@@ -15,7 +15,7 @@ use crate::gui::info::Hint;
 use crate::gui::lfo_panel::{self, button_row, faster, step_menu};
 use crate::gui::lfo_picture::{self, Axes, Drag, LfoHandle};
 use crate::gui::panel_parts::{PanelKnobs, Parts, menu_item};
-use crate::gui::picture;
+use crate::gui::{drawn_steps, picture};
 
 const SPEED: Speed = Speed {
     rate: RATE,
@@ -187,7 +187,7 @@ impl<'a> Panel<'a> {
         let hot = hover.map(|at| self.step_at(axes, at.x));
         ui.data_mut(|d| d.insert_temp(self.hot_id(), hot));
         if let Some(step) = hot {
-            super::turn(ui, self.parts, &response, param_of(step), actions);
+            self.parts.turn(ui, &response, param_of(step), actions);
         }
         if ui.is_rect_visible(rect) {
             self.paint(ui, rect, axes, hot);
@@ -241,46 +241,28 @@ impl<'a> Panel<'a> {
             }
             return;
         }
-        let is_down = response.is_pointer_button_down_on()
-            && ui.input(|i| i.pointer.button_down(PointerButton::Primary));
-        let at = response.interact_pointer_pos().filter(|_| is_down);
-        let last = ui.data(|d| d.get_temp::<Option<(Pos2, u64)>>(id)).flatten();
-        // The numbers next to the steps take no value.
-        let at = at.filter(|at| last.is_some() || axes.rect.contains(*at));
-        // The frame of the press is the number of the drag.
-        let stroke = last.map_or_else(|| ui.ctx().cumulative_frame_nr(), |(_, stroke)| stroke);
-        ui.data_mut(|d| d.insert_temp(id, at.map(|at| (at, stroke))));
-        let Some(to) = at else {
+        let Some(drawn) = drawn_steps::drawn(ui, id, axes.rect, response) else {
             return;
         };
-        let last = last.map(|(at, _)| at);
-        let from = last.unwrap_or(to);
-        if last == Some(to) {
-            return;
-        }
-        let (first, final_step) = (self.step_at(axes, from.x), self.step_at(axes, to.x));
         let grid = if ui.input(|i| i.modifiers.shift) {
             GRID.1
         } else {
             GRID.0
         };
-        let (low, high) = (first.min(final_step), first.max(final_step));
-        let changes: Vec<(usize, f32)> = (low..=high)
-            // The first step has its value from the frame before.
-            .filter(|step| last.is_none() || *step != first || first == final_step)
-            .map(|step| {
-                let part = if first == final_step {
-                    1.0
-                } else {
-                    (step as f32 - first as f32) / (final_step as f32 - first as f32)
-                };
-                let value = axes.value(from.y + (to.y - from.y) * part).clamp(-1.0, 1.0);
+        let steps = drawn.steps(|x| self.step_at(axes, x)).into_iter();
+        let changes: Vec<(usize, f32)> = steps
+            .map(|(step, y)| {
+                let value = axes.value(y).clamp(-1.0, 1.0);
                 (param_of(step), (value * grid).round() / grid)
             })
             .filter(|(index, value)| self.parts.values[*index] != *value)
             .collect();
         if !changes.is_empty() {
-            actions.push(Action::DrawDeviceParams(self.parts.id, stroke, changes));
+            actions.push(Action::DrawDeviceParams(
+                self.parts.id,
+                drawn.stroke,
+                changes,
+            ));
         }
     }
 

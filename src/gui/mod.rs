@@ -38,6 +38,7 @@ mod distortion_panel;
 mod dnd;
 
 mod drawn_points;
+mod drawn_steps;
 mod drums;
 mod edge_scroll;
 mod engine_load;
@@ -72,6 +73,7 @@ mod main_loop;
 mod menus;
 mod messages;
 mod midi;
+mod midi_panel;
 mod mixer;
 mod mod_card;
 mod mod_colors;

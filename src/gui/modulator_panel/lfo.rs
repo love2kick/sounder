@@ -117,7 +117,7 @@ impl<'a> Panel<'a> {
             is_off: false,
         };
         response.context_menu(|ui| self.menu(ui, None, actions));
-        super::turn(ui, self.parts, &response, SOFTEN, actions);
+        self.parts.turn(ui, &response, SOFTEN, actions);
         self.drawing.add_point(ui, &response, &places, actions);
         response.hint(if self.drawing.is_drawn() {
             "One cycle of the LFO, as you draw it. Dot: now. Drag a point to move it, double-click \

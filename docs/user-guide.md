@@ -4344,12 +4344,12 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 
 | Effect      | Function |
 |-------------|----------|
-| Arpeggiator | Plays the held notes one after the other: style (up, down, up and down, random, as played), rate (1/32 to 1/4, also triplets), octaves, gate, swing (each second step comes later, 0 to 75 % of a step), retrigger (Off; Note: each new note starts the pattern again; Beat: the pattern starts again at each quarter note). On the beat grid while the transport plays. The style "Repeat" plays all held notes again at each step: a note repeat for drum pads (presets "Note repeat 16ths" and "Note repeat 32nds"). |
-| Chord       | Adds up to three notes at fixed intervals (−24 to +24 semitones, 0 adds no note). |
-| Scale       | Moves each note to the nearest note of a scale (root and scale). |
-| Note length | Gives each note a fixed length (1/32 to 1 bar) times the gate (5 to 200 %). |
-| Velocity    | Maps the velocities into a range (low, high) with a random part. |
-| Random      | Changes the pitch by chance: chance, range in semitones, direction. |
+| Arpeggiator | Plays the held notes one after the other: style, rate, octaves, gate, swing, retrigger, hold and a pattern of up to 16 steps (see [MIDI effects](#midi-effects)). |
+| Chord       | Adds up to five voices at fixed intervals (−24 to +24 semitones), each with its velocity, and a strum. |
+| Scale       | Moves each note to a key of a scale from the list or of your own keys, and moves notes along the scale. |
+| Note length | Gives each note a fixed length: a note value (1/32 to 1 bar) times the gate (5 to 200 %), or a time (5 ms to 5 s). |
+| Velocity    | Changes the velocities with a curve that you draw, a range (low, high) and a random part. |
+| Random      | Changes the pitch by chance: chance, range and interval in semitones, direction. "Late" gives each note a small random delay. |
 
 | Device     | Parameters                                                              |
 |------------|-------------------------------------------------------------------------|
@@ -5505,6 +5505,88 @@ rack or a drum pad chain) can have a side-chain input.
 Limits: a chain of an instrument rack cannot have a drum machine, an external
 instrument or another instrument rack. The meters of the devices in an
 instrument rack do not show in the console `cpu` list.
+
+### MIDI effects
+
+A MIDI effect changes the notes before the instrument gets them. Each panel has two pictures. The
+left one has the values of the effect with handles. The right one shows the notes of the last 4
+seconds: a frame is a note that goes in, a bar is a note that comes out. High notes are at the top and
+loud notes are strong. Now is at the right edge. The vertical lines are the beats while the song plays.
+
+Drag a handle to change its value. Shift gives fine steps, and a double-click gives the default value
+back. One drag is one undo step. The wheel over the left picture changes one value: its hint names it.
+Right-click the picture for the menu. "Large" opens the panel in a large window. The keys work while
+the pointer is on the panel (see the list of the keyboard shortcuts in the Help menu).
+
+A note always ends: also if you change a value, turn the effect off, remove it or stop the song while
+the note plays.
+
+![The arpeggiator with a pattern](images/guide-midi-arpeggiator.png)
+*An arpeggiator with rests, a tie and two jumps of an octave.*
+
+**Arpeggiator.** The held notes play one after the other on the beat grid. "Style" sets the order: up,
+down, up and down, random or as played. "Repeat" plays all held notes at each step: a note repeat for drum
+pads (presets "Note repeat 16ths" and "Note repeat 32nds"). The top of the picture shows the notes of the steps in their
+order. Without held notes it shows the example C E G. The bright column is the step that plays now.
+
+Draw the pattern in the lower part: drag over the steps. The buttons over the picture select the value that
+you draw:
+
+- "Velocity": the part of the velocity of the key. A step at the bottom is a rest: it plays nothing, and the
+  next step plays the next note of the order.
+- "Transpose": the step plays up to 24 semitones higher or lower.
+- "Tie": the step holds the note of the step before and plays no new one. The first step of the drag
+  tells if the drag makes ties or takes them away.
+
+"L" sets the number of steps (1 to 16) and "G" the gate. The menu moves the pattern by a step, turns it
+around, doubles it or gives the steps random velocities. The knobs: "Rate" (1/32 to 1/4, also triplets),
+"Octaves" (the order goes on in up to 4 octaves), "Gate" (the part of a step that a note plays), "Swing"
+(each second step comes later, 0 to 75 % of a step), "Retrigger" (Off; Note: each new note starts the
+order and the pattern again; Beat: they start again at each quarter note) and "Steps". "Hold" plays on after you release
+the keys. The next chord takes the place of the last one. A stop of the song or a click on "Hold" ends the notes.
+
+![The chord effect](images/guide-midi-chord.png)
+*A minor ninth chord. The higher voices are softer.*
+
+**Chord.** The numbers 1 to 5 are the added voices. The place of a voice over the keyboard is its interval, the
+height is its velocity: the line in the middle is the velocity of the played key. A voice at the left
+edge ("Off") adds nothing. The button on the left shows the name of the chord: click it to select one of 16
+chords. The knobs "Shift" and "Velocity" are for the voice that you select with the buttons 1 to 5.
+"Strum" is the time between the starts of two voices (up to 200 ms). "Strum from" starts with the lowest or
+with the highest voice. The menu moves the lowest voice up an octave or the highest one down an octave.
+
+![The scale effect](images/guide-midi-scale.png)
+*C minor pentatonic. The lines show the key that each key goes to.*
+
+**Scale.** The top row has the keys that you play, the bottom row the keys that sound. A line shows where each key
+goes. "Scale" takes one of 13 scales from the list. Click a key of the top row to put it into the scale
+or to take it out: the scale becomes your own. "Own" and "Scale" select one of the two. "R" is the root: the other
+keys move with it. "Outside" tells what happens to a note that is not in the scale: it goes to the nearest key,
+up, down, or it is mute (a cross). "Shift" moves all notes by keys of the scale: 2 gives a third above in the
+key.
+
+![The note length](images/guide-midi-length.png)
+*A length in note values. The note of the short key is longer than its key.*
+
+**Note length.** The picture shows what comes out for a short key and for a long one. With "Note", the length is a
+note value ("Length") times the gate ("G"). It follows the tempo. With "Time", the length is a time ("T") from 5 ms to 5 s. "End with key" ends the
+note when the key comes up, if that is before the end of the length.
+
+![The velocity effect with a curve](images/guide-midi-velocity.png)
+*A velocity curve. The dots are the last notes.*
+
+**Velocity.** The picture shows the velocity that goes in from left to right and the one that comes out from
+bottom to top. Drag over the curve to draw it. The dots are the last notes. "L" and "H" set the velocities for
+the bottom and for the top of the curve. "Softer", "Louder" and "Contrast" bend the curve, "Line" gives the straight
+line back. "Random" makes each note louder or softer by up to this amount: the band around the curve.
+
+![The random pitch](images/guide-midi-random.png)
+*One note of four goes up by a fifth or by a ninth. The last notes are lit.*
+
+**Random.** The bars show the chance of each change in semitones. The bar in the middle is no change.
+"C" sets the chance and "R" the largest change. "Interval" is the distance between two possible
+changes: 12 gives only octaves, 7 fifths, 1 all semitones. To stay in a key, put a Scale after it. "Late" gives each
+note a random delay of up to 100 ms. The length of the note stays the same.
 
 ### Modulators
 

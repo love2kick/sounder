@@ -7,9 +7,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use sounder_engine::{Command, DeviceId, MAX_TRACED, TracePoint};
+use sounder_engine::{Command, DeviceId, MAX_TRACED, MidiPoint, TracePoint};
 
 use super::Controller;
+use super::note_history::NoteHistory;
 
 /// The time that the pictures of a history show in seconds.
 pub const HISTORY_SECONDS: f32 = 5.0;
@@ -88,6 +89,8 @@ impl LevelHistory {
 #[derive(Debug, Default)]
 pub(super) struct Histories {
     devices: HashMap<DeviceId, LevelHistory>,
+    /// The notes of the MIDI effects among them.
+    pub(super) notes: HashMap<DeviceId, NoteHistory>,
 }
 
 impl Histories {
@@ -95,6 +98,13 @@ impl Histories {
     pub(super) fn push(&mut self, id: DeviceId, point: TracePoint) {
         if let Some(history) = self.devices.get_mut(&id) {
             history.push(point);
+        }
+    }
+
+    /// Add notes or the state of a MIDI effect from the engine.
+    pub(super) fn push_notes(&mut self, id: DeviceId, point: MidiPoint) {
+        if self.devices.contains_key(&id) {
+            self.notes.entry(id).or_default().push(point);
         }
     }
 }
@@ -105,6 +115,7 @@ impl Controller {
     pub fn trace_devices(&mut self, ids: &[DeviceId]) {
         let ids = &ids[..ids.len().min(MAX_TRACED)];
         self.histories.devices.retain(|id, _| ids.contains(id));
+        self.histories.notes.retain(|id, _| ids.contains(id));
         for id in ids {
             self.histories.devices.entry(*id).or_default();
         }
@@ -137,6 +148,7 @@ impl Controller {
         for history in self.histories.devices.values_mut() {
             *history = LevelHistory::default();
         }
+        self.histories.notes.clear();
     }
 
     /// Keep `points` as reports of the engine for the device `id`, for window

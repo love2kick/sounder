@@ -12,7 +12,6 @@ use super::actions::Action;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit};
 use super::lfo_picture;
-use super::modulator_panel::turn;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::theme::Palette;
 use super::{history_picture, label_mono, large_view, picture, scope_choice, small_mono};
@@ -117,7 +116,7 @@ impl Panel<'_> {
         let parts = self.parts;
         let (rect, response) = lfo_picture::area(ui, size, "Tuner picture");
         response.context_menu(|ui| self.menu(ui, actions));
-        turn(ui, parts, &response, REFERENCE, actions);
+        parts.turn(ui, &response, REFERENCE, actions);
         if response.clicked() {
             scope_choice::choose(ui.ctx(), parts.id);
         }

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.velocity",
+    name: "Two levels",
+    state: Some("T3V0IGxvdyA9IDUwCk91dCBoaWdoID0gMTE1CkN1cnZlIGF0IDEyLjUgJSA9IDAKQ3VydmUgYXQgMjUgJSA9IDAKQ3VydmUgYXQgMzcuNSAlID0gMApDdXJ2ZSBhdCA1MCAlID0gMApDdXJ2ZSBhdCA2Mi41ICUgPSAxCkN1cnZlIGF0IDc1ICUgPSAxCkN1cnZlIGF0IDg3LjUgJSA9IDEK"),
+)

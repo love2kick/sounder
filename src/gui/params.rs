@@ -1624,6 +1624,7 @@ fn ceiling_is_true_peak(infos: &[ParamInfo], values: &[f32], index: usize) -> bo
 /// - `<x> …` while `<x> mode` is `Off`.
 /// - `<x> depth <n>` while `<x> warp <n>` is `Off` (a warp of Synth v2).
 /// - `Delay` and `Fade in` while `Retrigger` is `Off` (an LFO).
+/// - `Time` while `Unit` is `Note`, and `Length` and `Gate` while it is `Time` (the note length).
 /// - `Osc 2 …` while `Oscillators` is `Single`.
 pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
     let name = infos[index].name.to_ascii_lowercase();
@@ -1649,6 +1650,12 @@ pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
     }
     if matches!(name.as_str(), "delay" | "fade in")
         && find("retrigger").is_some_and(|(_, value)| value < 1.0)
+    {
+        return true;
+    }
+    if let Some((_, unit)) = find("unit").filter(|(info, _)| info.steps == ["Note", "Time"])
+        && (unit < 0.5 && name == "time"
+            || unit >= 0.5 && matches!(name.as_str(), "length" | "gate"))
     {
         return true;
     }
@@ -1784,6 +1791,17 @@ mod tests {
         let infos = [UNISON, table_unison, table_detune];
         assert!(!inactive(&infos, &[0.0, 1.0, 20.0], 2));
         assert!(inactive(&infos, &[1.0, 0.0, 20.0], 2));
+    }
+
+    #[test]
+    fn a_note_length_has_a_note_value_or_a_time() {
+        use sounder_engine::midi_effects::length::{GATE, KEY_UP, LENGTH, PARAMS, TIME, UNIT};
+        let mut values = sounder_dsp::param::defaults(&PARAMS);
+        for (unit, off) in [(0.0, vec![TIME]), (1.0, vec![LENGTH, GATE])] {
+            values[UNIT] = unit;
+            let is_off = |n: &usize| inactive(&PARAMS, &values, *n);
+            assert_eq!((LENGTH..=KEY_UP).filter(is_off).collect::<Vec<_>>(), off);
+        }
     }
 
     #[test]

@@ -15,7 +15,13 @@ fn step(h: &Window, n: usize, count: usize, value: f32) -> Pos2 {
 }
 
 /// Drag from one place to another one in `moves` movements.
-fn drag(h: &mut Window, from: Pos2, to: Pos2, moves: usize, keys: Modifiers) {
+pub(in crate::gui::window_tests) fn drag(
+    h: &mut Window,
+    from: Pos2,
+    to: Pos2,
+    moves: usize,
+    keys: Modifiers,
+) {
     let button = |pressed, pos| Event::PointerButton {
         pos,
         button: PointerButton::Primary,

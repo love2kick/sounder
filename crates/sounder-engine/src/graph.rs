@@ -73,6 +73,7 @@ use crate::devices::{DeviceChain, DeviceMeter};
 use crate::level::Level;
 use crate::midi::{ALL_PORTS, MidiMessage, NO_PORT, NoteBuffer, NoteTag, ScheduledMidi, TimedMidi};
 use crate::midi_fx::MidiChain;
+use crate::midi_fx::trace::MidiPoint;
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
 use crate::modulation::{ModNode, compile_mods};
@@ -453,6 +454,8 @@ struct TrackNode {
     instrument_meter: InstrumentMeter,
     /// The notes that the instrument holds now: bit `n` is pitch `n`.
     held_notes: u128,
+    /// The notes that play and that nothing else ends after a change of the graph.
+    lost_notes: u128,
     /// The queue of the instrument scope, if this track has it.
     instrument_scope: Option<Producer<f32>>,
     /// The transport generation of the last transport report to the devices.
@@ -789,7 +792,7 @@ pub fn compile_with(
                     .filter(|route| route.mpe)
                     .map(|_| crate::midi::MpeOutput::default()),
                 output_route: track.midi_output.clone(),
-                midi_fx: MidiChain::new(&track.devices),
+                midi_fx: MidiChain::new(&track.devices, f64::from(sample_rate)),
                 notes: NoteBuffer::default(),
                 repeated: NoteBuffer::default(),
                 repeat: NoteRepeat::default(),
@@ -843,6 +846,7 @@ pub fn compile_with(
                 busy_nanos: 0,
                 instrument_meter: InstrumentMeter::default(),
                 held_notes: 0,
+                lost_notes: 0,
                 instrument_scope: None,
                 transport_generation: u64::MAX,
                 audio_thread_only,
@@ -1511,15 +1515,18 @@ impl RenderGraph {
                     .session
                     .take_state_from(&previous.session, self.scene_map.as_deref(), edited);
             kept_notes &= track.midi_fx.take_state_from(&previous.midi_fx);
-            if moved
-                && !kept_notes
-                && let Some(node) = &mut track.instrument
-            {
+            // The MIDI output and the tracks that get the notes need the ends too.
+            track.lost_notes = previous.lost_notes;
+            if !kept_notes {
+                track.lost_notes |= previous.held_notes;
+            }
+            if kept_notes {
+                // The running instrument, the MIDI output and the tracks that get the notes hold
+                // the notes of the old graph.
+                track.held_notes = previous.held_notes;
+            } else if moved && let Some(node) = &mut track.instrument {
                 // A clip that played notes is gone: end the notes, so none hangs.
                 node.instrument.release_all();
-            } else if moved {
-                // The running instrument holds the notes of the old graph.
-                track.held_notes = previous.held_notes;
             }
             track.live = previous.live;
             track.devices.take_state_from(&mut previous.devices);
@@ -1953,6 +1960,16 @@ impl RenderGraph {
             for chain in rack.device_chains_mut() {
                 chain.set_traced(traced, rate);
             }
+        }
+        for track in &mut self.tracks {
+            track.midi_fx.set_traced(traced);
+        }
+    }
+
+    /// Give the new notes and the state of the traced MIDI effects to `report`.
+    pub(crate) fn take_midi_traces(&mut self, mut report: impl FnMut(DeviceId, MidiPoint)) {
+        for track in &mut self.tracks {
+            track.midi_fx.take_traces(&mut report);
         }
     }
 
@@ -2805,6 +2822,8 @@ impl TrackNode {
                 || self.plays_nothing(context, frames))
             && self.pad_len == 0
             && self.notes.events().is_empty()
+            && !self.midi_fx.is_busy()
+            && self.lost_notes == 0
             && self.instrument_device.is_none()
             && input.midi_in.is_empty()
             && self.track_midi.is_empty()
@@ -2877,6 +2896,7 @@ impl TrackNode {
         self.instrument.is_none()
             && self.midi_players.is_empty()
             && self.midi_fx.is_empty()
+            && self.lost_notes == 0
             && !self.routes_midi
             && self.repeat.is_idle()
             && self.pad_len == 0
@@ -2930,6 +2950,7 @@ impl TrackNode {
         if !(silence::skips()
             && self.players.is_empty()
             && self.midi_fx.is_empty()
+            && self.lost_notes == 0
             && self.repeat.is_idle()
             && self.pad_len == 0
             && self.notes.events().is_empty()
@@ -3001,6 +3022,32 @@ impl TrackNode {
             };
             self.mix_source(frame, (0.0, 0.0), output, context);
         }
+    }
+
+    /// End the notes that nothing else ends, before the events of this frame.
+    fn end_lost_notes(&mut self) {
+        self.repeated.clear();
+        // A note that starts again in this frame ends first: a later end would cut the new note.
+        for event in self.notes.events() {
+            if let MidiEvent::NoteOn { pitch, .. } = event
+                && self.lost_notes & note_bit(*pitch) != 0
+            {
+                self.lost_notes &= !note_bit(*pitch);
+                self.repeated.note_off(*pitch);
+            }
+        }
+        // The rest of the buffer is for the events of the frame. More notes end in the next one.
+        for pitch in 0..128 {
+            if self.repeated.events().len() < 32 && self.lost_notes & note_bit(pitch) != 0 {
+                self.lost_notes &= !note_bit(pitch);
+                self.repeated.note_off(pitch);
+            }
+        }
+        for (event, tag) in self.notes.with_tags() {
+            self.repeated.set_tag(tag);
+            self.repeated.push(event);
+        }
+        std::mem::swap(&mut self.notes, &mut self.repeated);
     }
 
     /// Give the transport of the arrangement clips for the frame `ahead`:
@@ -3091,6 +3138,9 @@ impl TrackNode {
         self.notes.set_tag(NoteTag::default());
         if !self.midi_fx.is_empty() {
             self.midi_fx.process(&mut self.notes, &ahead);
+        }
+        if self.lost_notes != 0 {
+            self.end_lost_notes();
         }
         if !self.notes.events().is_empty() {
             // The frames before the events render first.

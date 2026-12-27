@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chord",
+    name: "Open major 7",
+    state: Some("U2hpZnQgMSA9IDcKU2hpZnQgMiA9IDE2ClNoaWZ0IDMgPSAyMwpWZWxvY2l0eSAyID0gMC44ClZlbG9jaXR5IDMgPSAwLjcK"),
+)

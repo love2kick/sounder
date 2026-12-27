@@ -73,6 +73,7 @@ pub mod mods;
 mod modulation;
 mod modulation_route;
 mod monitor;
+pub mod note_history;
 mod notes;
 mod pad_pictures;
 mod patches;
@@ -1804,6 +1805,7 @@ impl Controller {
                     self.feedback.device(id, status);
                 }
                 Status::Trace(id, point) => self.histories.push(id, point),
+                Status::MidiTrace(id, point) => self.histories.push_notes(id, point),
                 Status::Instrument(track, status) => {
                     self.feedback.instrument(track, status);
                     displays.push((track, status.display));

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.arp",
+    name: "Accents 3 3 2",
+    state: Some("T2N0YXZlcyA9IDIKU3RlcCAyIHZlbG9jaXR5ID0gMC40NQpTdGVwIDMgdmVsb2NpdHkgPSAwLjQ1ClN0ZXAgNSB2ZWxvY2l0eSA9IDAuNDUKU3RlcCA2IHZlbG9jaXR5ID0gMC40NQpTdGVwIDggdmVsb2NpdHkgPSAwLjQ1Cg=="),
+)

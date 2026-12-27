@@ -172,6 +172,12 @@
 //!     32 steps. Random modulator: the source, the chance and the range of its values, softening.
 //!     The sound is the same by default. An LFO whose shape, or a step modulator whose length, a
 //!     modulator, a MIDI controller or a key moves keeps its old range (`old_ranges`).
+//! 52. Utility: the choice and the polarity of the sides, mono bass and a DC filter. Spectrum
+//!     analyzer: its first values. Loudness meter: a peak limit, the start with the song and the
+//!     history. The sound is the same by default.
+//! 53. MIDI effects: a pattern and hold of the arpeggiator, five voices with velocities and a strum
+//!     of the chord, own keys of the scale, a time for the note length, a curve of the velocity, an
+//!     interval grid and late notes of the random pitch. The notes are the same by default.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -208,6 +214,8 @@ mod old_jumps;
 mod old_modulators;
 #[cfg(test)]
 mod version_52;
+#[cfg(test)]
+mod version_53;
 
 /// The file name extension of a project file.
 pub const PROJECT_EXTENSION: &str = "sounder";
@@ -216,7 +224,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 52;
+pub const FORMAT_VERSION: u32 = 53;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;

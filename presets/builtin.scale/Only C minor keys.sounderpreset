@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.scale",
+    name: "Only C minor keys",
+    state: Some("U2NhbGUgPSAxCk91dHNpZGUgPSAzCg=="),
+)

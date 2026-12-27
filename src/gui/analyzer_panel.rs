@@ -19,7 +19,7 @@ use super::actions::Action;
 use super::info::Hint;
 use super::lfo_panel::{button_row, step_menu};
 use super::lfo_picture::{self, Drag, LfoHandle};
-use super::modulator_panel::{named, turn};
+use super::modulator_panel::named;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::{history_picture, label_mono, large_view, picture, scope_choice, small_mono};
 use crate::controller::Controller;
@@ -327,7 +327,7 @@ impl Panel<'_> {
             scope_choice::choose(ui.ctx(), self.parts.id);
         }
         response.context_menu(|ui| self.menu(ui, actions));
-        turn(ui, self.parts, response, RANGE, actions);
+        self.parts.turn(ui, response, RANGE, actions);
     }
 
     /// Show the menu of the pictures.

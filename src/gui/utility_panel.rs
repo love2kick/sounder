@@ -16,7 +16,6 @@ use super::actions::Action;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit, step_menu};
 use super::lfo_picture::{self, Drag, LfoHandle};
-use super::modulator_panel::turn;
 use super::panel_parts::{PanelKnobs, Parts, menu_item};
 use super::{history_picture, large_view, picture, small_mono};
 use crate::controller::Controller;
@@ -253,7 +252,7 @@ impl Panel<'_> {
     /// Take the wheel and the menu of a picture.
     fn input(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
         response.context_menu(|ui| self.menu(ui, actions));
-        turn(ui, self.parts, response, GAIN, actions);
+        self.parts.turn(ui, response, GAIN, actions);
     }
 
     /// Show the menu of the pictures.

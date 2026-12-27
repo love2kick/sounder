@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chord",
+    name: "Minor 9 strum",
+    state: Some("U2hpZnQgMSA9IDMKU2hpZnQgMyA9IDEwClNoaWZ0IDQgPSAxNApWZWxvY2l0eSAzID0gMC44ClZlbG9jaXR5IDQgPSAwLjcKU3RydW0gPSAwLjAyNQo="),
+)

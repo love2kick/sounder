@@ -61,6 +61,11 @@ pub use midi::{
 };
 pub use midi_clock::ClockSettings;
 pub use midi_fx::midi_effect_params;
+pub use midi_fx::trace::{ArpNow, HeldNotes, MidiNote, MidiNow, MidiPoint};
+/// The values of the MIDI effects, and what they do with a note.
+pub mod midi_effects {
+    pub use crate::midi_fx::{arp, chord, length, random, scale, velocity};
+}
 pub use mixer::{ChannelParam, MeterLevels};
 pub use monitor::{MonitorState, MonitorStatus, Reference};
 pub use offline::{RenderSettings, render, render_with};

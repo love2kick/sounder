@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.random",
+    name: "Octaves both ways",
+    state: Some("Q2hhbmNlID0gMC40ClJhbmdlID0gMjQKSW50ZXJ2YWwgPSAxMgo="),
+)

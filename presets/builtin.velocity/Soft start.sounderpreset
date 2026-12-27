@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.velocity",
+    name: "Soft start",
+    state: Some("Q3VydmUgYXQgMTIuNSAlID0gMC4wMwpDdXJ2ZSBhdCAyNSAlID0gMC4wOApDdXJ2ZSBhdCAzNy41ICUgPSAwLjE2CkN1cnZlIGF0IDUwICUgPSAwLjI4CkN1cnZlIGF0IDYyLjUgJSA9IDAuNDIKQ3VydmUgYXQgNzUgJSA9IDAuNgpDdXJ2ZSBhdCA4Ny41ICUgPSAwLjc5Cg=="),
+)

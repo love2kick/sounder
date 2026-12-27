@@ -176,7 +176,7 @@ impl<'a> Panel<'a> {
         debug_assert!(room.left() >= rect.left() + NUMBERS);
         let axes = Axes::new(room, 1.0, 0.0).within(rect);
         response.context_menu(|ui| self.menu(ui, actions));
-        super::turn(ui, self.parts, &response, GAIN, actions);
+        self.parts.turn(ui, &response, GAIN, actions);
         response.hint(
             "The last 5 seconds. Area: the input after the cuts and the gain. Line: the output. \
              Dashed line: the floor.\nWheel: gain. Right-click for the menu.",

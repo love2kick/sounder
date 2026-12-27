@@ -247,6 +247,60 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-midi-arpeggiator",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| midi_panel(w, DeviceKind::Arpeggiator, "Bass groove 16ths"),
+    )
+    .with(wide),
+    Picture::new(
+        "guide-midi-chord",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| midi_panel(w, DeviceKind::Chord, "Minor 9 strum"),
+    )
+    .with(wide),
+    Picture::new(
+        "guide-midi-scale",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| midi_panel(w, DeviceKind::Scale, "C minor pentatonic"),
+    )
+    .with(wide),
+    Picture::new(
+        "guide-midi-length",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| midi_panel(w, DeviceKind::NoteLength, "Eighth"),
+    )
+    .with(wide),
+    Picture::new(
+        "guide-midi-velocity",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| midi_panel(w, DeviceKind::Velocity, "Soft start"),
+    )
+    .with(wide),
+    Picture::new(
+        "guide-midi-random",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| midi_panel(w, DeviceKind::Random, "Fifths and ninths up"),
+    )
+    .with(wide),
+    Picture::new(
         "guide-modulator-lfo",
         Song::Neon,
         SYNTH,
@@ -675,6 +729,27 @@ fn vocoder(harness: &mut Window) -> Rect {
     c.edit_device(device, "Edit", &changes).unwrap();
     play_from(harness, 83, 6.0);
     view_area(harness)
+}
+
+/// Show a new MIDI effect with a preset on a track with chords or with a melody, and play.
+/// The picture ends at the box of the effect.
+fn midi_panel(harness: &mut Window, kind: DeviceKind, preset: &str) -> Rect {
+    let (name, bar) = match kind {
+        DeviceKind::Arpeggiator => ("Pad", 41),
+        _ => ("Hook", 25),
+    };
+    let channel = ChannelTarget::Track(track(harness, name));
+    let choice = DeviceChoice::Builtin(kind);
+    let id = controller_mut(harness).insert_device(channel, Some(0), &choice);
+    load_preset(harness, Owner::Device(id.unwrap()), preset);
+    show_channel(harness, channel);
+    play_from(harness, bar, 5.0);
+    let area = view_area(harness);
+    let large = text_rect(harness, "Large");
+    // The header has the preset, five buttons and the CPU load.
+    let header = text_rect(harness, "Save…").right() + 134.0;
+    area.with_max_x(header.max(large.right() + 14.0))
+        .with_max_y(large.top() + 262.0)
 }
 
 /// Show the device chain of `channel` as a tab.

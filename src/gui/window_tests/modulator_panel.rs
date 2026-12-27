@@ -14,7 +14,7 @@ use super::reverb_panel::{
 use super::*;
 use crate::controller::NewTrack;
 
-mod draw;
+pub(super) mod draw;
 mod now;
 
 const LFO: &str = "LFO picture";

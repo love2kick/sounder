@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.chord",
+    name: "Soft octave above",
+    state: Some("U2hpZnQgMSA9IDEyClNoaWZ0IDIgPSAwClZlbG9jaXR5IDEgPSAwLjQK"),
+)

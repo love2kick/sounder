@@ -54,6 +54,7 @@ mod level_panel;
 mod lfo_panel;
 mod line_light;
 mod lines;
+mod midi_panel;
 mod mixer;
 mod mixer_width;
 mod modulator_control;

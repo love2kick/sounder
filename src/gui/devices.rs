@@ -1094,6 +1094,10 @@ pub(crate) fn device_box(
         super::multiband_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if super::midi_panel::has_panel(device.kind) {
+        super::midi_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if device.kind == sounder_engine::DeviceKind::Patch {
         super::patch_editor::device(
             ui,

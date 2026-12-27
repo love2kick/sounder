@@ -1,6 +1,24 @@
 {
+  "builtin.arp/Accents 3 3 2": {
+    "description": "Two octaves up with loud notes on steps 1, 4 and 7: the 3 3 2 pattern of many dance songs.",
+    "tags": [
+      "arp"
+    ]
+  },
+  "builtin.arp/Bass groove 16ths": {
+    "description": "A bass line of 16ths with two rests, a held note and two jumps of an octave.",
+    "tags": [
+      "arp"
+    ]
+  },
   "builtin.arp/Down eighths": {
     "description": "Arp: Style Down, Rate 1/8.",
+    "tags": [
+      "arp"
+    ]
+  },
+  "builtin.arp/Held chord pulse": {
+    "description": "The whole chord in eighths, soft and loud, with a long fourth step. Hold keeps the chord after you release the keys.",
     "tags": [
       "arp"
     ]
@@ -213,8 +231,20 @@
       "chord"
     ]
   },
+  "builtin.chord/Minor 9 strum": {
+    "description": "A minor ninth chord whose voices start one after the other from the lowest one, the high ones softer.",
+    "tags": [
+      "chord"
+    ]
+  },
   "builtin.chord/Octaves": {
     "description": "Chord: Shift 1 +12 st, Shift 2 -12 st.",
+    "tags": [
+      "chord"
+    ]
+  },
+  "builtin.chord/Open major 7": {
+    "description": "A major seventh chord with wide intervals: the fifth, and the third and the seventh one octave higher.",
     "tags": [
       "chord"
     ]
@@ -227,6 +257,12 @@
   },
   "builtin.chord/Seventh": {
     "description": "Chord: Shift 3 +10 st.",
+    "tags": [
+      "chord"
+    ]
+  },
+  "builtin.chord/Soft octave above": {
+    "description": "Adds a soft note one octave above each note.",
     "tags": [
       "chord"
     ]
@@ -1136,6 +1172,18 @@
       "length"
     ]
   },
+  "builtin.length/Quarter at most": {
+    "description": "A note ends with its key, and after a quarter note at the latest.",
+    "tags": [
+      "length"
+    ]
+  },
+  "builtin.length/Short 40 ms": {
+    "description": "Each note lasts 40 ms at each tempo: a trigger for drums and short synths.",
+    "tags": [
+      "length"
+    ]
+  },
   "builtin.length/Staccato": {
     "description": "Length: Length 1/32.",
     "tags": [
@@ -1441,14 +1489,32 @@
       "phaser"
     ]
   },
+  "builtin.random/Fifths and ninths up": {
+    "description": "One note of four goes up by a fifth or by a ninth.",
+    "tags": [
+      "random"
+    ]
+  },
   "builtin.random/Init": {
     "description": "Random with the default values.",
     "tags": [
       "random"
     ]
   },
+  "builtin.random/Loose timing": {
+    "description": "The pitches stay, and each note starts up to 15 ms late, like a person who plays.",
+    "tags": [
+      "random"
+    ]
+  },
   "builtin.random/Octave jumps": {
     "description": "Random: Chance 30 %.",
+    "tags": [
+      "random"
+    ]
+  },
+  "builtin.random/Octaves both ways": {
+    "description": "Four notes of ten jump by one or two octaves, up or down.",
     "tags": [
       "random"
     ]
@@ -1737,6 +1803,24 @@
   },
   "builtin.scale/D dorian": {
     "description": "Scale: Root D, Scale Dorian.",
+    "tags": [
+      "scale"
+    ]
+  },
+  "builtin.scale/Only C minor keys": {
+    "description": "Lets only the notes of C minor through. All other notes are mute.",
+    "tags": [
+      "scale"
+    ]
+  },
+  "builtin.scale/Own keys C F G": {
+    "description": "An example of own keys: each note goes to the nearest C, F or G.",
+    "tags": [
+      "scale"
+    ]
+  },
+  "builtin.scale/Third above in C major": {
+    "description": "Moves each note up by two keys of C major: a second voice in the key for a copy of a melody.",
     "tags": [
       "scale"
     ]
@@ -2881,6 +2965,18 @@
   },
   "builtin.velocity/Soft": {
     "description": "Velocity: Out high 80.",
+    "tags": [
+      "velocity"
+    ]
+  },
+  "builtin.velocity/Soft start": {
+    "description": "A curve for heavy hands: the notes stay soft until you play loud.",
+    "tags": [
+      "velocity"
+    ]
+  },
+  "builtin.velocity/Two levels": {
+    "description": "Only two velocities: soft notes get 50 and loud notes get 115.",
     "tags": [
       "velocity"
     ]

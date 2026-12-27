@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.scale",
+    name: "Own keys C F G",
+    state: Some("S2V5cyA9IDEKT3duIGtleSAzID0gMApPd24ga2V5IDUgPSAwCk93biBrZXkgMTAgPSAwCk93biBrZXkgMTIgPSAwCg=="),
+)
