@@ -58,17 +58,17 @@ folder of the package. A wrong checksum means that the file is damaged or change
 2. Go into the folder: `cd sounder-<version>-linux-x86_64`.
 3. Start Sounder: `./sounder`.
 
-These are the commands and the files of version 0.6.1:
+These are the commands and the files of version 0.6.2:
 
 ```text
-$ tar -xzf sounder-0.6.1-linux-x86_64.tar.gz
-$ cd sounder-0.6.1-linux-x86_64
+$ tar -xzf sounder-0.6.2-linux-x86_64.tar.gz
+$ cd sounder-0.6.2-linux-x86_64
 $ ls
 assets  impulses    presets    sounder
 demo    LICENSE.md  README.md  THIRD_PARTY_LICENSES_RUST.html
 docs    plugins     scripts    THIRD_PARTY_LICENSES.txt
 $ ./sounder --version
-sounder 0.6.1
+sounder 0.6.2
 ```
 
 The folder has the program, the `demo`, `plugins` and `presets` folders,
@@ -4776,7 +4776,7 @@ The line over the picture tells what the gate hears in the last 3 seconds, and w
 - **Listen**: you hear what the detector hears, as in the
   [Compressor](#compressor-and-glue-compressor). Use it to find the cuts.
 - The menu of the picture also has "Side-chain filter off".
-- A gate of a project of version 0.6.1 or older keeps its old hold time, so the song sounds the same: peaks between
+- A gate of a project of version 0.6.2 or older keeps its old hold time, so the song sounds the same: peaks between
   "C" and "T" do not start the time again. For the new hold time, remove the gate and add a new one.
 
 | Preset | Use |
