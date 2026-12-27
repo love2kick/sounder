@@ -11,14 +11,19 @@
 //! the 4 times oversampling of the loudness meter (BS.1770), so the true peak
 //! of the output stays under the ceiling, not only the sample peak. The mode
 //! adds the delay of the oversampling filter to the latency.
+//!
+//! While a panel shows the device ([`Device::set_traced`]), it also keeps the
+//! peaks before and after the limiting and measures the loudness of its output.
 
 use sounder_core::level::db_to_gain;
 
+use super::cut_peaks::CutPeaks;
 use super::{Ramps, level_db, time_coefficient};
 use crate::delay::{DelayLine, wrap_next};
 use crate::device::Device;
-use crate::loudness::{StereoTruePeak, TRUE_PEAK_DELAY};
+use crate::loudness::{Loudness, LoudnessMeter, StereoTruePeak, TRUE_PEAK_DELAY};
 use crate::param::{ParamInfo, Unit};
+use crate::trace::TracePoint;
 
 /// The parameter index of the input gain.
 pub const GAIN: usize = 0;
@@ -116,6 +121,8 @@ impl WindowMin {
 pub struct LimiterEffect {
     rate: f32,
     ramps: Ramps<5>,
+    /// The gain of the input and the ceiling as linear values.
+    levels: (f32, f32),
     min: WindowMin,
     /// The last gains of the minimum, for the moving average.
     average: Box<[f32]>,
@@ -127,6 +134,12 @@ pub struct LimiterEffect {
     release: f32,
     /// The true-peak detector, or `None` for the sample-peak mode.
     true_peak: Option<StereoTruePeak>,
+    /// Tells if a panel shows the peaks and the loudness.
+    is_traced: bool,
+    peaks: CutPeaks,
+    /// The loudness of the output. It measures only while a panel shows it, but
+    /// its memory is always there: the audio thread cannot allocate it.
+    loudness: Box<LoudnessMeter>,
 }
 
 impl LimiterEffect {
@@ -141,6 +154,7 @@ impl LimiterEffect {
         let release = time_coefficient(ramps.target(RELEASE), rate);
         Self {
             rate,
+            levels: levels(&ramps),
             ramps,
             min: WindowMin::new(window),
             average: vec![1.0; window].into_boxed_slice(),
@@ -150,27 +164,19 @@ impl LimiterEffect {
             gain: 1.0,
             release,
             true_peak: true_peak.then(StereoTruePeak::new),
-        }
-    }
-}
-
-impl Device for LimiterEffect {
-    fn set_param(&mut self, index: usize, value: f32) {
-        // The lookahead and the mode are fixed: a change needs a new device
-        // (the latency changes).
-        if index != LOOKAHEAD
-            && index != TRUE_PEAK
-            && self.ramps.set(index, value)
-            && index == RELEASE
-        {
-            self.release = time_coefficient(self.ramps.target(RELEASE), self.rate);
+            is_traced: false,
+            peaks: CutPeaks::default(),
+            loudness: Box::new(LoudnessMeter::new(rate)),
         }
     }
 
-    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
-        self.ramps.advance();
-        let input = db_to_gain(self.ramps.get(GAIN));
-        let ceiling = db_to_gain(self.ramps.get(CEILING));
+    /// Process one frame. `TRACED` keeps its peaks for the window: the sound is the same.
+    #[inline]
+    fn step<const TRACED: bool>(&mut self, left: f32, right: f32) -> (f32, f32) {
+        if self.ramps.advance() {
+            self.levels = levels(&self.ramps);
+        }
+        let (input, ceiling) = self.levels;
         let (left, right) = (left * input, right * input);
         let peak = match &mut self.true_peak {
             // The peaks between the samples, with a small margin for the
@@ -192,7 +198,52 @@ impl Device for LimiterEffect {
         let (l, r) = self.delay.process(left, right);
         // The clamp only catches rounding errors of the moving average.
         let limit = |x: f32| (x * self.gain).clamp(-ceiling, ceiling);
-        (limit(l), limit(r))
+        let out = (limit(l), limit(r));
+        if TRACED {
+            self.peaks.add((l, r), out);
+        }
+        out
+    }
+}
+
+/// Give the gain of the input and the ceiling at this frame as linear values.
+fn levels(ramps: &Ramps<5>) -> (f32, f32) {
+    (db_to_gain(ramps.get(GAIN)), db_to_gain(ramps.get(CEILING)))
+}
+
+impl Device for LimiterEffect {
+    fn set_param(&mut self, index: usize, value: f32) {
+        // The lookahead and the mode are fixed: a change needs a new device
+        // (the latency changes).
+        if index != LOOKAHEAD
+            && index != TRUE_PEAK
+            && self.ramps.set(index, value)
+            && index == RELEASE
+        {
+            self.release = time_coefficient(self.ramps.target(RELEASE), self.rate);
+        }
+    }
+
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        if !self.is_traced {
+            return self.step::<false>(left, right);
+        }
+        let out = self.step::<true>(left, right);
+        self.loudness.process(out.0, out.1);
+        out
+    }
+
+    fn process_frames(&mut self, frames: &mut [(f32, f32)]) {
+        if self.is_traced {
+            for frame in &mut *frames {
+                *frame = self.step::<true>(frame.0, frame.1);
+            }
+            self.loudness.process_block(frames);
+        } else {
+            for frame in &mut *frames {
+                *frame = self.step::<false>(frame.0, frame.1);
+            }
+        }
     }
 
     fn latency(&self) -> u32 {
@@ -201,6 +252,28 @@ impl Device for LimiterEffect {
 
     fn gain_reduction(&self) -> f32 {
         level_db(self.gain).min(0.0)
+    }
+
+    /// Turn the points and the loudness for the window on or off. The
+    /// loudness starts again: it did not hear the time before.
+    fn set_traced(&mut self, on: bool) {
+        self.is_traced = on;
+        self.peaks = CutPeaks::default();
+        if on {
+            self.loudness.reset();
+        }
+    }
+
+    fn take_trace(&mut self, seconds: f32) -> Option<TracePoint> {
+        self.is_traced.then(|| self.peaks.take(seconds))
+    }
+
+    fn loudness(&self) -> Option<Loudness> {
+        self.is_traced.then(|| self.loudness.loudness())
+    }
+
+    fn reset_loudness(&mut self) {
+        self.loudness.reset();
     }
 
     fn reset(&mut self) {
@@ -216,152 +289,4 @@ impl Device for LimiterEffect {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::analysis::{has_subnormal, peak};
-    use crate::param::defaults;
-
-    const RATE: f32 = 48_000.0;
-
-    fn limiter(changes: &[(usize, f32)]) -> LimiterEffect {
-        let mut params = defaults(&PARAMS);
-        for (index, value) in changes {
-            params[*index] = *value;
-        }
-        LimiterEffect::new(RATE, &params)
-    }
-
-    fn sine(frames: usize, amplitude: f32) -> Vec<f32> {
-        (0..frames)
-            .map(|n| amplitude * (n as f32 * 0.05).sin())
-            .collect()
-    }
-
-    #[test]
-    fn loud_signal_never_goes_above_the_ceiling() {
-        let mut device = limiter(&[(GAIN, 12.0), (CEILING, -6.0)]);
-        let ceiling = db_to_gain(-6.0);
-        let out: Vec<f32> = sine(48_000, 0.9)
-            .into_iter()
-            .map(|x| device.process(x, -x).0)
-            .collect();
-        assert!(peak(&out) <= ceiling + 1e-6, "{}", peak(&out));
-        assert!(peak(&out[24_000..]) > ceiling * 0.95);
-        assert!(device.gain_reduction() < -6.0);
-        assert!(!has_subnormal(&out));
-    }
-
-    #[test]
-    fn quiet_signal_passes_after_the_lookahead() {
-        let mut device = limiter(&[]);
-        let latency = device.latency() as usize;
-        assert_eq!(latency, latency_frames());
-        let input = sine(2_000, 0.5);
-        let out: Vec<f32> = input.iter().map(|x| device.process(*x, *x).0).collect();
-        for n in latency..2_000 {
-            assert!((out[n] - input[n - latency]).abs() < 1e-6);
-        }
-    }
-
-    fn latency_frames() -> usize {
-        latency(&defaults(&PARAMS), RATE) as usize
-    }
-
-    #[test]
-    fn gain_falls_before_a_peak_arrives() {
-        let mut device = limiter(&[(CEILING, -12.0)]);
-        let latency = device.latency() as usize;
-        let mut out = Vec::new();
-        for n in 0..4_000 {
-            let x = if n >= 1_000 { 1.0 } else { 0.1 };
-            out.push(device.process(x, x).0);
-        }
-        // The step arrives at the output at 1000 + latency: no overshoot there.
-        assert!(out[1_000 + latency] <= db_to_gain(-12.0) + 1e-6);
-        assert!(
-            out[1_000 + latency - 1] < 0.1,
-            "the gain fell before the step"
-        );
-    }
-
-    /// Give the true peak in dBTP of a stereo signal with the loudness meter.
-    fn true_peak_db(left: &[f32], right: &[f32]) -> f32 {
-        crate::loudness::LoudnessMeter::measure(left, right, RATE).true_peak
-    }
-
-    /// Limit `input` (the same on both channels) with 12 dB of gain and a
-    /// ceiling of -3 dB. Give the output after the attack.
-    fn limit_hard(input: &[f32], true_peak: bool) -> Vec<f32> {
-        let mode = if true_peak { 1.0 } else { 0.0 };
-        let mut device = limiter(&[(GAIN, 12.0), (CEILING, -3.0), (TRUE_PEAK, mode)]);
-        let out: Vec<f32> = input.iter().map(|x| device.process(*x, *x).0).collect();
-        out[4_800..].to_vec()
-    }
-
-    /// A sine at a quarter of the sample rate with a phase of 45 degrees:
-    /// each sample is 3 dB under the peak between the samples.
-    fn quarter_rate_sine(frames: usize) -> Vec<f32> {
-        (0..frames)
-            .map(|n| {
-                0.5 * (std::f32::consts::FRAC_PI_2 * n as f32 + std::f32::consts::FRAC_PI_4).sin()
-            })
-            .collect()
-    }
-
-    /// A square wave of 1 kHz: hard edges ring between the samples.
-    fn square(frames: usize) -> Vec<f32> {
-        (0..frames)
-            .map(|n| if (n / 24) % 2 == 0 { 0.5 } else { -0.5 })
-            .collect()
-    }
-
-    #[test]
-    fn the_sample_peak_mode_lets_the_true_peak_over_the_ceiling() {
-        let out = limit_hard(&quarter_rate_sine(48_000), false);
-        assert!(peak(&out) <= db_to_gain(-3.0) + 1e-6);
-        assert!(
-            true_peak_db(&out, &out) > -1.0,
-            "{}",
-            true_peak_db(&out, &out)
-        );
-    }
-
-    #[test]
-    fn the_true_peak_mode_keeps_the_true_peak_under_the_ceiling() {
-        for (name, input) in [
-            ("sine at fs/4", quarter_rate_sine(48_000)),
-            ("square", square(48_000)),
-        ] {
-            let out = limit_hard(&input, true);
-            let tp = true_peak_db(&out, &out);
-            assert!(tp <= -3.0 + 0.05, "{name}: {tp} dBTP");
-            // The limiter still works hard: the output is near the ceiling.
-            assert!(tp > -5.0, "{name}: {tp} dBTP");
-        }
-    }
-
-    #[test]
-    fn the_true_peak_mode_adds_the_filter_delay_to_the_latency() {
-        let device = limiter(&[(TRUE_PEAK, 1.0)]);
-        assert_eq!(
-            device.latency() as usize,
-            latency_frames() + TRUE_PEAK_DELAY
-        );
-        let mut device = limiter(&[(TRUE_PEAK, 1.0)]);
-        let latency = device.latency() as usize;
-        let input = sine(2_000, 0.2);
-        let out: Vec<f32> = input.iter().map(|x| device.process(*x, *x).0).collect();
-        for n in latency..2_000 {
-            assert!((out[n] - input[n - latency]).abs() < 1e-6);
-        }
-    }
-
-    #[test]
-    fn lookahead_change_is_ignored_by_a_running_device() {
-        let mut device = limiter(&[]);
-        let before = device.latency();
-        device.set_param(LOOKAHEAD, 0.01);
-        assert_eq!(device.latency(), before);
-        assert_eq!(latency(&[0.0, 0.0, 0.1, 0.01], RATE), 480);
-    }
-}
+mod tests;

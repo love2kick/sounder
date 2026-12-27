@@ -202,6 +202,9 @@ written here.
   `Peak` or `RMS`. `Auto release` `On` comes back slowly after long loud parts. `Side-chain low cut` `150 Hz` keeps
   the kick and the bass out of the detector, `Side-chain high cut` the high sound. The sound itself keeps them. `effect:glue` has
   the same filter, `Knee` and `Detector`; its `Ratio`, `Attack` and `Release` are steps (`Release` `Auto`).
+- A gate (`effect:gate`): it opens over `Threshold` and closes at `Threshold` minus `Return`, after `Hold`. `Range` is the gain of the
+  closed gate (`-80 dB` is silence). `Side-chain low cut` `700 Hz` stops a kick from opening the gate of a snare,
+  `Side-chain high cut` `200 Hz` lets only the kick open it. The sound itself keeps all frequencies.
 - A multiband compressor (`effect:multiband`): 3 bands with `Low split` and `High split`. Each band has, for example, `Mid threshold`, `Mid ratio`
   (down), `Mid up threshold`, `Mid up ratio` (quiet sound gets louder, `1` is off), `Mid gain`, and `Mid attack` and
   `Mid release` as a part of `Attack` and `Release` (`200 %` is two times as long). `Up limit` is the most gain up. Sound under

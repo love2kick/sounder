@@ -831,10 +831,33 @@
       "gate"
     ]
   },
+  "builtin.gate/Kick only": {
+    "description": "For a drum loop: only the kick opens the gate. The detector does not hear the sound over 200 Hz.",
+    "tags": [
+      "drums",
+      "gate",
+      "kick"
+    ]
+  },
+  "builtin.gate/Quiet voice pauses": {
+    "description": "For a voice: the pauses get 14 dB quieter, with a long hold. The detector does not hear low rumble and hiss.",
+    "tags": [
+      "gate",
+      "voice"
+    ]
+  },
   "builtin.gate/Side-chain chop": {
     "description": "Gate: Threshold -24.0 dB, Range -40.0 dB, Attack 0 ms, Hold 5 ms, Release 30 ms.",
     "tags": [
       "gate"
+    ]
+  },
+  "builtin.gate/Snare without kick": {
+    "description": "For a snare with other drums in its sound: the kick does not open the gate. The detector hears 700 Hz to 9 kHz.",
+    "tags": [
+      "drums",
+      "gate",
+      "snare"
     ]
   },
   "builtin.gate/Tight drums": {

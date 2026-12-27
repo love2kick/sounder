@@ -178,10 +178,13 @@ pub trait Device: Send {
         None
     }
 
-    /// Give the values of a loudness meter, or `None` for a device that is not one.
+    /// Give the values of a loudness meter, or `None` for a device that does not measure now.
     fn loudness(&self) -> Option<crate::loudness::Loudness> {
         None
     }
+
+    /// Start the values of [`Device::loudness`] again. The sound does not change.
+    fn reset_loudness(&mut self) {}
 
     /// Give the device as [`std::any::Any`], so a graph swap can find a
     /// device type of another crate (a Sounder Patch effect) and move its

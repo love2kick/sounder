@@ -861,11 +861,16 @@ and panics. `assets/macos/Info.plist` declares the file type.
   holds the peaks (50 ms), so a zero crossing is no quiet sound. The times of a band are parts of the common Attack and Release.
   A moved crossover calculates only its own filter.
 - The solo of a band is one state for the distortion and the multiband compressor (`controller::band_solo`).
+- The gate gives the level of its detector and its `GateState` in the `TracePoint`. The limiter and the clipper give the peak before
+  the cut (`level`) and after it (`output`), both of the same frame (`effects::cut_peaks`). `history_picture::Part` has `Gate` and `Cut` for them.
+- `Device::loudness` of a limiter gives values only while the engine traces it: without its panel the meter costs no time. The memory of the
+  meter is a part of each limiter, because the audio thread cannot allocate it. `Device::reset_loudness` (`Command::ResetLoudness`) clears the
+  values without a change of the sound, also in a rack.
 - `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
   use the same `knee_reduction`.
 - `effects::detector::Detector` filters the control signal and gives its peak or RMS level. With the default values the
   devices take the old path without a filter and without RMS.
-- "Listen" is a value with the index after the last parameter (`compressor::LISTEN`, `glue::LISTEN`), like the solo of
+- "Listen" is a value with the index after the last parameter (`compressor::LISTEN`, `glue::LISTEN`, `gate::LISTEN`), like the solo of
   the distortion. Only `Controller::listen_to_side_chain` sends it, to the engine that plays, and
   `compile_graph` adds it to each new graph of this engine. The project does not have it, so an export, a freeze and a preset do not.
 - The pad lights of the drum machine: `DrumMachine::trigger` sets a bit for each
@@ -2089,6 +2094,9 @@ the test program `sounder-plugin-host`.
   their range: the part of the attack and of the release, the up threshold and the up ratio of each band, the up limit, the up
   floor and the amount. A Multiband of an older file gets the defaults: no compression up, the common times, 100 %
   amount, with the same samples. A version 40 build cannot open a version 41 file.
+- Version 42 (phase 171) adds 2 values to the `params` of a `Gate`, after the 6 old ones, which keep their index and their
+  range: the low cut and the high cut of the side-chain. A Gate of an older file gets the defaults: both cuts off, with
+  the same samples. A version 41 build cannot open a version 42 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2244,7 +2252,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
 | `src/gui/history_picture.rs`, `src/controller/level_history.rs` | The level and the gain reduction of the last seconds: the picture, and the points from the engine |
 | `src/gui/multiband_panel.rs`, `multiband_panel/{bands,hints}.rs` | The panel of the multiband compressor with the bands over the spectrum |
-| `src/controller/side_listen.rs` | Listen to the side-chain of a compressor |
+| `src/gui/level_panel.rs`, `level_panel/{places,loudness,clip_curve}.rs` | The panel of the gate, the limiter and the clipper |
+| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the panels of the compressors, the gate, the limiter and the clipper: values, knobs, handles, and the picture of a transfer curve |
+| `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
 | `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
@@ -2331,10 +2341,11 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-engine/src/routing.rs` | Play levels and latencies of groups, track outputs, audio inputs and side-chains |
 | `crates/sounder-model/src/routing.rs` | Routing settings of a track, side-chain sources, taps, crossfader assignment |
 | `crates/sounder-dsp/src/spectrogram.rs` | Spectrogram with a log frequency axis |
-| `crates/sounder-dsp/src/effects/gate.rs` | Noise gate with hold, hysteresis and side-chain |
-| `crates/sounder-dsp/src/effects/limiter.rs` | Lookahead limiter (window minimum and moving average) |
+| `crates/sounder-dsp/src/effects/gate.rs` | Noise gate with hold, hysteresis, side-chain and side-chain filter |
+| `crates/sounder-dsp/src/effects/limiter.rs` | Lookahead limiter (window minimum and moving average), with the loudness of its output for the panel |
+| `crates/sounder-dsp/src/effects/cut_peaks.rs` | The peaks of the limiter and the clipper before and after the cut, for the level history |
 | `crates/sounder-dsp/src/effects/glue.rs` | Bus compressor with fixed steps, auto release and soft clip |
-| `crates/sounder-dsp/src/effects/gain_curve.rs`, `detector.rs` | Common parts of the two compressors: the transfer curve, and the detector with the side-chain filter and RMS |
+| `crates/sounder-dsp/src/effects/gain_curve.rs`, `detector.rs` | Common parts of the dynamics devices: the transfer curve of the two compressors, and the detector with the side-chain filter and RMS (also of the gate) |
 | `crates/sounder-dsp/src/trace.rs`, `crates/sounder-engine/src/trace.rs` | The points of the level history |
 | `crates/sounder-dsp/src/effects/multiband.rs`, `multiband/{params,lift}.rs` | Three-band compressor with Linkwitz-Riley crossovers: compression down and up, times and solo for each band |
 | `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |

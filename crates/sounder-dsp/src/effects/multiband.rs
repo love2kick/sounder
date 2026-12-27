@@ -302,6 +302,7 @@ impl Device for Multiband {
                 .fold(super::FLOOR_DB, |level, b| level.max(b.level)),
             reduction: bands.iter().fold(0.0, |least, b| b.change.min(least)),
             bands,
+            ..TracePoint::SILENCE
         })
     }
 

@@ -574,7 +574,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Compressor => {
             "Makes loud parts quieter: peak or RMS, knee, lookahead, a filter on the side-chain"
         }
-        DeviceKind::Gate => "Silences the signal below a threshold",
+        DeviceKind::Gate => {
+            "Silences the signal below a threshold: hold, hysteresis, a filter on the side-chain"
+        }
         DeviceKind::Delay => {
             "Echoes with tempo sync, two times, tape drive, diffusion, reverse and freeze"
         }
@@ -587,7 +589,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         }
         DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
         DeviceKind::Utility => "Gain, pan and stereo width",
-        DeviceKind::Limiter => "Keeps the peaks below a ceiling, with lookahead",
+        DeviceKind::Limiter => {
+            "Keeps the peaks below a ceiling, with lookahead and the loudness of its output"
+        }
         DeviceKind::Glue => {
             "Bus compressor with fixed steps, auto release, peak or RMS, a filter on the side-chain"
         }

@@ -1,9 +1,9 @@
-//! Window tests of phase 135: the panels of the clipper and the time shaper,
-//! and the loudness target of the export window.
+//! Window tests of phase 135: the panel of the time shaper, and the loudness
+//! target of the export window.
 
 use super::*;
 use crate::project_io::LoudnessTarget;
-use sounder_dsp::effects::{clipper, time_shaper};
+use sounder_dsp::effects::time_shaper;
 use sounder_model::{DeviceId, DeviceKind};
 
 /// Make a window with a device of `kind` on an audio track in the device panel.
@@ -50,38 +50,6 @@ fn check_themes(harness: &mut Harness<'static, SounderApp>, label: &str) {
     assert_eq!(overlaps(&texts_in(harness, panel)), []);
     harness.ctx.set_zoom_factor(1.0);
     frames(harness, 5);
-}
-
-/// B4: a knob drag changes the clipper. The clip meter and the curve keep
-/// their place.
-#[test]
-fn the_clipper_panel_keeps_its_place_while_values_change() {
-    let (mut harness, device) = device_window(DeviceKind::Clipper);
-    let panel = harness.state().layout_rects.1;
-    assert!(shows_text(&harness, "Clip"));
-    let before = control_rects(&harness, panel);
-    let gain = rects_of(&harness, "Gain")[0];
-    drag(
-        &mut harness,
-        gain.center(),
-        gain.center() - egui::vec2(0.0, 60.0),
-    );
-    frames(&mut harness, 3);
-    assert!(param(&harness, device, clipper::GAIN) > 1.0);
-    let ceiling = rects_of(&harness, "Ceiling")[0];
-    drag(
-        &mut harness,
-        ceiling.center(),
-        ceiling.center() + egui::vec2(0.0, 60.0),
-    );
-    frames(&mut harness, 3);
-    assert!(param(&harness, device, clipper::CEILING) < -1.0);
-    assert_same_rects(&harness, panel, &before, "the knob drags");
-    controller_mut(&mut harness).play();
-    frames(&mut harness, 5);
-    assert_same_rects(&harness, panel, &before, "playback");
-    controller_mut(&mut harness).stop();
-    check_themes(&mut harness, "Ceiling");
 }
 
 /// B7: the pattern "Drawn" shows the editor in the place of the curve. A

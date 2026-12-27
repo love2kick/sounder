@@ -13,19 +13,9 @@ use sounder_engine::{DeviceKind, InstrumentKind};
 /// A section with an empty name has no header.
 pub type Layout = &'static [(&'static str, &'static [&'static str])];
 
-const GATE: Layout = &[
-    ("Level", &["Threshold", "Return", "Range"]),
-    ("Time", &["Attack", "Hold", "Release"]),
-];
-
 const FILTER: Layout = &[("Filter", &["Type", "Cutoff", "Resonance"]), ("", &["Mix"])];
 
 const UTILITY: Layout = &[("", &["Gain", "Pan", "Width"])];
-
-const LIMITER: Layout = &[
-    ("Level", &["Gain", "Ceiling", "True peak"]),
-    ("Time", &["Release", "Lookahead"]),
-];
 
 const SATURATOR: Layout = &[("", &["Drive", "Curve"]), ("Output", &["Output", "Mix"])];
 
@@ -63,11 +53,6 @@ const PHASER: Layout = &[
 const BEAT_REPEAT: Layout = &[
     ("Timing", &["Interval", "Offset", "Grid", "Gate", "Chance"]),
     ("Output", &["Decay", "Pitch decay", "Mode", "Volume"]),
-];
-
-const CLIPPER: Layout = &[
-    ("Clip", &["Gain", "Ceiling", "Knee", "Oversampling"]),
-    ("Output", &["Mix"]),
 ];
 
 /// The points of the curve have no knobs: the editor of the pattern "Drawn"
@@ -228,17 +213,15 @@ const RACK: Layout = &[
 ];
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
-/// EQ, the compressors, the distortion, the reverbs and the delay, which have a panel of
-/// their own ([`super::eq_panel`], [`super::compressor_panel`], [`super::multiband_panel`],
+/// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the reverbs and the
+/// delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
-        DeviceKind::Gate => GATE,
         DeviceKind::Filter => FILTER,
         DeviceKind::Utility => UTILITY,
-        DeviceKind::Limiter => LIMITER,
-        DeviceKind::Clipper => CLIPPER,
         DeviceKind::Saturator => SATURATOR,
         DeviceKind::Overdrive => OVERDRIVE,
         DeviceKind::Redux => REDUX,
@@ -270,6 +253,9 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::Compressor
         | DeviceKind::Glue
         | DeviceKind::Multiband
+        | DeviceKind::Gate
+        | DeviceKind::Limiter
+        | DeviceKind::Clipper
         | DeviceKind::Distortion
         | DeviceKind::Reverb
         | DeviceKind::Convolution

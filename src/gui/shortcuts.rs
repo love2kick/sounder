@@ -713,6 +713,21 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Gate)",
+        "Return, threshold, range and listen to the side-chain (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Up, Down, Page Up, Page Down, Enter (pointer on a Limiter)",
+        "Ceiling, gain and start the loudness again (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down (pointer on a Clipper)",
+        "Knee, ceiling and gain (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Multiband dynamics)",
         "Band, its threshold, its gain and its solo (Shift: fine steps)",
     ),

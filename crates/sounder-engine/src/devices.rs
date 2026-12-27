@@ -1001,19 +1001,13 @@ impl DeviceChain {
         }
     }
 
-    /// Clear the measures of the loudness meter `id` at the top level of the
-    /// chain. Give `false` if the chain does not have the device.
-    pub(crate) fn reset_device(&mut self, id: DeviceId) -> bool {
-        let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) else {
-            return false;
-        };
-        // Only a meter: the reset of other devices can allocate memory.
-        if let Processor::Device(device) = &mut node.device
-            && device.loudness().is_some()
-        {
-            device.reset();
-        }
-        true
+    /// Start the loudness values of device `id` again, also in a rack.
+    pub(crate) fn reset_loudness(&mut self, id: DeviceId) {
+        self.for_each_node(&mut |node| {
+            if node.id == id {
+                node.device.device_mut().reset_loudness();
+            }
+        });
     }
 
     /// Tell if the chain has the device, also in a rack.

@@ -35,6 +35,17 @@ impl BandLevel {
     }
 }
 
+/// The state of a gate, from the least to the most open one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GateState {
+    /// The sound is down by the range, or on its way there.
+    Closed,
+    /// The level is under the closing level, and the hold time runs.
+    Hold,
+    /// The sound goes through.
+    Open,
+}
+
 /// The levels of a dynamics device over a short time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TracePoint {
@@ -44,6 +55,11 @@ pub struct TracePoint {
     pub level: f32,
     /// The largest gain reduction in dB: 0 or less.
     pub reduction: f32,
+    /// The highest level in dB after the cut of a limiter or a clipper: `level`
+    /// is the same sound before the cut. Other devices leave it silent.
+    pub output: f32,
+    /// The most open state of a gate. Other devices leave it closed.
+    pub gate: GateState,
     /// The levels of the bands. A device without bands leaves them silent.
     pub bands: [BandLevel; TRACE_BANDS],
 }
@@ -54,6 +70,8 @@ impl TracePoint {
         seconds: 0.0,
         level: FLOOR_DB,
         reduction: 0.0,
+        output: FLOOR_DB,
+        gate: GateState::Closed,
         bands: [BandLevel::SILENCE; TRACE_BANDS],
     };
 
@@ -62,6 +80,8 @@ impl TracePoint {
         self.seconds += next.seconds;
         self.level = self.level.max(next.level);
         self.reduction = self.reduction.min(next.reduction);
+        self.output = self.output.max(next.output);
+        self.gate = self.gate.max(next.gate);
         for (band, next) in self.bands.iter_mut().zip(next.bands) {
             band.join(next);
         }
@@ -78,6 +98,12 @@ mod tests {
             seconds,
             level,
             reduction,
+            output: level,
+            gate: if level > -30.0 {
+                GateState::Hold
+            } else {
+                GateState::Closed
+            },
             bands: [(level, reduction), (level, -reduction), (-120.0, 0.0)]
                 .map(|(level, change)| BandLevel { level, change }),
         };

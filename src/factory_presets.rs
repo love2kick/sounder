@@ -277,6 +277,42 @@ const GATE: &[Preset] = &[
             ("Release", 0.03),
         ],
     ),
+    // The presets with the side-chain filter of phase 171.
+    (
+        "Kick only",
+        &[
+            ("Threshold", -22.0),
+            ("Return", 6.0),
+            ("Hold", 0.04),
+            ("Release", 0.08),
+            ("Side-chain high cut", 200.0),
+        ],
+    ),
+    (
+        "Snare without kick",
+        &[
+            ("Threshold", -30.0),
+            ("Return", 4.0),
+            ("Attack", 0.000_3),
+            ("Hold", 0.05),
+            ("Release", 0.12),
+            ("Side-chain low cut", 700.0),
+            ("Side-chain high cut", 9_000.0),
+        ],
+    ),
+    (
+        "Quiet voice pauses",
+        &[
+            ("Threshold", -42.0),
+            ("Return", 8.0),
+            ("Range", -14.0),
+            ("Attack", 0.003),
+            ("Hold", 0.15),
+            ("Release", 0.3),
+            ("Side-chain low cut", 120.0),
+            ("Side-chain high cut", 7_000.0),
+        ],
+    ),
 ];
 
 const COMPRESSOR: &[Preset] = &[
@@ -2142,12 +2178,12 @@ fn the_distortion_presets_keep_the_level() {
     }
 }
 
-/// Each preset of the three compressors gives a finite sound under +6 dB for a
-/// noise at -6 dB. The older ones have no value of phase 169 and 170.
+/// Each preset of the three compressors and of the gate gives a finite sound under +6 dB for a
+/// noise at -6 dB. The older ones have no value of the phases 169 to 171.
 #[test]
 fn the_compressor_presets_keep_the_level() {
     use sounder_dsp::Device;
-    use sounder_dsp::effects::{compressor, glue, multiband};
+    use sounder_dsp::effects::{compressor, gate, glue, multiband};
     let check = |list: &[Preset],
                  infos: &[sounder_dsp::ParamInfo],
                  (old_presets, old_values): (usize, usize),
@@ -2180,5 +2216,8 @@ fn the_compressor_presets_keep_the_level() {
     });
     check(MULTIBAND, &multiband::PARAMS, (4, 14), &|values| {
         Box::new(sounder_dsp::Multiband::new(48_000.0, values))
+    });
+    check(GATE, &gate::PARAMS, (3, 6), &|values| {
+        Box::new(sounder_dsp::Gate::new(48_000.0, values))
     });
 }

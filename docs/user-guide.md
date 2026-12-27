@@ -4326,11 +4326,11 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Reverb     | Type (Classic, Room, Hall, Plate, Ambience), decay time, size, pre-delay, diffusion, modulation, balance of early reflections and tail, damping, low decay, low cut, high cut, ducking, freeze, width, mix (see [Reverb](#reverb)). |
 | Filter     | Type (low-pass, high-pass, band-pass, notch), cutoff, resonance, mix.   |
 | Auto filter | The filter types, cutoff and resonance. An LFO (amount in octaves, shape, free rate or sync, phase of the right side) and an envelope follower (amount, attack, release) move the cutoff. Mix. |
-| Gate       | Threshold, return, range, attack, hold, release. Side-chain.            |
+| Gate       | Threshold, return, range, attack, hold, release, side-chain filter. Side-chain (see [Gate, Limiter and Clipper](#gate-limiter-and-clipper)). |
 | Glue compressor | A bus compressor: threshold, ratio (2:1, 4:1, 10:1), attack (0.01 ms to 30 ms), release (0.1 s to 1.2 s, or Auto), makeup, range, soft clip, mix, knee, detector (peak or RMS), side-chain filter. Side-chain (see [Compressor and Glue compressor](#compressor-and-glue-compressor)). |
 | Multiband dynamics | Three bands (low and high split). Each band has a threshold and a ratio down, a threshold and a ratio up, a gain, and its part of the attack and the release. Attack, release, up limit, up floor, amount and output for all bands (see [Multiband dynamics](#multiband-dynamics)). |
-| Limiter    | Gain, ceiling, release, lookahead, true peak. No sample goes above the ceiling. The lookahead is the latency of the device. With **True peak** on, the limiter also finds the peaks between the samples (4 times oversampling, as the loudness meter): the true peak stays under the ceiling, and the ceiling shows "dBTP". The mode adds 6 frames of latency. The "Mastering chain" and "Safe master" presets have it on. |
-| Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with the level of the input and a clip meter: the part of the peaks that the clip cuts. See "Clipper" below. |
+| Limiter    | Gain, ceiling, release, lookahead, true peak. No sample goes above the ceiling. The lookahead is the latency of the device. With **True peak** on, the limiter also finds the peaks between the samples (4 times oversampling, as the loudness meter): the true peak stays under the ceiling, and the ceiling shows "dBTP". The mode adds 6 frames of latency. The "Mastering chain" and "Safe master" presets have it on. The panel shows the peaks that are cut and the loudness of the output (see [Gate, Limiter and Clipper](#gate-limiter-and-clipper)). |
+| Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with handles, the peaks that are cut and a clip meter (see [Gate, Limiter and Clipper](#gate-limiter-and-clipper)). |
 | Saturator  | Drive, curve (soft, tape, hard, fold), output, mix. It runs at twice the sample rate, so it has a latency of 15 frames. Below 100 % mix, the dry part has the same delay as the wet part. |
 | Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. The dry part has the same delay as the wet part. |
 | Distortion | Up to 4 bands on a picture. Each band has a type, drive, shape, bias, filter, gate, dynamics, feedback, width, level, pan and mix. Input, output and mix for the device. Latency 15 frames (see [Distortion](#distortion)). For one simple drive, use the Overdrive. |
@@ -4346,23 +4346,6 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Utility    | Gain, pan, stereo width (0 is mono).                                    |
 | Spectrum   | Shows the spectrum of the signal. It does not change the signal.        |
 | Tuner      | Shows the note, the cents and the frequency of the signal. Reference pitch for A4 (415 to 466 Hz). It does not change the signal. |
-
-**Clipper**
-
-- "Gain" brings the signal up into the clip. "Ceiling" is the highest sample
-  of the output, at each setting of the mix. "Knee" bends the curve before the
-  ceiling: 0 % cuts hard, higher values are softer and add less high
-  harmonics.
-- The ceiling is for the samples. The true peak between the samples can be
-  higher: about 0.4 to 0.8 dB for a hard clip of a loud mix. For a master with
-  a true peak under -1 dBTP, set the ceiling to -2 dB (the preset "Master"),
-  or put a limiter with "True peak" after it.
-- "Oversampling" at 2x has a latency of 15 frames, 4x has 22 frames and takes
-  about two times the CPU. 4x helps with a soft knee. For a hard knee the
-  difference is small.
-- The curve shows the output level over the input level, from -36 dB to
-  +12 dB. The dot is the level now, the dashed line is the ceiling.
-- Presets: Kick, Hardcore kick, Drum bus, Master.
 
 **Time shaper**
 
@@ -4407,8 +4390,8 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 
 The device panel at the bottom of the window shows the devices of one
 channel as compact boxes, side by side. Each box has a title bar and knobs in
-sections. The built-in devices have fixed sections, for example "Level" and
-"Time" for the gate. A plugin has the sections of its
+sections. The built-in devices have fixed sections, for example "Filter", "LFO" and
+"Env" for the auto filter. A plugin has the sections of its
 parameter groups.
 
 | Control            | Function                                                        |
@@ -4670,6 +4653,103 @@ Ratio, Page Up and Page Down change Makeup, and Enter turns Listen on or off.
 The knobs, the detector and the switches take automation, modulators and
 MIDI learn. Lookahead is latency, so it takes no automation. In a new device all new functions are off,
 and compressors of older projects sound the same.
+
+#### Gate, Limiter and Clipper
+
+These three devices show the last 5 seconds of their levels. Now is at the right
+edge. Drag the dashed line at its handle to set the threshold or the ceiling.
+
+Shift gives fine steps, and a double-click on a handle sets the default. One drag
+is one undo step. Right-click a picture for "Reset levels". "Large" opens a
+large window. While the pointer is on the panel, these keys work (with Shift in
+fine steps):
+
+| Keys | Gate | Limiter | Clipper |
+|------|------|---------|---------|
+| Up, Down | Threshold | Ceiling | Ceiling |
+| Left, Right | Return | | Knee |
+| Page Up, Page Down | Range | Gain | Gain |
+| Enter | Listen on or off | Reset loudness | |
+
+**Gate**
+
+A gate makes the sound quiet while it is under a level.
+
+![The panel of the gate](images/guide-effects-gate.png)
+*The gate with the preset "Snare without kick" on a drum group.*
+
+The area is the level that the detector hears. The line from the top is the gain
+of the gate. The strip at the bottom shows when the gate is open. It is weak in the hold
+time. The lamp at the top left shows the state now: Open, Holds or Closed.
+
+| Handle | Parameter | Function |
+|--------|-----------|----------|
+| "T" | Threshold | Louder sound opens the gate |
+| "C" | Return | The gate closes under this line. More distance to "T" stops a flutter |
+| "R" | Range | The gain of the closed gate. -80 dB is silence, -10 dB makes the pauses only quieter |
+
+- **Attack**: the time in which the gate opens. **Hold**: the time that it stays open
+  after the level fell. **Release**: the time in which the sound goes down.
+- **SC low cut** and **SC high cut**: the side-chain filter. Only the detector hears
+  it, the sound itself does not change. With SC low cut at 700 Hz the kick does not open
+  the gate of a snare. The filter also acts on the side-chain from
+  another track. At 20 Hz and at 20 kHz the cuts are off.
+- **Listen**: you hear what the detector hears, as in the
+  [Compressor](#compressor-and-glue-compressor). Use it to find the cuts.
+- The menu of the picture also has "Side-chain filter off".
+
+**Limiter**
+
+![The panel of the limiter](images/guide-effects-limiter.png)
+*The limiter with the preset "Loud" on the master.*
+
+The picture shows the level after Gain. The area is the output. The part over it in the
+warning color is the sound that is gone. The dashed line with the handle "C" is
+the ceiling.
+
+Next to the picture is the loudness of the output of the limiter:
+
+| Value | Meaning |
+|-------|---------|
+| Momentary | The loudness of the last 400 ms |
+| Short-term | The loudness of the last 3 s |
+| Integrated | The loudness since you opened the panel or clicked "Reset loudness", with the gates of EBU R 128 |
+| Peak | The true peak: the highest peak in this time, also between the samples |
+
+The limiter measures only while its panel is visible. Click "Reset loudness" and play the
+part again to measure one part. For a loudness target and the loudness range, use the
+Loudness device.
+
+"True peak" and Lookahead change the latency, so they take no automation.
+
+**Clipper**
+
+![The panel of the clipper](images/guide-effects-clipper.png)
+*The clipper with the preset "Drum bus" on the master.*
+
+The left picture is the transfer curve: the output level over the input level, from
+-48 dB to +12 dB. The weak line is the sound without the clip. In the light area the clip
+bends or cuts the sound. The dot is the level of the input now. The right picture
+shows the output and the part of the peaks that is gone, as in the limiter.
+
+| Handle | Parameter | Function |
+|--------|-----------|----------|
+| "G" | Gain | The input level that comes to the ceiling. Drag it to the left for more gain |
+| "C" | Ceiling | The highest sample of the output. The right picture has the same handle |
+| "K" | Knee | The start of the bend. At the place of "G" the clip is hard |
+
+- "Gain" brings the signal up into the clip. "Ceiling" is the highest sample
+  of the output, at each setting of the mix. "Knee" bends the curve before the
+  ceiling: 0 % cuts hard, higher values are softer and add less high
+  harmonics.
+- The ceiling is for the samples. The true peak between the samples can be
+  higher: about 0.4 to 0.8 dB for a hard clip of a loud mix. For a master with
+  a true peak under -1 dBTP, set the ceiling to -2 dB (the preset "Master"),
+  or put a limiter with "True peak" after it.
+- "2x" and "4x" set the oversampling. 2x has a latency of 15 frames, 4x has 22 frames and takes
+  about two times the CPU. 4x helps with a soft knee. For a hard knee the
+  difference is small.
+- Presets: Kick, Hardcore kick, Drum bus, Master.
 
 #### Multiband dynamics
 

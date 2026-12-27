@@ -1,12 +1,12 @@
-//! The history picture of a dynamics device: the level of its detector and
-//! its gain reduction over the last seconds. Now is at the right edge.
+//! The history picture of a dynamics device: its levels over the last
+//! seconds. Now is at the right edge. [`Part`] selects what the picture shows.
 //!
 //! The picture asks for the points of its device ([`ask`]). At the end of a
 //! frame [`send_asked`] tells the controller which pictures were visible, so the
 //! engine sends only these points.
 
 use eframe::egui::{self, Context, Id, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2};
-use sounder_engine::{DeviceId, TracePoint};
+use sounder_engine::{DeviceId, GateState, TracePoint};
 use sounder_ui::graphs::{self, TimeAxes, TimePlot};
 use sounder_ui::widgets::dim_color;
 
@@ -22,6 +22,16 @@ const RANGE_DB: (f32, f32) = (0.0, -60.0);
 /// The top and the bottom of the picture of a band in dB: the scale of a spectrum.
 const BAND_RANGE_DB: (f32, f32) = (0.0, -90.0);
 
+/// The top and the bottom of the picture of a gate in dB: the range of its threshold.
+const GATE_RANGE_DB: (f32, f32) = (0.0, -80.0);
+
+/// The top and the bottom of the picture of cut peaks in dB. The top is over
+/// 0 dB: the peaks go over the ceiling before the cut.
+const CUT_RANGE_DB: (f32, f32) = (12.0, -36.0);
+
+/// The height of the strip with the state of a gate in points.
+const STATE_STRIP: f32 = 5.0;
+
 /// The level in dB at which the picture of a band has a gain change of 0 dB.
 /// The change has the scale of the levels: 10 dB louder is 10 dB higher.
 const NO_CHANGE_DB: f32 = -45.0;
@@ -33,6 +43,10 @@ pub enum Part {
     Device,
     /// One band (from 0): its gain change goes up and down from the middle.
     Band(usize),
+    /// A gate: its gain goes down from the top, and a strip at the bottom shows its state.
+    Gate,
+    /// A limiter or a clipper: the level before the cut, and the output under it.
+    Cut,
 }
 
 impl Part {
@@ -40,6 +54,8 @@ impl Part {
         match self {
             Self::Device => RANGE_DB,
             Self::Band(_) => BAND_RANGE_DB,
+            Self::Gate => GATE_RANGE_DB,
+            Self::Cut => CUT_RANGE_DB,
         }
     }
 
@@ -48,13 +64,17 @@ impl Part {
         match self {
             Self::Device => &[-12.0, -24.0, -36.0, -48.0],
             Self::Band(_) => &BAND_GRID_DB,
+            Self::Gate => &[-20.0, -40.0, -60.0],
+            Self::Cut => &[0.0, -12.0, -24.0],
         }
     }
 
-    /// Give the level and the place of the gain change in dB.
+    /// Give the level and the place of the second line in dB: the gain change,
+    /// or the output for cut peaks.
     fn levels(self, point: &TracePoint) -> [f32; 2] {
         match self {
-            Self::Device => [point.level, point.reduction],
+            Self::Device | Self::Gate => [point.level, point.reduction],
+            Self::Cut => [point.level, point.output],
             Self::Band(band) => {
                 let band = point.bands[band];
                 [band.level, NO_CHANGE_DB + band.change]
@@ -123,7 +143,7 @@ pub fn show(
     ask(ui.ctx(), device);
     let painter = ui.painter_at(axes.rect);
     let line = Stroke::new(1.0, dim_color(ui.visuals()));
-    if part != Part::Device {
+    if matches!(part, Part::Band(_)) {
         painter.hline(axes.rect.x_range(), axes.y(NO_CHANGE_DB), line);
     }
     if let Some(history) = controller.level_history(device) {
@@ -165,7 +185,9 @@ fn columns(rect: Rect, history: &LevelHistory) -> Vec<TracePoint> {
     columns
 }
 
-/// Paint the level as an area and the gain change as a line.
+/// Paint the levels of `part`: an area with a line for its gain change. Of cut
+/// peaks the output is the area, and the part over it that is gone has the
+/// warning color.
 fn paint(ui: &Ui, axes: &TimeAxes, part: Part, history: &LevelHistory) {
     let rect = axes.rect;
     let painter = ui.painter_at(rect);
@@ -177,11 +199,48 @@ fn paint(ui: &Ui, axes: &TimeAxes, part: Part, history: &LevelHistory) {
             .collect()
     };
     let accent = ui.visuals().selection.stroke.color;
-    let level = line(0);
+    let warning = Palette::of_ui(ui).warning;
+    let (level, second) = (line(0), line(1));
+    if part == Part::Cut {
+        graphs::fill_between(&painter, &level, &second, warning.gamma_multiply(0.7));
+        graphs::fill_below(&painter, rect, &second, accent.gamma_multiply(0.45));
+        painter.add(Shape::line(level, Stroke::new(1.0, warning)));
+        painter.add(Shape::line(second, Stroke::new(1.0, accent)));
+        return;
+    }
     graphs::fill_below(&painter, rect, &level, accent.gamma_multiply(0.45));
     painter.add(Shape::line(level, Stroke::new(1.0, accent)));
-    let warning = Stroke::new(2.0, Palette::of_ui(ui).warning);
-    painter.add(Shape::line(line(1), warning));
+    if part == Part::Gate {
+        paint_states(&painter, rect, &columns, accent);
+    }
+    painter.add(Shape::line(second, Stroke::new(2.0, warning)));
+}
+
+/// Paint a strip at the bottom where the gate is open. It is weak in the hold time.
+fn paint_states(
+    painter: &egui::Painter,
+    rect: Rect,
+    columns: &[TracePoint],
+    accent: egui::Color32,
+) {
+    let mut newest = 0;
+    for run in columns.chunk_by(|a, b| a.gate == b.gate) {
+        let oldest = newest + run.len();
+        let color = match run[0].gate {
+            GateState::Open => Some(accent),
+            GateState::Hold => Some(accent.gamma_multiply(0.5)),
+            GateState::Closed => None,
+        };
+        if let Some(color) = color {
+            let x = |column: usize| rect.right() - column as f32;
+            let strip = Rect::from_x_y_ranges(
+                x(oldest)..=x(newest),
+                rect.bottom() - STATE_STRIP..=rect.bottom(),
+            );
+            painter.rect_filled(strip, 0.0, color);
+        }
+        newest = oldest;
+    }
 }
 
 #[cfg(test)]

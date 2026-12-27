@@ -71,6 +71,10 @@ impl Device for LoudnessDevice {
     fn loudness(&self) -> Option<Loudness> {
         Some(self.meter.loudness())
     }
+
+    fn reset_loudness(&mut self) {
+        self.meter.reset();
+    }
 }
 
 /// A device that gives its input unchanged: the audio part of the spectrum analyzer and the tuner.
@@ -106,7 +110,7 @@ mod tests {
         }
         let values = device.loudness().unwrap();
         assert!(values.integrated.is_finite() && values.true_peak < -19.0);
-        device.reset();
+        device.reset_loudness();
         assert_eq!(device.loudness(), Some(Loudness::default()));
     }
 }

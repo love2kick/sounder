@@ -853,7 +853,7 @@ fn devices_do_not_allocate() {
                 handle
                     .send(Command::SetDeviceBypass(*device, false))
                     .unwrap();
-                // Only the loudness meter has measures: the other devices ignore it.
+                // Only a device with a loudness has values: the other devices ignore it.
                 handle.send(Command::ResetLoudness(Some(*device))).unwrap();
             }
             handle.send(Command::ResetLoudness(None)).unwrap();

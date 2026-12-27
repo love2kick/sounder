@@ -5,7 +5,7 @@
 //! that plays, and adds it to each new graph of this engine. An export, a
 //! render and a freeze make their own graph from the project, so they do not have it.
 
-use sounder_dsp::effects::{compressor, glue};
+use sounder_dsp::effects::{compressor, gate, glue};
 use sounder_engine::{Command, DeviceId, DeviceKind, RenderGraph};
 
 use super::Controller;
@@ -16,6 +16,7 @@ fn listen_index(kind: DeviceKind) -> Option<usize> {
     match kind {
         DeviceKind::Compressor => Some(compressor::LISTEN),
         DeviceKind::Glue => Some(glue::LISTEN),
+        DeviceKind::Gate => Some(gate::LISTEN),
         _ => None,
     }
 }
@@ -91,7 +92,7 @@ mod tests {
     /// The listening is not in the project: so it is not in a file, a preset or an export.
     #[test]
     fn listening_changes_neither_the_project_nor_the_history() {
-        for kind in [DeviceKind::Compressor, DeviceKind::Glue] {
+        for kind in [DeviceKind::Compressor, DeviceKind::Glue, DeviceKind::Gate] {
             let (mut c, id) = with(kind);
             let (device, undo) = (c.project().device(id).cloned(), c.undo_label().is_some());
             c.listen_to_side_chain(Some(id));
@@ -117,15 +118,21 @@ mod tests {
         assert_eq!(c.side_listening(), None);
     }
 
-    /// A drag sends one small command for each step, and no new graph. Only the
-    /// lookahead needs a graph: it is latency.
+    /// A drag sends one small command for each step, and no new graph. Only a
+    /// value that changes the latency needs a graph.
     #[test]
     fn a_value_change_makes_no_new_graph() {
-        for kind in [DeviceKind::Compressor, DeviceKind::Glue] {
+        for kind in [
+            DeviceKind::Compressor,
+            DeviceKind::Glue,
+            DeviceKind::Gate,
+            DeviceKind::Limiter,
+            DeviceKind::Clipper,
+        ] {
             let (mut c, id) = with(kind);
             let infos = sounder_engine::device_params(kind);
             for (index, info) in infos.iter().enumerate() {
-                let is_latency = kind == DeviceKind::Compressor && index == compressor::LOOKAHEAD;
+                let is_latency = sounder_engine::param_changes_latency(kind, index);
                 for value in [info.max, info.min] {
                     c.sent.clear();
                     c.set_device_param(id, index, value).unwrap();
@@ -137,7 +144,8 @@ mod tests {
             }
             c.sent.clear();
             c.listen_to_side_chain(Some(id));
-            assert_eq!(c.sent.len(), 1, "{:?}", c.sent);
+            let expected = usize::from(listen_index(kind).is_some());
+            assert_eq!(c.sent.len(), expected, "{:?}", c.sent);
         }
     }
 

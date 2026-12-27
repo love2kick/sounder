@@ -1056,6 +1056,10 @@ pub(crate) fn device_box(
         super::compressor_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if super::level_panel::has_panel(device.kind) {
+        super::level_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if device.kind == sounder_engine::DeviceKind::Multiband {
         super::multiband_panel::show(ui, controller, device, false, actions);
         return;

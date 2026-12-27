@@ -1119,6 +1119,37 @@ async fn an_agent_keeps_the_bass_out_of_the_detector_of_a_compressor() {
     client.cancel().await.unwrap();
 }
 
+/// An agent sets the side-chain low cut of a gate by its name: the detector does
+/// not hear a bass note, so the gate stays closed.
+#[tokio::test]
+async fn an_agent_keeps_a_gate_closed_for_the_bass() {
+    let home = home("gate_filter");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let notes = notes(&[(28, 0.0, 4.0)]);
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes });
+    ok(&client, "notes_write", clip).await;
+    let key = json!({ "key": "effect:gate", "track": track });
+    let added = ok(&client, "device_add", key).await;
+    let device = added["new_devices"][0]["device"].clone();
+    let params = ok(&client, "params_read", json!({ "device": device })).await;
+    let mut levels = Vec::new();
+    for (name, value) in [("Range", "-20 dB"), ("Side-chain low cut", "2 kHz")] {
+        let items = params.as_array().unwrap();
+        let item = items.iter().find(|item| item["name"] == json!(name));
+        let index = item.unwrap_or_else(|| panic!("no {name}"))["param"].to_string();
+        let set = json!({ "device": device, "param": index, "value": value });
+        ok(&client, "param_set", set).await;
+        let render = ok(&client, "render", json!({ "range": "1-1" })).await;
+        let level = &render["files"][0]["analysis"]["loudness_lufs"];
+        levels.push(level.as_f64().unwrap_or_else(|| panic!("{render}")));
+    }
+    assert!(levels[1] < levels[0] - 6.0, "{levels:?}");
+    client.cancel().await.unwrap();
+}
+
 /// An agent sets the compression up of a band by the names of its parameters: a
 /// quiet bass note gets louder.
 #[tokio::test]

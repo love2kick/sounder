@@ -264,7 +264,7 @@ pub enum Command {
     NoteDeviceParam(DeviceId, usize, f32),
     /// Turn the bypass of an effect device on or off.
     SetDeviceBypass(DeviceId, bool),
-    /// Clear the measures of a loudness meter device, or of the master
+    /// Clear the values of a loudness meter device or of a limiter, or of the master
     /// loudness meter (`None`).
     ResetLoudness(Option<DeviceId>),
     /// Send the output of an effect device to the spectrum queue
@@ -385,7 +385,8 @@ pub struct DeviceStatus {
     pub load: f32,
     /// The display value of the device at the end of the interval, `NaN` for none.
     pub display: f32,
-    /// The values of a loudness meter at the end of the interval, `None` for other devices.
+    /// The values of a loudness meter, or of a limiter whose levels the window
+    /// shows, at the end of the interval. `None` for other devices.
     pub loudness: Option<Loudness>,
 }
 
@@ -1493,7 +1494,7 @@ impl Engine {
                     }
                 }
                 Command::ResetLoudness(Some(device)) => {
-                    self.graph.reset_device(device);
+                    self.graph.reset_loudness(device);
                 }
                 Command::ResetLoudness(None) => self.master_loudness.reset(),
                 Command::SetDeviceParam(device, index, value) => {

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.gate",
+    name: "Quiet voice pauses",
+    state: Some("VGhyZXNob2xkID0gLTQyClJldHVybiA9IDgKUmFuZ2UgPSAtMTQKQXR0YWNrID0gMC4wMDMKSG9sZCA9IDAuMTUKUmVsZWFzZSA9IDAuMwpTaWRlLWNoYWluIGxvdyBjdXQgPSAxMjAKU2lkZS1jaGFpbiBoaWdoIGN1dCA9IDcwMDAK"),
+)

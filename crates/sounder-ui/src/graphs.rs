@@ -354,10 +354,17 @@ fn time_text(seconds: f32) -> String {
 /// Fill the area between a line and the bottom of `rect`. The points of the
 /// line go from left to right.
 pub fn fill_below(painter: &Painter, rect: Rect, line: &[Pos2], color: Color32) {
+    let line: Vec<Pos2> = line.iter().map(|point| point.min(rect.max)).collect();
+    let bottom: Vec<Pos2> = line.iter().map(|at| pos2(at.x, rect.bottom())).collect();
+    fill_between(painter, &line, &bottom, color);
+}
+
+/// Fill the area between two lines with the same x positions. The points go from left to right.
+pub fn fill_between(painter: &Painter, above: &[Pos2], below: &[Pos2], color: Color32) {
     let mut mesh = egui::Mesh::default();
-    for (n, point) in line.iter().enumerate() {
-        mesh.colored_vertex(point.min(rect.max), color);
-        mesh.colored_vertex(pos2(point.x, rect.bottom()), color);
+    for (n, (a, b)) in above.iter().zip(below).enumerate() {
+        mesh.colored_vertex(*a, color);
+        mesh.colored_vertex(*b, color);
         if n > 0 {
             let first = 2 * n as u32 - 2;
             mesh.add_triangle(first, first + 1, first + 2);

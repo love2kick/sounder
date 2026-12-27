@@ -14,6 +14,7 @@ pub mod compressor;
 pub mod convolution;
 pub mod crossover;
 mod cut;
+mod cut_peaks;
 pub mod distortion;
 pub mod echo;
 pub mod ensemble;

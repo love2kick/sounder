@@ -7,11 +7,12 @@ use std::sync::Arc;
 
 use assert_no_alloc::assert_no_alloc;
 use sounder_core::buffer::AudioBuffer;
-use sounder_dsp::effects::{compressor, glue, multiband};
+use sounder_dsp::effects::{clipper, compressor, gate, glue, limiter, multiband};
+use sounder_dsp::loudness::Loudness;
 use sounder_dsp::param::defaults;
 use sounder_engine::{
     ChannelTarget, ClipParams, ClipSource, Command, DeviceId, DeviceKind, Engine, EngineHandle,
-    EngineSettings, MAX_TRACED, Status, TracePoint, compile, device_params,
+    EngineSettings, GateState, MAX_TRACED, Status, TracePoint, compile, device_params,
 };
 use sounder_model::{AudioTimelineClip, ClipModel, Project, Sidechain, Tap, TimelineContent};
 
@@ -230,4 +231,106 @@ fn the_points_of_a_multiband_compressor_have_its_bands() {
     assert!(last.reduction <= 0.0 && last.reduction > -0.05, "{last:?}");
     let other = *of(&points, glue).last().unwrap();
     assert_eq!(other.bands, TracePoint::SILENCE.bands);
+}
+
+/// The limiter and the clipper give the level before the cut and the output, the
+/// gate its state.
+#[test]
+fn the_points_have_the_cut_peaks_and_the_state_of_the_gate() {
+    let (mut project, _) = project();
+    let track = project.tracks()[0].id;
+    for device in project
+        .devices(ChannelTarget::Track(track))
+        .unwrap()
+        .to_vec()
+    {
+        project.device_mut(device.id).unwrap().bypass = true;
+    }
+    let mut add = |kind, changes: &[(usize, f32)]| {
+        let mut params = defaults(device_params(kind));
+        for (index, value) in changes {
+            params[*index] = *value;
+        }
+        let target = ChannelTarget::Track(track);
+        project.add_device(target, kind, params).unwrap()
+    };
+    let gate = add(DeviceKind::Gate, &[(gate::THRESHOLD, -20.0)]);
+    let limit = [(limiter::GAIN, 6.0), (limiter::CEILING, -4.0)];
+    let limiter = add(DeviceKind::Limiter, &limit);
+    let clip = [
+        (clipper::GAIN, 2.0),
+        (clipper::CEILING, -8.0),
+        (clipper::KNEE, 0.0),
+    ];
+    let clipper = add(DeviceKind::Clipper, &clip);
+    let mut playing = Playing::new(&project);
+    playing
+        .handle
+        .send(trace(&[gate, limiter, clipper]))
+        .unwrap();
+    let (points, _) = playing.play(1.5);
+    // The sound of -6 dB starts after one second.
+    let points_of_gate = of(&points, gate);
+    assert_eq!(points_of_gate[0].gate, GateState::Closed);
+    assert_eq!(points_of_gate.last().unwrap().gate, GateState::Open);
+    for (id, level, output) in [(limiter, 0.0, -4.0), (clipper, -2.0, -8.0)] {
+        let points = of(&points, id);
+        assert_eq!((points[0].level, points[0].output), (-120.0, -120.0));
+        let last = points.last().unwrap();
+        assert!((last.level - level).abs() < 0.1, "{last:?}");
+        assert!((last.output - output).abs() < 0.1, "{last:?}");
+        assert!((last.reduction - output + level).abs() < 0.1, "{last:?}");
+        assert_eq!(last.gate, GateState::Closed);
+    }
+}
+
+/// A limiter measures the loudness only while the window shows it, also in a
+/// rack. A reset clears the values and does not change the sound.
+#[test]
+fn the_loudness_of_a_limiter_comes_only_with_its_picture() {
+    let (mut project, _) = project();
+    let target = ChannelTarget::Track(project.tracks()[0].id);
+    let params = defaults(device_params(DeviceKind::Limiter));
+    let id = (project.add_device(target, DeviceKind::Limiter, params)).unwrap();
+    let rack = defaults(device_params(DeviceKind::AudioRack));
+    (project.group_device(id, DeviceKind::AudioRack, rack)).unwrap();
+    // Play a time. Give the last loudness that the engine reported, and the sound.
+    let play = |playing: &mut Playing, seconds: f32| {
+        let (mut last, mut sound): (Option<Loudness>, _) = (None, Vec::new());
+        for _ in 0..(seconds * RATE as f32) as usize / BLOCK {
+            assert_no_alloc(|| playing.engine.process(&mut playing.block, 2));
+            sound.extend_from_slice(&playing.block);
+            while let Some(status) = playing.handle.pop_status() {
+                if let Status::Device(device, status) = status
+                    && device == id
+                {
+                    last = status.loudness;
+                }
+            }
+        }
+        (last, sound)
+    };
+    let mut plain = Playing::new(&project);
+    let (none, mut wanted) = play(&mut plain, 1.1);
+    assert_eq!(none, None);
+    wanted.extend(play(&mut plain, 0.7).1);
+
+    let mut playing = Playing::new(&project);
+    playing.handle.send(trace(&[id])).unwrap();
+    let (values, mut sound) = play(&mut playing, 1.1);
+    let peak = values.unwrap().true_peak;
+    assert!(peak > -30.0, "{peak}");
+    playing
+        .handle
+        .send(Command::ResetLoudness(Some(id)))
+        .unwrap();
+    let (values, more) = play(&mut playing, 0.5);
+    sound.extend(more);
+    let values = values.unwrap();
+    assert!(values.momentary.is_finite() && values.short_term == f32::NEG_INFINITY);
+    playing.handle.send(trace(&[])).unwrap();
+    let (none, more) = play(&mut playing, 0.2);
+    sound.extend(more);
+    assert_eq!(none, None);
+    assert!(sound[..] == wanted[..sound.len()]);
 }

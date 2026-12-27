@@ -1,0 +1,237 @@
+//! The common parts of the device panels with a level history: the values, the
+//! knobs, the handles and the resets of one device.
+//!
+//! The panels of the compressors ([`super::compressor_panel`]) and of the gate,
+//! the limiter and the clipper ([`super::level_panel`]) use it.
+
+use eframe::egui::{self, Button, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2};
+use sounder_dsp::ParamInfo;
+use sounder_engine::{DeviceId, model_params};
+use sounder_model::{DeviceModel, LearnTarget};
+
+use super::actions::Action;
+use super::info::Hint;
+use super::large_view;
+use super::params::{Knobs, MacroSource, ParamTarget};
+use super::picture::{self, Shown, Spot};
+use super::theme::Palette;
+use crate::controller::Controller;
+
+/// The scale of the knobs in the device panel.
+pub const KNOB_SCALE: f32 = 0.85;
+
+/// The space between two controls in points.
+const KNOB_GAP: f32 = 4.0;
+
+/// The width of the line between two groups of controls in points.
+const MARK: f32 = 5.0;
+
+/// The lowest and the highest pictures in the device panel in points.
+const HEIGHTS: (f32, f32) = (80.0, 170.0);
+
+const IS_BYPASSED: &str = "The device is off. Turn it on to listen to its side-chain.";
+
+/// The knobs of a panel.
+pub type PanelKnobs<'a> =
+    Knobs<'a, &'a dyn Fn(usize) -> Option<LearnTarget>, &'a dyn Fn(usize, f32) -> Action>;
+
+/// The device of a panel with its values.
+pub struct Parts<'a> {
+    pub controller: &'a Controller,
+    pub device: &'a DeviceModel,
+    pub id: DeviceId,
+    pub infos: &'static [ParamInfo],
+    /// All parameter values.
+    pub values: Vec<f32>,
+    /// Tells if the panel is in the large view.
+    pub large: bool,
+    /// The scale of the knobs.
+    pub scale: f32,
+    /// The name of the panel for its IDs.
+    name: &'static str,
+    /// The name of the undo step of a double-click on a handle.
+    reset_label: &'static str,
+}
+
+impl<'a> Parts<'a> {
+    /// Take the values of a device. `name` is for the IDs of the panel,
+    /// `reset_label` names the undo step of a double-click on a handle.
+    pub fn new(
+        controller: &'a Controller,
+        device: &'a DeviceModel,
+        large: bool,
+        name: &'static str,
+        reset_label: &'static str,
+    ) -> Self {
+        let infos = model_params(device);
+        let value = |n: usize| device.params.get(n).copied().unwrap_or(infos[n].default);
+        Self {
+            controller,
+            device,
+            id: device.id,
+            infos,
+            values: (0..infos.len()).map(value).collect(),
+            large,
+            scale: if large { 1.0 } else { KNOB_SCALE },
+            name,
+            reset_label,
+        }
+    }
+
+    /// Give an ID for a part of the panel. The large view has its own IDs.
+    pub fn part_id(&self, part: &str) -> Id {
+        Id::unique((self.name, part, self.id.0, self.large))
+    }
+
+    /// Give the height of a row of knobs in points.
+    pub fn knob_height(&self) -> f32 {
+        sounder_ui::knob::KNOB_CELL.y * self.scale
+    }
+
+    /// Give the height of the pictures: the room that a row of `switches` points
+    /// and `rows` rows of knobs leave.
+    pub fn picture_height(&self, ui: &Ui, switches: f32, rows: f32) -> f32 {
+        let gap = ui.spacing().item_spacing.y;
+        let rest = switches + rows * self.knob_height() + (rows + 3.0) * gap;
+        let room = ui.available_height() - rest;
+        if self.large {
+            room.max(HEIGHTS.1)
+        } else {
+            room.clamp(HEIGHTS.0, HEIGHTS.1)
+        }
+    }
+
+    /// Give a value as text, for example `-18.0 dB`.
+    pub fn text(&self, index: usize) -> String {
+        self.infos[index].format(self.values[index])
+    }
+
+    /// Give the action that sets one value in the range of its parameter.
+    pub fn set(&self, index: usize, value: f32) -> Action {
+        Action::DeviceParam(self.id, index, self.infos[index].clamp(value))
+    }
+
+    /// Give the action that sets some values to their defaults in an undo step
+    /// of its own, or `None` if they have them.
+    pub fn reset(&self, label: &'static str, indices: &[usize]) -> Option<Action> {
+        let changes: Vec<(usize, f32)> = (indices.iter())
+            .map(|index| (*index, self.infos[*index].default))
+            .filter(|(index, default)| self.values[*index] != *default)
+            .collect();
+        (!changes.is_empty()).then_some(Action::EditDevice(self.id, label, changes))
+    }
+
+    /// Give the action of a click on Listen: hear the side-chain, or the full sound again.
+    pub fn toggle_listen(&self) -> Action {
+        Action::ListenSideChain((!self.is_listening()).then_some(self.id))
+    }
+
+    /// Tell if the user listens to the side-chain of the device.
+    pub fn is_listening(&self) -> bool {
+        self.controller.side_listening() == Some(self.id)
+    }
+
+    /// Show the switch that lets the user hear the side-chain.
+    pub fn listen_button(&self, ui: &mut Ui, size: Vec2, actions: &mut Vec<Action>) {
+        ui.add_enabled_ui(!self.device.bypass, |ui| {
+            let button = Button::selectable(self.is_listening(), "Listen");
+            let listen = ui
+                .add_sized(size, button)
+                .hint(
+                    "Hear what the detector hears: the side-chain after SC low cut and SC high \
+                     cut (Enter). An export never has it",
+                )
+                .why(IS_BYPASSED);
+            if listen.clicked() {
+                actions.push(self.toggle_listen());
+            }
+        });
+    }
+
+    /// Show the button of the large view at the right end of the row.
+    pub fn large_button(&self, ui: &mut Ui) {
+        if !self.large {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                large_view::button(ui, self.id);
+            });
+        }
+    }
+
+    /// Make the knobs and give them to `show`.
+    pub fn with_knobs(&self, show: impl FnOnce(&PanelKnobs<'_>)) {
+        let id = self.id;
+        let learn = |index| Some(LearnTarget::Device(id, index));
+        let action = |index, value| Action::DeviceParam(id, index, value);
+        let target = ParamTarget {
+            learn: &learn as &dyn Fn(usize) -> Option<LearnTarget>,
+            action: &action as &dyn Fn(usize, f32) -> Action,
+            favorites_of: None,
+            favorites: Vec::new(),
+            mapping: (self.controller.rack_of_device(id))
+                .map(|owner| (owner, MacroSource::Device(id))),
+        };
+        let salt = self.part_id("knobs");
+        let knobs = Knobs::new(self.controller, salt, self.infos, &self.values, &target)
+            .styled(sounder_ui::knob::KnobStyle::Ring, self.scale);
+        show(&knobs);
+    }
+
+    /// Show the knobs of `list` with their labels. `hint` tells what a knob
+    /// with a label does.
+    pub fn knobs(
+        &self,
+        ui: &mut Ui,
+        knobs: &PanelKnobs<'_>,
+        list: &[(usize, &str)],
+        hint: fn(&str) -> &'static str,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.spacing_mut().item_spacing.x = KNOB_GAP;
+        for (index, label) in list {
+            if let Some(response) = knobs.control_labeled(ui, *index, label, actions) {
+                response.hint(hint(label));
+            }
+        }
+    }
+
+    /// Show the line between two groups of knobs.
+    pub fn mark(&self, ui: &mut Ui) {
+        let (rect, _) = ui.allocate_exact_size(vec2(MARK, self.knob_height()), Sense::hover());
+        let line = Stroke::new(1.0, Palette::of_ui(ui).grid_line);
+        ui.painter().vline(rect.center().x, rect.y_range(), line);
+    }
+
+    /// Show a handle and take its drag from `place` and its double-click.
+    /// `menu` shows the menu of the picture.
+    pub fn handle(
+        &self,
+        ui: &Ui,
+        room: Rect,
+        spot: &Spot,
+        place: Pos2,
+        actions: &mut Vec<Action>,
+        menu: impl FnOnce(&mut Ui, &mut Vec<Action>),
+    ) -> Shown {
+        let shown = picture::handle(ui, room, self.part_id(spot.name), spot, place, || {
+            self.infos[spot.index].to_normalized(self.values[spot.index])
+        });
+        if shown.response.double_clicked() {
+            actions.extend(self.reset(self.reset_label, &[spot.index]));
+        }
+        shown.response.context_menu(|ui| menu(ui, actions));
+        shown
+    }
+
+    /// Show the value and the hint of a handle under the pointer.
+    pub fn explain(&self, ui: &Ui, room: Rect, shown: Shown, spot: &Spot, help: &str) {
+        let info = &self.infos[spot.index];
+        let text = format!("{} {}", info.name, self.text(spot.index));
+        if shown.hot {
+            picture::tag(ui, room, shown.grip, text.clone());
+        }
+        shown.response.hint_with(|| {
+            let default = info.format(info.default);
+            format!("{text}: {help}\nDrag to change. Shift: fine steps. Double-click: {default}.")
+        });
+    }
+}

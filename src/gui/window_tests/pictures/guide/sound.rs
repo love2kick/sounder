@@ -112,6 +112,36 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-effects-gate",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::Gate, "Snare without kick")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-limiter",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| level_panel(w, ChannelTarget::Master, DeviceKind::Limiter, "Loud"),
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-clipper",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| level_panel(w, ChannelTarget::Master, DeviceKind::Clipper, "Drum bus"),
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-play",
         Song::Neon,
         SYNTH,
@@ -342,6 +372,21 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
 ];
+
+/// Show a new device with a preset at the end of `channel`, and play.
+fn level_panel(
+    harness: &mut Window,
+    channel: ChannelTarget,
+    kind: DeviceKind,
+    preset: &str,
+) -> Rect {
+    let choice = DeviceChoice::Builtin(kind);
+    let id = controller_mut(harness).insert_device(channel, Some(0), &choice);
+    load_preset(harness, Owner::Device(id.unwrap()), preset);
+    show_channel(harness, channel);
+    play_from(harness, 57, 6.0);
+    view_area(harness)
+}
 
 /// Show the device chain of `channel` as a tab.
 fn show_channel(harness: &mut Window, channel: ChannelTarget) {

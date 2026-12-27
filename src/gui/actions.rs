@@ -570,7 +570,7 @@ pub enum Action {
     CopyBand(DeviceId, usize),
     /// Let a band of a distortion or of a multiband compressor (from 0) sound alone, or all bands.
     SoloBand(Option<(DeviceId, usize)>),
-    /// Listen to the side-chain of a compressor, or to the full sound.
+    /// Listen to the side-chain of a compressor or a gate, or to the full sound.
     ListenSideChain(Option<DeviceId>),
     /// Ask for the level history of these devices, and of no other one.
     TraceDevices(Vec<DeviceId>),
