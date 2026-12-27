@@ -156,6 +156,7 @@ use sounder_ui::level::METER_MIN_DB;
 use sounder_ui::wheel;
 
 use crate::browser::BrowserItem;
+use crate::browser::uses::Uses;
 use crate::candidates::Candidates;
 use crate::controller::{
     ArrangeError, ArrangePlace, ClipRef, Controller, GridPart, NewTrack, NotePlace, Notice,
@@ -473,6 +474,8 @@ enum ToastUndo {
     Edit(u64),
     /// The removal of these candidates of the browser. It is not an edit of the project.
     Candidates(Vec<String>),
+    /// The removal of these use counts of the browser items.
+    BrowserUses(Uses),
     /// The removal of these notes. The undo history has no notes.
     Notes(Vec<sounder_model::ProjectNote>),
 }
@@ -483,6 +486,7 @@ impl ToastUndo {
         match self {
             Self::Edit(edit) => Action::UndoEdit(edit),
             Self::Candidates(keys) => Action::RestoreCandidates(keys),
+            Self::BrowserUses(uses) => Action::RestoreBrowserUses(uses),
             Self::Notes(notes) => Action::RestoreNotes(notes),
         }
     }
@@ -1185,8 +1189,7 @@ impl SounderApp {
             return;
         };
         if let TrySound::Item(item) = &kept.request.sound {
-            let key = item.key();
-            self.update_settings(move |s| s.add_recent(key.clone()));
+            self.item_added(item);
         }
         if kept.adds {
             let mut before = track_ids(controller);
@@ -4421,7 +4424,14 @@ impl eframe::App for SounderApp {
         // The browser takes the full height at the left: the list
         // shows more rows, and the detail area starts at its right side.
         let mut browser_rect = None;
+        if let Some(item) = controller.take_kept_item() {
+            self.item_added(&item);
+        }
         let saved = self.settings.saved();
+        if !saved.show_browser {
+            // The next open of the browser sorts with the use counts of then.
+            self.browser.renew_order();
+        }
         if !(saved.show_browser && saved.browser_window) {
             // The next open of the browser window uses the saved state.
             self.browser_watch = None;
@@ -5185,6 +5195,12 @@ impl eframe::App for SounderApp {
                     self.browser.clear_heard();
                     continue;
                 }
+                Action::SortBrowser(_)
+                | Action::ResetBrowserUses
+                | Action::RestoreBrowserUses(_) => {
+                    self.change_browser_order(action);
+                    continue;
+                }
                 Action::AddCandidate(_)
                 | Action::RemoveCandidate(_)
                 | Action::ClearCandidates
@@ -5233,13 +5249,12 @@ impl eframe::App for SounderApp {
                 }
                 Action::UseItem(ref item, place) => {
                     controller.end_try_before(item, place);
-                    let key = item.key();
-                    self.update_settings(move |s| s.add_recent(key.clone()));
                     let plan = controller.plan_item_drop(item, place);
                     let before = track_ids(&controller);
                     let added = actions::add_slot_row(&mut controller, &action);
                     match controller.use_item_owner(item, place) {
                         Ok(owner) => {
+                            self.item_added(item);
                             if let Ok(plan) = plan {
                                 self.show_done(&controller, plan.done);
                             }
@@ -5301,6 +5316,7 @@ impl eframe::App for SounderApp {
                 _ => {}
             }
             let done = actions::undo_text(controller.project(), &action);
+            let added = browser::added_item(&action);
             // The track beside a new track, and the words for its place.
             let new = match action {
                 Action::AddTrack(_, after) | Action::AddDefaultMidiTrack(after) => {
@@ -5322,6 +5338,9 @@ impl eframe::App for SounderApp {
                 Ok(()) => {
                     if let Some(repeat) = repeat {
                         self.again.keep(repeat);
+                    }
+                    if let Some(item) = added {
+                        self.item_added(&item);
                     }
                     if let Some(text) = done {
                         self.show_done(&controller, text);

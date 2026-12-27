@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sounder_plugin::PluginFolders;
 
+use crate::browser::sort::SortOrder;
+use crate::browser::uses::Uses;
 use crate::candidates::MAX_CANDIDATES;
 use crate::controller::MonitorChoices;
 
@@ -568,6 +570,11 @@ pub struct Settings {
     pub browser_selected: Option<String>,
     /// Tells if "Preview" is on in the browser.
     pub browser_preview: bool,
+    /// The order of the lists in the browser.
+    pub browser_sort: SortOrder,
+    /// How often the user added each browser item. `None` in a file from before the counts:
+    /// [`Settings::load`] then starts with the items of `recent`.
+    pub browser_uses: Option<Uses>,
     /// Tells if the browser marks the sounds that the person heard in this run.
     pub heard_marks: bool,
     /// Tells if the window "Notes" shows the last work of the project.
@@ -755,6 +762,8 @@ impl Default for Settings {
             browser_search: String::new(),
             browser_selected: None,
             browser_preview: false,
+            browser_sort: SortOrder::default(),
+            browser_uses: None,
             heard_marks: true,
             show_last_work: true,
             wheel_knobs: true,
@@ -804,6 +813,9 @@ impl Settings {
             settings.stream_threshold = DEFAULT_STREAM_THRESHOLD;
         }
         settings.candidates.truncate(MAX_CANDIDATES);
+        if settings.browser_uses.is_none() && !settings.recent.is_empty() {
+            settings.browser_uses = Some(Uses::from_recent(&settings.recent));
+        }
         settings.zoom = clamp_zoom(settings.zoom);
         settings.mixer_strip_width = clamp_strip_width(settings.mixer_strip_width);
         settings.line_light = settings.line_light.checked();
@@ -826,8 +838,10 @@ impl Settings {
         self.reference_files.clone_from(&choices.files);
     }
 
-    /// Put a browser item at the start of the recent list. The list keeps [`MAX_RECENT`] items.
+    /// Count a browser item that the user added, and put it at the start of the recent
+    /// list. The list keeps [`MAX_RECENT`] items.
     pub fn add_recent(&mut self, key: String) {
+        self.browser_uses.get_or_insert_default().add(&key);
         self.recent.retain(|k| *k != key);
         self.recent.insert(0, key);
         self.recent.truncate(MAX_RECENT);
@@ -1040,6 +1054,8 @@ mod tests {
             user_folders: vec!["/music/samples".into()],
             favorites: vec!["effect:eq".into()],
             recent: vec!["instrument:synth".into()],
+            browser_sort: SortOrder::LastUsed,
+            browser_uses: Some(Uses::from_recent(&["effect:eq".into()])),
             view_tabs: vec![
                 ViewTab::Mixer,
                 ViewTab::Session,
@@ -1159,6 +1175,10 @@ mod tests {
         assert_eq!(settings.recent.len(), MAX_RECENT);
         assert_eq!(settings.recent[0], "item 5");
         assert_eq!(settings.recent.iter().filter(|k| *k == "item 5").count(), 1);
+        // The use counts know more items than the recent list.
+        let uses = settings.browser_uses.as_ref().unwrap();
+        assert_eq!(uses.len(), MAX_RECENT + 3);
+        assert_eq!(uses.by_key()["item 5"].count, 2);
         settings.toggle_favorite("effect:eq".into());
         settings.toggle_favorite("effect:delay".into());
         settings.toggle_favorite("effect:eq".into());
@@ -1333,6 +1353,21 @@ mod tests {
         assert!(read.detail_state(TabKind::Clip).hidden);
     }
 
+    /// The first start after an update counts the recent items. A reset stays a reset.
+    #[test]
+    fn the_use_counts_start_with_the_recent_items() {
+        let dir = sounder_test_dir::TestDir::new("uses");
+        let path = dir.join(FILE_NAME);
+        fs::write(&path, r#"(recent: ["effect:eq", "effect:delay"])"#).unwrap();
+        let mut settings = Settings::load(&path).unwrap();
+        let used = settings.browser_uses.clone().unwrap();
+        assert_eq!(used.by_key()["effect:eq"].age, 0);
+        assert_eq!(used.by_key()["effect:delay"].count, 1);
+        settings.browser_uses = Some(Uses::default());
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), settings);
+    }
+
     /// Phase 191: the state of the browser and its two switches.
     #[test]
     fn the_browser_state_round_trips_and_old_files_get_defaults() {
@@ -1359,6 +1394,10 @@ mod tests {
         let old = Settings::load(&path).unwrap();
         assert!(old.preview_loudness && old.heard_marks && old.show_last_work && old.wheel_knobs);
         assert!(!old.browser_preview);
+        assert_eq!(
+            (old.browser_sort, &old.browser_uses),
+            (SortOrder::Name, &None)
+        );
         assert!(old.candidates.is_empty());
         assert_eq!(old.monitor_choices(), MonitorChoices::default());
         assert_eq!(old.listening_time_after, Some(60));

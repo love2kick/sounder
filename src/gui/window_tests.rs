@@ -28,6 +28,7 @@ mod again;
 mod ask_agent;
 mod automation_chooser;
 mod automation_lanes;
+mod browser_sort;
 mod browser_walk;
 mod candidates;
 mod cells;
@@ -371,6 +372,13 @@ fn shows_text(harness: &Harness<'static, SounderApp>, prefix: &str) -> bool {
     texts_in(harness, all)
         .iter()
         .any(|(text, _)| text.starts_with(prefix))
+}
+
+/// Click the switch "Envelope" of the clip editor. The browser has an "Envelope follower".
+fn click_envelope(harness: &mut Harness<'static, SounderApp>) {
+    let mut labels = labels_with(harness, "Envelope");
+    labels.retain(|label| label != "Envelope follower");
+    click_exact(harness, labels.first().expect("the clip editor is open"));
 }
 
 /// Click the AccessKit node with the label that starts with `prefix`.
@@ -2243,7 +2251,7 @@ fn a_timeline_clip_shows_its_clip_envelopes() {
     press_key(&mut harness, Key::W, Modifiers::COMMAND | Modifiers::SHIFT);
     frames(&mut harness, 2);
     assert!(!shows_text(&harness, "Clip envelope"));
-    click_label(&mut harness, "Envelope");
+    click_envelope(&mut harness);
     frames(&mut harness, 2);
     assert!(
         shows_text(&harness, "Clip envelope"),

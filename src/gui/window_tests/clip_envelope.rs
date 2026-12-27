@@ -12,7 +12,7 @@ fn open_pane(harness: &mut Window, track: TrackId) {
     harness.state_mut().editor.open(ClipRef::Timeline(clip));
     harness.state_mut().show_detail(DetailTab::Clip);
     frames(harness, 3);
-    click_label(harness, "Envelope");
+    click_envelope(harness);
     frames(harness, 2);
     assert!(shows_text(harness, "Clip envelope"));
 }
@@ -115,7 +115,7 @@ fn a_slot_clip_uses_the_window_too() {
     harness.state_mut().editor.open(ClipRef::Slot(a, 0));
     harness.state_mut().show_detail(DetailTab::Clip);
     frames(&mut harness, 3);
-    click_label(&mut harness, "Envelope");
+    click_envelope(&mut harness);
     frames(&mut harness, 2);
     open_chooser(&mut harness);
     type_text(&mut harness, "pan");
@@ -205,7 +205,7 @@ fn clip_envelope_frame_time() {
         press_key(&mut harness, Key::Escape, Modifiers::NONE);
         frames(&mut harness, 2);
         assert!(!chooser_open(&harness));
-        click_label(&mut harness, "Envelope");
+        click_envelope(&mut harness);
         let without = mean_ui_ms(&mut harness);
         println!("plugin target {plugin_target}: pane {open:.3} ms, without {without:.3} ms");
         assert!(open - without < 0.5);

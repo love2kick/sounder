@@ -308,6 +308,7 @@ mod tests {
             salt: String::new(),
             keys: entries.iter().map(|e| e.item.key()).collect(),
             entries,
+            groups: Vec::new(),
             open: true,
             candidates: true,
         };

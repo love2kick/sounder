@@ -133,6 +133,8 @@ pub(super) struct TryLoads {
     ticket: u64,
     /// Why the last sample gives no try, until the browser takes it.
     problem: Option<String>,
+    /// The item that an edit kept, until the window counts its use.
+    kept: Option<BrowserItem>,
 }
 
 /// A try that runs.
@@ -350,6 +352,11 @@ impl Controller {
     /// Give one time why the last sample gave no try, for example a file that is too long.
     pub fn take_try_problem(&mut self) -> Option<String> {
         self.try_loads.problem.take()
+    }
+
+    /// Give one time the item that an edit kept (see [`Controller::keep_try_for_edit`]).
+    pub fn take_kept_item(&mut self) -> Option<BrowserItem> {
+        self.try_loads.kept.take()
     }
 
     /// Load the sample of `request`. [`Controller::finish_try_load`] goes on with it.
@@ -674,6 +681,9 @@ impl Controller {
     /// Keep the sound of the try before another edit of the person, and tell it.
     pub(super) fn keep_try_for_edit(&mut self) {
         if let Some(kept) = self.keep_try() {
+            if let TrySound::Item(item) = &kept.request.sound {
+                self.try_loads.kept = Some(item.clone());
+            }
             let text = format!(
                 "{}. The edit after it keeps the sound that you tried. Undo takes it back.",
                 kept.done
@@ -1145,6 +1155,9 @@ mod tests {
         c.rename_track(track, "Pad").unwrap();
         assert!(c.trying().is_none());
         assert_eq!(c.history_depth(), depth + 2);
+        // The window counts the use one time.
+        assert_eq!(c.take_kept_item(), Some(synth2("Air pad")));
+        assert_eq!(c.take_kept_item(), None);
         c.undo().unwrap();
         assert_eq!(c.preset_name(Owner::Instrument(track)), Some("Air pad"));
         c.undo().unwrap();

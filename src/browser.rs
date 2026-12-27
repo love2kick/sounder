@@ -18,6 +18,9 @@ use crate::controller::{DeviceChoice, InstrumentChoice};
 use crate::kit::KIT_EXTENSION;
 use crate::presets;
 
+pub mod sort;
+pub mod uses;
+
 /// The file name extensions of audio files.
 const AUDIO_EXTENSIONS: &[&str] = &[
     "wav", "wave", "aif", "aiff", "flac", "mp3", "ogg", "oga", "m4a", "caf",
@@ -205,20 +208,6 @@ impl Catalog {
     /// Find the entry with this key (see [`BrowserItem::key`]).
     pub fn find(&self, key: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.item.key() == key)
-    }
-
-    /// Give the number of items that `wanted` takes. An item in two
-    /// categories (for example a kit in a user folder) counts once.
-    pub fn count(&self, wanted: impl Fn(&Entry) -> bool) -> usize {
-        let mut keys: Vec<String> = self
-            .entries
-            .iter()
-            .filter(|e| wanted(e))
-            .map(|e| e.item.key())
-            .collect();
-        keys.sort_unstable();
-        keys.dedup();
-        keys.len()
     }
 
     /// Give the `count` most frequent preset tags, the most frequent first.
@@ -1144,12 +1133,6 @@ mod tests {
                 Kind::Preset
             ]
         );
-        assert_eq!(
-            catalog.count(|e| e.matches("kit")),
-            1,
-            "one kit in two places"
-        );
-        assert_eq!(catalog.count(|_| true), 6);
         assert_eq!(catalog.frequent_tags(2), ["dark", "bass"]);
         assert_eq!(
             no_result_text("zz", &catalog.frequent_tags(3)),

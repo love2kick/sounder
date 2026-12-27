@@ -932,6 +932,33 @@ While no row is selected, the line is one line, so the list gets the room.
 | Wavetables    | The factory wavetables of Synth v2, in groups. Double-click or drag one onto a track with Synth v2: oscillator 1 plays it. |
 | Your folders  | One section for each folder in the settings, with its subfolders.  |
 
+Sort the lists: the menu "Sort" over the list has the order of the rows in all sections.
+The settings keep your choice.
+
+| Order       | Result                                                                |
+|-------------|-----------------------------------------------------------------------|
+| Name        | A to Z (the default). "Kick 2" comes before "Kick 10". Upper and lower case are equal. |
+| Most used   | The items that you added most often come first. The rest is A to Z.   |
+| Last used   | The item that you added last comes first. The rest is A to Z.         |
+| By type     | The audio effects by their task: EQ and filters, dynamics, drive, modulation, time, space, tools, modulators. Factory presets come before your own. The files are A to Z, but "Kick 10" comes before "Kick 2". |
+
+- The groups (the device of a preset, a subfolder) stay together, and the order sorts them too. In
+  "Most used", a group has the sum of the uses of its items. The items without a group come first.
+- "Init" presets have no special place. In "Name" they are under I.
+- "Candidates" keeps the order of your adds, and "Recent" has the newest item first.
+- In a search, the better results come first in each section: first the full name, then a word of the name,
+  then a word of the group or a tag, then a part of a word. The section with the best result is the first one. The menu sorts the results that fit equally.
+- A use is an add to the song: a double-click, Enter, a drag, a choice in the window "Add instrument", an effect
+  of a "+" menu, or a tried sound that you keep. A preview is not a use. The adds of an agent through the
+  MCP tools and the adds in the console do not count.
+- A use does not move the rows at once, so the next row stays under the pointer. The list takes the new
+  counts after a change of the search, a choice in the menu, "⟳", another project or a restart, and when
+  the browser shows again.
+- The counts stay on this computer, in the settings file, for at most 500 items. A full list loses the items with
+  the fewest uses. To remove all counts, click "Reset the use counts" in the menu. The message has an "Undo".
+- The browser in its own window has the same order. The window "Add instrument", the console and
+  the MCP tools keep their own order.
+
 Use an item:
 
 - Double-click: add the item. An instrument makes a new MIDI track, so a
@@ -987,8 +1014,8 @@ Use an item:
   sample, for example `bass sketch` or `drums kick`.
 - "⟳" reads the folders and the presets again. Sounder also does this after
   a preset save and when the folders or the plugins change.
-- During a search, a line under the search field shows the number of
-  results. With no result, it names the most used tags, for example "No
+- During a search, the line over the list shows the number of
+  results. With no result, a text names the most used tags, for example "No
   item for 'zz'. Try a tag: bass, lead, pad".
 - Each row starts with a colored badge of its kind: INST (instrument), MIDI
   (MIDI effect), FX (audio effect), PRE (preset), TRK (track preset), KIT (drum kit), WAV (audio

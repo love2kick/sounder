@@ -271,7 +271,7 @@ fn a_controller_value_and_an_envelope_point_go_far_and_back() {
     let owner = AutomationOwner::Clip(track, id);
     live.add_automation_point(owner, AutomationTarget::Volume, BAR, 0.5)
         .unwrap();
-    click_label(&mut harness, "Envelope");
+    click_envelope(&mut harness);
     frames(&mut harness, 3);
     set_view(&mut harness, 0.0);
     let undo = depth(&harness);

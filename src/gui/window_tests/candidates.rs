@@ -262,7 +262,9 @@ fn the_marks_and_the_section_keep_the_grid() {
         rows.retain(|r| list(&harness).contains(r.center()) && row_place(&harness, *r));
         assert_eq!(rows.len(), 2);
         for rect in rows {
-            assert_eq!((rect.x_range(), rect.height()), (at.x_range(), at.height()));
+            assert_eq!(rect.x_range(), at.x_range());
+            // The heights come from the places: they differ by the rounding.
+            assert!((rect.height() - at.height()).abs() < 0.01);
         }
         // "◆" is left of "✓", in both rows.
         let (heard, aside) = (marks(&harness), diamonds(&harness));

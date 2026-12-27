@@ -11,6 +11,7 @@ use super::actions::{Action, EditAction, RoutingAction};
 use super::clip_editor::EditorCommand;
 use super::shortcuts::{self, Shortcut};
 use super::sound_chooser::SoundGoal;
+use crate::browser::sort::SortOrder;
 use crate::controller::{ClipRef, Controller, RenderMode};
 use crate::settings::ViewTab;
 
@@ -82,6 +83,17 @@ pub fn all(controller: &Controller, selection: Selection) -> Vec<Command> {
         "Clear the heard marks",
         "",
         Run::Action(Action::ClearHeardMarks),
+    ));
+    for order in SortOrder::ALL {
+        let name = format!("Sort the browser: {}", order.label());
+        let run = Run::Action(Action::SortBrowser(order));
+        list.push(Command::new("Browser", name, "", run));
+    }
+    list.push(Command::new(
+        "Browser",
+        "Reset the use counts",
+        "",
+        Run::Action(Action::ResetBrowserUses),
     ));
     list.extend(global_commands());
     list.extend(console_commands());

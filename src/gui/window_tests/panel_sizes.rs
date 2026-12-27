@@ -118,6 +118,9 @@ fn the_plus_of_the_chain_opens_its_menu() {
         click_exact(&mut harness, "Limiter");
         frames(&mut harness, 5);
         assert_eq!(controller(&harness).history_depth(), steps + 1);
+        // An effect of a menu counts as used, as one from the browser does.
+        let saved = harness.state().settings.saved();
+        assert_eq!(saved.recent, ["effect:limiter"]);
         assert!(rects_of(&harness, "Auto pan").is_empty(), "the menu closes");
     }
 }

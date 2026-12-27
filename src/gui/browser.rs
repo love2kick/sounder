@@ -27,12 +27,15 @@
 //! - The pointer on a sample or a preset for 0.5 s shows a card: the length,
 //!   the rate, a tempo guess and a waveform, or the device and the tags.
 //! - The line at the bottom says what a double-click does with the selected item.
+//! - The menu over the list sorts the rows and the groups: A to Z, most used, last used
+//!   or by type (see [`sort_menu`] and [`lists`]).
 //! - The browser can show in its own window ("Window", and "Dock" puts it back).
 //! - The settings keep the search text, the selected row and the "Preview" switch.
 //!
 //! The catalog comes from [`crate::browser::scan`] in a worker thread. A new
 //! scan starts when the folders or the plugins change, and after "Rescan".
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -45,7 +48,8 @@ use eframe::egui::{
 use sounder_engine::{ChannelTarget, TrackId};
 
 use super::actions::Action;
-use crate::browser::{self, BrowserItem, Catalog, Category, Entry, Kind, ScanInput};
+use crate::browser::sort::{CatalogOrder, Group};
+use crate::browser::{self, BrowserItem, Catalog, Entry, Kind, ScanInput};
 use crate::candidates::{Candidates, MAX_CANDIDATES};
 use crate::controller::{Controller, Place, TriedSample, TryRequest, TrySound, TryView};
 use crate::gui::info::Hint;
@@ -54,7 +58,12 @@ use crate::sample_info::{self, SampleInfo};
 use crate::settings::Settings;
 
 mod candidates;
+mod lists;
+mod sort_menu;
 mod walk;
+
+use lists::{Lists, ListsKey, Section};
+pub use sort_menu::added_item;
 
 /// The keys that the browser list takes before the global shortcuts while it has the keys.
 pub const OWN_KEYS: [(Modifiers, Key); 1] = [(Modifiers::NONE, Key::Space)];
@@ -98,10 +107,12 @@ pub struct BrowserUi {
     /// Tells if the search field gets the focus in the next frame.
     focus_search: bool,
     catalog: Catalog,
+    /// The keys and the A to Z places of the entries of the catalog.
+    order: CatalogOrder,
     /// The index of each entry of the catalog by its key.
     index: HashMap<String, usize>,
     /// The catalog that a worker thread makes now.
-    scan: Option<Receiver<Catalog>>,
+    scan: Option<Receiver<(Catalog, CatalogOrder)>>,
     /// The folders and the revision of the plugin catalog of the last scan. A change starts a new scan.
     scanned: Option<(Vec<PathBuf>, u64)>,
     /// The key of the selected item.
@@ -163,122 +174,8 @@ pub struct BrowserUi {
     /// takes its place without its widgets.
     row_height: Option<f32>,
     /// The sections of the last frame. They change only with the catalog,
-    /// the search, the favorites or the recent items.
+    /// the search, the order, the favorites, the recent items or the candidates.
     lists: Option<Lists>,
-}
-
-/// The sections of the browser with the entries that match the search.
-struct Lists {
-    key: ListsKey,
-    /// The number of items that match the search (0 without a search).
-    count: usize,
-    sections: Vec<Section>,
-}
-
-/// The values that the sections depend on.
-#[derive(PartialEq)]
-struct ListsKey {
-    generation: u64,
-    query: String,
-    favorites: Vec<String>,
-    recent: Vec<String>,
-    candidates: Vec<String>,
-    /// Tells if the lists have only samples: the hot-swap of a sample takes no other item.
-    samples_only: bool,
-}
-
-/// One section of the browser: its title, the salt of its ID, the entries
-/// and the open state at the start.
-struct Section {
-    title: String,
-    salt: String,
-    entries: Vec<Entry>,
-    /// The key of each entry (see [`BrowserItem::key`]), made once with the list.
-    keys: Vec<String>,
-    open: bool,
-    /// Tells if this is the section "Candidates": it has buttons and no subgroups.
-    candidates: bool,
-}
-
-impl Lists {
-    /// Find the entries of each section that match the query of `key`.
-    ///
-    /// `index` has the index of each entry by its key: a search for 32 keys in thousands
-    /// of files is too slow for a key press.
-    fn new(catalog: &Catalog, index: &HashMap<String, usize>, key: ListsKey) -> Self {
-        let query = key.query.as_str();
-        let fits = |e: &Entry| !key.samples_only || e.kind() == Kind::Sample;
-        let find = |keys: &[String]| -> Vec<Entry> {
-            let found = keys.iter().filter_map(|k| index.get(k));
-            let found = found.filter_map(|&i| catalog.entries.get(i).cloned());
-            found.filter(fits).collect()
-        };
-        let pick = |keys: &[String]| -> Vec<Entry> {
-            let mut found = find(keys);
-            found.retain(|e| e.matches(query));
-            found
-        };
-        let mut sections = vec![
-            Section {
-                title: "Candidates".into(),
-                salt: "candidates".into(),
-                // The search does not hide a candidate.
-                entries: find(&key.candidates),
-                keys: Vec::new(),
-                open: true,
-                candidates: true,
-            },
-            Section {
-                title: "Favorites".into(),
-                salt: "fav".into(),
-                entries: pick(&key.favorites),
-                keys: Vec::new(),
-                open: true,
-                candidates: false,
-            },
-            Section {
-                title: "Recent".into(),
-                salt: "recent".into(),
-                entries: pick(&key.recent),
-                keys: Vec::new(),
-                open: false,
-                candidates: false,
-            },
-        ];
-        let categories = Category::FIXED
-            .into_iter()
-            .chain((0..catalog.folders.len()).map(Category::Folder));
-        for category in categories {
-            sections.push(Section {
-                title: match category {
-                    Category::Folder(index) => folder_title(&catalog.folders[index]),
-                    _ => category.title().to_owned(),
-                },
-                salt: format!("{category:?}"),
-                entries: catalog
-                    .category(category)
-                    .filter(|e| fits(e) && e.matches(query))
-                    .cloned()
-                    .collect(),
-                keys: Vec::new(),
-                open: matches!(category, Category::Instruments | Category::AudioEffects),
-                candidates: false,
-            });
-        }
-        for section in &mut sections {
-            section.keys = section.entries.iter().map(|e| e.item.key()).collect();
-        }
-        let count = if query.is_empty() {
-            0
-        } else {
-            catalog.count(|e| fits(e) && e.matches(query))
-        };
-        Self {
-            count,
-            sections,
-            key,
-        }
-    }
 }
 
 /// Facts about audio files, read in a worker thread one file at a time.
@@ -411,13 +308,14 @@ impl BrowserUi {
     }
 
     /// Take the finished catalog of a scan.
-    fn take_catalog(&mut self, catalog: Catalog) {
+    fn take_catalog(&mut self, catalog: Catalog, order: CatalogOrder) {
         self.index.clear();
-        for (index, entry) in catalog.entries.iter().enumerate() {
+        for (index, key) in order.keys.iter().enumerate() {
             // The first entry counts, as in `Catalog::find`.
-            self.index.entry(entry.item.key()).or_insert(index);
+            self.index.entry(key.clone()).or_insert(index);
         }
         self.catalog = catalog;
+        self.order = order;
         self.generation += 1;
         self.scan = None;
         if self.reveal && self.selected_entry().is_none() {
@@ -538,8 +436,8 @@ impl BrowserUi {
         controller: &Controller,
         settings: &Settings,
     ) {
-        if let Some(catalog) = self.scan.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.take_catalog(catalog);
+        if let Some((catalog, order)) = self.scan.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.take_catalog(catalog, order);
         }
         // A copy of the plugin list only for a new scan: this runs in each frame.
         let catalog = controller.plugin_catalog();
@@ -567,8 +465,10 @@ impl BrowserUi {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            let catalog = browser::scan(&input);
+            let order = CatalogOrder::new(&catalog);
             // The receiver is gone if the window closed: nothing to do then.
-            let _ = sender.send(browser::scan(&input));
+            let _ = sender.send((catalog, order));
             ctx.request_repaint();
         });
         self.scan = Some(receiver);
@@ -607,6 +507,7 @@ pub fn show(
         // The track of the hot-swap was in another project.
         state.project_loads = controller.project_loads();
         state.hot_swap = None;
+        state.renew_order();
     }
     let place = state.hot_swap.as_ref().map(|(place, _)| *place);
     let sample_swap = place.filter(|&place| controller.sample_place(place).is_some());
@@ -741,42 +642,22 @@ pub fn show(
     let samples_only = preset_target.sample_swap.is_some();
     let query = state.search.trim().to_owned();
     let searching = !query.is_empty();
-    // Compare by reference: the clones of the key only for a new list.
-    let lists = match state.lists.take() {
-        Some(lists)
-            if lists.key.generation == state.generation
-                && lists.key.query == *query
-                && lists.key.favorites == settings.favorites
-                && lists.key.recent == settings.recent
-                && lists.key.candidates == controller.candidates().keys()
-                && lists.key.samples_only == samples_only =>
-        {
-            lists
-        }
-        _ => Lists::new(
-            &state.catalog,
-            &state.index,
-            ListsKey {
-                generation: state.generation,
-                query: query.clone(),
-                favorites: settings.favorites.clone(),
-                recent: settings.recent.clone(),
-                candidates: controller.candidates().keys().to_vec(),
-                samples_only,
-            },
-        ),
+    let wanted = ListsKey {
+        generation: state.generation,
+        query: Cow::Borrowed(&query),
+        sort: settings.browser_sort,
+        favorites: Cow::Borrowed(&settings.favorites),
+        recent: Cow::Borrowed(&settings.recent),
+        candidates: Cow::Borrowed(controller.candidates().keys()),
+        samples_only,
     };
-    if searching {
-        let count = lists.count;
-        if count == 0 {
-            // Only presets have tags.
-            let tags = if samples_only { 0 } else { 5 };
-            let tags = state.catalog.frequent_tags(tags);
-            ui.label(RichText::new(browser::no_result_text(&query, &tags)).weak());
-        } else {
-            let noun = if count == 1 { "result" } else { "results" };
-            ui.weak(format!("{count} {noun} · Enter or Down: go to the list"));
-        }
+    let lists = state.take_lists(wanted, settings.browser_uses.as_ref());
+    sort_menu::line(ui, settings, searching.then_some(lists.count), actions);
+    if searching && lists.count == 0 {
+        // Only presets have tags.
+        let tags = if samples_only { 0 } else { 5 };
+        let tags = state.catalog.frequent_tags(tags);
+        ui.label(RichText::new(browser::no_result_text(&query, &tags)).weak());
     }
     super::line_light::separator(ui);
     if state.keys && !ui.ctx().egui_wants_keyboard_input() {
@@ -1322,13 +1203,8 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             return;
         }
         let (top, before) = (ui.cursor().top(), self.state.next_visible.len());
-        let groups = if section.candidates {
-            vec![("", (0..entries.len()).collect())]
-        } else {
-            groups(entries)
-        };
         let selected = reveal.then(|| self.state.selected.clone()).flatten();
-        let shows = |index: &usize| selected.as_ref() == Some(&keys[*index]);
+        let shows = |index: usize| selected.as_ref() == Some(&keys[index]);
         // The headers open with an animation: the row has its place at the end of it.
         let mut opened = true;
         let (title, cut) = header_title(ui, &section.title, entries.len());
@@ -1337,13 +1213,13 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             .default_open(section.open || searching)
             .open(reveal.then_some(true))
             .show(ui, |ui| {
-                for (group, rows) in groups {
+                for Group { title: group, rows } in &section.groups {
                     if group.is_empty() {
-                        for index in rows {
-                            self.row(ui, &entries[index], &keys[index], shows(&index));
+                        for index in rows.clone() {
+                            self.row(ui, &entries[index], &keys[index], shows(index));
                         }
                     } else {
-                        let holds = reveal && rows.iter().any(&shows);
+                        let holds = reveal && rows.clone().any(shows);
                         let count = rows.len();
                         let (title, cut) = header_title(ui, group, count);
                         let shown = CollapsingHeader::new(title)
@@ -1351,8 +1227,8 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
                             .default_open(searching)
                             .open(holds.then_some(true))
                             .show(ui, |ui| {
-                                for index in rows {
-                                    self.row(ui, &entries[index], &keys[index], shows(&index));
+                                for index in rows.clone() {
+                                    self.row(ui, &entries[index], &keys[index], shows(index));
                                 }
                             });
                         opened &= !holds || shown.fully_open();
@@ -1632,21 +1508,6 @@ fn header_title(ui: &Ui, name: &str, count: usize) -> (String, bool) {
     let cut = |end: usize| format!("{}… ({count})", name[..end].trim_end());
     let short = ends.partition_point(|&end| fits(&cut(end)));
     (cut(short.checked_sub(1).map_or(0, |n| ends[n])), true)
-}
-
-/// Collect the entries by their group, in the order of the first entry of each group.
-///
-/// Each group gets one header, also when its entries are not next to each
-/// other (two headers with one ID share one open state, see D13 in the plan).
-fn groups(entries: &[Entry]) -> Vec<(&str, Vec<usize>)> {
-    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        match groups.iter_mut().find(|(group, _)| *group == entry.group) {
-            Some((_, rows)) => rows.push(index),
-            None => groups.push((&entry.group, vec![index])),
-        }
-    }
-    groups
 }
 
 /// Show the card of a preset: the device, the tags and who made it.

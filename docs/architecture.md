@@ -1496,6 +1496,17 @@ until the next graph.
   "✓" to its key (`Heard`, at most 5000 keys, only in memory). Thus a file that
   streams or does not load has no mark. `mark_cell` paints the marks in fixed cells at the
   right end of a row (`MARK_CELLS`).
+- The order of the lists (phase 234): the catalog keeps its order, which the console and MCP show. The scan
+  thread also makes the `CatalogOrder` (`src/browser/sort.rs`): the key of each entry and its A to Z
+  place, with numbers by their value. `arrange` then sorts a section with these places, the
+  rank of the search (`chooser::rank`) and the use counts. It compares only numbers.
+- `Uses` (`src/browser/uses.rs`) has the use counts in the settings (`browser_uses`), the newest item first,
+  at most 500. `SounderApp::item_added` is the one place that counts, together with the recent list. It
+  runs after `Action::UseItem`, `Action::KeepTry`, an effect of a menu (`added_item`) and an edit that keeps a
+  try (`Controller::take_kept_item`). The menu writes `browser_sort` at once. A settings file without counts starts with its recent items.
+- `Lists` (`src/gui/browser/lists.rs`) keeps a copy of the counts. A new query, order or catalog
+  takes the counts of now. A new favorite, recent item or candidate makes the lists again with the old copy, so a
+  use moves no row under the pointer. `BrowserUi::renew_order` drops the copy.
 - The candidates (`src/candidates.rs`): the controller has the list of keys
   (`Controller::candidates`), so the window, the console and the MCP tool `candidates`
   change the same one. The window copies a changed list into its settings in each frame
@@ -2552,8 +2563,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/presets.rs` | Load, step and save the presets of a device |
 | `src/factory_presets.rs` | The factory presets of the built-in devices (test that writes and checks the files) |
 | `src/browser.rs`      | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
+| `src/browser/sort.rs`, `src/browser/uses.rs` | The order of the browser lists and the use counts |
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
-| `src/gui/browser.rs`, `src/gui/browser/walk.rs` | Browser panel: sections, search, double-click, drag and drop, hot-swap, the walk with the keys, the marks |
+| `src/gui/browser.rs`, `src/gui/browser/lists.rs`, `src/gui/browser/sort_menu.rs`, `src/gui/browser/walk.rs` | Browser panel: sections, search, sort, double-click, drag and drop, hot-swap, the walk with the keys, the marks |
 | `src/preview_level.rs` | The loudness, the peak and the gain of a preview |
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
 | `src/gui/engine_load.rs` | The load warning at the top right, the "Fix…" popup, the CPU cell of a track header |

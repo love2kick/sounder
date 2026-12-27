@@ -23,6 +23,8 @@ use super::monitor::MonitorAction;
 use super::sound_chooser::SoundGoal;
 use crate::audio_edit::SliceMode;
 use crate::browser::BrowserItem;
+use crate::browser::sort::SortOrder;
+use crate::browser::uses::Uses;
 use crate::controller::mods::ModOwner;
 use crate::controller::{
     ArrangePlace, ChainChange, ClipRef, Controller, DeviceChoice, GridPart, InstrumentChoice,
@@ -815,6 +817,12 @@ pub enum Action {
     RestoreCandidates(Vec<String>),
     /// Remove the marks of the heard rows of the browser.
     ClearHeardMarks,
+    /// Sort the lists of the browser.
+    SortBrowser(SortOrder),
+    /// Remove the use counts of the browser items. The message has an "Undo".
+    ResetBrowserUses,
+    /// Put back the use counts that [`Action::ResetBrowserUses`] removed.
+    RestoreBrowserUses(Uses),
     /// Add a note of the project (text and place).
     AddNote(String, NotePlace),
     /// Set a note to done (`true`) or open (number of the note).
@@ -1107,6 +1115,9 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         | Action::RemoveCandidate(_)
         | Action::ClearCandidates
         | Action::RestoreCandidates(_)
+        | Action::SortBrowser(_)
+        | Action::ResetBrowserUses
+        | Action::RestoreBrowserUses(_)
         | Action::AddNote(..)
         | Action::NoteDone(..)
         | Action::NoteText(..)
