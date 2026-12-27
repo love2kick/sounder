@@ -2442,7 +2442,7 @@ callback allocates or frees memory, the program stops at once. Thus each
 real-time error shows during development. Release builds do not have this
 check.
 
-The test `crates/sounder-engine/tests/realtime_safety.rs` does the same check
+The test `crates/sounder-engine/tests/realtime_safety/` does the same check
 for the engine without an audio device. It runs only in debug builds. The CI
 job `engine-release` runs the other engine tests in a release build
 (`cargo test --release -p sounder-engine`).
@@ -2462,8 +2462,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), companion mode (`companion.rs`), synth tools (`synth.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
 | `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
-| `src/gui/window_tests.rs` | Window tests with `egui_kittest`: the real window, clicks, drags and keys |
-| `tests/mcp.rs`        | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
+| `src/gui/window_tests.rs`, `src/gui/window_tests/` | Window tests with `egui_kittest`: the real window, clicks, drags and keys. One file for each subject, the shared helpers are in `support.rs` and `synth_support.rs` |
+| `tests/mcp/`          | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
 | `src/importer.rs`     | Background import of files and the disk thread |
 | `src/overview.rs`     | Waveform overviews (peak levels) of clips in memory and of clips that stream from disk, kept in `<cache file>.peaks` |
 | `src/project_io/loudness.rs` | Loudness target of an export: the gain, the passes, the result text, the temporary file of the render |
@@ -2561,7 +2561,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/settings.rs`     | User settings file and platform folders       |
 | `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
 | `src/controller/presets.rs` | Load, step and save the presets of a device |
-| `src/factory_presets.rs` | The factory presets of the built-in devices (test that writes and checks the files) |
+| `src/factory_presets.rs`, `src/factory_presets/` | The factory presets of the built-in devices: the test that writes and checks the files, and the tables of the presets |
 | `src/browser.rs`      | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
 | `src/browser/sort.rs`, `src/browser/uses.rs` | The order of the browser lists and the use counts |
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |

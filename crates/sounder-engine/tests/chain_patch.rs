@@ -4,7 +4,7 @@
 //! patch on a track: with samples, automation, a modulator and a macro. It
 //! needs no allocation, and a value change needs no new graph.
 //!
-//! `assert_no_alloc` works only in debug builds (see `realtime_safety.rs`).
+//! `assert_no_alloc` works only in debug builds (see `realtime_safety/`).
 #![cfg(debug_assertions)]
 
 use std::convert::Infallible;

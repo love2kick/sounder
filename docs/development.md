@@ -52,7 +52,7 @@ A test of each synth compares them with the presets in the code. Run
 The built-in devices use the same preset files in `presets/builtin.<kind>/`.
 Their state is a text with one `<parameter name> = <value>` line for each
 parameter. A missing name gets the default value. The table of the factory
-presets is in `src/factory_presets.rs`: run
+presets is in `src/factory_presets/`: run
 `SOUNDER_WRITE_PRESETS=1 cargo test --bin sounder factory` to write the files.
 
 ## Release package
@@ -215,7 +215,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The window tests (`src/gui/window_tests.rs`) are part of `cargo test`. They start the
+The window tests (`src/gui/window_tests/`) are part of `cargo test`. They start the
 real window with `egui_kittest`, without a display and without an audio device, and
 click, drag and press keys like a person. `cargo test window_tests` runs only them.
 `cargo test window_tests -- --ignored` runs the tests of known defects, which fail

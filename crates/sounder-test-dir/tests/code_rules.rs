@@ -96,23 +96,7 @@ const LARGE_FILES: &[(&str, usize, &str)] = &[
 
 /// The files whose tests are over [`TEST_LIMIT`]: path, lines of code of the tests, reason.
 /// A number only gets smaller.
-const LARGE_TESTS: &[(&str, usize, &str)] = &[
-    ("crates/sounder-dsp/src/synth2/tests.rs", 1298, TO_SPLIT),
-    ("crates/sounder-engine/src/engine.rs", 1995, TO_SPLIT),
-    ("crates/sounder-engine/src/graph.rs", 1133, TO_SPLIT),
-    (
-        "crates/sounder-engine/tests/realtime_safety.rs",
-        1744,
-        TO_SPLIT,
-    ),
-    ("crates/sounder-model/src/project_file.rs", 2346, TO_SPLIT),
-    ("src/console.rs", 1594, TO_SPLIT),
-    ("src/factory_presets.rs", 3012, TO_SPLIT),
-    ("src/factory_presets/synth2.rs", 1343, TABLE),
-    ("src/gui/window_tests.rs", 6807, TO_SPLIT),
-    ("src/mcp/agent.rs", 2370, TO_SPLIT),
-    ("tests/mcp.rs", 1617, TO_SPLIT),
-];
+const LARGE_TESTS: &[(&str, usize, &str)] = &[("src/factory_presets/synth2.rs", 1205, TABLE)];
 
 /// The layers of the program (`src/`), from the lowest. A module uses its own layer and the
 /// layers below it. A module that is not here is in the lowest layer.

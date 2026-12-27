@@ -1,7 +1,7 @@
 //! Real-time safety of the oversampled warps of the synth: a note start, a
 //! move of the switch, a steal and a glide must not allocate or free memory.
 //!
-//! The check runs only in debug builds, as in `realtime_safety.rs`.
+//! The check runs only in debug builds, as in `realtime_safety/`.
 #![cfg(debug_assertions)]
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};

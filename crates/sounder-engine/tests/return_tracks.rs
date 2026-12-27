@@ -1,5 +1,5 @@
 //! The return tracks on the worker threads of an export: the calling thread
-//! does not allocate or free memory (see `realtime_safety.rs`).
+//! does not allocate or free memory (see `realtime_safety/`).
 #![cfg(debug_assertions)]
 
 use std::sync::Arc;

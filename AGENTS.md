@@ -49,7 +49,7 @@ Modules of the program (`src/`):
 |------|------|
 | `main.rs`, `cli.rs`, `cpu.rs` | Start, command line flags (`clap`), check of the CPU level. |
 | `controller/` | Owns the project and the engine handle. All edits go through it: tracks, devices, clips, timeline, automation, mixing, racks, presets, plugins, undo, project load and save, export. The window, the console and MCP call the same functions. |
-| `gui/` | The window: views, device panels, synth panels, browser, settings, agent panel. Window tests in `gui/window_tests.rs`. |
+| `gui/` | The window: views, device panels, synth panels, browser, settings, agent panel. Window tests in `gui/window_tests/`, one file for each subject. |
 | `mcp/` | MCP server: tools, envelope, render analysis, synth tools, companion mode, path checks. |
 | `console.rs`, `console_app.rs`, `views.rs` | Console command parser, command loop, text views. |
 | `project_io.rs`, `importer.rs`, `overview.rs` | Data folders, autosave, templates, export jobs, background import, waveform overviews. |
@@ -61,7 +61,7 @@ Modules of the program (`src/`):
 Other folders: `presets/` (factory presets), `demo/` (demo songs and their
 MCP build scripts), `impulses/` (reverb impulses), `assets/` (program icon,
 menu entry for Linux, `Info.plist` for macOS), `scripts/` (package, licenses,
-release, plugin builds, icon), `tests/mcp.rs` (MCP end-to-end tests),
+release, plugin builds, icon), `tests/mcp/` (MCP end-to-end tests),
 `tests/packaging.rs` (package scripts), `tests/docs_images.rs` (picture
 links), `docs/`, `patches/` (our replacement of a library crate).
 
@@ -160,7 +160,7 @@ and no logic can stay, with its reason. Run them alone with
   the audio thread. The audio thread sends the old graph back, so it never
   frees memory.
 - In debug builds the audio callback runs inside `assert_no_alloc`: an
-  allocation stops the program. The tests `crates/sounder-engine/tests/realtime_safety.rs`,
+  allocation stops the program. The tests `crates/sounder-engine/tests/realtime_safety/`,
   `crates/sounder-patch/tests/realtime.rs` and the plugin tests do the same
   check without an audio device.
 - Worker threads process tracks with the audio thread. Do the slow work
@@ -204,14 +204,14 @@ and no logic can stay, with its reason. Run them alone with
 - Check each path with `mcp::paths::Roots`. Keep the limits (bars, render
   length, notes for each call, file size) and the HTTP rules (loopback
   only, bearer token, no `Origin` header).
-- Add tests: unit tests in `src/mcp/`, end-to-end tests in `tests/mcp.rs`
+- Add tests: unit tests in `src/mcp/`, end-to-end tests in `tests/mcp/`
   (an `rmcp` client drives `sounder --mcp --no-audio` with its own HOME).
 - Update the tool table in [docs/user-guide.md](docs/user-guide.md#17-use-sounder-with-an-ai-agent)
   and the skill in `.claude/skills/sounder/` when a tool changes.
 
 ### GUI rules
 
-- Test window changes with `egui_kittest` in `src/gui/window_tests.rs`: the
+- Test window changes with `egui_kittest` in `src/gui/window_tests/`: the
   real window, no display, no audio device, clicks, drags and keys. Wait with
   `wait_for` (frames and time), not with a fixed frame count.
 - Take colors from the theme tokens (`Palette::of` in `src/gui/theme.rs`),

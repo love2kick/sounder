@@ -1,0 +1,264 @@
+//! The limits of the numbers and the paths, and the rights of the person.
+
+use super::*;
+
+#[test]
+fn console_paths_are_the_checked_paths() {
+    // A relative path resolves against the project folder (here the
+    // agent folder), not the working folder of the process.
+    let c = crate::controller::offline_controller();
+    let agent = Agent::new(Roots::default());
+    let command = agent.console_command(&c, "exportmidi 1 notes").unwrap();
+    let Some(ConsoleCommand::ExportMidi(_, path)) = command else {
+        panic!("exportmidi gives ExportMidi: {command:?}");
+    };
+    assert_eq!(path, agent_dir().join("notes"));
+}
+
+#[test]
+fn huge_and_negative_numbers_are_refused() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+    let track = c.project().tracks()[0].id.0;
+    let max = u64::MAX;
+    for (tool, args) in [
+        (
+            "transport",
+            json!({ "loop_start_bar": max, "loop_bars": 1 }),
+        ),
+        (
+            "transport",
+            json!({ "loop_start_bar": 1, "loop_bars": max }),
+        ),
+        ("transport", json!({ "bar": max })),
+        ("render", json!({ "range": format!("1-{max}") })),
+        (
+            "clip_create",
+            json!({ "track": track, "bar": 1, "bars": 1e300 }),
+        ),
+        (
+            "clip_create",
+            json!({ "track": track, "bar": 1, "bars": -5.0 }),
+        ),
+        ("clip_create", json!({ "track": track, "bar": max })),
+    ] {
+        let answer = call(&mut agent, &mut c, tool, args.clone());
+        assert!(
+            matches!(answer, Answer::Error(_)),
+            "{tool} {args}: {answer:?}"
+        );
+    }
+    assert!(c.project().tracks()[0].clips.is_empty());
+}
+
+#[test]
+fn long_session_clips_are_refused_before_the_render() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+    c.add_scene("A");
+    let track = c.project().tracks()[0].id.0;
+    let args = json!({ "track": track, "scene": 1, "bars": 1024.0 });
+    let answer = call(&mut agent, &mut c, "clip_create", args);
+    assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+    let result = check_render_length(
+        &c,
+        ExportRange::Arrangement,
+        ExportContent::SessionClips,
+        0.0,
+    );
+    assert!(result.is_err(), "1024 bars at 120 BPM are 2048 s");
+}
+
+#[test]
+fn an_agent_does_not_take_the_transport_while_the_person_plays() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    // The person starts the play in the window.
+    c.play();
+    c.set_playing_for_tests(true);
+    for (tool, args) in [
+        ("transport", json!({ "action": "stop" })),
+        ("transport", json!({ "bar": 5 })),
+        ("stop_clips", json!({})),
+        ("console", json!({ "line": "stop" })),
+        ("console", json!({ "line": "goto 3" })),
+    ] {
+        let answer = call(&mut agent, &mut c, tool, args);
+        assert!(
+            matches!(&answer, Answer::Error(e) if e == PERSON_PLAYS),
+            "{tool}: {answer:?}"
+        );
+    }
+    // A tempo change does not take the transport.
+    let answer = call(&mut agent, &mut c, "transport", json!({ "tempo": 128.0 }));
+    assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+    // After the stop of the person, the agent can play.
+    c.set_playing_for_tests(false);
+    let answer = call(&mut agent, &mut c, "transport", json!({ "action": "play" }));
+    assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+    // The agent owns its own play and can stop it.
+    c.set_playing_for_tests(true);
+    let answer = call(&mut agent, &mut c, "transport", json!({ "action": "stop" }));
+    assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_render_thread_has_a_low_priority() {
+    let nice = std::thread::spawn(|| {
+        lower_this_thread();
+        // SAFETY: `getpriority` reads the nice value of the calling thread.
+        unsafe { libc::getpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t) }
+    })
+    .join()
+    .unwrap();
+    assert!(nice >= 10, "nice {nice}");
+}
+
+#[test]
+fn without_a_person_the_agent_takes_the_transport() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default()).without_person();
+    c.play();
+    c.set_playing_for_tests(true);
+    let answer = call(&mut agent, &mut c, "transport", json!({ "action": "stop" }));
+    assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+}
+
+#[test]
+fn extreme_numbers_in_each_tool_argument_change_nothing_bad() {
+    // The tools that use files, the window or the renders have their own tests.
+    // `task_next` waits for a task of the person: the tests of `companion` check it.
+    const SKIP: [&str; 12] = [
+        "task_next",
+        "project_open",
+        "project_save",
+        "render",
+        "analyze_file",
+        "screenshot",
+        "ui_find",
+        "ui_click",
+        "ui_drag",
+        "ui_key",
+        "console",
+        "project_new",
+    ];
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+    let track = c.project().tracks()[0].id.0;
+    c.insert_scene(0).unwrap();
+    call(
+        &mut agent,
+        &mut c,
+        "clip_create",
+        json!({ "track": track, "scene": 1, "bars": 1 }),
+    );
+    call(
+        &mut agent,
+        &mut c,
+        "clip_create",
+        json!({ "track": track, "bar": 1, "bars": 1 }),
+    );
+    call(
+        &mut agent,
+        &mut c,
+        "device_add",
+        json!({ "key": "effect:eq", "track": track }),
+    );
+    let device = c.project().tracks()[0].devices.last().map_or(0, |d| d.id.0);
+    let clip = c.project().tracks()[0]
+        .clips
+        .first()
+        .map_or(0, |cl| cl.id.0);
+    assert!(device > 0 && clip > 0, "the setup made no device or clip");
+    assert!(c.project().tracks()[0].slots[0].is_some());
+    let ids = json!({ "track": track, "device": device, "clip": clip, "chain": 0 });
+    let extremes = [
+        json!(u64::MAX),
+        json!(i64::MIN),
+        json!(-1),
+        json!(0),
+        json!(1e300),
+        json!(-1e300),
+        json!(4.0e9),
+        json!("NaN"),
+        json!(""),
+    ];
+    let mut calls = 0;
+    for tool in tools::definitions() {
+        if SKIP.contains(&&*tool.name) {
+            continue;
+        }
+        let Some(properties) = tool
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        for (field, schema) in properties {
+            let kind = schema
+                .get("type")
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            if !kind.contains("integer") && !kind.contains("number") {
+                continue;
+            }
+            for value in &extremes {
+                let args = extreme_args(&tool, &ids, field, value);
+                let answer = call(&mut agent, &mut c, &tool.name, args.clone());
+                assert!(
+                    !matches!(answer, Answer::Error(ref e) if e.is_empty()),
+                    "{} {args}",
+                    tool.name
+                );
+                calls += 1;
+                c.tick();
+                let settings = c.settings();
+                assert!(
+                    settings.tempo.is_finite()
+                        && settings.loop_range.start().is_finite()
+                        && settings.loop_range.end().is_finite(),
+                    "{} {args}",
+                    tool.name
+                );
+                let text = c.project_file_text();
+                if let Err(error) = sounder_model::ProjectFile::from_text(&text) {
+                    panic!("{} {args}: {error}", tool.name);
+                }
+            }
+        }
+    }
+    // The notes and the automation points carry numbers too.
+    for value in [json!(1e300), json!(-1e300), json!(u64::MAX), json!(-1)] {
+        for note in [
+            json!({ "start": value, "length": 1.0, "pitch": 60 }),
+            json!({ "start": 0.0, "length": value, "pitch": 60 }),
+            json!({ "start": 0.0, "length": 1.0, "pitch": value }),
+            json!({ "start": 0.0, "length": 1.0, "pitch": 60, "velocity": value }),
+        ] {
+            call(
+                &mut agent,
+                &mut c,
+                "notes_write",
+                json!({ "track": track, "scene": 1, "notes": [note] }),
+            );
+        }
+        call(
+            &mut agent,
+            &mut c,
+            "automation_write",
+            json!({ "owner": "master", "target": "volume",
+                    "points": [{ "beat": value, "value": 0.5 }, { "beat": 1.0, "value": value }] }),
+        );
+        c.tick();
+        let text = c.project_file_text();
+        if let Err(error) = sounder_model::ProjectFile::from_text(&text) {
+            panic!("notes or points with {value}: {error}");
+        }
+    }
+    assert!(calls > 200, "{calls}");
+}
