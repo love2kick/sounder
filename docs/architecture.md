@@ -485,11 +485,11 @@ and these connections make a graph without loops:
    channel (volume, pan, sends) processes it frame by frame.
 3. Then the audio thread sums the sends into the return tracks and the
    direct outputs into the master, in the track order. The return chains
-   and the master chain process the whole block (they have no automation),
-   then the limiter. The sums have the same order as frame by frame, so the
-   output did not change to the bit.
-4. Step 2 does not depend on other tracks. A `WorkerPool`
-   (`sounder-engine/src/workers.rs`) can do it on several threads:
+   process the whole block, then the master chain, then the limiter. The sums
+   have the same order as frame by frame, so the output did not change to the bit.
+4. In step 2, the tracks of one play level do not need each other. A `WorkerPool`
+   (`sounder-engine/src/workers.rs`) can do it on several threads (`Level::process`
+   in `sounder-engine/src/level.rs`):
    - The UI thread starts a fixed number of threads. The pool never
      allocates or locks after the start.
    - The audio thread publishes a job with one atomic word (generation, number
@@ -508,8 +508,20 @@ and these connections make a graph without loops:
    - A track with a CLAP or VST3 plugin always runs on the audio thread.
      The built-in Sounder synths in the Sounder process are part of the
      program: workers can run them (`Device::needs_audio_thread`, phase 119).
-5. The mix in step 3 has the same order of operations with and without
-   workers. Thus the output is the same to the bit (a test checks this).
+5. A return track has no send to another return track, so all return chains
+   can run at the same time too (`sounder-engine/src/graph/returns.rs`, phase 189).
+   They are a second job of the same pool, but only in an export (`WorkerPool::parked`):
+   - Without automation, the channel of the return track (delay, volume, pan) runs in the
+     same task. With automation or a modulator on a return track or the
+     master, the channels run frame by frame on the calling thread.
+   - A return track with a CLAP or VST3 plugin runs on the calling thread.
+   - In the live engine, the return chains run on the audio thread, one after the other.
+     Measured with 90 tracks and 4 returns of 10 reverbs each (128 frames, 3 workers,
+     pauses between the blocks): with the job, the p95 of the block time was higher in all 8
+     pairs of runs (5 % to 71 %). With 1 or 2 reverbs in each return track it changed by
+     -13 % to +1 %.
+6. The sums in step 3 stay on the audio thread, in the same order with and without
+   workers. Thus the output is the same to the bit (tests check this).
 
 Measurement (`cargo bench -p sounder-engine --bench tracks`, a block of 512
 frames, each track with a looped clip, an EQ, a compressor and a reverb, 8
@@ -2373,6 +2385,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/project_view.rs` | Saves the view of a project and puts it back |
 | `src/gui/shortcuts.rs` | Keyboard shortcuts and the Help list         |
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
+| `crates/sounder-engine/src/level.rs`, `graph/returns.rs` | Tracks of a play level and return tracks as jobs of the worker pool |
 | `crates/sounder-io/src/realtime.rs`, `realtime/` | Real-time priority: Linux (kernel, RTKit) with the `SIGXCPU` handler, Windows, macOS |
 | `crates/sounder-core/src/file_name.rs` | File names from texts of the user that all systems accept |
 | `src/process_mark.rs` | The mark of a running Sounder in a lock file |

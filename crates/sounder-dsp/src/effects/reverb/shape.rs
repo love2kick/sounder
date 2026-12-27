@@ -142,12 +142,18 @@ impl Geometry {
     }
 }
 
-/// Give the greatest common divisor.
-pub(super) fn gcd(mut a: usize, mut b: usize) -> usize {
+/// Give the greatest common divisor of two numbers above 0.
+///
+/// The binary form has no division: new lengths need it more than 120 times in
+/// one part of a block on the audio thread.
+pub(super) fn gcd(a: usize, b: usize) -> usize {
+    let twos = (a | b).trailing_zeros();
+    let (mut a, mut b) = (a >> a.trailing_zeros(), b);
     while b > 0 {
-        (a, b) = (b, a % b);
+        b >>= b.trailing_zeros();
+        (a, b) = (a.min(b), a.abs_diff(b));
     }
-    a
+    a << twos
 }
 
 /// The gain of each early reflection: each one has 0.8 of the one before it.
@@ -235,3 +241,18 @@ impl Decay {
 
 /// The parameters that change the decay.
 pub(super) const DECAY_PARAMS: [usize; 5] = [DECAY, LOW_DECAY, LOW_FREQ, DAMPING, HIGH_FREQ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_divisor_is_the_largest_common_one() {
+        for a in 1..60 {
+            for b in 1..200 {
+                let largest = (1..=a).rev().find(|n| a % n == 0 && b % n == 0);
+                assert_eq!(Some(gcd(a, b)), largest, "{a} {b}");
+            }
+        }
+    }
+}

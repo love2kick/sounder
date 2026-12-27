@@ -9,6 +9,7 @@ use measure::*;
 mod golden;
 mod measure;
 mod moves;
+mod tank_golden;
 
 /// The types with a tank.
 const TANKS: [Kind; 4] = [Kind::Room, Kind::Hall, Kind::Plate, Kind::Ambience];

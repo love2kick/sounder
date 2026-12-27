@@ -22,6 +22,7 @@ mod engine;
 mod graph;
 mod impulse;
 mod input;
+mod level;
 mod metronome;
 mod midi;
 mod midi_clock;

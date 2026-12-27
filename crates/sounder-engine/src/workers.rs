@@ -143,6 +143,11 @@ impl WorkerPool {
         Self::with_spin(workers, |_| Ok(()), Duration::ZERO)
     }
 
+    /// Tell if the pool is for an offline render (see [`WorkerPool::parked`]).
+    pub(crate) fn is_offline(&self) -> bool {
+        self.shared.spin.is_zero()
+    }
+
     /// Start a pool like [`WorkerPool::with_start`], with `spin` as the time
     /// that an idle worker spins before it parks.
     fn with_spin(

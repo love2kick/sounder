@@ -33,9 +33,10 @@
 //! First each track processes the whole block into its own buffers: the
 //! direct output and the send outputs. The tracks do not depend on each
 //! other in this step, so a [`WorkerPool`] can process them at the same
-//! time. Then the graph mixes the block frame by frame in the track order:
-//! sends into return tracks, return tracks, master. Thus the result does not
-//! depend on the number of threads. A track with a plugin always runs on the
+//! time. Then the graph sums the sends in the track order, and the return tracks
+//! process the block, in an export also with the pool ([`returns`]). The sums into the master
+//! are in the order of the tracks and the return tracks. Thus the result does not
+//! depend on the number of threads. A track or a return track with a plugin always runs on the
 //! audio thread, because the host does not tell plugins about worker threads.
 //!
 //! Automation: each track has its arrangement lanes and the clip envelopes of
@@ -68,6 +69,7 @@ use crate::automation::{
 };
 use crate::clip::{ClipPlayer, TransportFrame};
 use crate::devices::{DeviceChain, DeviceMeter};
+use crate::level::Level;
 use crate::midi::{ALL_PORTS, MidiMessage, NO_PORT, NoteBuffer, NoteTag, ScheduledMidi, TimedMidi};
 use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
@@ -80,6 +82,8 @@ use crate::scenes::{LineTime, SceneNode};
 use crate::session::{FinishedRecording, LaneStatus, RecordSpan, SessionLane, Source};
 use crate::trace::TracedDevices;
 use crate::workers::WorkerPool;
+
+mod returns;
 
 /// The largest number of frames in one graph block.
 pub(crate) const MAX_BLOCK: usize = 256;
@@ -352,38 +356,6 @@ impl TrackContext<'_> {
     }
 }
 
-/// A job of the worker pool: process the tracks at `indices`.
-struct TrackJob {
-    tracks: *mut TrackNode,
-    indices: *const usize,
-    context: *const TrackContext<'static>,
-}
-
-/// Process one track of a [`TrackJob`].
-///
-/// # Safety
-///
-/// `data` must point to a live `TrackJob`. Its pointers must be valid, the
-/// index list must have no duplicates, and no other code may use the tracks
-/// at these indices during the job.
-unsafe fn run_track_job(data: *mut (), task: usize) {
-    // SAFETY: the caller guarantees that `data` is a live `TrackJob`.
-    let job = unsafe { &*data.cast::<TrackJob>() };
-    // SAFETY: `task` is below the length of the index list (the pool runs
-    // tasks `0..count`), and each index is in the track list.
-    let track = unsafe { &mut *job.tracks.add(*job.indices.add(task)) };
-    // SAFETY: the context lives until the job ends, and nothing changes it.
-    track.process_block(unsafe { &*job.context });
-}
-
-// The worker threads process tracks and read the context: check that this is sound.
-const _: () = {
-    const fn send<T: Send>() {}
-    const fn sync<T: Sync>() {}
-    send::<TrackNode>();
-    sync::<TrackContext<'static>>();
-};
-
 /// A track in the render graph.
 struct TrackNode {
     id: TrackId,
@@ -529,14 +501,6 @@ struct TrackNode {
     source_peak: f32,
 }
 
-/// The tracks of one play level: they need only tracks of lower levels.
-struct Level {
-    /// The indices of the tracks that a worker thread can process.
-    parallel: Box<[usize]>,
-    /// The indices of the tracks that run on the audio thread.
-    serial: Box<[usize]>,
-}
-
 /// A return track in the render graph.
 struct ReturnNode {
     id: ReturnId,
@@ -579,6 +543,8 @@ pub struct RenderGraph {
     automation_countdown: u32,
     /// The play levels of the tracks, in play order.
     levels: Box<[Level]>,
+    /// The return tracks. Each needs only the tracks.
+    return_level: Level,
     /// The crossfader position: -1 is side A, 1 is side B.
     crossfader: f32,
     /// The crossfader position of the model, without automation.
@@ -911,17 +877,12 @@ pub fn compile_with(
         .unwrap_or(1);
     let levels = (0..level_count)
         .map(|level| {
-            let (serial, parallel): (Vec<usize>, Vec<usize>) = (0..tracks.len())
-                .filter(|&index| routing.tracks[index].level == level)
-                .partition(|&index| tracks[index].audio_thread_only);
-            Level {
-                parallel: parallel.into_boxed_slice(),
-                serial: serial.into_boxed_slice(),
-            }
+            let of_level = (0..tracks.len()).filter(|&index| routing.tracks[index].level == level);
+            Level::new(of_level, |index| tracks[index].audio_thread_only)
         })
         .collect();
 
-    let returns = project
+    let returns: Vec<ReturnNode> = project
         .returns()
         .iter()
         .zip(return_chains)
@@ -939,6 +900,9 @@ pub fn compile_with(
             quiet_frames: 0,
         })
         .collect();
+    let return_level = Level::new(0..returns.len(), |index| {
+        returns[index].devices.needs_audio_thread()
+    });
 
     let latency = master_latency + return_latency + master_devices.latency();
     let master_models = project
@@ -966,6 +930,7 @@ pub fn compile_with(
         tempo: 0.0,
         automation_countdown: 0,
         levels,
+        return_level,
         crossfader: project.crossfader(),
         model_crossfader: project.crossfader(),
         source: Source::Arrangement,
@@ -2306,42 +2271,11 @@ impl RenderGraph {
             let Self { levels, tracks, .. } = &mut *self;
             let plan = &levels[level];
             if level > 0 {
-                for &index in plan.serial.iter().chain(plan.parallel.iter()) {
+                for index in plan.indices() {
                     gather_inputs(tracks, index, frames);
                 }
             }
-            match pool {
-                Some(pool) if plan.parallel.len() > 1 => {
-                    for &index in &plan.serial {
-                        tracks[index].process_block(&context);
-                    }
-                    let job = TrackJob {
-                        tracks: tracks.as_mut_ptr(),
-                        indices: plan.parallel.as_ptr(),
-                        context: (&raw const context).cast::<TrackContext<'static>>(),
-                    };
-                    // SAFETY: `parallel` has unique indices of tracks in `tracks`,
-                    // the job and the context live until `run` returns, and this
-                    // thread does not use the tracks during the job.
-                    unsafe {
-                        pool.run(
-                            plan.parallel.len(),
-                            (&raw const job).cast_mut().cast(),
-                            run_track_job,
-                        );
-                    }
-                }
-                _ if levels.len() == 1 => {
-                    for track in tracks.iter_mut() {
-                        track.process_block(&context);
-                    }
-                }
-                _ => {
-                    for &index in plan.serial.iter().chain(plan.parallel.iter()) {
-                        tracks[index].process_block(&context);
-                    }
-                }
-            }
+            plan.process(pool, tracks, &context, TrackNode::process_block);
         }
         let tracks = &self.tracks;
         for chain in self
@@ -2356,7 +2290,7 @@ impl RenderGraph {
 
         self.read_channel_automation(input.transports[0].position, true, Lanes::Returns);
         self.read_channel_automation(input.transports[0].position, true, Lanes::Master);
-        self.mix_block(input.transports, frames, mix);
+        self.mix_block(input.transports, frames, mix, pool);
         self.send_midi_output(input, frames, midi_out);
     }
 
@@ -2438,9 +2372,16 @@ impl RenderGraph {
     ///
     /// The sums add the tracks in their order and then the return tracks in
     /// their order, as frame by frame. The chains of the return tracks and the
-    /// master process the whole block at once. Their volume and pan
+    /// master process the whole block at once, the return tracks in an
+    /// export also on the threads of `pool`. Their volume and pan
     /// automation is read every [`AUTOMATION_STEP`] frames.
-    fn mix_block(&mut self, transports: &[TransportFrame], frames: usize, mix: &mut [(f32, f32)]) {
+    fn mix_block(
+        &mut self,
+        transports: &[TransportFrame],
+        frames: usize,
+        mix: &mut [(f32, f32)],
+        pool: Option<&WorkerPool>,
+    ) {
         let automated = self
             .returns
             .iter()
@@ -2470,11 +2411,7 @@ impl RenderGraph {
             }
         }
         let stopped = transports[..frames].iter().all(|t| !t.playing);
-        for ret in &mut self.returns {
-            let block = &mut ret.block[..frames];
-            let may_sleep = stopped && ret.mods.is_empty();
-            ret.quiet_frames = run_or_sleep(&mut ret.devices, block, may_sleep, ret.quiet_frames);
-        }
+        self.process_returns(pool, frames, stopped, !automated);
         if automated {
             for (frame, transport) in transports.iter().enumerate().take(frames) {
                 if frame > 0 && frame % AUTOMATION_STEP as usize == 0 {
@@ -2491,20 +2428,9 @@ impl RenderGraph {
                 self.master_block[frame] = sum;
             }
         } else {
-            // No automation reads inside the block: each return channel runs
-            // over the whole block, then the sums add the returns in their
+            // No automation reads inside the block: each return channel ran
+            // over the whole block. The sums add the returns in their
             // order for each frame, as above.
-            for ret in &mut self.returns {
-                let block = &mut ret.block[..frames];
-                if ret.compensation.frames() == 0 && !ret.strip.is_moving() {
-                    ret.strip.process_settled(block);
-                } else {
-                    for frame in block {
-                        let (left, right) = ret.compensation.process(frame.0, frame.1);
-                        *frame = ret.strip.process(left, right).1;
-                    }
-                }
-            }
             for (frame, sum) in self.master_block[..frames].iter_mut().enumerate() {
                 for ret in &self.returns {
                     let post = ret.block[frame];

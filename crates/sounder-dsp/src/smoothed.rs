@@ -214,7 +214,8 @@ impl Glide {
     #[inline]
     pub(crate) fn values(self, start: usize) -> impl Fn(usize) -> f32 {
         let step = (self.to - self.from) / PART as f32;
-        move |frame| self.from + step * (start + frame + 1) as f32
+        // The processor changes four `i32` to `f32` at a time, but only one `usize`.
+        move |frame| self.from + step * (start + frame + 1) as i32 as f32
     }
 
     /// Give the values of the frames from `start` frames after the start of the line.

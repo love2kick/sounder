@@ -311,14 +311,20 @@ impl Tank {
         let [from, to] = &tone.loss;
         let mut loss = *to;
         let moves = from != to;
+        let way = |from: &[f32; LINES], to: &[f32; LINES]| -> [f32; LINES] {
+            std::array::from_fn(|i| to[i] - from[i])
+        };
+        let low = way(&from.low, &to.low);
+        let through = way(&from.through, &to.through);
+        let rest = way(&from.rest, &to.rest);
         let (mut lows, mut highs) = (self.lows, self.highs);
         for (n, frame) in frames[..count].iter_mut().enumerate() {
             if moves {
                 let place = (start + n + 1) as f32 / PART as f32;
                 for i in 0..LINES {
-                    loss.low[i] = from.low[i] + (to.low[i] - from.low[i]) * place;
-                    loss.through[i] = from.through[i] + (to.through[i] - from.through[i]) * place;
-                    loss.rest[i] = from.rest[i] + (to.rest[i] - from.rest[i]) * place;
+                    loss.low[i] = from.low[i] + low[i] * place;
+                    loss.through[i] = from.through[i] + through[i] * place;
+                    loss.rest[i] = from.rest[i] + rest[i] * place;
                 }
             }
             for i in 0..LINES {
