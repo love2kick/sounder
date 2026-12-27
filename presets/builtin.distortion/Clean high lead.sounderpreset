@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.distortion",
+    name: "Clean high lead",
+    state: Some("U3BsaXQgMSA9IDIwMApCYW5kIDEgdHlwZSA9IDAKQmFuZCAyIHR5cGUgPSAxCkJhbmQgMiBkcml2ZSA9IDI0CkJhbmQgMiBzaGFwZSA9IDAuMgpCYW5kIDIgbGV2ZWwgPSAtMgpPdmVyc2FtcGxpbmcgPSAxCg=="),
+)

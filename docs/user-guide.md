@@ -4366,7 +4366,7 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Clipper    | Gain (before the clip), ceiling, knee (0 % is a hard clip, 100 % a soft curve), oversampling (2x or 4x), mix. It cuts the peaks of a kick, a drum bus or a master. The panel shows the curve with handles, the peaks that are cut and a clip meter (see [Gate, Limiter and Clipper](#gate-limiter-and-clipper)). |
 | Saturator  | Drive, curve (soft, tape, hard, fold, tube, diode, fuzz or a free one that you draw), tone before and after the curve, DC filter, output, mix (see [Saturator and Redux](#saturator-and-redux)). It runs at twice the sample rate, so it has a latency of 15 frames. Below 100 % mix, the dry part has the same delay as the wet part. |
 | Overdrive  | A band before the drive (low, high), drive, tone, output, mix. Latency 15 frames. The dry part has the same delay as the wet part. |
-| Distortion | Up to 4 bands on a picture. Each band has a type, drive, shape, bias, filter, gate, dynamics, feedback, width, level, pan and mix. Input, output and mix for the device. Latency 15 frames (see [Distortion](#distortion)). For one simple drive, use the Overdrive. |
+| Distortion | Up to 4 bands on a picture. Each band has a type, drive, shape, bias, filter, gate, dynamics, feedback, width, level, pan and mix. Input, output, mix and oversampling (2x or 4x) for the device. Latency 15 frames (see [Distortion](#distortion)). For one simple drive, use the Overdrive. |
 | Redux      | Bits (1 to 16), sample rate (200 Hz to 48 kHz), jitter, high cut before and after the steps, dither, mix (see [Saturator and Redux](#saturator-and-redux)). |
 | Chorus-ensemble | Mode (chorus, ensemble, vibrato), voices (Auto or 1 to 8), shape (sine, triangle), rate, amount, spread of the right side, delay, feedback, width, mix (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
 | Phaser-flanger | Mode (phaser, flanger), stages (2 to 12), center, feedback, shape of the LFO, rate or sync, amount, spread of the right side, mix (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
@@ -5282,6 +5282,7 @@ band is clean, the high band has a soft drive.
 | "Solo" | Hear only the band. Click again to hear all bands. |
 | "Drive", "Dynamics" (first row) | Show the page with the type, the drive and the filter, or the page with the gate, the dynamics, the feedback and the width. A wide large window shows both pages. |
 | "Remove" | Remove the band. Its neighbor takes its range. |
+| "2x", "4x" (first row) | Set the oversampling of all bands. See below. |
 | "Large" | Open the Distortion in a large window. |
 
 While the pointer is on the Distortion, these keys change the selected band:
@@ -5305,6 +5306,23 @@ gives fine steps.
 The bias moves the sound to one side of the curve and adds even harmonics.
 The Distortion keeps the level of a band almost the same when you change the
 drive. The filter of a band comes after its distortion.
+
+A curve makes harmonics. The ones that are too high for the sample rate come
+back as wrong tones (aliasing). The oversampling runs the curves at a higher
+rate and removes most of these tones:
+
+- "2x" is the default. It is enough for low sounds and for a low drive.
+- "4x" helps with high notes and a lot of drive. For a tone of 8 kHz with a
+  drive of 24 dB, the wrong tones are 16 dB to 26 dB lower with most types, and
+  6 dB lower with Slew. Low notes with Soft, Tube or Rectify sound the same with 2x and 4x.
+- "4x" cannot help when a loud, high tone goes into Fold with a very high
+  drive, or when the feedback itself makes new tones.
+- "4x" needs about twice the processor time of "2x". A band with the type
+  Clean needs no more time.
+
+The latency is the same with both: 15 frames. You can change the oversampling
+while the song plays, without a click. Automation and modulators can change it
+too. A project of an older version keeps 2x and sounds the same.
 
 While a solo is on, the number of the band, its range on the picture and the
 button have the color of a solo, and the status bar shows "Solo: band 2 of

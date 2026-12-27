@@ -140,6 +140,8 @@ The documentation uses these terms. Each term has one meaning.
 | Key mapping | A connection from a computer key to a parameter, a scene or a clip slot. |
 | Template   | A project file in the templates folder. A new project starts as a copy of it. |
 | Dither     | Low noise before the rounding to fewer bits. It removes the distortion of quiet signals. |
+| Oversampling | A device calculates at a multiple of the sample rate, for example 2x or 4x. This gives less aliasing. |
+| Aliasing   | Wrong tones: harmonics that are too high for the sample rate come back at other frequencies. |
 | Info view  | The line above the status bar that tells what the control under the pointer does. |
 | Moving lines | The thin lines between the parts of the window that change their color with the music. |
 | Record quantization | The grid for the note starts of a recording.                   |

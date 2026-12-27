@@ -2,7 +2,7 @@
 //! feedback, type, drive, filter, level, width, pan and mix.
 //!
 //! The input goes through a crossover ([`Splits`]). Each band goes through a
-//! curve ([`Curve`]) at twice the sample rate, a DC blocker, a gain that keeps
+//! curve ([`Curve`]) at two or four times the sample rate ([`fourfold`]), a DC blocker, a gain that keeps
 //! the level, a filter, and its width, level and pan. A gate, dynamics and a
 //! feedback ([`dynamics`]) can work before the curve. All paths have a delay of
 //! [`LATENCY`] whole frames: a band without distortion is the band of the
@@ -19,14 +19,16 @@ use super::tone::DC_CUTOFF;
 use super::{OnePole, Ramps, level_db};
 use crate::device::Device;
 use crate::filter::{Svf, SvfCoefficients};
-use crate::oversample::{self, BlockOversampler2x, FrameDelay, PART};
+use crate::oversample::{self, BlockOversampler2x, FrameDelay, PART, Quarters};
 use crate::pan::constant_power_pan;
 use crate::param::{ParamInfo, Unit};
 use crate::smoothed::{Glide, Switch};
 use dynamics::{Dynamics, Feedback, Gate};
+use fourfold::Fourfold;
 
 mod curve;
 mod dynamics;
+mod fourfold;
 
 pub use curve::{Curve, Kind};
 
@@ -58,8 +60,12 @@ const BAND_PARAMS: usize = SOUND_PARAMS + SHAPING_PARAMS;
 /// The index of the first parameter of the second list.
 const SHAPING: usize = SPLIT + MAX_SPLITS + BANDS * SOUND_PARAMS;
 
+/// The parameter index of the oversampling of all bands: 0 is 2x, 1 is 4x.
+/// It does not change the latency.
+pub const OVERSAMPLING: usize = SHAPING + BANDS * SHAPING_PARAMS;
+
 /// The number of parameters.
-const PARAM_COUNT: usize = SHAPING + BANDS * SHAPING_PARAMS;
+const PARAM_COUNT: usize = OVERSAMPLING + 1;
 
 /// The index that selects the band to listen to: 0 for the full sound, 1 to
 /// [`BANDS`] for a band. It is not a parameter of [`PARAMS`]: no project has it.
@@ -84,6 +90,7 @@ const WATCH_SECONDS: f32 = 0.25;
 
 const COUNTS: &[&str] = &["1", "2", "3", "4"];
 const STATES: &[&str] = &["On", "Bypass", "Mute"];
+const RATES: &[&str] = &["2x", "4x"];
 const FILTERS: &[&str] = &["Off", "Low pass", "High pass", "Band pass"];
 
 /// The filter after the curve of a band.
@@ -300,6 +307,7 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = {
     list[SPLIT] = split("Split 1", 150.0);
     list[SPLIT + 1] = split("Split 2", 1_200.0);
     list[SPLIT + 2] = split("Split 3", 5_000.0);
+    list[OVERSAMPLING] = ParamInfo::stepped("Oversampling", RATES, 0).in_group(MAIN);
     let bands = [
         band!(1, Kind::Clean),
         band!(2, Kind::Soft),
@@ -337,6 +345,8 @@ struct Voicing {
 #[derive(Debug, Clone, Copy, Default)]
 struct Chain {
     oversampler: BlockOversampler2x,
+    /// The samples that only the oversampling 4x has. They are old while it is off.
+    quarters: Quarters,
     /// The last output of a curve with a slew limit.
     slewed: f32,
     dc: OnePole,
@@ -346,8 +356,9 @@ struct Chain {
 }
 
 impl Chain {
-    fn is_clear(&self) -> bool {
+    fn is_clear(&self, fourfold: &Fourfold) -> bool {
         self.oversampler.is_clear()
+            && (!fourfold.is_on() || self.quarters.is_clear())
             && crate::silence::is_silent(self.slewed)
             && self.dc.is_clear()
             && self.filter.is_clear()
@@ -357,34 +368,18 @@ impl Chain {
     /// Run the curve on a part. During a change of the curve both curves run.
     #[inline(never)]
     fn distort(&mut self, tone: &Tone, start: usize, part: &mut [f32]) {
-        let [old, new] = tone.curves;
         let slewed = &mut self.slewed;
-        self.oversampler.process(part, |first, second| {
-            if old == new {
-                new.map(first);
-                new.map(second);
-            } else {
-                let place = Glide { from: 0.0, to: 1.0 }.values(start);
-                for samples in [&mut *first, &mut *second] {
-                    let mut before = [0.0; PART];
-                    let before = &mut before[..samples.len()];
-                    before.copy_from_slice(samples);
-                    old.map(before);
-                    new.map(samples);
-                    for (frame, (y, before)) in samples.iter_mut().zip(before).enumerate() {
-                        *y = *before + (*y - *before) * place(frame);
-                    }
-                }
-            }
-            if let Some(step) = tone.slew {
-                for (first, second) in first.iter_mut().zip(second) {
-                    for y in [first, second] {
-                        *slewed += (*y - *slewed).clamp(-step, step);
-                        *y = *slewed;
-                    }
-                }
-            }
-        });
+        if tone.fourfold.is_on() {
+            let quarters = (&mut self.quarters, &tone.fourfold.taps);
+            let share = tone.fourfold.share.values(start);
+            (self.oversampler).process_4x(quarters, part, share, |samples| {
+                tone.bend(slewed, start, samples);
+            });
+        } else {
+            self.oversampler.process(part, |first, second| {
+                tone.bend(slewed, start, [first, second]);
+            });
+        }
         for x in part {
             *x = self.dc.high(*x, tone.dc);
         }
@@ -424,6 +419,8 @@ struct Tone {
     dc: f32,
     /// The part of the distorted signal: under 1 during a change of the type.
     voiced: Glide,
+    /// The state of the oversampling 4x.
+    fourfold: Fourfold,
 }
 
 /// One band.
@@ -478,6 +475,7 @@ impl Band {
                 filter: SvfCoefficients::default(),
                 dc: OnePole::coefficient(DC_CUTOFF, rate),
                 voiced: Glide::at(1.0),
+                fourfold: Fourfold::new(),
             },
             voice: on,
             engaged: on,
@@ -518,6 +516,7 @@ impl Band {
             .any(Switch::is_fading)
             || self.is_active()
                 && (self.wanted(ramps) != self.tone.running
+                    || self.tone.fourfold.is_changing(ramps.get(OVERSAMPLING))
                     || self.gate.is_leaving()
                     || self.feedback.is_gliding())
     }
@@ -563,6 +562,9 @@ impl Band {
             self.chains = [Chain::default(); 2];
         }
         self.tone.plan(ramps, index, (changed, starts), rate);
+        if self.tone.fourfold.plan(ramps.get(OVERSAMPLING), starts) {
+            (self.chains.iter_mut()).for_each(|chain| chain.quarters.reset());
+        }
         if self.is_active() {
             self.shape(ramps, (changed, starts, !was_active, fresh), rate);
         }
@@ -629,10 +631,11 @@ impl Band {
             drive,
             compensation,
             voiced,
+            fourfold,
             ..
         } = &mut self.tone;
         curves[0] = curves[1];
-        for glide in [drive, compensation, voiced] {
+        for glide in [drive, compensation, voiced, &mut fourfold.share] {
             glide.settle();
         }
         let others = [
@@ -779,7 +782,7 @@ impl Band {
     fn is_clear(&self, used: usize) -> bool {
         self.delays[..used].iter().all(FrameDelay::is_clear)
             && (!self.is_active()
-                || self.chains[..used].iter().all(Chain::is_clear)
+                || (self.chains[..used].iter()).all(|c| c.is_clear(&self.tone.fourfold))
                     && (!self.feedback.is_on() || self.feedback.is_clear()))
     }
 
@@ -836,6 +839,41 @@ impl Tone {
         if moved(&[index.cutoff, index.resonance]) {
             let damping = 1.0 / ramps.get(index.resonance);
             self.filter = SvfCoefficients::new(ramps.get(index.cutoff), damping, rate);
+        }
+    }
+
+    /// Change the samples of a part in place, `start` frames after the start of
+    /// the lines. `samples` has the `N` samples of each frame in the order of the time.
+    #[inline(always)]
+    fn bend<const N: usize>(&self, slewed: &mut f32, start: usize, mut samples: [&mut [f32]; N]) {
+        let [old, new] = self.curves;
+        if old == new {
+            for samples in &mut samples {
+                new.map(samples);
+            }
+        } else {
+            let place = Glide { from: 0.0, to: 1.0 }.values(start);
+            for samples in &mut samples {
+                let mut before = [0.0; PART];
+                let before = &mut before[..samples.len()];
+                before.copy_from_slice(samples);
+                old.map(before);
+                new.map(samples);
+                for (frame, (y, before)) in samples.iter_mut().zip(before).enumerate() {
+                    *y = *before + (*y - *before) * place(frame);
+                }
+            }
+        }
+        if let Some(step) = self.slew {
+            // The step is for two samples in each frame.
+            let step = step * (2.0 / N as f32);
+            for frame in 0..samples[0].len() {
+                for samples in &mut samples {
+                    let y = &mut samples[frame];
+                    *slewed += (*y - *slewed).clamp(-step, step);
+                    *y = *slewed;
+                }
+            }
         }
     }
 

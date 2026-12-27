@@ -1429,6 +1429,18 @@ const DISTORTION: &[Preset] = &[
         ],
     ),
     (
+        "Clean high lead",
+        &[
+            ("Split 1", 200.0),
+            ("Band 1 type", 0.0),
+            ("Band 2 type", 1.0),
+            ("Band 2 drive", 24.0),
+            ("Band 2 shape", 0.2),
+            ("Band 2 level", -2.0),
+            ("Oversampling", 1.0),
+        ],
+    ),
+    (
         "Vocal grit",
         &[
             ("Bands", 2.0),

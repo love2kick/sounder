@@ -4,6 +4,7 @@ use super::*;
 use crate::analysis::{has_subnormal, magnitude, rms};
 use crate::param::defaults;
 
+mod oversampling;
 mod shaping;
 
 const RATE: f32 = 48_000.0;
@@ -65,7 +66,7 @@ fn gain_db(device: &mut Distortion, hz: f32) -> f32 {
 
 #[test]
 fn the_parameters_have_their_places() {
-    assert_eq!(PARAMS.len(), 83);
+    assert_eq!(PARAMS.len(), 84);
     let names: Vec<&str> = PARAMS[..7].iter().map(|info| info.name).collect();
     let main = [
         "Input", "Output", "Mix", "Bands", "Split 1", "Split 2", "Split 3",
@@ -252,6 +253,7 @@ fn a_change_while_the_song_plays_has_no_click() {
         ("split", SPLIT, &[60.0, 2_000.0, 100.0]),
         ("cutoff", mid.cutoff, &[60.0, 5_000.0]),
         ("mix", MIX, &[0.0, 1.0]),
+        ("oversampling", OVERSAMPLING, &[1.0, 0.0, 1.0]),
     ];
     let mut start = all(2, Kind::Soft);
     start.extend(BAND.map(|band| (band.drive, 0.0)));

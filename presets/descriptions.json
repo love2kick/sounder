@@ -625,6 +625,14 @@
       "effect"
     ]
   },
+  "builtin.distortion/Clean high lead": {
+    "description": "For high lead notes: a strong soft drive over a clean low end, with 4x oversampling against wrong tones.",
+    "tags": [
+      "distortion",
+      "lead",
+      "bright"
+    ]
+  },
   "builtin.distortion/Drum crunch": {
     "description": "For a drum bus: the kick stays clean, the middle crunches, the cymbals stay soft.",
     "tags": [

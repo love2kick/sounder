@@ -388,6 +388,24 @@ mod tests {
         assert_eq!((params(&c, id), c.history_depth()), (before, depth));
     }
 
+    /// The latency stays, so the engine gets the value and no new graph. A
+    /// device of an older project gets the value that it does not have.
+    #[test]
+    fn the_oversampling_changes_without_a_new_graph() {
+        let (mut c, id) = with_distortion();
+        let device = c.project.device_mut(id).unwrap();
+        device.params.truncate(distortion::OVERSAMPLING);
+        for value in [1.0, 0.0] {
+            c.sent.clear();
+            c.set_device_param(id, distortion::OVERSAMPLING, value)
+                .unwrap();
+            let index = distortion::OVERSAMPLING;
+            let expected = format!("SetDeviceParam({id:?}, {index}, {value:?})");
+            assert_eq!(c.sent, [expected]);
+            assert_eq!(params(&c, id)[index], value);
+        }
+    }
+
     /// The solo stays with its band and ends when the band does not sound any more.
     #[test]
     fn the_solo_follows_its_band_and_ends_with_it() {

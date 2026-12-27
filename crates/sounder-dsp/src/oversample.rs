@@ -3,10 +3,16 @@
 //! A nonlinear part makes harmonics above half the sample rate, and these
 //! come back as aliasing. The oversampler runs the part at twice the sample
 //! rate between two half-band low-pass filters (windowed sinc, [`TAPS`] taps).
+//! A [`BlockOversampler2x`] with [`Quarters`] runs it at four times the rate.
 
 use std::f32::consts::PI;
+use std::ops::Range;
 
 use crate::silence::is_silent;
+
+mod quarters;
+
+pub use quarters::{QuarterTaps, Quarters, SHARE};
 
 /// The number of filter taps. Odd, so the filter has a center tap.
 pub const TAPS: usize = 31;
@@ -75,21 +81,26 @@ fn even_sum(even: &[f32; EVEN], newest: f32, newest_first: &[f32]) -> f32 {
     (sums[0] + sums[1]) + (sums[2] + sums[3])
 }
 
+/// Give the half-band sinc (cutoff at a quarter of the doubled rate) with a Blackman
+/// window at place `i` of the filter, which can be between two taps.
+fn windowed_sinc(i: f32, center: f32) -> f32 {
+    let x = i - center;
+    let sinc = if x == 0.0 {
+        0.5
+    } else {
+        (PI * x * 0.5).sin() / (PI * x)
+    };
+    let w = 2.0 * PI * i / (TAPS - 1) as f32;
+    let window = 0.42 - 0.5 * w.cos() + 0.08 * (2.0 * w).cos();
+    sinc * window
+}
+
 /// Give the taps of the half-band filter: the ones with an even index and the center tap.
 fn half_band_taps() -> ([f32; EVEN], f32) {
     let center = (TAPS / 2) as f32;
     let mut taps = [0.0; TAPS];
     for (i, tap) in taps.iter_mut().enumerate() {
-        let x = i as f32 - center;
-        // A half-band sinc (cutoff at a quarter of the doubled rate) with a Blackman window.
-        let sinc = if x == 0.0 {
-            0.5
-        } else {
-            (PI * x * 0.5).sin() / (PI * x)
-        };
-        let w = 2.0 * PI * i as f32 / (TAPS - 1) as f32;
-        let window = 0.42 - 0.5 * w.cos() + 0.08 * (2.0 * w).cos();
-        *tap = sinc * window;
+        *tap = windowed_sinc(i as f32, center);
     }
     let sum: f32 = taps.iter().sum();
     let mut even = [0.0; EVEN];
@@ -221,22 +232,39 @@ impl BlockOversampler2x {
     ///
     /// Panics if the part has more than [`PART`] frames.
     pub fn process(&mut self, part: &mut [f32], curve: impl FnOnce(&mut [f32], &mut [f32])) {
-        let frames = part.len();
-        let new = PAST..PAST + frames;
-        for (x, sample) in self.input[new.clone()].iter_mut().zip(&*part) {
+        let new = self.up(part);
+        curve(&mut self.first[new.clone()], &mut self.second[new]);
+        self.down(part);
+        self.shift(part.len());
+    }
+
+    /// Put a part in and give the place of its samples at the doubled rate.
+    #[inline(always)]
+    fn up(&mut self, part: &[f32]) -> Range<usize> {
+        let new = PAST..PAST + part.len();
+        for (x, sample) in self.input[new.clone()].iter_mut().zip(part) {
             *x = 2.0 * sample;
         }
-        let first = &mut self.first[new.clone()];
-        even_sums(&self.half, &self.input, first);
-        let second = &mut self.second[new];
+        even_sums(&self.half, &self.input, &mut self.first[new.clone()]);
+        let second = &mut self.second[new.clone()];
         for (y, x) in second.iter_mut().zip(&self.input[PAST - CENTER_DELAY..]) {
             *y = self.center * x;
         }
-        curve(first, second);
+        new
+    }
+
+    /// Give the frames of the samples after the curve.
+    #[inline(always)]
+    fn down(&self, part: &mut [f32]) {
         even_sums(&self.half, &self.first, part);
         for (out, y) in part.iter_mut().zip(&self.second[PAST - CENTER_DELAY - 1..]) {
             *out += self.center * y;
         }
+    }
+
+    /// Keep the end of the histories for the next part.
+    #[inline(always)]
+    fn shift(&mut self, frames: usize) {
         for history in [&mut self.input, &mut self.first, &mut self.second] {
             history.copy_within(frames..frames + PAST, 0);
         }

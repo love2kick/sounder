@@ -11,6 +11,8 @@ use super::pad_editor::panel;
 use super::*;
 use crate::controller::{DeviceChoice, NewTrack};
 
+mod rate;
+
 type Window = Harness<'static, SounderApp>;
 
 /// The names of the pictures for the clicks.
@@ -743,7 +745,9 @@ fn the_page_dynamics_tells_what_is_off() {
 #[test]
 fn the_controls_keep_their_places() {
     let (mut harness, id) = standard();
-    let labels = [PICTURE, CURVE, "Solo", "Remove", "Mute", "Large", "Output"];
+    let labels = [
+        PICTURE, CURVE, "Solo", "Remove", "Mute", "Large", "2x", "4x", "Output",
+    ];
     let places = |h: &Window| labels.map(|label| control(h, label));
     let before = places(&harness);
     for kind in Kind::ALL {
@@ -821,7 +825,7 @@ fn the_panel_fits_a_small_window_in_each_theme() {
         });
         let panel = panel(&harness);
         for label in [
-            PICTURE, CURVE, "Remove", "Solo", "Large", "Dynamics", "Output",
+            PICTURE, CURVE, "Remove", "Solo", "Large", "2x", "4x", "Dynamics", "Output",
         ] {
             let rect = control(&harness, label);
             assert!(

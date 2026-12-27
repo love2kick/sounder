@@ -141,6 +141,7 @@ mod tests {
             let changes = [
                 (distortion::COUNT, 3.0),
                 (distortion::MIX, 0.6),
+                (distortion::OVERSAMPLING, 1.0),
                 (distortion::BAND[1].kind, distortion::Kind::Slew.value()),
                 (distortion::BAND[2].filter, 1.0),
                 (distortion::BAND[2].bias, 0.5),

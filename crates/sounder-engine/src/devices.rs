@@ -1191,6 +1191,9 @@ mod tests {
             compressor::LOOKAHEAD
         ));
         assert!(!param_changes_latency(DeviceKind::Eq, 0));
+        // The 4x of the distortion has the latency of 2x: no new graph.
+        let fourfold = distortion::OVERSAMPLING;
+        assert!(!param_changes_latency(DeviceKind::Distortion, fourfold));
     }
 
     #[test]

@@ -173,6 +173,10 @@ fn distortions(c: &mut Criterion) {
     bench_distortion(c, "4 bands and filters", &filters, false, false);
     bench_distortion(c, "mono 4 bands", &[], true, false);
     bench_distortion(c, "4 bands, drive moves", &[], false, true);
+    let fourfold = (distortion::OVERSAMPLING, 1.0);
+    bench_distortion(c, "1 band 4x", &[one, fourfold], false, false);
+    bench_distortion(c, "4 bands 4x", &[fourfold], false, false);
+    bench_distortion(c, "4 bands 4x, drive moves", &[fourfold], false, true);
     // The functions around the curve, alone and all together.
     let each = |list: &[(Place, f32)]| -> Vec<(usize, f32)> {
         BAND.iter()

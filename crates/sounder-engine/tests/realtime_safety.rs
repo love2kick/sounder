@@ -944,6 +944,7 @@ fn devices_do_not_allocate() {
                 (distortion::SPLIT, 100.0 * i as f32),
                 (distortion::SOLO, (i % 5) as f32),
                 (distortion::WATCH, (i % 5) as f32),
+                (distortion::OVERSAMPLING, (i / 3 % 2) as f32),
             ];
             for band in distortion::BAND {
                 changes.push((band.kind, (i % 10) as f32));

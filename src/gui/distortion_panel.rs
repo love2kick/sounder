@@ -1,6 +1,7 @@
 //! The panel of the distortion: the bands on a picture of the sound.
 //!
-//! The rows: the 4 places for bands with the names of the pages, the picture
+//! The rows: the 4 places for bands with the names of the pages and the switch of the
+//! oversampling ([`rate`]), the picture
 //! with the transfer curve of the selected band next to it, the page, and the
 //! level of the band with the values of the device. The page "Drive" has the
 //! curve and the filter, the page "Dynamics" the gate, the dynamics, the
@@ -29,12 +30,15 @@ use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::info::Hint;
+use super::panel_parts::Parts;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::theme::Palette;
 use super::track_controls::{self, SOLO_COLOR};
 use super::{knob_link, label_font, label_mono, large_view, picture, shape_picture, small_mono};
 use crate::controller::Controller;
 use crate::controller::distortion::split_range;
+
+mod rate;
 
 /// The width of the panel in points.
 pub const WIDTH: f32 = 500.0;
@@ -156,6 +160,7 @@ pub fn show(
         infos,
         response: distortion::Response::new(&values, rate),
         values,
+        parts: Parts::new(controller, device, large, "distortion rate", ""),
         large,
         both,
         scale: match (large, both) {
@@ -203,6 +208,8 @@ struct Panel<'a> {
     response: distortion::Response,
     /// All parameter values.
     values: Vec<f32>,
+    /// The device for the switch of the oversampling.
+    parts: Parts<'a>,
     large: bool,
     /// Tells if both pages of controls show, next to each other.
     both: bool,
@@ -409,18 +416,20 @@ impl Panel<'_> {
                         self.open_page(ui.ctx(), n);
                     }
                 }
-                ui.add_space(8.0);
+                ui.add_space(3.0);
             }
             ui.label(
                 RichText::new("Double-click a band to split it")
                     .weak()
                     .font(label_font(ui.style())),
             );
-            if !self.large {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // After the large button: `rate::show` changes the spacing of the row.
+                if !self.large {
                     large_view::button(ui, self.id);
-                });
-            }
+                }
+                rate::show(ui, &self.parts, actions);
+            });
         });
     }
 

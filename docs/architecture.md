@@ -1019,11 +1019,17 @@ and panics. `assets/macos/Info.plist` declares the file type.
 - The Distortion (`sounder_dsp::effects::distortion`) divides the signal with Linkwitz-Riley filters of
   the 4th order (`effects::crossover`). A band that a split does not touch goes through the all-pass
   filter of this split. Thus the bands and the dry signal have the same phase. A band runs its curve at the
-  double rate (`BlockOversampler2x`: exactly 15 whole frames of delay), its filter, its level and its
+  double rate (`BlockOversampler2x`: exactly 15 whole frames of delay) or at four times the rate, its filter, its level and its
   pan. Dry paths are exact copies (`FrameDelay`). A band that is clean, off or not in use does not run the
   oversampler. Values move in lines of 32 frames, and a change of a type, a filter, a state or the number
   of bands is a cross-fade. The gain that keeps the level comes from the RMS of a sine through the curve.
   `distortion::Response` gives the picture from the same coefficients and curves.
+- The oversampling 4x of the Distortion (`oversample/quarters.rs`, `distortion/fourfold.rs`) adds the two samples between the ones of the
+  double rate. One filter of 61 taps gives all four samples. Its even taps are the half-band filter of 2x, so 4x has the same latency
+  (15 frames) and the same frequency response. The output is the mean of two sums: the one of 2x and the one of the samples in between.
+  A change fills the history of these samples for 32 frames and then moves to the mean in 32 frames. The sound goes on
+  without a gap, the engine gets only the value and no new graph, and automation and modulators can use it.
+  With 2x the added samples do not run. The feedback loop limits its level at the sample rate: 4x does not change this part.
 - `distortion/dynamics.rs` has the gate, the dynamics, the feedback and the width of a band. They are before the
   curve, and only the width is after it. A band with their defaults does not run them. The feedback takes the
   output of the band after the gain that keeps the level, limits it and gives it back after one period
@@ -2292,6 +2298,8 @@ the test program `sounder-plugin-host`.
   pattern of 16 steps), 9 to a `Chord` (velocities, voices 4 and 5, strum), 15 to a `Scale` (own keys, notes outside, shift), 3 to a
   `NoteLength` (unit, time, key up), 9 to a `Velocity` (curve) and 2 to a `Random` (interval, late). `migrate` changes nothing: a device of
   an older file gets the defaults, with the same notes. A version 52 build cannot open a version 53 file.
+- Version 54 (phase 188b) adds the oversampling (2x or 4x) to a `Distortion` after the 83 old values, which keep their index. `migrate`
+  changes nothing: a device of an older file gets the default 2x, with the same samples. A version 53 build cannot open a version 54 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2449,7 +2457,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/modulator_panel.rs`, `modulator_panel/{lfo,follower,steps,random,history}.rs` | The panels of the modulators and the output of the last seconds |
 | `src/gui/lfo_picture.rs` | The picture of an LFO over one cycle: axes, lines of both sides, dots of now, handles. The auto filter uses it too |
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
-| `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy and watch a band |
+| `src/gui/distortion_panel.rs`, `distortion_panel/rate.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands, the transfer curve and the switch of the oversampling, and the functions to split, remove, copy and watch a band |
 | `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
 | `src/gui/reverb_panel.rs` | The panel of the reverb with the pictures of the time and of the frequency |
 | `src/gui/delay_panel.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
@@ -2576,7 +2584,8 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/saturator/shape.rs`, `free_curve.rs` | The curves of the saturator with their fade, and the curve through 8 points |
 | `crates/sounder-dsp/src/effects/tone.rs` | Common tone parts: the tilt and the DC filter of the saturator, the cutoff of the DC filters |
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
-| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs`, `distortion/dynamics.rs` | Distortion with up to 4 bands: the bands, the curves of its 10 types, and the gate, the dynamics, the feedback and the width |
+| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs`, `distortion/dynamics.rs`, `distortion/fourfold.rs` | Distortion with up to 4 bands: the bands, the curves of its 10 types, the gate, the dynamics, the feedback and the width, and the change between 2x and 4x |
+| `crates/sounder-dsp/src/oversample.rs`, `oversample/quarters.rs` | Oversampling 2x, the dry delays next to it, and the samples in between for 4x |
 | `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
 | `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, and the numbers of the pictures |
 | `crates/sounder-dsp/src/effects/echo.rs`, `echo/{full,shape,movement,blur,windows,response}.rs` | Delay: the device with the plain path, the full path, the formulas, the modulation, the diffusion, the reverse windows, and the numbers of the pictures |
