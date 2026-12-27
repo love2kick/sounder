@@ -112,8 +112,9 @@ pub fn module_tabs(ui: &mut Ui, page: &mut usize, groups: &[Vec<(usize, &str)>])
 
 /// Show the signal path of a synth: the `modules` from the left with a line
 /// between them. Module `lit` (the module of the open page) has the accent
-/// color. The path shows only if the row has the room for it.
-pub fn signal_path(ui: &mut Ui, modules: &[&str], lit: Option<usize>) {
+/// color. The path shows only if the row has the room for it, and `room`
+/// points more for a control at the end of the row.
+pub fn signal_path(ui: &mut Ui, modules: &[&str], lit: Option<usize>, room: f32) {
     let font = super::label_font(ui.style());
     let visuals = ui.visuals();
     let (accent, weak) = (visuals.selection.stroke.color, visuals.weak_text_color());
@@ -128,7 +129,7 @@ pub fn signal_path(ui: &mut Ui, modules: &[&str], lit: Option<usize>) {
         .collect();
     const DASH: f32 = 10.0;
     let width: f32 = galleys.iter().map(|g| g.size().x + 2.0 * DASH).sum::<f32>() - DASH;
-    if ui.available_width() < width + 8.0 {
+    if ui.available_width() < width + 8.0 + room {
         return;
     }
     let (rect, _) = ui.allocate_exact_size(vec2(width, 14.0), Sense::hover());

@@ -124,6 +124,15 @@ impl Warp {
         matches!(self, Self::Fm | Self::Am | Self::Rm)
     }
 
+    /// Tell if the warp makes corners inside the cycle that alias on high
+    /// notes: the warps that [`super::warp_over`] runs at twice the rate.
+    pub(crate) fn has_corners(self) -> bool {
+        matches!(
+            self,
+            Self::Pwm | Self::Flip | Self::Mirror | Self::Remap | Self::PhaseDist
+        )
+    }
+
     /// Tell if the warp changes the phase.
     fn moves_phase(self) -> bool {
         matches!(
@@ -314,6 +323,10 @@ pub(crate) struct Warper<'a, T: WaveRead> {
     pub(crate) source: f32,
     /// The phase increment of the source, for the copy choice of the FM.
     pub(crate) source_increment: f32,
+    /// The reads for each frame: 1, or 2 with [`super::warp_over`]. The
+    /// choice of the copy takes the increment of a frame, so the wave has the
+    /// same harmonics in both cases.
+    pub(crate) reads: f32,
 }
 
 impl<T: WaveRead> Warper<'_, T> {
@@ -474,6 +487,7 @@ impl<T: WaveRead> Warper<'_, T> {
                 Warp::Off | Warp::Quantize | Warp::Am | Warp::Rm => {}
             }
         }
+        let increment = increment * self.reads;
         if increment * slope >= 0.5 {
             // Even the fundamental is above half the sample rate.
             return 0.0;
@@ -536,6 +550,7 @@ mod tests {
             remap,
             source: 0.5,
             source_increment: 0.01,
+            reads: 1.0,
         }
     }
 
@@ -643,6 +658,7 @@ mod alias_tests {
             remap: &remap,
             source: 0.0,
             source_increment: 0.0,
+            reads: 1.0,
         };
         let mut worst = f32::NEG_INFINITY;
         // Odd bins: a folded harmonic never falls on a harmonic.

@@ -14,6 +14,7 @@
 //!   WAV file, make it from an audio clip, a factory table, the editor
 //!   window of [`super::wave_editor`], remove it), a 3D view of the frames,
 //!   the cycle with the warps, the table, the position and the two warps.
+//!   The switch of the oversampled warps is after the tabs.
 //! - Filter: the curve of both filters over the spectrum of the synth
 //!   output. The handle moves the cutoff and the resonance of filter 1. A
 //!   filter of the type "Drawn" shows the editor of its response curve. A
@@ -112,6 +113,9 @@ const DRAWN_EDITOR: [f32; 2] = [200.0, 80.0];
 
 /// The height of the 3D view and the cycle of the Wave page in points.
 const VIEW_HEIGHT: f32 = 56.0;
+
+/// The width of the switch of the oversampled warps in the row of the tabs, in points.
+const QUALITY_ROOM: f32 = 150.0;
 
 /// The frames of the 3D view of the Wave page.
 const VIEW_SLICES: usize = 24;
@@ -277,10 +281,14 @@ pub fn show(
                 .map(|group| group.iter().map(|&n| (n, PAGES[n])).collect())
                 .collect();
             synth_ui::module_tabs(ui, &mut page, &groups);
-            synth_ui::signal_path(ui, &SIGNAL_PATH, module_of(page));
+            let room = if page == WAVE_PAGE { QUALITY_ROOM } else { 0.0 };
+            synth_ui::signal_path(ui, &SIGNAL_PATH, module_of(page), room);
             if let Some(kit) = rail.filter(|_| narrow) {
                 ui.separator();
                 source_rail::sources_button(ui, kit, actions);
+            }
+            if page == WAVE_PAGE {
+                panel.warp_quality(ui, actions);
             }
         });
         match page {
@@ -444,6 +452,17 @@ where
                 });
             }
         });
+    }
+
+    /// Show the switch of the oversampled warps, for all oscillators, in one
+    /// row at the end of the tabs.
+    fn warp_quality(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.separator();
+        ui.label(RichText::new("Warp quality").small());
+        let knobs = self.knobs.bare();
+        if let Some(response) = knobs.control(ui, s2::WARP_OVERSAMPLE, "", actions) {
+            response.hint("2x: PWM, Flip, Mirror, Remap and Phase dist run at twice the rate, so high notes have much less aliasing. These oscillators need about twice the processor time. The next note takes the change.");
+        }
     }
 
     /// Show the name `name` of oscillator `osc` and its user table with the
@@ -1101,7 +1120,7 @@ fn page_of(index: usize) -> Option<usize> {
         s2::VOICE_MODE..=s2::TRANSPOSE | s2::OVERSAMPLE..=s2::VOLUME | s2::MACRO1..s2::SLOT_ON1 => {
             Some(7)
         }
-        s2::OSC_WARPS..s2::UNISON_CURVE => Some(WAVE_PAGE),
+        s2::OSC_WARPS..s2::UNISON_CURVE | s2::WARP_OVERSAMPLE => Some(WAVE_PAGE),
         s2::INSERT1..s2::FX_SLOT1 => Some(ROUTE_PAGE),
         _ => fx_of(index).map(|_| FX_PAGE),
     }

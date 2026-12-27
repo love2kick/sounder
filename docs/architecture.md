@@ -1243,7 +1243,7 @@ and panics. `assets/macos/Info.plist` declares the file type.
   input of a track (MIDI input, computer keyboard, pad clicks). The clip
   notes go past it. The controller keeps one repeat track and sets it on
   each new graph.
-- The synth (`sounder_dsp::synth2`, `InstrumentKind::Synth2`) has 222
+- The synth (`sounder_dsp::synth2`, `InstrumentKind::Synth2`) has 267
   parameters in a fixed index order (constants in the module). The classic
   synth (`sounder_dsp::synth`, `InstrumentKind::Synth`) stays for old
   projects: `crates/sounder-engine/tests/classic_synth.rs` renders a version
@@ -1262,6 +1262,19 @@ and panics. `assets/macos/Info.plist` declares the file type.
   slots) in the UI thread. The scope and the spectrum of the filter page come
   from the instrument scope queue (`Command::SetInstrumentScope`,
   `EngineHandle::read_instrument_scope`): one track at a time, lock-free.
+- Oversampled warps (`synth2::warp_over`, parameter "Warp oversample"): the warps
+  with corners (`Warp::has_corners`: PWM, Flip, Mirror, Remap, Phase dist) read
+  the wave two times for each frame, and a half-band filter of 55 taps takes
+  away the upper octave. The filter runs on the mono, left and right sums of
+  the unison copies, not on each copy. The oscillators of such a voice run 13
+  frames ahead, and their outputs come from a history: the voice has no
+  latency, and the oscillators, the sub, the hard sync and the FM keep their
+  phases. A note start reads the first 13 frames at once (27 frames in a voice that
+  still sounds). `SynthVoice::over` keeps the mode of the note. The wave reads the
+  same band-limited copy as without the switch, so the sound has the same
+  harmonics. The histories are in `VoiceMore`, made with the synth (about 4 kB
+  for each voice). A phase link from the noise, a filter, the ring modulation or an
+  insert into an oscillator is 13 frames later than without the switch.
 - The shared filters are in `sounder_dsp::filter`: `Svf`, `StackedSvf` (12
   and 24 dB, also the filter of Supernova), `Ladder` and `Formant`, and in
   `filter::more` `Diode`, `SallenKey`, `Phaser`, `Comb` and `Drawn`. The

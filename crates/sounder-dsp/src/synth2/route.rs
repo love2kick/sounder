@@ -467,6 +467,21 @@ impl VoiceState<'_> {
         sum
     }
 
+    /// Give the links that modulate the phase of oscillator `osc`: the index
+    /// of the source node, the gain, and the output of the node in the frame before.
+    pub fn phase_links(
+        &self,
+        view: &RouteView<'_>,
+        osc: usize,
+    ) -> impl Iterator<Item = (usize, f32, f32)> {
+        let (start, end) = view.schedule.phase[osc];
+        (usize::from(start)..usize::from(end)).map(|i| {
+            let from = usize::from(view.schedule.links[i].from);
+            let out = self.voice.outs[from];
+            (from, view.gains[i], 0.5 * (out[0] + out[1]))
+        })
+    }
+
     /// Run the steps of the schedule for one frame. The sources must be in
     /// `outs` already. Give the output node.
     pub fn run(

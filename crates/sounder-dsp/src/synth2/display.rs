@@ -87,6 +87,7 @@ fn picture_warp<T: WaveRead>(
         remap,
         source: 0.0,
         source_increment: 0.0,
+        reads: 1.0,
     };
     warper.sample(t, PICTURE_INCREMENT, amounts)
 }

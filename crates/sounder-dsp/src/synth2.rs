@@ -49,6 +49,8 @@
 //! The "Oversample" option runs the filters two steps for each sample, with
 //! the input interpolated: this keeps a high resonance and the drive clean
 //! and adds no latency.
+//! The "Warp oversample" option runs the warps with corners at twice the
+//! rate (see [`warp_over`]).
 //!
 //! The user tables and the remap curves are a [`WavePatch`] (see
 //! [`Synth2::with_patch`]): the synth gets them when it is made, outside the
@@ -464,8 +466,12 @@ pub const FX_FILTER_RESONANCE: usize = FX_FILTER_ON + 3;
 /// Parameter index: the mix of the filter effect from 0 to 1.
 pub const FX_FILTER_MIX: usize = FX_FILTER_ON + 4;
 
+/// Parameter index: the oversampling of the warps with corners (off or 2x,
+/// see [`warp_over`]). A note takes the value at its start.
+pub const WARP_OVERSAMPLE: usize = FX_FILTER_MIX + 1;
+
 /// The number of parameters.
-pub const PARAM_COUNT: usize = FX_FILTER_MIX + 1;
+pub const PARAM_COUNT: usize = WARP_OVERSAMPLE + 1;
 
 /// The waves of an oscillator.
 pub const WAVES: &[&str] = &["Saw", "Pulse", "Triangle", "Sine", "Table"];
@@ -634,7 +640,7 @@ pub fn source_name(source: Source) -> &'static str {
 /// amounts, the warp spread, the noise pitch and the amount, frequency,
 /// feedback and mix of the inserts.
 pub fn is_mod_target(index: usize) -> bool {
-    let insert = (INSERT1..PARAM_COUNT).contains(&index)
+    let insert = (INSERT1..WARP_OVERSAMPLE).contains(&index)
         && matches!(
             (index - INSERT1) % INSERT_PARAMS,
             INSERT_AMOUNT | INSERT_FREQ | INSERT_FEEDBACK | INSERT_MIX
@@ -1129,6 +1135,8 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     ParamInfo::log("FX filter cutoff", 20.0, 20_000.0, 2_000.0, Unit::Hertz).in_group("Effects"),
     part("FX filter resonance", 0.2, "Effects"),
     part("FX filter mix", 1.0, "Effects"),
+    // The quality of the warps (phase 188).
+    ParamInfo::stepped("Warp oversample", &["Off", "2x"], 0).in_group("Output"),
 ];
 
 /// The wave of an oscillator.
@@ -1212,6 +1220,8 @@ struct VoiceMore {
     inserts: [InsertFrame; INSERTS],
     /// The modulation of the [`FX_TARGETS`] in the last control block.
     fx_mods: [f32; FX_TARGETS.len()],
+    /// The oversampling of the warps with corners.
+    warp_over: WarpOver,
 }
 
 /// The phase 106 parts of a voice for one filter step: the state of the
@@ -1401,6 +1411,11 @@ struct SynthVoice {
     noise_place: f32,
     /// Tells if the next frame clears the comb lines and the route state: a new note.
     fresh_route: bool,
+    /// Tells if the note runs its oscillators through [`warp_over`]. It is
+    /// here and not in [`VoiceMore`]: the voice loop reads it for each frame.
+    over: bool,
+    /// The value of `over` for the note that starts.
+    over_next: bool,
 }
 
 impl SynthVoice {
@@ -1681,6 +1696,8 @@ struct Frame<'a> {
     remaps: &'a [Remap; OSCILLATORS],
     /// The loops of the noise oscillator.
     noise_tables: &'static NoiseTables,
+    /// The half-band filter of the oversampled warps.
+    warp_taps: &'a Taps,
     /// The schedule, the link gains and the drawn responses of the voice route.
     route: RouteView<'a>,
     /// Tells if a filter is a comb filter: a new note clears its lines.
@@ -1778,6 +1795,8 @@ pub struct Synth2 {
     /// The key of the [`WavePatch`]: 0 without one.
     waves_key: u64,
     noise_tables: &'static NoiseTables,
+    /// The half-band filter of the oversampled warps.
+    warp_taps: Taps,
     /// The voice route.
     route: VoiceRoute,
     /// The delay lines of the comb filters: for each voice, each filter and each side.
@@ -1875,6 +1894,8 @@ impl Synth2 {
             warp_noise: Noise::new(1),
             noise_place: 0.0,
             fresh_route: false,
+            over: false,
+            over_next: false,
         };
         let mut voices = [voice; VOICES];
         for (index, voice) in voices.iter_mut().enumerate() {
@@ -1942,6 +1963,7 @@ impl Synth2 {
             remaps: waves.remaps.each_ref().map(|points| Remap::new(points)),
             waves_key: waves.key(),
             noise_tables: noise::tables(),
+            warp_taps: warp_over::taps(),
             route: VoiceRoute::new(route, VOICES, sample_rate),
             // The oversampling can come on at any time: the lines fit twice the rate.
             filter_lines: vec![0.0; VOICES * 4 * comb_line_length(2.0 * sample_rate)]
@@ -2022,6 +2044,12 @@ impl Synth2 {
         let glide_time = p(GLIDE_TIME);
         let retrigger = [p(LFO1 + LFO_MODE) == 0.0, p(LFO2 + LFO_MODE) == 0.0];
         let phase_random = p(UNISON_PHASE);
+        let over = p(WARP_OVERSAMPLE) > 0.0
+            && (0..OSCILLATORS).any(|osc| {
+                [WARP1_MODE, WARP2_MODE]
+                    .iter()
+                    .any(|m| Warp::from_step(p(warp_param(osc, *m))).has_corners())
+            });
         let rate = self.sample_rate;
         let voice = &mut self.voices[index];
         let note = f32::from(voice.state.note);
@@ -2036,6 +2064,7 @@ impl Synth2 {
         voice.mod_env.gate_on();
         voice.kit.start(&self.kit);
         voice.fresh = true;
+        voice.over_next = over;
         for (lfo, retrigger) in voice.lfos.iter_mut().zip(retrigger) {
             if retrigger {
                 lfo.reset(0.0);
@@ -2358,6 +2387,8 @@ struct OscWarp {
     source: usize,
     /// Tells if a warp has an amount above 0: then the oscillator runs through the warps.
     on: bool,
+    /// Tells if a warp with corners changes a copy of the oscillator.
+    corners: bool,
 }
 
 impl OscWarp {
@@ -2438,7 +2469,8 @@ impl SynthVoice {
         more: &mut VoiceMore,
         mut route: Option<VoiceState<'_>>,
     ) -> (f32, f32) {
-        if self.fresh_route {
+        let reset = self.fresh_route;
+        if reset {
             self.fresh_route = false;
             more.filters = Default::default();
             if frame.comb_filters {
@@ -2488,7 +2520,22 @@ impl SynthVoice {
         if ctl.sync {
             *wrapped = [None; MAX_UNISON];
         }
-        for (osc, o) in ctl.oscs.iter().enumerate() {
+        let over = self.over || self.over_next;
+        let mut over_sub = 0.0;
+        let over = over && {
+            let links = route.as_ref().filter(|_| ROUTE);
+            let input = OverInput { frame, links, fm };
+            let out = self.next_over(&input, &mut more.warp_over, wrapped, reset);
+            if let Some(out) = &out {
+                (left, right) = (out.left, out.right);
+                (osc1_mono, osc2_mono) = (out.monos[0], out.monos[1]);
+                sides_out = out.sides;
+                over_sub = out.sub;
+            }
+            out.is_some()
+        };
+        let ctl = &self.block;
+        for (osc, o) in ctl.oscs.iter().enumerate().filter(|_| !over) {
             if !o.needed {
                 continue;
             }
@@ -2564,22 +2611,19 @@ impl SynthVoice {
                 osc2_mono = mono;
             }
         }
-        self.last_mono = monos;
+        if !over {
+            self.last_mono = monos;
+        }
+        let ctl = &self.block;
         let ring_out = ring * osc1_mono * osc2_mono;
         let mut center = ring_out;
         let (mut sub_out, mut noise_out) = (0.0, 0.0);
         if ctl.sub > 0.0 {
-            let increment = ctl.osc1_increment * ctl.sub_ratio;
-            let t = self.sub_phase;
-            let basic = TableRef::Builtin(&frame.tables[0]);
-            let value = match base[SUB_WAVE] as usize {
-                0 => approx::sin_cycles(t),
-                1 => Wave::Pulse.sample(t, increment, 0.0, basic),
-                2 => Wave::Triangle.sample(t, increment, 0.0, basic),
-                _ => Wave::Saw.sample(t, increment, 0.0, basic),
+            sub_out = if over {
+                over_sub
+            } else {
+                next_sub(&mut self.sub_phase, ctl, frame)
             };
-            self.sub_phase = (t + increment).fract();
-            sub_out = value * ctl.sub;
             center += sub_out;
         }
         if ctl.noise > 0.0 {
@@ -3117,6 +3161,7 @@ fn run_warped<T: WaveRead>(
         remap: settings.remap,
         source: settings.source,
         source_increment: settings.source_increment,
+        reads: 1.0,
     };
     let (amounts, spread) = (settings.amounts, settings.spread);
     run_copies_with_mod(
@@ -3135,6 +3180,22 @@ fn run_warped<T: WaveRead>(
             warper.sample(t, increment, amounts)
         },
     )
+}
+
+/// Give the next sample of the sub oscillator with its level and move its phase.
+#[inline(always)]
+fn next_sub(phase: &mut f32, ctl: &VoiceControl, frame: &Frame<'_>) -> f32 {
+    let increment = ctl.osc1_increment * ctl.sub_ratio;
+    let t = *phase;
+    let basic = TableRef::Builtin(&frame.tables[0]);
+    let value = match frame.base[SUB_WAVE] as usize {
+        0 => approx::sin_cycles(t),
+        1 => Wave::Pulse.sample(t, increment, 0.0, basic),
+        2 => Wave::Triangle.sample(t, increment, 0.0, basic),
+        _ => Wave::Saw.sample(t, increment, 0.0, basic),
+    };
+    *phase = (t + increment).fract();
+    value * ctl.sub
 }
 
 /// Give the next sample of a noise loop at `place` and move the place by `step` samples.
@@ -3159,15 +3220,21 @@ fn osc_warp(osc: usize, frame: &Frame<'_>, v: &Values<'_>) -> OscWarp {
         return OscWarp::default();
     }
     let amounts = [WARP1_AMOUNT, WARP2_AMOUNT].map(|offset| v.get(warp_param(osc, offset)));
+    let on = plan
+        .warps
+        .iter()
+        .zip(amounts)
+        .any(|(mode, amount)| *mode != Warp::Off && amount > 0.0);
+    // The spread can give a copy an amount when the knob is at 0.
+    let corners = plan.warps.iter().zip(amounts).any(|(mode, amount)| {
+        mode.has_corners() && (amount > 0.0 || v.get(UNISON_WARP_SPREAD) > 0.0)
+    });
     OscWarp {
         modes: plan.warps,
         amounts,
         source: plan.source,
-        on: plan
-            .warps
-            .iter()
-            .zip(amounts)
-            .any(|(mode, amount)| *mode != Warp::Off && amount > 0.0),
+        on,
+        corners: on && corners,
     }
 }
 
@@ -3480,6 +3547,7 @@ impl Instrument for Synth2 {
             banks: &self.banks,
             remaps: &self.remaps,
             noise_tables: self.noise_tables,
+            warp_taps: &self.warp_taps,
             route,
             comb_filters,
             fx_mods: self.fx_modulated,
@@ -3694,6 +3762,7 @@ pub mod insert;
 pub mod noise;
 pub mod route;
 pub mod warp;
+pub mod warp_over;
 pub use display::{
     Modulation, filter_response_db, filter_response_db_with, free_slot, lfo_cycle_hz, lfo_value,
     modulations, target_step, wave_cycle, wave_cycle_with,
@@ -3702,6 +3771,7 @@ use insert::{InsertFrame, InsertKind, InsertValues};
 use noise::NoiseTables;
 use route::{RouteData, RouteView, VoiceRoute, VoiceState};
 use warp::{Remap, TableRef, Warp, Warper, WaveRead};
+use warp_over::{OverInput, Taps, WarpOver};
 
 #[cfg(test)]
 mod tests;

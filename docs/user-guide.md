@@ -2904,7 +2904,7 @@ knobs, so it shows the full name ("Supersaw", "Osc 1 and 2").
 | Page   | What it shows |
 |--------|---------------|
 | Osc    | The three oscillators side by side. The picture shows one cycle of the wave with its warps. While the synth sounds, a thin line behind it shows one period of the output. Drag left or right on it to change the shape (the pulse width or the table position). |
-| Wave   | For each oscillator: the user table ("Import…", "Clip", "Factory", "Edit…", "✕"), the 3D view of the frames, the cycle with the warps, the table, the position (shape) and the two warps (see "Wavetables and warps" below). |
+| Wave   | For each oscillator: the user table ("Import…", "Clip", "Factory", "Edit…", "✕"), the 3D view of the frames, the cycle with the warps, the table, the position (shape) and the two warps (see "Wavetables and warps" below). "Warp quality" after the tabs sets the oversampling of the warps. |
 | Mix    | The mixer (sync, FM, ring, sub, noise) and the unison. |
 | Filter | The curve of both filters with the spectrum of the synth output behind it. Drag the handle left and right for the cutoff of filter 1, up and down for its resonance. The curve shows the settings without the envelope and the modulation. While a note sounds, a thin line shows the curve that the filter envelope of the newest voice moves the filters to. A filter with the type "Drawn" shows the editor of its response next to the curve (see "The voice route and the insert effects" below). |
 | Route  | The voice route as a graph: the blocks of a voice, the links between them with their levels, and the knobs of the selected block (see "The Route page" below). |
@@ -2942,7 +2942,7 @@ The parameter groups of the synth:
 | Matrix     | 16 slots: a source, a target and an amount (-100 % to 100 % of the target range). |
 | Voice      | Mode (poly, mono, legato), glide (off, always, legato) and glide time, polyphony (1 to 32 voices), bend range, transpose. |
 | Effects    | The effect chain: hyper/dimension, distortion (the older drive with the modes soft, tube, hard, fold and crush), flanger, phaser, chorus, delay (synced or free), compressor, reverb, EQ and filter, each with an on switch. "FX chain 1" to "FX chain 10" set the order. |
-| Output     | Oversample (the filters run two steps for each sample: a cleaner high resonance and drive), volume. |
+| Output     | Oversample (the filters run two steps for each sample: a cleaner high resonance and drive), volume, warp oversample (on the page "Wave": see "Wavetables and warps" below). |
 | Macros     | Macro 1 to 8: matrix sources. Map a rack macro or a MIDI controller to them. |
 
 Matrix sources: amp env, filter env, mod env, LFO 1, LFO 2, velocity, key,
@@ -3413,7 +3413,13 @@ for the fast parts of the wave. Steps and corners of a warp get a correction
 (BLEP and BLAMP). Sync, Bend, Asym, FM, AM, RM, the spectral warps and
 Formant stay under -90 dB up to 3.4 kHz. PWM, Flip, Mirror, Remap and Phase
 dist keep some aliasing on high notes of a bright table (about -40 dB at 2 to
-3 kHz, under -65 dB at 60 Hz). Quantize makes aliasing on purpose. Many
+3 kHz, under -65 dB at 60 Hz). For these five warps, set "Warp quality" on
+the page "Wave" to "2x" (the parameter "Warp oversample"). The aliasing is then 20 to 35 dB
+lower. The pitch, the phase and the level stay the same, and the synth has no
+more latency. A warped oscillator needs about twice the processor time. A sound
+without these warps needs no more time. A note keeps the setting of its start:
+the next note takes a change. The switch is off in a new sound and in older
+projects. Quantize makes aliasing on purpose. Many
 warped unison copies need much processor time: a warped copy costs about
 ten times a saw copy.
 
