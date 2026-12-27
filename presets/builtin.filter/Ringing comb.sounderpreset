@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filter",
+    name: "Ringing comb",
+    state: Some("VHlwZSA9IDQKQ3V0b2ZmID0gMjIwClJlc29uYW5jZSA9IDAuOApNaXggPSAwLjYK"),
+)

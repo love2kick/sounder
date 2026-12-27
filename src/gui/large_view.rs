@@ -12,8 +12,8 @@ use sounder_engine::{DeviceId, DeviceKind};
 use super::actions::Action;
 use super::info::Hint;
 use super::{
-    compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel, level_panel,
-    multiband_panel, redux_panel, reverb_panel, saturator_panel,
+    compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel, filter_panel,
+    level_panel, multiband_panel, redux_panel, reverb_panel, saturator_panel,
 };
 use crate::controller::Controller;
 
@@ -33,6 +33,8 @@ fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
         }
         DeviceKind::Saturator => ([900.0, 480.0], [saturator_panel::WIDTH + 10.0, 320.0]),
         DeviceKind::Redux => ([900.0, 480.0], [redux_panel::WIDTH + 10.0, 320.0]),
+        DeviceKind::Filter => ([900.0, 420.0], [filter_panel::WIDTH + 10.0, 300.0]),
+        DeviceKind::AutoFilter => ([1000.0, 440.0], [filter_panel::AUTO_WIDTH + 10.0, 300.0]),
         DeviceKind::Multiband => ([900.0, 480.0], [multiband_panel::WIDTH + 10.0, 360.0]),
         DeviceKind::Delay => ([900.0, 520.0], [delay_panel::WIDTH + 10.0, 360.0]),
         DeviceKind::Reverb => ([900.0, 520.0], [reverb_panel::WIDTH + 10.0, 360.0]),
@@ -167,6 +169,9 @@ pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
                     saturator_panel::show(ui, controller, device, true, actions);
                 }
                 DeviceKind::Redux => redux_panel::show(ui, controller, device, true, actions),
+                DeviceKind::Filter | DeviceKind::AutoFilter => {
+                    filter_panel::show(ui, controller, device, true, actions);
+                }
                 DeviceKind::Multiband => {
                     multiband_panel::show(ui, controller, device, true, actions);
                 }

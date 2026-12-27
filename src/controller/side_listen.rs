@@ -130,6 +130,8 @@ mod tests {
             DeviceKind::Clipper,
             DeviceKind::Saturator,
             DeviceKind::Redux,
+            DeviceKind::Filter,
+            DeviceKind::AutoFilter,
         ] {
             let (mut c, id) = with(kind);
             let infos = sounder_engine::device_params(kind);

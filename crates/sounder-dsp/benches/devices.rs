@@ -350,7 +350,7 @@ fn devices(c: &mut Criterion) {
 
     // The effects of phase 31, each with its default values. Beat repeat
     // runs with a playing transport, so it records and repeats.
-    let new_effects: [(&str, Box<dyn Device>); 23] = [
+    let new_effects: [(&str, Box<dyn Device>); 25] = [
         (
             "limiter",
             Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
@@ -413,6 +413,20 @@ fn devices(c: &mut Criterion) {
             "auto filter",
             Box::new(AutoFilter::new(RATE, &defaults(&auto_filter::PARAMS))),
         ),
+        ("auto filter with all functions", {
+            let mut params = defaults(&auto_filter::PARAMS);
+            params[auto_filter::SLOPE] = 1.0;
+            params[auto_filter::DRIVE] = 12.0;
+            params[auto_filter::ENV_AMOUNT] = 2.0;
+            params[auto_filter::PHASE] = 90.0;
+            Box::new(AutoFilter::new(RATE, &params))
+        }),
+        ("filter with vowels and drive", {
+            let mut params = defaults(&filter::PARAMS);
+            params[filter::TYPE] = 6.0;
+            params[filter::DRIVE] = 12.0;
+            Box::new(FilterEffect::new(RATE, &params))
+        }),
         (
             "auto pan",
             Box::new(AutoPan::new(RATE, &defaults(&auto_pan::PARAMS))),

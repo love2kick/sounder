@@ -1200,6 +1200,47 @@ async fn an_agent_sets_the_tone_of_a_saturator_and_a_redux() {
     client.cancel().await.unwrap();
 }
 
+/// An agent sets the new types, the slope and the drive of the two filters by their names and
+/// with the texts of the values.
+#[tokio::test]
+async fn an_agent_sets_the_type_and_the_slope_of_the_filters() {
+    let home = home("filters");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let notes = notes(&[(48, 0.0, 4.0)]);
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes });
+    ok(&client, "notes_write", clip).await;
+    let loudness = async || {
+        let render = ok(&client, "render", json!({ "range": "1-1" })).await;
+        let level = &render["files"][0]["analysis"]["loudness_lufs"];
+        level.as_f64().unwrap_or_else(|| panic!("{render}"))
+    };
+    for key in ["effect:filter", "effect:autofilter"] {
+        let add = json!({ "key": key, "track": track });
+        let added = ok(&client, "device_add", add).await;
+        let device = added["new_devices"][0]["device"].clone();
+        for changes in [
+            &[("Cutoff", "300 Hz"), ("Slope", "24 dB"), ("Drive", "12 dB")][..],
+            &[("Type", "Vowel"), ("Resonance", "50 %")],
+        ] {
+            let before = loudness().await;
+            for (name, value) in changes {
+                let params = ok(&client, "params_read", json!({ "device": device })).await;
+                let items = params.as_array().unwrap();
+                let item = items.iter().find(|item| item["name"] == json!(name));
+                let index = item.unwrap_or_else(|| panic!("no {name}"))["param"].to_string();
+                let set = json!({ "device": device, "param": index, "value": value });
+                ok(&client, "param_set", set).await;
+            }
+            let after = loudness().await;
+            assert!((after - before).abs() > 0.5, "{key}: {before} {after}");
+        }
+    }
+    client.cancel().await.unwrap();
+}
+
 /// An agent sets the compression up of a band by the names of its parameters: a
 /// quiet bass note gets louder.
 #[tokio::test]

@@ -13,11 +13,15 @@ type Window = Harness<'static, SounderApp>;
 /// A window with two MIDI tracks. The first one has a filter, and the device panel
 /// shows it.
 fn filter_window() -> (Window, DeviceId) {
+    window_with(DeviceKind::Filter)
+}
+
+fn window_with(kind: DeviceKind) -> (Window, DeviceId) {
     let (mut harness, [track, _]) = midi_window();
     let channel = ChannelTarget::Track(track);
-    let filter = DeviceChoice::Builtin(DeviceKind::Filter);
+    let choice = DeviceChoice::Builtin(kind);
     let id = controller_mut(&mut harness)
-        .insert_device(channel, None, &filter)
+        .insert_device(channel, None, &choice)
         .unwrap();
     harness.state_mut().devices.show_channel(channel);
     harness.state_mut().devices.select_device(channel, id);
@@ -194,8 +198,8 @@ fn the_general_tab_has_the_switch() {
 
 #[test]
 fn a_menu_of_steps_moves_by_one_step() {
-    let (mut harness, id) = filter_window();
-    let infos = sounder_engine::device_params(DeviceKind::Filter);
+    let (mut harness, id) = window_with(DeviceKind::AutoPan);
+    let infos = sounder_engine::device_params(DeviceKind::AutoPan);
     let index = infos.iter().position(|i| i.steps.len() > 2).unwrap();
     let value = |h: &Window| controller(h).project().device(id).unwrap().params[index];
     let start = value(&harness);

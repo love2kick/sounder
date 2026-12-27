@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autofilter",
+    name: "Wobble",
+    state: Some("U2xvcGUgPSAxCkN1dG9mZiA9IDUwMApSZXNvbmFuY2UgPSAwLjUKTEZPIGFtb3VudCA9IDIuNQpTeW5jID0gNgpEcml2ZSA9IDEwCg=="),
+)

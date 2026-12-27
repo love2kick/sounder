@@ -351,7 +351,8 @@ pub struct DeviceModel {
     pub patch: Option<Box<sounder_patch::Patch>>,
     /// Tells if the frequencies of an EQ keep their ranges of the versions 1
     /// to 31, or the curve of a saturator its four steps of the versions 1 to
-    /// 42. `migrate` sets it for a device whose parameter a modulator, a
+    /// 42, or the type of a filter and of an auto filter its four steps of the
+    /// versions 1 to 43. `migrate` sets it for a device whose parameter a modulator, a
     /// MIDI controller or a computer key moves: all move a value as a part of its range.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub old_ranges: bool,

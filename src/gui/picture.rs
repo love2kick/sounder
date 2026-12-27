@@ -82,6 +82,42 @@ pub fn handle(
     }
 }
 
+/// The place of the handle of a filter on a picture of the frequencies: the cutoff from left to
+/// right, the resonance from bottom to top.
+pub struct FilterSpot;
+
+impl FilterSpot {
+    /// The places of the resonance 0 and 1 as parts of the height.
+    const SPAN: (f32, f32) = (0.12, 0.88);
+
+    /// Give the place for a cutoff in Hz and a resonance from 0 to 1.
+    pub fn place(axes: &FrequencyAxes, (cutoff, resonance): (f32, f32)) -> Pos2 {
+        let part = Self::SPAN.0 + (Self::SPAN.1 - Self::SPAN.0) * resonance;
+        pos2(
+            axes.x(cutoff),
+            axes.rect.bottom() - axes.rect.height() * part,
+        )
+    }
+
+    /// Give the cutoff and the resonance at `place`, without the limits of the resonance. A drag
+    /// along one axis keeps the other one of the `values` to the last digit.
+    pub fn values(axes: &FrequencyAxes, values: (f32, f32), place: Pos2) -> (f32, f32) {
+        let at = Self::place(axes, values);
+        let cutoff = if (place.x - at.x).abs() < 0.01 {
+            values.0
+        } else {
+            axes.hz(place.x)
+        };
+        let resonance = if (place.y - at.y).abs() < 0.01 {
+            values.1
+        } else {
+            let part = (axes.rect.bottom() - place.y) / axes.rect.height();
+            (part - Self::SPAN.0) / (Self::SPAN.1 - Self::SPAN.0)
+        };
+        (cutoff, resonance)
+    }
+}
+
 /// The state of a line between two bands in this frame.
 pub struct SplitLine {
     /// The input of the line.

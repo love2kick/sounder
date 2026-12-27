@@ -728,6 +728,41 @@ const FILTER: &[Preset] = &[
         &[("Type", 2.0), ("Cutoff", 1_500.0), ("Resonance", 0.5)],
     ),
     ("Resonant sweep", &[("Cutoff", 1_000.0), ("Resonance", 0.8)]),
+    (
+        "Steep low-pass",
+        &[("Slope", 1.0), ("Cutoff", 900.0), ("Resonance", 0.3)],
+    ),
+    (
+        "Dirty low-pass",
+        &[
+            ("Slope", 1.0),
+            ("Cutoff", 1_200.0),
+            ("Resonance", 0.5),
+            ("Drive", 14.0),
+        ],
+    ),
+    (
+        "Ringing comb",
+        &[
+            ("Type", 4.0),
+            ("Cutoff", 220.0),
+            ("Resonance", 0.8),
+            ("Mix", 0.6),
+        ],
+    ),
+    (
+        "Hollow comb",
+        &[("Type", 5.0), ("Cutoff", 330.0), ("Resonance", 0.5)],
+    ),
+    (
+        "Vowel O",
+        &[
+            ("Type", 6.0),
+            ("Cutoff", 3_557.0),
+            ("Resonance", 0.4),
+            ("Drive", 6.0),
+        ],
+    ),
 ];
 
 /// The presets of the utility.
@@ -1401,6 +1436,52 @@ const AUTO_FILTER: &[Preset] = &[
     (
         "Gated eighths",
         &[("Shape", 4.0), ("Sync", 6.0), ("LFO amount", 2.5)],
+    ),
+    (
+        "Wobble",
+        &[
+            ("Slope", 1.0),
+            ("Cutoff", 500.0),
+            ("Resonance", 0.5),
+            ("LFO amount", 2.5),
+            ("Sync", 6.0),
+            ("Drive", 10.0),
+        ],
+    ),
+    (
+        "Talking wah",
+        &[
+            ("Type", 6.0),
+            ("Cutoff", 100.0),
+            ("Resonance", 0.5),
+            ("LFO amount", 0.0),
+            ("Env amount", 4.0),
+            ("Env release", 0.3),
+            ("Drive", 8.0),
+        ],
+    ),
+    (
+        "Wide comb",
+        &[
+            ("Type", 4.0),
+            ("Cutoff", 300.0),
+            ("Resonance", 0.6),
+            ("LFO amount", 1.0),
+            ("Sync", 2.0),
+            ("Phase", 90.0),
+            ("Mix", 0.5),
+        ],
+    ),
+    (
+        "Random steps",
+        &[
+            ("Slope", 1.0),
+            ("Cutoff", 900.0),
+            ("Resonance", 0.6),
+            ("LFO amount", 2.0),
+            ("Shape", 5.0),
+            ("Sync", 8.0),
+        ],
     ),
 ];
 
@@ -2256,12 +2337,14 @@ fn the_distortion_presets_keep_the_level() {
     }
 }
 
-/// Each preset of the compressors, the gate, the saturator and the redux gives a finite
-/// sound under +6 dB for a noise at -6 dB. The older ones have no value of the phases 169 to 172.
+/// Each preset of the compressors, the gate, the saturator, the redux and the filters gives a finite
+/// sound under +6 dB for a noise at -6 dB. The older ones have no value of the phases 169 to 173.
 #[test]
 fn the_dynamics_and_drive_presets_keep_the_level() {
     use sounder_dsp::Device;
-    use sounder_dsp::effects::{compressor, gate, glue, multiband, redux, saturator};
+    use sounder_dsp::effects::{
+        auto_filter, compressor, filter, gate, glue, multiband, redux, saturator,
+    };
     let check = |list: &[Preset],
                  infos: &[sounder_dsp::ParamInfo],
                  (old_presets, old_values): (usize, usize),
@@ -2272,7 +2355,10 @@ fn the_dynamics_and_drive_presets_keep_the_level() {
                 let index = infos.iter().position(|info| info.name == *param);
                 values[index.unwrap()] = *value;
             }
-            let is_new = (old_values..infos.len()).any(|i| values[i] != infos[i].default);
+            // The combs and the vowel of the filters are steps after the old ones.
+            let has_new_type = infos[0].name == "Type" && values[0] > 3.0;
+            let is_new =
+                has_new_type || (old_values..infos.len()).any(|i| values[i] != infos[i].default);
             assert_eq!(n >= old_presets, is_new, "{name}");
             let mut device = make(&values);
             let (mut peak, mut seed) = (0.0_f32, 1_u32);
@@ -2303,5 +2389,11 @@ fn the_dynamics_and_drive_presets_keep_the_level() {
     });
     check(REDUX, &redux::PARAMS, (4, 4), &|values| {
         Box::new(sounder_dsp::Redux::new(48_000.0, values))
+    });
+    check(FILTER, &filter::PARAMS, (5, 4), &|values| {
+        Box::new(sounder_dsp::FilterEffect::new(48_000.0, values))
+    });
+    check(AUTO_FILTER, &auto_filter::PARAMS, (4, 12), &|values| {
+        Box::new(sounder_dsp::AutoFilter::new(48_000.0, values))
     });
 }

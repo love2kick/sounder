@@ -587,7 +587,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Convolution => {
             "Reverb from an impulse file or a factory space: cut, fade, stretch, shelves, ducking"
         }
-        DeviceKind::Filter => "Low-pass, high-pass, band-pass or notch filter",
+        DeviceKind::Filter => {
+            "Low-pass, high-pass, band-pass and notch with 12 or 24 dB, combs and vowels, with drive"
+        }
         DeviceKind::Utility => "Gain, pan and stereo width",
         DeviceKind::Limiter => {
             "Keeps the peaks below a ceiling, with lookahead and the loudness of its output"
@@ -611,7 +613,9 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::Redux => {
             "Bit depth and sample rate reduction with a picture of the steps, two cuts and dither"
         }
-        DeviceKind::AutoFilter => "A filter that an LFO and the input level move",
+        DeviceKind::AutoFilter => {
+            "A filter that an LFO and the input level move, with the movement on a picture"
+        }
         DeviceKind::AutoPan => "Moves the sound between the sides, or a tremolo",
         DeviceKind::Chorus => "Chorus, ensemble and vibrato",
         DeviceKind::Phaser => "Phaser and flanger with tempo sync",

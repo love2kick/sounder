@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autofilter",
+    name: "Talking wah",
+    state: Some("VHlwZSA9IDYKQ3V0b2ZmID0gMTAwClJlc29uYW5jZSA9IDAuNQpMRk8gYW1vdW50ID0gMApFbnYgYW1vdW50ID0gNApFbnYgcmVsZWFzZSA9IDAuMwpEcml2ZSA9IDgK"),
+)

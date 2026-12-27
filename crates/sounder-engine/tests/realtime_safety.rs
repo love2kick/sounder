@@ -784,7 +784,13 @@ fn devices_do_not_allocate() {
     let equalizer = device_of(DeviceKind::Eq);
     let distortion = device_of(DeviceKind::Distortion);
     let space = device_of(DeviceKind::Reverb);
-    let drives = [DeviceKind::Saturator, DeviceKind::Redux].map(|kind| (kind, device_of(kind)));
+    let moved = [
+        DeviceKind::Saturator,
+        DeviceKind::Redux,
+        DeviceKind::Filter,
+        DeviceKind::AutoFilter,
+    ]
+    .map(|kind| (kind, device_of(kind)));
     let mut verb = defaults(&reverb::PARAMS);
     verb[reverb::MIX] = 1.0;
     let delay = project
@@ -896,8 +902,9 @@ fn devices_do_not_allocate() {
                     .send(Command::SetDeviceParam(delay, index, value))
                     .unwrap();
             }
-            // The curves, the points and the cuts of the saturator and the redux.
-            for (kind, device) in drives {
+            // The curves, the points and the cuts of the saturator and the redux, and the types,
+            // the slope and the drive of the filters.
+            for (kind, device) in moved {
                 for (index, info) in device_params(kind).iter().enumerate() {
                     let value = match info.steps.len() {
                         0 => info.from_normalized((i % (index + 3)) as f32 / (index + 2) as f32),

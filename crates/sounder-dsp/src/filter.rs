@@ -12,8 +12,10 @@ use std::f32::consts::PI;
 use crate::approx;
 use crate::silence::is_silent;
 
+mod blend;
 pub mod kind;
 mod more;
+pub(crate) use blend::{Gliding, near};
 pub use kind::{FILTER_TYPES, FilterKind, FilterUnit};
 pub use more::{
     Comb, CombCoefficients, DRAWN_BANDS, DRAWN_RANGE_DB, Diode, DiodeCoefficients, Drawn,
@@ -133,6 +135,13 @@ impl SvfCoefficients {
     pub fn fast(cutoff: f32, k: f32, sample_rate: f32) -> Self {
         let cutoff = cutoff.clamp(10.0, sample_rate * MAX_CUTOFF_RATIO);
         Self::from_g(approx::tan_pi(cutoff / sample_rate), k)
+    }
+
+    /// Make the coefficients of a stage with the damping `k` and of a stage
+    /// without resonance at the same cutoff in Hz: a filter with 24 dB/octave.
+    pub(crate) fn pair(cutoff: f32, k: f32, sample_rate: f32) -> [Self; 2] {
+        let g = warped_cutoff(cutoff, sample_rate);
+        [Self::from_g(g, k), Self::from_g(g, 2.0)]
     }
 
     /// Give the gains of the low-pass, band-pass and high-pass outputs as power
@@ -369,6 +378,11 @@ impl Formant {
         self.bands = [Svf::new(); FORMANTS];
     }
 
+    /// Tell if the state is silence (see [`Svf::is_clear`]).
+    pub(crate) fn is_clear(&self) -> bool {
+        self.bands.iter().all(Svf::is_clear)
+    }
+
     /// Filter one sample with the coefficients `c`. A voice makes them once
     /// for each control block.
     pub fn process_with(&mut self, input: f32, c: &FormantCoefficients) -> f32 {
@@ -416,7 +430,7 @@ impl FormantCoefficients {
 }
 
 /// A complex number for the response curves: real and imaginary part.
-type Complex = (f64, f64);
+pub(crate) type Complex = (f64, f64);
 
 fn mul(a: Complex, b: Complex) -> Complex {
     (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
@@ -465,12 +479,25 @@ impl StackedSvf {
         resonance: f32,
         rate: f32,
     ) -> f32 {
+        level_db(Self::response(tap, steep, hz, cutoff, resonance, rate))
+    }
+
+    /// Give the complex response at `hz`. The arguments are as for [`Self::response_db`].
+    pub(crate) fn response(
+        tap: SvfTap,
+        steep: bool,
+        hz: f32,
+        cutoff: f32,
+        resonance: f32,
+        rate: f32,
+    ) -> Complex {
         let w = warped(hz, cutoff, rate);
-        let mut h = svf_response(tap, w, f64::from(damping(resonance)));
+        let h = svf_response(tap, w, f64::from(damping(resonance)));
         if steep {
-            h = mul(h, svf_response(tap, w, 2.0));
+            mul(h, svf_response(tap, w, 2.0))
+        } else {
+            h
         }
-        level_db(h)
     }
 }
 
@@ -520,6 +547,12 @@ impl Formant {
     /// Give the gain in dB like [`Formant::response_db`] with the formant
     /// frequencies times `shift`.
     pub fn response_db_shifted(hz: f32, vowel: f32, resonance: f32, shift: f32, rate: f32) -> f32 {
+        level_db(Self::response(hz, vowel, resonance, shift, rate))
+    }
+
+    /// Give the complex response at `hz`. The arguments are as for
+    /// [`Formant::response_db_shifted`].
+    pub(crate) fn response(hz: f32, vowel: f32, resonance: f32, shift: f32, rate: f32) -> Complex {
         let position = vowel.clamp(0.0, 1.0) * (VOWELS.len() - 1) as f32;
         let index = (position as usize).min(VOWELS.len() - 2);
         let t = position - index as f32;
@@ -531,7 +564,7 @@ impl Formant {
             let h = svf_response(SvfTap::Band, warped(hz, frequency, rate), f64::from(k));
             sum = (sum.0 + h.0 * level, sum.1 + h.1 * level);
         }
-        level_db(sum)
+        sum
     }
 }
 

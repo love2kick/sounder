@@ -4,15 +4,21 @@
 //! "Phase" shifts the LFO of the right side, so the filter can move in
 //! stereo. The envelope follower reads the louder side of the input. The
 //! LFO and the envelope add their amounts in octaves to the cutoff. The
-//! filter coefficients change every [`UPDATE_FRAMES`] frames.
+//! filter gets a new cutoff every [`STEP_FRAMES`] frames.
+//!
+//! The types, the slope and the drive are the ones of the [filter](super::filter): both use the
+//! module `filter_core`. With the default values it has the samples of the auto filter
+//! before project version 44.
 
 use std::f32::consts::LN_2;
 
-use super::{Ramps, mix, time_coefficient};
+use super::filter_core::{self, FilterCore, STEP_FRAMES, Shape};
+use super::{Ramps, level_db, mix, time_coefficient};
 use crate::device::Device;
-use crate::filter::{Svf, SvfCoefficients, damping};
+use crate::filter::{SvfCoefficients, damping};
 use crate::lfo::{Lfo, LfoShape, SYNC_NAMES, sync_beats};
 use crate::param::{ParamInfo, Unit};
+use crate::trace::{FilterMove, TracePoint};
 use crate::transport::TransportInfo;
 
 /// The parameter index of the filter type.
@@ -40,60 +46,91 @@ pub const ENV_RELEASE: usize = 10;
 /// The parameter index of the dry and wet mix.
 pub const MIX: usize = 11;
 
-/// The number of frames between two updates of the filter coefficients.
-const UPDATE_FRAMES: u32 = 8;
+/// The parameter index of the slope.
+pub const SLOPE: usize = 12;
+/// The parameter index of the drive.
+pub const DRIVE: usize = 13;
+
+const COUNT: usize = 14;
+
+const fn params(kind: ParamInfo) -> [ParamInfo; COUNT] {
+    [
+        kind,
+        ParamInfo::log("Cutoff", 20.0, 20_000.0, 1_000.0, Unit::Hertz),
+        ParamInfo::linear("Resonance", 0.0, 1.0, 0.3, Unit::Percent),
+        ParamInfo::linear("LFO amount", 0.0, 4.0, 1.0, Unit::Octaves),
+        ParamInfo::stepped("Shape", &LfoShape::NAMES, 0),
+        ParamInfo::log("Rate", 0.01, 20.0, 1.0, Unit::Hertz),
+        ParamInfo::stepped("Sync", &SYNC_NAMES, 0),
+        ParamInfo::linear("Phase", 0.0, 360.0, 0.0, Unit::Suffix("°")),
+        ParamInfo::linear("Env amount", -4.0, 4.0, 0.0, Unit::Octaves),
+        ParamInfo::log("Env attack", 0.001, 0.5, 0.01, Unit::Seconds),
+        ParamInfo::log("Env release", 0.01, 2.0, 0.2, Unit::Seconds),
+        ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
+        filter_core::SLOPE_PARAM,
+        filter_core::DRIVE_PARAM,
+    ]
+}
 
 /// The parameters of the auto filter.
-pub static PARAMS: [ParamInfo; 12] = [
-    ParamInfo::stepped("Type", &["Low-pass", "High-pass", "Band-pass", "Notch"], 0),
-    ParamInfo::log("Cutoff", 20.0, 20_000.0, 1_000.0, Unit::Hertz),
-    ParamInfo::linear("Resonance", 0.0, 1.0, 0.3, Unit::Percent),
-    ParamInfo::linear("LFO amount", 0.0, 4.0, 1.0, Unit::Octaves),
-    ParamInfo::stepped("Shape", &LfoShape::NAMES, 0),
-    ParamInfo::log("Rate", 0.01, 20.0, 1.0, Unit::Hertz),
-    ParamInfo::stepped("Sync", &SYNC_NAMES, 0),
-    ParamInfo::linear("Phase", 0.0, 360.0, 0.0, Unit::Suffix("°")),
-    ParamInfo::linear("Env amount", -4.0, 4.0, 0.0, Unit::Octaves),
-    ParamInfo::log("Env attack", 0.001, 0.5, 0.01, Unit::Seconds),
-    ParamInfo::log("Env release", 0.01, 2.0, 0.2, Unit::Seconds),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),
-];
+pub static PARAMS: [ParamInfo; COUNT] = params(filter_core::type_param(true));
+
+/// The parameters of an auto filter of an older project whose type a modulator,
+/// a MIDI controller or a key moves (see [`super::filter::OLD_RANGE_PARAMS`]).
+pub static OLD_RANGE_PARAMS: [ParamInfo; COUNT] = params(filter_core::type_param(false));
 
 /// The auto filter.
 #[derive(Debug, Clone)]
 pub struct AutoFilter {
     rate: f32,
-    ramps: Ramps<12>,
-    filters: [Svf; 2],
-    coefficients: [SvfCoefficients; 2],
+    ramps: Ramps<COUNT>,
+    core: FilterCore,
+    /// The coefficients of the four old filters at the last cutoff.
+    exact: [SvfCoefficients; 2],
+    /// Tells if one of the old filters played in the last frame.
+    was_exact: bool,
     lfo: Lfo,
     transport: TransportInfo,
     envelope: f32,
     attack: f32,
     release: f32,
-    /// The frames until the next coefficient update.
+    /// The frames until the next cutoff.
     countdown: u32,
-    /// The cutoff of the left side at the last coefficient update, in Hz.
-    current_cutoff: f32,
+    /// The state at the last cutoff.
+    now: FilterMove,
+    is_traced: bool,
 }
 
 impl AutoFilter {
     /// Make an auto filter for a sample rate in Hz with the parameter values `params`.
     pub fn new(rate: f32, params: &[f32]) -> Self {
+        let ramps = Ramps::new(&PARAMS, params, rate);
+        let kind = filter_core::kind(ramps.get(TYPE), ramps.get(SLOPE));
         let mut device = Self {
             rate,
-            ramps: Ramps::new(&PARAMS, params, rate),
-            filters: [Svf::new(); 2],
-            coefficients: [SvfCoefficients::new(1_000.0, 1.0, rate); 2],
+            core: FilterCore::new(kind, ramps.get(DRIVE), rate),
+            ramps,
+            exact: [SvfCoefficients::default(); 2],
+            was_exact: false,
             lfo: Lfo::new(0.0, 11),
             transport: TransportInfo::default(),
             envelope: 0.0,
             attack: 0.0,
             release: 0.0,
             countdown: 0,
-            current_cutoff: f32::NAN,
+            now: FilterMove {
+                cutoff: [f32::NAN; 2],
+                ..FilterMove::NONE
+            },
+            is_traced: false,
         };
         device.update_times();
+        let offset = device.ramps.get(PHASE) / 360.0;
+        let shape = LfoShape::from_step(device.ramps.get(SHAPE));
+        let resonance = device.ramps.get(RESONANCE);
+        let values = [0.0, offset]
+            .map(|phase| (device.cutoff(device.lfo.value_at(shape, phase)), resonance));
+        device.core.start(&values);
         device
     }
 
@@ -108,21 +145,76 @@ impl AutoFilter {
             lfo * self.ramps.get(LFO_AMOUNT) + self.envelope.min(1.0) * self.ramps.get(ENV_AMOUNT);
         self.ramps.get(CUTOFF) * (octaves * LN_2).exp()
     }
+
+    /// Give the filter the cutoffs of now.
+    fn update(&mut self, shape: LfoShape) {
+        let offset = self.ramps.get(PHASE) / 360.0;
+        let left = self.lfo.value_at(shape, 0.0);
+        let left = (left, self.cutoff(left));
+        let right = if offset == 0.0 {
+            left
+        } else {
+            let lfo = self.lfo.value_at(shape, offset);
+            (lfo, self.cutoff(lfo))
+        };
+        self.now.lfo = [left.0, right.0];
+        self.now.cutoff = [left.1, right.1];
+        let resonance = self.ramps.get(RESONANCE);
+        let values = self.now.cutoff.map(|cutoff| (cutoff, resonance));
+        if self.core.must_change() {
+            self.core.change(&values);
+        }
+        if self.core.is_exact() {
+            let k = damping(resonance);
+            let c = SvfCoefficients::new(left.1, k, self.rate);
+            self.exact = [c; 2];
+            if right.1 != left.1 {
+                self.exact[1] = SvfCoefficients::new(right.1, k, self.rate);
+            }
+        } else {
+            self.core.aim(&values);
+        }
+    }
+}
+
+/// Give the values of the curve of an auto filter with the values `params`, at the
+/// cutoff without a movement.
+pub fn shape(params: &[f32]) -> Shape {
+    Shape::of(&PARAMS, params, [TYPE, SLOPE, CUTOFF, RESONANCE, MIX])
 }
 
 impl Device for AutoFilter {
     fn display_value(&self) -> f32 {
-        self.current_cutoff
+        self.now.cutoff[0]
+    }
+
+    fn has_echo(&self) -> bool {
+        self.core.has_echo()
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
-        if self.ramps.set(index, value) && matches!(index, ENV_ATTACK | ENV_RELEASE) {
-            self.update_times();
+        if !self.ramps.set(index, value) {
+            return;
+        }
+        match index {
+            ENV_ATTACK | ENV_RELEASE => self.update_times(),
+            TYPE | SLOPE => {
+                let kind = filter_core::kind(self.ramps.get(TYPE), self.ramps.get(SLOPE));
+                // Automation of older projects keeps its samples: its types jump.
+                let is_old = !self.core.is_driven();
+                self.core.want(kind, is_old);
+            }
+            _ => {}
         }
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
-        self.ramps.advance();
+        let mut is_driven = false;
+        self.ramps
+            .advance_each(|index, _| is_driven |= index == DRIVE);
+        if is_driven {
+            self.core.set_drive(self.ramps.get(DRIVE));
+        }
         let level = left.abs().max(right.abs());
         let coefficient = if level > self.envelope {
             self.attack
@@ -131,140 +223,56 @@ impl Device for AutoFilter {
         };
         self.envelope = level + coefficient * (self.envelope - level);
 
-        let shape = LfoShape::from_step(self.ramps.get(SHAPE));
-        if self.countdown == 0 {
-            self.countdown = UPDATE_FRAMES;
-            let offset = self.ramps.get(PHASE) / 360.0;
-            let k = damping(self.ramps.get(RESONANCE));
-            for (side, phase) in [0.0, offset].into_iter().enumerate() {
-                let cutoff = self.cutoff(self.lfo.value_at(shape, phase));
-                if side == 0 {
-                    self.current_cutoff = cutoff;
-                }
-                self.coefficients[side] = SvfCoefficients::new(cutoff, k, self.rate);
-            }
+        // Another filter needs its coefficients at once.
+        let is_exact = self.core.is_exact();
+        if self.core.must_change() || is_exact != self.was_exact {
+            self.countdown = 0;
         }
+        if self.countdown == 0 {
+            self.countdown = STEP_FRAMES;
+            self.update(LfoShape::from_step(self.ramps.get(SHAPE)));
+        }
+        self.was_exact = self.core.is_exact();
         self.countdown -= 1;
         let sync = sync_beats(self.ramps.get(SYNC));
-        self.lfo.next_value(
-            shape,
-            self.ramps.get(RATE),
-            sync,
-            &self.transport,
-            self.rate,
-        );
+        self.lfo
+            .advance(self.ramps.get(RATE), sync, &self.transport, self.rate);
         self.transport = self.transport.advanced(1);
 
-        let kind = self.ramps.get(TYPE) as usize;
-        let mut wet = [left, right];
-        for (side, sample) in wet.iter_mut().enumerate() {
-            let out = self.filters[side].process_with(*sample, &self.coefficients[side]);
-            *sample = match kind {
-                0 => out.low,
-                1 => out.high,
-                2 => out.band,
-                _ => out.low + out.high,
-            };
-        }
-        mix((left, right), (wet[0], wet[1]), self.ramps.get(MIX))
+        let wet = if self.was_exact {
+            self.core.process_exact(left, right, &self.exact)
+        } else {
+            self.core.process(left, right)
+        };
+        mix((left, right), wet, self.ramps.get(MIX))
     }
 
     fn set_transport(&mut self, transport: &TransportInfo) {
         self.transport = *transport;
     }
 
+    fn set_traced(&mut self, on: bool) {
+        self.is_traced = on;
+    }
+
+    fn take_trace(&mut self, seconds: f32) -> Option<TracePoint> {
+        self.is_traced.then(|| TracePoint {
+            seconds,
+            level: level_db(self.envelope),
+            filter: FilterMove {
+                phase: self.lfo.phase(),
+                envelope: self.envelope.min(1.0),
+                ..self.now
+            },
+            ..TracePoint::SILENCE
+        })
+    }
+
     fn reset(&mut self) {
-        self.filters = [Svf::new(); 2];
+        self.core.reset();
         self.envelope = 0.0;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::analysis::{has_subnormal, rms};
-    use crate::param::defaults;
-
-    const RATE_HZ: f32 = 48_000.0;
-
-    fn run(changes: &[(usize, f32)], hz: f32, amplitude: f32, frames: usize) -> Vec<f32> {
-        let mut params = defaults(&PARAMS);
-        for (index, value) in changes {
-            params[*index] = *value;
-        }
-        let mut device = AutoFilter::new(RATE_HZ, &params);
-        (0..frames)
-            .map(|n| {
-                let x = amplitude * (std::f32::consts::TAU * hz * n as f32 / RATE_HZ).sin();
-                device.process(x, x).0
-            })
-            .collect()
-    }
-
-    #[test]
-    fn low_pass_without_modulation_cuts_high_frequencies() {
-        let fixed = [(LFO_AMOUNT, 0.0), (RESONANCE, 0.0)];
-        let high = rms(&run(&fixed, 8_000.0, 0.5, 9_600)[4_800..]);
-        let low = rms(&run(&fixed, 200.0, 0.5, 9_600)[4_800..]);
-        assert!(high < low * 0.05, "{high} {low}");
-    }
-
-    #[test]
-    fn display_value_follows_the_lfo() {
-        let mut params = defaults(&PARAMS);
-        params[LFO_AMOUNT] = 2.0;
-        params[RATE] = 2.0;
-        let mut device = AutoFilter::new(RATE_HZ, &params);
-        assert!(device.display_value().is_nan());
-        let mut seen = Vec::new();
-        for frame in 0..RATE_HZ as usize {
-            device.process(0.0, 0.0);
-            if frame % 2_400 == 0 {
-                seen.push(device.display_value());
-            }
-        }
-        let low = seen.iter().copied().fold(f32::MAX, f32::min);
-        let high = seen.iter().copied().fold(0.0, f32::max);
-        // Two octaves around the base cutoff: the value moves far up and down.
-        assert!(high > 2.0 * low, "{low} {high}");
-    }
-
-    #[test]
-    fn envelope_opens_the_filter_on_a_loud_signal() {
-        let base = [(LFO_AMOUNT, 0.0), (CUTOFF, 200.0)];
-        let closed = rms(&run(&base, 3_000.0, 0.8, 9_600)[4_800..]);
-        let open = rms(&run(&[base[0], base[1], (ENV_AMOUNT, 4.0)], 3_000.0, 0.8, 9_600)[4_800..]);
-        assert!(open > closed * 4.0, "{open} {closed}");
-    }
-
-    #[test]
-    fn synced_lfo_follows_the_transport() {
-        // 1 bar at 120 BPM is 2 s. A square LFO of 4 octaves around 1 kHz
-        // switches the cutoff between 62 Hz and 16 kHz each second.
-        let mut params = defaults(&PARAMS);
-        params[SHAPE] = 4.0;
-        params[SYNC] = 3.0;
-        params[LFO_AMOUNT] = 4.0;
-        let mut device = AutoFilter::new(RATE_HZ, &params);
-        device.set_transport(&TransportInfo {
-            playing: true,
-            tempo: 120.0,
-            beats_per_frame: 2.0 / RATE_HZ as f64,
-            ..TransportInfo::default()
-        });
-        let out: Vec<f32> = (0..192_000)
-            .map(|n| {
-                let x = 0.5 * (std::f32::consts::TAU * 5_000.0 * n as f32 / RATE_HZ).sin();
-                device.process(x, x).0
-            })
-            .collect();
-        let open = rms(&out[4_800..43_200]);
-        let closed = rms(&out[52_800..91_200]);
-        let open_again = rms(&out[100_800..139_200]);
-        assert!(
-            open > closed * 10.0 && open_again > closed * 10.0,
-            "{open} {closed}"
-        );
-        assert!(!has_subnormal(&out));
-    }
-}
+mod tests;

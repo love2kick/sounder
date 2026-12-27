@@ -738,6 +738,11 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Filter or an Auto filter)",
+        "Cutoff, resonance, drive and the slope (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Multiband dynamics)",
         "Band, its threshold, its gain and its solo (Shift: fine steps)",
     ),

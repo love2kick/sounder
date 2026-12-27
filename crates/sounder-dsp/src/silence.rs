@@ -174,6 +174,19 @@ mod tests {
         check("filter", || {
             Box::new(filter::FilterEffect::new(RATE, &with(&filter::PARAMS, &[])))
         });
+        for (name, kind) in [("steep filter", 0.0), ("comb filter", 4.0), ("vowels", 6.0)] {
+            check(name, || {
+                let changes = [
+                    (filter::TYPE, kind),
+                    (filter::SLOPE, 1.0),
+                    (filter::DRIVE, 12.0),
+                ];
+                Box::new(filter::FilterEffect::new(
+                    RATE,
+                    &with(&filter::PARAMS, &changes),
+                ))
+            });
+        }
         check("compressor", || {
             let changes = [
                 (compressor::THRESHOLD, -30.0),

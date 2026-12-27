@@ -86,6 +86,9 @@ The documentation uses these terms. Each term has one meaning.
 | Bypass     | The state of a device that is off: the signal goes around it.           |
 | Lookahead  | The delay of the compressor audio, so the gain falls before a peak arrives. |
 | Transfer curve | The output level of a device for each input level. |
+| Slope      | How much a filter lowers the sound for each octave from the cutoff, in dB/octave. |
+| Comb filter | A filter with peaks at the harmonics of its cutoff. |
+| Vowel filter | A filter with the peaks of a voice: the cutoff selects the vowel. |
 | Free curve | The transfer curve of a saturator that you draw with points. |
 | Tilt       | A tone control that lifts the high sound and lowers the low sound by the same value, or the other way round. |
 | DC filter  | A filter that removes a constant offset from a sound. |

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filter",
+    name: "Hollow comb",
+    state: Some("VHlwZSA9IDUKQ3V0b2ZmID0gMzMwClJlc29uYW5jZSA9IDAuNQo="),
+)

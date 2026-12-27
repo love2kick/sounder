@@ -20,6 +20,7 @@ pub mod echo;
 pub mod ensemble;
 pub mod eq;
 pub mod filter;
+mod filter_core;
 pub mod filter_delay;
 pub mod gain_curve;
 pub mod gate;

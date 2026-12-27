@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autofilter",
+    name: "Wide comb",
+    state: Some("VHlwZSA9IDQKQ3V0b2ZmID0gMzAwClJlc29uYW5jZSA9IDAuNgpMRk8gYW1vdW50ID0gMQpTeW5jID0gMgpQaGFzZSA9IDkwCk1peCA9IDAuNQo="),
+)

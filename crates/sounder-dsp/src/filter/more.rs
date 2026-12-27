@@ -329,12 +329,12 @@ pub struct Comb {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CombCoefficients {
     /// The delay in samples.
-    delay: f32,
-    feedback: f32,
+    pub(super) delay: f32,
+    pub(super) feedback: f32,
     /// The coefficient of the low pass in the loop (1: no damping).
-    damp: f32,
+    pub(super) damp: f32,
     /// The gain of the output: a strong feedback has a high peak.
-    gain: f32,
+    pub(super) gain: f32,
 }
 
 impl CombCoefficients {
@@ -374,19 +374,27 @@ impl Comb {
 impl CombCoefficients {
     /// Give the gain in dB of the comb filter at `hz`.
     pub fn response_db(&self, hz: f32, rate: f32) -> f32 {
+        level_db(self.response(hz, rate))
+    }
+
+    /// Give the complex response of the comb filter at `hz`.
+    pub(crate) fn response(&self, hz: f32, rate: f32) -> Complex {
         let w = std::f64::consts::TAU * f64::from(hz) / f64::from(rate);
-        let delay = (w * f64::from(self.delay)).sin_cos();
         let one = w.sin_cos();
+        // The line reads between two samples (see `read_line`): the high sound gets weaker.
+        let delay = f64::from(self.delay).max(1.0);
+        let (whole, t) = (delay.floor(), delay.fract());
+        let phase = (w * whole).sin_cos();
+        let read = mul((phase.1, -phase.0), (1.0 - t + t * one.1, -t * one.0));
         // The low pass of the loop: c / (1 - (1 - c) z^-1).
         let c = f64::from(self.damp);
         let damp = div((c, 0.0), (1.0 - (1.0 - c) * one.1, (1.0 - c) * one.0));
-        let loop_gain = mul(damp, (delay.1, -delay.0));
+        let loop_gain = mul(damp, read);
         let g = f64::from(self.feedback);
-        let h = div(
+        div(
             (f64::from(self.gain), 0.0),
             (1.0 - g * loop_gain.0, -g * loop_gain.1),
-        );
-        level_db(h)
+        )
     }
 }
 

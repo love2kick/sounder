@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filter",
+    name: "Vowel O",
+    state: Some("VHlwZSA9IDYKQ3V0b2ZmID0gMzU1NwpSZXNvbmFuY2UgPSAwLjQKRHJpdmUgPSA2Cg=="),
+)

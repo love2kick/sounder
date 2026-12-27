@@ -869,6 +869,13 @@ and panics. `assets/macos/Info.plist` declares the file type.
 - The saturator and the redux (phase 172) take their old formulas while the new functions are off. The saturator goes frame by frame, with one loop for each curve while the tone and the DC filter are off:
   the block form of the oversampler does not give the same bits. A new curve or a moved point fades in 10 ms (`saturator::shape::Shaper`), so
   the engine calculates the free curve at most once in this time. `saturator::Transfer` is the curve for the pictures.
+- The filter and the auto filter (phase 173) share `effects::filter_core`: the types, the slope, the drive (`SoftDrive`, a clip
+  with an antiderivative, so it needs no oversampling and has no latency) and the fade of 10 ms from the old filter to a new one. The old types with 12 dB and
+  no drive take the old formulas with the same samples. For this reason the auto filter changes these types without a fade.
+- The coefficients of the other types move from one step of 8 frames to the next one frame by frame (`filter::Gliding`), so a fast
+  LFO makes no steps in the sound. `FilterShape` calculates the curve of the pictures from the coefficients that sound.
+- A `TracePoint` has the filter of now (`FilterMove`: the two cutoffs, the LFO, its phase, the envelope).
+  The devices fill it only while the engine traces them.
 - The dither of the redux has its own seed, apart from the jitter: it does not move the hold clock. `redux::picture` runs the
   real device on a sine for the picture of the steps.
 - `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
@@ -2125,6 +2132,10 @@ the test program `sounder-plugin-host`.
   The curve of the saturator has 4 more steps after the old ones. A device of an older file gets the defaults: all new functions
   are off, with the same samples. `migrate` sets `old_ranges` on a saturator whose curve a modulator, a MIDI controller or a
   mapped key moves: it keeps the range of its 4 old curves. A version 42 build cannot open a version 43 file.
+- Version 44 (phase 173) adds 2 values (slope and drive) to the `params` of a `Filter` and of an `AutoFilter`, after the 4 and the 12 old
+  ones, which keep their index. The type has 3 more steps after the old ones. A device of an older file gets the defaults: 12 dB
+  and no drive, with the same samples. `migrate` sets `old_ranges` on a device whose type a modulator, a MIDI controller or a
+  mapped key moves: it keeps the range of its 4 old types. A version 43 build cannot open a version 44 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2270,7 +2281,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/arrangement/section_bar.rs` | The section bar above the ruler |
 | `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
-| `src/gui/curves.rs`   | Response curve of the filters with its handle, spectrum and tuner displays |
+| `src/gui/curves.rs`   | Spectrum, tuner and loudness displays |
+| `src/gui/filter_panel.rs`, `filter_panel/{curve,movement}.rs` | The panel of the filter and of the auto filter with the picture of the frequencies and the picture of the movement |
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
 | `src/gui/distortion_panel.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands and the transfer curve, and the functions to split, remove, copy and watch a band |
 | `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
@@ -2284,7 +2296,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/saturator_panel.rs`, `saturator_panel/{shape,levels}.rs` | The panel of the saturator with the picture of the curve and its points, and the picture of the levels |
 | `src/gui/redux_panel.rs`, `redux_panel/{steps,tones}.rs` | The panel of the redux with the picture of the steps and the picture of the frequencies |
 | `src/gui/shape_picture.rs` | The picture of a curve from -1 to 1 for the distortion and the saturator |
-| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the panels of the compressors, the gate, the limiter, the clipper, the saturator and the redux: values, knobs, handles, and the picture of a transfer curve |
+| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the panels of the compressors, the gate, the limiter, the clipper, the saturator, the redux and the filters: values, knobs, handles, and the picture of a transfer curve |
 | `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
 | `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
 | `src/gui/large_view.rs` | The large window of a device panel |
@@ -2392,7 +2404,9 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/cut.rs` | The cuts of the wet sound of the two reverbs and the cuts of the redux |
 | `crates/sounder-dsp/src/effects/line.rs`, `ducker.rs` | Common parts of the reverb and the delay: read positions with a cross-fade, allpass filters, ducking |
 | `crates/sounder-dsp/src/effects/redux.rs` | Redux: bit depth and sample rate reduction with two cuts and dither, and the numbers of its picture |
-| `crates/sounder-dsp/src/effects/auto_filter.rs` | Filter with LFO and envelope follower, tempo sync |
+| `crates/sounder-dsp/src/effects/filter.rs`, `auto_filter.rs` | Filter, and filter with LFO and envelope follower, tempo sync |
+| `crates/sounder-dsp/src/effects/filter_core.rs`, `filter_core/{comb,drive,response}.rs` | The common part of the two filters: types, slope, fade, comb, drive, and the curve for the pictures |
+| `crates/sounder-dsp/src/filter/blend.rs` | Filter coefficients that move from one value to the next frame by frame |
 | `crates/sounder-dsp/src/effects/auto_pan.rs` | Auto pan and tremolo, tempo sync |
 | `crates/sounder-dsp/src/effects/ensemble.rs` | Chorus, ensemble and vibrato |
 | `crates/sounder-dsp/src/effects/phaser.rs` | Phaser and flanger, tempo sync |

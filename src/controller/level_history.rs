@@ -46,6 +46,16 @@ impl LevelHistory {
         self.points.iter().rev()
     }
 
+    /// Give the newest point while the engine sends points.
+    pub fn now(&self) -> Option<&TracePoint> {
+        self.points.back().filter(|_| self.is_running())
+    }
+
+    /// Tell if the last point is new.
+    fn is_running(&self) -> bool {
+        self.last.is_some_and(|last| last.elapsed() < RUNNING)
+    }
+
     /// Give the extremes of the last `seconds` seconds.
     pub fn recent(&self, seconds: f32) -> TracePoint {
         let mut recent = TracePoint::SILENCE;
@@ -61,9 +71,8 @@ impl LevelHistory {
     /// Tell if new points come and the picture still has a sound: the window
     /// must draw it again.
     pub fn moves(&self) -> bool {
-        let is_running = self.last.is_some_and(|last| last.elapsed() < RUNNING);
         let has_sound = |point: &TracePoint| point.level > -90.0 || point.reduction < -0.05;
-        is_running && self.points.iter().any(has_sound)
+        self.is_running() && self.points.iter().any(has_sound)
     }
 }
 

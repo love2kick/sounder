@@ -121,6 +121,11 @@ impl Lfo {
         self.phase = f64::from(phase.rem_euclid(1.0));
     }
 
+    /// Give the phase in cycles, from 0 to 1.
+    pub fn phase(&self) -> f32 {
+        self.phase as f32
+    }
+
     /// Give the next value and move the phase by one frame.
     ///
     /// `rate` is the rate in Hz for a free LFO. `sync` is the cycle length in

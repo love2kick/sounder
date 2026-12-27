@@ -148,6 +148,9 @@
 //!     high cuts before and after the steps and the dither, 3 values after the 4 old
 //!     ones. The sound is the same by default. A saturator whose curve a modulator, a MIDI
 //!     controller or a key moves keeps its old curves (`old_ranges`).
+//! 44. Filter and Auto filter: three more types (two combs and the vowels), and the slope and
+//!     the drive after the 4 and the 12 old values. The sound is the same by default. A device
+//!     whose type a modulator, a MIDI controller or a key moves keeps its old types (`old_ranges`).
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -187,7 +190,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 43;
+pub const FORMAT_VERSION: u32 = 44;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -1153,6 +1156,10 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
     if file.version < 43 {
         keep_old_ranges(file, DeviceKind::Saturator, &[SATURATOR_CURVE]);
     }
+    if file.version < 44 {
+        keep_old_ranges(file, DeviceKind::Filter, &[FILTER_TYPE]);
+        keep_old_ranges(file, DeviceKind::AutoFilter, &[FILTER_TYPE]);
+    }
     file.version = FORMAT_VERSION;
     Ok(())
 }
@@ -1162,6 +1169,9 @@ const EQ_FREQUENCIES_31: [usize; 4] = [0, 2, 5, 8];
 
 /// The parameter of the curve of a saturator. Version 43 gives it more steps.
 const SATURATOR_CURVE: usize = 1;
+
+/// The parameter of the type of a filter and of an auto filter. Version 44 gives it more steps.
+const FILTER_TYPE: usize = 0;
 
 /// Keep the old parameter ranges of each device of a `kind` if a modulator, a
 /// MIDI controller or a mapped computer key moves one of the parameters
@@ -2789,6 +2799,56 @@ mod tests {
                 saturators.map(|id| again.device(id).unwrap().old_ranges),
                 flags
             );
+        }
+    }
+
+    /// Version 44 adds 2 values to the filter and to the auto filter: the devices of version 43
+    /// keep their values and their automation. A device whose type something moves keeps
+    /// the range of its 4 types.
+    #[test]
+    fn the_filters_of_version_43_keep_their_values_and_controls() {
+        use crate::automation::AutomationLane;
+        let master = ChannelTarget::Master;
+        let mut project = Project::new();
+        let mut add = |kind, params: &[f32]| project.add_device(master, kind, params.to_vec());
+        let short = [3.0, 700.0, 0.4, 0.8];
+        let long = [
+            2.0, 700.0, 0.4, 2.0, 4.0, 3.0, 5.0, 90.0, -1.0, 0.02, 0.3, 0.8,
+        ];
+        let (filter, auto) = (DeviceKind::Filter, DeviceKind::AutoFilter);
+        let filters = [(); 3].map(|()| add(filter, &short).unwrap());
+        let autos = [(); 3].map(|()| add(auto, &long).unwrap());
+        let lfo = add(DeviceKind::Lfo, &[]).unwrap();
+        // The type of the first ones, the cutoff of the second ones.
+        for [first, second, third] in [filters, autos] {
+            for (id, index) in [(first, 0), (second, 1)] {
+                let target = AutomationTarget::Device(id, index);
+                project.set_modulation(lfo, target, Some(0.3)).unwrap();
+            }
+            let mut lane = AutomationLane::new(AutomationTarget::Device(third, 0));
+            lane.envelope = Envelope::new(vec![AutomationPoint::new(0.0, 2.0)]);
+            project.song_mut().master_automation.push(lane);
+        }
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 43");
+        assert_ne!(earlier, text);
+        for (text, is_kept) in [(text, false), (earlier, true)] {
+            let read = ProjectFile::from_text(&text).unwrap();
+            assert_eq!(read.version, FORMAT_VERSION);
+            let read = read.into_project(None).project;
+            for (ids, params) in [(filters, &short[..]), (autos, &long[..])] {
+                let devices = ids.map(|id| read.device(id).unwrap());
+                assert_eq!(devices.map(|d| d.old_ranges), [is_kept, false, false]);
+                assert!(devices.iter().all(|device| device.params == params));
+            }
+            let lanes = &read.song().master_automation;
+            assert_eq!(lanes, &project.song().master_automation);
+            // The flag stays in the next file.
+            let (again, _) = ProjectFile::new(&read, transport(), None);
+            let again = ProjectFile::from_text(&again.to_text().unwrap()).unwrap();
+            let again = again.into_project(None).project;
+            assert_eq!(again.device(autos[0]).unwrap().old_ranges, is_kept);
         }
     }
 

@@ -104,6 +104,11 @@ pub fn ask(ctx: &Context, device: DeviceId) {
     });
 }
 
+/// Draw the picture of a history that runs again soon.
+pub fn keep_moving(ctx: &Context) {
+    ctx.request_repaint_after(FRAME);
+}
+
 /// Tell the controller the devices of this frame, if they changed. The window
 /// calls it one time in each frame, after all panels.
 pub fn send_asked(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
@@ -149,7 +154,7 @@ pub fn show(
     if let Some(history) = controller.level_history(device) {
         paint(ui, &axes, part, history);
         if history.moves() {
-            ui.ctx().request_repaint_after(FRAME);
+            keep_moving(ui.ctx());
         }
     }
     for y in thresholds.iter().map(|db| axes.y(*db)) {

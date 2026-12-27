@@ -208,6 +208,11 @@ written here.
 - A saturator (`effect:saturator`): `Drive`, `Curve` (`Soft`, `Tape`, `Hard`, `Fold`, `Tube`, `Diode`, `Fuzz`, `Free`), `Output` and `Mix`.
   `Tone before` `6 dB` drives the high sound more, `Tone after` `-6 dB` takes the brightness back. Turn `DC filter` `On` with
   `Tube` and `Diode`. `Free` uses the 8 values `Curve at -100 %` to `Curve at 100 %`: the output for each input after the drive.
+- A filter (`effect:filter`): `Type` (`Low-pass`, `High-pass`, `Band-pass`, `Notch`, `Comb +`, `Comb -`, `Vowel`), `Slope` (`12 dB`, `24 dB`),
+  `Cutoff`, `Resonance`, `Drive` (`0 dB` is off) and `Mix`. The cutoff of a comb is its pitch: set it to a note of the song. With `Vowel`
+  the cutoff selects the vowel: `20 Hz` A, `112 Hz` E, `632 Hz` I, `3560 Hz` O, `20 kHz` U.
+- An auto filter (`effect:autofilter`) has the same values, an LFO (`LFO amount` in octaves, `Shape`, `Rate` or `Sync`, `Phase`) and an
+  envelope (`Env amount`, `Env attack`, `Env release`). A wobble bass: `Slope` `24 dB`, `LFO amount` `2.5`, `Sync` `1/8`.
 - A redux (`effect:redux`): `Bits`, `Rate`, `Jitter` and `Mix`. `High cut before` at half of `Rate` stops the sound that folds back,
   `High cut after` rounds the steps (`20 kHz` is off). `Dither` `100 %` makes quiet parts soft in place of harsh.
 - A multiband compressor (`effect:multiband`): 3 bands with `Low split` and `High split`. Each band has, for example, `Mid threshold`, `Mid ratio`

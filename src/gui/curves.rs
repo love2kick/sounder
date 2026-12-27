@@ -1,21 +1,15 @@
-//! The response curves of the filters, and the displays of the
-//! spectrum analyzer and the tuner in the device panel.
+//! The displays of the spectrum analyzer, the tuner and the loudness meter in the device panel.
 //!
-//! The curve comes from the parameter values (see
-//! [`sounder_dsp::effects::filter::response_db`]). The spectrum of the device
-//! output is behind it while the spectrum display shows the device. The filter
-//! has one handle: drag it left and right for the cutoff, up and down for the
-//! resonance. The EQ and the distortion have panels of their own
-//! ([`super::eq_panel`], [`super::distortion_panel`]).
-//! The auto filter shows the curve at the cutoff that the LFO and the
-//! envelope move (while the device plays), else at its base cutoff. The tuner shows the note name and a cents bar.
+//! The spectrum display follows one device of the channel ([`has_curve`]). The devices with
+//! a curve have panels of their own (for example [`super::filter_panel`]).
+//! The tuner shows the note name and a cents bar.
 //! The loudness meter shows its values, a bar with the target and a reset button.
 
-use eframe::egui::{Align2, FontId, Id, Rect, Sense, Ui, vec2};
-use sounder_dsp::effects::{auto_filter, filter, tools};
-use sounder_engine::{DeviceId, DeviceKind, Loudness};
+use eframe::egui::{Align2, FontId, Rect, Sense, Ui, vec2};
+use sounder_dsp::effects::tools;
+use sounder_engine::{DeviceKind, Loudness};
 use sounder_model::DeviceModel;
-use sounder_ui::graphs::{self, FrequencyAxes, FrequencyPlot};
+use sounder_ui::graphs::FrequencyPlot;
 
 use super::actions::Action;
 use crate::controller::Controller;
@@ -24,17 +18,8 @@ use crate::gui::info::Hint;
 /// The size of a curve in points.
 const PLOT_SIZE: [f32; 2] = [300.0, 110.0];
 
-/// The radius of a handle in points.
-const HANDLE_RADIUS: f32 = 6.0;
-
 /// The dB range of the spectrum display.
 const SPECTRUM_RANGE: (f32, f32) = (18.0, -18.0);
-
-/// The dB range of the filter plot.
-const FILTER_RANGE: (f32, f32) = (24.0, -36.0);
-
-/// The part of the filter plot height that the resonance handle uses, from the bottom.
-const RESONANCE_SPAN: (f32, f32) = (0.1, 0.9);
 
 /// Tell if a device kind shows a curve or a display. The spectrum display
 /// follows these devices.
@@ -64,7 +49,7 @@ pub fn is_meter(kind: DeviceKind) -> bool {
     matches!(kind, DeviceKind::Spectrum | DeviceKind::Tuner)
 }
 
-/// Show the response curve of a filter with its handle, or a display. Other devices show nothing.
+/// Show the display of a device. Other devices show nothing.
 pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions: &mut Vec<Action>) {
     let rate = controller.sample_rate().unwrap_or(48_000) as f32;
     let params = &device.params;
@@ -73,32 +58,6 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
     let level = level.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32);
     let size = vec2(PLOT_SIZE[0], PLOT_SIZE[1]);
     match device.kind {
-        DeviceKind::Filter => {
-            let (_, axes) = FrequencyPlot {
-                spectrum: level,
-                ..FrequencyPlot::new(size, FILTER_RANGE)
-            }
-            .show(ui, |hz| filter::response_db(params, hz, rate));
-            filter_handle(ui, device.id, params, &axes, actions);
-        }
-        DeviceKind::AutoFilter => {
-            let value = |index: usize| value(&auto_filter::PARAMS, params, index);
-            let mut base = [0.0; 4];
-            base[filter::TYPE] = value(auto_filter::TYPE);
-            // The engine reports the moving cutoff of the last meter interval.
-            let moving = controller
-                .device_status(device.id)
-                .map(|s| s.display)
-                .filter(|hz| hz.is_finite() && *hz > 0.0);
-            base[filter::CUTOFF] = moving.unwrap_or_else(|| value(auto_filter::CUTOFF));
-            base[filter::RESONANCE] = value(auto_filter::RESONANCE);
-            base[filter::MIX] = 1.0;
-            FrequencyPlot {
-                spectrum: level,
-                ..FrequencyPlot::new(size, FILTER_RANGE)
-            }
-            .show(ui, |hz| filter::response_db(&base, hz, rate));
-        }
         DeviceKind::Spectrum => {
             let (response, _) = FrequencyPlot {
                 spectrum: level,
@@ -271,58 +230,4 @@ fn loudness(ui: &mut Ui, values: &Loudness, target: f32) -> bool {
 /// Give the value of parameter `index` of `params`, or the default of `infos`.
 fn value(infos: &[sounder_dsp::ParamInfo], params: &[f32], index: usize) -> f32 {
     params.get(index).copied().unwrap_or(infos[index].default)
-}
-
-/// Show the cutoff and resonance handle of a filter curve.
-fn filter_handle(
-    ui: &mut Ui,
-    id: DeviceId,
-    params: &[f32],
-    axes: &FrequencyAxes,
-    actions: &mut Vec<Action>,
-) {
-    let infos = &filter::PARAMS;
-    let cutoff = value(infos, params, filter::CUTOFF);
-    let resonance = value(infos, params, filter::RESONANCE);
-    let rect = axes.rect;
-    let (low, high) = RESONANCE_SPAN;
-    let y = rect.bottom() - rect.height() * (low + (high - low) * resonance);
-    let center = eframe::egui::pos2(axes.x(cutoff), y);
-    let response = handle(ui, Id::unique(("filter handle", id.0)), center, "");
-    if response.dragged()
-        && let Some(pointer) = response.interact_pointer_pos()
-    {
-        let new_cutoff = infos[filter::CUTOFF].clamp(axes.hz(pointer.x));
-        let height = (rect.bottom() - pointer.y) / rect.height();
-        let new_resonance = infos[filter::RESONANCE].clamp((height - low) / (high - low));
-        actions.push(Action::DeviceParams(
-            id,
-            vec![
-                (filter::CUTOFF, new_cutoff),
-                (filter::RESONANCE, new_resonance),
-            ],
-        ));
-    }
-    response.hint_with(|| format!(
-        "Cutoff {}, resonance {}\nDrag left and right for the cutoff, up and down for the resonance.",
-        infos[filter::CUTOFF].format(cutoff),
-        infos[filter::RESONANCE].format(resonance)
-    ));
-}
-
-/// Show one round handle at `center` with a short label. Give its response.
-fn handle(ui: &mut Ui, id: Id, center: eframe::egui::Pos2, label: &str) -> eframe::egui::Response {
-    let rect = Rect::from_center_size(center, vec2(HANDLE_RADIUS * 2.0, HANDLE_RADIUS * 2.0));
-    let response = ui.interact(rect, id, Sense::click_and_drag());
-    let active = response.hovered() || response.dragged();
-    let painter = ui.painter();
-    painter.circle_filled(center, HANDLE_RADIUS, graphs::handle_color(ui, active));
-    painter.text(
-        center,
-        Align2::CENTER_CENTER,
-        label,
-        super::small_font(ui.style()),
-        ui.visuals().extreme_bg_color,
-    );
-    response
 }

@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.autofilter",
+    name: "Random steps",
+    state: Some("U2xvcGUgPSAxCkN1dG9mZiA9IDkwMApSZXNvbmFuY2UgPSAwLjYKTEZPIGFtb3VudCA9IDIKU2hhcGUgPSA1ClN5bmMgPSA4Cg=="),
+)

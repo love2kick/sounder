@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, CursorIcon, Id, Sense, Ui, Vec2, pos2};
+use eframe::egui::{self, CursorIcon, Id, Sense, Ui, Vec2};
 use egui::cache::{ComputerMut, FrameCache};
 use sounder_dsp::ParamInfo;
 use sounder_engine::TrackId;
@@ -14,16 +14,12 @@ use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, MAX_HZ, MIN_HZ};
 
 use super::actions::Action;
 use super::info::Hint;
-use super::picture::{self, Spot};
+use super::picture::{self, FilterSpot, Spot};
 use super::synth_ui::{Voices, moved_curve};
 use crate::controller::Controller;
 
 /// The levels in dB at the top and at the bottom.
 const RANGE: (f32, f32) = (30.0, -48.0);
-
-/// The lowest and the highest place of the handle: parts of the height for the
-/// resonance 0 and 1.
-const SPAN: (f32, f32) = (0.12, 0.88);
 
 /// The curve of the filter: the gain in dB in the middle of each pixel column.
 type Curve = Arc<[f32]>;
@@ -115,8 +111,7 @@ fn handle(
     actions: &mut Vec<Action>,
 ) {
     let (cutoff, resonance, rect) = (value(CUTOFF), value(RESONANCE), axes.rect);
-    let part = SPAN.0 + (SPAN.1 - SPAN.0) * resonance;
-    let at = pos2(axes.x(cutoff), rect.bottom() - rect.height() * part);
+    let at = FilterSpot::place(axes, (cutoff, resonance));
     let spot = Spot {
         name: "Filter handle",
         text: "F",
@@ -134,19 +129,11 @@ fn handle(
     if shown.response.double_clicked() {
         set(infos[CUTOFF].default, infos[RESONANCE].default);
     } else if let Some(place) = shown.place {
-        // A drag along one axis keeps the other value to the last digit.
-        let new_cutoff = if (place.x - at.x).abs() < 0.01 {
-            cutoff
-        } else {
-            axes.hz(place.x).clamp(infos[CUTOFF].min, infos[CUTOFF].max)
-        };
-        let new_resonance = if (place.y - at.y).abs() < 0.01 {
-            resonance
-        } else {
-            let part = (rect.bottom() - place.y) / rect.height();
-            ((part - SPAN.0) / (SPAN.1 - SPAN.0)).clamp(infos[RESONANCE].min, infos[RESONANCE].max)
-        };
-        set(new_cutoff, new_resonance);
+        let (cutoff, resonance) = FilterSpot::values(axes, (cutoff, resonance), place);
+        set(
+            infos[CUTOFF].clamp(cutoff),
+            infos[RESONANCE].clamp(resonance),
+        );
     }
     if shown.hot {
         let text = |index: usize| infos[index].format(value(index));

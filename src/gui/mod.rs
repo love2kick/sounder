@@ -40,6 +40,7 @@ mod engine_load;
 mod envelope;
 mod eq_panel;
 mod file;
+mod filter_panel;
 mod fm_envelopes;
 mod fm_routing;
 mod fonts;

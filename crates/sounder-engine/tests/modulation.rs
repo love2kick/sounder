@@ -209,6 +209,46 @@ fn a_modulator_moves_the_curve_of_an_old_saturator_in_its_old_range() {
     assert!(new < 1e-4, "{new}");
 }
 
+/// The modulator of an old filter moves the type in the old range: a full movement up from
+/// the low-pass is the notch, and not the vowel.
+#[test]
+fn a_modulator_moves_the_type_of_an_old_filter_in_its_old_range() {
+    use sounder_dsp::effects::{auto_filter, filter};
+    for (kind, infos, cutoff) in [
+        (DeviceKind::Filter, &filter::PARAMS[..], filter::CUTOFF),
+        (
+            DeviceKind::AutoFilter,
+            &auto_filter::PARAMS[..],
+            auto_filter::CUTOFF,
+        ),
+    ] {
+        let song = |old: bool, step: f32, amount: f32| {
+            let mut project = synth_with_lfo(0.0);
+            let mut params = defaults(infos);
+            (params[filter::TYPE], params[cutoff]) = (step, 60.0);
+            let id = project
+                .add_device(ChannelTarget::Master, kind, params)
+                .unwrap();
+            project.device_mut(id).unwrap().old_ranges = old;
+            let mut square = defaults(&lfo::PARAMS);
+            square[lfo::SHAPE] = 4.0;
+            square[lfo::RATE] = 0.01; // the first half of a cycle: +1
+            let lfo = project
+                .add_device(ChannelTarget::Master, DeviceKind::Lfo, square)
+                .unwrap();
+            let target = AutomationTarget::Device(id, filter::TYPE);
+            project.set_modulation(lfo, target, Some(amount)).unwrap();
+            render(&project)
+        };
+        let last = |samples: &[f32]| rms(around(samples, 3.0));
+        let (notch, vowel) = (last(&song(false, 3.0, 0.0)), last(&song(false, 6.0, 0.0)));
+        let (old, new) = (last(&song(true, 0.0, 1.0)), last(&song(false, 0.0, 1.0)));
+        assert!((notch / vowel - 1.0).abs() > 0.1, "{notch} {vowel}");
+        assert!((old / notch - 1.0).abs() < 0.01, "{old} {notch}");
+        assert!((new / vowel - 1.0).abs() < 0.01, "{new} {vowel}");
+    }
+}
+
 /// The automation of a point that an old project does not have works on its
 /// short value list, and the point is silent without it.
 #[test]

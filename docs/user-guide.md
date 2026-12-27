@@ -4334,8 +4334,8 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Compressor | Threshold, ratio, attack, release, knee, makeup gain, lookahead, mix, detector (peak or RMS), auto release, side-chain filter. Side-chain (see [Compressor and Glue compressor](#compressor-and-glue-compressor)). |
 | Delay      | Sync (off, 1/16 to 1 bar), triplet, free time, right time, feedback, ping-pong, width, low cut and high cut in the feedback, character, drive, modulation, diffusion, reverse, freeze, ducking, mix (see [Delay](#delay)). |
 | Reverb     | Type (Classic, Room, Hall, Plate, Ambience), decay time, size, pre-delay, diffusion, modulation, balance of early reflections and tail, damping, low decay, low cut, high cut, ducking, freeze, width, mix (see [Reverb](#reverb)). |
-| Filter     | Type (low-pass, high-pass, band-pass, notch), cutoff, resonance, mix.   |
-| Auto filter | The filter types, cutoff and resonance. An LFO (amount in octaves, shape, free rate or sync, phase of the right side) and an envelope follower (amount, attack, release) move the cutoff. Mix. |
+| Filter     | Type (low-pass, high-pass, band-pass, notch, two combs, vowel), slope (12 or 24 dB/octave), cutoff, resonance, drive, mix (see [Filter and Auto filter](#filter-and-auto-filter)). |
+| Auto filter | The types, the slope, the cutoff, the resonance and the drive of the Filter. An LFO (amount in octaves, shape, free rate or sync, phase of the right side) and an envelope follower (amount, attack, release) move the cutoff. Mix (see [Filter and Auto filter](#filter-and-auto-filter)). |
 | Gate       | Threshold, return, range, attack, hold, release, side-chain filter. Side-chain (see [Gate, Limiter and Clipper](#gate-limiter-and-clipper)). |
 | Glue compressor | A bus compressor: threshold, ratio (2:1, 4:1, 10:1), attack (0.01 ms to 30 ms), release (0.1 s to 1.2 s, or Auto), makeup, range, soft clip, mix, knee, detector (peak or RMS), side-chain filter. Side-chain (see [Compressor and Glue compressor](#compressor-and-glue-compressor)). |
 | Multiband dynamics | Three bands (low and high split). Each band has a threshold and a ratio down, a threshold and a ratio up, a gain, and its part of the attack and the release. Attack, release, up limit, up floor, amount and output for all bands (see [Multiband dynamics](#multiband-dynamics)). |
@@ -4400,8 +4400,8 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 
 The device panel at the bottom of the window shows the devices of one
 channel as compact boxes, side by side. Each box has a title bar and knobs in
-sections. The built-in devices have fixed sections, for example "Filter", "LFO" and
-"Env" for the auto filter. A plugin has the sections of its
+sections. The built-in devices have fixed sections, for example "Band" and
+"Output" for the overdrive. A plugin has the sections of its
 parameter groups.
 
 | Control            | Function                                                        |
@@ -4432,11 +4432,9 @@ What the boxes show:
 | Meter and % in the title bar | The output peak of the device over the last 30 ms, and its CPU load. Hold the pointer on it to see the peak in dB. |
 | GR (dynamics)      | The gain reduction of the compressor, the gate, the glue compressor, the multiband dynamics (the band with the most reduction) and the limiter, from 0 to −24 dB. |
 | Clip (clipper)     | The part of the peaks that the clip cuts, 0 to -24 dB. The bar falls slowly, so you can read short peaks. |
-| Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB (see [EQ](#eq)), the filter curve from +24 dB to −36 dB. |
+| Curve (EQ, filter) | The frequency response from 20 Hz to 20 kHz. The EQ curve goes from +18 dB to −18 dB (see [EQ](#eq)), the filter curve from +24 dB to −36 dB (see [Filter and Auto filter](#filter-and-auto-filter)). |
 | Spectrum           | One device of the channel shows the spectrum of its output: the first tuner or spectrum device that is on, else the first EQ, distortion, filter or auto filter that is on. An EQ or a distortion with an open large window comes before them. |
-| Auto filter curve  | The response at the cutoff that the LFO and the envelope move, while the device plays. Else the response at the cutoff of the knob. |
 | Tuner display      | The nearest note, the cents (−50 to +50, with a bar) and the frequency. The text has the selection color from −5 to +5 cents. A dash means: no clear pitch (noise, a chord or silence). The tuner finds pitches from about 47 Hz. |
-| Handle on the filter curve | Drag the handle left and right for the cutoff, up and down for the resonance. A handle drag is one undo step. |
 | Envelope graph     | A section with attack, decay, sustain and release shows the shape of the envelope. The widths follow the knob positions. Drag the peak for the attack, the corner for the decay and the sustain, the end for the release. If the envelope has a curve parameter, drag up or down inside the shape. |
 | Instrument title   | The MIDI activity mark (green when a note starts), the number of voices that play, the output meter and the CPU load. For a plugin, the number is the keys that are down: a plugin does not tell its voices. |
 
@@ -4760,6 +4758,75 @@ shows the output and the part of the peaks that is gone, as in the limiter.
   about two times the CPU. 4x helps with a soft knee. For a hard knee the
   difference is small.
 - Presets: Kick, Hardcore kick, Drum bus, Master.
+
+#### Filter and Auto filter
+
+The two devices have the same filter. In the Auto filter, an LFO and the level of the input
+move the cutoff.
+
+![The panel of the filter](images/guide-effects-filter.png)
+*The filter with the preset "Vowel O" on the drum bus.*
+
+| Type | Sound |
+|------|-------|
+| Low-pass | It keeps the sound under the cutoff |
+| High-pass | It keeps the sound over the cutoff |
+| Band-pass | It keeps the sound around the cutoff |
+| Notch | It removes the sound at the cutoff |
+| Comb + | Peaks at the cutoff and at all its harmonics, as a string. The resonance is the length of the ring |
+| Comb - | Peaks at the cutoff and at its odd harmonics: a hollow sound |
+| Vowel | The peaks of a voice. The cutoff goes from A (20 Hz) through E, I and O to U (20 kHz) |
+
+- **Slope**: the sound falls by 12 dB or by 24 dB for each octave from the cutoff. The combs
+  and the vowel have no slope.
+- **Cutoff** of a comb is its pitch. The lowest pitch is 40 Hz.
+- **Drive** is a soft clip before the filter, up to 24 dB. The device takes half of the gain back. At 0 dB the
+  drive is off and does not change the sound.
+- A new type or a new slope fades in 10 ms. The Auto filter changes between its first four types at
+  once if the slope is 12 dB and the drive is off, as in older versions.
+
+The picture of the frequencies has the gain of the filter, the letters of the vowels, and
+the spectrum of the output. The drive is not in the curve. Drag the handle "F" left and right for the cutoff, up and down
+for the resonance. Shift gives fine steps, and a double-click sets the default
+values. One drag is one undo step. Thin lines show the filter of now while a modulator, the
+automation, the LFO or the envelope moves it. "Large" opens a large window. Right-click a
+picture for its menu.
+
+While the pointer is on the panel, these keys work (with Shift in fine steps):
+
+| Keys | Function |
+|------|----------|
+| Left, Right | Cutoff, one semitone |
+| Up, Down | Resonance |
+| Page Up, Page Down | Drive |
+| Enter | Slope 12 dB or 24 dB |
+
+![The panel of the auto filter](images/guide-effects-autofilter.png)
+*The auto filter with the preset "Wobble" on the drum bus.*
+
+The right picture of the Auto filter is the movement of the cutoff in octaves, over one cycle of
+the LFO. The strong line is the left side, the weak line the right side. The dots are
+the LFO now. The bar at the right edge is the envelope now. For the shapes "S&H" and "Random" the line is
+an example, and a horizontal line is the value now. At the bottom of the left picture, one
+bar shows the range of the LFO and the bar under it the range of the envelope.
+
+| Handle | Parameter | Function |
+|--------|-----------|----------|
+| "A" | LFO amount | How far the LFO moves the cutoff up and down |
+| "P" | Phase | How far the LFO of the right side runs ahead |
+| "E" | Env amount | How far a loud input moves the cutoff. Under 0 it moves the cutoff down |
+
+- The two menus over the picture are the shape of the LFO and Sync. With Sync at "Free", the knob
+  Rate sets the speed.
+- For a wah, set the LFO amount to 0 and Env amount to a value over 0. With the type
+  "Vowel", the device speaks.
+- "No movement" in the menu sets both amounts to 0. "Reset movement" and "Reset filter" set the
+  default values.
+- In a song of an older version in which a modulator, a MIDI controller or a key moves the
+  type, the device keeps its four old types. Then the movement stays the same.
+- Presets of the Filter: Low-pass dark, High-pass thin, Band-pass radio, Resonant sweep, Steep low-pass,
+  Dirty low-pass, Ringing comb, Hollow comb, Vowel O. Presets of the Auto filter: Slow sweep, Wah,
+  Gated eighths, Wobble, Talking wah, Wide comb, Random steps.
 
 #### Saturator and Redux
 

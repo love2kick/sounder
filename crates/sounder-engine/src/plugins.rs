@@ -177,6 +177,12 @@ pub fn model_params(device: &DeviceModel) -> &'static [ParamInfo] {
             DeviceKind::Saturator if device.old_ranges => {
                 &sounder_dsp::effects::saturator::OLD_RANGE_PARAMS
             }
+            DeviceKind::Filter if device.old_ranges => {
+                &sounder_dsp::effects::filter::OLD_RANGE_PARAMS
+            }
+            DeviceKind::AutoFilter if device.old_ranges => {
+                &sounder_dsp::effects::auto_filter::OLD_RANGE_PARAMS
+            }
             kind => device_params(kind),
         },
     }

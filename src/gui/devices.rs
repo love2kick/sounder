@@ -1068,6 +1068,10 @@ pub(crate) fn device_box(
         super::redux_panel::show(ui, controller, device, false, actions);
         return;
     }
+    if super::filter_panel::has_panel(device.kind) {
+        super::filter_panel::show(ui, controller, device, false, actions);
+        return;
+    }
     if device.kind == sounder_engine::DeviceKind::Multiband {
         super::multiband_panel::show(ui, controller, device, false, actions);
         return;

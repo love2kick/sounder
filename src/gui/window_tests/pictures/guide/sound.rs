@@ -142,6 +142,30 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-effects-filter",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::Filter, "Vowel O")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-autofilter",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::AutoFilter, "Wobble")
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-saturator",
         Song::Neon,
         SYNTH,

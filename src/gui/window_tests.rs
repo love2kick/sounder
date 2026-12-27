@@ -42,6 +42,7 @@ mod drum_header;
 mod edge_scroll;
 mod edge_scroll_notes;
 mod eq_panel;
+mod filter_panel;
 mod grid_play;
 mod groups;
 mod keys_scale;

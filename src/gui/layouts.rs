@@ -13,21 +13,12 @@ use sounder_engine::{DeviceKind, InstrumentKind};
 /// A section with an empty name has no header.
 pub type Layout = &'static [(&'static str, &'static [&'static str])];
 
-const FILTER: Layout = &[("Filter", &["Type", "Cutoff", "Resonance"]), ("", &["Mix"])];
-
 const UTILITY: Layout = &[("", &["Gain", "Pan", "Width"])];
 
 const OVERDRIVE: Layout = &[
     ("Band", &["Low", "High"]),
     ("", &["Drive", "Tone"]),
     ("Output", &["Output", "Mix"]),
-];
-
-const AUTO_FILTER: Layout = &[
-    ("Filter", &["Type", "Cutoff", "Resonance"]),
-    ("LFO", &["LFO amount", "Shape", "Rate", "Sync", "Phase"]),
-    ("Env", &["Env amount", "Env attack", "Env release"]),
-    ("", &["Mix"]),
 ];
 
 const AUTO_PAN: Layout = &[
@@ -210,17 +201,15 @@ const RACK: Layout = &[
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
 /// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
-/// redux, the reverbs and the delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// redux, the filter, the auto filter, the reverbs and the delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
-/// [`super::reverb_panel`],
+/// [`super::filter_panel`], [`super::reverb_panel`],
 /// [`super::convolution_panel`], [`super::delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
-        DeviceKind::Filter => FILTER,
         DeviceKind::Utility => UTILITY,
         DeviceKind::Overdrive => OVERDRIVE,
-        DeviceKind::AutoFilter => AUTO_FILTER,
         DeviceKind::AutoPan => AUTO_PAN,
         DeviceKind::Chorus => CHORUS,
         DeviceKind::Phaser => PHASER,
@@ -254,6 +243,8 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::Distortion
         | DeviceKind::Saturator
         | DeviceKind::Redux
+        | DeviceKind::Filter
+        | DeviceKind::AutoFilter
         | DeviceKind::Reverb
         | DeviceKind::Convolution
         | DeviceKind::Delay

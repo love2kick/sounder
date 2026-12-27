@@ -81,14 +81,38 @@
       "autofilter"
     ]
   },
+  "builtin.autofilter/Random steps": {
+    "description": "Autofilter: Cutoff 900 Hz, Resonance 60 %, LFO amount 2.0 oct, Shape S&H, Sync 1/16, Slope 24 dB.",
+    "tags": [
+      "autofilter"
+    ]
+  },
   "builtin.autofilter/Slow sweep": {
     "description": "Autofilter: Cutoff 800 Hz, LFO amount 3.0 oct, Sync 1 bar.",
     "tags": [
       "autofilter"
     ]
   },
+  "builtin.autofilter/Talking wah": {
+    "description": "Autofilter: Type Vowel, Cutoff 100 Hz, Resonance 50 %, LFO amount 0.0 oct, Env amount 4.0 oct, Env release 300 ms, Drive 8.0 dB.",
+    "tags": [
+      "autofilter"
+    ]
+  },
   "builtin.autofilter/Wah": {
     "description": "Autofilter: Type Band-pass, Cutoff 400 Hz, Resonance 60 %, LFO amount 0.0 oct, Env amount 3.0 oct.",
+    "tags": [
+      "autofilter"
+    ]
+  },
+  "builtin.autofilter/Wide comb": {
+    "description": "Autofilter: Type Comb +, Cutoff 300 Hz, Resonance 60 %, LFO amount 1.0 oct, Sync 2 bars, Phase 90°, Mix 50 %.",
+    "tags": [
+      "autofilter"
+    ]
+  },
+  "builtin.autofilter/Wobble": {
+    "description": "Autofilter: Cutoff 500 Hz, Resonance 50 %, LFO amount 2.5 oct, Sync 1/8, Slope 24 dB, Drive 10.0 dB.",
     "tags": [
       "autofilter"
     ]
@@ -765,8 +789,20 @@
       "filter"
     ]
   },
+  "builtin.filter/Dirty low-pass": {
+    "description": "Filter: Cutoff 1.20 kHz, Resonance 50 %, Slope 24 dB, Drive 14.0 dB.",
+    "tags": [
+      "filter"
+    ]
+  },
   "builtin.filter/High-pass thin": {
     "description": "Filter: Type High-pass, Cutoff 400 Hz.",
+    "tags": [
+      "filter"
+    ]
+  },
+  "builtin.filter/Hollow comb": {
+    "description": "Filter: Type Comb -, Cutoff 330 Hz, Resonance 50 %.",
     "tags": [
       "filter"
     ]
@@ -785,6 +821,24 @@
   },
   "builtin.filter/Resonant sweep": {
     "description": "Filter: Cutoff 1.00 kHz, Resonance 80 %.",
+    "tags": [
+      "filter"
+    ]
+  },
+  "builtin.filter/Ringing comb": {
+    "description": "Filter: Type Comb +, Cutoff 220 Hz, Resonance 80 %, Mix 60 %.",
+    "tags": [
+      "filter"
+    ]
+  },
+  "builtin.filter/Steep low-pass": {
+    "description": "Filter: Cutoff 900 Hz, Resonance 30 %, Slope 24 dB.",
+    "tags": [
+      "filter"
+    ]
+  },
+  "builtin.filter/Vowel O": {
+    "description": "Filter: Type Vowel, Cutoff 3.56 kHz, Resonance 40 %, Drive 6.0 dB.",
     "tags": [
       "filter"
     ]
