@@ -894,6 +894,15 @@ and panics. `assets/macos/Info.plist` declares the file type.
 - The voices of the chorus with "Auto" and the sine calculate their delays in each frame, for the same samples as before. The
   others calculate each 16 frames and go in a line between, so 8 voices cost less than the ensemble. Their feedback has the mean of the voices.
 - `phaser::Response` is the curve of the phaser and of the flanger for the pictures. A test compares it with sines through the device.
+- The grain delay (phase 175) has up to 8 voices that share one phase. Each voice has its own place in the cycle and starts there, where its
+  window is 0, so a new number of grains does not click and two grains never start in the same frame. The spray has its own row of random
+  values, the pitch, the direction and the pan have a second one: the same export gives the same bytes. A `TracePoint` has the grains of now
+  (`Grain`: delay, length, age, speed, pan), at most 8.
+- The filter delay (phase 175) has one state-variable filter for each line. The peak of a resonant low-pass or high-pass is split: half of it (in
+  dB) goes out of the filter, the other half out of the feedback. Thus one turn of the loop is never louder than the feedback. A new type
+  fades in with `Swap` on the same filter state. The `bands` of its `TracePoint` have the levels of the three lines.
+- `grain_delay::Response` and `filter_delay::Response` give the repeats and the curves for the pictures. Tests compare them with the sound.
+- The pictures of the three delays share `gui::time_grid`: the grid in seconds or in notes, the axis that stays during a drag, and the lanes of both sides.
 - The dither of the redux has its own seed, apart from the jitter: it does not move the hold clock. `redux::picture` runs the
   real device on a sine for the picture of the steps.
 - `effects::gain_curve::GainCurve` has the static curve of the two compressors. The devices and the transfer picture
@@ -2172,6 +2181,9 @@ the test program `sounder-plugin-host`.
   older file gets the defaults, with the same samples. The new devices fade between modes, stages and shapes, the old ones jumped: `migrate`
   (`project_file::old_jumps`) sets `old_ranges` on a device if a lane, a clip envelope, a macro, a modulator, a MIDI controller or a
   mapped key moves such a step. This device keeps its jumps, and an auto pan the range of its 7 shapes. A version 44 build cannot open a version 45 file.
+- Version 46 (phase 175) adds values after the old ones, which keep their index: 4 to a `GrainDelay` (number of grains, random pitch,
+  reverse, spread) and 6 to a `FilterDelay` (type and quality of the filter of each line). `migrate` changes nothing: a device of
+  an older file gets the defaults, with the same samples. A version 45 build cannot open a version 46 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2326,6 +2338,9 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
 | `src/gui/reverb_panel.rs` | The panel of the reverb with the pictures of the time and of the frequency |
 | `src/gui/delay_panel.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
+| `src/gui/grain_panel.rs`, `grain_panel/{cloud,stereo}.rs` | The panel of the grain delay with the grains over the time and the pitch, and over the pan and the level |
+| `src/gui/filter_delay_panel.rs`, `filter_delay_panel/{lines,filter}.rs` | The panel of the filter delay with the repeats of its lines and their filters |
+| `src/gui/time_grid.rs` | The time grid and the lanes of the three delays |
 | `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
 | `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
 | `src/gui/history_picture.rs`, `src/controller/level_history.rs` | The level and the gain reduction of the last seconds: the picture, and the points from the engine |
@@ -2453,8 +2468,8 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-model/src/project_file/old_jumps.rs` | The migration to version 45 |
 | `crates/sounder-dsp/src/effects/time_shaper.rs` | Time shaper: reads the last one or two bars along a position curve |
 | `crates/sounder-dsp/src/effects/beat_repeat.rs` | Beat repeat on the transport grid |
-| `crates/sounder-dsp/src/effects/grain_delay.rs` | Grain delay with pitch and spray |
-| `crates/sounder-dsp/src/effects/filter_delay.rs` | Three delay lines with band-pass filters |
+| `crates/sounder-dsp/src/effects/grain_delay.rs`, `grain_delay/response.rs` | Grain delay with up to 8 grains (spray, pitch, reverse, spread), and the repeats for the pictures |
+| `crates/sounder-dsp/src/effects/filter_delay.rs`, `filter_delay/{filter,response}.rs` | Three delay lines with four filter types, their filter, and the repeats and curves for the pictures |
 | `crates/sounder-dsp/src/effects/vocoder.rs` | Vocoder with fourth-order bands and a side-chain carrier |
 | `crates/sounder-dsp/src/effects/tools.rs` | Spectrum analyzer and tuner (the signal passes unchanged) |
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |

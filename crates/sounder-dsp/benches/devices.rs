@@ -350,7 +350,7 @@ fn devices(c: &mut Criterion) {
 
     // The effects of phase 31, each with its default values. Beat repeat
     // runs with a playing transport, so it records and repeats.
-    let new_effects: [(&str, Box<dyn Device>); 27] = [
+    let new_effects: [(&str, Box<dyn Device>); 28] = [
         (
             "limiter",
             Box::new(LimiterEffect::new(RATE, &defaults(&limiter::PARAMS))),
@@ -469,6 +469,17 @@ fn devices(c: &mut Criterion) {
             "grain delay",
             Box::new(GrainDelay::new(RATE, &defaults(&grain_delay::PARAMS))),
         ),
+        ("grain delay 8 grains", {
+            let mut params = defaults(&grain_delay::PARAMS);
+            for (index, value) in [
+                (grain_delay::GRAINS, 2.0),
+                (grain_delay::RANDOM_PITCH, 12.0),
+                (grain_delay::SPREAD, 1.0),
+            ] {
+                params[index] = value;
+            }
+            Box::new(GrainDelay::new(RATE, &params))
+        }),
         (
             "filter delay",
             Box::new(FilterDelay::new(RATE, &defaults(&filter_delay::PARAMS))),

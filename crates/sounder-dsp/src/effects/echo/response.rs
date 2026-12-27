@@ -7,7 +7,7 @@ use super::{
     CHARACTER, COUNT, DIFFUSION, DRIVE, FEEDBACK, FREEZE, HIGH_CUT, LOW_CUT, MIX, MODULATION,
     PARAMS, PING_PONG, REVERSE, WIDTH,
 };
-use crate::effects::{OnePole, line};
+use crate::effects::{FractionalDelay, OnePole, line};
 
 /// The peak of the sound that the levels of the repeats are for (-12 dB).
 const PEAK: f32 = 0.25;
@@ -101,15 +101,14 @@ impl Response {
     /// Give the gain of one read of the line of a side at a frequency in Hz.
     /// Between two frames it is a little quieter at high frequencies.
     fn read(&self, side: usize, hz: f32) -> f32 {
-        let turn = 1.0 - (std::f32::consts::TAU * hz / self.rate).cos();
         if self.is_on(REVERSE) || self.is_on(FREEZE) {
             1.0
         } else if self.values[MODULATION] > 0.0 {
             // The mean of all places between two frames.
+            let turn = 1.0 - (std::f32::consts::TAU * hz / self.rate).cos();
             (1.0 - turn / 3.0).sqrt()
         } else {
-            let place = self.times[side].fract();
-            (1.0 - 2.0 * place * (1.0 - place) * turn).max(0.0).sqrt()
+            FractionalDelay::read_gain(self.times[side], hz, self.rate)
         }
     }
 

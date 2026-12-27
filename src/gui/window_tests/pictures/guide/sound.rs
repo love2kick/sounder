@@ -202,6 +202,30 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-effects-graindelay",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::GrainDelay, "Scattered pitches")
+        },
+    )
+    .with(wide),
+    Picture::new(
+        "guide-effects-filterdelay",
+        Song::Neon,
+        SYNTH,
+        1.5,
+        View::Mixer,
+        |w| {
+            let channel = ChannelTarget::Track(track(w, "Drum bus"));
+            level_panel(w, channel, DeviceKind::FilterDelay, "Dark to bright")
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-effects-saturator",
         Song::Neon,
         SYNTH,

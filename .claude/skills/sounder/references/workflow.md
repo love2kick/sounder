@@ -219,6 +219,10 @@ written here.
 - An auto pan (`effect:autopan`): `Shape` (seven shapes or `Drawn`), `Rate` or `Sync`, `Amount`, `Phase` (`180°` pans, `0°` is a tremolo), `Offset`, `Soften`. For
   a gate set `Shape` `Drawn`, `Line` `Steps`, `Phase` `0`, `Sync` `1 bar`, `Points`, and `Point 1 time`, `Point 1 level` and so on: each
   level stays until the time of the next point.
+- A grain delay (`effect:graindelay`): `Sync` or `Time`, `Grains` (`2`, `4`, `8`), `Frequency` (20 Hz are grains of 50 ms), `Pitch`, `Random pitch`,
+  `Spray`, `Reverse`, `Spread`, `Feedback` and `Mix`. For a wide cloud set `Grains` `8`, `Frequency` `6 Hz`, `Spray` `200 ms`, `Spread` `100 %`.
+- A filter delay (`effect:filterdelay`): for each line `Line 1 sync` or `Line 1 time`, `Line 1 type` (`Band-pass`, `Low-pass`, `High-pass`, `Notch`),
+  `Line 1 freq`, `Line 1 Q`, `Line 1 feedback`, `Line 1 pan`, `Line 1 volume`, and `Dry`. Line 2 is off by default: raise `Line 2 volume`.
 - A redux (`effect:redux`): `Bits`, `Rate`, `Jitter` and `Mix`. `High cut before` at half of `Rate` stops the sound that folds back,
   `High cut after` rounds the steps (`20 kHz` is off). `Dither` `100 %` makes quiet parts soft in place of harsh.
 - A multiband compressor (`effect:multiband`): 3 bands with `Low split` and `High split`. Each band has, for example, `Mid threshold`, `Mid ratio`

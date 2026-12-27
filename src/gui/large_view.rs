@@ -12,8 +12,9 @@ use sounder_engine::{DeviceId, DeviceKind};
 use super::actions::Action;
 use super::info::Hint;
 use super::{
-    compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel, filter_panel,
-    level_panel, lfo_panel, multiband_panel, redux_panel, reverb_panel, saturator_panel,
+    compressor_panel, convolution_panel, delay_panel, distortion_panel, eq_panel,
+    filter_delay_panel, filter_panel, grain_panel, level_panel, lfo_panel, multiband_panel,
+    redux_panel, reverb_panel, saturator_panel,
 };
 use crate::controller::Controller;
 
@@ -39,6 +40,8 @@ fn sizes(kind: DeviceKind) -> ([f32; 2], [f32; 2]) {
             ([1000.0, 440.0], [lfo_panel::WIDTH + 10.0, 300.0])
         }
         DeviceKind::Multiband => ([900.0, 480.0], [multiband_panel::WIDTH + 10.0, 360.0]),
+        DeviceKind::GrainDelay => ([1000.0, 460.0], [grain_panel::WIDTH + 10.0, 320.0]),
+        DeviceKind::FilterDelay => ([1000.0, 460.0], [filter_delay_panel::WIDTH + 10.0, 320.0]),
         DeviceKind::Delay => ([900.0, 520.0], [delay_panel::WIDTH + 10.0, 360.0]),
         DeviceKind::Reverb => ([900.0, 520.0], [reverb_panel::WIDTH + 10.0, 360.0]),
         _ => ([900.0, 420.0], [eq_panel::WIDTH + 10.0, 300.0]),
@@ -106,7 +109,7 @@ pub fn button(ui: &mut Ui, id: DeviceId) {
 }
 
 /// Give the device whose spectrum the large view needs: the one that opened
-/// last. The pictures of the reverbs, of a delay, of the compressors, of the gate, of
+/// last. The pictures of the reverbs, of a delay, of the grain delay, of the compressors, of the gate, of
 /// the limiter, of the clipper, of the saturator, of the chorus and of the auto pan have no
 /// spectrum.
 pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
@@ -118,6 +121,7 @@ pub fn scope(ctx: &Context, controller: &Controller) -> Option<DeviceId> {
                 DeviceKind::Reverb
                     | DeviceKind::Convolution
                     | DeviceKind::Delay
+                    | DeviceKind::GrainDelay
                     | DeviceKind::Saturator
                     | DeviceKind::Chorus
                     | DeviceKind::AutoPan
@@ -183,6 +187,10 @@ pub fn show(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {
                 }
                 DeviceKind::Multiband => {
                     multiband_panel::show(ui, controller, device, true, actions);
+                }
+                DeviceKind::GrainDelay => grain_panel::show(ui, controller, device, true, actions),
+                DeviceKind::FilterDelay => {
+                    filter_delay_panel::show(ui, controller, device, true, actions);
                 }
                 DeviceKind::Delay => delay_panel::show(ui, controller, device, true, actions),
                 DeviceKind::Reverb => reverb_panel::show(ui, controller, device, true, actions),

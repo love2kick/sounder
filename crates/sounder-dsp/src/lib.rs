@@ -88,6 +88,6 @@ pub use sampler::{Sampler, Zone as SamplerZone};
 pub use smoothed::{SmoothedValue, Switch};
 pub use synth::Synth;
 pub use synth2::Synth2;
-pub use trace::{BandLevel, GateState, Movement, TRACE_BANDS, TracePoint};
+pub use trace::{BandLevel, GateState, Grain, Movement, TRACE_BANDS, TRACE_GRAINS, TracePoint};
 pub use transport::TransportInfo;
 pub use warp::stretch;

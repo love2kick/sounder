@@ -1,22 +1,34 @@
-//! A filter delay: three delay lines, each with a band-pass filter in its loop.
+//! A filter delay: three delay lines, each with a filter in its loop.
 //!
 //! Line 1 takes the left input, line 2 the mono sum and line 3 the right
 //! input. Each line has its own time (free or synced to the tempo), filter
-//! frequency, feedback, pan and volume. The filter is in the feedback loop,
-//! so each echo is a bit narrower than the one before. "Dry" sets the level
+//! (type, frequency and quality), feedback, pan and volume. The filter is in the feedback
+//! loop, so each echo is a bit narrower than the one before. "Dry" sets the level
 //! of the input in the output.
+//!
+//! A change of a time is a short pitch glide, and a new type of a filter fades in, so
+//! neither clicks. [`Response`] has the repeats and the filters for the pictures.
 
 use sounder_core::level::db_to_gain;
 
-use super::{FractionalDelay, Ramps, flush_tiny, sync_seconds};
+use super::{FractionalDelay, Ramps, flush_tiny, level_db, sync_seconds};
 use crate::device::Device;
 use crate::effects::echo::SYNC_STEPS;
-use crate::filter::{Svf, SvfCoefficients};
 use crate::pan::constant_power_pan;
 use crate::param::{ParamInfo, Unit};
 use crate::smoothed::SmoothedValue;
+use crate::trace::{BandLevel, TracePoint};
+use filter::{Kind, LineFilter, Shape};
 
-/// The number of parameters of each line.
+mod filter;
+mod response;
+
+pub use response::{Repeat, Response};
+
+/// The number of lines.
+pub const LINES: usize = 3;
+
+/// The number of parameters of each line from before the types of the filter.
 pub const LINE_PARAMS: usize = 6;
 /// The offset of the sync step in the parameters of a line.
 pub const SYNC: usize = 0;
@@ -30,19 +42,47 @@ pub const FEEDBACK: usize = 3;
 pub const PAN: usize = 4;
 /// The offset of the volume in the parameters of a line.
 pub const VOLUME: usize = 5;
+/// The offset of the type of the filter: only for [`param`].
+pub const TYPE: usize = 6;
+/// The offset of the quality of the filter: only for [`param`].
+pub const QUALITY: usize = 7;
 /// The parameter index of the dry level.
-pub const DRY: usize = 3 * LINE_PARAMS;
+pub const DRY: usize = LINES * LINE_PARAMS;
+
+/// The number of parameters.
+const COUNT: usize = DRY + 1 + 2 * LINES;
+
+/// Give the parameter index of a line (from 0) for an offset from [`SYNC`] to [`QUALITY`].
+pub const fn param(line: usize, offset: usize) -> usize {
+    if offset < LINE_PARAMS {
+        line * LINE_PARAMS + offset
+    } else {
+        DRY + 1 + 2 * line + offset - LINE_PARAMS
+    }
+}
+
+/// Give the line and the offset of a parameter index, or `None` for the dry level.
+pub const fn line_of(index: usize) -> Option<(usize, usize)> {
+    if index < DRY {
+        Some((index / LINE_PARAMS, index % LINE_PARAMS))
+    } else if index > DRY && index < COUNT {
+        let place = index - DRY - 1;
+        Some((place / 2, LINE_PARAMS + place % 2))
+    } else {
+        None
+    }
+}
 
 /// The longest delay in seconds.
 const MAX_SECONDS: f32 = 4.0;
 /// The glide of a time change in seconds.
 const TIME_GLIDE_SECONDS: f32 = 0.1;
-/// The damping of the band-pass filters (Q about 1.4).
-const BAND_DAMPING: f32 = 0.7;
+/// The quality of all filters before project version 46: the damping 0.7.
+const OLD_QUALITY: f32 = 1.0 / 0.7;
 
-/// Make the parameters of one line.
+/// Make the old parameters of one line.
 const fn line(
-    names: [&'static str; 6],
+    names: [&'static str; LINE_PARAMS],
     sync: u8,
     frequency: f32,
     pan: f32,
@@ -56,6 +96,16 @@ const fn line(
         ParamInfo::linear(names[4], -1.0, 1.0, pan, Unit::Percent),
         ParamInfo::linear(names[5], -60.0, 0.0, volume, Unit::Decibels),
     ]
+}
+
+/// Make the parameter of the type of a filter.
+const fn kind(name: &'static str) -> ParamInfo {
+    ParamInfo::stepped(name, Kind::NAMES, 0)
+}
+
+/// Make the parameter of the quality of a filter.
+const fn quality(name: &'static str) -> ParamInfo {
+    ParamInfo::log(name, 0.5, 8.0, OLD_QUALITY, Unit::None)
 }
 
 const LINE_1: [ParamInfo; LINE_PARAMS] = line(
@@ -101,8 +151,9 @@ const LINE_3: [ParamInfo; LINE_PARAMS] = line(
     -6.0,
 );
 
-/// The parameters of the filter delay: three lines of [`LINE_PARAMS`], then the dry level.
-pub static PARAMS: [ParamInfo; 19] = [
+/// The parameters of the filter delay: three lines of [`LINE_PARAMS`], the dry level, and
+/// since project version 46 the type and the quality of each filter (see [`param`]).
+pub static PARAMS: [ParamInfo; COUNT] = [
     LINE_1[0],
     LINE_1[1],
     LINE_1[2],
@@ -122,6 +173,12 @@ pub static PARAMS: [ParamInfo; 19] = [
     LINE_3[4],
     LINE_3[5],
     ParamInfo::linear("Dry", 0.0, 1.0, 1.0, Unit::Percent),
+    kind("Line 1 type"),
+    quality("Line 1 Q"),
+    kind("Line 2 type"),
+    quality("Line 2 Q"),
+    kind("Line 3 type"),
+    quality("Line 3 Q"),
 ];
 
 /// Give the gain of a line volume in dB. The lowest volume turns the line off.
@@ -133,96 +190,125 @@ fn volume_gain(db: f32) -> f32 {
     }
 }
 
+/// Give the longest delay in frames.
+fn longest(rate: f32) -> usize {
+    (MAX_SECONDS * rate) as usize + 2
+}
+
+/// Give the delay in frames for a sync step, a free time and the tempo.
+fn delay_frames(sync: f32, time: f32, bpm: f64, rate: f32) -> f32 {
+    let seconds = sync_seconds(sync, bpm).unwrap_or(time);
+    (seconds * rate).clamp(1.0, longest(rate) as f32)
+}
+
 /// One delay line with its filter.
 #[derive(Debug, Clone)]
 struct Line {
     buffer: FractionalDelay,
-    filter: Svf,
-    coefficients: SvfCoefficients,
+    filter: LineFilter,
     delay: SmoothedValue,
+    /// The gain of the volume.
+    volume: f32,
+    /// The gains of the pan.
+    pan: (f32, f32),
 }
 
 /// The filter delay.
 #[derive(Debug, Clone)]
 pub struct FilterDelay {
     rate: f32,
-    ramps: Ramps<19>,
+    ramps: Ramps<COUNT>,
     bpm: f64,
-    lines: [Line; 3],
+    lines: [Line; LINES],
+    /// The peak of each line since the last trace, while a panel shows them.
+    shown: Option<[f32; LINES]>,
 }
 
 impl FilterDelay {
     /// Make a filter delay for a sample rate in Hz with the parameter values `params`.
     pub fn new(rate: f32, params: &[f32]) -> Self {
         let glide = SmoothedValue::ramp_samples_for(TIME_GLIDE_SECONDS, rate);
-        let line = Line {
-            buffer: FractionalDelay::new((MAX_SECONDS * rate) as usize + 4),
-            filter: Svf::new(),
-            coefficients: SvfCoefficients::new(1_000.0, BAND_DAMPING, rate),
-            delay: SmoothedValue::new(1.0, glide),
+        let ramps = Ramps::new(&PARAMS, params, rate);
+        let bpm = 120.0;
+        let line = |line: usize| {
+            let value = |offset: usize| ramps.get(param(line, offset));
+            let shape = Shape::new(value(FREQUENCY), value(QUALITY), rate);
+            Line {
+                buffer: FractionalDelay::new(longest(rate) + 2),
+                filter: LineFilter::new(Kind::from_step(value(TYPE)), shape, rate),
+                delay: SmoothedValue::new(delay_frames(value(SYNC), value(TIME), bpm, rate), glide),
+                volume: volume_gain(value(VOLUME)),
+                pan: constant_power_pan(value(PAN)),
+            }
         };
-        let mut device = Self {
+        Self {
             rate,
-            ramps: Ramps::new(&PARAMS, params, rate),
-            bpm: 120.0,
-            lines: [line.clone(), line.clone(), line],
-        };
-        for index in 0..3 {
-            let frames = device.target_frames(index);
-            device.lines[index].delay = SmoothedValue::new(frames, glide);
-            device.update_filter(index);
+            bpm,
+            lines: std::array::from_fn(line),
+            shown: None,
+            ramps,
         }
-        device
     }
 
-    /// Give the delay in frames of line `index` for its sync step, time and the tempo.
-    fn target_frames(&self, index: usize) -> f32 {
-        let first = index * LINE_PARAMS;
-        let seconds = sync_seconds(self.ramps.target(first + SYNC), self.bpm)
-            .unwrap_or(self.ramps.target(first + TIME));
-        (seconds * self.rate).clamp(1.0, self.lines[index].buffer.max_delay())
+    /// Start the glide of line `line` to its time.
+    fn glide_to_time(&mut self, line: usize) {
+        let target = |offset: usize| self.ramps.target(param(line, offset));
+        let frames = delay_frames(target(SYNC), target(TIME), self.bpm, self.rate);
+        self.lines[line].delay.set_target(frames);
     }
 
-    fn update_filter(&mut self, index: usize) {
-        let frequency = self.ramps.get(index * LINE_PARAMS + FREQUENCY);
-        self.lines[index].coefficients = SvfCoefficients::new(frequency, BAND_DAMPING, self.rate);
+    /// Calculate the parts of the lines that need the parameters of the bits `moved`.
+    fn follow(&mut self, mut moved: u32) {
+        while moved != 0 {
+            let index = moved.trailing_zeros() as usize;
+            moved &= moved - 1;
+            let Some((number, offset)) = line_of(index) else {
+                continue;
+            };
+            let value = |offset: usize| self.ramps.get(param(number, offset));
+            let line = &mut self.lines[number];
+            match offset {
+                VOLUME => line.volume = volume_gain(value(VOLUME)),
+                PAN => line.pan = constant_power_pan(value(PAN)),
+                FREQUENCY | QUALITY => {
+                    line.filter.shape = Shape::new(value(FREQUENCY), value(QUALITY), self.rate);
+                }
+                _ => {}
+            }
+        }
     }
 }
 
 impl Device for FilterDelay {
     fn set_param(&mut self, index: usize, value: f32) {
-        if self.ramps.set(index, value) && index < DRY && matches!(index % LINE_PARAMS, SYNC | TIME)
+        if self.ramps.set(index, value)
+            && let Some((line, SYNC | TIME)) = line_of(index)
         {
-            let line = index / LINE_PARAMS;
-            let frames = self.target_frames(line);
-            self.lines[line].delay.set_target(frames);
+            self.glide_to_time(line);
         }
     }
 
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
-        let changed = self.ramps.advance();
+        let mut moved = 0;
+        self.ramps.advance_each(|index, _| moved |= 1_u32 << index);
+        self.follow(moved);
         let inputs = [left, 0.5 * (left + right), right];
         let dry = self.ramps.get(DRY);
         let mut out = (left * dry, right * dry);
         for (index, input) in inputs.into_iter().enumerate() {
-            if changed {
-                self.update_filter(index);
-            }
-            let first = index * LINE_PARAMS;
-            let feedback = self.ramps.get(first + FEEDBACK);
-            let volume = volume_gain(self.ramps.get(first + VOLUME));
-            let (pan_left, pan_right) = constant_power_pan(self.ramps.get(first + PAN));
+            let feedback = self.ramps.get(param(index, FEEDBACK));
+            let kind = Kind::from_step(self.ramps.get(param(index, TYPE)));
             let line = &mut self.lines[index];
-            let delay = line.delay.next_value();
-            let echo = line.buffer.read(delay).0;
-            let filtered = line
-                .filter
-                .process_with(input + feedback * echo, &line.coefficients);
-            // The band output times the damping has a gain of 1 at the center.
-            line.buffer
-                .write(flush_tiny(filtered.band * BAND_DAMPING), 0.0);
-            out.0 += echo * volume * pan_left;
-            out.1 += echo * volume * pan_right;
+            let feedback = feedback * line.filter.advance(kind);
+            let echo = line.buffer.read(line.delay.next_value()).0;
+            let filtered = line.filter.process(input + feedback * echo);
+            line.buffer.write(flush_tiny(filtered), 0.0);
+            let echo = echo * line.volume;
+            out.0 += echo * line.pan.0;
+            out.1 += echo * line.pan.1;
+            if let Some(peaks) = &mut self.shown {
+                peaks[index] = peaks[index].max(echo.abs());
+            }
         }
         out
     }
@@ -230,11 +316,29 @@ impl Device for FilterDelay {
     fn set_tempo(&mut self, bpm: f64) {
         if bpm > 0.0 && bpm != self.bpm {
             self.bpm = bpm;
-            for index in 0..3 {
-                let frames = self.target_frames(index);
-                self.lines[index].delay.set_target(frames);
+            for line in 0..LINES {
+                self.glide_to_time(line);
             }
         }
+    }
+
+    fn set_traced(&mut self, on: bool) {
+        self.shown = on.then_some([0.0; LINES]);
+    }
+
+    /// Give the level of each line as a band.
+    fn take_trace(&mut self, seconds: f32) -> Option<TracePoint> {
+        let peaks = std::mem::take(self.shown.as_mut()?);
+        let bands = peaks.map(|peak| BandLevel {
+            level: level_db(peak),
+            change: 0.0,
+        });
+        Some(TracePoint {
+            seconds,
+            level: bands[0].level.max(bands[1].level).max(bands[2].level),
+            bands,
+            ..TracePoint::SILENCE
+        })
     }
 
     fn reset(&mut self) {
@@ -246,69 +350,4 @@ impl Device for FilterDelay {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::analysis::has_subnormal;
-    use crate::param::defaults;
-
-    const RATE: f32 = 48_000.0;
-
-    /// Give the frame of the largest output after an impulse, with only line 2 on.
-    fn echo_frame(changes: &[(usize, f32)], tempo: f64) -> usize {
-        let mut params = defaults(&PARAMS);
-        params[DRY] = 0.0;
-        params[VOLUME] = -60.0;
-        params[2 * LINE_PARAMS + VOLUME] = -60.0;
-        params[LINE_PARAMS + VOLUME] = 0.0;
-        params[LINE_PARAMS + FEEDBACK] = 0.0;
-        for (index, value) in changes {
-            params[*index] = *value;
-        }
-        let mut device = FilterDelay::new(RATE, &params);
-        device.set_tempo(tempo);
-        // A glide to the tempo time: wait for it before the impulse.
-        for _ in 0..9_600 {
-            device.process(0.0, 0.0);
-        }
-        let out: Vec<f32> = (0..30_000)
-            .map(|n| {
-                let x = if n == 0 { 1.0 } else { 0.0 };
-                device.process(x, x).0.abs()
-            })
-            .collect();
-        assert!(!has_subnormal(&out));
-        out.iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .unwrap()
-            .0
-    }
-
-    #[test]
-    fn free_time_gives_the_echo_at_that_time() {
-        let frame = echo_frame(
-            &[(LINE_PARAMS + SYNC, 0.0), (LINE_PARAMS + TIME, 0.1)],
-            120.0,
-        );
-        // The band-pass rings: the peak is close after the delay.
-        assert!((4_800..4_900).contains(&frame), "{frame}");
-    }
-
-    #[test]
-    fn synced_time_follows_the_tempo() {
-        // 1/8 at 120 BPM is 0.25 s.
-        let frame = echo_frame(&[(LINE_PARAMS + SYNC, 2.0)], 120.0);
-        assert!((12_000..12_100).contains(&frame), "{frame}");
-    }
-
-    #[test]
-    fn dry_only_passes_the_input() {
-        let mut params = defaults(&PARAMS);
-        for index in [VOLUME, LINE_PARAMS + VOLUME, 2 * LINE_PARAMS + VOLUME] {
-            params[index] = -60.0;
-        }
-        let mut device = FilterDelay::new(RATE, &params);
-        let (l, r) = device.process(0.5, -0.25);
-        assert!((l - 0.5).abs() < 1e-6 && (r + 0.25).abs() < 1e-6);
-    }
-}
+mod tests;

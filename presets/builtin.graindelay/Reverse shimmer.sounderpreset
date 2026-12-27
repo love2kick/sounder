@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.graindelay",
+    name: "Reverse shimmer",
+    state: Some("R3JhaW5zID0gMQpUaW1lID0gMC40ClNwcmF5ID0gMC4wOApGcmVxdWVuY3kgPSA0ClBpdGNoID0gMTIKUmV2ZXJzZSA9IDEKU3ByZWFkID0gMC43CkZlZWRiYWNrID0gMC42Ck1peCA9IDAuMzUK"),
+)

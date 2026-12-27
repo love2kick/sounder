@@ -156,6 +156,9 @@
 //!     line, the soft edges and 16 points after the 6 old values. The sound is the same by default. A
 //!     device whose mode, stages or shape something moves (also an automation lane or a
 //!     macro) keeps its old jumps (`old_ranges`), and an auto pan its 7 shapes. The others fade.
+//! 46. Grain delay: the number of grains, the random pitch, the reverse grains and the spread
+//!     after the 7 old values. Filter delay: the type and the quality of each filter after the 19
+//!     old values. The sound is the same by default.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -197,7 +200,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 45;
+pub const FORMAT_VERSION: u32 = 46;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;
@@ -2867,6 +2870,43 @@ mod tests {
             let again = again.into_project(None).project;
             assert_eq!(again.device(autos[0]).unwrap().old_ranges, is_kept);
         }
+    }
+
+    /// Version 46 adds 4 values to the grain delay and 6 to the filter delay: the devices of
+    /// version 45 keep their values and their automation.
+    #[test]
+    fn the_delays_of_version_45_keep_their_values_and_controls() {
+        use crate::automation::AutomationLane;
+        let mut project = Project::new();
+        let short = [2.0, 0.3, 0.1, 9.0, 7.0, 0.5, 0.4];
+        let long: [f32; 19] = std::array::from_fn(|n| n as f32 / 20.0);
+        let ids = [
+            (DeviceKind::GrainDelay, &short[..]),
+            (DeviceKind::FilterDelay, &long[..]),
+        ]
+        .map(|(kind, params)| {
+            let id = project.add_device(ChannelTarget::Master, kind, params.to_vec());
+            (id.unwrap(), params)
+        });
+        for (id, params) in ids {
+            let target = AutomationTarget::Device(id, params.len() - 1);
+            let mut lane = AutomationLane::new(target);
+            lane.envelope = Envelope::new(vec![AutomationPoint::new(0.0, 0.5)]);
+            project.song_mut().master_automation.push(lane);
+        }
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 45");
+        assert_ne!(earlier, text);
+        let read = ProjectFile::from_text(&earlier).unwrap();
+        assert_eq!(read.version, FORMAT_VERSION);
+        let read = read.into_project(None).project;
+        for (id, params) in ids {
+            let device = read.device(id).unwrap();
+            assert_eq!((&device.params[..], device.old_ranges), (params, false));
+        }
+        let lanes = &read.song().master_automation;
+        assert_eq!(lanes, &project.song().master_automation);
     }
 
     #[test]

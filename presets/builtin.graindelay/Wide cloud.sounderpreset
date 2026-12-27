@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.graindelay",
+    name: "Wide cloud",
+    state: Some("R3JhaW5zID0gMgpTcHJheSA9IDAuMgpGcmVxdWVuY3kgPSA2ClJhbmRvbSBwaXRjaCA9IDAuMTUKU3ByZWFkID0gMQpGZWVkYmFjayA9IDAuNQo="),
+)

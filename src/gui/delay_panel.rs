@@ -19,7 +19,7 @@ use sounder_dsp::ParamInfo;
 use sounder_dsp::effects::echo::{self, Repeat};
 use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
-use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, TimeAxes, TimePlot};
+use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, TimeAxes};
 use sounder_ui::handle::GRIP;
 use sounder_ui::wheel;
 
@@ -28,6 +28,7 @@ use super::info::Hint;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::picture::{self, BAR, Shown, Spot};
 use super::theme::Palette;
+use super::time_grid::{self, Lanes};
 use super::{label_font, large_view, small_mono};
 use crate::controller::Controller;
 
@@ -72,10 +73,10 @@ const REPEAT: f32 = 5.0;
 
 /// The Mix for one point of a drag. The bars have a dB scale: there the
 /// range from 30 % to 100 % is only a few points high.
-const MIX_PER_DRAG: f32 = 0.01;
+pub const MIX_PER_DRAG: f32 = 0.01;
 
 /// The feedback for one point of the wheel: 2 % for a step.
-const FEEDBACK_PER_POINT: f32 = 0.0005;
+pub const FEEDBACK_PER_POINT: f32 = 0.0005;
 
 /// The top and the bottom of the filter picture in dB.
 const FILTER_DB: (f32, f32) = (3.0, -24.0);
@@ -266,32 +267,6 @@ struct Panel<'a> {
     large: bool,
     /// The scale of the knobs.
     scale: f32,
-}
-
-/// The two lanes of the time picture.
-#[derive(Clone, Copy)]
-struct Lanes {
-    rect: Rect,
-}
-
-impl Lanes {
-    /// Give the y position of the end of a bar of a side (0: left, up) for a gain.
-    fn y(self, side: usize, gain: f32) -> f32 {
-        let part = (1.0 - gain_to_db(gain) / FLOOR_DB).clamp(0.0, 1.0);
-        let up = if side == 0 { -1.0 } else { 1.0 };
-        self.rect.center().y + up * part * self.rect.height() / 2.0
-    }
-
-    /// Give the gain at a y position. The centre line is silence.
-    fn gain(self, side: usize, y: f32) -> f32 {
-        let up = if side == 0 { -1.0 } else { 1.0 };
-        let part = up * (y - self.rect.center().y) / (self.rect.height() / 2.0);
-        if part <= 0.0 {
-            0.0
-        } else {
-            db_to_gain(FLOOR_DB * (1.0 - part))
-        }
-    }
 }
 
 impl Panel<'_> {
@@ -508,14 +483,8 @@ impl Panel<'_> {
         }
     }
 
-    /// Give the time axis in seconds: the time to the last loud repeat. While a
-    /// button of the mouse is down the axis stays, so a handle follows the pointer.
+    /// Give the time axis in seconds: the time to the last loud repeat.
     fn span(&self, ui: &Ui) -> f32 {
-        let id = self.part_id("span");
-        let is_down = ui.input(|i| i.pointer.any_down());
-        if is_down && let Some(span) = ui.data(|d| d.get_temp::<f32>(id)) {
-            return span;
-        }
         let limit = db_to_gain(LAST_DB);
         let is_loud = |repeat: &&Repeat| repeat.gains.iter().any(|gain| *gain > limit);
         let last = self
@@ -528,47 +497,23 @@ impl Panel<'_> {
         let span = (1.05 * last)
             .min(16.0 * left.min(right))
             .max(4.0 * left.max(right));
-        ui.data_mut(|d| d.insert_temp(id, span));
-        span
-    }
-
-    /// Give the grid of the time picture in notes at the tempo of the song, or
-    /// `None` for seconds.
-    fn beat_grid(&self, seconds: f32, width: f32, space: f32) -> Option<Vec<(f32, String)>> {
-        self.note()?;
-        let beat = (60.0 / self.bpm) as f32;
-        let step = (-3..8)
-            .map(|power| 2.0_f32.powi(power))
-            .find(|step| step * beat / seconds * width >= space)?;
-        let count = (seconds / (step * beat)) as usize;
-        let grid = (1..=count).map(|n| {
-            let beats = n as f32 * step;
-            (beats * beat, beats_text(beats))
-        });
-        Some(grid.collect())
+        time_grid::held_span(ui, self.part_id("span"), span)
     }
 
     /// Show the repeats over the time, with the handles "T" (time and mix),
     /// "R" (time of the right side) and "F" (feedback).
     fn time_picture(&self, ui: &mut Ui, size: Vec2, actions: &mut Vec<Action>) {
         let seconds = self.span(ui);
-        let font = small_mono(ui.style());
-        let grid = self.beat_grid(seconds, size.x, 3.8 * font.size);
-        let plot = TimePlot {
-            size,
-            seconds,
-            bend: 1.0,
-            range_db: (0.0, FLOOR_DB),
-            levels: &[],
-            grid: grid.as_deref(),
-            sense: Sense::click(),
-            font,
-        };
-        let (response, axes) = plot.show(ui);
+        let bpm = self.note().map(|_| self.bpm);
+        let (response, axes) = time_grid::show(ui, size, seconds, bpm);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Delay time picture")
         });
-        let lanes = Lanes { rect: axes.rect };
+        let lanes = Lanes {
+            rect: axes.rect,
+            top_db: 0.0,
+            floor_db: FLOOR_DB,
+        };
         if ui.is_rect_visible(axes.rect) {
             self.paint_time(ui, &axes, lanes);
         }
@@ -1093,20 +1038,6 @@ fn brightness(hz: f32) -> f32 {
     0.35 + 0.65 * part.clamp(0.0, 1.0)
 }
 
-/// Give a length in quarter notes as a short text: `1/8`, `3/4`, `2 bars`.
-fn beats_text(beats: f32) -> String {
-    if beats % 4.0 == 0.0 {
-        let bars = beats / 4.0;
-        return format!("{bars} bar{}", if bars == 1.0 { "" } else { "s" });
-    }
-    let (mut count, mut unit) = (beats, 4);
-    while count.fract() != 0.0 && unit < 64 {
-        count *= 2.0;
-        unit *= 2;
-    }
-    format!("{count:.0}/{unit}")
-}
-
 /// Give a part of 1 as a text in percent.
 fn percent(part: f32) -> String {
     format!("{:.0} %", part * 100.0)
@@ -1178,28 +1109,6 @@ mod tests {
         }
         // A dotted triplet is the straight note.
         assert_eq!(Note::nearest(echo::note_beats(3, true)), 3);
-    }
-
-    #[test]
-    fn the_grid_has_texts_in_notes_and_bars() {
-        let texts = [0.125, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0].map(beats_text);
-        let wanted = [
-            "1/32", "1/16", "1/8", "1/4", "3/8", "2/4", "3/4", "1 bar", "6/4", "2 bars",
-        ];
-        assert_eq!(texts, wanted);
-    }
-
-    #[test]
-    fn the_lanes_find_the_gain_of_a_place() {
-        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(100.0, 120.0));
-        let lanes = Lanes { rect };
-        assert_eq!([lanes.y(0, 1.0), lanes.y(1, 1.0)], [20.0, 140.0]);
-        assert_eq!(lanes.y(0, 0.0), 80.0);
-        for side in 0..2 {
-            let gain = lanes.gain(side, lanes.y(side, 0.2));
-            assert!((gain - 0.2).abs() < 1e-3, "{gain}");
-            assert_eq!(lanes.gain(side, 80.0), 0.0);
-        }
     }
 
     #[test]

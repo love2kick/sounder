@@ -629,8 +629,12 @@ fn effect_detail(kind: DeviceKind) -> &'static str {
         DeviceKind::TimeShaper => {
             "Tape stop, half-time, reverse and stutter on the beat, or a drawn time curve"
         }
-        DeviceKind::GrainDelay => "A delay of short grains with pitch and spray",
-        DeviceKind::FilterDelay => "Three echoes, each with a band-pass filter",
+        DeviceKind::GrainDelay => {
+            "A delay of up to 8 short grains with random pitch, direction and pan, which play on a picture"
+        }
+        DeviceKind::FilterDelay => {
+            "Three echoes on a time grid, each with its own filter, feedback, pan and level"
+        }
         DeviceKind::Vocoder => "The input shapes a side-chain carrier or noise",
         DeviceKind::Spectrum => "Shows the spectrum of the signal",
         DeviceKind::Tuner => "Shows the note and the cents of the signal",

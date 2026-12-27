@@ -792,6 +792,8 @@ fn devices_do_not_allocate() {
         DeviceKind::Chorus,
         DeviceKind::Phaser,
         DeviceKind::AutoPan,
+        DeviceKind::GrainDelay,
+        DeviceKind::FilterDelay,
     ]
     .map(|kind| (kind, device_of(kind)));
     let mut verb = defaults(&reverb::PARAMS);

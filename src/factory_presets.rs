@@ -1659,6 +1659,43 @@ const GRAIN_DELAY: &[Preset] = &[
             ("Pitch", -5.0),
         ],
     ),
+    (
+        "Wide cloud",
+        &[
+            ("Grains", 2.0),
+            ("Spray", 0.2),
+            ("Frequency", 6.0),
+            ("Random pitch", 0.15),
+            ("Spread", 1.0),
+            ("Feedback", 0.5),
+        ],
+    ),
+    (
+        "Reverse shimmer",
+        &[
+            ("Grains", 1.0),
+            ("Time", 0.4),
+            ("Spray", 0.08),
+            ("Frequency", 4.0),
+            ("Pitch", 12.0),
+            ("Reverse", 1.0),
+            ("Spread", 0.7),
+            ("Feedback", 0.6),
+            ("Mix", 0.35),
+        ],
+    ),
+    (
+        "Scattered pitches",
+        &[
+            ("Sync", 2.0),
+            ("Spray", 0.1),
+            ("Frequency", 8.0),
+            ("Random pitch", 12.0),
+            ("Reverse", 0.3),
+            ("Spread", 1.0),
+            ("Mix", 0.4),
+        ],
+    ),
 ];
 
 /// The presets of the filter delay.
@@ -1672,6 +1709,48 @@ const FILTER_DELAY: &[Preset] = &[
             ("Line 3 freq", 1_500.0),
             ("Line 1 feedback", 0.6),
             ("Line 3 feedback", 0.6),
+        ],
+    ),
+    (
+        "Dark to bright",
+        &[
+            ("Line 2 volume", -8.0),
+            ("Line 1 type", 1.0),
+            ("Line 1 freq", 900.0),
+            ("Line 1 Q", 1.0),
+            ("Line 1 feedback", 0.6),
+            ("Line 3 type", 2.0),
+            ("Line 3 freq", 2_500.0),
+            ("Line 3 Q", 1.0),
+            ("Line 3 feedback", 0.6),
+        ],
+    ),
+    (
+        "Three resonant tones",
+        &[
+            ("Line 2 volume", -6.0),
+            ("Line 1 Q", 7.0),
+            ("Line 1 freq", 440.0),
+            ("Line 1 feedback", 0.7),
+            ("Line 2 Q", 7.0),
+            ("Line 2 freq", 880.0),
+            ("Line 2 feedback", 0.7),
+            ("Line 3 Q", 7.0),
+            ("Line 3 freq", 1_320.0),
+            ("Line 3 feedback", 0.7),
+        ],
+    ),
+    (
+        "Hollow repeats",
+        &[
+            ("Line 1 type", 3.0),
+            ("Line 1 freq", 800.0),
+            ("Line 1 Q", 0.7),
+            ("Line 1 feedback", 0.7),
+            ("Line 3 type", 3.0),
+            ("Line 3 freq", 1_600.0),
+            ("Line 3 Q", 0.7),
+            ("Line 3 feedback", 0.7),
         ],
     ),
 ];
@@ -2437,14 +2516,14 @@ fn the_distortion_presets_keep_the_level() {
     }
 }
 
-/// Each preset of the compressors, the gate, the saturator, the redux and the filters gives a finite
-/// sound under +6 dB for a noise at -6 dB. The older ones have no value of the phases 169 to 173.
+/// Each preset of the devices with new values gives a finite sound under +6 dB for a noise at
+/// -6 dB. The older ones have no value of the phases 169 to 175.
 #[test]
 fn the_dynamics_and_drive_presets_keep_the_level() {
     use sounder_dsp::Device;
     use sounder_dsp::effects::{
-        auto_filter, auto_pan, compressor, ensemble, filter, gate, glue, multiband, phaser, redux,
-        saturator,
+        auto_filter, auto_pan, compressor, ensemble, filter, filter_delay, gate, glue, grain_delay,
+        multiband, phaser, redux, saturator,
     };
     let check = |list: &[Preset],
                  infos: &[sounder_dsp::ParamInfo],
@@ -2505,5 +2584,11 @@ fn the_dynamics_and_drive_presets_keep_the_level() {
     });
     check(PHASER, &phaser::PARAMS, (4, 9), &|values| {
         Box::new(sounder_dsp::Phaser::new(48_000.0, values))
+    });
+    check(GRAIN_DELAY, &grain_delay::PARAMS, (4, 7), &|values| {
+        Box::new(sounder_dsp::GrainDelay::new(48_000.0, values))
+    });
+    check(FILTER_DELAY, &filter_delay::PARAMS, (3, 19), &|values| {
+        Box::new(sounder_dsp::FilterDelay::new(48_000.0, values))
     });
 }

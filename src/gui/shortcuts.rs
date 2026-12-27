@@ -768,6 +768,16 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Grain delay)",
+        "Note value or time, pitch, feedback and the number of grains (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter (pointer on a Filter delay)",
+        "Note value or time, volume and feedback of the selected line, and the next line (Shift: fine steps)",
+    ),
+    (
+        "Device panel",
         "Ctrl+D, Ctrl+C, Ctrl+V",
         "Duplicate, copy the selected device, paste the copy after it",
     ),

@@ -1657,6 +1657,59 @@ async fn an_agent_puts_candidates_aside() {
     client.cancel().await.unwrap();
 }
 
+/// An agent sets the new values of the grain delay and of the filter delay by their names, and
+/// hears them.
+#[tokio::test]
+async fn an_agent_sets_the_grains_and_the_lines_of_the_delays() {
+    let home = home("grain_and_filter_delay");
+    let client = start(&home).await;
+    let track = ok(&client, "track_add", json!({ "kind": "midi" })).await;
+    let track = track["track"].as_u64().unwrap();
+    let clip = ok(&client, "clip_create", json!({ "track": track, "bar": 1 })).await;
+    let clip = json!({ "track": track, "clip": clip["clip"], "notes": notes(&[(48, 0.0, 4.0)]) });
+    ok(&client, "notes_write", clip).await;
+    let loudness = async || {
+        let render = ok(&client, "render", json!({ "range": "1-1" })).await;
+        let level = &render["files"][0]["analysis"]["loudness_lufs"];
+        level.as_f64().unwrap_or_else(|| panic!("{render}"))
+    };
+    for (key, changes) in [
+        (
+            "effect:graindelay",
+            &[
+                ("Grains", "8"),
+                ("Random pitch", "7 st"),
+                ("Reverse", "50 %"),
+                ("Spread", "100 %"),
+                ("Mix", "100 %"),
+            ][..],
+        ),
+        (
+            "effect:filterdelay",
+            &[
+                ("Line 1 type", "High-pass"),
+                ("Line 1 freq", "12000 Hz"),
+                ("Line 3 type", "High-pass"),
+                ("Line 3 freq", "12000 Hz"),
+                ("Line 3 Q", "4"),
+                ("Dry", "0 %"),
+            ],
+        ),
+    ] {
+        let before = loudness().await;
+        let add = json!({ "key": key, "track": track });
+        let added = ok(&client, "device_add", add).await;
+        for (name, value) in changes {
+            let device = &added["new_devices"][0]["device"];
+            let now = set_by_name(&client, device, name, value).await;
+            let start = value.split(' ').next().unwrap().trim_end_matches("000");
+            assert!(now.contains(start), "{name}: {now}");
+        }
+        assert!((before - loudness().await).abs() > 1.0, "{key}");
+    }
+    client.cancel().await.unwrap();
+}
+
 /// An agent sets the new values of the chorus, the phaser and the auto pan by their names, also
 /// the points of the drawn shape.
 #[tokio::test]

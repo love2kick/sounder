@@ -879,6 +879,18 @@
       "filter"
     ]
   },
+  "builtin.filterdelay/Dark to bright": {
+    "description": "A dark low-pass echo at the left, a band-pass echo in the middle and a bright high-pass echo at the right.",
+    "tags": [
+      "filterdelay"
+    ]
+  },
+  "builtin.filterdelay/Hollow repeats": {
+    "description": "A notch in each line: each repeat has a wider hole in its sound.",
+    "tags": [
+      "filterdelay"
+    ]
+  },
   "builtin.filterdelay/Init": {
     "description": "Filterdelay with the default values.",
     "tags": [
@@ -893,6 +905,12 @@
   },
   "builtin.filterdelay/Three echoes": {
     "description": "Filterdelay: Line 2 volume -6.0 dB.",
+    "tags": [
+      "filterdelay"
+    ]
+  },
+  "builtin.filterdelay/Three resonant tones": {
+    "description": "Narrow filters at 440, 880 and 1320 Hz make each sound ring.",
     "tags": [
       "filterdelay"
     ]
@@ -1022,8 +1040,26 @@
       "graindelay"
     ]
   },
+  "builtin.graindelay/Reverse shimmer": {
+    "description": "Backward grains one octave up, wide and with many repeats: a soft pad behind each note.",
+    "tags": [
+      "graindelay"
+    ]
+  },
+  "builtin.graindelay/Scattered pitches": {
+    "description": "Each grain has its own pitch, up to one octave higher or lower, and its own place between the sides.",
+    "tags": [
+      "graindelay"
+    ]
+  },
   "builtin.graindelay/Shimmer": {
     "description": "Graindelay: Spray 50 ms, Pitch +12 st, Feedback 70 %, Mix 35 %.",
+    "tags": [
+      "graindelay"
+    ]
+  },
+  "builtin.graindelay/Wide cloud": {
+    "description": "Eight long grains over the full stereo width with a small random pitch. For pads and vocals.",
     "tags": [
       "graindelay"
     ]

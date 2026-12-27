@@ -74,6 +74,11 @@ pub(super) fn report(harness: &mut Window, id: DeviceId, movement: Movement) {
         movement,
         ..TracePoint::SILENCE
     };
+    report_point(harness, id, point);
+}
+
+/// Report a point of the engine.
+pub(super) fn report_point(harness: &mut Window, id: DeviceId, point: TracePoint) {
     controller_mut(harness).report_trace(id, &[point]);
     frames(harness, 1);
 }

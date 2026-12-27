@@ -87,6 +87,7 @@ The documentation uses these terms. Each term has one meaning.
 | Lookahead  | The delay of the compressor audio, so the gain falls before a peak arrives. |
 | Transfer curve | The output level of a device for each input level. |
 | Slope      | How much a filter lowers the sound for each octave from the cutoff, in dB/octave. |
+| Grain      | A short part of a sound, 10 to 500 ms long, that fades in and out. |
 | Notch      | A narrow gap in the frequencies of a sound. |
 | Tremolo    | A level that goes up and down on both sides at the same time. |
 | Comb filter | A filter with peaks at the harmonics of its cutoff. |

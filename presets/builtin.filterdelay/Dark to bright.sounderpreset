@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filterdelay",
+    name: "Dark to bright",
+    state: Some("TGluZSAyIHZvbHVtZSA9IC04CkxpbmUgMSB0eXBlID0gMQpMaW5lIDEgZnJlcSA9IDkwMApMaW5lIDEgUSA9IDEKTGluZSAxIGZlZWRiYWNrID0gMC42CkxpbmUgMyB0eXBlID0gMgpMaW5lIDMgZnJlcSA9IDI1MDAKTGluZSAzIFEgPSAxCkxpbmUgMyBmZWVkYmFjayA9IDAuNgo="),
+)

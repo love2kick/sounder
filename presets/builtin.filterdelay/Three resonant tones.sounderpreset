@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filterdelay",
+    name: "Three resonant tones",
+    state: Some("TGluZSAyIHZvbHVtZSA9IC02CkxpbmUgMSBRID0gNwpMaW5lIDEgZnJlcSA9IDQ0MApMaW5lIDEgZmVlZGJhY2sgPSAwLjcKTGluZSAyIFEgPSA3CkxpbmUgMiBmcmVxID0gODgwCkxpbmUgMiBmZWVkYmFjayA9IDAuNwpMaW5lIDMgUSA9IDcKTGluZSAzIGZyZXEgPSAxMzIwCkxpbmUgMyBmZWVkYmFjayA9IDAuNwo="),
+)

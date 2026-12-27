@@ -4354,8 +4354,8 @@ MIDI effects ("+ Add effect" → "MIDI effects", only on MIDI tracks):
 | Chorus-ensemble | Mode (chorus, ensemble, vibrato), voices (Auto or 1 to 8), shape (sine, triangle), rate, amount, spread of the right side, delay, feedback, width, mix (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
 | Phaser-flanger | Mode (phaser, flanger), stages (2 to 12), center, feedback, shape of the LFO, rate or sync, amount, spread of the right side, mix (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
 | Auto pan   | Amount, shape (seven shapes or one that you draw with up to 16 points), free rate or sync, phase of the right side (180° pans, 0° is a tremolo), offset, soften (see [Chorus, Phaser and Auto pan](#chorus-phaser-and-auto-pan)). |
-| Filter delay | Three echoes: line 1 takes the left side, line 2 the mono sum, line 3 the right side. Each line has sync or time, a band-pass frequency, feedback, pan and volume (the lowest volume turns the line off). Dry level. |
-| Grain delay | Sync or time, spray (a random delay), frequency (grains in each second), pitch (−24 to +24 semitones), feedback, mix. |
+| Filter delay | Three echoes: line 1 takes the left side, line 2 the mono sum, line 3 the right side. Each line has sync or time, a filter (type, frequency, Q), feedback, pan and volume (the lowest volume turns the line off). Dry level (see [Grain delay and Filter delay](#grain-delay-and-filter-delay)). |
+| Grain delay | Sync or time, spray (a random delay), number of grains (2, 4, 8), frequency (grains in each second), pitch (−24 to +24 semitones), random pitch, reverse, spread, feedback, mix (see [Grain delay and Filter delay](#grain-delay-and-filter-delay)). |
 | Time shaper | Plays the last one or two bars again with another time: tape stop, brake, half-time, reverse, stutter, scratch or a curve that you draw, with a gate. It follows the song position. See "Time shaper" below. |
 | Beat repeat | On the tempo grid: interval, offset (sixteenths), grid, gate (sixteenths), chance, decay, pitch decay (each repeat plays lower by 0 to 12 semitones, like a slower tape), mode (mix, insert, gate), volume. It repeats only while the transport plays. |
 | Vocoder    | The input is the modulator. The carrier is the side-chain, noise, or "Pitch": a saw wave at the pitch of the input (60 Hz to 1 kHz), so a voice keeps its melody. Bands (8 to 32), low and high band, width, attack, release, gain, mix. |
@@ -4912,6 +4912,66 @@ While the pointer is on the panel, these keys work (with Shift in fine steps):
 - Presets of the Chorus-ensemble: Ensemble, Vibrato, Thick, Eight voices, String machine, Wide triangle. Presets of the
   Phaser-flanger: Flanger, Slow phase, Synced 1 bar, Random notches, Endless rise, Hollow flanger. Presets of the Auto pan:
   Tremolo, Ping eighths, Slow wide, Trance gate, Drawn pump, Round square.
+
+#### Grain delay and Filter delay
+
+The panels of these two delays show the repeats over the time, as the panel of the Delay does. The grid has
+seconds, or note values when the time follows the tempo. The menu in the top row sets the note value. "Off" gives the time to the
+knob Time.
+
+![The panel of the grain delay](images/guide-effects-graindelay.png)
+*The grain delay with the preset "Scattered pitches" on the drum bus.*
+
+**Grain delay.** The device repeats the sound in short grains. In the left picture, time goes from left to right and
+pitch from bottom to top. Each field is one repeat: its grains start and end in the field. The
+lenses are the grains that play now: up is the left side, down is the right side. The dot in a grain is the
+place that it plays. In a reversed grain the dot goes from right to left. The right picture shows the same grains from the left to
+the right side, with their level. Each line there is one repeat.
+
+- **Grains**: 2, 4 or 8 grains play at the same time. More grains sound smoother and denser.
+- **Frequency** sets the length of the grains too: 20 Hz are grains of 50 ms.
+- **Spray**, **Random** (pitch), **Reverse** and **Spread** (pan) are the random parts. Each grain gets its own values.
+  The random values are the same in each export.
+
+![The panel of the filter delay](images/guide-effects-filterdelay.png)
+*The filter delay with the preset "Dark to bright" on the drum bus.*
+
+**Filter delay.** The buttons "1", "2" and "3" select a line. The knobs, the note value and the filter type belong
+to the selected line. The left picture has the repeats of all lines: up is the left side, down is the right side. The
+selected line has the strong color. The bars at the left edge are the levels of the lines now. The right picture has the filter of the
+selected line for the first repeat, and as a thin line for the fourth repeat. The filled area is the spectrum of the output.
+
+- **Band**, **Low**, **High** and **Notch** are the filter types. The filter is in the feedback, so each repeat gets
+  narrower, darker or thinner, or its hole gets wider.
+- **Q**: a high value makes a narrow band or notch, and a peak at the edge of a low-pass or high-pass. The feedback
+  stays stable with each value.
+
+| Device | Handle | Parameter |
+|--------|--------|-----------|
+| Grain delay | "T" | Time or note value (left and right) and Pitch (up and down, in semitones) |
+| Grain delay | "S" | Spray (left and right) and Random pitch (up and down) |
+| Grain delay | "M" | Mix (up and down) and Spread (left and right) |
+| Filter delay | "1", "2", "3" | Time or note value (left and right) and Volume (up and down) of a line. The handle selects the line |
+| Filter delay | "P" | Pan of the selected line |
+| Filter delay | "C" | Frequency (left and right) and Q (up and down) of the selected line |
+| Both | "F" | Feedback |
+
+Shift gives fine steps, and a double-click sets the default value. One drag is one undo step. The mouse wheel over
+a picture changes the feedback. "Large" opens a large window. Right-click a picture for its menu.
+
+While the pointer is on the panel, these keys work (with Shift in fine steps):
+
+| Keys | Grain delay | Filter delay (selected line) |
+|------|-------------|------------------------------|
+| Left, Right | Time, or the note value in sync | Time, or the note value in sync |
+| Up, Down | Pitch, one semitone | Volume, 1 dB |
+| Page Up, Page Down | Feedback | Feedback |
+| Enter | Next number of grains | Next line |
+
+- A new time glides in 0.1 s in the filter delay. In the grain delay the next grains take it. A new number of grains starts
+  grain by grain, and a new filter type fades in 10 ms.
+- Presets of the Grain delay: Octave up, Shimmer, Cloud, Wide cloud, Reverse shimmer, Scattered pitches. Presets of the Filter
+  delay: Three echoes, Telephone echo, Dark to bright, Three resonant tones, Hollow repeats.
 
 #### Saturator and Redux
 

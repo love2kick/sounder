@@ -199,6 +199,10 @@ pub(super) fn compare(
                 ..TransportInfo::default()
             };
             devices.iter_mut().for_each(|d| d.set_transport(&transport));
+            if block % 16 == 15 {
+                let bpm = 60.0 + f64::from(run * 7 % 120);
+                devices.iter_mut().for_each(|d| d.set_tempo(bpm));
+            }
             let input: Vec<(f32, f32)> = (0..256).map(|_| (noise.next(), noise.next())).collect();
             let [mut new, mut old] = [input.clone(), input];
             devices[0].process_frames(&mut new);

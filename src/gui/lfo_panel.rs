@@ -9,7 +9,7 @@
 
 use eframe::egui::{Button, Ui, Vec2, vec2};
 use sounder_dsp::Movement;
-use sounder_engine::{DeviceId, DeviceKind};
+use sounder_engine::DeviceKind;
 use sounder_model::DeviceModel;
 
 use super::actions::Action;
@@ -77,7 +77,7 @@ pub fn show(
     });
     let rect = shown.response.rect;
     if ui.is_rect_visible(rect) {
-        watch(ui, controller, device.id);
+        history_picture::watch(ui, controller, device.id);
     }
     if large_view::takes_keys(ui, rect) {
         match device.kind {
@@ -85,14 +85,6 @@ pub fn show(
             DeviceKind::Phaser => phaser::Panel::new(&parts, now).keys(ui, actions),
             _ => auto_pan::Panel::new(&parts, now).keys(ui, actions),
         }
-    }
-}
-
-/// Ask the engine for the movement, and paint again while it goes on.
-fn watch(ui: &Ui, controller: &Controller, id: DeviceId) {
-    history_picture::ask(ui.ctx(), id);
-    if (controller.level_history(id)).is_some_and(|history| history.moves()) {
-        history_picture::keep_moving(ui.ctx());
     }
 }
 

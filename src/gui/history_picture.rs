@@ -109,6 +109,14 @@ pub fn keep_moving(ctx: &Context) {
     ctx.request_repaint_after(FRAME);
 }
 
+/// Ask the engine for the points of a device, and paint again while they have a sound.
+pub fn watch(ui: &Ui, controller: &Controller, device: DeviceId) {
+    ask(ui.ctx(), device);
+    if (controller.level_history(device)).is_some_and(LevelHistory::moves) {
+        keep_moving(ui.ctx());
+    }
+}
+
 /// Tell the controller the devices of this frame, if they changed. The window
 /// calls it one time in each frame, after all panels.
 pub fn send_asked(ctx: &Context, controller: &Controller, actions: &mut Vec<Action>) {

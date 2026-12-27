@@ -33,49 +33,6 @@ const TIME_SHAPER: Layout = &[
     ("Output", &["Gate", "Gate width", "Mix"]),
 ];
 
-const GRAIN_DELAY: Layout = &[
-    ("Time", &["Sync", "Time", "Spray"]),
-    ("Grains", &["Frequency", "Pitch"]),
-    ("", &["Feedback", "Mix"]),
-];
-
-const FILTER_DELAY: Layout = &[
-    (
-        "Line 1",
-        &[
-            "Line 1 sync",
-            "Line 1 time",
-            "Line 1 freq",
-            "Line 1 feedback",
-            "Line 1 pan",
-            "Line 1 volume",
-        ],
-    ),
-    (
-        "Line 2",
-        &[
-            "Line 2 sync",
-            "Line 2 time",
-            "Line 2 freq",
-            "Line 2 feedback",
-            "Line 2 pan",
-            "Line 2 volume",
-        ],
-    ),
-    (
-        "Line 3",
-        &[
-            "Line 3 sync",
-            "Line 3 time",
-            "Line 3 freq",
-            "Line 3 feedback",
-            "Line 3 pan",
-            "Line 3 volume",
-        ],
-    ),
-    ("", &["Dry"]),
-];
-
 const VOCODER: Layout = &[
     ("Carrier", &["Carrier", "Bands", "Low", "High", "Width"]),
     ("Envelope", &["Attack", "Release"]),
@@ -185,20 +142,19 @@ const RACK: Layout = &[
 
 /// Give the layout of a built-in effect, or `None` for a plugin and for the
 /// EQ, the compressors, the gate, the limiter, the clipper, the distortion, the saturator, the
-/// redux, the filter, the auto filter, the chorus, the phaser, the auto pan, the reverbs and the
-/// delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
+/// redux, the filter, the auto filter, the chorus, the phaser, the auto pan, the reverbs, the
+/// delay, the grain delay and the filter delay, which have a panel of their own ([`super::eq_panel`], [`super::compressor_panel`],
 /// [`super::level_panel`], [`super::multiband_panel`],
 /// [`super::distortion_panel`], [`super::saturator_panel`], [`super::redux_panel`],
 /// [`super::filter_panel`], [`super::lfo_panel`], [`super::reverb_panel`],
-/// [`super::convolution_panel`], [`super::delay_panel`]).
+/// [`super::convolution_panel`], [`super::delay_panel`],
+/// [`super::grain_panel`], [`super::filter_delay_panel`]).
 pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
     Some(match kind {
         DeviceKind::Utility => UTILITY,
         DeviceKind::Overdrive => OVERDRIVE,
         DeviceKind::BeatRepeat => BEAT_REPEAT,
         DeviceKind::TimeShaper => TIME_SHAPER,
-        DeviceKind::GrainDelay => GRAIN_DELAY,
-        DeviceKind::FilterDelay => FILTER_DELAY,
         DeviceKind::Vocoder => VOCODER,
         DeviceKind::Spectrum => SPECTRUM,
         DeviceKind::Tuner => TUNER,
@@ -233,6 +189,8 @@ pub fn device_layout(kind: DeviceKind) -> Option<Layout> {
         | DeviceKind::Reverb
         | DeviceKind::Convolution
         | DeviceKind::Delay
+        | DeviceKind::GrainDelay
+        | DeviceKind::FilterDelay
         | DeviceKind::Plugin => return None,
     })
 }

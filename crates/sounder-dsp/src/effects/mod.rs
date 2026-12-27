@@ -48,6 +48,8 @@ mod swap;
 mod tone;
 
 #[cfg(test)]
+mod old_delays;
+#[cfg(test)]
 mod old_moves;
 #[cfg(test)]
 mod testing;
@@ -206,6 +208,14 @@ impl FractionalDelay {
         let second = wrap(first + len - 1, len);
         let (a, b) = (self.buffer[first], self.buffer[second]);
         (a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction)
+    }
+
+    /// Give the gain of [`Self::read`] at a frequency in Hz for a delay of `delay` frames: between
+    /// two frames it is a little quieter at high frequencies.
+    pub(crate) fn read_gain(delay: f32, hz: f32, rate: f32) -> f32 {
+        let turn = 1.0 - (std::f32::consts::TAU * hz / rate).cos();
+        let place = delay.fract();
+        (1.0 - 2.0 * place * (1.0 - place) * turn).max(0.0).sqrt()
     }
 
     /// Give one side as [`Self::read`] gives it after `ahead` more writes. The

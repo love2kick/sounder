@@ -8,6 +8,7 @@
 //! (see [`crate::Device::set_traced`]).
 
 use crate::effects::FLOOR_DB;
+use crate::pan::constant_power_pan;
 
 /// The number of bands of a [`TracePoint`]: the bands of the multiband compressor.
 pub const TRACE_BANDS: usize = 3;
@@ -76,7 +77,48 @@ impl Movement {
     };
 }
 
-/// The levels of a dynamics device, or the movement of a filter or an LFO effect, over a short time.
+/// The most grains of a [`TracePoint`].
+pub const TRACE_GRAINS: usize = 8;
+
+/// A grain that plays now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grain {
+    /// The time in seconds after the dry sound at which the sound of the grain starts.
+    pub delay: f32,
+    /// The length in seconds.
+    pub length: f32,
+    /// The part of the length that is over, from 0 to 1.
+    pub age: f32,
+    /// The speed: 2 is an octave up. A grain that plays backward has a speed under 0.
+    pub speed: f32,
+    /// The pan from -1 (left) to 1 (right).
+    pub pan: f32,
+}
+
+impl Grain {
+    /// Give the gain of the window of the grain now: 0 at its ends, 1 in its middle.
+    pub fn level(&self) -> f32 {
+        (std::f32::consts::PI * self.age).sin().powi(2)
+    }
+
+    /// Give the pitch in semitones: 0 is the pitch of the input.
+    pub fn semitones(&self) -> f32 {
+        12.0 * self.speed.abs().max(1e-6).log2()
+    }
+
+    /// Give the gains of the left and of the right side.
+    pub fn sides(&self) -> [f32; 2] {
+        constant_power_pan(self.pan).into()
+    }
+
+    /// Tell if the grain plays backward.
+    pub fn is_reversed(&self) -> bool {
+        self.speed < 0.0
+    }
+}
+
+/// The levels of a dynamics device, the movement of a filter or an LFO effect, or the grains of a
+/// grain delay, over a short time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TracePoint {
     /// The length of the time in seconds.
@@ -90,10 +132,13 @@ pub struct TracePoint {
     pub output: f32,
     /// The most open state of a gate. Other devices leave it closed.
     pub gate: GateState,
-    /// The levels of the bands. A device without bands leaves them silent.
+    /// The levels of the bands, or of the lines of a filter delay. A device without them leaves
+    /// them silent.
     pub bands: [BandLevel; TRACE_BANDS],
     /// The movement at the end of the time. A device without an LFO and a filter has none.
     pub movement: Movement,
+    /// The grains at the end of the time. Only a grain delay has them.
+    pub grains: [Option<Grain>; TRACE_GRAINS],
 }
 
 impl TracePoint {
@@ -106,6 +151,7 @@ impl TracePoint {
         gate: GateState::Closed,
         bands: [BandLevel::SILENCE; TRACE_BANDS],
         movement: Movement::NONE,
+        grains: [None; TRACE_GRAINS],
     };
 
     /// Add the time after this point to it.
@@ -119,6 +165,7 @@ impl TracePoint {
             band.join(next);
         }
         self.movement = next.movement;
+        self.grains = next.grains;
     }
 }
 
@@ -144,6 +191,7 @@ mod tests {
                 phase: seconds,
                 ..Movement::NONE
             },
+            ..TracePoint::SILENCE
         };
         let mut joined = TracePoint::SILENCE;
         joined.join(point(0.25, -20.0, -1.0));
@@ -155,5 +203,20 @@ mod tests {
         // The largest change stays, up or down.
         joined.join(point(0.25, -40.0, -2.0));
         assert_eq!(joined.bands, point(0.0, -20.0, -4.0).bands);
+        // The grains are the newest ones.
+        let grain = Grain {
+            delay: 0.1,
+            length: 0.05,
+            age: 0.25,
+            speed: -2.0,
+            pan: 0.0,
+        };
+        let mut next = point(0.1, -40.0, 0.0);
+        next.grains[2] = Some(grain);
+        joined.join(next);
+        assert_eq!(joined.grains, next.grains);
+        assert!((grain.level() - 0.5).abs() < 1e-6);
+        assert_eq!((grain.semitones(), grain.is_reversed()), (12.0, true));
+        assert_eq!(grain.sides(), [1.0; 2]);
     }
 }

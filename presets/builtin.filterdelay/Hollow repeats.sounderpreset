@@ -1,0 +1,5 @@
+(
+    plugin_id: "builtin.filterdelay",
+    name: "Hollow repeats",
+    state: Some("TGluZSAxIHR5cGUgPSAzCkxpbmUgMSBmcmVxID0gODAwCkxpbmUgMSBRID0gMC43CkxpbmUgMSBmZWVkYmFjayA9IDAuNwpMaW5lIDMgdHlwZSA9IDMKTGluZSAzIGZyZXEgPSAxNjAwCkxpbmUgMyBRID0gMC43CkxpbmUgMyBmZWVkYmFjayA9IDAuNwo="),
+)
