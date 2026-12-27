@@ -92,7 +92,7 @@ pub(super) struct DeviceNode {
     pub(super) trace: Option<Trace>,
     /// The side-chain source of the model: the track and the tap.
     pub(super) sidechain: Option<Sidechain>,
-    /// The side-chain input, after [`DeviceChain::connect_sidechain`].
+    /// The side-chain input, after [`DeviceChain::connect_sidechain`](super::DeviceChain::connect_sidechain).
     pub(super) side: Option<SideInput>,
     /// The frames that the transport is ahead of the input of the device.
     pub(super) lead: i64,

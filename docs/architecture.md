@@ -216,7 +216,7 @@ The text names the development phase that added or measured a function
 ## Session in the audio thread
 
 - Each track node in the render graph has a session lane
-  (`sounder-engine/src/session.rs`) with one clip player for each slot.
+  (`sounder-engine/src/session.rs`, `session/`) with one clip player for each slot.
 - A press, a release or a stop makes a pending action. At each frame, the
   lane calculates the next grid step after the position and fires the action
   at the first sample at or after it. A transport jump moves the action to the
@@ -2571,6 +2571,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
 | `src/controller/presets.rs` | Load, step and save the presets of a device |
 | `src/factory_presets.rs`, `src/factory_presets/` | The factory presets of the built-in devices: the test that writes and checks the files, and the tables of the presets |
+| `src/fingerprints.rs`, `crates/sounder-engine/tests/fingerprints.rs` | Fingerprints of the sound to compare two builds |
 | `src/browser.rs`      | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
 | `src/browser/sort.rs`, `src/browser/uses.rs` | The order of the browser lists and the use counts |
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
@@ -2591,6 +2592,17 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/clip_editor/pitch_view.rs` | First view, scroll limits and scroll bar of the piano roll |
 | `src/gui/clip_editor/midi_tools.rs` | Transform menu items, "Generate…" window, clip operations and step input of the piano roll |
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
+| `crates/sounder-engine/src/graph.rs` | The render graph and its nodes (`TrackNode`, `ReturnNode`); the parts are in `graph/` |
+| `crates/sounder-engine/src/graph/compile.rs`, `instrument.rs` | From the project model to the graph: chains, routing, levels, track nodes, instruments |
+| `crates/sounder-engine/src/graph/process.rs`, `block.rs`, `returns.rs` | The processing of a block: tracks, return tracks, master, MIDI output |
+| `crates/sounder-engine/src/graph/track.rs`, `graph/track_{source,midi,lanes,channel,sleep,buffers,wires}.rs` | A track in a block: clips and instrument, MIDI, automation, delays and channel, sleep, buffers, connections |
+| `crates/sounder-engine/src/graph/controls.rs`, `session_calls.rs`, `live_input.rs`, `reports.rs` | Values, Session calls, live input, and what the graph gives to the window |
+| `crates/sounder-engine/src/graph/take_state.rs`, `channel_lanes.rs`, `modulated.rs` | The state of the old graph after a swap; automation and modulation of return tracks and master |
+| `crates/sounder-engine/src/engine.rs`, `engine/{messages,settings,handle}.rs` | The engine, its commands and statuses, its start values, the side of the UI thread |
+| `crates/sounder-engine/src/engine/{process,load,reports}.rs` | An audio block: parts, the load and the worker pool, the statuses |
+| `crates/sounder-engine/src/engine/{commands,play,slots,lines,scopes}.rs` | The commands: table, transport and scrub, clip slots, lines of the grid, displays |
+| `crates/sounder-engine/src/session.rs`, `session/` | The lane of a track: slot players, waiting actions, launches, presses, follow actions, recordings, rounds |
+| `crates/sounder-engine/src/devices.rs`, `devices/` | The device chain: parameters and latency of each kind, construction, node, side-chains, processing, meters |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `src/gui/settings.rs` | The Settings window: its tabs, the draft and the save |
 | `src/gui/settings/`  | One file for each tab, and `apply.rs`: the values for the controller and the theme |

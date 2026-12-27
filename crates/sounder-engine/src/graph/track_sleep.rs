@@ -19,12 +19,18 @@ impl TrackNode {
     /// The devices keep their state: a reverb tail that ended stays ended.
     pub(super) fn sleeps(&self, context: &TrackContext<'_>, frames: usize) -> bool {
         let input = context.input;
-        let delays = self.compensation.frames()
-            + self.direct.frames()
-            + self.source_delay.frames()
-            + self.send_delays.0.frames().max(self.send_delays.1.frames())
+        let delays = self.delays.compensation.frames()
+            + self.delays.direct.frames()
+            + self.delays.source.frames()
             + self
-                .aux_delays
+                .delays
+                .sends
+                .0
+                .frames()
+                .max(self.delays.sends.1.frames())
+            + self
+                .delays
+                .aux
                 .iter()
                 .map(DelayLine::frames)
                 .max()
@@ -33,20 +39,20 @@ impl TrackNode {
         self.quiet_frames > delays + MAX_BLOCK
             && (input.transports[..frames].iter().all(|t| !t.playing)
                 || self.plays_nothing(context, frames))
-            && self.pad_len == 0
+            && self.midi_in.pad_count == 0
             && self.notes.events().is_empty()
             && !self.midi_fx.is_busy()
             && self.lost_notes == 0
-            && self.instrument_device.is_none()
+            && self.wires.instrument_device.is_none()
             && input.midi_in.is_empty()
-            && self.track_midi.is_empty()
-            && self.repeat.is_idle()
+            && self.midi_in.from_track.is_empty()
+            && self.midi_in.repeat.is_idle()
             && !self.is_modulated()
             && self.devices.can_sleep()
-            && self.aux.is_empty()
-            && !self.instrument_input
-            && !(self.device_input.is_some() && self.monitor.plays(self.armed))
-            && self.ext_in[..frames.min(self.ext_in.len())]
+            && self.buffers.aux.is_empty()
+            && !self.wires.instrument_input
+            && !(self.wires.device_input.is_some() && self.monitor.plays(self.armed))
+            && self.buffers.input[..frames.min(self.buffers.input.len())]
                 .iter()
                 .all(|f| f.0 == 0.0 && f.1 == 0.0)
             && !self.strip.is_moving()
@@ -76,12 +82,12 @@ impl TrackNode {
             && (self.players.is_empty()
                 || grid && self.players.iter().all(|(_, player)| player.is_silent()))
             && self.session.is_idle()
-            && (self.automation.is_empty() || grid && !self.automation.iter().any(|l| l.applied))
-            && self.slot_automation.iter().all(Vec::is_empty)
-            && (self.clip_automation.is_empty()
-                || grid
-                    && !(self.clip_automation.iter()).any(|c| c.lanes.iter().any(|l| l.applied)))
-            && !(self.armed && self.device_input.is_some())
+            && (self.lanes.timeline.is_empty()
+                || grid && !self.lanes.timeline.iter().any(|l| l.applied))
+            && self.lanes.slots.iter().all(Vec::is_empty)
+            && (self.lanes.clips.is_empty()
+                || grid && !(self.lanes.clips.iter()).any(|c| c.lanes.iter().any(|l| l.applied)))
+            && !(self.armed && self.wires.device_input.is_some())
             && self.devices.at_rest()
             && self.instrument.as_ref().is_none_or(|node| {
                 matches!(
@@ -103,15 +109,15 @@ impl TrackNode {
             && self.midi_players.is_empty()
             && self.midi_fx.is_empty()
             && self.lost_notes == 0
-            && !self.routes_midi
-            && self.repeat.is_idle()
-            && self.pad_len == 0
+            && !self.midi_out.feeds_tracks
+            && self.midi_in.repeat.is_idle()
+            && self.midi_in.pad_count == 0
             && self.notes.events().is_empty()
-            && self.track_midi.is_empty()
+            && self.midi_in.from_track.is_empty()
             && context.input.midi_in.is_empty()
-            && self.ext_in.is_empty()
-            && self.source_delay.frames() == 0
-            && !(self.device_input.is_some() && self.monitor.plays(self.armed))
+            && self.buffers.input.is_empty()
+            && self.delays.source.frames() == 0
+            && !(self.wires.device_input.is_some() && self.monitor.plays(self.armed))
             && self.session.is_idle()
     }
 
@@ -136,7 +142,7 @@ impl TrackNode {
             let ahead = context.ahead(&input.transports[frame]);
             self.arrangement_frame(&ahead).is_steady_with(&first)
         });
-        self.chain[frames.clone()].fill((0.0, 0.0));
+        self.buffers.chain[frames.clone()].fill((0.0, 0.0));
         // The players one after the other: a sum of each frame has the same order as in
         // `source_frame`. A clip that is silent in the full part costs one check.
         let arrangement = self.session.is_arrangement();
@@ -148,11 +154,11 @@ impl TrackNode {
                 let mut clips = context.ahead(&input.transports[frame]);
                 clips.playing &= arrangement;
                 let (left, right) = player.next_frame(&clips);
-                self.chain[frame].0 += left;
-                self.chain[frame].1 += right;
+                self.buffers.chain[frame].0 += left;
+                self.buffers.chain[frame].1 += right;
             }
         }
-        for (left, right) in &self.chain[frames.clone()] {
+        for (left, right) in &self.buffers.chain[frames.clone()] {
             self.source_peak = self.source_peak.max(left.abs()).max(right.abs());
         }
         let last = context.ahead(&input.transports[frames.end - 1]);
@@ -177,15 +183,15 @@ impl TrackNode {
             && self.players.is_empty()
             && self.midi_fx.is_empty()
             && self.lost_notes == 0
-            && self.repeat.is_idle()
-            && self.pad_len == 0
+            && self.midi_in.repeat.is_idle()
+            && self.midi_in.pad_count == 0
             && self.notes.events().is_empty()
-            && self.track_midi.is_empty()
+            && self.midi_in.from_track.is_empty()
             && context.input.midi_in.is_empty()
-            && self.ext_in.is_empty()
-            && self.source_delay.frames() == 0
-            && self.device_input.is_none()
-            && !self.instrument_input
+            && self.buffers.input.is_empty()
+            && self.delays.source.frames() == 0
+            && self.wires.device_input.is_none()
+            && !self.wires.instrument_input
             && self.session.is_idle())
         {
             return false;
@@ -227,13 +233,13 @@ impl TrackNode {
         let ahead = context.ahead(&input.transports[frames.end - 1]);
         self.session
             .advance(&ahead, (input.grid, input.bar_origin), input.signature);
-        self.chain[frames.clone()].fill((0.0, 0.0));
-        let count = self.aux_delays.len();
-        if !self.aux.is_empty() {
-            self.aux[frames.start * count..frames.end * count].fill((0.0, 0.0));
+        self.buffers.chain[frames.clone()].fill((0.0, 0.0));
+        let count = self.delays.aux.len();
+        if !self.buffers.aux.is_empty() {
+            self.buffers.aux[frames.start * count..frames.end * count].fill((0.0, 0.0));
         }
         // `render_instrument` adds an instrument that renders in slices.
-        let skipped = self.slicing
+        let skipped = self.part.slicing
             || self.instrument.as_mut().is_none_or(|node| {
                 renders_blocks(node.kind) && node.instrument.skip_silence_frames(frames.len())
             });
@@ -244,10 +250,10 @@ impl TrackNode {
             let Some(node) = &mut self.instrument else {
                 return;
             };
-            let output = if self.aux.is_empty() {
+            let output = if self.buffers.aux.is_empty() {
                 node.instrument.next_frame()
             } else {
-                let aux = &mut self.aux[frame * count..(frame + 1) * count];
+                let aux = &mut self.buffers.aux[frame * count..(frame + 1) * count];
                 node.instrument.next_frame_aux(aux)
             };
             self.mix_source(frame, (0.0, 0.0), output, context);

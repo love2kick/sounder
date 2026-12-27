@@ -32,7 +32,7 @@
 //! Blocks: the engine gives the graph blocks of at most [`MAX_BLOCK`] frames.
 //! First each track processes the whole block into its own buffers: the
 //! direct output and the send outputs. The tracks do not depend on each
-//! other in this step, so a [`WorkerPool`] can process them at the same
+//! other in this step, so a [`WorkerPool`](crate::workers::WorkerPool) can process them at the same
 //! time. Then the graph sums the sends in the track order, and the return tracks
 //! process the block, in an export also with the pool ([`returns`]). The sums into the master
 //! are in the order of the tracks and the return tracks. Thus the result does not
@@ -40,38 +40,35 @@
 //! audio thread, because the host does not tell plugins about worker threads.
 //!
 //! Automation: each track has its arrangement lanes and the clip envelopes of
-//! its slots. The graph reads them every [`AUTOMATION_STEP`] frames at the
+//! its slots. The graph reads them every [`AUTOMATION_STEP`](crate::automation::AUTOMATION_STEP) frames at the
 //! position of the clip players (see [`crate::automation`]). The arrangement
 //! lanes run while the track plays its arrangement. The clip envelopes of a
 //! slot run while its clip plays.
 
 use std::sync::Arc;
 
-use rtrb::Producer;
-use sounder_core::midi::{MidiEvent, NoteOffsets};
 use sounder_core::time::{TempoChange, TempoTimeline};
 use sounder_dsp::{DelayLine, SmoothedValue};
-use sounder_model::{
-    ClipId, Crossfade, ExternalInput, MidiInputRoute, MidiOutputRoute, Monitor, Project,
-    RecordedEvent, ReturnId, Tap, TrackId,
-};
+use sounder_model::{ClipId, Crossfade, Monitor, Project, ReturnId, TrackId};
 
 use crate::automation::LaneNode;
 use crate::clip::ClipPlayer;
 use crate::devices::DeviceChain;
 use crate::level::Level;
-use crate::midi::{MidiMessage, NoteBuffer};
+use crate::midi::NoteBuffer;
 use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
 use crate::mixer::ChannelStrip;
 use crate::modulation::ModNode;
-use crate::note_repeat::NoteRepeat;
 use crate::scenes::SceneNode;
 use crate::session::{SessionLane, Source};
 use instrument::InstrumentNode;
-use live_input::LiveInput;
-use track_channel::SendNode;
-use track_lanes::ClipLanes;
+use reports::TrackReports;
+use track_buffers::{Buffers, PartState};
+use track_channel::{Delays, SendNode};
+use track_lanes::TrackLanes;
+use track_midi::{MidiInput, MidiOutput};
+use track_wires::Wires;
 
 mod block;
 mod channel_lanes;
@@ -86,11 +83,13 @@ mod returns;
 mod session_calls;
 mod take_state;
 mod track;
+mod track_buffers;
 mod track_channel;
 mod track_lanes;
 mod track_midi;
 mod track_sleep;
 mod track_source;
+mod track_wires;
 
 pub(crate) use block::BlockInput;
 pub use compile::{compile, compile_with};
@@ -127,129 +126,41 @@ struct TrackNode {
     midi: bool,
     /// Tells if the track records the MIDI input.
     armed: bool,
-    /// The live MIDI input of the track in this block.
-    live: LiveInput,
     /// When the track plays the MIDI input.
     monitor: Monitor,
-    /// The MIDI input route of the model. [`RenderGraph::set_midi_ports`] finds its port.
-    input_route: MidiInputRoute,
-    /// The notes of the channels of an MPE input.
-    mpe: crate::midi::MpeInput,
-    /// The index of the input port, [`NO_PORT`], or `None` for all ports.
-    input_port: Option<u8>,
-    /// The MIDI output route of the model, or `None`.
-    output_route: Option<MidiOutputRoute>,
-    /// The output port index ([`ALL_PORTS`], [`NO_PORT`]) and the channel, or `None`.
-    output: Option<(u8, u8)>,
-    /// The channel of each note of an MPE output, or `None` for a plain output.
-    mpe_out: Option<crate::midi::MpeOutput>,
+    /// The MIDI that the track gets.
+    midi_in: MidiInput,
+    /// The MIDI that the track gives.
+    midi_out: MidiOutput,
     /// The MIDI effects before the instrument.
     midi_fx: MidiChain,
     /// The MIDI events of the current frame.
     notes: NoteBuffer,
-    /// The note repeat of the live input.
-    repeat: NoteRepeat,
-    /// The notes of the note repeat for one frame, kept between frames.
-    repeated: NoteBuffer,
-    /// The drum pad notes of the window for the next frame (see [`RenderGraph::pad_note`]).
-    pad_events: [MidiEvent; 16],
-    pad_len: usize,
     session: SessionLane,
-    /// The arrangement automation lanes.
-    automation: Vec<LaneNode>,
-    /// The clip envelopes of each slot (scene index), in the order of the session slots.
-    slot_automation: Vec<Vec<LaneNode>>,
-    /// The clip envelopes of the timeline clips with envelopes.
-    clip_automation: Vec<ClipLanes>,
-    /// The parameters that the modulators of the chain move.
-    mods: Box<[ModNode]>,
+    /// The automation lanes and the modulators.
+    lanes: TrackLanes,
     devices: DeviceChain,
-    /// The delay that brings this track to the latency of the slowest track.
-    compensation: DelayLine,
     strip: ChannelStrip,
     sends: Vec<SendNode>,
-    /// The delay of the direct path to the master: the latency of the slowest return chain.
-    direct: DelayLine,
-    /// The input of the device chain for each frame of the block, then its output.
-    chain: Box<[(f32, f32)]>,
-    /// The chain before the instrument of a part adds its block, for the
-    /// meter and the scope of an instrument that renders in blocks.
-    before_block: Box<[(f32, f32)]>,
-    /// The instrument output of each frame of a part that renders the
-    /// instrument in slices (see [`TrackNode::slices_instrument`]).
-    instrument_out: Box<[(f32, f32)]>,
-    /// Tells if the instrument of the current part renders in slices between
-    /// its events: then `chain` keeps the clips of a frame until the slice
-    /// of the frame renders.
-    slicing: bool,
-    /// The first frame of the part that the instrument did not render yet.
-    instrument_from: usize,
-    /// The first frame of the part of the block that the track makes now.
-    part_start: usize,
-    /// The direct output (to the master) of each frame of the block.
-    direct_out: Box<[(f32, f32)]>,
-    /// The send outputs of the block: frame-major, one value for each return track.
-    send_out: Box<[(f32, f32)]>,
-    /// The separate outputs of the instrument for each frame of the block:
-    /// frame-major, one value for each return track. Empty if the instrument
-    /// has no separate outputs.
-    aux: Box<[(f32, f32)]>,
-    /// The delays that bring the separate outputs to the latency of the track.
-    aux_delays: Box<[DelayLine]>,
-    /// The MIDI output of the block: the frame, the port and the message.
-    midi_events: Vec<(usize, u8, MidiMessage)>,
-    /// The next MIDI output event to send.
-    midi_cursor: usize,
-    /// The MIDI events that the track recorded in the block.
-    recorded: Vec<RecordedEvent>,
-    /// The processing time since the last load report, in nanoseconds.
-    busy_nanos: u64,
-    /// The instrument meter of the current meter interval.
-    instrument_meter: InstrumentMeter,
+    /// The part of the block that the track makes now.
+    part: PartState,
+    /// The measured values for the window.
+    reports: TrackReports,
     /// The notes that the instrument holds now: bit `n` is pitch `n`.
     held_notes: u128,
     /// The notes that play and that nothing else ends after a change of the graph.
     lost_notes: u128,
-    /// The queue of the instrument scope, if this track has it.
-    instrument_scope: Option<Producer<f32>>,
     /// The transport generation of the last transport report to the devices.
     transport_generation: u64,
     /// Tells if the track must run on the audio thread: it has a plugin
     /// that is not a built-in Sounder synth.
     audio_thread_only: bool,
-    /// The graph index of the track that gets the output, or `None` for the master.
-    output_track: Option<usize>,
-    /// The graph indices of the tracks that send their output into this track, in track order.
-    members: Box<[usize]>,
-    /// The audio input: the graph index of the source track and the tap.
-    audio_input: Option<(usize, Tap)>,
-    /// Tells if the instrument takes the audio input of the track ([`Instrument::takes_audio_input`]).
-    instrument_input: bool,
-    /// The channels of the input device that the track monitors, or `None`
-    /// for MIDI tracks, group tracks and tracks with an audio input.
-    device_input: Option<ExternalInput>,
-    /// The channels of the audio input device that an external instrument plays, or `None`.
-    instrument_device: Option<ExternalInput>,
-    /// The track whose MIDI this track plays (index in the graph), or `None`.
-    midi_source: Option<usize>,
-    /// Tells if another track plays the MIDI of this track.
-    routes_midi: bool,
-    /// The MIDI events of this block after the MIDI effects (frame, event), for other tracks.
-    routed: Vec<(usize, MidiEvent, NoteOffsets)>,
-    /// The MIDI events of the source track for this block (frame, event).
-    track_midi: Vec<(usize, MidiEvent, NoteOffsets)>,
-    /// The next event of `track_midi`.
-    track_midi_cursor: usize,
-    /// The signal of the members and of the audio input for each frame of the block.
-    /// Empty if the track gets no signal from other tracks.
-    ext_in: Box<[(f32, f32)]>,
-    /// The delay of the own clips and instrument, so that they meet the members in time.
-    source_delay: DelayLine,
-    /// The signal at each [`Tap`] (in the order of [`Tap::ALL`]) for each
-    /// frame of the block. Empty if no other track reads the tap.
-    taps: [Box<[(f32, f32)]>; 3],
-    /// The delays that bring the pre-fader and the post-fader sends to the time of the master.
-    send_delays: (DelayLine, DelayLine),
+    /// The connections to other tracks and to the input device.
+    wires: Wires,
+    /// The signals of the block.
+    buffers: Buffers,
+    /// The delays of the latency compensation.
+    delays: Delays,
     /// The crossfader assignment.
     crossfade: Crossfade,
     /// The gain of the crossfader for this track.
@@ -276,7 +187,7 @@ struct ReturnNode {
     automation: Vec<LaneNode>,
     /// The parameters that the modulators of the chain move.
     mods: Box<[ModNode]>,
-    /// The frames since the device chain last gave a sound (see [`run_or_sleep`]).
+    /// The frames since the device chain last gave a sound (see [`run_or_sleep`](process::run_or_sleep)).
     quiet_frames: usize,
 }
 
@@ -286,7 +197,7 @@ pub struct RenderGraph {
     tracks: Vec<TrackNode>,
     returns: Vec<ReturnNode>,
     master_devices: DeviceChain,
-    /// The frames since the master chain last gave a sound (see [`run_or_sleep`]).
+    /// The frames since the master chain last gave a sound (see [`run_or_sleep`](process::run_or_sleep)).
     master_quiet: usize,
     master: ChannelStrip,
     /// The arrangement automation of the master.

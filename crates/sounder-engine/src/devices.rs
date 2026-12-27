@@ -100,7 +100,7 @@ impl DeviceChain {
     }
 
     /// Tell if a device of the chain must run on the audio thread (see
-    /// [`Device::needs_audio_thread`]).
+    /// [`Device::needs_audio_thread`](sounder_dsp::Device::needs_audio_thread)).
     pub(crate) fn needs_audio_thread(&self) -> bool {
         self.nodes
             .iter()
@@ -122,7 +122,7 @@ impl DeviceChain {
         })
     }
 
-    /// Tell if each device of the chain is at rest (see [`Device::at_rest`]):
+    /// Tell if each device of the chain is at rest (see [`Device::at_rest`](sounder_dsp::Device::at_rest)):
     /// a skip of silent blocks while the song plays changes no sound.
     pub(crate) fn at_rest(&self) -> bool {
         self.nodes.iter().all(|node| match &node.device {

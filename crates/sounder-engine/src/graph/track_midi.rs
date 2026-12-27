@@ -1,13 +1,104 @@
 //! The MIDI input of a track: live notes, pads and the recording.
 
-use sounder_core::midi::{BEND_CENTER, ControlKind, MidiEvent};
-use sounder_model::RecordedEvent;
+use sounder_core::midi::{BEND_CENTER, ControlKind, MidiEvent, NoteOffsets};
+use sounder_model::{MidiInputRoute, MidiOutputRoute, RecordedEvent, TrackModel};
 
 use super::block::TrackContext;
 use super::live_input::{LiveInput, SUSTAIN_PEDAL};
-use super::{TRACK_RECORD_CAPACITY, TrackNode, note_bit};
+use super::{TRACK_MIDI_OUT_CAPACITY, TRACK_RECORD_CAPACITY, TrackNode, note_bit};
 use crate::clip::TransportFrame;
-use crate::midi::{NoteTag, ScheduledMidi};
+use crate::midi::{
+    ALL_PORTS, MidiMessage, MpeInput, MpeOutput, NO_PORT, NoteBuffer, NoteTag, ScheduledMidi,
+};
+use crate::note_repeat::NoteRepeat;
+
+/// The MIDI that a track gives: to an output port and to other tracks.
+pub(super) struct MidiOutput {
+    /// The MIDI output route of the model, or `None`.
+    pub(super) route: Option<MidiOutputRoute>,
+    /// The output port index ([`ALL_PORTS`], [`NO_PORT`]) and the channel, or `None`.
+    pub(super) port: Option<(u8, u8)>,
+    /// The channel of each note of an MPE output, or `None` for a plain output.
+    pub(super) mpe: Option<MpeOutput>,
+    /// The MIDI output of the block: the frame, the port and the message.
+    pub(super) events: Vec<(usize, u8, MidiMessage)>,
+    /// The next MIDI output event to send.
+    pub(super) cursor: usize,
+    /// Tells if another track plays the MIDI of this track.
+    pub(super) feeds_tracks: bool,
+    /// The MIDI events of this block after the MIDI effects (frame, event), for other tracks.
+    pub(super) routed: Vec<(usize, MidiEvent, NoteOffsets)>,
+}
+
+impl MidiOutput {
+    /// Make the output of a track with the route `route`. `feeds_tracks` tells if another track
+    /// plays its MIDI.
+    pub(super) fn new(route: Option<&MidiOutputRoute>, feeds_tracks: bool) -> Self {
+        Self {
+            route: route.cloned(),
+            port: route.map(|route| {
+                let port = if route.port.is_some() {
+                    NO_PORT
+                } else {
+                    ALL_PORTS
+                };
+                (port, route.channel)
+            }),
+            mpe: route.filter(|r| r.mpe).map(|_| MpeOutput::default()),
+            events: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
+            cursor: 0,
+            feeds_tracks,
+            routed: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
+        }
+    }
+}
+
+/// The MIDI that a track gets: from the devices, the keyboard, the pads and another track.
+pub(super) struct MidiInput {
+    /// The MIDI input route of the model. [`RenderGraph::set_midi_ports`](super::RenderGraph::set_midi_ports) finds its port.
+    pub(super) route: MidiInputRoute,
+    /// The index of the input port, [`NO_PORT`], or `None` for all ports.
+    pub(super) port: Option<u8>,
+    /// The notes of the channels of an MPE input.
+    pub(super) mpe: MpeInput,
+    /// The live MIDI input of the track in this block.
+    pub(super) live: LiveInput,
+    /// The drum pad notes of the window for the next frame (see [`RenderGraph::pad_note`](super::RenderGraph::pad_note)).
+    pub(super) pads: [MidiEvent; 16],
+    pub(super) pad_count: usize,
+    /// The note repeat of the live input.
+    pub(super) repeat: NoteRepeat,
+    /// The notes of the note repeat for one frame, kept between frames.
+    pub(super) repeated: NoteBuffer,
+    /// The track whose MIDI this track plays (index in the graph), or `None`.
+    pub(super) source: Option<usize>,
+    /// The MIDI events of the source track for this block (frame, event).
+    pub(super) from_track: Vec<(usize, MidiEvent, NoteOffsets)>,
+    /// The next event of `track_midi`.
+    pub(super) cursor: usize,
+    /// The MIDI events that the track recorded in the block.
+    pub(super) recorded: Vec<RecordedEvent>,
+}
+
+impl MidiInput {
+    /// Make the input of `track`. `source` is the track whose MIDI it plays.
+    pub(super) fn new(track: &TrackModel, source: Option<usize>) -> Self {
+        Self {
+            route: track.midi_input.clone(),
+            port: track.midi_input.port.as_ref().map(|_| NO_PORT),
+            mpe: MpeInput::default(),
+            live: LiveInput::default(),
+            pads: [MidiEvent::default(); 16],
+            pad_count: 0,
+            repeat: NoteRepeat::default(),
+            repeated: NoteBuffer::default(),
+            source,
+            from_track: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
+            cursor: 0,
+            recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
+        }
+    }
+}
 
 impl TrackNode {
     /// Give a MIDI input message to the track if its input route accepts it.
@@ -28,13 +119,13 @@ impl TrackNode {
         let Some(channel) = input.message.channel() else {
             return;
         };
-        if self.input_port.is_some_and(|port| port != input.port)
-            || (!self.input_route.mpe && self.input_route.channel.is_some_and(|c| c != channel))
+        if self.midi_in.port.is_some_and(|port| port != input.port)
+            || (!self.midi_in.route.mpe && self.midi_in.route.channel.is_some_and(|c| c != channel))
         {
             return;
         }
-        let event = if self.input_route.mpe {
-            self.mpe.event(input.message)
+        let event = if self.midi_in.route.mpe {
+            self.midi_in.mpe.event(input.message)
         } else {
             input.message.event()
         };
@@ -51,9 +142,9 @@ impl TrackNode {
         transport: &TransportFrame,
         context: &TrackContext<'_>,
     ) {
-        if self.live.plays {
-            self.live.follow(event);
-            self.repeat.live(event, &mut self.notes);
+        if self.midi_in.live.plays {
+            self.midi_in.live.follow(event);
+            self.midi_in.repeat.live(event, &mut self.notes);
         }
         self.record_event(event, transport, context);
     }
@@ -73,7 +164,7 @@ impl TrackNode {
             test: true,
             ..NoteTag::default()
         });
-        self.repeat.live(event, &mut self.notes);
+        self.midi_in.repeat.live(event, &mut self.notes);
         self.notes.set_tag(NoteTag::default());
         self.record_event(event, transport, context);
     }
@@ -86,7 +177,7 @@ impl TrackNode {
         transport: &TransportFrame,
         context: &TrackContext<'_>,
     ) {
-        if !self.live.takes || self.recorded.len() >= TRACK_RECORD_CAPACITY {
+        if !self.midi_in.live.takes || self.midi_in.recorded.len() >= TRACK_RECORD_CAPACITY {
             return;
         }
         let mut captured = false;
@@ -117,7 +208,7 @@ impl TrackNode {
             step = true;
             None
         };
-        self.recorded.push(RecordedEvent {
+        self.midi_in.recorded.push(RecordedEvent {
             tick: transport.position,
             event,
             overdub,
@@ -140,28 +231,29 @@ impl TrackNode {
         } else {
             context.keys.track == Some(self.id)
         };
-        self.live.takes = self.midi && (self.armed || keys);
-        let plays = self.midi && self.monitor.plays(self.live.takes);
-        if self.live.plays && !plays {
+        self.midi_in.live.takes = self.midi && (self.armed || keys);
+        let plays = self.midi && self.monitor.plays(self.midi_in.live.takes);
+        if self.midi_in.live.plays && !plays {
             for pitch in 0..128 {
-                if self.live.held & note_bit(pitch) != 0 {
-                    self.repeat
+                if self.midi_in.live.held & note_bit(pitch) != 0 {
+                    self.midi_in
+                        .repeat
                         .live(MidiEvent::note_off(pitch), &mut self.notes);
                 }
             }
             for (moved, kind, rest) in [
-                (self.live.pedal, SUSTAIN_PEDAL, 0),
-                (self.live.bend, ControlKind::PitchBend, BEND_CENTER),
+                (self.midi_in.live.pedal, SUSTAIN_PEDAL, 0),
+                (self.midi_in.live.bend, ControlKind::PitchBend, BEND_CENTER),
             ] {
                 if moved {
                     self.notes.push(MidiEvent::Control { kind, value: rest });
                 }
             }
-            self.live = LiveInput {
-                takes: self.live.takes,
+            self.midi_in.live = LiveInput {
+                takes: self.midi_in.live.takes,
                 ..LiveInput::default()
             };
         }
-        self.live.plays = plays;
+        self.midi_in.live.plays = plays;
     }
 }

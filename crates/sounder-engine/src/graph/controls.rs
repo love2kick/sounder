@@ -23,10 +23,10 @@ impl RenderGraph {
     /// it). It plays and records like the MIDI input, at the next frame.
     pub(crate) fn pad_note(&mut self, track: TrackId, pitch: u8, velocity: u8) {
         if let Some(node) = self.track_mut(track).filter(|t| t.midi)
-            && node.pad_len < node.pad_events.len()
+            && node.midi_in.pad_count < node.midi_in.pads.len()
         {
-            node.pad_events[node.pad_len] = MidiEvent::NoteOn { pitch, velocity };
-            node.pad_len += 1;
+            node.midi_in.pads[node.midi_in.pad_count] = MidiEvent::NoteOn { pitch, velocity };
+            node.midi_in.pad_count += 1;
         }
     }
 
@@ -34,7 +34,8 @@ impl RenderGraph {
     /// The user hears a note of the piano roll this way.
     pub(crate) fn track_note(&mut self, track: TrackId, pitch: u8, velocity: u8) {
         if let Some(node) = self.track_mut(track).filter(|t| t.midi) {
-            node.repeat
+            node.midi_in
+                .repeat
                 .live(MidiEvent::NoteOn { pitch, velocity }, &mut node.notes);
         }
     }
@@ -42,7 +43,7 @@ impl RenderGraph {
     /// Set the note repeat of a track: the step length in ticks, 0 for off.
     pub fn set_note_repeat(&mut self, track: TrackId, rate: f64) {
         if let Some(node) = self.track_mut(track) {
-            node.repeat.set_rate(rate);
+            node.midi_in.repeat.set_rate(rate);
         }
     }
 
@@ -186,11 +187,11 @@ impl RenderGraph {
     /// output of the track.
     pub(crate) fn track_signal(&self, track: TrackId, tap: Tap) -> Option<&[(f32, f32)]> {
         let node = self.tracks.iter().find(|t| t.id == track)?;
-        let signal = &node.taps[tap_slot(tap)];
+        let signal = &node.buffers.taps[tap_slot(tap)];
         if !signal.is_empty() {
             Some(signal)
         } else if tap == Tap::PostMixer {
-            Some(&node.direct_out)
+            Some(&node.buffers.direct)
         } else {
             None
         }
@@ -267,8 +268,13 @@ impl RenderGraph {
                 .unwrap_or(NO_PORT)
         };
         for track in &mut self.tracks {
-            track.input_port = track.input_route.port.as_deref().map(|p| index(inputs, p));
-            track.output = track.output_route.as_ref().map(|route| {
+            track.midi_in.port = track
+                .midi_in
+                .route
+                .port
+                .as_deref()
+                .map(|p| index(inputs, p));
+            track.midi_out.port = track.midi_out.route.as_ref().map(|route| {
                 let port = route
                     .port
                     .as_deref()
@@ -308,7 +314,7 @@ fn solo_kept(tracks: &[TrackNode], index: usize) -> bool {
         for _ in 0..=tracks.len() {
             match current {
                 Some(i) if found(i) => return true,
-                Some(i) => current = tracks[i].output_track,
+                Some(i) => current = tracks[i].wires.output,
                 None => return false,
             }
         }

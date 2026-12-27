@@ -40,7 +40,7 @@ impl Engine {
     }
 
     /// Play the lines in order from `line` on, or from the line that plays
-    /// (`None`). See [`Command::PlayLines`].
+    /// (`None`). See [`Command::PlayLines`](super::Command::PlayLines).
     pub(super) fn play_lines(&mut self, line: Option<usize>) {
         if let Some(line) = line {
             let Some(first) = next_line(self.graph.scenes(), line) else {
@@ -107,7 +107,7 @@ impl Engine {
     }
 
     /// Launch the line `scene` and record its cell of `track` (see
-    /// [`Command::RecordLine`]).
+    /// [`Command::RecordLine`](super::Command::RecordLine)).
     pub(super) fn record_line(
         &mut self,
         track: TrackId,
@@ -154,7 +154,7 @@ impl Engine {
         }
     }
 
-    /// Cancel the launch of a line that only [`Command::RecordLine`] asked for,
+    /// Cancel the launch of a line that only [`Command::RecordLine`](super::Command::RecordLine) asked for,
     /// after the user cancelled its recording. `waited` tells if a recording
     /// waited before the command.
     pub(super) fn drop_line_request(&mut self, waited: bool) {

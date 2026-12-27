@@ -12,7 +12,7 @@ use crate::session::{FinishedRecording, LaneStatus, RecordSpan, SessionLane, Sou
 impl RenderGraph {
     /// Use the lengths and the repeats of the scenes of `project` for the order
     /// mode ([`crate::Command::PlayLines`]). `tempo` and `signature` are the values
-    /// at the song start. Call this on the UI thread after [`compile`].
+    /// at the song start. Call this on the UI thread after [`compile`](super::compile()).
     pub fn set_line_times(&mut self, project: &Project, tempo: f64, signature: TimeSignature) {
         let places: Vec<_> = (0..self.scenes.len())
             .map(|scene| project.line_place(scene, 0.0, tempo, signature))

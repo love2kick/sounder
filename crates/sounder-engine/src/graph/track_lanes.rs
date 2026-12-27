@@ -1,9 +1,50 @@
 //! The automation and the modulation of a track.
 
+use sounder_model::{Project, SlotModel, TrackModel};
+
 use super::TrackNode;
 use super::instrument::rack_of;
 use super::track_channel::SendNode;
-use crate::automation::{LaneNode, LaneTarget};
+use crate::automation::{LaneNode, LaneTarget, compile_lanes, resolve_track_mod};
+use crate::modulation::{ModNode, compile_mods};
+
+/// What moves the parameters of a track: the automation lanes and the modulators.
+pub(super) struct TrackLanes {
+    /// The arrangement automation lanes.
+    pub(super) timeline: Vec<LaneNode>,
+    /// The clip envelopes of each slot (scene index), in the order of the session slots.
+    pub(super) slots: Vec<Vec<LaneNode>>,
+    /// The clip envelopes of the timeline clips with envelopes.
+    pub(super) clips: Vec<ClipLanes>,
+    /// The parameters that the modulators of the chain move.
+    pub(super) mods: Box<[ModNode]>,
+}
+
+impl TrackLanes {
+    /// Make the lanes of `track`.
+    pub(super) fn new(track: &TrackModel, project: &Project) -> Self {
+        let returns = project.returns();
+        let of_slot = |slot: &Option<SlotModel>| {
+            slot.as_ref().map_or_else(Vec::new, |slot| {
+                compile_lanes(&slot.envelopes, track, returns)
+            })
+        };
+        Self {
+            timeline: compile_lanes(&track.automation, track, returns),
+            slots: track.slots.iter().map(of_slot).collect(),
+            clips: compile_clip_lanes(track, project),
+            mods: compile_mods(&track.devices, |target| {
+                resolve_track_mod(target, track, returns)
+            })
+            .into_boxed_slice(),
+        }
+    }
+
+    /// Tell if no lane can move a parameter.
+    pub(super) fn is_empty(&self) -> bool {
+        self.timeline.is_empty() && self.slots.iter().all(Vec::is_empty) && self.clips.is_empty()
+    }
+}
 
 /// The clip envelopes of a timeline clip in the render graph. The point
 /// positions are ticks from the clip start.
@@ -34,17 +75,17 @@ impl TrackNode {
         let playing_slot = playing.map(|(slot, _)| slot);
         let mut mute_changed = false;
 
-        for index in 0..self.automation.len() {
-            let lane = &mut self.automation[index];
+        for index in 0..self.lanes.timeline.len() {
+            let lane = &mut self.lanes.timeline[index];
             if lane.applied && !arrangement {
                 lane.applied = false;
                 let target = lane.target;
                 mute_changed |= self.set_target(target, None);
             }
         }
-        for slot in 0..self.slot_automation.len() {
-            for index in 0..self.slot_automation[slot].len() {
-                let lane = &mut self.slot_automation[slot][index];
+        for slot in 0..self.lanes.slots.len() {
+            for index in 0..self.lanes.slots[slot].len() {
+                let lane = &mut self.lanes.slots[slot][index];
                 if lane.applied && playing_slot != Some(slot) {
                     lane.applied = false;
                     let target = lane.target;
@@ -53,10 +94,10 @@ impl TrackNode {
             }
         }
 
-        for clip in 0..self.clip_automation.len() {
-            let active = arrangement && self.clip_automation[clip].plays_at(position);
-            for index in 0..self.clip_automation[clip].lanes.len() {
-                let lane = &mut self.clip_automation[clip].lanes[index];
+        for clip in 0..self.lanes.clips.len() {
+            let active = arrangement && self.lanes.clips[clip].plays_at(position);
+            for index in 0..self.lanes.clips[clip].lanes.len() {
+                let lane = &mut self.lanes.clips[clip].lanes[index];
                 if lane.applied && !active {
                     lane.applied = false;
                     let target = lane.target;
@@ -66,21 +107,21 @@ impl TrackNode {
         }
 
         if arrangement {
-            for index in 0..self.automation.len() {
-                let lane = &mut self.automation[index];
+            for index in 0..self.lanes.timeline.len() {
+                let lane = &mut self.lanes.timeline[index];
                 let (target, value) = (lane.target, lane.value_at(position));
                 lane.applied = true;
                 mute_changed |= self.set_target(target, Some(value));
             }
             // The envelopes of the clip at the play position come after the
             // lanes of the track: they replace the lanes of the same parameters.
-            for clip in 0..self.clip_automation.len() {
-                if !self.clip_automation[clip].plays_at(position) {
+            for clip in 0..self.lanes.clips.len() {
+                if !self.lanes.clips[clip].plays_at(position) {
                     continue;
                 }
-                let phase = position - self.clip_automation[clip].start;
-                for index in 0..self.clip_automation[clip].lanes.len() {
-                    let lane = &mut self.clip_automation[clip].lanes[index];
+                let phase = position - self.lanes.clips[clip].start;
+                for index in 0..self.lanes.clips[clip].lanes.len() {
+                    let lane = &mut self.lanes.clips[clip].lanes[index];
                     let (target, value) = (lane.target, lane.value_at(phase));
                     lane.applied = true;
                     mute_changed |= self.set_target(target, Some(value));
@@ -88,8 +129,8 @@ impl TrackNode {
             }
         }
         if let Some((slot, phase)) = playing {
-            for index in 0..self.slot_automation.get(slot).map_or(0, Vec::len) {
-                let lane = &mut self.slot_automation[slot][index];
+            for index in 0..self.lanes.slots.get(slot).map_or(0, Vec::len) {
+                let lane = &mut self.lanes.slots[slot][index];
                 let (target, value) = (lane.target, lane.value_at(phase));
                 lane.applied = true;
                 mute_changed |= self.set_target(target, Some(value));
@@ -136,23 +177,24 @@ impl TrackNode {
 
     /// Tell if a lane of the track (arrangement or clip envelope) or a modulator has the target.
     fn has_lane(&self, target: LaneTarget) -> bool {
-        self.automation
+        self.lanes
+            .timeline
             .iter()
-            .chain(self.slot_automation.iter().flatten())
-            .chain(self.clip_automation.iter().flat_map(|c| &c.lanes))
+            .chain(self.lanes.slots.iter().flatten())
+            .chain(self.lanes.clips.iter().flat_map(|c| &c.lanes))
             .any(|lane| lane.target == target)
-            || self.mods.iter().any(|node| node.target == target)
+            || self.lanes.mods.iter().any(|node| node.target == target)
     }
 
     /// Set the parameters that the modulators move: the value of the
     /// applied lane, or the model value, plus the modulation. Call it after
     /// [`Self::read_automation`]. Does not allocate.
     pub(super) fn modulate(&mut self) {
-        for index in 0..self.mods.len() {
-            let target = self.mods[index].target;
+        for index in 0..self.lanes.mods.len() {
+            let target = self.lanes.mods[index].target;
             let (base, by_lane) = self.mod_base(target);
             let devices = &self.devices;
-            let value = self.mods[index].update(base, by_lane, |id| devices.modulation(id));
+            let value = self.lanes.mods[index].update(base, by_lane, |id| devices.modulation(id));
             if value.is_some() {
                 self.set_target(target, value);
             }
@@ -164,10 +206,11 @@ impl TrackNode {
     /// if it is the value of a lane.
     fn mod_base(&mut self, target: LaneTarget) -> (f32, bool) {
         let lane = self
-            .automation
+            .lanes
+            .timeline
             .iter()
-            .chain(self.slot_automation.iter().flatten())
-            .chain(self.clip_automation.iter().flat_map(|c| &c.lanes))
+            .chain(self.lanes.slots.iter().flatten())
+            .chain(self.lanes.clips.iter().flat_map(|c| &c.lanes))
             .find(|lane| lane.applied && lane.target == target);
         if let Some(lane) = lane {
             return (lane.last, true);
@@ -211,10 +254,11 @@ impl TrackNode {
             LaneTarget::Device(..) | LaneTarget::Instrument(_) | LaneTarget::Crossfader => false,
         };
         for lane in self
-            .automation
+            .lanes
+            .timeline
             .iter_mut()
-            .chain(self.slot_automation.iter_mut().flatten())
-            .chain(self.clip_automation.iter_mut().flat_map(|c| &mut c.lanes))
+            .chain(self.lanes.slots.iter_mut().flatten())
+            .chain(self.lanes.clips.iter_mut().flat_map(|c| &mut c.lanes))
         {
             lane.applied = is_automated(lane.target, &self.sends);
         }
@@ -233,4 +277,26 @@ impl TrackNode {
             }
         }
     }
+}
+
+/// Make the clip envelopes of the timeline clips of a track. The end of a
+/// clip without warp depends on the tempo: the compile uses the tempo of
+/// the project transport.
+fn compile_clip_lanes(track: &TrackModel, project: &Project) -> Vec<ClipLanes> {
+    let tempo = if project.transport.tempo > 0.0 {
+        project.transport.tempo
+    } else {
+        120.0
+    };
+    track
+        .clips
+        .iter()
+        .filter(|clip| !clip.envelopes.is_empty())
+        .map(|clip| ClipLanes {
+            start: clip.start(),
+            end: clip.end(tempo),
+            lanes: compile_lanes(&clip.envelopes, track, project.returns()),
+        })
+        .filter(|clip| !clip.lanes.is_empty())
+        .collect()
 }

@@ -2,13 +2,53 @@
 
 use super::Engine;
 use crate::clip::TransportFrame;
+use crate::metronome::CountIn;
 use crate::session::{GRID_EPSILON, Source};
 
 /// The time that a scrub plays after each pointer move, in seconds.
 const SCRUB_SECONDS: f64 = 0.12;
 
 impl Engine {
-    /// Play the audio at `ticks` for a short time. See [`Command::Scrub`].
+    /// Start the transport. The arrangement plays, but a recording that runs goes on.
+    pub(super) fn play(&mut self) {
+        self.scrub_frames = 0;
+        let records = self.recording && self.transport.is_playing();
+        if self.graph.is_off_arrangement() && !records {
+            self.back_to_arrangement();
+        }
+        self.transport.play();
+    }
+
+    /// Stop the transport, the count-in or the scrub.
+    pub(super) fn stop(&mut self) {
+        if self.count_in.take().is_some() {
+            // The launches and recordings that wait for the play do not start.
+            self.count_in_grid = false;
+            self.graph.cancel_waiting(None);
+        }
+        if self.scrub_frames > 0 {
+            self.end_scrub();
+        } else if self.transport.is_playing() {
+            self.halt();
+        } else {
+            self.transport.stop();
+        }
+        self.scenes.clear();
+    }
+
+    /// Count `bars` bars, then start the transport. See [`Command::CountIn`](super::Command::CountIn).
+    pub(super) fn start_count_in(&mut self, bars: u32) {
+        self.end_scrub();
+        if bars == 0 {
+            self.transport.play();
+        } else if !self.transport.is_playing() {
+            let signature = self.transport.signature();
+            let samples_per_tick = self.transport.samples_per_tick();
+            self.count_in = Some(CountIn::new(bars, signature, samples_per_tick));
+        }
+    }
+
+    /// Play the audio at `ticks` for a short time. See [`Command::Scrub`](super::Command::Scrub).
     pub(super) fn scrub(&mut self, ticks: f64) {
         if self.count_in.is_some() {
             return;
@@ -126,7 +166,7 @@ impl Engine {
 
     /// Stop the transport that plays: end the slot recordings and the session
     /// clips. A play of the grid goes back to the song position.
-    pub(super) fn halt(&mut self) {
+    fn halt(&mut self) {
         let position = self.transport.position() + self.latency_ticks();
         self.graph.halt_session(position);
         self.transport.stop();

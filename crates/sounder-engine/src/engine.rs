@@ -27,17 +27,19 @@ use crate::workers::WorkerPool;
 mod commands;
 mod handle;
 mod lines;
+mod load;
 mod messages;
 mod play;
 mod process;
+mod reports;
 mod scopes;
 mod settings;
+mod slots;
 
 pub use handle::EngineHandle;
 pub use messages::{BlockStatus, Command, DeviceStatus, InstrumentStatus, PadHits, Status};
 pub use settings::{EngineSettings, ToneParams};
 
-/// The number of nanoseconds in one second.
 /// The load of a block (all threads, as a part of the block time) over which
 /// the tracks use the worker pool.
 const POOL_ON_LOAD: f32 = 0.5;
@@ -45,6 +47,7 @@ const POOL_ON_LOAD: f32 = 0.5;
 /// The load of a block under which the tracks go back to the audio thread.
 const POOL_OFF_LOAD: f32 = 0.3;
 
+/// The number of nanoseconds in one second.
 const NANOS_PER_SECOND: f64 = 1.0e9;
 
 /// The lowest tone frequency in Hz.

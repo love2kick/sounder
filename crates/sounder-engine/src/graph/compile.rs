@@ -1,55 +1,32 @@
 //! The compiler from the project model to the render graph.
 
-use sounder_core::midi::MidiEvent;
 use sounder_dsp::{DelayLine, SmoothedValue};
-use sounder_model::{ChannelTarget, ExternalInput, InstrumentKind, Project, Tap, TimelineContent};
+use sounder_model::{
+    ChannelTarget, ClipId, InstrumentKind, Project, ReturnModel, Tap, TimelineContent, TrackModel,
+};
 
-use super::instrument::{InstrumentMeter, InstrumentNode, instrument_node, rack_of};
-use super::live_input::{KeysInput, LiveInput};
-use super::track_channel::SendNode;
-use super::track_lanes::ClipLanes;
-use super::{
-    MAX_BLOCK, RenderGraph, ReturnNode, SEND_RAMP_SECONDS, TRACK_MIDI_OUT_CAPACITY,
-    TRACK_RECORD_CAPACITY, TrackNode,
-};
-use crate::automation::{
-    compile_channel_lanes, compile_lanes, resolve_channel_mod, resolve_track_mod,
-};
+use super::instrument::{InstrumentNode, instrument_node, rack_of};
+use super::live_input::KeysInput;
+use super::reports::TrackReports;
+use super::track_buffers::{Buffers, PartState};
+use super::track_channel::{Delays, SendNode};
+use super::track_lanes::TrackLanes;
+use super::track_midi::{MidiInput, MidiOutput};
+use super::track_wires::Wires;
+use super::{MAX_BLOCK, RenderGraph, ReturnNode, SEND_RAMP_SECONDS, TrackNode};
+use crate::automation::{compile_channel_lanes, resolve_channel_mod};
 use crate::clip::ClipPlayer;
 use crate::devices::DeviceChain;
 use crate::level::Level;
-use crate::midi::{ALL_PORTS, NO_PORT, NoteBuffer};
+use crate::midi::NoteBuffer;
 use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
 use crate::mixer::ChannelStrip;
 use crate::modulation::compile_mods;
-use crate::note_repeat::NoteRepeat;
 use crate::plugins::{NoPlugins, PluginProvider};
 use crate::routing::Routing;
 use crate::scenes::SceneNode;
 use crate::session::{SessionLane, Source};
-
-/// Make the clip envelopes of the timeline clips of a track. The end of a
-/// clip without warp depends on the tempo: the compile uses the tempo of
-/// the project transport.
-fn compile_clip_lanes(track: &sounder_model::TrackModel, project: &Project) -> Vec<ClipLanes> {
-    let tempo = if project.transport.tempo > 0.0 {
-        project.transport.tempo
-    } else {
-        120.0
-    };
-    track
-        .clips
-        .iter()
-        .filter(|clip| !clip.envelopes.is_empty())
-        .map(|clip| ClipLanes {
-            start: clip.start(),
-            end: clip.end(tempo),
-            lanes: compile_lanes(&clip.envelopes, track, project.returns()),
-        })
-        .filter(|clip| !clip.lanes.is_empty())
-        .collect()
-}
 
 /// Compile the project into a render graph for a sample rate in Hz.
 ///
@@ -58,6 +35,263 @@ fn compile_clip_lanes(track: &sounder_model::TrackModel, project: &Project) -> V
 /// ready.
 pub fn compile(project: &Project, sample_rate: u32) -> Box<RenderGraph> {
     compile_with(project, sample_rate, &mut NoPlugins)
+}
+
+/// Make the players of the MIDI clips on the timeline of a track.
+fn midi_players(track: &TrackModel) -> Vec<(ClipId, MidiPlayer)> {
+    let mut players = Vec::new();
+    for clip in &track.clips {
+        if let TimelineContent::Midi(midi) = &clip.content {
+            let player = MidiPlayer::new(midi.clip.played(), midi.start, midi.length)
+                .with_offset(midi.offset);
+            players.push((clip.id, player));
+        }
+    }
+    players
+}
+
+/// The device chains and the instruments of a project.
+struct Chains {
+    /// The device chain of each track.
+    tracks: Vec<DeviceChain>,
+    /// The instrument of each track, or `None`.
+    instruments: Vec<Option<InstrumentNode>>,
+    /// The device chain of each return track.
+    returns: Vec<DeviceChain>,
+    master: DeviceChain,
+}
+
+impl Chains {
+    fn new(project: &Project, sample_rate: u32, plugins: &mut dyn PluginProvider) -> Self {
+        let tracks = project.tracks();
+        Self {
+            tracks: tracks
+                .iter()
+                .map(|t| DeviceChain::new(&t.devices, sample_rate, plugins))
+                .collect(),
+            instruments: tracks
+                .iter()
+                .map(|t| {
+                    t.instrument
+                        .as_ref()
+                        .map(|model| instrument_node(t.id, model, sample_rate, plugins))
+                })
+                .collect(),
+            returns: project
+                .returns()
+                .iter()
+                .map(|r| DeviceChain::new(&r.devices, sample_rate, plugins))
+                .collect(),
+            master: DeviceChain::new(
+                project.devices(ChannelTarget::Master).unwrap_or_default(),
+                sample_rate,
+                plugins,
+            ),
+        }
+    }
+
+    /// Give the latency of the instrument of each track.
+    fn instrument_latencies(&self) -> Vec<u32> {
+        self.instruments
+            .iter()
+            .map(|i| i.as_ref().map_or(0, |i| i.instrument.latency()))
+            .collect()
+    }
+
+    /// Give the latency of the slowest return chain.
+    fn return_latency(&self) -> u32 {
+        let latencies = self.returns.iter().map(DeviceChain::latency);
+        latencies.max().unwrap_or(0)
+    }
+}
+
+/// What the nodes of a graph need of the project and of each other.
+struct Plan<'a> {
+    project: &'a Project,
+    sample_rate: u32,
+    routing: Routing,
+    /// The MIDI source track of each track. A routing with a cycle has none.
+    midi_sources: Vec<Option<usize>>,
+    /// The latency of the slowest return chain.
+    return_latency: u32,
+    /// The length of a level ramp in frames.
+    ramp: u32,
+}
+
+impl<'a> Plan<'a> {
+    /// Make the plan. `instruments` are the instrument latencies of `chains`.
+    fn new(project: &'a Project, sample_rate: u32, chains: &Chains, instruments: &[u32]) -> Self {
+        let track_latencies: Vec<u32> = chains
+            .tracks
+            .iter()
+            .zip(instruments)
+            .map(|(chain, instrument)| chain.latency() + instrument)
+            .collect();
+        let midi_sources = project
+            .tracks()
+            .iter()
+            .map(|track| {
+                track
+                    .midi_input
+                    .track
+                    .filter(|_| track.is_midi() && project.routing_levels().is_ok())
+                    .and_then(|id| project.track_index(id))
+            })
+            .collect();
+        Self {
+            project,
+            sample_rate,
+            routing: Routing::new(project, &track_latencies, sample_rate),
+            midi_sources,
+            return_latency: chains.return_latency(),
+            ramp: SmoothedValue::ramp_samples_for(SEND_RAMP_SECONDS, sample_rate as f32),
+        }
+    }
+
+    /// Make the players of the audio clips on the timeline of a track. A clip with another
+    /// sample rate has none.
+    fn clip_players(&self, track: &TrackModel) -> Vec<(ClipId, ClipPlayer)> {
+        let mut players = Vec::new();
+        for clip in &track.clips {
+            if let TimelineContent::Audio(audio) = &clip.content {
+                let model = audio.playback();
+                if model.sample_rate == self.sample_rate {
+                    let rate = self.sample_rate as f32;
+                    let mut player = ClipPlayer::new(model.source, model.params, rate);
+                    player.set_render_tempo(
+                        audio.playback_tempo(),
+                        audio.warp_mode == sounder_core::warp::WarpMode::RePitch,
+                    );
+                    players.push((clip.id, player));
+                }
+            }
+        }
+        players
+    }
+
+    /// Make a send to each return track. A send that the track does not have is silent.
+    fn sends(&self, track: &TrackModel) -> Vec<SendNode> {
+        let ramp = self.ramp;
+        self.project
+            .returns()
+            .iter()
+            .map(|ret| {
+                let send = track.sends.iter().find(|s| s.target == ret.id);
+                SendNode {
+                    level: SmoothedValue::new(send.map_or(0.0, |s| s.level.max(0.0)), ramp),
+                    pre_fader: send.is_some_and(|s| s.pre_fader),
+                    auto: None,
+                    ramp,
+                }
+            })
+            .collect()
+    }
+
+    /// Give the number of separate outputs of an instrument: a drum machine has one for each
+    /// return track.
+    fn aux_count(&self, instrument: Option<&InstrumentNode>) -> usize {
+        match instrument {
+            Some(node) if node.kind == InstrumentKind::Drums => {
+                let returns = self.project.returns().len();
+                returns.min(sounder_dsp::drums::MAX_RETURNS)
+            }
+            _ => 0,
+        }
+    }
+
+    /// Make the node of the track `index`.
+    fn track(
+        &self,
+        index: usize,
+        devices: DeviceChain,
+        instrument: Option<InstrumentNode>,
+    ) -> TrackNode {
+        let track = &self.project.tracks()[index];
+        let route = &self.routing.tracks[index];
+        let rate = self.sample_rate as f32;
+        let aux_count = self.aux_count(instrument.as_ref());
+        let audio_thread_only = devices.needs_audio_thread()
+            || instrument
+                .as_ref()
+                .is_some_and(|node| node.instrument.needs_audio_thread());
+        let instrument_input = instrument
+            .as_ref()
+            .is_some_and(|node| node.instrument.takes_audio_input());
+        let receives = !route.members.is_empty() || route.audio_input.is_some();
+        let crossfade = track.routing.crossfade;
+        TrackNode {
+            id: track.id,
+            players: self.clip_players(track),
+            instrument,
+            midi_players: midi_players(track),
+            midi: track.is_midi(),
+            armed: track.armed,
+            monitor: track.monitor,
+            midi_in: MidiInput::new(track, self.midi_sources[index]),
+            midi_out: MidiOutput::new(
+                track.midi_output.as_ref(),
+                self.midi_sources.contains(&Some(index)),
+            ),
+            midi_fx: MidiChain::new(&track.devices, f64::from(self.sample_rate)),
+            notes: NoteBuffer::default(),
+            session: SessionLane::new(track, self.sample_rate),
+            lanes: TrackLanes::new(track, self.project),
+            devices,
+            strip: ChannelStrip::new(&track.channel, rate),
+            part: PartState::default(),
+            sends: self.sends(track),
+            reports: TrackReports::default(),
+            held_notes: 0,
+            lost_notes: 0,
+            transport_generation: u64::MAX,
+            audio_thread_only,
+            wires: Wires::new(track, route, instrument_input),
+            buffers: Buffers::new(
+                self.project.returns().len(),
+                aux_count,
+                receives,
+                Tap::ALL.map(|tap| self.routing.tap_used(index, tap)),
+            ),
+            delays: Delays::new(route, aux_count, self.return_latency, self.routing.master),
+            crossfade,
+            crossfade_gain: SmoothedValue::new(
+                crossfade.gain(self.project.crossfader()),
+                self.ramp,
+            ),
+            solo_keep: false,
+            quiet_frames: 0,
+            source_peak: 0.0,
+        }
+    }
+
+    /// Make the play levels of the tracks, in play order.
+    fn levels(&self, tracks: &[TrackNode]) -> Box<[Level]> {
+        let routes = &self.routing.tracks;
+        let level_count = routes.iter().map(|r| r.level + 1).max().unwrap_or(1);
+        (0..level_count)
+            .map(|level| {
+                let of_level = (0..tracks.len()).filter(|&index| routes[index].level == level);
+                Level::new(of_level, |index| tracks[index].audio_thread_only)
+            })
+            .collect()
+    }
+
+    /// Make the node of a return track.
+    fn return_node(&self, ret: &ReturnModel, devices: DeviceChain) -> ReturnNode {
+        ReturnNode {
+            id: ret.id,
+            compensation: DelayLine::new((self.return_latency - devices.latency()) as usize),
+            devices,
+            strip: ChannelStrip::new(&ret.channel, self.sample_rate as f32),
+            block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
+            automation: compile_channel_lanes(&ret.automation, &ret.devices, false),
+            mods: compile_mods(&ret.devices, |target| {
+                resolve_channel_mod(target, &ret.devices)
+            })
+            .into_boxed_slice(),
+            quiet_frames: 0,
+        }
+    }
 }
 
 /// Make the render graph of a project with plugins from `plugins`.
@@ -69,289 +303,38 @@ pub fn compile_with(
     sample_rate: u32,
     plugins: &mut dyn PluginProvider,
 ) -> Box<RenderGraph> {
-    let rate = sample_rate as f32;
-    let send_ramp = SmoothedValue::ramp_samples_for(SEND_RAMP_SECONDS, rate);
-    let track_chains: Vec<DeviceChain> = project
-        .tracks()
-        .iter()
-        .map(|t| DeviceChain::new(&t.devices, sample_rate, plugins))
-        .collect();
-    let instruments: Vec<Option<InstrumentNode>> = project
-        .tracks()
-        .iter()
-        .map(|t| {
-            t.instrument
-                .as_ref()
-                .map(|model| instrument_node(t.id, model, sample_rate, plugins))
-        })
-        .collect();
-    let return_chains: Vec<DeviceChain> = project
-        .returns()
-        .iter()
-        .map(|r| DeviceChain::new(&r.devices, sample_rate, plugins))
-        .collect();
-    let master_devices = DeviceChain::new(
-        project.devices(ChannelTarget::Master).unwrap_or_default(),
-        sample_rate,
-        plugins,
-    );
-    // The latency of the instrument and of the device chain of each track.
-    let instrument_latencies: Vec<u32> = instruments
-        .iter()
-        .map(|i| i.as_ref().map_or(0, |i| i.instrument.latency()))
-        .collect();
-    let track_latencies: Vec<u32> = track_chains
-        .iter()
-        .zip(&instrument_latencies)
-        .map(|(chain, instrument)| chain.latency() + instrument)
-        .collect();
-    let return_latency = return_chains
-        .iter()
-        .map(DeviceChain::latency)
-        .max()
-        .unwrap_or(0);
-    let routing = Routing::new(project, &track_latencies, sample_rate);
-    let master_latency = routing.master;
-    // The MIDI source track of each track. A routing with a cycle has none.
-    let midi_sources: Vec<Option<usize>> = project
-        .tracks()
-        .iter()
-        .map(|track| {
-            track
-                .midi_input
-                .track
-                .filter(|_| track.is_midi() && project.routing_levels().is_ok())
-                .and_then(|id| project.track_index(id))
-        })
-        .collect();
+    let chains = Chains::new(project, sample_rate, plugins);
+    let instrument_latencies = chains.instrument_latencies();
+    let plan = Plan::new(project, sample_rate, &chains, &instrument_latencies);
+    let return_latency = plan.return_latency;
+    let latency = plan.routing.master + return_latency + chains.master.latency();
 
-    let tracks = project
-        .tracks()
-        .iter()
-        .zip(track_chains)
-        .zip(instruments)
-        .enumerate()
-        .map(|(index, ((track, devices), instrument))| {
-            let mut players = Vec::new();
-            let mut midi_players = Vec::new();
-            for clip in &track.clips {
-                match &clip.content {
-                    TimelineContent::Audio(audio) => {
-                        let model = audio.playback();
-                        if model.sample_rate == sample_rate {
-                            let mut player = ClipPlayer::new(model.source, model.params, rate);
-                            player.set_render_tempo(
-                                audio.playback_tempo(),
-                                audio.warp_mode == sounder_core::warp::WarpMode::RePitch,
-                            );
-                            players.push((clip.id, player));
-                        }
-                    }
-                    TimelineContent::Midi(midi) => {
-                        let player = MidiPlayer::new(midi.clip.played(), midi.start, midi.length)
-                            .with_offset(midi.offset);
-                        midi_players.push((clip.id, player));
-                    }
-                }
-            }
-            let aux_count = match &instrument {
-                Some(node) if node.kind == InstrumentKind::Drums => {
-                    project.returns().len().min(sounder_dsp::drums::MAX_RETURNS)
-                }
-                _ => 0,
-            };
-            let audio_thread_only = devices.needs_audio_thread()
-                || instrument
-                    .as_ref()
-                    .is_some_and(|node| node.instrument.needs_audio_thread());
-            let sends: Vec<SendNode> = project
-                .returns()
-                .iter()
-                .map(|ret| {
-                    let send = track.sends.iter().find(|s| s.target == ret.id);
-                    SendNode {
-                        level: SmoothedValue::new(
-                            send.map_or(0.0, |s| s.level.max(0.0)),
-                            send_ramp,
-                        ),
-                        pre_fader: send.is_some_and(|s| s.pre_fader),
-                        auto: None,
-                        ramp: send_ramp,
-                    }
-                })
-                .collect();
-            let route = &routing.tracks[index];
-            let block = |used: bool| {
-                if used {
-                    vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice()
-                } else {
-                    Box::default()
-                }
-            };
-            let receives = !route.members.is_empty() || route.audio_input.is_some();
-            let instrument_input = instrument
-                .as_ref()
-                .is_some_and(|node| node.instrument.takes_audio_input());
-            let crossfade = track.routing.crossfade;
-            TrackNode {
-                id: track.id,
-                players,
-                instrument,
-                midi_players,
-                midi: track.is_midi(),
-                armed: track.armed,
-                live: LiveInput::default(),
-                monitor: track.monitor,
-                input_port: track.midi_input.port.as_ref().map(|_| NO_PORT),
-                input_route: track.midi_input.clone(),
-                mpe: crate::midi::MpeInput::default(),
-                output: track.midi_output.as_ref().map(|route| {
-                    let port = if route.port.is_some() {
-                        NO_PORT
-                    } else {
-                        ALL_PORTS
-                    };
-                    (port, route.channel)
-                }),
-                mpe_out: track
-                    .midi_output
-                    .as_ref()
-                    .filter(|route| route.mpe)
-                    .map(|_| crate::midi::MpeOutput::default()),
-                output_route: track.midi_output.clone(),
-                midi_fx: MidiChain::new(&track.devices, f64::from(sample_rate)),
-                notes: NoteBuffer::default(),
-                repeated: NoteBuffer::default(),
-                repeat: NoteRepeat::default(),
-                pad_events: [MidiEvent::default(); 16],
-                pad_len: 0,
-                session: SessionLane::new(track, sample_rate),
-                automation: compile_lanes(&track.automation, track, project.returns()),
-                slot_automation: track
-                    .slots
-                    .iter()
-                    .map(|slot| {
-                        slot.as_ref().map_or_else(Vec::new, |slot| {
-                            compile_lanes(&slot.envelopes, track, project.returns())
-                        })
-                    })
-                    .collect(),
-                clip_automation: compile_clip_lanes(track, project),
-                mods: compile_mods(&track.devices, |target| {
-                    resolve_track_mod(target, track, project.returns())
-                })
-                .into_boxed_slice(),
-                compensation: DelayLine::new(route.compensation as usize),
-                devices,
-                strip: ChannelStrip::new(&track.channel, rate),
-                direct: DelayLine::new(if route.output.is_none() {
-                    return_latency as usize
-                } else {
-                    0
-                }),
-                chain: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
-                before_block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
-                instrument_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
-                slicing: false,
-                instrument_from: 0,
-                part_start: 0,
-                direct_out: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
-                send_out: vec![(0.0, 0.0); MAX_BLOCK * sends.len()].into_boxed_slice(),
-                sends,
-                aux: vec![(0.0, 0.0); MAX_BLOCK * aux_count].into_boxed_slice(),
-                aux_delays: (0..aux_count)
-                    .map(|_| DelayLine::new(master_latency as usize))
-                    .collect(),
-                midi_events: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
-                midi_source: midi_sources[index],
-                routes_midi: midi_sources.contains(&Some(index)),
-                routed: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
-                track_midi: Vec::with_capacity(TRACK_MIDI_OUT_CAPACITY),
-                track_midi_cursor: 0,
-                midi_cursor: 0,
-                recorded: Vec::with_capacity(TRACK_RECORD_CAPACITY),
-                busy_nanos: 0,
-                instrument_meter: InstrumentMeter::default(),
-                held_notes: 0,
-                lost_notes: 0,
-                instrument_scope: None,
-                transport_generation: u64::MAX,
-                audio_thread_only,
-                output_track: route.output,
-                members: route.members.clone().into_boxed_slice(),
-                audio_input: route.audio_input,
-                instrument_input,
-                instrument_device: track
-                    .instrument
-                    .as_ref()
-                    .filter(|i| i.kind == InstrumentKind::External)
-                    .map(|i| external_channels(&i.params)),
-                device_input: (!track.is_midi()
-                    && !track.routing.group
-                    && !track.routing.resample
-                    && route.audio_input.is_none())
-                .then_some(track.routing.external),
-                ext_in: block(receives),
-                source_delay: DelayLine::new(route.source_delay as usize),
-                taps: Tap::ALL.map(|tap| block(routing.tap_used(index, tap))),
-                send_delays: (
-                    DelayLine::new(route.send_delay as usize),
-                    DelayLine::new(route.send_delay as usize),
-                ),
-                crossfade,
-                crossfade_gain: SmoothedValue::new(crossfade.gain(project.crossfader()), send_ramp),
-                solo_keep: false,
-                quiet_frames: 0,
-                source_peak: 0.0,
-            }
-        })
-        .collect::<Vec<_>>();
-    let level_count = routing
+    let tracks: Vec<TrackNode> = chains
         .tracks
-        .iter()
-        .map(|r| r.level + 1)
-        .max()
-        .unwrap_or(1);
-    let levels = (0..level_count)
-        .map(|level| {
-            let of_level = (0..tracks.len()).filter(|&index| routing.tracks[index].level == level);
-            Level::new(of_level, |index| tracks[index].audio_thread_only)
-        })
+        .into_iter()
+        .zip(chains.instruments)
+        .enumerate()
+        .map(|(index, (devices, instrument))| plan.track(index, devices, instrument))
         .collect();
-
+    let levels = plan.levels(&tracks);
     let returns: Vec<ReturnNode> = project
         .returns()
         .iter()
-        .zip(return_chains)
-        .map(|(ret, devices)| ReturnNode {
-            id: ret.id,
-            compensation: DelayLine::new((return_latency - devices.latency()) as usize),
-            devices,
-            strip: ChannelStrip::new(&ret.channel, rate),
-            block: vec![(0.0, 0.0); MAX_BLOCK].into_boxed_slice(),
-            automation: compile_channel_lanes(&ret.automation, &ret.devices, false),
-            mods: compile_mods(&ret.devices, |target| {
-                resolve_channel_mod(target, &ret.devices)
-            })
-            .into_boxed_slice(),
-            quiet_frames: 0,
-        })
+        .zip(chains.returns)
+        .map(|(ret, devices)| plan.return_node(ret, devices))
         .collect();
     let return_level = Level::new(0..returns.len(), |index| {
         returns[index].devices.needs_audio_thread()
     });
 
-    let latency = master_latency + return_latency + master_devices.latency();
-    let master_models = project
-        .devices(sounder_model::ChannelTarget::Master)
-        .unwrap_or_default();
+    let master_models = project.devices(ChannelTarget::Master).unwrap_or_default();
     let mut graph = Box::new(RenderGraph {
         sample_rate,
         tracks,
         returns,
-        master_devices,
+        master_devices: chains.master,
         master_quiet: 0,
-        master: ChannelStrip::new(project.master(), rate),
+        master: ChannelStrip::new(project.master(), sample_rate as f32),
         master_automation: compile_channel_lanes(
             &project.song().master_automation,
             master_models,
@@ -378,22 +361,15 @@ pub fn compile_with(
         keys: KeysInput::default(),
         overdub: false,
     });
-    graph.connect_sidechains(project, &routing, &instrument_latencies, return_latency);
-    graph.set_transport_leads(&routing, &instrument_latencies, return_latency);
+    graph.connect_sidechains(
+        project,
+        &plan.routing,
+        &instrument_latencies,
+        return_latency,
+    );
+    graph.set_transport_leads(&plan.routing, &instrument_latencies, return_latency);
     graph.update_solo();
     graph
-}
-
-/// Give the input device channels of an external instrument from its parameter values.
-fn external_channels(params: &[f32]) -> ExternalInput {
-    use sounder_dsp::external::{INPUT, PARAMS, STEREO};
-    let value = |index: usize| {
-        PARAMS[index].clamp(params.get(index).copied().unwrap_or(PARAMS[index].default))
-    };
-    ExternalInput {
-        first: value(INPUT).round() as u16,
-        stereo: value(STEREO) >= 0.5,
-    }
 }
 
 impl RenderGraph {

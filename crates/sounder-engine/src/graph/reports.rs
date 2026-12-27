@@ -11,11 +11,22 @@ use crate::midi_fx::trace::MidiPoint;
 use crate::mixer::MeterLevels;
 use crate::trace::TracedDevices;
 
+/// What a track measures for the window.
+#[derive(Default)]
+pub(super) struct TrackReports {
+    /// The processing time since the last load report, in nanoseconds.
+    pub(super) busy_nanos: u64,
+    /// The instrument meter of the current meter interval.
+    pub(super) instrument: InstrumentMeter,
+    /// The queue of the instrument scope, if this track has it.
+    pub(super) scope: Option<Producer<f32>>,
+}
+
 impl RenderGraph {
     /// Give the note events that the tracks recorded in the last block to `report`.
     pub(crate) fn take_recorded(&mut self, mut report: impl FnMut(TrackId, RecordedEvent)) {
         for track in &mut self.tracks {
-            for event in track.recorded.drain(..) {
+            for event in track.midi_in.recorded.drain(..) {
                 report(track.id, event);
             }
         }
@@ -25,7 +36,7 @@ impl RenderGraph {
     /// nanoseconds) to `report`, and start a new interval.
     pub(crate) fn take_loads(&mut self, mut report: impl FnMut(TrackId, u64)) {
         for track in &mut self.tracks {
-            report(track.id, std::mem::take(&mut track.busy_nanos));
+            report(track.id, std::mem::take(&mut track.reports.busy_nanos));
         }
     }
 
@@ -80,7 +91,7 @@ impl RenderGraph {
         mut report: impl FnMut(TrackId, InstrumentMeter),
     ) {
         for track in self.tracks.iter_mut().filter(|t| t.midi) {
-            let mut meter = std::mem::take(&mut track.instrument_meter);
+            let mut meter = std::mem::take(&mut track.reports.instrument);
             meter.held = track.held_notes;
             if let Some(node) = &track.instrument {
                 meter.voices = node.instrument.active_voices().min(usize::from(u16::MAX)) as u16;
@@ -153,7 +164,7 @@ impl RenderGraph {
     ) -> Result<(), Producer<f32>> {
         match self.track_mut(track) {
             Some(node) => {
-                node.instrument_scope = Some(scope);
+                node.reports.scope = Some(scope);
                 Ok(())
             }
             None => Err(scope),
@@ -162,9 +173,7 @@ impl RenderGraph {
 
     /// Take the instrument scope queue back from the track that has it.
     pub(crate) fn take_instrument_scope(&mut self) -> Option<Producer<f32>> {
-        self.tracks
-            .iter_mut()
-            .find_map(|t| t.instrument_scope.take())
+        self.tracks.iter_mut().find_map(|t| t.reports.scope.take())
     }
 
     /// Give the meter levels of all channels to `report` and start new meter intervals.

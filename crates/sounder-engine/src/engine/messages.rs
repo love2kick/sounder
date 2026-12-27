@@ -65,7 +65,7 @@ pub enum Command {
     /// Turn the metronome on or off.
     SetMetronome(bool),
     /// Use a new render graph. The old graph comes back through
-    /// [`EngineHandle::pop_returned`]. Use it for structural changes: tracks,
+    /// [`EngineHandle::pop_returned`](super::EngineHandle::pop_returned). Use it for structural changes: tracks,
     /// return tracks, devices and latency.
     SwapGraph(Box<RenderGraph>),
     /// Change a value of a mixer channel.
@@ -201,18 +201,18 @@ pub enum Command {
     /// loudness meter (`None`).
     ResetLoudness(Option<DeviceId>),
     /// Send the output of an effect device to the spectrum queue
-    /// ([`EngineHandle::read_scope`]), or stop it (`None`). The engine keeps
+    /// ([`EngineHandle::read_scope`](super::EngineHandle::read_scope)), or stop it (`None`). The engine keeps
     /// the device after each graph swap.
     SetScope(Option<DeviceId>),
     /// Send the history of the levels of these devices as [`Status::Trace`],
     /// and of no other device. Only dynamics devices have one.
     SetTraced(TracedDevices),
     /// Send the output of the instrument of a track to the instrument scope
-    /// queue ([`EngineHandle::read_instrument_scope`]), or stop it (`None`).
+    /// queue ([`EngineHandle::read_instrument_scope`](super::EngineHandle::read_instrument_scope)), or stop it (`None`).
     /// The engine keeps the track after each graph swap.
     SetInstrumentScope(Option<TrackId>),
     /// Write the signal of these sources into the resample queue while the
-    /// transport plays. An empty set stops it. See [`EngineHandle::take_resample`].
+    /// transport plays. An empty set stops it. See [`EngineHandle::take_resample`](super::EngineHandle::take_resample).
     Resample(ResampleSet),
     /// Start a note on the instrument of a track (track, pitch, velocity).
     /// Velocity 0 ends the note. The piano roll plays notes this way.
@@ -297,7 +297,7 @@ pub enum Status {
 }
 
 /// The hits of the drum machine of a track in one graph block (at most
-/// [`MAX_BLOCK`] frames): the notes that sound, after the MIDI effects, the
+/// [`MAX_BLOCK`](crate::graph::MAX_BLOCK) frames): the notes that sound, after the MIDI effects, the
 /// chances, the mutes and the solos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PadHits {
@@ -363,7 +363,7 @@ pub struct BlockStatus {
     pub limiter_gain: f32,
     /// The play position in ticks at the start of the block.
     pub start_position: f64,
-    /// The time of the block start on the engine clock ([`MidiClock`]) in nanoseconds.
+    /// The time of the block start on the engine clock ([`MidiClock`](crate::midi::MidiClock)) in nanoseconds.
     /// The first frame of the block is audible one output latency later.
     pub time: u64,
     /// The number of samples in one tick during the block.

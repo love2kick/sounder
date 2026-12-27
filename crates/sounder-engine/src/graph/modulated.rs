@@ -18,7 +18,7 @@ impl TrackNode {
     /// Tell if a modulator moves a parameter of the track now. Modulators that are
     /// off cost no automation reads.
     pub(super) fn is_modulated(&self) -> bool {
-        moves(&self.mods, &self.devices)
+        moves(&self.lanes.mods, &self.devices)
     }
 }
 
@@ -39,7 +39,7 @@ impl RenderGraph {
     /// `false` if the graph does not have the target: it needs a new graph then.
     /// Does not allocate.
     pub(crate) fn set_modulation(&mut self, device: DeviceId, route: &ModulationTarget) -> bool {
-        let tracks = self.tracks.iter_mut().flat_map(|t| t.mods.iter_mut());
+        let tracks = self.tracks.iter_mut().flat_map(|t| t.lanes.mods.iter_mut());
         let returns = self.returns.iter_mut().flat_map(|r| r.mods.iter_mut());
         let mut nodes = tracks.chain(returns).chain(self.master_mods.iter_mut());
         nodes.any(|node| node.set_route(device, route))

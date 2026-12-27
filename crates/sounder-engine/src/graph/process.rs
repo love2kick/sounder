@@ -95,7 +95,9 @@ impl RenderGraph {
             .chain(std::iter::once(&mut self.master_devices))
             .filter(|chain| chain.has_side_inputs())
         {
-            chain.fill_side_inputs(frames, &|source, tap| &tracks[source].taps[tap_slot(tap)]);
+            chain.fill_side_inputs(frames, &|source, tap| {
+                &tracks[source].buffers.taps[tap_slot(tap)]
+            });
         }
 
         self.read_channel_automation(input.transports[0].position, true, Lanes::Returns);
@@ -131,7 +133,7 @@ impl RenderGraph {
             let block = &mut ret.block[..frames];
             block.fill((0.0, 0.0));
             for track in &self.tracks {
-                let sends = track.send_out[index..].iter().step_by(returns.max(1));
+                let sends = track.buffers.sends[index..].iter().step_by(returns.max(1));
                 for (sum, send) in block.iter_mut().zip(sends) {
                     sum.0 += send.0;
                     sum.1 += send.1;
@@ -140,8 +142,8 @@ impl RenderGraph {
         }
         let master = &mut self.master_block[..frames];
         master.fill((0.0, 0.0));
-        for track in self.tracks.iter().filter(|t| t.output_track.is_none()) {
-            for (sum, direct) in master.iter_mut().zip(&track.direct_out[..frames]) {
+        for track in self.tracks.iter().filter(|t| t.wires.output.is_none()) {
+            for (sum, direct) in master.iter_mut().zip(&track.buffers.direct[..frames]) {
                 sum.0 += direct.0;
                 sum.1 += direct.1;
             }
@@ -198,7 +200,7 @@ impl RenderGraph {
         frames: usize,
         midi_out: &mut Producer<TimedMidi>,
     ) {
-        if input.clock.is_empty() && self.tracks.iter().all(|t| t.midi_events.is_empty()) {
+        if input.clock.is_empty() && self.tracks.iter().all(|t| t.midi_out.events.is_empty()) {
             return;
         }
         let mut clock = input.clock.iter().peekable();
@@ -216,7 +218,7 @@ impl RenderGraph {
             }
             for track in &mut self.tracks {
                 while let Some(&(event_frame, port, message)) =
-                    track.midi_events.get(track.midi_cursor)
+                    track.midi_out.events.get(track.midi_out.cursor)
                     && event_frame == frame
                 {
                     let _ = midi_out.push(TimedMidi {
@@ -224,13 +226,13 @@ impl RenderGraph {
                         message,
                         port,
                     });
-                    track.midi_cursor += 1;
+                    track.midi_out.cursor += 1;
                 }
             }
         }
         for track in &mut self.tracks {
-            track.midi_events.clear();
-            track.midi_cursor = 0;
+            track.midi_out.events.clear();
+            track.midi_out.cursor = 0;
         }
     }
 }
@@ -241,39 +243,44 @@ impl RenderGraph {
 /// Runs on the audio thread between two levels. Does not allocate: the
 /// buffers move out of the track and back.
 fn gather_inputs(tracks: &mut [TrackNode], index: usize, frames: usize) {
-    if let Some(source) = tracks[index].midi_source {
-        let mut events = std::mem::take(&mut tracks[index].track_midi);
+    if let Some(source) = tracks[index].midi_in.source {
+        let mut events = std::mem::take(&mut tracks[index].midi_in.from_track);
         events.clear();
         // The capacity of both lists is the same: the copy does not allocate.
-        events.extend_from_slice(&tracks[source].routed);
-        tracks[index].track_midi = events;
+        events.extend_from_slice(&tracks[source].midi_out.routed);
+        tracks[index].midi_in.from_track = events;
     }
-    let mut external = std::mem::take(&mut tracks[index].ext_in);
+    let mut external = std::mem::take(&mut tracks[index].buffers.input);
     if let Some(block) = external.get_mut(..frames) {
         block.fill((0.0, 0.0));
         let track = &tracks[index];
-        for &member in track.members.iter() {
-            for (sum, out) in block.iter_mut().zip(&tracks[member].direct_out[..frames]) {
+        for &member in track.wires.members.iter() {
+            for (sum, out) in block
+                .iter_mut()
+                .zip(&tracks[member].buffers.direct[..frames])
+            {
                 sum.0 += out.0;
                 sum.1 += out.1;
             }
         }
-        if let Some((source, tap)) = track.audio_input
+        if let Some((source, tap)) = track.wires.audio_input
             && track.monitor.plays(track.armed)
         {
             for (sum, out) in block
                 .iter_mut()
-                .zip(tracks[source].taps[tap_slot(tap)].iter())
+                .zip(tracks[source].buffers.taps[tap_slot(tap)].iter())
             {
                 sum.0 += out.0;
                 sum.1 += out.1;
             }
         }
     }
-    tracks[index].ext_in = external;
+    tracks[index].buffers.input = external;
     if tracks[index].devices.has_side_inputs() {
         let mut devices = std::mem::take(&mut tracks[index].devices);
-        devices.fill_side_inputs(frames, &|source, tap| &tracks[source].taps[tap_slot(tap)]);
+        devices.fill_side_inputs(frames, &|source, tap| {
+            &tracks[source].buffers.taps[tap_slot(tap)]
+        });
         tracks[index].devices = devices;
     }
     // The instrument moves out of the track, so its rack chains can read the
@@ -282,8 +289,9 @@ fn gather_inputs(tracks: &mut [TrackNode], index: usize, frames: usize) {
     if let Some(rack) = instrument.as_mut().and_then(rack_of) {
         for devices in rack.chain_devices_mut() {
             if devices.has_side_inputs() {
-                devices
-                    .fill_side_inputs(frames, &|source, tap| &tracks[source].taps[tap_slot(tap)]);
+                devices.fill_side_inputs(frames, &|source, tap| {
+                    &tracks[source].buffers.taps[tap_slot(tap)]
+                });
             }
         }
     }

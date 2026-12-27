@@ -100,7 +100,7 @@ impl EngineHandle {
 
     /// Take the producer of the MIDI input queue. The second call gives `None`.
     ///
-    /// The timestamps must come from the clock of the engine (see [`Engine::set_midi_clock`]).
+    /// The timestamps must come from the clock of the engine (see [`Engine::set_midi_clock`](super::Engine::set_midi_clock)).
     pub fn take_midi_input(&mut self) -> Option<Producer<TimedMidi>> {
         self.midi_input.take()
     }
