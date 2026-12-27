@@ -22,11 +22,14 @@
 //!   voice from a SysEx file loads without a conversion ([`sysex`]).
 //! - An output with a 12-bit color as an option.
 //!
+//! [`envelope`] gives the times and the lines of the envelopes for a picture.
+//!
 //! The levels, rates and scaling curves follow the published emulation in
 //! [`tables`].
 
 pub mod algorithms;
 pub mod designs;
+pub mod envelope;
 pub mod patches;
 pub mod sysex;
 pub mod tables;

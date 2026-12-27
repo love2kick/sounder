@@ -3067,14 +3067,16 @@ or on the home view.
   row under the modules is the note sequencer: a box for each step. Click a
   box to change the step between a note and a rest. Click "SEQ ▸" to open
   the full sequencer (the note, the length, the velocity, slide and
-  accent). A high panel shows the full sequencer under the modules. "Mod ▸"
+  accent). A high panel shows the full sequencer under the modules. While the
+  sequencer plays, a frame marks the step that plays now. "Mod ▸"
   at the right end opens the Mod page, "◂ Panel" goes back.
 - **FM6**: the Routing page is the home page: the operator graph, the
   matrix, the knobs of the selected operator and the output levels of the 8
   operators as bars. Click an operator in the graph or its number (1 to 8)
   to select it. The line under the numbers shows the frequency ratio and the
-  level of the selected operator. The page "Ops" shows the envelope and the
-  keyboard scaling of the selected operator. The other pages are "Global",
+  level of the selected operator. The page "Ops" shows the envelopes of the
+  operators in a picture, and the knobs and the keyboard scaling of the
+  selected operator (see "FM6" below). The other pages are "Global",
   "LFO", "Pitch" and "Mod".
 - **Workstation**: an LCD strip under the header shows the preset, the mode
   (program or combi with the parts that play), the number of sample zones
@@ -3085,8 +3087,16 @@ or on the home view.
   pan. The bar at the bottom shows the key range of the part. The "Combi"
   pages change all part settings.
 
-Sketch shows one page with a compact header and the "Mod ▸" button. Synth,
+Sketch shows one page with a compact header and the "Mod ▸" button. The
+picture at the right end shows the curve of its filter from 20 Hz to 20 kHz,
+with the spectrum of the synth behind it. Drag the handle "F" left and right
+for the cutoff, and up and down for the resonance. Hold Shift for fine steps.
+Double-click the handle for the default values. While a note sounds, a thin
+line shows the filter that the envelope of the newest voice moves. Synth,
 Synth (classic) and Sounder Patch keep their pages.
+
+![The panel of Sketch with the filter curve](images/guide-synth-sketch.png)
+*The panel of Sketch with the curve of its filter.*
 
 #### The Mod kit (routes without slots)
 
@@ -5671,8 +5681,12 @@ through the drive and the filter to the amplifier.
   lane at step 1. The sequencer plays while you hold a key: the key
   transposes the sequence. "Seq hold" lets the sequence play while the
   transport plays, also without a key (with the last key). The arpeggiator
-  does not play while the sequencer is on. The lane is also a modulation
+  does not play while the sequencer is on. A frame marks the step that plays
+  now, also in the folded row of step boxes. The lane is also a modulation
   source ("Lane 1"): its step values can move any target.
+
+![Mono plays its note sequencer](images/guide-mono-steps.png)
+*Mono plays its note sequencer: the frame is on the step that plays now.*
 
 Mono has 32 factory presets. The presets "Kit …", "Seq Acid Line", "Seq Vowel Pulse" and "Dual Filter Lead" use the Mod kit. "Seq Acid Line" and "Seq Vowel Pulse" play the sequencer, "Dual Filter Lead" and "Seq Vowel Pulse" use filter 2. Mono has no audio input: a MIDI track gives
 no audio to its instrument.
@@ -5798,6 +5812,7 @@ The algorithm sets which operators are modulators and which are carriers.
     level 2 and level 3. It stays at level 3 while you hold the key. After
     the key release it goes to level 4 with rate 4. A higher rate is faster.
     For a carrier, level 4 above 0 keeps the note on after the release.
+    The page "Ops" shows the envelopes in a picture (see below).
   - "output level" (0 to 99): 8 steps are 6 dB. For a modulator, a higher
     level gives more harmonics.
   - "mode", "coarse" and "fine": in "Ratio" mode the frequency is the key
@@ -5812,6 +5827,15 @@ The algorithm sets which operators are modulators and which are carriers.
   - "rate scaling" (0 to 7): the envelope is faster on high keys.
   - "velocity sens" (0 to 7): the velocity changes the level.
   - "amp mod sens" (0 to 3): how much the LFO changes the level.
+- **Picture of the envelopes.** The page "Ops" shows the envelopes of the 8
+  operators. The line of the selected operator is strong, the other lines are
+  weak. The height is the level in dB. The handles "1" to "3" are the ends of
+  the first three stages, "4" is the end of the release. The bar between "3"
+  and "4" is the time while you hold the key. Drag a handle up and down for the
+  level, and left and right for the rate: a slower stage is wider. The width is
+  not a time scale. The text at the handle tells the time of the stage for the
+  middle C. Hold Shift for fine steps. Double-click a handle for the default
+  values. The output level of the operator is not in the picture.
 - **Pitch envelope.** "Pitch rate 1" to "Pitch rate 4" and "Pitch level 1" to
   "Pitch level 4". Level 50 is no pitch change, 0 and 99 are 4 octaves down
   and up.
@@ -5848,6 +5872,9 @@ The algorithm sets which operators are modulators and which are carriers.
   Env 1 to 6 and the lanes are kit modulators. The targets are the output
   levels, the fine tune, the shapes, the matrix levels and the outputs of
   the operators. Drag a source chip onto a knob, or use the page "Mod".
+
+![The page Ops of FM6 with the envelopes](images/guide-fm6-envelopes.png)
+*The page "Ops" of FM6 with the envelopes of the operators.*
 
 **SysEx voices.** The parameters of FM6 have the values and the steps of the
 voice format of the reference synth. FM6 reads voice files (`.syx`) in this
@@ -5901,6 +5928,10 @@ gain (dB), a loop (start and end frame, or none) and a round robin group.
   root key. Click a zone to select it: its fields show under the map. Drag
   an edge of the selected zone to change its keys or velocities, or drag the
   zone to move it with its root. Each change is one undo step.
+- A box shows the waveform of its sample, from the start at the left to the
+  end at the right. Of zones with the same keys and velocities, only the
+  selected zone or the last zone shows its waveform. A file that Sounder
+  cannot read gives a box without a waveform.
 - Add zones: "Import…" (WAV files), drop WAV files from the file manager on
   the map, or drop a sample from the browser on the map. The new zones start
   at the key under the pointer. One file gets the keys an octave around its
@@ -5915,6 +5946,9 @@ gain (dB), a loop (start and end frame, or none) and a round robin group.
   thread. A project file keeps the paths relative to its folder (also with
   `..`), like the audio clips. A preset file keeps them relative to the
   preset folder.
+
+![The zone map of Workstation](images/guide-workstation-zones.png)
+*The zone map of Workstation with four samples.*
 
 **Filter types.** "Filter type" selects "Classic" (the low pass of the older
 versions, the default) or one of the filter types of the synths ("Low 12" to

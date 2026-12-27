@@ -409,13 +409,7 @@ const SKETCH: SynthLayout = SynthLayout {
             },
             Block {
                 title: "Filter",
-                display: Display::Filter {
-                    kind: "",
-                    slope: None,
-                    cutoff: "Cutoff",
-                    resonance: "Resonance",
-                    envelope: Some(("Env amount", ["Attack", "Decay", "Sustain", "Release"])),
-                },
+                display: Display::None,
                 params: &["Cutoff", "Resonance", "Env amount", "Key track"],
             },
             Block {
@@ -442,6 +436,12 @@ const SKETCH: SynthLayout = SynthLayout {
                 title: "Voice",
                 display: Display::None,
                 params: &["Mode", "Glide", "Bend range", "Chorus", "Volume"],
+            },
+            // At the end: the knobs keep their places.
+            Block {
+                title: "Filter curve",
+                display: Display::SketchFilter,
+                params: &[],
             },
         ],
     }],
@@ -486,6 +486,11 @@ const FM6: SynthLayout = SynthLayout {
                     title: "Op # envelope",
                     display: Display::FmOperator,
                     params: &["Op # rate *", "Op # level *"],
+                },
+                Block {
+                    title: "Envelopes",
+                    display: Display::FmEnvelopes,
+                    params: &[],
                 },
                 Block {
                     title: "Op # keyboard scaling",

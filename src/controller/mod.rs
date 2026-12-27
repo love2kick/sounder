@@ -58,6 +58,7 @@ mod impulse_jobs;
 mod keys;
 pub mod level_history;
 mod lines;
+mod live_steps;
 mod load;
 #[cfg(test)]
 mod message_style;
@@ -98,6 +99,7 @@ mod try_sound;
 mod usual_params;
 mod warp_queue;
 mod waves;
+pub mod zone_pictures;
 mod zones;
 
 pub use arrange_lines::{ArrangeError, ArrangePlace, GridPart};
@@ -284,6 +286,11 @@ pub struct Controller {
     wake: sounder_core::wake::Wake,
     /// The pictures of the drum pads (see [`Controller::pad_picture`]).
     pad_pictures: std::cell::RefCell<pad_pictures::PadPictures>,
+    /// The zones of the Workstations with their waveforms (see [`Controller::zone_view`]).
+    zone_pictures: std::cell::RefCell<zone_pictures::ZonePictures>,
+    /// The step that a test reports (see [`Controller::live_step`]).
+    #[cfg(test)]
+    reported_step: Option<(TrackId, Option<usize>)>,
     /// The impulses that a worker thread makes (see [`Controller::impulse_picture`]).
     impulse_jobs: std::cell::RefCell<impulse_jobs::ImpulseJobs>,
     /// The last tempo map at 48 kHz and its key (see [`Controller::tempo_timeline_48k`]).
@@ -406,6 +413,9 @@ impl Controller {
             next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
             importer,
             pad_pictures: pad_pictures::PadPictures::new(wake.clone()).into(),
+            zone_pictures: zone_pictures::ZonePictures::new(wake.clone()).into(),
+            #[cfg(test)]
+            reported_step: None,
             impulse_jobs: impulse_jobs::ImpulseJobs::new(wake.clone()).into(),
             wake: wake.clone(),
             tempo_cache: std::sync::Mutex::new(None),

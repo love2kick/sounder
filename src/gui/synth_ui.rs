@@ -466,7 +466,7 @@ pub fn filter(
 }
 
 /// Paint the thin line of the moved filter curve `curve` on `axes`.
-fn moved_curve(ui: &Ui, axes: &FrequencyAxes, curve: &dyn Fn(f32) -> f32) {
+pub fn moved_curve(ui: &Ui, axes: &FrequencyAxes, curve: &dyn Fn(f32) -> f32) {
     let rect = axes.rect;
     let points: Vec<egui::Pos2> = (0..=96)
         .map(|n| {
@@ -587,6 +587,10 @@ pub enum Display {
     /// The operator buttons of FM6 and the ratio and level of the selected
     /// operator (see [`super::synth_hero::operator_header`]).
     FmOperator,
+    /// The envelopes of the operators of FM6 (see [`super::fm_envelopes`]).
+    FmEnvelopes,
+    /// The filter curve of Sketch (see [`super::sketch_filter`]), on its one page.
+    SketchFilter,
     /// The home page of Workstation: the program list, the zone map and
     /// the part strips (see [`super::synth_hero::rompler`]).
     Rompler,
@@ -969,7 +973,12 @@ where
                     Display::Wave { .. } | Display::Mix { .. } | Display::Lfo { .. }
                 )
                 && spans < rows * columns;
-            if !self.one_page {
+            if let Some(width) = picture_width(&block.display) {
+                // The picture is as high as a display and the knobs, or as the knobs.
+                let display = if self.one_page { 0.0 } else { DISPLAY_HEIGHT };
+                let size = vec2(width, display + cell.y * 2.0 + 2.0);
+                self.display(ui, block, size, actions);
+            } else if !self.one_page {
                 let width = (cell.x + 4.0) * columns.max(2) as f32;
                 self.display(ui, block, vec2(width, DISPLAY_HEIGHT), actions);
             }
@@ -1036,6 +1045,16 @@ where
             self.voices,
             actions,
         );
+    }
+}
+
+/// Give the width in points of a display that is a block of its own without
+/// knobs, or `None` for the other displays.
+fn picture_width(display: &Display) -> Option<f32> {
+    match display {
+        Display::FmEnvelopes => Some(200.0),
+        Display::SketchFilter => Some(190.0),
+        _ => None,
     }
 }
 
@@ -1277,6 +1296,13 @@ fn display<L, A>(
         }
         Display::FmOperator => {
             super::synth_hero::operator_header(ui, track, infos, &|index| knobs.value(index));
+        }
+        Display::FmEnvelopes => {
+            super::fm_envelopes::show(ui, track, infos, &|i| knobs.value(i), size, actions);
+        }
+        Display::SketchFilter => {
+            let value = |index: usize| knobs.value(index);
+            super::sketch_filter::show(ui, controller, track, infos, &value, voices, size, actions);
         }
         Display::Rompler => {
             super::synth_hero::rompler(

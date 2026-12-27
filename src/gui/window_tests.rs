@@ -76,6 +76,8 @@ mod saturator_panel;
 mod settings_tabs;
 mod shapers;
 mod space;
+mod synth_pictures;
+mod synth_times;
 mod system_events;
 mod try_sample;
 mod try_sound;

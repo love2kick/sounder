@@ -142,8 +142,12 @@ pub fn envelope_speed(rate: f32, scaling: f32) -> f32 {
 
 /// Give the factor of a rising stage at `level`: fast at low levels, slow near the top.
 pub fn attack_factor(level: f32) -> f32 {
-    ((4352.0 - level) / 256.0).max(0.0)
+    ((ATTACK_CEILING - level) / 256.0).max(0.0)
 }
+
+/// The level that a rising stage would reach after an endless time: the ceiling
+/// of [`attack_factor`].
+pub const ATTACK_CEILING: f32 = 4352.0;
 
 /// The level where a rising stage starts at once (the "jump start" of the reference).
 pub const ATTACK_START: f32 = 1716.0;

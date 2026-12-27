@@ -129,6 +129,12 @@ pub trait SynthEngine: Send + 'static {
     /// main thread frees it. The default does nothing.
     fn swap_data(&mut self, _data: &mut Box<dyn Any + Send>) {}
 
+    /// Give the step that a sequencer of the synth plays now, for a picture in
+    /// the window (see [`crate::live_step`]). The default is `None`.
+    fn live_step(&self) -> Option<usize> {
+        None
+    }
+
     /// Tell if the extra state changed since the last call: then the plugin copies it for a save.
     fn take_extra_state_change(&mut self) -> bool {
         false

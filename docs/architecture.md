@@ -900,6 +900,24 @@ and panics. `assets/macos/Info.plist` declares the file type.
     A `Drag` in the egui memory keeps the length of the time axis and the place of the handle until the
     release. `PadPicture::sample` has the whole sample for the strip with the start and the end.
   - `sounder_dsp::spectrogram` has the log frequency rows for this picture and for the MCP hearing tools.
+- The pictures of the synths (phase 186). The numbers come from the synth crates:
+  - FM6 (`src/gui/fm_envelopes.rs`): `sounder_fm6::envelope` has the solution of the envelope steps of the
+    voice in closed form (the height of a level, the time and the line of a stage), for the output level
+    99 and the middle C. Its test runs the real envelope of a voice against it. A stage takes a part of the
+    width that is linear in its rate, so all handles stay apart and in the picture.
+  - Sketch (`src/gui/sketch_filter.rs`): `sounder_sketch::response` gives the gain of the filter. Its test
+    measures the filter of a voice with sines.
+  - The lines of both are in a `FrameCache` of egui. The key has the bits of the values, so a line is calculated
+    only after a change.
+  - Mono: at the end of each process call, `SynthEngine::live_step` goes into one relaxed atomic of
+    the instance (`sounder_synths::live_step`). The host reads it through the CLAP extension
+    `org.sounder.live-step/1` (`PluginHost::live_step`) only for a panel that shows the steps. A plugin
+    process copies it into the shared memory in its main loop, each 10 ms. The parameters, the state
+    and the IDs of the synths do not change, and another host does not ask for the extension.
+  - Workstation (`Controller::zone_view`, `src/controller/zone_pictures.rs`): the decoded zones stay until the
+    plugin state changes. One worker thread reads each sample one time and keeps 256 pairs of
+    the lowest and the highest value. The key of a waveform is a hash of the embedded frames, or of the
+    path, the size and the change time of the file. `src/gui/zone_waves.rs` paints it.
 - The spectrum display: `Command::SetScope(device)` gives one fixed queue
   (`rtrb`, 8192 samples) to one effect device. The device pushes the mono sum
   of its output. The engine takes the queue back before an old graph goes to
@@ -2420,3 +2438,5 @@ job `engine-release` runs the other engine tests in a release build
 | `.claude/skills/sounder/` | The skill for agents that make music with Sounder |
 | `src/gui/theme.rs`    | The color tokens of the views (`Palette`) for the dark, light and high contrast themes |
 | `src/gui/synth_skin.rs` | The skins of the synth panels |
+| `src/gui/fm_envelopes.rs`, `src/gui/sketch_filter.rs` | The pictures with handles of FM6 (envelopes) and Sketch (filter) |
+| `src/controller/zone_pictures.rs`, `src/gui/zone_waves.rs` | The zones of Workstation for the window: decoded zones, worker and waveforms |

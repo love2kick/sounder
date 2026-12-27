@@ -5,6 +5,8 @@
 //! filter, an LFO with tempo sync, poly, mono and legato play with unison and
 //! glide, and a chorus. The mod wheel adds vibrato, pressure opens the filter.
 
+pub mod response;
+
 use sounder_dsp::effects::chorus;
 use sounder_dsp::lfo::{self, Lfo, LfoShape};
 use sounder_dsp::silence::{self, process_or_skip};

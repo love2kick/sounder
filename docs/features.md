@@ -31,7 +31,7 @@ works inside.
 - **Instruments**: Synth v2, the classic synth, the sampler with zones, the
   drum machine with a step sequencer, kits and pads that light for each clip, the external instrument, and
   five Sounder synths (Sketch, Mono, Supernova, FM6, Workstation) with the
-  Mod kit. Sounder Patch is a modular patch system for instruments and
+  Mod kit and pictures with handles for envelopes and filters. Sounder Patch is a modular patch system for instruments and
   effects.
 - **Effects**: EQ with up to 8 points on a picture, compressor and glue compressor with a transfer curve and a level history (peak or RMS, auto release, side-chain filter), multiband compressor with its bands over the spectrum (compression down and up, times and solo for each band),
   limiter with its cut peaks and the loudness, gate with its state over the time and a side-chain filter, clipper with a transfer curve, saturator with 7 curves and one that you draw (tone before and after, DC filter), overdrive,

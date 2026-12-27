@@ -1106,6 +1106,10 @@ impl SynthEngine for MonoEngine {
         self.kit_left = 0;
     }
 
+    fn live_step(&self) -> Option<usize> {
+        self.sequencer.step().filter(|_| self.seq_on())
+    }
+
     fn render(&mut self, left: &mut [f32], right: &mut [f32], transport: &TransportInfo) {
         let mut v = self.values;
         let rate = self.sample_rate;

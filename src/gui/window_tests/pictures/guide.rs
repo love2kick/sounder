@@ -3,6 +3,7 @@
 mod editors;
 mod song;
 mod sound;
+mod synths;
 mod window;
 
 use egui::{Align2, FontId, LayerId, Order, vec2};
@@ -17,6 +18,7 @@ pub(super) fn all() -> impl Iterator<Item = &'static Picture> {
         song::PICTURES,
         editors::PICTURES,
         sound::PICTURES,
+        synths::PICTURES,
     ]
     .into_iter()
     .flatten()

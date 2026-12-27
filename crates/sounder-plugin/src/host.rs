@@ -39,6 +39,7 @@ use sounder_model::{
     ChainInstrument, DeviceId, DeviceModel, InstrumentModel, PluginFormat, PluginParam, PluginRef,
     TrackId,
 };
+use sounder_synths::live_step::PluginLiveStep;
 use sounder_synths::params::{STATE_HEADER, with_values};
 
 use crate::catalog::{Catalog, PluginInfo};
@@ -113,6 +114,7 @@ pub(crate) struct Extensions {
     audio_ports: Option<PluginAudioPorts>,
     pub(crate) gui: Option<PluginGui>,
     timer: Option<PluginTimer>,
+    live_step: Option<PluginLiveStep>,
     #[cfg(target_os = "linux")]
     posix_fd: Option<PluginPosixFd>,
 }
@@ -160,6 +162,7 @@ impl<'a> SharedHandler<'a> for SharedState {
             audio_ports: instance.get_extension(),
             gui: instance.get_extension(),
             timer: instance.get_extension(),
+            live_step: instance.get_extension(),
             #[cfg(target_os = "linux")]
             posix_fd: instance.get_extension(),
         });
@@ -549,6 +552,16 @@ impl PluginHost {
         match &self.records.get(&owner)?.backend {
             Backend::Remote(remote) => Some(remote.dropouts()),
             Backend::Local { .. } | Backend::Vst3 { .. } => None,
+        }
+    }
+
+    /// Give the step that the sequencer of the Sounder synth of `owner` plays
+    /// now (from 0), or `None` if no step plays or the plugin has no sequencer.
+    pub fn live_step(&self, owner: Owner) -> Option<usize> {
+        match &self.records.get(&owner)?.backend {
+            Backend::Local { instance, .. } => clap_live_step(instance),
+            Backend::Remote(remote) => remote.live_step(),
+            Backend::Vst3 { .. } => None,
         }
     }
 
@@ -1970,6 +1983,15 @@ fn clap_latency(instance: &mut PluginInstance<SounderHost>) -> u32 {
     extensions(instance)
         .and_then(|e| e.latency)
         .map_or(0, |latency| latency.get(&instance.plugin_handle()))
+}
+
+/// Give the live step of a Sounder synth, if it plays one.
+fn clap_live_step(instance: &PluginInstance<SounderHost>) -> Option<usize> {
+    let extension = extensions(instance)?.live_step?;
+    let plugin = instance.plugin_shared_handle();
+    let table = plugin.use_extension(extension.raw());
+    // SAFETY: the instance lives here, and the table is the one that it gave.
+    unsafe { PluginLiveStep::read(table, plugin.as_raw_ptr()) }
 }
 
 fn run_timers(instance: &mut PluginInstance<SounderHost>) {

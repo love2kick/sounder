@@ -5,7 +5,7 @@
 //!   the top. Each zone is a box in the color of its round robin group. A
 //!   click selects a zone. A drag on an edge of the selected zone moves the
 //!   edge, a drag inside moves the zone (with its root). The change goes in
-//!   at the release: one undo step.
+//!   at the release: one undo step. A box shows the waveform of its sample.
 //! - Files from the file manager or samples from the browser that the user
 //!   drops on the map become zones from the key under the pointer.
 //! - The buttons: import files, a zone from a project clip, remove all.
@@ -21,9 +21,9 @@ use sounder_engine::TrackId;
 
 use super::actions::Action;
 use super::browser::BrowserDrag;
-use super::dnd;
+use super::{dnd, zone_waves};
 use crate::browser::BrowserItem;
-use crate::controller::mods::ModOwner;
+use crate::controller::zone_pictures::ZoneView;
 use crate::controller::{Controller, DropPlan};
 use crate::gui::info::Hint;
 
@@ -115,16 +115,17 @@ fn group_color(group: u8) -> Color32 {
 
 /// Show the zones of the Workstation of `track`.
 pub fn show(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &mut Vec<Action>) {
-    let Ok(map) = controller.zones(ModOwner::Track(track)) else {
+    let Some(view) = controller.zone_view(track) else {
         return;
     };
+    let map = &*view.map;
     let state_id = Id::unique(("workstation zones page", track.0));
     let mut state = ui
         .data(|d| d.get_temp::<PageState>(state_id))
         .unwrap_or_default();
     state.selected = state.selected.filter(|i| *i < map.zones.len());
-    buttons(ui, controller, track, &map, state.selected, actions);
-    let key = zone_map(ui, track, &map, &mut state, actions);
+    buttons(ui, controller, track, map, state.selected, actions);
+    let key = zone_map(ui, track, &view, &mut state, actions);
     ui.label(
         RichText::new(format!(
             "{} zones. Drop WAV files or browser samples on the map: they start at the key under the pointer{}.",
@@ -135,7 +136,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &mut 
         .weak(),
     );
     if let Some(index) = state.selected {
-        zone_fields(ui, track, &map, index, actions);
+        zone_fields(ui, track, map, index, actions);
     }
     ui.data_mut(|d| d.insert_temp(state_id, state));
 }
@@ -189,10 +190,11 @@ fn buttons(
 fn zone_map(
     ui: &mut Ui,
     track: TrackId,
-    map: &ZoneMap,
+    view: &ZoneView,
     state: &mut PageState,
     actions: &mut Vec<Action>,
 ) -> Option<u8> {
+    let map = &*view.map;
     // The piano keys and the keys of all zones.
     let first = map.zones.iter().map(|z| z.keys.0).fold(PIANO.0, u8::min);
     let last = map.zones.iter().map(|z| z.keys.1).fold(PIANO.1, u8::max);
@@ -276,6 +278,11 @@ fn zone_map(
             1.0,
             color.gamma_multiply(if selected { 0.55 } else { 0.3 }),
         );
+        if let Some(wave) = &view.waves[i]
+            && zone_waves::is_on_top(&map.zones, i, state.selected)
+        {
+            zone_waves::paint(&painter, r, wave, color.gamma_multiply(0.7));
+        }
         let stroke = Stroke::new(if selected { 2.0 } else { 1.0 }, color);
         painter.rect_stroke(r, 1.0, stroke, StrokeKind::Inside);
         let root = x_of(f32::from(zone.root) + 0.5);
@@ -387,7 +394,7 @@ fn zone_map(
             key.unwrap_or(DEFAULT_KEY),
         ));
     }
-    response.hint("The zones: keys from left to right, velocity from the bottom up. Click a zone to select it. Drag its edges or the zone. Drop WAV files or browser samples here.");
+    response.hint("The zones with the waveforms of their samples: keys from left to right, velocity from the bottom up. Click a zone to select it. Drag its edges or the zone. Drop WAV files or browser samples here.");
     key
 }
 

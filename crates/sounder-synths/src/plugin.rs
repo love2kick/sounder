@@ -39,6 +39,7 @@ use sounder_modkit::{Kit, ModPatch};
 use crate::engine::{StateData, SynthDef, SynthEngine};
 use crate::expression::{Expression, MidiAction};
 use crate::kit::{KitMailbox, decode_kit, encode_kit};
+use crate::live_step::{LiveStep, LiveStepSource, PluginLiveStep};
 use crate::mailbox::Mailbox;
 use crate::params::{Params, decode_extra, encode_extra};
 use crate::waves::{WaveBanks, decode_waves, encode_waves};
@@ -59,7 +60,8 @@ impl<D: SynthDef> Plugin for SynthPlugin<D> {
             .register::<PluginAudioPorts>()
             .register::<PluginNotePorts>()
             .register::<PluginParams>()
-            .register::<PluginState>();
+            .register::<PluginState>()
+            .register::<PluginLiveStep>();
     }
 }
 
@@ -93,6 +95,8 @@ pub struct SynthShared {
     data_line: Mutex<String>,
     /// The new data for the audio thread.
     data: Mailbox<Box<dyn std::any::Any + Send>>,
+    /// The step that the sequencer of the synth plays now.
+    live_step: LiveStep,
 }
 
 impl SynthShared {
@@ -111,6 +115,7 @@ impl SynthShared {
             data_def: D::DATA,
             data_line: Mutex::new(String::new()),
             data: Mailbox::default(),
+            live_step: LiveStep::default(),
         }
     }
 
@@ -190,6 +195,12 @@ impl SynthShared {
 }
 
 impl PluginShared<'_> for SynthShared {}
+
+impl LiveStepSource for SynthShared {
+    fn live_step(&self) -> &LiveStep {
+        &self.live_step
+    }
+}
 
 /// The main thread part: parameter information, display text and state.
 pub struct SynthMainThread<'a> {
@@ -583,6 +594,7 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
                 &transport,
             );
         }
+        self.shared.live_step.set(self.engine.live_step());
 
         let mut port = audio
             .output_port(0)

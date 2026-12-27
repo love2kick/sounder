@@ -27,7 +27,7 @@ const ONE_FILE_SPAN: u8 = 12;
 
 impl Controller {
     /// Give the plugin owner of the Workstation of `owner`.
-    fn workstation(&self, owner: ModOwner) -> Result<Owner, String> {
+    pub(super) fn workstation(&self, owner: ModOwner) -> Result<Owner, String> {
         let (plugin, plugin_owner) = match owner {
             ModOwner::Track(track) => {
                 let instrument = self

@@ -114,5 +114,10 @@ sounder-test-plugins.workspace = true
 name = "windows_cocoa"
 harness = false
 
+# The test program is also its own plugin process.
+[[test]]
+name = "live_step"
+harness = false
+
 [lints]
 workspace = true

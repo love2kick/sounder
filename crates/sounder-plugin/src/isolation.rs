@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use sounder_core::midi::ControlKind;
 use sounder_dsp::{Device, Instrument, TransportInfo};
 use sounder_model::{DeviceId, PluginParam, PluginRef, TrackId};
+use sounder_synths::live_step::{decode_step, encode_step};
 
 use crate::PluginError;
 use crate::catalog::{Catalog, PluginInfo};
@@ -135,7 +136,9 @@ struct Slot {
 #[repr(C)]
 pub(crate) struct Block {
     quit: AtomicU32,
-    _reserved: AtomicU32,
+    /// The step that the sequencer of a Sounder synth plays now (see
+    /// [`sounder_synths::live_step::encode_step`]).
+    live_step: AtomicU32,
     /// The number of blocks that the audio thread sent.
     sent: AtomicU64,
     /// The number of blocks that the child processed.
@@ -619,6 +622,11 @@ impl Remote {
     /// The number of blocks without a result in time.
     pub(crate) fn dropouts(&self) -> u64 {
         self.shared.get().dropouts.load(Ordering::Relaxed)
+    }
+
+    /// Give the step that the sequencer of the synth plays now, if any.
+    pub(crate) fn live_step(&self) -> Option<usize> {
+        decode_step(self.shared.get().live_step.load(Ordering::Relaxed))
     }
 
     /// Give the parameter changes that the plugin made itself.
@@ -1152,6 +1160,8 @@ impl ChildHost {
         }
         crate::window::pump_messages();
         if let Some(host) = &mut self.host {
+            let step = encode_step(host.live_step(self.owner));
+            self.shared.get().live_step.store(step, Ordering::Relaxed);
             let (changes, restarts) = host.poll();
             for change in changes {
                 send(0, &Reply::Change(change.change));

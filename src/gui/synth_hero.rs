@@ -22,7 +22,6 @@ use sounder_plugin::Owner;
 use super::actions::Action;
 use super::synth_ui::named_wave;
 use crate::controller::Controller;
-use crate::controller::mods::ModOwner;
 use crate::gui::info::Hint;
 
 /// The number of operators of FM6.
@@ -275,9 +274,7 @@ pub fn lcd(
     } else {
         "PROGRAM".to_owned()
     };
-    let zones = controller
-        .zones(ModOwner::Track(track))
-        .map_or(0, |map| map.zones.len());
+    let zones = controller.zone_map(track).map_or(0, |map| map.zones.len());
     let voices = step_name("Voices");
     let line = format!("{preset:<24} {mode:<16} ZONES {zones:<4} VOICES {sounding}/{voices}");
     let width = ui.available_width();

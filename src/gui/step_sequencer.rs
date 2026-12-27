@@ -6,7 +6,10 @@
 //! vertical drag), the gate length (a click is a note or a rest, a
 //! horizontal drag sets the length), the velocity (a vertical drag), and the
 //! switches slide (S) and accent (A). Up to 16 steps go in one row. A drag
-//! changes the lane at the release: one undo step for each drag.
+//! changes the lane at the release: one undo step for each drag. A frame
+//! marks the step that plays now (phase 186).
+
+use std::time::Duration;
 
 use eframe::egui::{
     self, Align2, Color32, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
@@ -71,7 +74,26 @@ pub fn show(ui: &mut Ui, controller: &Controller, track: TrackId, actions: &mut 
         return;
     };
     settings(ui, owner, &mods, index, actions);
-    steps(ui, owner, &mods, index, actions);
+    let playing = playing_step(ui, controller, track);
+    steps(ui, owner, &mods, index, playing, actions);
+}
+
+/// The time between two frames while the sequencer plays: 30 frames a second.
+const PLAY_FRAME: Duration = Duration::from_millis(33);
+
+/// Give the step that the Mono of `track` plays now. While one plays, the window
+/// draws again.
+fn playing_step(ui: &Ui, controller: &Controller, track: TrackId) -> Option<usize> {
+    let step = controller.live_step(track)?;
+    ui.ctx().request_repaint_after(PLAY_FRAME);
+    Some(step)
+}
+
+/// Mark the step in `rect` as the step that plays now.
+fn playing_frame(ui: &Ui, rect: Rect) {
+    let stroke = Stroke::new(2.0, ui.visuals().strong_text_color());
+    ui.painter()
+        .rect_stroke(rect, 2.0, stroke, StrokeKind::Inside);
 }
 
 /// The size of a step box of the folded sequencer in points.
@@ -118,6 +140,7 @@ pub fn strip(
         ui.spacing_mut().item_spacing.x = 2.0;
         let length = usize::from(lane.settings.length).min(ROW);
         let mut clicked = None;
+        let playing = playing_step(ui, controller, track);
         for i in 0..length {
             let step = lane.steps.get(i).copied().unwrap_or_default();
             let (rect, response) = ui.allocate_exact_size(vec2(BOX[0], BOX[1]), Sense::click());
@@ -149,6 +172,9 @@ pub fn strip(
                 Stroke::new(if beat { 1.0 } else { 0.5 }, sounder_ui::widgets::dim_color(visuals)),
                 StrokeKind::Inside,
             );
+            if playing == Some(i) {
+                playing_frame(ui, rect);
+            }
             if !rest && step.note != 0 {
                 painter.text(
                     rect.center(),
@@ -276,8 +302,16 @@ fn name_of(sync: f32) -> &'static str {
         .map_or("Free", |(_, name)| name)
 }
 
-/// Show the steps of lane `index` in rows of [`ROW`].
-fn steps(ui: &mut Ui, owner: ModOwner, mods: &ModPatch, index: usize, actions: &mut Vec<Action>) {
+/// Show the steps of lane `index` in rows of [`ROW`]. `playing` is the step that
+/// plays now.
+fn steps(
+    ui: &mut Ui,
+    owner: ModOwner,
+    mods: &ModPatch,
+    index: usize,
+    playing: Option<usize>,
+    actions: &mut Vec<Action>,
+) {
     let lane = &mods.lanes[index];
     let length = usize::from(lane.settings.length);
     let drag_id = Id::unique(("seq step drag", owner));
@@ -292,6 +326,9 @@ fn steps(ui: &mut Ui, owner: ModOwner, mods: &ModPatch, index: usize, actions: &
                 let shown = drag.filter(|d| d.step == i).map_or(saved, |d| d.step_value);
                 let (rect, _) = ui.allocate_exact_size(vec2(STEP[0], STEP[1]), Sense::hover());
                 let outcome = step_column(ui, rect, (owner, i), shown, color);
+                if playing == Some(i) {
+                    playing_frame(ui, rect);
+                }
                 match outcome {
                     Outcome::None => {}
                     Outcome::Dragging(step) => {

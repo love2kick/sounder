@@ -40,6 +40,7 @@ mod engine_load;
 mod envelope;
 mod eq_panel;
 mod file;
+mod fm_envelopes;
 mod fm_routing;
 mod fonts;
 mod frame_stats;
@@ -91,6 +92,7 @@ mod settings;
 mod shape_picture;
 mod shapers;
 mod shortcuts;
+mod sketch_filter;
 mod sound_chooser;
 mod source_rail;
 mod step_sequencer;
@@ -114,6 +116,7 @@ mod wave_editor;
 mod window_state;
 #[cfg(test)]
 mod window_tests;
+mod zone_waves;
 mod zones_page;
 
 use std::path::{Path, PathBuf};
