@@ -11,7 +11,8 @@ use sounder_core::wake::Wake;
 use sounder_dsp::loudness::{Loudness, LoudnessMeter};
 use sounder_dsp::{DEFAULT_CEILING, Limiter, SineOscillator, SmoothedValue, TracePoint};
 use sounder_model::{
-    ChannelTarget, DeviceId, LaunchMode, Monitor, Quantization, RecordedEvent, ReturnId, TrackId,
+    ChannelTarget, DeviceId, LaunchMode, ModulationTarget, Monitor, Quantization, RecordedEvent,
+    ReturnId, TrackId,
 };
 
 use crate::clip::TransportFrame;
@@ -264,6 +265,9 @@ pub enum Command {
     NoteDeviceParam(DeviceId, usize, f32),
     /// Turn the bypass of an effect device on or off.
     SetDeviceBypass(DeviceId, bool),
+    /// Set the amount and the polarity of a target of a modulator. A target that the
+    /// render graph does not have needs a new graph.
+    SetModulation(DeviceId, ModulationTarget),
     /// Clear the values of a loudness meter device or of a limiter, or of the master
     /// loudness meter (`None`).
     ResetLoudness(Option<DeviceId>),
@@ -1505,6 +1509,9 @@ impl Engine {
                 }
                 Command::SetDeviceBypass(device, bypass) => {
                     self.graph.set_device_bypass(device, bypass);
+                }
+                Command::SetModulation(device, route) => {
+                    self.graph.set_modulation(device, &route);
                 }
                 Command::TrackNote(track, pitch, velocity) => {
                     self.graph.track_note(track, pitch, velocity);

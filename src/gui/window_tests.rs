@@ -56,6 +56,7 @@ mod line_light;
 mod lines;
 mod mixer;
 mod mixer_width;
+mod modulator_control;
 mod monitor;
 mod multiband_panel;
 mod names;
@@ -6317,9 +6318,11 @@ fn modulators_keep_their_names_and_colors_in_the_window() {
     frames(&mut harness, 90);
     let all = Rect::from_min_size(Pos2::ZERO, SIZE);
     let texts = texts_in(&harness, all);
-    let tip = "LFO 1 +30 %\nLFO 2 +40 %\nLFO 3 +50 %\n";
+    let lines = ["LFO 1 +30 %: ", "\nLFO 2 +40 %: ", "\nLFO 3 +50 %: "];
     assert!(
-        texts.iter().any(|(text, _)| text.contains(tip)),
+        texts
+            .iter()
+            .any(|(text, _)| lines.iter().all(|line| text.contains(line))),
         "{texts:?}"
     );
     right_click(&mut harness, knob.center());
@@ -6447,7 +6450,7 @@ fn the_map_mode_shows_a_banner_and_moves_nothing() {
     let shown = control_rects(&harness, panel);
     let without: Vec<(String, Rect)> = shown
         .into_iter()
-        .filter(|(name, _)| !name.contains("Mapping"))
+        .filter(|(name, _)| !name.contains("Mapping") && !name.contains(mod_steps::COVER))
         .collect();
     assert_eq!(without, before, "the banner moves no control");
     press_key(&mut harness, Key::Escape, Modifiers::NONE);

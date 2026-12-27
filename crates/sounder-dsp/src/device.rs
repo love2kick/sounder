@@ -178,6 +178,11 @@ pub trait Device: Send {
         None
     }
 
+    /// Tell if [`Device::modulation`] goes from -1 to 1 now (else from 0 to 1).
+    fn modulation_is_bipolar(&self) -> bool {
+        true
+    }
+
     /// Give the values of a loudness meter, or `None` for a device that does not measure now.
     fn loudness(&self) -> Option<crate::loudness::Loudness> {
         None

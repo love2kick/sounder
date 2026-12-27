@@ -24,8 +24,8 @@ impl ReturnNode {
     /// Process the block through the device chain, and through the channel if
     /// `context` tells so.
     fn process_block(&mut self, context: &ReturnContext) {
+        let may_sleep = context.stopped && !self.is_modulated();
         let block = &mut self.block[..context.frames];
-        let may_sleep = context.stopped && self.mods.is_empty();
         self.quiet_frames = run_or_sleep(&mut self.devices, block, may_sleep, self.quiet_frames);
         if !context.channel {
             return;

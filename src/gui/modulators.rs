@@ -13,15 +13,16 @@
 //! [`super::knob_link`]). The knobs that a modulator moves show a ring in the
 //! color of the modulator (see [`super::mod_colors`]).
 
-use eframe::egui::{self, Button, Color32, Rect, RichText, Ui};
+use eframe::egui::{self, Align2, Button, Color32, Rect, RichText, Ui};
 use sounder_engine::DeviceId;
 use sounder_model::{AutomationTarget, ChannelTarget, DeviceModel, ModulationTarget};
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 
 use super::actions::Action;
-use super::mod_card::{self, CardRoute, RouteId};
+use super::mod_card::{self, CardRoute};
+use super::theme::Palette;
 use super::{knob_link, menus, mod_colors};
-use crate::controller::{Controller, MAP_AMOUNT, is_bipolar};
+use crate::controller::{Controller, is_bipolar};
 use crate::gui::info::Hint;
 
 /// The width of the modulator part in points.
@@ -61,6 +62,7 @@ pub fn show(ui: &mut Ui, controller: &Controller, device: &DeviceModel, actions:
         ui.horizontal(|ui| {
             let output = controller.modulator_output(id).unwrap_or(0.0);
             let color = mod_colors::chain(ui.visuals(), controller, id);
+            let output = (!device.bypass).then_some(output);
             output_bar(ui, output, is_bipolar(device), color);
             // The text stays "Map": the button keeps its size, the banner tells the state.
             if ui
@@ -142,7 +144,10 @@ fn target_menu(ui: &mut Ui, controller: &Controller, id: DeviceId, actions: &mut
                     }
                 });
             if let Some(target) = chosen {
-                actions.push(Action::Modulation(id, target, Some(MAP_AMOUNT)));
+                let channel = controller.project().device_channel(id);
+                let channel = channel.unwrap_or(ChannelTarget::Master);
+                let amount = controller.start_amount(channel, target);
+                actions.push(Action::Modulation(id, target, Some(amount)));
                 ui.close();
             }
         });
@@ -181,14 +186,18 @@ fn target_row(
 ) {
     let id = device.id;
     let place = egui::Id::unique(("modulator target", id, route.target));
-    let found = controller.modulation_target_name(id, route.target);
+    let channel = controller.project().device_channel(id);
+    let channel = channel.unwrap_or(ChannelTarget::Master);
+    let found = controller.target_info(channel, route.target);
     let exists = found.is_some();
-    let name = found.unwrap_or_else(|| {
-        let channel = controller.project().device_channel(id);
-        let channel = channel.unwrap_or(ChannelTarget::Master);
-        let label = controller.target_label(channel, route.target);
-        format!("{} (gone)", label.name())
-    });
+    let scale = found.as_ref().map(|info| info.scale);
+    let name = found.map_or_else(
+        || {
+            let label = controller.target_label(channel, route.target);
+            format!("{} (gone)", label.name())
+        },
+        |info| info.name(),
+    );
     let row = ui.vertical(|ui| {
         let text = RichText::new(&name).small();
         let link = ui
@@ -207,19 +216,13 @@ fn target_row(
             let button = ui
                 .add(Button::new(text))
                 .hint_with(|| format!("Change the depth of the modulation of {name}"));
-            let output = controller.modulator_output(id).unwrap_or(0.0);
-            let card = CardRoute {
-                id: RouteId::Chain(id, route.target),
-                source: controller.device_label(id).into(),
-                color: mod_colors::chain(ui.visuals(), controller, id),
-                mark: 0,
-                amount: route.amount,
-                both_sides: is_bipolar(device),
-                bipolar: None,
-                on: None,
-                now: Some(route.amount * output),
-            };
-            mod_card::row_card(ui, place, (button.rect, &name), &card, actions);
+            let view = controller.modulation_view(device, route);
+            let source = controller.device_label(id);
+            let card = CardRoute::of_chain(ui, controller, &view, source.into());
+            let value = scale.and_then(|scale| {
+                Some((scale, controller.value_on(channel, route.target, scale)?))
+            });
+            mod_card::row_card(ui, place, (button.rect, &name), value, &card, actions);
             if button.clicked() {
                 mod_card::open(ui.ctx(), place, card.id, false);
             }
@@ -238,11 +241,19 @@ fn target_row(
 }
 
 /// Paint the output of a modulator as a bar: from the middle for a bipolar
-/// output (-1 to 1), from the left for an output from 0 to 1.
-fn output_bar(ui: &mut Ui, output: f32, bipolar: bool, color: Color32) {
+/// output (-1 to 1), from the left for an output from 0 to 1. A modulator that is off
+/// (`None`) has no bar, but the text `Off`.
+fn output_bar(ui: &mut Ui, output: Option<f32>, bipolar: bool, color: Color32) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(90.0, 12.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+    let Some(output) = output else {
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let color = Palette::of_ui(ui).hint;
+        painter.text(rect.center(), Align2::CENTER_CENTER, "Off", font, color);
+        response.hint("The modulator is off: its targets have their values and keep their depths");
+        return;
+    };
     let x = |value: f32| rect.left() + rect.width() * value.clamp(0.0, 1.0);
     let (from, to) = if bipolar {
         (0.5, 0.5 + 0.5 * output)

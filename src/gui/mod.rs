@@ -72,6 +72,7 @@ mod mixer;
 mod mod_card;
 mod mod_colors;
 mod mod_kit;
+mod mod_steps;
 mod modulators;
 mod monitor;
 mod multiband_panel;

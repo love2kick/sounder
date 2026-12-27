@@ -1628,6 +1628,13 @@
             "null"
           ]
         },
+        "bipolar": {
+          "description": "`true`: the parameter moves to both sides of its value. `false`: only to the side of the\namount. Leave it out to keep the directions of the target (a new target has the\nones of the modulator).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "device": {
           "description": "The modulator: the number of a device of the kind LFO, envelope follower,\nstep modulator or random modulator.",
           "format": "uint32",

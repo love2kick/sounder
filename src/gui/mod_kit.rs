@@ -151,6 +151,14 @@ pub fn take_source(
     true
 }
 
+/// Give the name and the color of the source that the user drags or that waits for a
+/// click on a knob, or `None`.
+pub(super) fn held_source(ui: &Ui, view: &KitView<'_>) -> Option<(&'static str, egui::Color32)> {
+    let dragged = egui::DragAndDrop::payload::<KitSource>(ui.ctx()).map(|source| source.0);
+    let source = dragged.or_else(|| super::source_rail::armed(ui.ctx(), view.owner))?;
+    Some((view.name(source), mod_colors::kit(ui.visuals(), source)))
+}
+
 /// Make a route from `source` to parameter `index` and open its depth mode at
 /// the knob `place`. A source that moves the knob already gets no second route:
 /// the depth mode of its route opens.

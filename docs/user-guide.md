@@ -3210,9 +3210,12 @@ when you click a ring of the knob. It shows:
 - The route, for example "LFO 1 → Cutoff". A knob with more routes shows a
   button for each source above it.
 - "Depth": -100 % to 100 % of the range of the knob. Double-click: 0.
+- "Range": the lowest and the highest value that the route gives.
 - "± Both directions": the route moves the knob to both sides of its value.
-  A source from -1 to 1 (an LFO) always does this.
-- "On": turn the route off to hear the sound without it.
+  A source of the synth from -1 to 1 (an LFO) always does this. For a modulator of the
+  device chain you can change it (see "Modulators").
+- "On": turn the route off to hear the sound without it. For a modulator of the
+  device chain, this turns off the modulator with all its targets.
 - "Edit LFO 1": go to the page with the settings of the source. An LFO, an
   envelope and a lane have this button.
 - "Remove": remove the route.
@@ -5469,7 +5472,8 @@ The small square in its card has a gap too.
 
 Start from the knob:
 
-- Right-click the knob → "New LFO on this knob". Sounder adds an LFO to the
+- Right-click the knob → "New LFO on this knob" (on a list "New LFO on this
+  list", on a switch "New LFO on this switch"). Sounder adds an LFO to the
   device chain, connects it to the knob with the depth 50 % and opens the
   modulation card. Drag the knob up or down to set the depth. The LFO and the
   connection are one undo step. "Edit LFO 1" in the card goes to the LFO.
@@ -5477,9 +5481,28 @@ Start from the knob:
   channel. A modulator that moves the knob already has a mark: a click shows
   its depth.
 
-The items are in the menu of the knobs of the devices and of the instrument. A
-knob of an instrument in a rack chain shows "New LFO on this knob" disabled:
-map the knob to a macro of the rack, then modulate the macro.
+The items are in the menu of the knobs, the lists and the switches of the
+devices and of the instrument. The item is disabled where a modulator cannot
+move the control, and its hint gives the reason:
+
+- An instrument in a rack chain: map the knob to a macro of the rack, then
+  modulate the macro.
+- A device in the chain of a drum pad.
+- A MIDI effect: it works on the notes before the instrument.
+- A control that changes the latency of the device (for example Lookahead and
+  True peak), or that makes a new impulse (Convolution).
+
+**Lists and switches.** A modulator moves a list from step to step. All steps
+have the same width, and a step changes in the middle between two steps. A
+list shows a bar for each modulator below it, with one cell for each step. The
+colored cells are the steps that the modulator reaches, and the bright cell
+is the step that plays now. Click a bar to open the modulation card. Put the
+pointer on the list to read the steps, for example "LFO 1 +25 %: 1/32 to 1/8"
+and "Plays now: 1/16". A button of a device panel, and a list in
+the top row of a panel, shows a line at its lower edge in place of the bar: right-click it →
+"Modulation…" to open the card. A new modulation of a switch has the depth 100 %,
+because a smaller depth can be too small to reach the other step. The sources of a synth
+(the Mod kit) move only knobs.
 
 ![The modulation card of an effect knob](images/guide-effects-modulator.png)
 *A new LFO moves the cutoff of a filter. The card sets the depth.*
@@ -5489,7 +5512,7 @@ Start from the modulator:
 - Click "Map" in the modulator box. A banner in the title row of the device
   panel shows "Mapping LFO 2: click a knob · Esc stops". The knobs that the
   modulator can move get a halo in its color. Click a knob: it becomes a
-  target with the depth 50 %. Then drag the knob up or down to set the depth,
+  target with the depth 50 %. A list and a switch work too. Then drag the knob up or down to set the depth,
   as for a route of a synth (see "Routes in the window" in "The Mod kit").
   Esc, a click on the banner or a second click on "Map" stops the map mode.
 - Or click "+ Target" in the modulator box and select a parameter: the
@@ -5508,7 +5531,8 @@ Find the knob of a target:
 Each target has a depth from -100 % to 100 %: the part of the knob range that
 the full output moves. A negative depth moves the knob the other way. Click
 the "Depth" button of the target, or the ring of the knob, to open the
-modulation card with the depth and "Remove". Alt+drag on the knob changes the
+modulation card with the depth, the range in the units of the knob, the
+switches and "Remove". Alt+drag on the knob changes the
 depth too. ✕ removes the target. A knob with a target shows a ring in the
 color of the modulator (the range) and a dot (the value now). The knob itself keeps
 its value: modulation does not change the project, and the unsaved mark does
@@ -5522,7 +5546,17 @@ A side-chain without a compressor: put an envelope follower on the bass
 track, set its side-chain (right-click the title → Side-chain) to the drum
 track, add the target Volume with a negative amount.
 
-A bypassed modulator gives 0: its targets go back to their values.
+**Directions.** "± Both directions" in the modulation card sets the polarity
+of one target. On: the knob moves to both sides of its value. Off: it moves only
+to the side of the depth. A new target uses the polarity of its modulator: an
+LFO, a step modulator and a random modulator move to both sides, an envelope
+follower and an LFO with the Polarity "Unipolar" to one side. The ring shows
+the range.
+
+**On and off.** The power button in the title of the modulator turns it off,
+and "On" in the modulation card does the same. All its targets go back to their
+values in 10 ms, without a click, and keep their depths. The box shows "Off", and
+the rings are pale. A modulator that is off uses no CPU time for its movement.
 
 Limits: a modulator moves only parameters of its own channel. A modulator
 inside a rack chain does not run: put it in the chain of the track. The mute
@@ -7601,7 +7635,7 @@ during the call. The description of each tool names the main fields of
 | `synth_patch_write` | Change a synth with a JSON patch in the shape of `synth_patch_read`. Only the given parts and parameters change. `params` can be an object such as `{"Filter 1 cutoff": "800 Hz"}`. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`), and then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes, but changes nothing. |
 | `mod_route` | Add, change or remove one route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to a target (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with `amount`, `bipolar`, `curve` and `aux`. `settings` sets the kit LFO, envelope or lane of the source, for example `{"rate": 0.3, "shape": "sine"}`. The shape of `synth_patch_read` is also correct (`"mode": "Free"`, `points` as a list of objects). |
 | `wavetable_make` | Make a wavetable on oscillator 1, 2 or 3 of a Synth v2, and make the oscillator play it. The sources: a `formula` of `x` (the phase) and `y` (the frame position), `harmonics` (one list of levels for each frame, or key frames with a `morph`), a `factory` table by name, an audio `clip` of the project (or a part of it with `start_seconds` and `seconds`), or an audio file (`path`) in an allowed folder. |
-| `modulation_set` | Make a parameter a target of a modulator (add one with `device_add` and `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`), change the amount (-1 to 1) or remove it. `project_info` lists the targets of each modulator. |
+| `modulation_set` | Make a parameter a target of a modulator (add one with `device_add` and `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`), change the amount (-1 to 1) or remove it. `bipolar` sets if the parameter moves to both sides of its value. `device_bypass` turns a modulator off. `project_info` lists the targets of each modulator. |
 | `render` | Render the song, a bar range, one track (`track`) or the session clips, and analyze the result. Options: `detail` (numbers for each bar and more, see below), `images` (a spectrogram and a loudness picture), `views` (the pictures to give: `spectrogram`, `loudness`, `low_end`, `stem_panel`), `stems` (one analysis for each track and return track). Sends progress messages, and stops when the agent cancels the call. |
 | `analyze_file` | Analyze an audio file, with the same `detail`, `images` and `views` options (no `stem_panel`). `start_bar` gives the bar of the project where the file starts. The integrated loudness needs 0.4 s of sound. For a one-shot (a drum hit), use `momentary_max_lufs` (the loudest 400 ms) and the peak. `loudness_note` tells it. |
 | `render_diff` | Render a range now and in a second state, and give the difference in loudness, true peak and each band in dB: the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). A difference spectrogram shows where the sound is louder now (orange) or quieter now (blue). |

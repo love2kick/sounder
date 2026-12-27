@@ -68,10 +68,7 @@ fn project() -> (Project, TrackId) {
         .add_device(ChannelTarget::Track(track), DeviceKind::Lfo, vec![])
         .unwrap();
     let target = AutomationTarget::Device(DeviceId(50), 3);
-    project.device_mut(lfo).unwrap().modulation = vec![ModulationTarget {
-        target,
-        amount: 0.5,
-    }];
+    project.device_mut(lfo).unwrap().modulation = vec![ModulationTarget::new(target, 0.5)];
     let model = project.track_mut(track).unwrap();
     model.automation.push(AutomationLane::new(target));
     (project, track)

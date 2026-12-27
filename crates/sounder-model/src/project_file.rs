@@ -163,6 +163,7 @@
 //! 48. Beat repeat: the variation, the triplets, the hold and a filter after the 9 old values. Time
 //!     shaper: the lines and the repeats of the drawn curve, and a volume curve after the 40 old
 //!     values. The sound is the same by default.
+//! 49. A target of a modulator can have its own polarity (`bipolar`).
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -204,7 +205,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 48;
+pub const FORMAT_VERSION: u32 = 49;
 
 /// The depth of the values that the text puts on separate lines.
 const TEXT_DEPTH: usize = 5;

@@ -381,6 +381,11 @@ pub struct ModulationTarget {
     /// The amount from -1 to 1: the part of the control range that the
     /// modulator output 1 adds to the value.
     pub amount: f32,
+    /// The polarity: `true` moves the parameter to both sides of its value, `false`
+    /// to one side only. `None` takes the output as the modulator gives it (all
+    /// files before phase 185).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bipolar: Option<bool>,
 }
 
 impl ModulationTarget {
@@ -395,7 +400,21 @@ impl ModulationTarget {
         } else {
             0.0
         };
-        Self { target, amount }
+        Self {
+            target,
+            amount,
+            bipolar: None,
+        }
+    }
+
+    /// Give the output of the modulator for this target: `output` with the polarity
+    /// of the target. `is_bipolar` tells if the modulator gives -1 to 1 (else 0 to 1).
+    pub fn shaped(&self, output: f32, is_bipolar: bool) -> f32 {
+        match self.bipolar {
+            Some(true) if !is_bipolar => 2.0 * output - 1.0,
+            Some(false) if is_bipolar => 0.5 + 0.5 * output,
+            _ => output,
+        }
     }
 }
 

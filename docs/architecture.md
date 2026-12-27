@@ -1877,8 +1877,12 @@ the test program `sounder-plugin-host`.
   `Device::modulation` gives it (`None` for other devices). The envelope
   follower takes the side-chain input when the device has one.
 - `DeviceModel::modulation` keeps the targets: an `AutomationTarget` of the
-  same channel and an amount from -1 to 1. Project format 12.
-- The compiler (`automation::compile_mods`) makes one `ModNode` for each
+  same channel and an amount from -1 to 1. Project format 12. The optional
+  field `bipolar` is the polarity of the target. A file without it (`None`) uses the polarity
+  of the modulator (`Device::modulation_is_bipolar`), so an old project sounds the same. The
+  field is not written while it is `None`. A build that does not know the field ignores it.
+  `ModulationTarget::shaped` changes the output to the other polarity: (x + 1) / 2 or 2x - 1.
+- The compiler (`modulation::compile_mods`) makes one `ModNode` for each
   target of the modulators at the top level of a chain: the graph target, the
   control scale (dB for the volume and the sends, -1 to 1 for the pan, the
   `ParamInfo` scale for a knob) and the sources with their amounts.
@@ -1893,7 +1897,16 @@ the test program `sounder-plugin-host`.
   the channel (with its racks and pad chains) when a device, a rack or an instrument goes in and when a file opens.
   It never changes a mark that no older modulator has. `DeviceModel::name` gives "LFO 2" to all views.
   `mod_colors::chain` gives the color. `mod_card::set_marks` gives sources with one color on a knob different rings.
-- A bypassed modulator gives 0. The model never changes: no undo step and no
+- The on switch of a modulator is its bypass: the audio goes through it anyway. The
+  10 ms fade of the bypass multiplies the output (`ModOutput::active`), so the targets do not
+  jump. After the fade the modulator does not run (`DeviceChain::has_running_modulator`), and
+  `ModNode::update` gives `None`: the engine reads and sets nothing, until the base value changes.
+- `Command::SetModulation` changes the amount and the polarity of a target in the running graph. Only a new
+  target, a removed target and an amount of 0 make a new graph.
+- A modulator moves a list or a switch through the same scale: step k of n is at k / (n - 1), and
+  `ParamInfo::from_normalized` rounds. `Controller::modulation_target` refuses the
+  controls that the engine cannot move and gives the reason.
+- The model never changes: no undo step and no
   unsaved mark come from the modulation. The device meter of a modulator
   carries its output to the window (`DeviceStatus::display`) for the rings
   on the knobs.
@@ -2211,6 +2224,9 @@ the test program `sounder-plugin-host`.
   type, the frequency and the Q of a filter) and 68 to a `TimeShaper` (the line after each point, the repeats of the drawn curve, and a
   volume curve with its switch, its repeats and 16 points). `migrate` changes nothing: a device of an older file gets the
   defaults, with the same samples. A version 47 build cannot open a version 48 file.
+- Version 49 (phase 185) adds `bipolar` to a target of a modulator: one or both directions. The file has it only for a target with
+  its own polarity. `migrate` changes nothing: a target of an older file takes the polarity of its modulator, with the same samples.
+  A version 48 build cannot open a version 49 file.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
   a missing value adds the defaults to the model (`store_value` in `src/controller/devices.rs`).
@@ -2391,6 +2407,8 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
 | `src/gui/knob_link.rs` | The link from a target of a modulator to its knob: the halo, and the way to the page and the place of the knob |
 | `src/gui/mod_colors.rs` | The colors of the modulation sources: the Mod kit and the chain modulators |
+| `src/controller/modulation_route.rs` | One target of a modulator: polarity, start amount, live value, and why a control takes no modulator |
+| `src/gui/mod_steps.rs` | The bars, the hints and the depth drag of the modulation on lists and switches |
 | `src/gui/mod_card.rs` | The rings, the depth mode and the modulation card of a knob, for the routes of the Mod kit and the targets of the chain modulators |
 | `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
 | `crates/sounder-ui/src/spectrum.rs` | Spectrum analyzer (FFT) for the display |

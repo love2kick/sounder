@@ -70,6 +70,7 @@ mod midi_tools;
 mod mixing;
 pub mod mods;
 mod modulation;
+mod modulation_route;
 mod monitor;
 mod notes;
 mod pad_pictures;
@@ -123,7 +124,7 @@ pub use mixing::{
     RangeBounce, RenderMode, RenderRegion, Stem, TrackDrop, live_project, live_tracks,
     rest_project, stem_project,
 };
-pub use modulation::{MAP_AMOUNT, is_bipolar};
+pub use modulation::{ModulationView, is_bipolar};
 pub use monitor::{DEFAULT_DIM, DIM_LEVELS, LoadedReference, MonitorChoices, REFERENCE_STEP};
 pub use notes::NotePlace;
 pub use patches::PatchOwner;

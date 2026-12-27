@@ -20,7 +20,9 @@ use sounder_engine::{
     EngineSettings, LaunchMode, LoopRange, Quantization, Reference, Status, TrackId, WorkerPool,
     compile, device_params,
 };
-use sounder_model::{AutomationTarget, ClipModel, Project, SlotClip, SlotModel, TimelineContent};
+use sounder_model::{
+    AutomationTarget, ClipModel, ModulationTarget, Project, SlotClip, SlotModel, TimelineContent,
+};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -861,6 +863,15 @@ fn devices_do_not_allocate() {
                     .unwrap();
             }
             handle.send(Command::SetTempo(90.0)).unwrap();
+        }
+        if i == 32 {
+            // The depth and the polarity of a target change in place.
+            let route = ModulationTarget {
+                bipolar: Some(false),
+                ..ModulationTarget::new(AutomationTarget::Volume, -0.4)
+            };
+            let lfo = device_of(DeviceKind::Lfo);
+            handle.send(Command::SetModulation(lfo, route)).unwrap();
         }
         if i == 30 {
             for device in &devices {

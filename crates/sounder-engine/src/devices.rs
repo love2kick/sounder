@@ -33,6 +33,7 @@ use rtrb::Producer;
 use sounder_model::{DeviceId, DeviceKind, DeviceModel, Sidechain, Tap};
 use sounder_patch::PatchEffect;
 
+use crate::modulation::ModOutput;
 use crate::plugins::PluginProvider;
 use crate::rack::Rack;
 use crate::trace::{Trace, TracedDevices};
@@ -386,6 +387,12 @@ impl DeviceNode {
         self.trace = previous.trace.take();
     }
 
+    /// Tell if the node is a modulator that is off, after its fade: the audio
+    /// passes and nothing reads its output, so it does not run.
+    fn is_idle_modulator(&self) -> bool {
+        self.kind.is_modulator() && self.active.current() <= 0.0 && !self.active.is_moving()
+    }
+
     /// Start or end the trace of the device. Does not allocate.
     fn set_traced(&mut self, on: bool, rate: f32) {
         if on != self.trace.is_some() {
@@ -402,6 +409,13 @@ pub(crate) struct DeviceChain {
     latency: u32,
     /// The next frame of the side-chain buffers in the current block.
     side_position: usize,
+}
+
+/// Give the highest absolute sample of `frames` and `peak`.
+fn level_of(frames: &[(f32, f32)], peak: f32) -> f32 {
+    frames.iter().fold(peak, |peak, frame| {
+        peak.max(frame.0.abs()).max(frame.1.abs())
+    })
 }
 
 /// Give the parameter values of a device. A built-in device of an older
@@ -630,7 +644,12 @@ impl DeviceChain {
                 && !node.active.is_smoothing()
                 && silence::is_silence(frames)
                 && node.dry.is_clear();
+            let is_idle = node.is_idle_modulator();
             let skipped = match &mut node.device {
+                _ if is_idle => {
+                    peak = level_of(frames, peak);
+                    true
+                }
                 Processor::Device(device) => quiet && device.skip_silence(frames.len()),
                 Processor::Rack(_) => false,
             };
@@ -662,9 +681,7 @@ impl DeviceChain {
                             }
                         }
                     }
-                    peak = frames.iter().fold(peak, |peak, frame| {
-                        peak.max(frame.0.abs()).max(frame.1.abs())
-                    });
+                    peak = level_of(frames, peak);
                 }
                 Processor::Device(device) => {
                     for (index, frame) in frames.iter_mut().enumerate() {
@@ -960,6 +977,10 @@ impl DeviceChain {
                 .racks_mut()
                 .any(|rack| rack.set_device_bypass(id, bypass));
         };
+        if !bypass && node.is_idle_modulator() {
+            // An envelope follower must not start from the level of an old sound.
+            node.device.device_mut().reset();
+        }
         node.active.set_target(if bypass { 0.0 } else { 1.0 });
         true
     }
@@ -995,16 +1016,24 @@ impl DeviceChain {
         }
     }
 
-    /// Give the output of the modulator `id` at the top level of the chain:
-    /// 0 while it is bypassed, `None` if the chain has no such modulator.
-    pub(crate) fn modulation(&self, id: DeviceId) -> Option<f32> {
+    /// Give the output of the modulator `id` at the top level of the chain, or
+    /// `None` if the chain has no such modulator. The bypass fades it out.
+    pub(crate) fn modulation(&self, id: DeviceId) -> Option<ModOutput> {
         let node = self.nodes.iter().find(|n| n.id == id)?;
-        let output = node.device.device().modulation()?;
-        Some(if node.active.target() > 0.0 {
-            output
-        } else {
-            0.0
+        let device = node.device.device();
+        Some(ModOutput {
+            value: device.modulation()?,
+            is_bipolar: device.modulation_is_bipolar(),
+            active: node.active.current(),
         })
+    }
+
+    /// Tell if a modulator at the top level of the chain runs: it is on, or it
+    /// still fades out.
+    pub(crate) fn has_running_modulator(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| node.kind.is_modulator() && !node.is_idle_modulator())
     }
 
     /// Give the model value of parameter `index` of device `id`, also in a

@@ -34,8 +34,8 @@ use sounder_ui::wheel;
 
 use super::actions::Action;
 use super::layouts::Layout as HandLayout;
-use super::{knob_link, mod_card, mod_colors};
-use crate::controller::{Controller, LearnTarget, MAP_AMOUNT};
+use super::{knob_link, mod_card, mod_colors, mod_steps};
+use crate::controller::{Controller, LearnTarget};
 use crate::gui::info::Hint;
 
 /// The time in seconds after a click before the text field opens. A second
@@ -723,11 +723,8 @@ where
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
         let reason = self.reasons.and_then(|reasons| reasons(index));
-        let routes = if info.steps.is_empty() {
-            mod_card::routes(ui, self.controller, self.kit, index, learn)
-        } else {
-            Vec::new()
-        };
+        let routes = mod_card::routes(ui, self.controller, self.kit, index, learn);
+        let is_list = !info.steps.is_empty();
         let name = match (label, self.names.and_then(|names| names.get(index))) {
             (Some(label), _) => std::borrow::Cow::Borrowed(label),
             (None, Some(name)) => std::borrow::Cow::Borrowed(name.as_str()),
@@ -784,15 +781,33 @@ where
             .target
             .favorites_of
             .map(|owner| (owner, self.target.favorites.contains(&index)));
-        if info.steps.is_empty() {
-            let spot = mod_card::Spot {
-                id,
-                name: info.name,
-                response: &response,
-                position: info.to_normalized(value),
-                style: self.look.style,
-            };
-            let ring = mod_card::knob(ui, &spot, &routes, self.kit, actions);
+        let bars = is_list.then(|| {
+            if !routes.is_empty() {
+                response = response
+                    .clone()
+                    .hint_with(|| mod_steps::hint(info, value, &routes));
+            }
+            let counts = (routes.len(), info.steps.len());
+            mod_steps::Bars::of_list(ui, id, &response, cell.bottom(), counts)
+        });
+        if is_list {
+            if mod_card::takes_drag(ui, id, &routes) || self.is_mapped(learn) {
+                response = mod_steps::cover(ui, response, id);
+            }
+            if let Some(kit) = self.kit {
+                mod_steps::refuse_source(ui, kit, &response);
+            }
+        }
+        let spot = mod_card::Spot {
+            id,
+            info,
+            response: &response,
+            bars: bars.as_ref(),
+            position: info.to_normalized(value),
+            style: self.look.style,
+        };
+        let ring = mod_card::knob(ui, &spot, &routes, self.kit, actions);
+        if !is_list {
             let connected = self.kit.is_some_and(|kit| {
                 super::mod_kit::take_source(ui, kit, &response, (id, index), actions)
             });
@@ -804,23 +819,7 @@ where
         if let Some(learn) = learn {
             knob_link::mark(ui, response.rect, learn);
         }
-        // The map mode of a modulator: a frame in its color, a click makes the target.
-        let mapping = learn.and_then(|learn| Some((learn, self.controller.mapping_target(learn)?)));
-        if let Some((learn, (modulator, target))) = mapping {
-            let color = mod_colors::chain(ui.visuals(), self.controller, modulator);
-            knob_link::halo(ui, response.rect, color, response.contains_pointer());
-            if response.contains_pointer() {
-                let source = self.controller.device_label(modulator);
-                let text = format!("{source} → {}", info.name);
-                mod_card::target_tag(ui.ctx(), response.rect, text, color);
-            }
-            if response.clicked() {
-                // The click maps: no text field after it.
-                ui.data_mut(|d| d.remove::<f64>(id.with("pending click")));
-                actions.push(Action::MapModulation(learn));
-                let route = mod_card::RouteId::Chain(modulator, target);
-                mod_card::open(ui.ctx(), id, route, true);
-            }
+        if self.map_modulator(ui, &response, (id, info), learn, actions) {
             return Some(response);
         }
         if let Some(learn) = learn {
@@ -837,15 +836,7 @@ where
                 if let Some(menu) = self.extra_menu {
                     menu(ui, index, actions);
                 }
-                if let Some(newest) = routes.last()
-                    && ui
-                        .button("Modulation…")
-                        .hint("Show the card with the depth of each modulation of this knob")
-                        .clicked()
-                {
-                    mod_card::open(ui.ctx(), id, newest.id, false);
-                    ui.close();
-                }
+                card_item(ui, id, info, &routes);
                 if let Some((owner, source)) = mapping {
                     macro_menu(ui, self.controller, owner, source.target(index), actions);
                 }
@@ -862,6 +853,43 @@ where
                 }
             });
         Some(response)
+    }
+
+    /// Tell if a click on the control with the MIDI target `learn` makes it a target of
+    /// the modulator in the map mode.
+    fn is_mapped(&self, learn: Option<LearnTarget>) -> bool {
+        learn.is_some_and(|learn| self.controller.mapping_target(learn).is_some())
+    }
+
+    /// The map mode of a modulator: a frame in its color, and a click makes the target. Give
+    /// `false` if no modulator waits for this control. `place` is the ID of the control.
+    fn map_modulator(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        (place, info): (Id, &ParamInfo),
+        learn: Option<LearnTarget>,
+        actions: &mut Vec<Action>,
+    ) -> bool {
+        let found = learn.and_then(|learn| Some((learn, self.controller.mapping_target(learn)?)));
+        let Some((learn, (modulator, target))) = found else {
+            return false;
+        };
+        let color = mod_colors::chain(ui.visuals(), self.controller, modulator);
+        knob_link::halo(ui, response.rect, color, response.contains_pointer());
+        if response.contains_pointer() {
+            let source = self.controller.device_label(modulator);
+            let text = format!("{source} → {}", info.name);
+            mod_card::target_tag(ui.ctx(), response.rect, text, color);
+        }
+        if response.clicked() {
+            // The click maps: no text field after it.
+            ui.data_mut(|d| d.remove::<f64>(place.with("pending click")));
+            actions.push(Action::MapModulation(learn));
+            let route = mod_card::RouteId::Chain(modulator, target);
+            mod_card::open(ui.ctx(), place, route, true);
+        }
+        true
     }
 
     /// Map mode: a control with a MIDI target has a frame, and a click starts
@@ -895,9 +923,9 @@ where
     }
 
     /// Give a button of a panel the parts that the control of the parameter
-    /// `index` has: the menu with the learn and the automation, the frame of
-    /// the map mode, and the mark of an automation lane. Give `true` if a
-    /// click on the button does its own work.
+    /// `index` has: the menu with the modulators, the learn and the automation, the
+    /// lines and the card of its modulations, the frames of the map modes, and the mark of
+    /// an automation lane. Give `true` if a click on the button does its own work.
     pub fn attach(
         &self,
         ui: &Ui,
@@ -909,14 +937,37 @@ where
         let id = self.id_salt.with((index, "button", response.id));
         let learn = (self.target.learn)(index);
         let action = |value| (self.target.action)(index, value);
-        egui::Popup::context_menu(response)
-            .id(id)
-            .show(|ui| control_menu(ui, self.controller, id, info, learn, &action, actions));
+        let value = self.values[index];
+        let routes = mod_card::routes(ui, self.controller, None, index, learn);
+        let is_covered = mod_card::takes_drag(ui, id, &routes) || self.is_mapped(learn);
+        let covered = is_covered.then(|| mod_steps::cover(ui, response.clone(), id));
+        let response = covered.as_ref().unwrap_or(response);
+        if !routes.is_empty() {
+            let _ = response
+                .clone()
+                .hint_with(|| mod_steps::hint(info, value, &routes));
+        }
+        let bars = mod_steps::Bars::of_button(response.rect, routes.len());
+        let spot = mod_card::Spot {
+            id,
+            info,
+            response,
+            bars: Some(&bars),
+            position: info.to_normalized(value),
+            style: self.look.style,
+        };
+        mod_card::knob(ui, &spot, &routes, None, actions);
+        egui::Popup::context_menu(response).id(id).show(|ui| {
+            control_menu(ui, self.controller, id, info, learn, &action, actions);
+            card_item(ui, id, info, &routes);
+        });
         let Some(learn) = learn else {
             return true;
         };
         knob_link::mark(ui, response.rect, learn);
-        !self.map_mode(ui, response, learn, actions)
+        !self.map_modulator(ui, response, (id, info), Some(learn), actions)
+            && !self.map_mode(ui, response, learn, actions)
+            && !is_covered
     }
 }
 
@@ -1015,7 +1066,8 @@ fn continuous(
          Double-click: default value. Right-click: more.",
             info.name,
             info.format(value),
-            mod_card::tooltip(routes),
+            mod_card::tooltip(routes, position, &|at| info
+                .format(info.from_normalized(at))),
             wheel_hint(ui.ctx())
         )
     })
@@ -1315,34 +1367,48 @@ fn cell(
     .inner
 }
 
-/// Show the menu items that move the knob `id` with a modulator of the device
+/// Show the menu item that opens the card of a control with `routes`.
+fn card_item(ui: &mut Ui, id: Id, info: &ParamInfo, routes: &[mod_card::CardRoute]) {
+    if let Some(newest) = routes.last()
+        && ui
+            .button("Modulation…")
+            .hint_with(|| {
+                let word = mod_steps::word(info);
+                format!("Show the card with the depth of each modulation of this {word}")
+            })
+            .clicked()
+    {
+        mod_card::open(ui.ctx(), id, newest.id, false);
+        ui.close();
+    }
+}
+
+/// Show the menu items that move the control `id` with a modulator of the device
 /// chain: "Modulate with" lists the modulators of the channel, and "New LFO on
-/// this knob" adds one. Both open the depth mode of the knob, like a drop.
+/// this knob" adds one. Both open the depth mode of the control, like a drop.
 fn modulation_items(
     ui: &mut Ui,
     controller: &Controller,
     id: Id,
+    info: &ParamInfo,
     learn: Option<LearnTarget>,
     actions: &mut Vec<Action>,
 ) {
     let found = match learn {
         Some(learn) => controller
             .modulation_target(learn)
-            .map(|(channel, target)| (learn, channel, target))
-            .map_err(|_| {
-                "A modulator cannot move this knob: it changes the latency of the device, or the \
-                 device is in the chain of a drum pad."
-            }),
+            .map(|(channel, target)| (learn, channel, target)),
         None => Err(
             "The modulators of the track do not reach an instrument in a rack chain. Map the \
-             knob to a macro of the rack, then modulate the macro.",
+             knob to a macro of the rack, then modulate the macro."
+                .to_owned(),
         ),
     };
     let modulators: Vec<DeviceId> = found.as_ref().map_or_else(
         |_| Vec::new(),
         |(_, channel, _)| controller.modulators(*channel).collect(),
     );
-    if let Ok((learn, _, target)) = found
+    if let Ok((learn, channel, target)) = found
         && !modulators.is_empty()
     {
         ui.menu_button("Modulate with", |ui| {
@@ -1353,13 +1419,14 @@ fn modulation_items(
                 let item = egui::Button::selectable(moves, controller.device_label(device))
                     .stroke(egui::Stroke::new(1.0, color));
                 let hint = if moves {
-                    "The modulator moves this knob: show its depth"
+                    "The modulator moves this control: show its depth"
                 } else {
-                    "Move this knob with the modulator, then drag the knob to set the depth"
+                    "Move this control with the modulator, then drag it up or down to set the depth"
                 };
                 if ui.add(item).hint(hint).clicked() {
                     if !moves {
-                        actions.push(Action::Modulation(device, target, Some(MAP_AMOUNT)));
+                        let amount = controller.start_amount(channel, target);
+                        actions.push(Action::Modulation(device, target, Some(amount)));
                     }
                     let route = mod_card::RouteId::Chain(device, target);
                     mod_card::open(ui.ctx(), id, route, true);
@@ -1370,10 +1437,12 @@ fn modulation_items(
         .response
         .hint("The modulators in the device chain of this track");
     }
-    let new = ui.add_enabled(found.is_ok(), egui::Button::new("New LFO on this knob"));
+    let new = egui::Button::new(mod_steps::new_lfo_text(info));
+    let new = ui.add_enabled(found.is_ok(), new);
     let clicked = new.clicked();
     let new = new.hint(
-        "Add an LFO to the device chain that moves this knob, then drag the knob to set the depth",
+        "Add an LFO to the device chain that moves this control, then drag it up or down to set \
+         the depth",
     );
     match found {
         Ok((learn, _, target)) if clicked => {
@@ -1414,10 +1483,8 @@ fn control_menu(
         actions.push(action(info.default));
         ui.close();
     }
-    if info.steps.is_empty() {
-        ui.separator();
-        modulation_items(ui, controller, id, learn, actions);
-    }
+    ui.separator();
+    modulation_items(ui, controller, id, info, learn, actions);
     ui.separator();
     super::automation_chooser::menu_item(ui, controller, learn, actions);
     let Some(learn) = learn else {

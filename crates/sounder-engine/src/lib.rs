@@ -30,6 +30,7 @@ mod midi_clock;
 mod midi_fx;
 mod midi_player;
 mod mixer;
+mod modulation;
 mod monitor;
 mod note_repeat;
 mod offline;

@@ -455,6 +455,12 @@ pub enum Action {
         sounder_model::AutomationTarget,
         Option<f32>,
     ),
+    /// Set if a target of a modulator moves to both sides of its value.
+    ModulationPolarity(
+        sounder_engine::DeviceId,
+        sounder_model::AutomationTarget,
+        bool,
+    ),
     /// Start the map mode of a modulator: the next click on a knob makes a target. `None` ends it.
     ModulationMap(Option<sounder_engine::DeviceId>),
     /// Make the parameter of a clicked control a target of the modulator in the map mode.
@@ -1404,6 +1410,9 @@ fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> 
         Action::ForgetLearn(target) => controller.forget_learn(target),
         Action::Modulation(device, target, amount) => {
             controller.set_modulation(device, target, amount)?;
+        }
+        Action::ModulationPolarity(device, target, bipolar) => {
+            controller.set_modulation_polarity(device, target, bipolar)?;
         }
         Action::ModulationMap(device) => controller.set_modulation_mapping(device),
         Action::MapModulation(control) => {

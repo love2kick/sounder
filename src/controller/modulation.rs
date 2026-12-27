@@ -9,7 +9,8 @@
 //!
 //! The map mode connects a modulator to a knob: the user clicks "Map" on
 //! the modulator, then a knob. The new target gets the amount
-//! [`MAP_AMOUNT`].
+//! of [`Controller::start_amount`]. The polarity of a target is in
+//! [`super::modulation_route`].
 
 use sounder_engine::DeviceId;
 use sounder_model::rack::find_device;
@@ -18,7 +19,7 @@ use sounder_model::{AutomationTarget, ChannelTarget, DeviceModel, LearnTarget};
 use super::Controller;
 use super::automation_groups::AutomationGroup;
 
-/// The amount of a target that the map mode makes.
+/// The amount of a new target (see [`Controller::start_amount`]).
 pub const MAP_AMOUNT: f32 = 0.5;
 
 /// One modulation of a parameter, for the ring around its knob.
@@ -30,10 +31,13 @@ pub struct ModulationView {
     pub target: AutomationTarget,
     /// The amount from -1 to 1.
     pub amount: f32,
-    /// The last output of the modulator from the engine, or 0 before the first report.
+    /// The last output of the modulator from the engine with the polarity of the target, or
+    /// 0 before the first report.
     pub output: f32,
-    /// Tells if the output goes from -1 to 1. Else it goes from 0 to 1.
+    /// Tells if the output goes from -1 to 1 (both directions). Else it goes from 0 to 1.
     pub bipolar: bool,
+    /// Tells if the modulator is on.
+    pub on: bool,
 }
 
 /// Tell if the output of a modulator goes from -1 to 1 (else from 0 to 1).
@@ -95,13 +99,13 @@ impl Controller {
     ) -> Result<(ChannelTarget, AutomationTarget), String> {
         let (channel, target) = self
             .learn_parameter(control)
-            .ok_or("A modulator moves knobs and faders only. Click a knob.")?;
+            .ok_or("A modulator moves the controls of devices and faders only. Click a knob.")?;
         self.check_modulation_target(channel, target)?;
         Ok((channel, target))
     }
 
-    /// Add an LFO that moves the parameter of `control` with the amount
-    /// [`MAP_AMOUNT`], in one undo step. Give the LFO.
+    /// Add an LFO that moves the parameter of `control` with the amount of
+    /// [`Self::start_amount`], in one undo step. Give the LFO.
     ///
     /// The LFO goes after the device of the parameter or after the instrument,
     /// so the knob keeps its place in the window. It also goes after the other
@@ -131,7 +135,8 @@ impl Controller {
             .project
             .insert_device(channel, Some(position), kind, params, plugin)
             .ok_or_else(|| format!("Channel {channel} is gone. Select another track."))?;
-        self.project.set_modulation(lfo, target, Some(MAP_AMOUNT))?;
+        let amount = self.start_amount(channel, target);
+        self.project.set_modulation(lfo, target, Some(amount))?;
         self.rebuild_graph();
         Ok(lfo)
     }
@@ -151,19 +156,21 @@ impl Controller {
         amount: Option<f32>,
     ) -> Result<(), String> {
         let channel = self.modulator_channel(device)?;
-        let exists = self
+        let before = self
             .project
             .device(device)
-            .is_some_and(|d| d.modulation.iter().any(|m| m.target == target));
+            .and_then(|d| d.modulation.iter().find(|m| m.target == target))
+            .map(|m| m.amount);
+        let exists = before.is_some();
         let label = match amount {
             Some(amount) => {
                 if !amount.is_finite() {
                     return Err("The amount is not a number. Give a value from -1 to 1.".into());
                 }
-                self.check_modulation_target(channel, target)?;
                 if exists {
                     "Modulation amount"
                 } else {
+                    self.check_modulation_target(channel, target)?;
                     "Add modulation"
                 }
             }
@@ -174,7 +181,13 @@ impl Controller {
         let merge = (amount.is_some() && exists).then_some(merge.as_str());
         self.checkpoint(label, merge);
         self.project.set_modulation(device, target, amount)?;
-        self.rebuild_graph();
+        // The graph has no node for an amount of 0.
+        let in_graph = |amount: Option<f32>| amount.is_some_and(|amount| amount != 0.0);
+        if in_graph(before) && in_graph(amount) {
+            self.send_modulation(device, target);
+        } else {
+            self.rebuild_graph();
+        }
         Ok(())
     }
 
@@ -220,6 +233,9 @@ impl Controller {
                 "A modulator cannot move the {target}. Select a knob or a fader."
             ));
         }
+        if let Some(reason) = self.modulation_block(target) {
+            return Err(reason.to_owned());
+        }
         if matches!(channel, ChannelTarget::Return(_) | ChannelTarget::Master)
             && matches!(
                 target,
@@ -229,9 +245,17 @@ impl Controller {
             return Err(format!("The {channel} has no {target}."));
         }
         if self.target_info(channel, target).is_none() {
-            return Err(format!(
-                "{target} is not a parameter of the {channel}. Select a knob of the channel."
-            ));
+            let in_channel = matches!(target, AutomationTarget::Device(id, _)
+                if self.project.device_channel(id) == Some(channel));
+            return Err(if in_channel {
+                "The device is in the chain of a drum pad: the modulators of the track do not \
+                 reach it."
+                    .to_owned()
+            } else {
+                format!(
+                    "{target} is not a parameter of the {channel}. Select a knob of the channel."
+                )
+            });
         }
         Ok(())
     }
@@ -288,16 +312,8 @@ impl Controller {
             .iter()
             .filter(|d| d.kind.is_modulator())
             .flat_map(|d| {
-                d.modulation
-                    .iter()
-                    .filter(|m| m.target == target)
-                    .map(|m| ModulationView {
-                        source: d.id,
-                        target,
-                        amount: m.amount,
-                        output: self.modulator_output(d.id).unwrap_or(0.0),
-                        bipolar: is_bipolar(d),
-                    })
+                let routes = d.modulation.iter().filter(|m| m.target == target);
+                routes.map(|m| self.modulation_view(d, m))
             })
             .collect()
     }
@@ -347,7 +363,7 @@ impl Controller {
     }
 
     /// Make the parameter of a control a target of the modulator that waits
-    /// in the map mode, with the amount [`MAP_AMOUNT`]. The map mode ends.
+    /// in the map mode, with the amount of [`Self::start_amount`]. The map mode ends.
     ///
     /// # Errors
     ///
@@ -373,7 +389,8 @@ impl Controller {
                 "The modulator moves this parameter already. Click the ring of its knob.".into(),
             );
         }
-        self.set_modulation(device, target, Some(MAP_AMOUNT))?;
+        let amount = self.start_amount(channel, target);
+        self.set_modulation(device, target, Some(amount))?;
         let name = self
             .modulation_target_name(device, target)
             .unwrap_or_else(|| "the parameter".to_owned());
@@ -519,10 +536,11 @@ mod tests {
         assert_eq!(chain(&c), [arp, filter, lfo, second, eq]);
         assert_eq!(c.device_label(lfo), "LFO 1");
         assert_eq!(c.device_label(second), "LFO 2");
-        let third = c.add_lfo_on(LearnTarget::Device(arp, 0)).unwrap();
-        assert_eq!(chain(&c), [arp, filter, lfo, second, third, eq]);
-        // The mute is not a knob: no device and no undo step.
+        // The mute is not a knob, and an arpeggiator is before the instrument: no
+        // device and no undo step.
         let steps = c.history_labels().0.len();
+        let error = c.add_lfo_on(LearnTarget::Device(arp, 0)).unwrap_err();
+        assert!(error.contains("notes"), "{error}");
         assert!(c.add_lfo_on(LearnTarget::Mute(channel)).is_err());
         assert_eq!(c.history_labels().0.len(), steps);
     }

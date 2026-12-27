@@ -1224,13 +1224,26 @@ impl Project {
             Some(amount) => {
                 let route = ModulationTarget::new(target, amount);
                 match model.modulation.iter_mut().find(|m| m.target == target) {
-                    Some(old) => *old = route,
+                    Some(old) => old.amount = route.amount,
                     None => model.modulation.push(route),
                 }
             }
             None => model.modulation.retain(|m| m.target != target),
         }
         Ok(())
+    }
+
+    /// Set the polarity of a target of a modulator (see [`ModulationTarget::bipolar`]).
+    /// Give `false` if the device does not have the target.
+    pub fn set_modulation_polarity(
+        &mut self,
+        device: DeviceId,
+        target: AutomationTarget,
+        bipolar: Option<bool>,
+    ) -> bool {
+        let targets = self.device_mut(device).map(|d| &mut d.modulation);
+        let route = targets.and_then(|list| list.iter_mut().find(|m| m.target == target));
+        route.map(|route| route.bipolar = bipolar).is_some()
     }
 
     /// Set the side-chain input of a device, or remove it (`None`).

@@ -23,6 +23,7 @@ use eframe::egui::{
     self, Align2, Color32, Context, Id, Key, LayerId, Modifiers, Order, Popup, PopupCloseBehavior,
     Pos2, Rect, RectAlign, Response, RichText, Ui, vec2,
 };
+use sounder_dsp::ParamInfo;
 use sounder_engine::DeviceId;
 use sounder_model::{AutomationTarget, LearnTarget};
 use sounder_modkit::Source;
@@ -34,9 +35,10 @@ use super::actions::Action;
 use super::info::Hint;
 use super::mod_colors;
 use super::mod_kit::KitView;
+use super::mod_steps::Bars;
 use super::source_rail;
-use crate::controller::Controller;
 use crate::controller::mods::ModOwner;
+use crate::controller::{Controller, ModulationView, ValueScale};
 
 /// The time in seconds without a movement after which the depth mode ends.
 pub const DEPTH_IDLE: f64 = 3.0;
@@ -89,10 +91,11 @@ pub struct CardRoute {
     pub amount: f32,
     /// Tells if the route moves the knob to both sides of its value.
     pub both_sides: bool,
-    /// The bipolar switch, or `None` if the source alone sets the polarity.
+    /// The polarity switch, or `None` if the source alone sets the polarity.
     pub bipolar: Option<bool>,
-    /// The on switch, or `None` for a route without one (a chain modulator).
-    pub on: Option<bool>,
+    /// The on switch: of a route of the Mod kit, or of a chain modulator with all its
+    /// targets.
+    pub on: bool,
     /// The change of the knob position now, or `None` without a live value.
     pub now: Option<f32>,
 }
@@ -116,16 +119,69 @@ impl CardRoute {
                 Edit::On(on) => m.routes[index].on = on,
                 Edit::Remove => m.remove_route(index),
             }),
-            (RouteId::Chain(device, target), _) => {
-                let amount = match edit {
-                    Edit::Amount(amount) => Some(amount),
-                    Edit::Remove => None,
-                    // A chain modulator has no such switch.
-                    Edit::Bipolar(_) | Edit::On(_) => return,
-                };
-                actions.push(Action::Modulation(device, target, amount));
-            }
+            (RouteId::Chain(device, target), _) => actions.push(match edit {
+                Edit::Amount(amount) => Action::Modulation(device, target, Some(amount)),
+                Edit::Bipolar(bipolar) => Action::ModulationPolarity(device, target, bipolar),
+                Edit::On(on) => Action::DeviceBypass(device, !on),
+                Edit::Remove => Action::Modulation(device, target, None),
+            }),
             (RouteId::Kit { .. }, None) => {}
+        }
+    }
+
+    /// Make the route of a target of a chain modulator with the name `source`.
+    pub fn of_chain(
+        ui: &Ui,
+        controller: &Controller,
+        view: &ModulationView,
+        source: Cow<'static, str>,
+    ) -> Self {
+        Self {
+            id: RouteId::Chain(view.source, view.target),
+            source,
+            color: mod_colors::chain(ui.visuals(), controller, view.source),
+            mark: 0,
+            amount: view.amount,
+            both_sides: view.bipolar,
+            bipolar: Some(view.bipolar),
+            on: view.on,
+            now: view.on.then_some(view.amount * view.output),
+        }
+    }
+
+    /// Give the lowest and the highest position (0 to 1) that the route gives a
+    /// control at `position`.
+    pub fn range(&self, position: f32) -> (f32, f32) {
+        let end = position + self.amount;
+        let start = if self.both_sides {
+            position - self.amount
+        } else {
+            position
+        };
+        (start.min(end).max(0.0), start.max(end).min(1.0))
+    }
+
+    /// Give the color of the ring: pale for a route that is off.
+    pub fn shown_color(&self) -> Color32 {
+        if self.on {
+            self.color
+        } else {
+            self.color.gamma_multiply(0.3)
+        }
+    }
+
+    /// Give the values that the route reaches from `position`: `Low-pass to Notch`.
+    /// `text_at` gives the value text at a position.
+    fn range_text(&self, position: f32, text_at: &dyn Fn(f32) -> String) -> String {
+        if !self.on {
+            return "off".to_owned();
+        }
+        let (low, high) = self.range(position);
+        let (low, high) = (text_at(low), text_at(high));
+        if low == high {
+            format!("stays at {low}, the depth is too small")
+        } else {
+            format!("{low} to {high}")
         }
     }
 }
@@ -156,7 +212,7 @@ pub fn routes(
                 amount: route.amount,
                 both_sides: route.bipolar || fixed,
                 bipolar: (!fixed).then_some(route.bipolar),
-                on: Some(route.on),
+                on: route.on,
                 now: value.map(|value| route.amount * route.shaped(value)),
             }
         })
@@ -164,16 +220,9 @@ pub fn routes(
     let chain = learn
         .into_iter()
         .flat_map(|learn| controller.modulations_on(learn))
-        .map(|view| CardRoute {
-            id: RouteId::Chain(view.source, view.target),
-            source: chain_name(controller.device_label(view.source), kit.is_some()),
-            color: mod_colors::chain(ui.visuals(), controller, view.source),
-            mark: 0,
-            amount: view.amount,
-            both_sides: view.bipolar,
-            bipolar: None,
-            on: None,
-            now: Some(view.amount * view.output),
+        .map(|view| {
+            let name = chain_name(controller.device_label(view.source), kit.is_some());
+            CardRoute::of_chain(ui, controller, &view, name)
         });
     let mut routes: Vec<CardRoute> = kit_routes.chain(chain).collect();
     set_marks(&mut routes);
@@ -205,7 +254,7 @@ fn set_marks(routes: &mut [CardRoute]) {
 /// Give the parts (start, length) of a ring over `range` (low, high) with the
 /// second mark `mark`: one part without a mark, else dashes, shorter for each
 /// higher mark.
-fn ring_parts((low, high): (f32, f32), mark: usize) -> Vec<(f32, f32)> {
+pub fn ring_parts((low, high): (f32, f32), mark: usize) -> Vec<(f32, f32)> {
     if mark == 0 {
         return vec![(low, high - low)];
     }
@@ -217,21 +266,23 @@ fn ring_parts((low, high): (f32, f32), mark: usize) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Give the lines of the knob tooltip that list `routes`: `LFO 1 +50 %`.
-pub fn tooltip(routes: &[CardRoute]) -> String {
+/// Give a line for each of `routes` of a control at `position`: the source, the depth
+/// and the values that it reaches, `LFO 1 +50 %: 200 Hz to 2 kHz`.
+pub fn route_lines(routes: &[CardRoute], position: f32, text_at: &dyn Fn(f32) -> String) -> String {
+    let line = |route: &CardRoute| {
+        let amount = signed_percent(route.amount);
+        let range = route.range_text(position, text_at);
+        format!("{} {amount}: {range}\n", route.source)
+    };
+    routes.iter().map(line).collect()
+}
+
+/// Give the lines of the tooltip of a knob at `position` that list `routes`.
+pub fn tooltip(routes: &[CardRoute], position: f32, text_at: &dyn Fn(f32) -> String) -> String {
     if routes.is_empty() {
         return String::new();
     }
-    let mut text = String::new();
-    for route in routes {
-        let off = if route.on == Some(false) {
-            " (off)"
-        } else {
-            ""
-        };
-        let amount = signed_percent(route.amount);
-        text.push_str(&format!("{} {amount}{off}\n", route.source));
-    }
+    let mut text = route_lines(routes, position, text_at);
     text.push_str("Click a ring to change its modulation. Alt + drag: the depth.\n");
     text
 }
@@ -307,14 +358,30 @@ pub fn takes_drag(ui: &Ui, place: Id, routes: &[CardRoute]) -> bool {
             || state(ui.ctx(), place).is_some_and(|open| open.takes_drag()))
 }
 
+/// What a card tells about its control.
+struct Card<'a> {
+    /// The place of the control: the card is next to it.
+    anchor: Rect,
+    /// The name of the parameter.
+    name: &'a str,
+    /// The position of the control from 0 to 1.
+    position: f32,
+    /// The value text at a position.
+    text_at: &'a dyn Fn(f32) -> String,
+    /// Tells if the control is a knob or a list. A row of a modulator box is not one.
+    is_control: bool,
+}
+
 /// A knob that shows its routes.
 pub struct Spot<'a> {
     /// The ID of the knob.
     pub id: Id,
-    /// The name of the parameter.
-    pub name: &'a str,
+    /// The parameter.
+    pub info: &'a ParamInfo,
     /// The knob.
     pub response: &'a Response,
+    /// The bars of a list or a button, or `None` for a knob with rings.
+    pub bars: Option<&'a Bars>,
     /// The position of the knob from 0 to 1.
     pub position: f32,
     /// The look of the knob.
@@ -347,16 +414,14 @@ pub fn knob(
     paint_rings(ui, spot, routes, open.as_ref());
     if let Some(state) = &mut open {
         idle(ctx, state, spot.response);
-        let shown = !state.card
-            || show_card(
-                ui,
-                state,
-                (spot.response.rect, spot.name),
-                routes,
-                kit,
-                true,
-                actions,
-            );
+        let card = Card {
+            anchor: spot.response.rect,
+            name: spot.info.name,
+            position: spot.position,
+            text_at: &|position| spot.info.format(spot.info.from_normalized(position)),
+            is_control: true,
+        };
+        let shown = !state.card || show_card(ui, state, &card, routes, kit, actions);
         open = open.filter(|_| shown);
     }
     if before.is_some() || open.is_some() {
@@ -370,11 +435,19 @@ pub fn knob(
 /// its first click opened.
 fn ring_click(ui: &Ui, spot: &Spot<'_>, routes: &[CardRoute], open: &mut Option<Open>) -> bool {
     let response = spot.response;
-    let ring = |pos: Option<Pos2>| knob::ring_at(response.rect, pos?, routes.len());
+    let rings = if spot.bars.is_some() { 0 } else { routes.len() };
+    let ring = |pos: Option<Pos2>| knob::ring_at(response.rect, pos?, rings);
     if response.hovered() && ring(response.hover_pos()).is_some() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let depth = open.is_some_and(|open| open.depth.is_some());
+    if let Some(bar) = spot.bars.and_then(|bars| bars.clicked) {
+        open_ring(ui, spot, routes[bar].id, open);
+        return true;
+    }
+    if spot.bars.is_some() {
+        return false;
+    }
     if response.double_clicked() && !depth {
         *open = None;
         return false;
@@ -382,7 +455,12 @@ fn ring_click(ui: &Ui, spot: &Spot<'_>, routes: &[CardRoute], open: &mut Option<
     let Some(ring) = ring(response.interact_pointer_pos()).filter(|_| response.clicked()) else {
         return false;
     };
-    let route = routes[ring].id;
+    open_ring(ui, spot, routes[ring].id, open);
+    true
+}
+
+/// Show `route` in the card of a control: the open one, or a new one.
+fn open_ring(ui: &Ui, spot: &Spot<'_>, route: RouteId, open: &mut Option<Open>) {
     match open {
         Some(open) => {
             open.route = route;
@@ -393,7 +471,6 @@ fn ring_click(ui: &Ui, spot: &Spot<'_>, routes: &[CardRoute], open: &mut Option<
             *open = state(ui.ctx(), spot.id);
         }
     }
-    true
 }
 
 /// Change the depth of the route with a drag on the knob: in the depth mode,
@@ -497,6 +574,14 @@ fn paint_rings(ui: &Ui, spot: &Spot<'_>, routes: &[CardRoute], open: Option<&Ope
     }
     let active = open.map(|open| open.route);
     let turning = open.is_some_and(Open::takes_drag);
+    if let Some(bars) = spot.bars {
+        let turned = active.filter(|_| turning);
+        bars.paint(ui, routes, spot.position, turned);
+        if let Some(route) = routes.iter().find(|route| turned == Some(route.id)) {
+            depth_text(ui, rect, route);
+        }
+        return;
+    }
     let normal = if spot.response.hovered() {
         knob::RING_WIDTH_HOVER
     } else {
@@ -505,25 +590,12 @@ fn paint_rings(ui: &Ui, spot: &Spot<'_>, routes: &[CardRoute], open: Option<&Ope
     for (ring, route) in routes.iter().enumerate() {
         let turned = turning && active == Some(route.id);
         let width = if turned { DEPTH_RING } else { normal };
-        let color = if route.on == Some(false) {
-            route.color.gamma_multiply(0.3)
-        } else {
-            route.color
-        };
+        let color = route.shown_color();
         if turned {
             let track = route.color.gamma_multiply(0.25);
             knob::modulation_ring(ui, rect, (0.0, 1.0), track, ring, width);
         }
-        let range = if route.both_sides {
-            // The range stays inside the dial: each side is cut at its end.
-            let low = (spot.position - route.amount.abs()).max(0.0);
-            let high = (spot.position + route.amount.abs()).min(1.0);
-            (low, high)
-        } else {
-            let end = (spot.position + route.amount).clamp(0.0, 1.0);
-            (spot.position.min(end), spot.position.max(end))
-        };
-        for part in ring_parts(range, route.mark) {
+        for part in ring_parts(route.range(spot.position), route.mark) {
             knob::modulation_ring(ui, rect, part, color, ring, width);
         }
         if let Some(now) = route.now {
@@ -531,14 +603,13 @@ fn paint_rings(ui: &Ui, spot: &Spot<'_>, routes: &[CardRoute], open: Option<&Ope
             knob::modulation_dot(ui, rect, at, color, ring);
         }
         if turned {
-            depth_text(ui, spot, route);
+            depth_text(ui, knob::value_row(rect, &spot.style), route);
         }
     }
 }
 
-/// Paint `depth +50 %` over the value text of the knob. Nothing moves.
-fn depth_text(ui: &Ui, spot: &Spot<'_>, route: &CardRoute) {
-    let row = knob::value_row(spot.response.rect, &spot.style);
+/// Paint `depth +50 %` over the value text of the control in `row`. Nothing moves.
+fn depth_text(ui: &Ui, row: Rect, route: &CardRoute) {
     let font = egui::FontId::proportional(super::small_font(ui.style()).size);
     let layout = |text: String| {
         ui.painter()
@@ -572,11 +643,13 @@ pub fn target_tag(ctx: &Context, rect: Rect, text: String, color: Color32) {
 }
 
 /// Show the card of a row that lists the target of a chain modulator (it has
-/// no knob, so no depth mode). `anchor` is the row and `name` the target.
+/// no knob, so no depth mode). `anchor` is the row and `name` the target. `target` is its
+/// scale and its value, or `None` for a target that is gone.
 pub fn row_card(
     ui: &Ui,
     place: Id,
     (anchor, name): (Rect, &str),
+    target: Option<(ValueScale, f32)>,
     route: &CardRoute,
     actions: &mut Vec<Action>,
 ) {
@@ -585,28 +658,38 @@ pub fn row_card(
         return;
     };
     let routes = std::slice::from_ref(route);
+    let card = Card {
+        anchor,
+        name,
+        position: target.map_or(0.0, |(scale, value)| scale.position_of(value)),
+        text_at: &|position| {
+            target.map_or_else(
+                || "—".to_owned(),
+                |(scale, _)| scale.format(scale.value_at(position)),
+            )
+        },
+        is_control: false,
+    };
     let shown = open.route == route.id
         && !closes(ctx, &open, anchor)
-        && show_card(ui, &mut open, (anchor, name), routes, None, false, actions);
+        && show_card(ui, &mut open, &card, routes, None, actions);
     keep(ctx, shown.then_some(open));
 }
 
-/// Show the card of the open route next to `anchor`, but never on it. `name`
-/// is the parameter and `edit` shows the button that goes to the source. Give
+/// Show the card of the open route next to its control, but never on it. Give
 /// `false` when the card closes.
 fn show_card(
     ui: &Ui,
     open: &mut Open,
-    (anchor, name): (Rect, &str),
+    card: &Card<'_>,
     routes: &[CardRoute],
     kit: Option<&KitView<'_>>,
-    edit: bool,
     actions: &mut Vec<Action>,
 ) -> bool {
     let popup = Popup::new(
         open.place.with("modulation card"),
         ui.ctx().clone(),
-        anchor,
+        card.anchor,
         ui.layer_id(),
     )
     .open(true)
@@ -622,7 +705,7 @@ fn show_card(
     .gap(CARD_GAP);
     let shown = popup.show(|ui| {
         ui.set_width(CARD_WIDTH);
-        card_body(ui, open, name, routes, kit, edit, actions)
+        card_body(ui, open, card, routes, kit, actions)
     });
     match shown {
         Some(shown) => {
@@ -637,10 +720,9 @@ fn show_card(
 fn card_body(
     ui: &mut Ui,
     open: &mut Open,
-    name: &str,
+    card: &Card<'_>,
     routes: &[CardRoute],
     kit: Option<&KitView<'_>>,
-    edit: bool,
     actions: &mut Vec<Action>,
 ) -> bool {
     if routes.len() > 1 {
@@ -667,7 +749,7 @@ fn card_body(
             let gap = egui::Stroke::new(2.0, ui.visuals().window_fill);
             ui.painter().vline(x, swatch.y_range(), gap);
         }
-        let title = RichText::new(format!("{} → {name}", route.source)).strong();
+        let title = RichText::new(format!("{} → {}", route.source, card.name)).strong();
         ui.add(egui::Label::new(title).truncate());
     });
     let amount = ui
@@ -701,11 +783,15 @@ fn card_body(
             *last = ui.input(|i| i.time);
         }
     }
+    let range = route.range_text(card.position, card.text_at);
+    let range = RichText::new(format!("Range: {range}")).small();
+    ui.add(egui::Label::new(range).truncate())
+        .hint("The lowest and the highest value that this modulation gives");
     switches(ui, route, kit, actions);
-    depth_hint(ui, open.depth.is_some(), edit);
+    depth_hint(ui, open.depth.is_some(), card.is_control);
     let mut stays = true;
     ui.horizontal(|ui| {
-        if edit && edit_button(ui, route, kit, actions) {
+        if card.is_control && edit_button(ui, route, kit, actions) {
             stays = false;
         }
         if ui
@@ -729,17 +815,23 @@ fn switches(ui: &mut Ui, route: &CardRoute, kit: Option<&KitView<'_>>, actions: 
                 route.bipolar.is_some(),
                 egui::Checkbox::new(&mut both, "± Both directions"),
             )
-            .hint("Move the knob to both sides of its value")
+            .hint(
+                "On: the source moves the knob to both sides of its value. Off: only to the \
+                 side of the depth",
+            )
             .why("The source sets the direction");
         if switch.changed() {
             route.push(Edit::Bipolar(both), kit, actions);
         }
-        if let Some(mut on) = route.on
-            && ui
-                .checkbox(&mut on, "On")
-                .hint("Turn the modulation off to hear the sound without it")
-                .changed()
-        {
+        let hint = match route.id {
+            RouteId::Kit { .. } => "Turn the modulation off to hear the sound without it",
+            RouteId::Chain(..) => {
+                "Turn the modulator off or on: all its targets go back to their values and keep \
+                 their depths. The power button of its box does the same"
+            }
+        };
+        let mut on = route.on;
+        if ui.checkbox(&mut on, "On").hint(hint).changed() {
             route.push(Edit::On(on), kit, actions);
         }
     });
@@ -752,9 +844,10 @@ fn depth_hint(ui: &mut Ui, depth: bool, knob: bool) {
         return;
     }
     let text = if depth {
-        "Drag the knob up or down to set the depth. Click outside or press Esc when you are done."
+        "Drag up or down on the control to set the depth. Click outside or press Esc when you \
+         are done."
     } else {
-        "The ring shows how far the knob moves. Click the ring to open this card again."
+        "The ring or the bar shows how far the control moves. Click it to open this card again."
     };
     let row = ui.text_style_height(&egui::TextStyle::Small);
     let size = vec2(ui.available_width(), row * 2.0 + 2.0);
@@ -861,7 +954,7 @@ mod tests {
             amount: 0.5,
             both_sides: true,
             bipolar: None,
-            on: Some(true),
+            on: true,
             now: None,
         }
     }
@@ -871,15 +964,18 @@ mod tests {
         let route = route("LFO 1", Color32::WHITE);
         let off = CardRoute {
             amount: -0.25,
-            on: Some(false),
+            on: false,
             ..route.clone()
         };
-        assert_eq!(tooltip(&[]), "");
-        let text = tooltip(&[route, off]);
-        assert!(
-            text.starts_with("LFO 1 +50 %\nLFO 1 -25 % (off)\n"),
-            "{text}"
-        );
+        let one = CardRoute {
+            both_sides: false,
+            ..route.clone()
+        };
+        let text_at = |position: f32| format!("{:.0}", position * 100.0);
+        assert_eq!(tooltip(&[], 0.4, &text_at), "");
+        let text = tooltip(&[route, one, off], 0.4, &text_at);
+        let lines = "LFO 1 +50 %: 0 to 90\nLFO 1 +50 %: 40 to 90\nLFO 1 -25 %: off\n";
+        assert!(text.starts_with(lines), "{text}");
     }
 
     /// RP-10: sources with one color have different marks, one source has one mark.

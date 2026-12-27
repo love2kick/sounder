@@ -497,6 +497,10 @@ pub struct ModulationArgs {
     /// The amount from -1 to 1: the part of the knob range that the full output
     /// moves. Leave it out to remove the target.
     pub amount: Option<f64>,
+    /// `true`: the parameter moves to both sides of its value. `false`: only to the side of the
+    /// amount. Leave it out to keep the directions of the target (a new target has the
+    /// ones of the modulator).
+    pub bipolar: Option<bool>,
 }
 
 /// What a render plays.

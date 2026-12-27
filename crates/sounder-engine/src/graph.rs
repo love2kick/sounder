@@ -64,8 +64,8 @@ use sounder_model::{
 use sounder_patch::PatchSynth;
 
 use crate::automation::{
-    AUTOMATION_STEP, Automated, LaneNode, LaneTarget, ModNode, automate, compile_channel_lanes,
-    compile_lanes, compile_mods, resolve_channel_mod, resolve_track_mod,
+    AUTOMATION_STEP, Automated, LaneNode, LaneTarget, automate, compile_channel_lanes,
+    compile_lanes, resolve_channel_mod, resolve_track_mod,
 };
 use crate::chain_patch::patch_synth;
 use crate::clip::{ClipPlayer, TransportFrame};
@@ -75,6 +75,7 @@ use crate::midi::{ALL_PORTS, MidiMessage, NO_PORT, NoteBuffer, NoteTag, Schedule
 use crate::midi_fx::MidiChain;
 use crate::midi_player::MidiPlayer;
 use crate::mixer::{ChannelParam, ChannelStrip, MeterLevels, continued};
+use crate::modulation::{ModNode, compile_mods};
 use crate::note_repeat::NoteRepeat;
 use crate::plugins::{NoPlugins, PluginProvider};
 use crate::rack::Rack;
@@ -84,6 +85,7 @@ use crate::session::{FinishedRecording, LaneStatus, RecordSpan, SessionLane, Sou
 use crate::trace::TracedDevices;
 use crate::workers::WorkerPool;
 
+mod modulated;
 mod returns;
 
 /// The largest number of frames in one graph block.
@@ -948,15 +950,17 @@ pub fn compile_with(
     graph
 }
 
-/// Give the value of a modulated parameter of a return track or the master:
+/// Give the new value of a modulated parameter of a return track or the master:
 /// the lane value (or the model value) plus the modulation of the chain `devices`.
+/// `None` if there is nothing to set (see [`ModNode::update`]).
 fn channel_mod_value(
-    node: &ModNode,
+    node: &mut ModNode,
     lanes: &[LaneNode],
     strip: &ChannelStrip,
     devices: &DeviceChain,
-) -> f32 {
-    let base = match lanes.iter().find(|lane| lane.target == node.target) {
+) -> Option<f32> {
+    let lane = lanes.iter().find(|lane| lane.target == node.target);
+    let base = match lane {
         Some(lane) => lane.last,
         None => match node.target {
             LaneTarget::Volume => strip.model_volume(),
@@ -965,7 +969,7 @@ fn channel_mod_value(
             _ => 0.0,
         },
     };
-    node.value(base, |id| devices.modulation(id))
+    node.update(base, lane.is_some(), |id| devices.modulation(id))
 }
 
 /// The automation lanes that [`RenderGraph::read_channel_automation`] reads.
@@ -2315,9 +2319,15 @@ impl RenderGraph {
                         value,
                     );
                 }
-                for node in ret.mods.iter().filter(|m| all || strip_only(m.target)) {
+                for node in ret.mods.iter_mut() {
+                    if !all && !strip_only(node.target) {
+                        continue;
+                    }
                     let lanes = if reads { &ret.automation[..] } else { &[] };
                     let value = channel_mod_value(node, lanes, &ret.strip, &ret.devices);
+                    let Some(value) = value else {
+                        continue;
+                    };
                     apply_channel_target(
                         &mut ret.strip,
                         &mut ret.devices,
@@ -2345,7 +2355,7 @@ impl RenderGraph {
         }
         for node in self
             .master_mods
-            .iter()
+            .iter_mut()
             .filter(|m| all || strip_only(m.target))
         {
             let value = channel_mod_value(
@@ -2354,6 +2364,9 @@ impl RenderGraph {
                 &self.master,
                 &self.master_devices,
             );
+            let Some(value) = value else {
+                continue;
+            };
             apply_channel_target(
                 &mut self.master,
                 &mut self.master_devices,
@@ -2381,9 +2394,9 @@ impl RenderGraph {
         let automated = self
             .returns
             .iter()
-            .any(|r| !r.automation.is_empty() || !r.mods.is_empty())
+            .any(|r| !r.automation.is_empty() || r.is_modulated())
             || !self.master_automation.is_empty()
-            || !self.master_mods.is_empty();
+            || self.master_is_modulated();
         let returns = self.returns.len();
         // The sums go track by track over the block: the same order of the
         // additions as frame by frame, with reads in memory order.
@@ -2435,10 +2448,11 @@ impl RenderGraph {
                 }
             }
         }
+        let may_sleep = stopped && !self.master_is_modulated();
         self.master_quiet = run_or_sleep(
             &mut self.master_devices,
             &mut self.master_block[..frames],
-            stopped && self.master_mods.is_empty(),
+            may_sleep,
             self.master_quiet,
         );
         for (frame, out) in mix.iter_mut().enumerate().take(frames) {
@@ -2666,7 +2680,7 @@ impl TrackNode {
             .partition_point(|m| m.frame < input.frame_offset);
         // Without lanes an automation read changes nothing: the parts can be longer.
         let automated = !self.automation.is_empty()
-            || !self.mods.is_empty()
+            || self.is_modulated()
             || self.slot_automation.iter().any(|l| !l.is_empty())
             || !self.clip_automation.is_empty();
         let mut start = 0;
@@ -2779,7 +2793,7 @@ impl TrackNode {
             && input.midi_in.is_empty()
             && self.track_midi.is_empty()
             && self.repeat.is_idle()
-            && self.mods.is_empty()
+            && !self.is_modulated()
             && self.devices.can_sleep()
             && self.aux.is_empty()
             && !self.instrument_input
@@ -3626,16 +3640,19 @@ impl TrackNode {
     fn modulate(&mut self) {
         for index in 0..self.mods.len() {
             let target = self.mods[index].target;
-            let base = self.mod_base(target);
+            let (base, by_lane) = self.mod_base(target);
             let devices = &self.devices;
-            let value = self.mods[index].value(base, |id| devices.modulation(id));
-            self.set_target(target, Some(value));
+            let value = self.mods[index].update(base, by_lane, |id| devices.modulation(id));
+            if value.is_some() {
+                self.set_target(target, value);
+            }
         }
     }
 
     /// Give the value of a modulated parameter without the modulation: the
-    /// value of the lane that set it at the last read, or the model value.
-    fn mod_base(&mut self, target: LaneTarget) -> f32 {
+    /// value of the lane that set it at the last read, or the model value. Tell
+    /// if it is the value of a lane.
+    fn mod_base(&mut self, target: LaneTarget) -> (f32, bool) {
         let lane = self
             .automation
             .iter()
@@ -3643,9 +3660,9 @@ impl TrackNode {
             .chain(self.clip_automation.iter().flat_map(|c| &c.lanes))
             .find(|lane| lane.applied && lane.target == target);
         if let Some(lane) = lane {
-            return lane.last;
+            return (lane.last, true);
         }
-        match target {
+        let value = match target {
             LaneTarget::Volume => self.strip.model_volume(),
             LaneTarget::Pan => self.strip.model_pan(),
             LaneTarget::Send(index) => self.sends.get(index).map_or(0.0, |s| s.level.target()),
@@ -3664,7 +3681,8 @@ impl TrackNode {
                 .and_then(|node| node.params.get(index).copied())
                 .unwrap_or(0.0),
             LaneTarget::Mute | LaneTarget::Crossfader => 0.0,
-        }
+        };
+        (value, false)
     }
 
     /// After a graph swap: mark the lanes of the mixer values that automation

@@ -11,13 +11,8 @@
 //! stops, the user overrides the lane), the parameter goes back to its value
 //! from the model in a short ramp.
 //!
-//! Modulation: the compiler makes a [`ModNode`] for each parameter that one
-//! or more modulators move. At each automation read, after the lanes, the
-//! graph adds the outputs of the modulators (times their amounts) to the
-//! value of the parameter: the lane value, or the value from the model. The
-//! sum is on the scale of the control (dB for a volume, the log scale for a
-//! frequency) and stays in the range of the parameter. Modulation does not
-//! change the model.
+//! Modulation: see [`crate::modulation`]. This module gives the graph target
+//! ([`LaneTarget`]) and the scale ([`ModScale`]) of a parameter.
 
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_dsp::{ParamInfo, SmoothedValue};
@@ -259,64 +254,6 @@ impl ModScale {
             Self::Param(info) => info.from_normalized(info.to_normalized(base) + offset),
         }
     }
-}
-
-/// A parameter that modulators move, in the render graph.
-#[derive(Debug, Clone)]
-pub(crate) struct ModNode {
-    pub(crate) target: LaneTarget,
-    pub(crate) scale: ModScale,
-    /// The modulators (device IDs in the same chain) and their amounts.
-    pub(crate) sources: Box<[(DeviceId, f32)]>,
-}
-
-impl ModNode {
-    /// Give the value of the parameter: `base` plus the sum of the outputs that
-    /// `output` gives for each source, times their amounts. A source without
-    /// an output adds nothing. Does not allocate.
-    pub(crate) fn value(&self, base: f32, output: impl Fn(DeviceId) -> Option<f32>) -> f32 {
-        let offset: f32 = self
-            .sources
-            .iter()
-            .filter_map(|(id, amount)| output(*id).map(|out| out * amount))
-            .sum();
-        self.scale.offset(base, offset)
-    }
-}
-
-/// Make the modulation nodes of a channel: one for each target of the
-/// modulators in `devices` (the top level of the chain).
-///
-/// `resolve` gives the graph target and the scale of a model target, or
-/// `None` if the channel does not have it. A target can have more than one
-/// modulator: their outputs add.
-pub(crate) fn compile_mods(
-    devices: &[DeviceModel],
-    resolve: impl Fn(AutomationTarget) -> Option<(LaneTarget, ModScale)>,
-) -> Vec<ModNode> {
-    let mut nodes: Vec<ModNode> = Vec::new();
-    for device in devices.iter().filter(|d| d.kind.is_modulator()) {
-        for route in &device.modulation {
-            if route.amount == 0.0 || !route.amount.is_finite() {
-                continue;
-            }
-            let Some((target, scale)) = resolve(route.target) else {
-                continue;
-            };
-            let source = (device.id, route.amount);
-            match nodes.iter_mut().find(|node| node.target == target) {
-                Some(node) => {
-                    node.sources = node.sources.iter().copied().chain([source]).collect();
-                }
-                None => nodes.push(ModNode {
-                    target,
-                    scale,
-                    sources: Box::new([source]),
-                }),
-            }
-        }
-    }
-    nodes
 }
 
 /// Give the graph target and the scale of a modulation target of a track.

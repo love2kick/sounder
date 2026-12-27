@@ -234,6 +234,10 @@ impl Device for LfoModulator {
     fn modulation(&self) -> Option<f32> {
         Some(self.output)
     }
+
+    fn modulation_is_bipolar(&self) -> bool {
+        self.values[lfo::POLARITY] < 0.5
+    }
 }
 
 /// An envelope follower: the level of the input, or of the side-chain input
@@ -314,6 +318,10 @@ impl Device for EnvelopeFollower {
 
     fn modulation(&self) -> Option<f32> {
         Some(self.level)
+    }
+
+    fn modulation_is_bipolar(&self) -> bool {
+        false
     }
 }
 

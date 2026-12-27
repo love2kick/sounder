@@ -1061,6 +1061,7 @@ fn project_info(c: &Controller) -> Value {
                                 "target": m.target.to_string(),
                                 "name": c.modulation_target_name(d.id, m.target),
                                 "amount": (f64::from(m.amount) * 1000.0).round() / 1000.0,
+                                "bipolar": c.modulation_view(d, m).bipolar,
                             })
                         })
                         .collect();
@@ -2759,8 +2760,16 @@ fn modulation_set(c: &mut Controller, args: ModulationArgs) -> Result<Value, Str
         }
         amount => amount.map(|a| a as f32),
     };
+    if amount.is_none() && args.bipolar.is_some() {
+        return Err(
+            "Give the amount with `bipolar`: a call without an amount removes the target.".into(),
+        );
+    }
     let device = DeviceId(args.device);
     c.set_modulation(device, target, amount)?;
+    if let Some(bipolar) = args.bipolar {
+        c.set_modulation_polarity(device, target, bipolar)?;
+    }
     let name = c
         .modulation_target_name(device, target)
         .unwrap_or_else(|| target.to_string());
@@ -3445,6 +3454,45 @@ pub(super) mod tests {
         assert!(format!("{answer:?}").contains("LFO 2 moves"), "{answer:?}");
         let groups = c.automation_groups(ChannelTarget::Track(track));
         assert!(groups.iter().any(|g| g.name == "LFO 2"));
+    }
+
+    /// RP-11: the tool sets the depth and the directions of a target in one undo step.
+    #[test]
+    fn the_modulation_tool_sets_the_directions() {
+        let mut c = crate::controller::offline_controller();
+        let track = c.add_track(crate::controller::NewTrack::Audio, None);
+        let mut agent = Agent::new(Roots::default());
+        let lfo = c.project().next_device_id().0;
+        let line = json!({ "line": format!("addfx {} lfo", track.unwrap()) });
+        call(&mut agent, &mut c, "console", line);
+        let bipolar = |c: &Controller| {
+            project_info(c)["tracks"][0]["devices"][0]["modulation"][0]["bipolar"].clone()
+        };
+        let mut set = |c: &mut Controller, args: Value| {
+            format!("{:?}", call(&mut agent, c, "modulation_set", args))
+        };
+        set(
+            &mut c,
+            json!({ "device": lfo, "target": "volume", "amount": 0.4 }),
+        );
+        assert_eq!(bipolar(&c), json!(true));
+        let steps = c.history_labels().0.len();
+        let args = json!({ "device": lfo, "target": "volume", "amount": 0.3, "bipolar": false });
+        set(&mut c, args);
+        assert_eq!(bipolar(&c), json!(false));
+        assert_eq!(c.history_labels().0.len(), steps + 1);
+        // A call without `bipolar` keeps the directions.
+        set(
+            &mut c,
+            json!({ "device": lfo, "target": "volume", "amount": 0.2 }),
+        );
+        assert_eq!(bipolar(&c), json!(false));
+        let answer = set(
+            &mut c,
+            json!({ "device": lfo, "target": "volume", "bipolar": true }),
+        );
+        assert!(answer.contains("Give the amount"), "{answer}");
+        assert_eq!(bipolar(&c), json!(false));
     }
 
     /// Run one tool call and give its answer.
