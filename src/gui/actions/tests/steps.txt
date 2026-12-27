@@ -1,0 +1,777 @@
+What the actions of steps.rs do.
+
+tempo: +1 "Tempo", redo 0
+  - tempo: 120
+  + tempo: 128
+
+signature: +1 "Time signature", redo 0
+  - numerator: 4,
+  + numerator: 3,
+
+loop range: +1 "Loop", redo 0
+  - loop_start: 0
+  - loop_end: 15360
+  + loop_start: 2880
+  + loop_end: 14400
+
+loop on: +0 "Loop", redo 0
+  - loop_enabled: false,
+  + loop_enabled: true,
+
+metronome: +0 "Loop", redo 0
+
+quantization: +0 "Loop", redo 0
+  - launch_quantization: Bar,
+  + launch_quantization: Quarter,
+
+add locator: +1 "Add locator", redo 0
+  + locators: [
+  + (
+  + tick: 3840
+  + name: "Locator 1",
+  + ),
+  + ],
+
+rename locator: +1 "Rename locator", redo 0
+  - name: "Locator 1",
+  + name: "Verse",
+
+move locator: +1 "Move locator", redo 0
+  - tick: 3840
+  + tick: 1920
+
+add tempo point: +1 "Add tempo point", redo 0
+  + tempo_points: [
+  + (
+  + tick: 960
+  + tempo: 90
+  + ramp: false,
+  + ),
+  + ],
+
+move tempo point: +1 "Move tempo point", redo 0
+  - tick: 960
+  - tempo: 90
+  + tick: 1920
+  + tempo: 95
+
+tempo ramp: +1 "Tempo ramp", redo 0
+  - ramp: false,
+  + ramp: true,
+
+add signature change: +1 "Add time signature change", redo 0
+  + signature_changes: [
+  + (
+  + tick: 5760
+  + numerator: 4,
+  + denominator: 4,
+  + ),
+  + ],
+
+add groove: +1 "Add groove", redo 0
+  + grooves: [
+  + (
+  + name: "Swing 16 58%",
+  + base: 240
+  + timing: [
+  + 0
+  + 0.08
+  + ],
+  + velocity: [
+  + 0
+  + -10
+  + ],
+  + ),
+  + ],
+
+project scale: +1 "Project scale", redo 0
+  + scale: Some((
+  + root: 2,
+  + scale: Minor,
+  + )),
+
+rename track: +1 "Rename track", redo 0
+  - name: "Synth (classic) 1",
+  + name: "Lead",
+
+track color: +1 "Track color", redo 0
+  + color: Some(3),
+
+arm: +0 "Track color", redo 0
+  - armed: false,
+  + armed: true,
+
+monitor: +0 "Track color", redo 0
+  + monitor: In,
+
+duplicate track: +1 "Duplicate track", redo 0
+  + id: 4,
+  + name: "Lead 2",
+  + color: Some(3),
+  + midi: true,
+  + instrument: Some((
+  + kind: Synth,
+  + params: [
+  + 0
+  + 8
+  + 0.5
+  + 1200
+  + 0.25
+  + 2.5
+  + 0.3
+  … 55 more
+
+add return: +1 "Add return track", redo 0
+  - returns: [],
+  + returns: [
+  + (
+  + id: 1,
+  + name: "Return 1",
+  + channel: (
+  + volume: 1
+  + pan: 0
+  + mute: false,
+  + solo: false,
+  + ),
+  + devices: [],
+  + ),
+  + ],
+
+volume: +1 "Volume", redo 0
+  - volume: 1
+  + volume: 0.5
+
+pan: +1 "Pan", redo 0
+  - pan: 0
+  + pan: -0.25
+
+send: +1 "Send", redo 0
+  - sends: [],
+  + sends: [
+  + (
+  + target: 1,
+  + level: 0.5
+  + pre_fader: true,
+  + ),
+  + ],
+
+solo safe: +1 "Solo safe", redo 0
+  + solo_safe: true,
+
+solo exclusive: +1 "Solo", redo 0
+  - solo: false,
+  + solo: true,
+
+group: +1 "Group tracks", redo 0
+  + id: 5,
+  + name: "Group 1",
+  + midi: false,
+  + instrument: None,
+  + armed: false,
+  + channel: (
+  + volume: 1
+  + pan: 0
+  + mute: false,
+  + solo: false,
+  + ),
+  + sends: [],
+  + devices: [],
+  + automation: [],
+  … 14 more
+
+track delay: +1 "Track delay", redo 0
+  + routing: (
+  + delay_ms: 12
+  + ),
+
+crossfade: +1 "Crossfade", redo 0
+  + crossfade: B,
+
+remove return: +1 "Remove return track", redo 0
+  message: Return track "Return 1" deleted.
+  - returns: [
+  - (
+  - id: 1,
+  - name: "Return 1",
+  - channel: (
+  - volume: 1
+  - pan: 0
+  - mute: false,
+  - solo: false,
+  - solo_safe: true,
+  - ),
+  - devices: [],
+  - ),
+  - ],
+  … 9 more
+
+set notes: +1 "Draw", redo 0
+  - content: Midi((clip: (notes: [],
+  + content: Midi((clip: (notes: [(start: 0
+  + length: 480
+  + pitch: 60,
+  + velocity: 100),
+  + (start: 960
+  + length: 480
+  + pitch: 64,
+  + velocity: 90)],
+
+set controls: +1 "Wheel", redo 0
+  + controls: [(tick: 480
+  + kind: Cc(1),
+  + value: 64)],
+
+rename clip: +1 "Rename clip", redo 0
+  - name: "MIDI clip",
+  + name: "Riff",
+
+clip color: +1 "Clip color", redo 0
+  + color: Some(2),
+
+clip length: +1 "Clip length", redo 0
+  - length: 3840
+  + length: 1920
+  - length: 3840
+  + length: 1920
+
+clip loop: +1 "Clip loop", redo 0
+  - looped: false),
+  + looped: true),
+  - length: 1920
+  + length: 3840
+
+move clip: +1 "Move clip", redo 0
+  - start: 0
+  + start: 960
+
+trim clip start: +1 "Trim clip", redo 0
+  - start: 960
+  - length: 3840
+  - offset: 0
+  + start: 1200
+  + length: 3600
+  + offset: 240
+
+trim clip end: +1 "Trim clip", redo 0
+  - length: 3600
+  + length: 2400
+
+split clip: +1 "Split clip", redo 0
+  - length: 2400
+  + length: 1200
+  + ),
+  + (
+  + id: 6,
+  + name: "Riff",
+  + color: Some(2),
+  + content: Midi((clip: (notes: [(start: 0
+  + length: 480
+  + pitch: 60,
+  + velocity: 100),
+  + (start: 960
+  + length: 480
+  + pitch: 64,
+  … 9 more
+
+duplicate clip: +1 "Duplicate clip", redo 0
+  + (
+  + id: 7,
+  + name: "loop.wav",
+  + content: Audio(audio: (file: "loop.wav",
+  + sample_rate: 48000,
+  + params: (start: 2048
+  + source_start: 0,
+  + source_end: 48000,
+  + looped: false,
+  + loop_length: 0
+  + loop_offset: 0,
+  + gain: 1
+  + fade_in: 192,
+  + fade_out: 192,
+  … 5 more
+
+nudge clips: +1 "Nudge clips", redo 0
+  - params: (start: 0
+  + params: (start: 240
+
+gain: +1 "Clip gain", redo 0
+  - gain: 1
+  + gain: 0.7079
+
+transpose: +1 "Transpose clip", redo 0
+  - warp_mode: Beats),
+  + warp_mode: Beats,
+  + transpose: 5
+
+fades: +1 "Clip fades", redo 0
+  - fade_in: 192,
+  - fade_out: 192,
+  + fade_in: 480,
+  + fade_out: 960,
+
+reverse: +1 "Reverse clip", redo 0
+  - reverse: false,
+  + reverse: true,
+
+warp: +1 "Warp", redo 0
+  - warp: None,
+  + warp: Some(100.0),
+
+delete clip: +1 "Delete clip", redo 0
+  message: Clip deleted.
+  - id: 3,
+  - name: "loop.wav",
+  - content: Audio(audio: (file: "loop.wav",
+  - sample_rate: 48000,
+  - params: (start: 240
+  - source_start: 0,
+  - source_end: 48000,
+  - looped: false,
+  - loop_length: 0
+  - loop_offset: 0,
+  - gain: 0.7079
+  - fade_in: 480,
+  - fade_out: 960,
+  - reverse: true,
+  … 6 more
+
+delete clips: +1 "Delete clips", redo 0
+  message: Clip deleted.
+  - id: 1,
+  - name: "Riff",
+  - color: Some(2),
+  - content: Midi((clip: (notes: [(start: 0
+  - length: 480
+  - pitch: 60,
+  - velocity: 100),
+  - (start: 960
+  - length: 480
+  - pitch: 64,
+  - velocity: 90)],
+  - controls: [(tick: 480
+  - kind: Cc(1),
+  - value: 64)],
+  … 7 more
+
+rename scene: +1 "Rename scene", redo 0
+  - name: "Scene 1",
+  + name: "Drop",
+
+scene color: +1 "Scene color", redo 0
+  + color: Some(4),
+
+scene tempo: +1 "Scene tempo", redo 0
+  + tempo: Some(140.0),
+
+scene bars: +1 "Line length", redo 0
+  + bars: Some(8),
+
+scene repeats: +1 "Line repeats", redo 0
+  + repeats: 3,
+
+scene follow: +1 "Scene follow action", redo 0
+  + follow: Some((
+  + a: Next,
+  + b: r#None,
+  + chance_a: 1
+  + time: 3840
+  + linked: false,
+  + )),
+
+move scene: +1 "Move scene", redo 0
+  + name: "Scene 2",
+  + ),
+  + (
+  - name: "Scene 2",
+  - ),
+  - (
+  + None,
+  - None,
+  + None,
+  - None,
+  + None,
+  - None,
+
+duplicate scene: +1 "Duplicate scene", redo 0
+  + name: "Drop 2",
+  + color: Some(4),
+  + tempo: Some(140.0),
+  + follow: Some((
+  + a: Next,
+  + b: r#None,
+  + chance_a: 1
+  + time: 3840
+  + linked: false,
+  + )),
+  + bars: Some(8),
+  + repeats: 3,
+  + ),
+  + (
+  … 37 more
+
+slot mode: +1 "Launch mode", redo 0
+  - mode: Toggle,
+  + mode: Gate,
+
+slot loop: +1 "Slot loop", redo 0
+  - looped: true)),
+  + looped: false)),
+
+slot gain: +1 "Clip gain", redo 0
+  - gain: 1
+  + gain: 0.5012
+
+slot transpose: +1 "Clip transpose", redo 0
+  + transpose: 7
+
+slot fades: +1 "Clip fades", redo 0
+  - fade_in: 192,
+  - fade_out: 192,
+  + fade_in: 240,
+  + fade_out: 720,
+
+slot reverse: +1 "Clip reverse", redo 0
+  - reverse: false,
+  + reverse: true,
+
+midi clip in a free row: +2 "Insert MIDI clip", redo 0
+  + (
+  + name: "Scene 5",
+  + ),
+  + (
+  + name: "Scene 6",
+  + ),
+  + (
+  + name: "Scene 7",
+  + ),
+  + None,
+  + None,
+  + None,
+  + None,
+  + None,
+  … 19 more
+
+move slot: +1 "Move clip", redo 0
+  + None,
+  - mode: Gate,
+  + mode: Toggle,
+  - looped: false)),
+  + looped: true)),
+  - mode: Toggle,
+  + mode: Gate,
+  - looped: true)),
+  + looped: false)),
+  - None,
+
+put on timeline: +1 "Copy to the arrangement", redo 0
+  - id: 6,
+  - name: "Riff",
+  - color: Some(2),
+  - content: Midi((clip: (notes: [(start: 0
+  - length: 480
+  - pitch: 60,
+  - velocity: 100),
+  - (start: 960
+  - length: 480
+  - pitch: 64,
+  - velocity: 90)],
+  - controls: [(tick: 480
+  - kind: Cc(1),
+  - value: 64)],
+  … 41 more
+
+clear slot: +1 "Clear slot", redo 0
+  message: Slot 1:4 cleared.
+  - Some((
+  - name: "MIDI clip",
+  - mode: Gate,
+  - envelopes: [],
+  - content: Midi((notes: [],
+  - length: 15360
+  - looped: false)),
+  - )),
+  + None,
+
+clear slots: +1 "Clear slots", redo 0
+  message: 2 slots cleared.
+  - Some((
+  - name: "loop",
+  - mode: Toggle,
+  - envelopes: [],
+  - line: Some(Fill),
+  - content: Audio((file: "loop.wav",
+  - sample_rate: 48000,
+  - params: (start: 0
+  - source_start: 0,
+  - source_end: 48000,
+  - looped: true,
+  - loop_length: 0
+  - loop_offset: 0,
+  - gain: 0.5012
+  … 27 more
+
+remove scene: +1 "Remove scene", redo 0
+  message: Scene 6 deleted.
+  - name: "Scene 6",
+  - ),
+  - (
+  - None,
+  - None,
+  - None,
+  - None,
+  - None,
+
+instrument value: +1 "Instrument parameter", redo 0
+  - 8
+  + 0.5
+
+pad mute: +1 "Mute pad", redo 0
+  - 0
+  + 1
+
+pad solo: +1 "Solo pad", redo 0
+  - 0
+  + 1
+
+clear pad mutes: +1 "Clear pad mutes", redo 0
+  - 1
+  - 1
+  + 0
+  + 0
+
+insert device: +1 "Add device", redo 0
+  - devices: [],
+  + devices: [
+  + (
+  + id: 1,
+  + kind: Vocoder,
+  + params: [0.0,
+  + 1
+  + 100
+  + 10000
+  + 0.5
+  + 0.005
+  + 0.08
+  + 12
+  + 1
+  … 42 more
+
+device value: +1 "Device parameter", redo 0
+  - params: [0.0,
+  + params: [1.0,
+
+bypass: +1 "Bypass", redo 0
+  - bypass: false,
+  + bypass: true,
+
+edit device: +1 "Edit", redo 0
+  - 1
+  + 0
+
+draw bands: +1 "Bands", redo 0
+
+draw on: +0 "Bands", redo 0
+  - 0.005
+  + 0.1
+
+draw other bands: +1 "Others", redo 0
+  - 0.08
+  + 0.25
+
+draw values: +1 "Draw values", redo 0
+  - 12
+  + 0.5
+
+draw values on: +0 "Draw values", redo 0
+  - 1
+  + 0.75
+
+draw values again: +1 "Draw values", redo 0
+  - 0
+  + 0.25
+
+duplicate device: +1 "Duplicate device", redo 0
+  + (
+  + id: 2,
+  + kind: Vocoder,
+  + params: [1.0,
+  + 0
+  + 100
+  + 10000
+  + 0.5
+  + 0.1
+  + 0.25
+  + 0.5
+  + 0.75
+  + 0.25
+  + 0
+  … 39 more
+
+move device: +1 "Move device", redo 0
+  - id: 1,
+  + id: 2,
+  - id: 2,
+  + id: 1,
+
+group into a rack: +1 "Group into a rack", redo 0
+  - id: 1,
+  + id: 3,
+  + kind: AudioRack,
+  + params: [0.0,
+  + 0
+  + 0
+  + 0
+  + 0
+  + 0
+  + 0
+  + 0
+  + 0
+  + 1
+  + bypass: false,
+  … 16 more
+
+remove device: +1 "Remove device", redo 0
+  message: Vocoder deleted.
+  - id: 2,
+  - kind: Vocoder,
+  - params: [1.0,
+  - 0
+  - 100
+  - 10000
+  - 0.5
+  - 0.1
+  - 0.25
+  - 0.5
+  - 0.75
+  - 0.25
+  - 0
+  - 0
+  … 39 more
+
+add point: +1 "Add automation point", redo 0
+  - automation: [],
+  + automation: [
+  + (
+  + target: Volume,
+  + envelope: [(tick: 960
+  + value: 0.5
+  + ),
+  + ],
+
+add point 2: +1 "Add automation point", redo 0
+  + (tick: 1920
+  + value: 0.75
+
+move point: +1 "Move automation point", redo 0
+  - envelope: [(tick: 960
+  - value: 0.5
+  + envelope: [(tick: 480
+  + value: 0.25
+
+curve: +1 "Automation curve", redo 0
+  + curve: 0.5
+
+remove point: +1 "Remove automation point", redo 0
+  - (tick: 1920
+  - value: 0.75
+
+remove lane: +1 "Remove automation lane", redo 0
+  - automation: [
+  - (
+  - target: Volume,
+  - envelope: [(tick: 480
+  - value: 0.25
+  - curve: 0.5
+  - ),
+  - ],
+  + automation: [],
+
+no instrument: +1 "Remove instrument", redo 0
+  message: Synth (classic) removed.
+  - instrument: Some((
+  - kind: Synth,
+  - params: [
+  - 0
+  - 0.5
+  - 0.5
+  - 1200
+  - 0.25
+  - 2.5
+  - 0.3
+  - 0.2
+  - 0.005
+  - 0.4
+  - 0.6
+  … 5 more
+
+remove track: +1 "Remove track", redo 0
+  message: Track "Audio 1" deleted.
+  - (
+  - id: 3,
+  - name: "Audio 1",
+  - midi: false,
+  - instrument: None,
+  - armed: false,
+  - channel: (
+  - volume: 1
+  - pan: 0
+  - mute: false,
+  - solo: false,
+  - ),
+  - sends: [],
+  - devices: [],
+  … 31 more
+
+remove a lost track: +0 "Remove track", redo 0
+  error: Track 99 is gone. Select another track.
+
+undo: -1 "Remove instrument", redo 1
+  + (
+  + id: 3,
+  + name: "Audio 1",
+  + midi: false,
+  + instrument: None,
+  + armed: false,
+  + channel: (
+  + volume: 1
+  + pan: 0
+  + mute: false,
+  + solo: false,
+  + ),
+  + sends: [],
+  + devices: [],
+  … 31 more
+
+redo: +1 "Remove track", redo 0
+  - (
+  - id: 3,
+  - name: "Audio 1",
+  - midi: false,
+  - instrument: None,
+  - armed: false,
+  - channel: (
+  - volume: 1
+  - pan: 0
+  - mute: false,
+  - solo: false,
+  - ),
+  - sends: [],
+  - devices: [],
+  … 31 more
+
+step history: -2 "Remove automation lane", redo 2
+  - instrument: None,
+  + instrument: Some((
+  + kind: Synth,
+  + params: [
+  + 0
+  + 0.5
+  + 0.5
+  + 1200
+  + 0.25
+  + 2.5
+  + 0.3
+  + 0.2
+  + 0.005
+  + 0.4
+  … 50 more

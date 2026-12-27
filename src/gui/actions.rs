@@ -4,6 +4,12 @@
 //! window applies the actions after the views. Thus the views need only a
 //! shared reference to the controller.
 
+mod edits;
+mod history;
+mod routing;
+mod slot_rows;
+mod song;
+
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -13,15 +19,14 @@ use sounder_engine::{
     ChannelParam, ChannelTarget, DeviceId, LaunchMode, LoopRange, Quantization, ReturnId, TrackId,
 };
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, ClipRepeat, ExternalInput,
-    FollowAction, GrooveAmounts, InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute,
-    Monitor, Note, ProjectNote, RackOwner, Section, StepSettings, WarpMode,
+    AutomationOwner, AutomationTarget, ChainRef, ClipId, ClipLaunch, ClipRepeat, FollowAction,
+    GrooveAmounts, InstrumentKind, MacroTarget, MidiInputRoute, MidiOutputRoute, Monitor, Note,
+    ProjectNote, RackOwner, StepSettings, WarpMode,
 };
 use sounder_plugin::Owner;
 
 use super::monitor::MonitorAction;
 use super::sound_chooser::SoundGoal;
-use crate::audio_edit::SliceMode;
 use crate::browser::BrowserItem;
 use crate::browser::sort::SortOrder;
 use crate::browser::uses::Uses;
@@ -30,6 +35,13 @@ use crate::controller::{
     ArrangePlace, ChainChange, ClipRef, Controller, DeviceChoice, GridPart, InstrumentChoice,
     LearnTarget, NewTrack, NotePlace, Place, ScaleFrom, ShapeEdit, TrackDrop,
 };
+
+use self::edits::apply_edit;
+pub use self::edits::{EditAction, RangeEdit};
+pub use self::history::step_history;
+pub use self::routing::RoutingAction;
+pub use self::slot_rows::{add_slot_row, remove_slot_row};
+pub use self::song::SectionEdit;
 
 /// The file name extensions for the file dialog.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
@@ -968,82 +980,6 @@ pub fn apply(controller: &mut Controller, action: Action) -> Result<(), String> 
     result
 }
 
-/// Add the scenes down to the free row of the slot that `action` fills with
-/// a clip. Give `true` if scenes were added.
-pub fn add_slot_row(controller: &mut Controller, action: &Action) -> bool {
-    // A paste fills the rows of the copied block.
-    let rows = match action {
-        Action::PasteSlot(..) => controller.slot_clipboard_rows().max(1),
-        Action::MoveSlots(_, rows, ..) => rows.len(),
-        _ => 1,
-    };
-    new_slot_row(action).is_some_and(|scene| controller.add_scenes_until(scene + rows))
-}
-
-/// Remove the scenes of [`add_slot_row`] again after the action failed.
-pub fn remove_slot_row(controller: &mut Controller, added: bool) {
-    // The undo step of the new scenes is the last step: the action failed
-    // before its own step. A failed undo leaves empty scenes, no harm.
-    if added {
-        let _ = controller.undo();
-    }
-}
-
-/// Give the scene row of the slot that `action` fills with a clip, or `None`.
-fn new_slot_row(action: &Action) -> Option<usize> {
-    match action {
-        Action::InsertMidiClip(_, scene)
-        | Action::CaptureMidiToSlot(_, scene)
-        | Action::RecordSlot(_, scene)
-        | Action::RecordSlotOpen(_, scene)
-        | Action::PasteSlot(_, scene)
-        | Action::MoveSlot(_, (_, scene), _)
-        | Action::LoadSlot(_, _, scene)
-        | Action::CopyArrangementToSlot(_, scene)
-        | Action::ClipToSlot(_, _, scene)
-        | Action::UseItem(BrowserItem::Sample(_), Place::Slot(_, scene)) => Some(*scene),
-        Action::MoveSlots(_, rows, (_, down), _) => rows.start.checked_add_signed(*down),
-        _ => None,
-    }
-}
-
-/// Undo or redo with `action`. Give the text that tells what changed, or `None` for
-/// an action that is no step in the undo history.
-pub fn step_history(
-    controller: &mut Controller,
-    action: &Action,
-) -> Result<Option<String>, String> {
-    // The end of a try makes no redo step.
-    let tries = controller.trying().is_some() && !matches!(action, Action::StepHistory(_));
-    let undone = |label: String| {
-        let redo = if tries {
-            ""
-        } else {
-            " Ctrl+Shift+Z does it again."
-        };
-        format!("Undo: {label}.{redo}")
-    };
-    let redone = |label: String| format!("Redo: {label}. Ctrl+Z takes it back.");
-    let text = match *action {
-        Action::UndoEdit(edit) if controller.last_edit() != Some(edit) => {
-            return Err(
-                "Another edit came after it. Take the edits back one by one (Ctrl+Z).".into(),
-            );
-        }
-        Action::Undo | Action::UndoEdit(_) => undone(controller.undo()?),
-        Action::Redo => redone(controller.redo()?),
-        Action::StepHistory(steps) => match (steps, controller.step_history(steps)) {
-            (_, 0) => return Ok(None),
-            (-1, _) => undone(controller.redo_label().unwrap_or_default().to_owned()),
-            (1, _) => redone(controller.undo_label().unwrap_or_default().to_owned()),
-            (..=0, done) => format!("Undo: {done} steps. Ctrl+Shift+Z does them again."),
-            (_, done) => format!("Redo: {done} steps. Ctrl+Z takes them back."),
-        },
-        _ => return Ok(None),
-    };
-    Ok(Some(text))
-}
-
 /// Apply one action, see [`apply`].
 fn apply_one(controller: &mut Controller, action: Action) -> Result<(), String> {
     match action {
@@ -1724,211 +1660,6 @@ pub fn loop_bars(range: LoopRange, signature: TimeSignature) -> (u64, u64) {
     let start = (range.start() / per_bar).round() as u64 + 1;
     let bars = ((range.end() - range.start()) / per_bar).round().max(1.0) as u64;
     (start, bars)
-}
-
-/// A change of the routing of the mix.
-#[derive(Debug, Clone, PartialEq)]
-pub enum RoutingAction {
-    /// Put a track into a new group track.
-    Group(TrackId),
-    /// Remove a group track.
-    Ungroup(TrackId),
-    /// Fold or unfold a group track.
-    Fold(TrackId, bool),
-    /// Arm or disarm the MIDI tracks inside a group track.
-    ArmGroup(TrackId, bool),
-    /// Send the output of a track to the master (`None`) or a track.
-    Output(TrackId, Option<TrackId>),
-    /// Set or remove the audio input of a track.
-    Input(TrackId, Option<sounder_model::AudioInput>),
-    /// Take the master output as the input of an audio track, or stop it.
-    Resample(TrackId, bool),
-    /// Set or remove the side-chain input of a device.
-    Sidechain(sounder_engine::DeviceId, Option<sounder_model::Sidechain>),
-    /// Set the track delay in milliseconds.
-    Delay(TrackId, f32),
-    /// Assign a track to a side of the crossfader.
-    Crossfade(TrackId, sounder_model::Crossfade),
-    /// Move the crossfader.
-    Crossfader(f32),
-    /// Render a track into audio.
-    Render(TrackId, crate::controller::RenderMode),
-    /// Render a time range of tracks into audio.
-    BounceRange(Vec<TrackId>, crate::controller::RangeBounce),
-    /// Put the original track back in place of a frozen track.
-    Unfreeze(TrackId),
-}
-
-impl RoutingAction {
-    /// Do the change in the controller.
-    fn apply(self, controller: &mut Controller) -> Result<(), String> {
-        match self {
-            Self::Group(track) => controller.group_tracks(&[track]).map(|_| ()),
-            Self::Ungroup(group) => controller.ungroup(group),
-            Self::Fold(group, folded) => controller.set_folded(group, folded),
-            Self::ArmGroup(group, armed) => controller.arm_group(group, armed),
-            Self::Output(track, output) => controller.set_track_output(track, output),
-            Self::Input(track, input) => controller.set_audio_input(track, input),
-            Self::Resample(track, on) => controller.set_resample(track, on),
-            Self::Sidechain(device, sidechain) => controller.set_sidechain(device, sidechain),
-            Self::Delay(track, ms) => controller.set_track_delay(track, ms),
-            Self::Crossfade(track, side) => controller.set_crossfade(track, side),
-            Self::Crossfader(position) => {
-                controller.set_crossfader(position);
-                Ok(())
-            }
-            Self::Render(track, mode) => controller.render_track(track, mode),
-            Self::BounceRange(tracks, bounce) => {
-                controller.bounce_range(&tracks, bounce).map(|_| ())
-            }
-            Self::Unfreeze(track) => controller.unfreeze(track),
-        }
-    }
-}
-
-/// An edit of a section of the song, by its index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SectionEdit {
-    /// Move the section before another one (the number of sections is the end).
-    Move(usize, usize),
-    /// Put a copy of the section before another one.
-    Duplicate(usize, usize),
-    /// Remove the section with its time.
-    Delete(usize),
-}
-
-impl SectionEdit {
-    /// Do the edit. Give the text for the status bar, and the section at its
-    /// new place (a deleted section has none).
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if a section does not exist.
-    pub fn apply(self, controller: &mut Controller) -> Result<(String, Option<Section>), String> {
-        match self {
-            Self::Move(index, before) => Ok(match controller.move_section(index, before)? {
-                Some(section) => (
-                    format!("Moved the section {} with all tracks.", section.name),
-                    Some(section),
-                ),
-                None => ("The section is already there.".to_owned(), None),
-            }),
-            Self::Duplicate(index, before) => {
-                let section = controller.duplicate_section(index, before)?;
-                Ok((
-                    format!("Copied the section {} with all tracks.", section.name),
-                    Some(section),
-                ))
-            }
-            Self::Delete(index) => {
-                let section = controller.delete_section(index)?;
-                Ok((
-                    format!("Deleted the section {} with its time.", section.name),
-                    None,
-                ))
-            }
-        }
-    }
-}
-
-/// An edit of a time range in the Arrangement view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RangeEdit {
-    /// Copy the clips in the range.
-    Copy,
-    /// Copy the clips in the range and clear the range.
-    Cut,
-    /// Clear the range.
-    Delete,
-    /// Put a copy of the range directly after it.
-    Duplicate,
-    /// Insert silence of the range length at the range start.
-    InsertTime,
-    /// Delete the time of the range on all tracks and close the gap: the
-    /// later clips, automation points, locators and tempo points move
-    /// earlier. The tracks of the range do not matter.
-    DeleteTime,
-}
-
-/// An audio clip edit, a take edit or a recording setting. See the
-/// functions of the controller with the same names.
-#[derive(Debug, Clone, PartialEq)]
-pub enum EditAction {
-    /// Clip gain in dB.
-    Gain(ClipId, f32),
-    /// Clip transpose in semitones.
-    Transpose(ClipId, f32),
-    /// Play the clip backwards or forwards.
-    Reverse(ClipId, bool),
-    /// Fade in and fade out in milliseconds.
-    Fades(ClipId, f32, f32),
-    /// Loop seam crossfade in milliseconds.
-    SeamFade(ClipId, f32),
-    /// Crossfade into the next clip, length in ticks.
-    CrossfadeNext(ClipId, f64),
-    /// Warp mode.
-    WarpMode(ClipId, WarpMode),
-    /// Find the tempo and turn warp on.
-    DetectTempo(ClipId),
-    /// Put the transients on the grid with warp markers: grid step in ticks, strength 0 to 1.
-    QuantizeAudio(ClipId, f64, f32),
-    /// Add a warp marker at a source frame.
-    AddMarker(ClipId, u64),
-    /// Move a warp marker to a tick from the first source frame.
-    MoveMarker(ClipId, usize, f64),
-    /// Remove a warp marker.
-    RemoveMarker(ClipId, usize),
-    /// Join the clips of a track in a range of ticks.
-    Consolidate(TrackId, f64, f64),
-    /// Cut a clip into slices on a new drum track.
-    Slice(ClipId, SliceMode),
-    /// Put the drum hits of a clip on a new drum track.
-    DrumsToMidi(ClipId),
-    /// Copy a range of ticks of a take lane to the timeline.
-    Comp(TrackId, usize, f64, f64),
-    /// Remove a take lane.
-    RemoveTake(TrackId, usize),
-    /// The count-in in bars.
-    CountIn(u32),
-    /// Punch in and punch out.
-    Punch(bool, bool),
-    /// The input channels of an audio track.
-    ExternalInput(TrackId, ExternalInput),
-}
-
-fn apply_edit(controller: &mut Controller, edit: EditAction) -> Result<(), String> {
-    match edit {
-        EditAction::Gain(id, db) => controller.set_clip_gain(id, db),
-        EditAction::Transpose(id, st) => controller.set_clip_transpose(id, st),
-        EditAction::Reverse(id, on) => controller.set_clip_reverse(id, on),
-        EditAction::Fades(id, fade_in, fade_out) => {
-            controller.set_clip_fades(id, fade_in, fade_out)
-        }
-        EditAction::SeamFade(id, ms) => controller.set_seam_fade(id, ms),
-        EditAction::CrossfadeNext(id, ticks) => controller.crossfade_next(id, ticks),
-        EditAction::WarpMode(id, mode) => controller.set_warp_mode(id, mode),
-        EditAction::DetectTempo(id) => controller.detect_tempo(id).map(|_| ()),
-        EditAction::QuantizeAudio(id, grid, strength) => {
-            controller.quantize_audio(id, grid, strength).map(|_| ())
-        }
-        EditAction::AddMarker(id, frame) => controller.add_warp_marker(id, frame).map(|_| ()),
-        EditAction::MoveMarker(id, index, tick) => controller.move_warp_marker(id, index, tick),
-        EditAction::RemoveMarker(id, index) => controller.remove_warp_marker(id, index),
-        EditAction::Consolidate(track, start, end) => controller.consolidate(track, start, end),
-        EditAction::Slice(id, mode) => controller.slice_clip(id, mode).map(|_| ()),
-        EditAction::DrumsToMidi(id) => controller.drums_to_midi(id).map(|_| ()),
-        EditAction::Comp(track, lane, start, end) => controller.comp_take(track, lane, start, end),
-        EditAction::RemoveTake(track, lane) => controller.remove_take(track, lane),
-        EditAction::CountIn(bars) => {
-            controller.set_count_in(bars);
-            Ok(())
-        }
-        EditAction::Punch(punch_in, punch_out) => {
-            controller.set_punch(punch_in, punch_out);
-            Ok(())
-        }
-        EditAction::ExternalInput(track, input) => controller.set_external_input(track, input),
-    }
 }
 
 #[cfg(test)]
