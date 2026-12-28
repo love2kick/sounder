@@ -4,8 +4,13 @@
 //! arrangement. A recording that runs always ends first. When the target is not
 //! clear, nothing starts and a message tells what to do.
 
-use super::*;
-use crate::gui::actions::{SlotAction, TransportAction};
+use sounder_engine::{Queued, TrackId};
+use sounder_model::TrackModel;
+
+use super::cell_text::bars_text;
+use super::{Cell, SessionUi};
+use crate::controller::Controller;
+use crate::gui::actions::{Action, SlotAction, TransportAction};
 
 /// The way to record a session play, for the messages of the Session view.
 const PERFORMANCE: &str =

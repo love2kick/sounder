@@ -1,11 +1,18 @@
 //! The repeats of a clip in its line: the button on a slot and the items of the slot menu.
 
-use crate::gui::actions::SlotAction;
 use std::f32::consts::TAU;
 
+use eframe::egui::{self, Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
 use sounder_model::ClipRepeat;
 
-use super::*;
+use super::cell_paint::{CORNER, info_area};
+use super::edits::block_cells;
+use super::{Cell, SessionUi};
+use crate::controller::Controller;
+use crate::gui::actions::{Action, SlotAction};
+use crate::gui::info::Hint;
+use crate::gui::small_font;
+use crate::gui::theme::Palette;
 
 /// The width of the button at the right end of the second line of a slot, in points.
 const BUTTON_WIDTH: f32 = 18.0;
@@ -109,7 +116,7 @@ fn paint_sign(ui: &Ui, at: Pos2, repeat: ClipRepeat, ink: Color32) {
                 at,
                 egui::Align2::CENTER_CENTER,
                 format!("×{times}"),
-                super::super::small_font(ui.style()),
+                small_font(ui.style()),
                 ink,
             );
         }

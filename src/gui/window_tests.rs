@@ -113,6 +113,7 @@ mod sample_drops;
 mod saturator_panel;
 mod sections_tempo;
 mod session_grid;
+mod session_input;
 mod session_record;
 mod settings_tabs;
 mod shaper_panel;

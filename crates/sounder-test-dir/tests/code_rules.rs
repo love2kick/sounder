@@ -60,7 +60,6 @@ const LARGE_FILES: &[(&str, usize, &str)] = &[
     ("src/gui/params.rs", 1418, TO_SPLIT),
     ("src/gui/patch_editor.rs", 1687, TO_SPLIT),
     ("src/gui/reverb_panel.rs", 851, TO_SPLIT),
-    ("src/gui/session.rs", 2395, TO_SPLIT),
     ("src/gui/sound_chooser.rs", 851, TO_SPLIT),
     ("src/gui/synth_panel.rs", 989, TO_SPLIT),
     ("src/gui/synth_ui.rs", 1218, TO_SPLIT),
