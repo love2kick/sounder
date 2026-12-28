@@ -5,6 +5,7 @@ use crate::rack::{ChainInstrument, RackModel, all_device_ids, find_list_mut};
 
 use super::Project;
 use super::copies::{follow_maps, follow_modulation};
+use super::devices::new_device;
 use super::ids::{ChainRef, ChannelTarget, RackOwner, TrackId};
 
 impl Project {
@@ -27,26 +28,15 @@ impl Project {
         let device = list.remove(index);
         let mut chain = crate::rack::RackChain::new(device.name());
         chain.devices.push(device);
-        list.insert(
-            index,
-            DeviceModel {
-                old_ranges: false,
-                modulation: Vec::new(),
-                modulator: None,
-                sidechain: None,
-                id: rack_id,
-                kind,
-                params,
-                bypass: false,
-                plugin: None,
-                rack: Some(Box::new(RackModel {
-                    chains: vec![chain],
-                    ..RackModel::default()
-                })),
-                impulse: None,
-                patch: None,
-            },
-        );
+        let rack = RackModel {
+            chains: vec![chain],
+            ..RackModel::default()
+        };
+        let device = DeviceModel {
+            rack: Some(Box::new(rack)),
+            ..new_device(rack_id, kind, params)
+        };
+        list.insert(index, device);
         self.next_device += 1;
         Some(rack_id)
     }

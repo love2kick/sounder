@@ -92,6 +92,13 @@ impl TrackModel {
         })
     }
 
+    /// All device lists of the track: its chain, the chains of the instrument rack
+    /// and the pad chains. The lists in rack devices are not in it.
+    pub(super) fn device_lists(&self) -> impl Iterator<Item = &Vec<DeviceModel>> {
+        let instrument = self.instrument.iter();
+        std::iter::once(&self.devices).chain(instrument.flat_map(InstrumentModel::device_lists))
+    }
+
     pub(super) fn sort_clips(&mut self) {
         self.clips.sort_by(|a, b| a.start().total_cmp(&b.start()));
     }

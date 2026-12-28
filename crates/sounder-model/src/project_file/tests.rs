@@ -1,4 +1,5 @@
-use super::migrate::{DRUM_PARAMS_25, DRUM_PARAMS_30, PAD_OUTPUT, PAD_PARAMS, visit_file_devices};
+use super::migrate::drum_params::{DRUM_PARAMS_25, DRUM_PARAMS_30, PAD_OUTPUT, PAD_PARAMS};
+use super::migrate::visit_file_devices;
 use super::*;
 use crate::automation::AutomationLane;
 use crate::automation::{AutomationOwner, AutomationPoint, AutomationTarget, Envelope};

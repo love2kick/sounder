@@ -1966,7 +1966,7 @@ audio thread does not use it: it has the processor. The tests in
   send targets): a knob change by the user moves the base at once. Return
   tracks and the master do the same in `read_channel_automation`.
 - The name and the color of a modulator come from its `ModulatorMark`. `mark_modulators` in
-  `crates/sounder-model/src/project.rs` gives the lowest free number of the kind and the lowest free color place of
+  `crates/sounder-model/src/project/modulators.rs` gives the lowest free number of the kind and the lowest free color place of
   the channel (with its racks and pad chains) when a device, a rack or an instrument goes in and when a file opens.
   It never changes a mark that no older modulator has. `DeviceModel::name` gives "LFO 2" to all views.
   `mod_colors::chain` gives the color. `mod_card::set_marks` gives sources with one color on a knob different rings.
@@ -2124,7 +2124,7 @@ audio thread does not use it: it has the processor. The tests in
   The folder keeps 20 copies. The cleanup removes only files with the name
   form of a copy. A failed copy gives a notice and does not stop the save.
 
-- `sounder-model/src/project_file.rs` has the file data: `ProjectFile`. The
+- `sounder-model/src/project_file/file_types.rs` has the file data: `ProjectFile`. The
   plain model types (channels, devices, automation, notes, clip settings) use
   `serde` directly. Tracks, clips, slots and instruments have file types,
   because the model keeps audio data there and the file keeps a path.
@@ -2142,7 +2142,9 @@ audio thread does not use it: it has the processor. The tests in
   of the model counts, and the window does not make the file text each frame.
 - A project file with `NaN` or `inf` outside the strings does not open
   (`ProjectFileError::NotFinite` names the line).
-- `migrate` in `project_file.rs` changes a file of an older format version
+- `migrate` (`project_file/migrate.rs`) has the table `STEPS`: the steps in their order, which is
+  not the order of the numbers. Each step is in its own file, `migrate/version_<number>.rs`.
+  `migrate` changes a file of an older format version
   after the parse. Version 2 (phase 14) adds the `midi` flag of a track: a
   MIDI track can have no instrument. A version 1 file gets `midi` from its
   instrument. Version 2 also adds the optional track `color`. Version 3
@@ -2297,7 +2299,7 @@ audio thread does not use it: it has the processor. The tests in
 - Version 45 (phase 174) adds values after the old ones, which keep their index: 3 to a `Chorus` (voices, shape, spread), 1 to a `Phaser`
   (shape) and 35 to an `AutoPan` (line, soften, number of points, 16 points). The shape of the auto pan has 1 more step. A device of an
   older file gets the defaults, with the same samples. The new devices fade between modes, stages and shapes, the old ones jumped: `migrate`
-  (`project_file::old_jumps`) sets `old_ranges` on a device if a lane, a clip envelope, a macro, a modulator, a MIDI controller or a
+  (`project_file::migrate::version_45`) sets `old_ranges` on a device if a lane, a clip envelope, a macro, a modulator, a MIDI controller or a
   mapped key moves such a step. This device keeps its jumps, and an auto pan the range of its 7 shapes. A version 44 build cannot open a version 45 file.
 - Version 46 (phase 175) adds values after the old ones, which keep their index: 4 to a `GrainDelay` (number of grains, random pitch,
   reverse, spread) and 6 to a `FilterDelay` (type and quality of the filter of each line). `migrate` changes nothing: a device of
@@ -2320,7 +2322,7 @@ audio thread does not use it: it has the processor. The tests in
 - Version 51 (phase 180) adds values to the modulators after the old ones, which keep their index: 38 to an `Lfo` (line, soften, retrigger,
   delay, fade in, and a drawn shape with 16 points), 3 to an `EnvelopeFollower` (floor, low cut, high cut), 18 to a `StepModulator`
   (swing, retrigger, steps 17 to 32) and 5 to a `RandomModulator` (new value, chance, low, high, soften). The shape list and the length
-  became longer: `migrate` (`project_file::old_modulators`) sets `old_ranges` on an LFO whose shape, or a step modulator whose length, a
+  became longer: `migrate` (`project_file::migrate::version_51`) sets `old_ranges` on an LFO whose shape, or a step modulator whose length, a
   modulator, a MIDI controller or a mapped key moves. The other devices of an older file get the defaults, with the same samples.
   A version 50 build cannot open a version 51 file.
 - Version 52 (phase 178) adds values after the old ones, which keep their index: 6 to a `Utility` (channels, two polarities, mono bass with its
@@ -2705,8 +2707,10 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/phaser.rs`, `phaser/response.rs` | Phaser and flanger, tempo sync, and the curve for the pictures |
 | `crates/sounder-dsp/src/effects/side_lfo.rs`, `drawn_shape.rs`, `drawn_points.rs`, `swap.rs` | Common parts of the LFO effects: the LFO of both sides, the shape from points and its parameters, the fade to a new part |
 | `crates/sounder-dsp/src/modulator.rs`, `modulator/{lfo,follower,steps,random,notes}.rs` | The modulators, and the notes that start them again. `old.rs` has the code before phase 180 for a test |
-| `crates/sounder-model/src/project_file/old_modulators.rs` | The migration to version 51: a moved LFO shape or step count |
-| `crates/sounder-model/src/project_file/old_jumps.rs` | The migrations to the versions 45 and 50 |
+| `crates/sounder-model/src/project.rs`, `project/` | The project. `project.rs`: the type, its parts, the revision. `ids.rs`, `track.rs`, `channel.rs`, `midi_routes.rs`: IDs, tracks, mixer channels with return tracks and sends, MIDI routes. `tracks.rs`, `groups.rs`, `routing.rs`, `scenes.rs`, `clips.rs`: the changes of each subject. `devices.rs`, `chains.rs`, `racks.rs`, `modulators.rs`, `lanes.rs`: devices, device lists, racks, modulators, automation lanes. `copies.rs`: new IDs for copies |
+| `crates/sounder-model/src/project_file.rs`, `project_file/` | The project file. `project_file.rs`: the format version, the list of the versions, the errors. `file_types.rs`: the types of the file. `write.rs`, `read.rs`: from the project to the text and back. `paths.rs`: the paths of the audio files |
+| `crates/sounder-model/src/project_file/migrate.rs`, `migrate/` | The changes of older files: the table `STEPS` and a file for each step (`version_<number>.rs`). `old_ranges.rs`, `old_jumps.rs`: the mark of a device that keeps its old ranges. `drum_params.rs`: the old parameter lists of the drum machine |
+| `crates/sounder-model/src/midi.rs`, `midi/` | MIDI data: notes (`note.rs`), clips (`clip.rs`), recorded events (`recording.rs`), instruments with samples and zones (`instrument.rs`) |
 | `crates/sounder-dsp/src/effects/time_shaper.rs`, `time_shaper/{curve,reader,tape,volume,drawing}.rs` | Time shaper: reads the last one or two bars along a position curve. The rules of the curves, the pattern in the song, the buffer, the volume curve, and the curves for the pictures |
 | `crates/sounder-dsp/src/effects/beat_repeat.rs`, `beat_repeat/plan.rs` | Beat repeat on the transport grid, and its repeats for the picture |
 | `crates/sounder-dsp/src/effects/grain_delay.rs`, `grain_delay/response.rs` | Grain delay with up to 8 grains (spray, pitch, reverse, spread), and the repeats for the pictures |

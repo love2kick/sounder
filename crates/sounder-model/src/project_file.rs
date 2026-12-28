@@ -12,7 +12,8 @@
 //! load and puts the audio into the clips.
 //!
 //! `version` is [`FORMAT_VERSION`]. A file of a newer version gives an error.
-//! A file of an older version goes through [`migrate`](fn@migrate) after the parse.
+//! A file of an older version goes through [`migrate`](fn@migrate) after the parse. Each step is
+//! in its own file: `migrate/version_<number>.rs`.
 //!
 //! Versions:
 //!
@@ -184,6 +185,7 @@
 //!     file has none.
 //! 56. Gate: each peak over the closing level starts the hold time again. A gate of an older file
 //!     keeps its old hold time, which adds up over the peaks (`old_ranges`).
+//! 57. Slot clips: the repeats on the grid of the line (`line`). A clip of an older file has none.
 
 use std::io;
 

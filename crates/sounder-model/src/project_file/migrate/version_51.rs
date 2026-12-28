@@ -1,8 +1,9 @@
 //! The migration to version 51 with the drawn shape of the LFO modulator and the 32 steps of the
 //! step modulator: a modulator whose shape or length something moves keeps its old range.
 
-use super::{ProjectFile, keep_old_ranges};
+use super::old_ranges::keep_old_ranges;
 use crate::device::DeviceKind;
+use crate::project_file::file_types::ProjectFile;
 
 /// Mark each LFO whose shape, and each step modulator whose length, a modulator, a MIDI controller
 /// or a key moves. They set a value as a part of its range, and both ranges are longer now. The

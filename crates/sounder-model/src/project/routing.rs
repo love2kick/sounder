@@ -1,7 +1,6 @@
 //! The connections between the tracks. They never make a cycle.
 
 use crate::device::DeviceId;
-use crate::midi::InstrumentModel;
 use crate::routing::Sidechain;
 
 use super::Project;
@@ -46,13 +45,8 @@ impl Project {
             .into_iter()
             .chain(track.midi_input.track)
             .chain(
-                std::iter::once(&track.devices)
-                    .chain(
-                        track
-                            .instrument
-                            .iter()
-                            .flat_map(InstrumentModel::device_lists),
-                    )
+                track
+                    .device_lists()
                     .flat_map(|list| crate::rack::sidechains(list))
                     .map(|s| s.track),
             );

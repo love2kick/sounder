@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sounder_core::time::TimeSignature;
 
 use crate::device::DeviceModel;
-use crate::midi::InstrumentModel;
 use crate::rack::all_device_ids;
 use crate::session::SceneModel;
 use crate::song::SongModel;
@@ -58,6 +57,23 @@ pub struct Project {
     pub transport: TransportValues,
     /// The number of the last change (see [`Project::revision`]).
     revision: u64,
+}
+
+/// The parts of a project, for example from a project file (see [`Project::from_parts`]).
+#[derive(Debug, Clone, Default)]
+pub struct ProjectParts {
+    /// The tracks in their order.
+    pub tracks: Vec<TrackModel>,
+    /// The original tracks of the frozen tracks.
+    pub frozen: Vec<TrackModel>,
+    /// The return tracks.
+    pub returns: Vec<ReturnModel>,
+    /// The scenes, from the top row.
+    pub scenes: Vec<SceneModel>,
+    /// The master channel.
+    pub master: ChannelModel,
+    /// The effect devices of the master channel.
+    pub master_devices: Vec<DeviceModel>,
 }
 
 /// The source of the project revisions. Each change takes a new number from
@@ -127,33 +143,21 @@ impl Project {
         }
     }
 
-    /// Make a project from its parts, for example from a project file.
+    /// Make a project from its parts.
     ///
     /// Each track gets one slot for each scene: missing slots are empty, extra
-    /// slots are removed. The next IDs come after the highest IDs in the parts.
-    pub fn from_parts(
-        tracks: Vec<TrackModel>,
-        returns: Vec<ReturnModel>,
-        scenes: Vec<SceneModel>,
-        master: ChannelModel,
-        master_devices: Vec<DeviceModel>,
-    ) -> Self {
-        Self::from_parts_with_frozen(tracks, Vec::new(), returns, scenes, master, master_devices)
-    }
-
-    /// Make a project from its parts and the originals of its frozen tracks.
-    ///
-    /// The same as [`Project::from_parts`], and the next IDs also come after
-    /// the IDs in the originals, so an unfreeze never gives two devices or
-    /// clips one ID.
-    pub fn from_parts_with_frozen(
-        mut tracks: Vec<TrackModel>,
-        mut frozen: Vec<TrackModel>,
-        mut returns: Vec<ReturnModel>,
-        scenes: Vec<SceneModel>,
-        master: ChannelModel,
-        mut master_devices: Vec<DeviceModel>,
-    ) -> Self {
+    /// slots are removed. The next IDs come after the highest IDs in the parts,
+    /// also in the originals of the frozen tracks: an unfreeze never gives two
+    /// devices or clips one ID.
+    pub fn from_parts(parts: ProjectParts) -> Self {
+        let ProjectParts {
+            mut tracks,
+            mut frozen,
+            mut returns,
+            scenes,
+            master,
+            mut master_devices,
+        } = parts;
         for track in tracks.iter_mut().chain(frozen.iter_mut()) {
             track.slots.resize(scenes.len(), None);
             track.sort_clips();
@@ -165,52 +169,50 @@ impl Project {
         mark_modulators(&mut master_devices, None);
         // An original without its frozen track has nothing to unfreeze.
         frozen.retain(|original| tracks.iter().any(|t| t.id == original.id));
-        let mut ids = Vec::new();
-        for list in tracks
-            .iter()
-            .chain(frozen.iter())
-            .flat_map(|t| {
-                std::iter::once(&t.devices)
-                    .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
-            })
-            .chain(returns.iter().map(|r| &r.devices))
-            .chain(std::iter::once(&master_devices))
-        {
-            all_device_ids(list, &mut ids);
-        }
-        // A plugin instrument in an instrument rack chain has an ID from the same counter.
-        ids.extend(
-            tracks
-                .iter()
-                .chain(frozen.iter())
-                .filter_map(|t| t.instrument.as_ref()?.rack.as_ref())
-                .flat_map(|rack| &rack.chains)
-                .filter_map(|chain| chain.instrument.as_ref()?.id),
-        );
-        let device_ids = ids.into_iter().map(|d| d.0);
-        let next = |ids: &mut dyn Iterator<Item = u32>| ids.max().map_or(1, |id| id + 1);
-        Self {
-            crossfader: 0.0,
-            song: SongModel::default(),
-            next_track: next(&mut tracks.iter().map(|t| t.id.0)),
-            next_return: next(&mut returns.iter().map(|r| r.id.0)),
-            next_device: next(&mut device_ids.into_iter()),
-            next_clip: next(
-                &mut tracks
-                    .iter()
-                    .chain(frozen.iter())
-                    .flat_map(|t| t.clips.iter().chain(t.takes.iter().flat_map(|l| &l.clips)))
-                    .map(|c| c.id.0),
-            ),
+        let mut project = Self {
             tracks,
             returns,
             scenes,
             master,
             master_devices,
             frozen,
-            transport: TransportValues::default(),
-            revision: next_revision(),
+            ..Self::new()
+        };
+        project.count_ids();
+        project
+    }
+
+    /// Set the next IDs after the highest IDs of the tracks, the return tracks, the
+    /// clips and the devices.
+    fn count_ids(&mut self) {
+        let next = |ids: &mut dyn Iterator<Item = u32>| ids.max().map_or(1, |id| id + 1);
+        let tracks = || self.tracks.iter().chain(&self.frozen);
+        let track_id = next(&mut self.tracks.iter().map(|t| t.id.0));
+        let return_id = next(&mut self.returns.iter().map(|r| r.id.0));
+        let takes = tracks().flat_map(|t| t.takes.iter().flat_map(|lane| &lane.clips));
+        let clips = tracks().flat_map(|t| &t.clips).chain(takes);
+        let clip_id = next(&mut clips.map(|c| c.id.0));
+
+        let mut ids = Vec::new();
+        let returns = self.returns.iter().map(|r| &r.devices);
+        for list in (tracks().flat_map(TrackModel::device_lists))
+            .chain(returns)
+            .chain([&self.master_devices])
+        {
+            all_device_ids(list, &mut ids);
         }
+        // A plugin instrument in an instrument rack chain has an ID from the same counter.
+        ids.extend(
+            tracks()
+                .filter_map(|t| t.instrument.as_ref()?.rack.as_ref())
+                .flat_map(|rack| rack.chain_instruments())
+                .filter_map(|instrument| instrument.id),
+        );
+        let device_id = next(&mut ids.into_iter().map(|id| id.0));
+        self.next_track = track_id;
+        self.next_return = return_id;
+        self.next_clip = clip_id;
+        self.next_device = device_id;
     }
 
     /// The crossfader position: -1 is side A, 1 is side B.

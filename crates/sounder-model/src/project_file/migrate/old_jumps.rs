@@ -1,25 +1,15 @@
 //! The migrations to the versions 45 and 50: a chorus, a phaser, an auto pan or a vocoder
 //! whose steps something moves keeps its jumps.
 
-use super::{ProjectFile, controlled_parameters, visit_file_devices};
+use super::old_ranges::controlled_parameters;
+use super::visit_file_devices;
 use crate::automation::{AutomationLane, AutomationTarget};
 use crate::device::{DeviceId, DeviceKind};
+use crate::project_file::file_types::ProjectFile;
 use crate::rack::{MacroTarget, RackModel};
 
 /// The parameters of a kind of device whose moves the new version plays in another way.
 pub(super) type Jumps = (DeviceKind, &'static [usize]);
-
-/// The steps that jumped before version 45: the mode of the chorus, the mode and the stages of
-/// the phaser, the shape of the auto pan.
-pub(super) const JUMPS_44: [Jumps; 3] = [
-    (DeviceKind::Chorus, &[0]),
-    (DeviceKind::Phaser, &[0, 6]),
-    (DeviceKind::AutoPan, &[1]),
-];
-
-/// The values that a vocoder before version 50 took in another way: the carrier and the number of
-/// bands jumped, and the lowest and the highest frequency moved the filters in each frame.
-pub(super) const JUMPS_49: [Jumps; 1] = [(DeviceKind::Vocoder, &[0, 1, 2, 3])];
 
 /// Mark each device of `jumps` whose value something moves: a new device fades, so the
 /// samples of the song would change.

@@ -1,51 +1,62 @@
 //! The changes of a file of an older format version.
+//!
+//! Each step has its own file with the name of the version that needs it. The table [`STEPS`]
+//! has their order.
 
-use sounder_core::warp::WarpMode;
-
-use crate::automation::AutomationTarget;
-use crate::clip::ClipParams;
-use crate::device::{DeviceId, DeviceKind, DeviceModel};
-use crate::mapping::LearnTarget;
-use crate::midi::InstrumentKind;
-use crate::project::MidiOutputRoute;
-use crate::rack::{all_device_ids, visit_devices_mut};
-
-use super::file_types::{ClipContentFile, ProjectFile, SlotContentFile};
+use super::file_types::ProjectFile;
 use super::{FORMAT_VERSION, ProjectFileError};
+use crate::device::DeviceModel;
+use crate::rack::visit_devices_mut;
 
+pub(super) mod drum_params;
 mod old_jumps;
-mod old_modulators;
+mod old_ranges;
+mod version_2;
+mod version_25;
+mod version_26;
+mod version_31;
+mod version_32;
+mod version_4;
+mod version_43;
+mod version_44;
+mod version_45;
+mod version_5;
+mod version_50;
+mod version_51;
+mod version_56;
+mod version_6;
+mod version_8;
 
-/// The frequency parameters of an EQ before version 32: the four bands.
-const EQ_FREQUENCIES_31: [usize; 4] = [0, 2, 5, 8];
+/// A step: a file of a version before the number gets the change.
+type Step = (u32, fn(&mut ProjectFile));
 
-/// The parameter of the curve of a saturator. Version 43 gives it more steps.
-const SATURATOR_CURVE: usize = 1;
-
-/// The parameter of the type of a filter and of an auto filter. Version 44 gives it more steps.
-const FILTER_TYPE: usize = 0;
-
-/// The drum machine pad parameter of the output in versions 1 to 5 (see `sounder_dsp::drums`).
-pub(super) const PAD_OUTPUT: usize = 17;
-
-/// The number of parameters of one drum machine pad before version 31.
-pub(super) const PAD_PARAMS: usize = 23;
-
-/// The number of drum machine parameters before version 26: the pads and the
-/// output volume. Then a mute and a solo for each pad follow.
-pub(super) const DRUM_PARAMS_25: usize = crate::midi::DRUM_PADS * PAD_PARAMS + 1;
-
-/// The number of drum machine parameters in the versions 26 to 30.
-pub(super) const DRUM_PARAMS_30: usize = DRUM_PARAMS_25 + 2 * crate::midi::DRUM_PADS;
-
-/// The defaults of the pad parameters of version 31: the end of the sample,
-/// the amount in semitones and the time in seconds of the pitch envelope.
-const NEW_PAD_DEFAULTS_31: [f32; 3] = [1.0, 0.0, 0.1];
+/// The steps in the order in which they run. A step sees the version of the file as it was read.
+///
+/// The order is not the order of the numbers: 8 runs before 6. The pad chains of version 6 must
+/// be there before the marks of the devices (32 and later), and 26 fills the values of a drum
+/// machine before 31.
+const STEPS: [Step; 15] = [
+    (2, version_2::mark_midi_tracks),
+    (4, version_4::midi_out_to_route),
+    (5, version_5::sample_to_list),
+    (8, version_8::set_clip_defaults),
+    (6, version_6::pad_outputs_to_chains),
+    (25, version_25::disarm_midi_tracks),
+    (26, version_26::add_pad_mutes),
+    (31, version_31::add_pad_envelopes),
+    (32, version_32::keep_eq_ranges),
+    (43, version_43::keep_saturator_curves),
+    (44, version_44::keep_filter_types),
+    (45, version_45::keep_effect_jumps),
+    (50, version_50::keep_vocoder_jumps),
+    (51, version_51::keep_old_lists),
+    (56, version_56::keep_gate_hold),
+];
 
 /// Change a file of an older format version to the current version.
 ///
-/// Each step changes one version to the next. The new fields have serde
-/// defaults, so a step only sets values that depend on other fields.
+/// The new fields have serde defaults, so a step only sets values that depend
+/// on other fields.
 ///
 /// # Errors
 ///
@@ -57,128 +68,13 @@ pub fn migrate(file: &mut ProjectFile) -> Result<(), ProjectFileError> {
             supported: FORMAT_VERSION,
         });
     }
-    if file.version == 1 {
-        for track in &mut file.tracks {
-            track.midi = track.instrument.is_some();
+    for (version, change) in STEPS {
+        if file.version < version {
+            change(file);
         }
-    }
-    if file.version < 4 {
-        for track in &mut file.tracks {
-            if std::mem::take(&mut track.midi_out) {
-                track.midi_output = Some(MidiOutputRoute::default());
-            }
-        }
-    }
-    if file.version < 5 {
-        for instrument in file.tracks.iter_mut().filter_map(|t| t.instrument.as_mut()) {
-            if let Some(sample) = instrument.sample.take() {
-                instrument.samples = vec![Some(sample)];
-            }
-        }
-    }
-    if file.version < 8 {
-        set_version_8_defaults(file);
-    }
-    if file.version < 6 {
-        pad_outputs_to_chains(file);
-    }
-    if file.version < 25 {
-        // Before phase 130 the selection of a MIDI track armed it: the arm of
-        // such a file is not a wish of the user. An audio track has its arm
-        // only from its button.
-        for track in file.tracks.iter_mut().filter(|t| t.midi) {
-            track.armed = false;
-        }
-    }
-    if file.version < 26 {
-        // An automation lane needs the value of its parameter when it stops.
-        // The frozen tracks keep their originals.
-        for instrument in file
-            .tracks
-            .iter_mut()
-            .chain(&mut file.frozen)
-            .filter_map(|t| t.instrument.as_mut())
-            .filter(|i| i.kind == InstrumentKind::Drums && i.params.len() == DRUM_PARAMS_25)
-        {
-            let mutes = 2 * crate::midi::DRUM_PADS;
-            instrument.params.resize(DRUM_PARAMS_25 + mutes, 0.0);
-        }
-    }
-    if file.version < 31 {
-        // As in version 26: a lane needs the value of its parameter.
-        for instrument in file
-            .tracks
-            .iter_mut()
-            .chain(&mut file.frozen)
-            .filter_map(|t| t.instrument.as_mut())
-            .filter(|i| i.kind == InstrumentKind::Drums && i.params.len() == DRUM_PARAMS_30)
-        {
-            for _ in 0..crate::midi::DRUM_PADS {
-                instrument.params.extend(NEW_PAD_DEFAULTS_31);
-            }
-        }
-    }
-    if file.version < 32 {
-        keep_old_ranges(file, DeviceKind::Eq, &EQ_FREQUENCIES_31);
-    }
-    if file.version < 43 {
-        keep_old_ranges(file, DeviceKind::Saturator, &[SATURATOR_CURVE]);
-    }
-    if file.version < 44 {
-        keep_old_ranges(file, DeviceKind::Filter, &[FILTER_TYPE]);
-        keep_old_ranges(file, DeviceKind::AutoFilter, &[FILTER_TYPE]);
-    }
-    if file.version < 45 {
-        old_jumps::keep_old_jumps(file, &old_jumps::JUMPS_44);
-    }
-    if file.version < 50 {
-        old_jumps::keep_old_jumps(file, &old_jumps::JUMPS_49);
-    }
-    if file.version < 51 {
-        old_modulators::keep_old_lists(file);
-    }
-    if file.version < 56 {
-        visit_file_devices(file, &mut |device| {
-            device.old_ranges |= device.kind == DeviceKind::Gate;
-        });
     }
     file.version = FORMAT_VERSION;
     Ok(())
-}
-
-/// Keep the old parameter ranges of each device of a `kind` if a modulator, a
-/// MIDI controller or a mapped computer key moves one of the parameters
-/// `indices`. All move a value as a part of its range, so the wider range of the
-/// new version would change the sound.
-fn keep_old_ranges(file: &mut ProjectFile, kind: DeviceKind, indices: &[usize]) {
-    let mut moved = controlled_parameters(file);
-    moved.retain(|(_, index)| indices.contains(index));
-    visit_file_devices(file, &mut |device| {
-        if device.kind == kind {
-            device.old_ranges = moved.iter().any(|(id, _)| *id == device.id);
-        }
-    });
-}
-
-/// Give the device parameters that a modulator, a MIDI controller or a mapped
-/// computer key moves.
-fn controlled_parameters(file: &mut ProjectFile) -> Vec<(DeviceId, usize)> {
-    let mut moved = Vec::new();
-    let controllers = file.midi_map.iter().map(|mapping| mapping.target);
-    let keys = file.key_map.iter().map(|mapping| mapping.target);
-    for target in controllers.chain(keys) {
-        if let LearnTarget::Device(id, index) = target {
-            moved.push((id, index));
-        }
-    }
-    visit_file_devices(file, &mut |device| {
-        for route in &device.modulation {
-            if let AutomationTarget::Device(id, index) = route.target {
-                moved.push((id, index));
-            }
-        }
-    });
-    moved
 }
 
 /// Call `visit` for each device of a file: in the tracks, the frozen tracks,
@@ -201,67 +97,18 @@ pub(super) fn visit_file_devices(file: &mut ProjectFile, visit: &mut impl FnMut(
     visit_devices_mut(&mut file.master_devices, visit);
 }
 
-/// Give the audio clips of a file before version 8 the default seam fade and
-/// the warp mode Tones, the only warp mode before version 8.
-fn set_version_8_defaults(file: &mut ProjectFile) {
-    for track in &mut file.tracks {
-        for clip in &mut track.clips {
-            if let ClipContentFile::Audio {
-                audio, warp_mode, ..
-            } = &mut clip.content
-            {
-                audio.params.seam_fade = ClipParams::default_fade(audio.sample_rate as f32);
-                *warp_mode = WarpMode::Tones;
-            }
-        }
-        for slot in track.slots.iter_mut().flatten() {
-            if let SlotContentFile::Audio(audio) = &mut slot.content {
-                audio.params.seam_fade = ClipParams::default_fade(audio.sample_rate as f32);
-            }
-        }
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Change the pad outputs to return tracks (version 5) to pad chains.
-///
-/// A pad that played to return track N gets a copy of the devices of that
-/// return track as its pad chain, with new device IDs. Its output becomes
-/// the pad chain (value 1).
-fn pad_outputs_to_chains(file: &mut ProjectFile) {
-    let mut ids = Vec::new();
-    for list in file
-        .tracks
-        .iter()
-        .flat_map(|t| &t.devices)
-        .chain(file.returns.iter().flat_map(|r| &r.devices))
-        .chain(&file.master_devices)
-    {
-        all_device_ids(std::slice::from_ref(list), &mut ids);
-    }
-    let mut next = ids.iter().map(|id| id.0).max().unwrap_or(0) + 1;
-    let returns: Vec<Vec<DeviceModel>> = file.returns.iter().map(|r| r.devices.clone()).collect();
-    for instrument in file.tracks.iter_mut().filter_map(|t| t.instrument.as_mut()) {
-        if instrument.kind != InstrumentKind::Drums {
-            continue;
-        }
-        for pad in 0..crate::midi::DRUM_PADS {
-            let Some(value) = instrument.params.get_mut(pad * PAD_PARAMS + PAD_OUTPUT) else {
-                continue;
-            };
-            let output = value.round() as usize;
-            if output == 0 {
-                continue;
-            }
-            *value = 1.0;
-            let mut chain = returns.get(output - 1).cloned().unwrap_or_default();
-            visit_devices_mut(&mut chain, &mut |device| {
-                device.id = crate::device::DeviceId(next);
-                next += 1;
-            });
-            if instrument.pad_chains.len() <= pad {
-                instrument.pad_chains.resize_with(pad + 1, Vec::new);
-            }
-            instrument.pad_chains[pad] = chain;
-        }
+    /// A new step goes to its place in the table. The old steps keep their order.
+    #[test]
+    fn the_steps_keep_their_order() {
+        let versions = STEPS.map(|(version, _)| version);
+        assert_eq!(
+            versions,
+            [2, 4, 5, 8, 6, 25, 26, 31, 32, 43, 44, 45, 50, 51, 56]
+        );
+        assert!(versions.iter().all(|version| *version <= FORMAT_VERSION));
     }
 }

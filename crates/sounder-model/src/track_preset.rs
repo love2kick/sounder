@@ -9,7 +9,7 @@
 //! names.
 
 use crate::device::{DeviceId, DeviceModel};
-use crate::project::{ChannelModel, Project, ReturnModel, TrackId, TrackModel};
+use crate::project::{ChannelModel, Project, ProjectParts, ReturnModel, TrackId, TrackModel};
 use crate::rack::visit_devices_mut;
 use crate::routing::{Sidechain, TrackRouting};
 
@@ -109,14 +109,11 @@ impl Project {
             })
             .collect();
         let tracks = std::iter::once(track).chain(names).collect();
-        Some(Project::from_parts_with_frozen(
+        Some(Project::from_parts(ProjectParts {
             tracks,
-            Vec::new(),
             returns,
-            Vec::new(),
-            ChannelModel::default(),
-            Vec::new(),
-        ))
+            ..ProjectParts::default()
+        }))
     }
 
     /// Add the track of the preset `preset` at `index` with new IDs, in `group`

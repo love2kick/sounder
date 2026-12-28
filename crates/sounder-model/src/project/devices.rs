@@ -35,7 +35,22 @@ impl Project {
 
     /// All device lists with their channels: the chains of the channels, and
     /// the rack chains and the pad chains of the track instruments. The lists
-    /// in rack devices are not in it: see [`crate::rack::find_list_mut`].
+    /// in rack devices are not in it: see [`crate::rack::find_device`].
+    fn chains(&self) -> impl Iterator<Item = (ChannelTarget, &Vec<DeviceModel>)> {
+        let tracks = self.tracks.iter().flat_map(|t| {
+            let target = ChannelTarget::Track(t.id);
+            t.device_lists().map(move |list| (target, list))
+        });
+        let returns = self
+            .returns
+            .iter()
+            .map(|r| (ChannelTarget::Return(r.id), &r.devices));
+        tracks
+            .chain(returns)
+            .chain([(ChannelTarget::Master, &self.master_devices)])
+    }
+
+    /// The lists of [`Self::chains`], for a change (see [`crate::rack::find_list_mut`]).
     pub(super) fn chains_mut(
         &mut self,
     ) -> impl Iterator<Item = (ChannelTarget, &mut Vec<DeviceModel>)> {
@@ -76,20 +91,9 @@ impl Project {
     /// Give the IDs of all plugin devices, also in rack chains and pad chains.
     pub fn plugin_device_ids(&self) -> Vec<DeviceId> {
         let mut ids = Vec::new();
-        for track in &self.tracks {
-            plugin_device_ids(&track.devices, &mut ids);
-            for list in track
-                .instrument
-                .iter()
-                .flat_map(InstrumentModel::device_lists)
-            {
-                plugin_device_ids(list, &mut ids);
-            }
+        for (_, list) in self.chains() {
+            plugin_device_ids(list, &mut ids);
         }
-        for ret in &self.returns {
-            plugin_device_ids(&ret.devices, &mut ids);
-        }
-        plugin_device_ids(&self.master_devices, &mut ids);
         ids
     }
 
@@ -120,18 +124,9 @@ impl Project {
         }
         let chain = self.devices_mut(target)?;
         let device = DeviceModel {
-            old_ranges: false,
-            modulation: Vec::new(),
-            modulator: None,
-            sidechain: None,
-            id,
-            kind,
-            params,
-            bypass: false,
             plugin,
             rack: kind.is_rack().then(Box::default),
-            impulse: None,
-            patch: None,
+            ..new_device(id, kind, params)
         };
         let position = if kind.is_midi() {
             midi_effect_count(chain)
@@ -193,26 +188,13 @@ impl Project {
 
     /// The device with the ID `id`, also a device in a rack chain or a pad chain.
     pub fn device(&self, id: DeviceId) -> Option<&DeviceModel> {
-        let tracks = self.tracks.iter().flat_map(|t| {
-            std::iter::once(&t.devices)
-                .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
-        });
-        tracks
-            .chain(self.returns.iter().map(|r| &r.devices))
-            .chain(std::iter::once(&self.master_devices))
-            .find_map(|list| find_device(list, id))
+        self.chains().find_map(|(_, list)| find_device(list, id))
     }
 
     /// Give the impulse files of all convolution reverbs, also in rack chains and pad chains.
     pub fn impulse_files(&self) -> Vec<PathBuf> {
-        let tracks = self.tracks.iter().flat_map(|t| {
-            std::iter::once(&t.devices)
-                .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
-        });
-        tracks
-            .chain(self.returns.iter().map(|r| &r.devices))
-            .chain(std::iter::once(&self.master_devices))
-            .flat_map(|list| crate::rack::impulse_files(list))
+        self.chains()
+            .flat_map(|(_, list)| crate::rack::impulse_files(list))
             .collect()
     }
 
@@ -226,21 +208,7 @@ impl Project {
     /// Give the channel of a device, also of a device in a rack chain or a pad
     /// chain, and of a Sounder Patch that is the instrument of a rack chain.
     pub fn device_channel(&self, id: DeviceId) -> Option<ChannelTarget> {
-        let tracks = self.tracks.iter().flat_map(|t| {
-            std::iter::once(&t.devices)
-                .chain(t.instrument.iter().flat_map(InstrumentModel::device_lists))
-                .map(|list| (ChannelTarget::Track(t.id), list))
-        });
-        tracks
-            .chain(
-                self.returns
-                    .iter()
-                    .map(|r| (ChannelTarget::Return(r.id), &r.devices)),
-            )
-            .chain(std::iter::once((
-                ChannelTarget::Master,
-                &self.master_devices,
-            )))
+        self.chains()
             .find_map(|(target, list)| find_device(list, id).map(|_| target))
             .or_else(|| self.chain_patch_track(id).map(ChannelTarget::Track))
     }
@@ -310,6 +278,24 @@ impl Project {
             chain.insert(position, device);
             true
         })
+    }
+}
+
+/// Give a device with the values `params` and nothing else.
+pub(super) fn new_device(id: DeviceId, kind: DeviceKind, params: Vec<f32>) -> DeviceModel {
+    DeviceModel {
+        old_ranges: false,
+        modulation: Vec::new(),
+        modulator: None,
+        sidechain: None,
+        id,
+        kind,
+        params,
+        bypass: false,
+        plugin: None,
+        rack: None,
+        impulse: None,
+        patch: None,
     }
 }
 

@@ -10,13 +10,14 @@ use crate::clip::{ClipModel, ClipSource};
 use crate::mapping::{KeyMapping, MidiMapping};
 use crate::midi::{InstrumentModel, SamplerSample};
 use crate::notes::{LastEdits, MAX_LAST_EDITS, ProjectNote, checked_notes};
-use crate::project::{Project, TrackId, TrackModel};
+use crate::project::{Project, ProjectParts, TrackId, TrackModel, clamp_track_height};
 use crate::session::{SlotClip, SlotModel};
 use crate::takes::TakeLane;
 use crate::timeline::{AudioTimelineClip, TimelineClip, TimelineContent};
 
 use super::file_types::{
-    AudioRef, ClipContentFile, ClipFile, ProjectFile, SlotContentFile, TransportFile,
+    AudioRef, ClipContentFile, ClipFile, InstrumentFile, ProjectFile, SlotContentFile, SlotFile,
+    TrackFile, TransportFile,
 };
 use super::migrate::migrate;
 use super::paths::{plugin_paths, rack_paths, resolve_path};
@@ -88,187 +89,31 @@ impl ProjectFile {
     /// The audio clips and the sampler samples get placeholder audio. The
     /// result lists the files to import.
     pub fn into_project(self, base: Option<&Path>) -> LoadedProject {
-        let mut files: Vec<PathBuf> = Vec::new();
-        let mut samples = Vec::new();
-        let mut audio_clip = |audio: AudioRef| {
-            let file = resolve_path(&audio.file, base);
-            if !files.contains(&file) {
-                files.push(file.clone());
-            }
-            let clip = ClipModel {
-                source: ClipSource::placeholder(audio.sample_rate),
-                sample_rate: audio.sample_rate,
-                params: audio.params,
-            };
-            (file, clip)
+        let mut reader = Reader {
+            base,
+            files: Vec::new(),
+            samples: Vec::new(),
         };
-        let track_count = self.tracks.len();
-        let mut tracks: Vec<TrackModel> = self
-            .tracks
-            .into_iter()
-            .chain(self.frozen)
-            .map(|track| {
-                let mut clip_model = |clip: ClipFile| {
-                    let (file, content) = match clip.content {
-                        ClipContentFile::Midi(midi) => (None, TimelineContent::Midi(midi)),
-                        ClipContentFile::Audio {
-                            audio,
-                            warp,
-                            warp_mode,
-                            markers,
-                            transpose,
-                        } => {
-                            let (file, model) = audio_clip(audio);
-                            let content = TimelineContent::Audio(AudioTimelineClip {
-                                warp,
-                                warp_mode,
-                                markers,
-                                transpose,
-                                ..AudioTimelineClip::new(model)
-                            });
-                            (Some(file), content)
-                        }
-                    };
-                    TimelineClip {
-                        id: clip.id,
-                        name: clip.name,
-                        file,
-                        content,
-                        color: clip.color,
-                        envelopes: clip.envelopes,
-                    }
-                };
-                let clips = track.clips.into_iter().map(&mut clip_model).collect();
-                let takes = track
-                    .takes
-                    .into_iter()
-                    .map(|lane| TakeLane {
-                        name: lane.name,
-                        clips: lane.clips.into_iter().map(&mut clip_model).collect(),
-                    })
-                    .collect();
-                let slots = track
-                    .slots
-                    .into_iter()
-                    .map(|slot| {
-                        slot.map(|slot| {
-                            let (file, clip) = match slot.content {
-                                SlotContentFile::Midi(clip) => {
-                                    (None, SlotClip::Midi(Arc::new(clip)))
-                                }
-                                SlotContentFile::Audio(audio) => {
-                                    let (file, model) = audio_clip(audio);
-                                    let audio = AudioTimelineClip {
-                                        warp: slot.warp,
-                                        warp_mode: slot.warp_mode,
-                                        markers: slot.markers,
-                                        transpose: slot.transpose,
-                                        ..AudioTimelineClip::new(model)
-                                    };
-                                    (Some(file), SlotClip::Audio(audio))
-                                }
-                            };
-                            SlotModel {
-                                name: slot.name,
-                                file,
-                                clip,
-                                mode: slot.mode,
-                                envelopes: slot.envelopes,
-                                launch: slot.launch,
-                                line: slot.line,
-                                color: slot.color,
-                            }
-                        })
-                    })
-                    .collect();
-                let instrument = track.instrument.map(|instrument| {
-                    let warps = &instrument.sample_warps;
-                    let samples_of_track = instrument
-                        .samples
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, file)| {
-                            file.map(|file| {
-                                let file = resolve_path(&file, base);
-                                samples.push((track.id, index, file.clone()));
-                                SamplerSample {
-                                    warp: warps.get(index).copied().flatten(),
-                                    ..SamplerSample::new(
-                                        Arc::new(AudioBuffer::new(PLACEHOLDER_RATE, Vec::new())),
-                                        Some(file),
-                                    )
-                                }
-                            })
-                        })
-                        .collect();
-                    InstrumentModel {
-                        kind: instrument.kind,
-                        params: instrument.params,
-                        samples: samples_of_track,
-                        plugin: plugin_paths(instrument.plugin, |f| resolve_path(f, base)),
-                        rack: rack_paths(instrument.rack, |f| resolve_path(f, base)).map(
-                            |mut rack| {
-                                rack.normalize_patches();
-                                rack
-                            },
-                        ),
-                        pad_chains: instrument.pad_chains,
-                        zones: instrument.zones,
-                        mods: instrument.mods.normalized(),
-                        waves: instrument.waves.normalized(),
-                        route: instrument.route.normalized(),
-                        patch: instrument.patch.map(|p| Box::new(p.normalized())),
-                        compare: (instrument.compare)
-                            .map(|c| c.with_paths(|f| resolve_path(f, base))),
-                    }
-                });
-                TrackModel {
-                    id: track.id,
-                    name: track.name,
-                    color: track.color,
-                    clips,
-                    midi: track.midi,
-                    instrument,
-                    armed: track.armed,
-                    midi_input: track.midi_input,
-                    monitor: track.monitor,
-                    midi_output: track.midi_output,
-                    slots,
-                    channel: track.channel,
-                    sends: track.sends,
-                    devices: track.devices,
-                    automation: track.automation,
-                    routing: track.routing,
-                    takes,
-                    height: track.height.and_then(crate::project::clamp_track_height),
-                    lanes_folded: track.lanes_folded,
-                }
-            })
-            .collect();
+        let mut tracks = reader.tracks(self.tracks);
+        // The samples of the originals load at an unfreeze: the frozen track with the
+        // same ID has no sampler.
+        let sample_count = reader.samples.len();
+        let mut frozen = reader.tracks(self.frozen);
+        reader.samples.truncate(sample_count);
         // Each table of the file loads on its own: equal tables share one copy.
         sounder_core::wave::share_tables(
-            tracks
-                .iter_mut()
+            (tracks.iter_mut().chain(&mut frozen))
                 .filter_map(|t| t.instrument.as_mut())
                 .map(|i| &mut i.waves),
         );
-        let frozen = tracks.split_off(track_count);
-        // The originals were mapped last. Their samples load at an unfreeze:
-        // the frozen track with the same ID has no sampler.
-        let frozen_samples: usize = frozen
-            .iter()
-            .filter_map(|t| t.instrument.as_ref())
-            .map(|i| i.samples.iter().flatten().count())
-            .sum();
-        samples.truncate(samples.len() - frozen_samples);
-        let mut project = Project::from_parts_with_frozen(
+        let mut project = Project::from_parts(ProjectParts {
             tracks,
             frozen,
-            self.returns,
-            self.scenes,
-            self.master,
-            self.master_devices,
-        );
+            returns: self.returns,
+            scenes: self.scenes,
+            master: self.master,
+            master_devices: self.master_devices,
+        });
         project.set_crossfader(self.crossfader);
         let song = project.song_mut();
         song.locators = self.locators;
@@ -290,12 +135,173 @@ impl ProjectFile {
         LoadedProject {
             project,
             transport: self.transport,
-            files,
-            samples,
+            files: reader.files,
+            samples: reader.samples,
             midi_map: self.midi_map,
             key_map: self.key_map,
             notes,
             last_edits,
+        }
+    }
+}
+
+/// Makes the tracks of a project from the file data, and collects the files to import.
+struct Reader<'a> {
+    /// The project folder.
+    base: Option<&'a Path>,
+    /// See [`LoadedProject::files`].
+    files: Vec<PathBuf>,
+    /// See [`LoadedProject::samples`].
+    samples: Vec<(TrackId, usize, PathBuf)>,
+}
+
+impl Reader<'_> {
+    fn tracks(&mut self, tracks: Vec<TrackFile>) -> Vec<TrackModel> {
+        tracks.into_iter().map(|track| self.track(track)).collect()
+    }
+
+    fn track(&mut self, track: TrackFile) -> TrackModel {
+        let clips = self.clips(track.clips);
+        let takes = track.takes.into_iter().map(|lane| TakeLane {
+            name: lane.name,
+            clips: self.clips(lane.clips),
+        });
+        let takes = takes.collect();
+        let slots = track.slots.into_iter();
+        let slots = slots.map(|slot| Some(self.slot(slot?))).collect();
+        let instrument = track.instrument.map(|i| self.instrument(i, track.id));
+        TrackModel {
+            id: track.id,
+            name: track.name,
+            color: track.color,
+            clips,
+            midi: track.midi,
+            instrument,
+            armed: track.armed,
+            midi_input: track.midi_input,
+            monitor: track.monitor,
+            midi_output: track.midi_output,
+            slots,
+            channel: track.channel,
+            sends: track.sends,
+            devices: track.devices,
+            automation: track.automation,
+            routing: track.routing,
+            takes,
+            height: track.height.and_then(clamp_track_height),
+            lanes_folded: track.lanes_folded,
+        }
+    }
+
+    fn clips(&mut self, clips: Vec<ClipFile>) -> Vec<TimelineClip> {
+        clips.into_iter().map(|clip| self.clip(clip)).collect()
+    }
+
+    fn clip(&mut self, clip: ClipFile) -> TimelineClip {
+        let (file, content) = match clip.content {
+            ClipContentFile::Midi(midi) => (None, TimelineContent::Midi(midi)),
+            ClipContentFile::Audio {
+                audio,
+                warp,
+                warp_mode,
+                markers,
+                transpose,
+            } => {
+                let (file, model) = self.audio(audio);
+                let content = TimelineContent::Audio(AudioTimelineClip {
+                    warp,
+                    warp_mode,
+                    markers,
+                    transpose,
+                    ..AudioTimelineClip::new(model)
+                });
+                (Some(file), content)
+            }
+        };
+        TimelineClip {
+            id: clip.id,
+            name: clip.name,
+            file,
+            content,
+            color: clip.color,
+            envelopes: clip.envelopes,
+        }
+    }
+
+    fn slot(&mut self, slot: SlotFile) -> SlotModel {
+        let (file, clip) = match slot.content {
+            SlotContentFile::Midi(clip) => (None, SlotClip::Midi(Arc::new(clip))),
+            SlotContentFile::Audio(audio) => {
+                let (file, model) = self.audio(audio);
+                let audio = AudioTimelineClip {
+                    warp: slot.warp,
+                    warp_mode: slot.warp_mode,
+                    markers: slot.markers,
+                    transpose: slot.transpose,
+                    ..AudioTimelineClip::new(model)
+                };
+                (Some(file), SlotClip::Audio(audio))
+            }
+        };
+        SlotModel {
+            name: slot.name,
+            file,
+            clip,
+            mode: slot.mode,
+            envelopes: slot.envelopes,
+            launch: slot.launch,
+            line: slot.line,
+            color: slot.color,
+        }
+    }
+
+    /// Give the source file and a clip with placeholder audio.
+    fn audio(&mut self, audio: AudioRef) -> (PathBuf, ClipModel) {
+        let file = resolve_path(&audio.file, self.base);
+        if !self.files.contains(&file) {
+            self.files.push(file.clone());
+        }
+        let clip = ClipModel {
+            source: ClipSource::placeholder(audio.sample_rate),
+            sample_rate: audio.sample_rate,
+            params: audio.params,
+        };
+        (file, clip)
+    }
+
+    /// Give the instrument of `track`. Its samples have placeholder audio.
+    fn instrument(&mut self, instrument: InstrumentFile, track: TrackId) -> InstrumentModel {
+        let base = self.base;
+        let path = |file: &Path| resolve_path(file, base);
+        let mut samples = Vec::with_capacity(instrument.samples.len());
+        for (index, file) in instrument.samples.into_iter().enumerate() {
+            samples.push(file.map(|file| {
+                let file = path(&file);
+                self.samples.push((track, index, file.clone()));
+                let audio = Arc::new(AudioBuffer::new(PLACEHOLDER_RATE, Vec::new()));
+                SamplerSample {
+                    warp: instrument.sample_warps.get(index).copied().flatten(),
+                    ..SamplerSample::new(audio, Some(file))
+                }
+            }));
+        }
+        let mut rack = rack_paths(instrument.rack, path);
+        if let Some(rack) = &mut rack {
+            rack.normalize_patches();
+        }
+        InstrumentModel {
+            kind: instrument.kind,
+            params: instrument.params,
+            samples,
+            plugin: plugin_paths(instrument.plugin, path),
+            rack,
+            pad_chains: instrument.pad_chains,
+            zones: instrument.zones,
+            mods: instrument.mods.normalized(),
+            waves: instrument.waves.normalized(),
+            route: instrument.route.normalized(),
+            patch: instrument.patch.map(|p| Box::new(p.normalized())),
+            compare: instrument.compare.map(|c| c.with_paths(path)),
         }
     }
 }

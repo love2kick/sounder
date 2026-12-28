@@ -27,7 +27,7 @@ The root crate `sounder` is the program. The library crates are in `crates/`.
 | Crate | Role |
 |-------|------|
 | `sounder-core` | Shared types: time, tempo map, sample buffers, IDs, errors, wavetable makers (`wavedit`). |
-| `sounder-model` | Project model and project file (RON): tracks, clips, devices, automation, racks, routing, note transforms and generators. `FORMAT_VERSION` and `migrate` are in `src/project_file.rs`. |
+| `sounder-model` | Project model and project file (RON): tracks, clips, devices, automation, racks, routing, note transforms and generators. `FORMAT_VERSION` is in `src/project_file.rs`, the migration steps are in `src/project_file/migrate/`. |
 | `sounder-engine` | Real-time engine: render graph, transport, playback, mixer, racks, routing, worker pool, offline render. |
 | `sounder-dsp` | Built-in devices: synths, sampler, drum machine, effects, filters, wavetables, analysis (loudness, onsets, pitch). |
 | `sounder-modkit` | Mod kit: the modulation system of the Sounder synths. |
@@ -177,9 +177,12 @@ and no logic can stay, with its reason. Run them alone with
   an error. Files of all older versions open.
 - A change of the saved data needs a new format version:
   1. Increase `FORMAT_VERSION`.
-  2. Give the new fields a `serde` default, or change old files in `migrate`.
+  2. Give the new fields a `serde` default. If an old file needs a change, add
+     a step: the file `project_file/migrate/version_<number>.rs` and a line at the
+     end of the table `STEPS` in `migrate.rs`. Do not change the order of the old steps.
   3. Add a test that loads a file of the old version and checks the default
      (for example `track_heights_round_trip_and_version_21_files_have_the_default`).
+     It goes into `project_file/tests/version_<number>.rs`.
   4. Add a migration note to "Project files" in
      [docs/architecture.md](docs/architecture.md#project-files): what the
      version adds, what an old file gets, and "A version N-1 build cannot open
