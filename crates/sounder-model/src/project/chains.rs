@@ -74,7 +74,7 @@ impl Project {
     }
 
     /// The device list of a chain, for a change.
-    pub fn chain_mut(&mut self, chain: ChainRef) -> Option<&mut Vec<DeviceModel>> {
+    fn chain_mut(&mut self, chain: ChainRef) -> Option<&mut Vec<DeviceModel>> {
         self.touch();
         match chain {
             ChainRef::Channel(target) => self.devices_mut(target),

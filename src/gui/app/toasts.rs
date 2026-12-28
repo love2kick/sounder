@@ -280,7 +280,9 @@ impl Toasts {
         self.shown.as_ref()
     }
 
-    /// Give the toast that shows, and end it.
+    /// Give the toast that shows, and end it. Only the tests of the plugin windows use it:
+    /// it has the conditions of their modules.
+    #[cfg(any(target_os = "linux", windows))]
     pub(in crate::gui) fn take(&mut self) -> Option<Toast> {
         self.shown.take()
     }

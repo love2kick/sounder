@@ -100,6 +100,15 @@ struct Panel<'a> {
     places: &'static Places,
 }
 
+/// A line of the history on the screen.
+struct ShownLine<'a> {
+    line: &'a Line,
+    /// The middle of its handle from the left of the window.
+    x: f32,
+    /// Its level in dB.
+    db: f32,
+}
+
 impl Panel<'_> {
     fn kind(&self) -> DeviceKind {
         self.parts.device.kind
@@ -228,34 +237,59 @@ impl Panel<'_> {
         response.context_menu(|ui| self.menu(ui, actions));
         response.hint(self.places.hint);
         let left = axes.rect.left() + GRIP.x / 2.0;
-        self.line_handle(ui, &axes, left, level, line, actions, |db| db);
+        self.line_handle(
+            ui,
+            &axes,
+            &ShownLine {
+                line,
+                x: left,
+                db: level,
+            },
+            actions,
+            |db| db,
+        );
         if is_gate {
             let next = left + GRIP.x + 4.0;
             let line = &places::CLOSING;
-            self.line_handle(ui, &axes, next, closing, line, actions, |db| level - db);
+            self.line_handle(
+                ui,
+                &axes,
+                &ShownLine {
+                    line,
+                    x: next,
+                    db: closing,
+                },
+                actions,
+                |db| level - db,
+            );
             let (right, line) = (axes.rect.right() - GRIP.x / 2.0, &places::RANGE);
             let range = self.parts.values[gate::RANGE];
-            self.line_handle(ui, &axes, right, range, line, actions, |db| db);
+            self.line_handle(
+                ui,
+                &axes,
+                &ShownLine {
+                    line,
+                    x: right,
+                    db: range,
+                },
+                actions,
+                |db| db,
+            );
         }
     }
 
-    /// Show the handle of a line of the history at the level `db`. `value`
+    /// Show the handle of a line of the history. `value`
     /// gives the new value of its parameter for a level in dB.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one handle needs its place, its parameter and its value"
-    )]
     fn line_handle(
         &self,
         ui: &Ui,
         axes: &TimeAxes,
-        x: f32,
-        db: f32,
-        line: &Line,
+        shown: &ShownLine,
         actions: &mut Vec<Action>,
         value: impl Fn(f32) -> f32,
     ) {
-        let at = pos2(x, axes.y(db));
+        let line = shown.line;
+        let at = pos2(shown.x, axes.y(shown.db));
         let spot = Spot {
             name: line.name,
             text: line.text,

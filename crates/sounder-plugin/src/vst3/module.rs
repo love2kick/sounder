@@ -179,7 +179,7 @@ const TEXT_ORDER: [usize; 16] = if cfg!(windows) {
 };
 
 /// Give the class ID as 32 hexadecimal digits, as in `.vstpreset` files.
-pub(crate) fn cid_text(cid: &TUID) -> String {
+fn cid_text(cid: &TUID) -> String {
     TEXT_ORDER
         .iter()
         .map(|index| format!("{:02X}", cid[*index] as u8))

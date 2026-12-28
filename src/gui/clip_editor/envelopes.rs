@@ -10,7 +10,7 @@ use super::note_paint::play_line;
 use super::snap::snap_tick;
 use crate::controller::{ClipRef, Controller, TargetInfo};
 use crate::gui::actions::{Action, AutomationAction, ShowAction};
-use crate::gui::envelope::{self, LaneEdit, LaneState};
+use crate::gui::envelope::{self, LaneEdit, LaneState, LaneView};
 use crate::gui::info::Hint;
 
 /// The height of the clip envelope editor in points.
@@ -199,16 +199,8 @@ fn envelope_lane(
     };
     let step = state.snap_step(signature);
     let snap = move |tick: f64| snap_tick(tick, step).clamp(0.0, length.max(1.0));
-    envelope::show_lane(
-        ui,
-        rect,
-        rect,
-        &axis,
-        &edit,
-        &snap,
-        &mut state.envelope.lanes,
-        actions,
-    );
+    let view = LaneView::new((rect, rect), &axis, &snap, &edit);
+    envelope::show_lane(ui, &view, &mut state.envelope.lanes, actions);
     play_line(ui, rect, &axis, state.play);
     // The end of the clip content.
     let end = axis.x_of(length);

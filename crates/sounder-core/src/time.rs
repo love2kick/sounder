@@ -35,7 +35,7 @@ impl TimeSignature {
     pub const MAX_NUMERATOR: u8 = 32;
 
     /// The largest denominator.
-    pub const MAX_DENOMINATOR: u8 = 32;
+    const MAX_DENOMINATOR: u8 = 32;
 
     /// Make a time signature.
     ///

@@ -70,7 +70,7 @@ pub fn encode_values(params: &[ParamInfo], values: &[f32]) -> Vec<u8> {
 pub use sounder_synths::waves::{WAVES_WORD, decode_waves, encode_waves};
 
 /// The first word of the state line of the voice route of a Synth v2 preset.
-pub const ROUTE_WORD: &str = "route";
+const ROUTE_WORD: &str = "route";
 
 /// The version of the route line. A load ignores a line of another version.
 const ROUTE_VERSION: u32 = 1;
@@ -102,7 +102,7 @@ pub fn decode_route(state: &str) -> sounder_core::route::RoutePatch {
 }
 
 /// The first word of the state line of the patch of a Sounder Patch preset.
-pub const PATCH_WORD: &str = "patch";
+const PATCH_WORD: &str = "patch";
 
 /// The version of the patch line. A load ignores a line of another version.
 /// The patch has its own format version inside.

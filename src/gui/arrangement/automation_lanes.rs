@@ -7,7 +7,7 @@ use super::rows::{CHANNEL_ROW, LANE_HEIGHT, channel_height, lane_height, lane_re
 use super::{ArrangementUi, lane_headers};
 use crate::controller::Controller;
 use crate::gui::actions::Action;
-use crate::gui::envelope::{self, LaneEdit};
+use crate::gui::envelope::{self, LaneEdit, LaneView};
 use crate::gui::theme::Palette;
 
 /// The time in seconds that a lane keeps its mark after "Add automation".
@@ -96,16 +96,8 @@ pub(super) fn automation_lanes(
             cycle: grid.step.ticks(signature),
             shape_values: &|range| controller.shape_values(owner, lane.target, range),
         };
-        envelope::show_lane(
-            ui,
-            rect,
-            timeline,
-            &axis,
-            &edit,
-            &snap,
-            &mut state.lanes,
-            actions,
-        );
+        let view = LaneView::new((rect, timeline), &axis, &snap, &edit);
+        envelope::show_lane(ui, &view, &mut state.lanes, actions);
     }
 }
 

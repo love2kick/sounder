@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, Color32, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    self, Align2, Color32, Id, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use sounder_engine::TrackId;
 use sounder_modkit::performer::{MAX_NOTE, MAX_STEPS};
@@ -372,6 +372,57 @@ enum Outcome {
     Clicked(Step),
 }
 
+impl Outcome {
+    /// Give the outcome of a drag of `part` that gives `step`.
+    fn of_drag(part: &Response, step: Step) -> Self {
+        if part.drag_stopped() {
+            Self::Released(step)
+        } else {
+            Self::Dragging(step)
+        }
+    }
+}
+
+/// The parts of one step column on the screen.
+struct ColumnPlace {
+    column: Rect,
+    /// The note area: 0 in the middle, a bar at the note.
+    note: Rect,
+    gate: Rect,
+    velocity: Rect,
+    slide: Rect,
+    accent: Rect,
+}
+
+impl ColumnPlace {
+    /// Give the parts of the column `rect`: the note area and the cells under it.
+    fn of(rect: Rect) -> Self {
+        let note = Rect::from_min_size(
+            rect.left_top() + vec2(0.0, 10.0),
+            vec2(rect.width(), NOTE_HEIGHT),
+        );
+        let mut top = note.bottom() + 2.0;
+        let mut cell = |height: f32| {
+            let r = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), height));
+            top += height + 2.0;
+            r
+        };
+        Self {
+            column: rect,
+            note,
+            gate: cell(CELL),
+            velocity: cell(CELL + 2.0),
+            slide: cell(CELL),
+            accent: cell(CELL),
+        }
+    }
+
+    /// Give the place of the note `note` from the top of the window.
+    fn y_of(&self, note: f32) -> f32 {
+        self.note.center().y - note.clamp(-SHOWN, SHOWN) / SHOWN * NOTE_HEIGHT * 0.5
+    }
+}
+
 /// Show one step in `rect` and take the clicks and drags.
 fn step_column(
     ui: &mut Ui,
@@ -380,7 +431,75 @@ fn step_column(
     step: Step,
     color: Color32,
 ) -> Outcome {
-    let painter = ui.painter_at(rect);
+    let place = ColumnPlace::of(rect);
+    paint_step(ui, &place, id.1, step, color);
+    let note = ui
+        .interact(place.note, Id::unique(("seq note", id)), Sense::click_and_drag())
+        .hint("Drag up or down: the note in semitones from the key that plays the lane. Double-click: 0.");
+    let gate = ui
+        .interact(place.gate, Id::unique(("seq gate", id)), Sense::click_and_drag())
+        .hint("The note length. Click: a note or a rest. Drag left or right: the length as a part of the step.");
+    let velocity = ui
+        .interact(
+            place.velocity,
+            Id::unique(("seq velocity", id)),
+            Sense::drag(),
+        )
+        .hint("The velocity of the note: drag up or down");
+    let slide = ui
+        .interact(place.slide, Id::unique(("seq slide", id)), Sense::click())
+        .hint("Slide: the note glides into the next note without a new envelope start (\"Seq slide\" is the time)");
+    let accent = ui
+        .interact(place.accent, Id::unique(("seq accent", id)), Sense::click())
+        .hint("Accent: a louder note with more filter envelope (\"Seq accent\" is the amount)");
+
+    let mut new = step;
+    if note.double_clicked() {
+        new.note = 0;
+        return Outcome::Clicked(new);
+    }
+    if note.dragged() || note.drag_stopped() {
+        let shown = place.y_of(f32::from(step.note));
+        let pointer_y = note.interact_pointer_pos().map_or(shown, |p| p.y);
+        let semitones = ((place.y_of(0.0) - pointer_y) / (NOTE_HEIGHT * 0.5) * SHOWN).round();
+        new.note = (semitones as i8).clamp(-MAX_NOTE, MAX_NOTE);
+        if new.gate <= 0.0 {
+            new.gate = 0.5;
+        }
+        return Outcome::of_drag(&note, new);
+    }
+    if gate.clicked() {
+        new.gate = if step.gate <= 0.0 { 0.5 } else { 0.0 };
+        return Outcome::Clicked(new);
+    }
+    if gate.dragged() || gate.drag_stopped() {
+        let x = gate
+            .interact_pointer_pos()
+            .map_or(place.gate.left(), |p| p.x);
+        new.gate = ((x - place.gate.left()) / place.gate.width()).clamp(0.05, 1.0);
+        return Outcome::of_drag(&gate, new);
+    }
+    if velocity.dragged() || velocity.drag_stopped() {
+        let y = velocity
+            .interact_pointer_pos()
+            .map_or(place.velocity.bottom(), |p| p.y);
+        new.velocity = ((place.velocity.bottom() - y) / place.velocity.height()).clamp(0.05, 1.0);
+        return Outcome::of_drag(&velocity, new);
+    }
+    if slide.clicked() {
+        new.glide = !new.glide;
+        return Outcome::Clicked(new);
+    }
+    if accent.clicked() {
+        new.accent = !new.accent;
+        return Outcome::Clicked(new);
+    }
+    Outcome::None
+}
+
+/// Paint the step `index`: its number, its note, its gate, its velocity and its switches.
+fn paint_step(ui: &Ui, place: &ColumnPlace, index: usize, step: Step, color: Color32) {
+    let painter = ui.painter_at(place.column);
     let visuals = ui.visuals();
     let rest = step.gate <= 0.0;
     let fill = if rest {
@@ -388,12 +507,12 @@ fn step_column(
     } else {
         visuals.faint_bg_color
     };
-    painter.rect_filled(rect, 2.0, fill);
-    let beat = id.1.is_multiple_of(4);
+    painter.rect_filled(place.column, 2.0, fill);
+    let beat = index.is_multiple_of(4);
     painter.text(
-        rect.left_top() + vec2(2.0, 1.0),
+        place.column.left_top() + vec2(2.0, 1.0),
         Align2::LEFT_TOP,
-        (id.1 + 1).to_string(),
+        (index + 1).to_string(),
         super::small_mono(ui.style()),
         if beat {
             visuals.strong_text_color()
@@ -401,16 +520,9 @@ fn step_column(
             visuals.weak_text_color()
         },
     );
-    // The note area: 0 in the middle, a bar at the note.
-    let note_rect = Rect::from_min_size(
-        rect.left_top() + vec2(0.0, 10.0),
-        vec2(rect.width(), NOTE_HEIGHT),
-    );
-    let y_of =
-        |note: f32| note_rect.center().y - note.clamp(-SHOWN, SHOWN) / SHOWN * NOTE_HEIGHT * 0.5;
     painter.hline(
-        note_rect.x_range(),
-        y_of(0.0),
+        place.note.x_range(),
+        place.y_of(0.0),
         Stroke::new(0.5, sounder_ui::widgets::dim_color(visuals)),
     );
     let note_color = if rest {
@@ -418,59 +530,51 @@ fn step_column(
     } else {
         color
     };
-    let y = y_of(f32::from(step.note));
+    let y = place.y_of(f32::from(step.note));
     painter.rect_filled(
-        Rect::from_center_size(pos2(note_rect.center().x, y), vec2(rect.width() - 6.0, 5.0)),
+        Rect::from_center_size(
+            pos2(place.note.center().x, y),
+            vec2(place.column.width() - 6.0, 5.0),
+        ),
         1.0,
         note_color,
     );
     painter.text(
-        pos2(note_rect.center().x, note_rect.bottom() - 1.0),
+        pos2(place.note.center().x, place.note.bottom() - 1.0),
         Align2::CENTER_BOTTOM,
         format!("{:+}", step.note),
         super::small_font(ui.style()),
         visuals.text_color(),
     );
-    let note = ui
-        .interact(note_rect, Id::unique(("seq note", id)), Sense::click_and_drag())
-        .hint("Drag up or down: the note in semitones from the key that plays the lane. Double-click: 0.");
-    // The cells under the note area.
-    let mut top = note_rect.bottom() + 2.0;
-    let mut cell = |height: f32| {
-        let r = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), height));
-        top += height + 2.0;
-        r
-    };
-    let gate_rect = cell(CELL);
-    let velocity_rect = cell(CELL + 2.0);
-    let slide_rect = cell(CELL);
-    let accent_rect = cell(CELL);
     painter.rect_filled(
         Rect::from_min_size(
-            gate_rect.left_top(),
-            vec2(gate_rect.width() * step.gate, gate_rect.height()),
+            place.gate.left_top(),
+            vec2(place.gate.width() * step.gate, place.gate.height()),
         ),
         1.0,
         note_color,
     );
     painter.rect_stroke(
-        gate_rect,
+        place.gate,
         1.0,
         Stroke::new(0.5, sounder_ui::widgets::dim_color(visuals)),
         StrokeKind::Inside,
     );
-    let height = velocity_rect.height() * step.velocity;
+    let height = place.velocity.height() * step.velocity;
     painter.rect_filled(
         Rect::from_min_max(
-            pos2(velocity_rect.left() + 6.0, velocity_rect.bottom() - height),
-            pos2(velocity_rect.right() - 6.0, velocity_rect.bottom()),
+            pos2(
+                place.velocity.left() + 6.0,
+                place.velocity.bottom() - height,
+            ),
+            pos2(place.velocity.right() - 6.0, place.velocity.bottom()),
         ),
         1.0,
         note_color.gamma_multiply(0.7),
     );
     for (r, on, text) in [
-        (slide_rect, step.glide, "S"),
-        (accent_rect, step.accent, "A"),
+        (place.slide, step.glide, "S"),
+        (place.accent, step.accent, "A"),
     ] {
         let fill = if on { color } else { visuals.extreme_bg_color };
         painter.rect_filled(r.shrink(1.0), 2.0, fill);
@@ -486,74 +590,4 @@ fn step_column(
             },
         );
     }
-    let gate = ui
-        .interact(gate_rect, Id::unique(("seq gate", id)), Sense::click_and_drag())
-        .hint("The note length. Click: a note or a rest. Drag left or right: the length as a part of the step.");
-    let velocity = ui
-        .interact(
-            velocity_rect,
-            Id::unique(("seq velocity", id)),
-            Sense::drag(),
-        )
-        .hint("The velocity of the note: drag up or down");
-    let slide = ui
-        .interact(slide_rect, Id::unique(("seq slide", id)), Sense::click())
-        .hint("Slide: the note glides into the next note without a new envelope start (\"Seq slide\" is the time)");
-    let accent = ui
-        .interact(accent_rect, Id::unique(("seq accent", id)), Sense::click())
-        .hint("Accent: a louder note with more filter envelope (\"Seq accent\" is the amount)");
-
-    let mut new = step;
-    if note.double_clicked() {
-        new.note = 0;
-        return Outcome::Clicked(new);
-    }
-    if note.dragged() || note.drag_stopped() {
-        let pointer_y = note.interact_pointer_pos().map_or(y, |p| p.y);
-        let semitones = ((y_of(0.0) - pointer_y) / (NOTE_HEIGHT * 0.5) * SHOWN).round();
-        new.note = (semitones as i8).clamp(-MAX_NOTE, MAX_NOTE);
-        if new.gate <= 0.0 {
-            new.gate = 0.5;
-        }
-        return if note.drag_stopped() {
-            Outcome::Released(new)
-        } else {
-            Outcome::Dragging(new)
-        };
-    }
-    if gate.clicked() {
-        new.gate = if rest { 0.5 } else { 0.0 };
-        return Outcome::Clicked(new);
-    }
-    if gate.dragged() || gate.drag_stopped() {
-        let x = gate
-            .interact_pointer_pos()
-            .map_or(gate_rect.left(), |p| p.x);
-        new.gate = ((x - gate_rect.left()) / gate_rect.width()).clamp(0.05, 1.0);
-        return if gate.drag_stopped() {
-            Outcome::Released(new)
-        } else {
-            Outcome::Dragging(new)
-        };
-    }
-    if velocity.dragged() || velocity.drag_stopped() {
-        let y = velocity
-            .interact_pointer_pos()
-            .map_or(velocity_rect.bottom(), |p| p.y);
-        new.velocity = ((velocity_rect.bottom() - y) / velocity_rect.height()).clamp(0.05, 1.0);
-        return if velocity.drag_stopped() {
-            Outcome::Released(new)
-        } else {
-            Outcome::Dragging(new)
-        };
-    }
-    if slide.clicked() {
-        new.glide = !new.glide;
-        return Outcome::Clicked(new);
-    }
-    if accent.clicked() {
-        new.accent = !new.accent;
-        return Outcome::Clicked(new);
-    }
-    Outcome::None
 }

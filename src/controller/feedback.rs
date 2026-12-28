@@ -30,7 +30,7 @@ const PAD_LIGHT: u64 = 80_000_000;
 const SPECTRUM_INTERVAL: Duration = Duration::from_millis(30);
 
 /// The number of the newest instrument samples that the controller keeps for the scope.
-pub const WAVE_SAMPLES: usize = 4096;
+const WAVE_SAMPLES: usize = 4096;
 
 /// The level under which the scope sees silence (about -90 dB).
 const SILENCE: f32 = 3.2e-5;

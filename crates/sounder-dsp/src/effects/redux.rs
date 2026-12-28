@@ -252,7 +252,7 @@ impl Device for Redux {
 }
 
 /// The length of [`picture`] in seconds: two periods of its sine.
-pub const PICTURE_SECONDS: f32 = 0.005;
+const PICTURE_SECONDS: f32 = 0.005;
 
 /// The frequency in Hz of the sine of [`picture`].
 const PICTURE_HZ: f32 = 400.0;

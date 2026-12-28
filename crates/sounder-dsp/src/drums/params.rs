@@ -151,7 +151,7 @@ pub const MODE_NAMES: [&str; 2] = ["One-shot", "Gate"];
 const OFF_ON: [&str; 2] = ["Off", "On"];
 
 /// The voice of each pad in the default kit: the General MIDI drum map from note 36.
-pub const DEFAULT_VOICES: [Voice; PADS] = [
+const DEFAULT_VOICES: [Voice; PADS] = [
     Voice::Kick,
     Voice::Rim,
     Voice::Snare,

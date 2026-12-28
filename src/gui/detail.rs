@@ -27,7 +27,7 @@ const MIN_PANEL_HEIGHT: f32 = 120.0;
 const VIEW_ROOM: f32 = 80.0;
 
 /// The height of the bar of the hidden detail area in points.
-pub(super) const BAR_HEIGHT: f32 = 22.0;
+const BAR_HEIGHT: f32 = 22.0;
 
 /// The seconds after a click on the bar in which the open area takes no click:
 /// the second click of a double-click must not reset a knob.

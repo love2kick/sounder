@@ -184,7 +184,7 @@ impl NotesUi {
     }
 
     /// Close the field that parks an idea. The keys go back to where they were.
-    pub fn close_park(&mut self, ctx: &Context) {
+    fn close_park(&mut self, ctx: &Context) {
         let Some(park) = self.park.take() else {
             return;
         };

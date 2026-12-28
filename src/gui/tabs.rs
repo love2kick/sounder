@@ -22,7 +22,7 @@ use crate::controller::ClipRef;
 pub use crate::settings::ViewTab;
 
 /// The smallest width of a tab in points. Below it the "»" menu takes the rest.
-pub const MIN_TAB_WIDTH: f32 = 72.0;
+const MIN_TAB_WIDTH: f32 = 72.0;
 
 /// The largest width of a tab in points.
 const MAX_TAB_WIDTH: f32 = 200.0;
@@ -54,7 +54,7 @@ const CORNER: u8 = 6;
 
 /// The time in seconds that a drag of an item rests on a tab before the tab
 /// becomes active.
-pub const DRAG_REST: f64 = 0.4;
+const DRAG_REST: f64 = 0.4;
 
 /// An open tab.
 #[derive(Debug, Clone, Copy, PartialEq)]

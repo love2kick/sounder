@@ -26,10 +26,10 @@ pub const HIGH: usize = 6;
 pub const SOFTEN: usize = 7;
 
 /// The names of the smooth steps.
-pub const SMOOTH_NAMES: [&str; 2] = ["Hold", "Glide"];
+const SMOOTH_NAMES: [&str; 2] = ["Hold", "Glide"];
 
 /// The names of the steps of [`NEW_VALUE`].
-pub const NEW_VALUE_NAMES: [&str; 2] = ["Rate", "Notes"];
+const NEW_VALUE_NAMES: [&str; 2] = ["Rate", "Notes"];
 
 /// The number of parameters.
 const COUNT: usize = 8;

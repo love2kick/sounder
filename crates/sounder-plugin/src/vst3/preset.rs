@@ -8,9 +8,6 @@
 
 use std::path::Path;
 
-/// The file extension of a VST3 preset.
-pub const VSTPRESET_EXTENSION: &str = "vstpreset";
-
 /// The length of the file header in bytes.
 const HEADER: usize = 4 + 4 + 32 + 8;
 
@@ -62,7 +59,7 @@ impl VstPreset {
     /// # Errors
     ///
     /// Gives an error text if the bytes are not a VST3 preset.
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let bad = || "the file is not a VST3 preset".to_owned();
         if bytes.len() < HEADER || &bytes[..4] != b"VST3" {
             return Err(bad());

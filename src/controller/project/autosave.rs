@@ -13,7 +13,7 @@ use crate::controller::Controller;
 use crate::project_io::{AutosaveLock, autosave_path, lock_owner, process_runs};
 
 /// The time between two checks for an autosave.
-pub(super) const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
+const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// What an autosave on a worker thread did.
 enum AutosaveDone {

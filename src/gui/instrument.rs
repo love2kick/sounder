@@ -7,8 +7,8 @@
 //! has its own panel (see [`super::synth_panel`]).
 
 use eframe::egui::{self, RichText, Ui};
-use sounder_engine::{InstrumentKind, instrument_model_params};
-use sounder_model::TrackModel;
+use sounder_engine::{InstrumentKind, TrackId, instrument_model_params};
+use sounder_model::{InstrumentModel, TrackModel};
 use sounder_plugin::Owner;
 
 use self::piano::piano;
@@ -19,10 +19,13 @@ pub use self::sample::sampler_at;
 use self::sample::{sample_warp, sample_zone};
 use super::actions::{Action, InstrumentAction, ShowAction};
 use super::devices::{plugin_status, preset_bar};
+use super::layouts;
 use super::mod_kit::KitView;
 use super::params::{self, DevicePage, ParamTarget, ParamView};
 use super::sound_chooser::SoundGoal;
-use super::{layouts, synth_header};
+use super::synth_header::{self, SynthHeader};
+use super::synth_layouts::SynthLayout;
+use super::synth_skin::SynthSkin;
 use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -220,23 +223,21 @@ fn body(
     let Some(instrument) = &track.instrument else {
         return;
     };
-    let owner = Owner::Instrument(track.id);
+    let id = track.id;
     let skin = shown_skin(ui, instrument);
     let skin = skin.as_ref();
     if header {
         // One row for the presets and the routes keeps the box low.
         ui.horizontal(|ui| {
             let compact = skin.is_some_and(|s| s.header == super::synth_skin::Header::Compact);
-            synth_header::show(
-                ui,
-                controller,
-                owner,
-                instrument_model_params(instrument),
-                &instrument.params,
-                preset_favorites,
+            let header = SynthHeader {
+                owner: Owner::Instrument(id),
+                infos: instrument_model_params(instrument),
+                values: &instrument.params,
+                favorites: preset_favorites,
                 compact,
-                actions,
-            );
+            };
+            header.show(ui, controller, actions);
             ui.separator();
             input_controls(ui, controller, track, actions);
         });
@@ -244,63 +245,22 @@ fn body(
         input_controls(ui, controller, track, actions);
         ui.horizontal(|ui| keys_and_scope(ui, controller, track, instrument.kind, actions));
     }
-    if instrument.kind == InstrumentKind::Sampler {
-        if instrument.zones.is_empty() {
-            sample_zone(
-                ui,
-                track,
-                instrument.sample(0).and_then(|s| s.file.as_ref()),
-                actions,
-            );
+    match instrument.kind {
+        InstrumentKind::Sampler => sampler_rows(ui, controller, track, instrument, actions),
+        InstrumentKind::External => super::hardware::external(ui, controller, id, actions),
+        _ => {}
+    }
+    match instrument.kind {
+        InstrumentKind::Patch => {
+            patch_device(ui, controller, id, instrument, actions);
+            return;
         }
-        if let Some(sample) = instrument.sample(0) {
-            sample_warp(ui, controller, track.id, sample, actions);
+        InstrumentKind::Synth2 => {
+            super::synth_panel::show(ui, controller, id, &all_values(instrument), actions);
+            return;
         }
-        super::hardware::zones(ui, track.id, instrument, actions);
+        _ => {}
     }
-    if instrument.kind == InstrumentKind::External {
-        super::hardware::external(ui, controller, track.id, actions);
-    }
-
-    let id = track.id;
-    if instrument.kind == InstrumentKind::Patch {
-        let target = ParamTarget {
-            learn: |index| Some(LearnTarget::Instrument(id, index)),
-            action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
-            favorites_of: None,
-            favorites: Vec::new(),
-            mapping: None,
-        };
-        super::patch_editor::device(
-            ui,
-            controller,
-            crate::controller::PatchOwner::Track(id),
-            &instrument.params,
-            &target,
-            false,
-            actions,
-        );
-        return;
-    }
-    if instrument.kind == InstrumentKind::Synth2 {
-        let infos = instrument_model_params(instrument);
-        let values: Vec<f32> = (0..infos.len())
-            .map(|index| {
-                instrument
-                    .params
-                    .get(index)
-                    .copied()
-                    .unwrap_or(infos[index].default)
-            })
-            .collect();
-        super::synth_panel::show(ui, controller, id, &values, actions);
-        return;
-    }
-    let favorites = instrument
-        .plugin
-        .as_ref()
-        .map(sounder_model::PluginRef::favorite_indices)
-        .unwrap_or_default();
     let layout = instrument
         .plugin
         .as_ref()
@@ -317,70 +277,16 @@ fn body(
             own_lfos,
         }
     });
+    let look = Look {
+        kit: kit.as_ref(),
+        skin,
+    };
     if let Some(layout) = layout {
-        let infos = instrument_model_params(instrument);
-        let values: Vec<f32> = (0..infos.len())
-            .map(|i| {
-                instrument
-                    .params
-                    .get(i)
-                    .copied()
-                    .unwrap_or(infos[i].default)
-            })
-            .collect();
-        let target = ParamTarget {
-            learn: |index| Some(LearnTarget::Instrument(id, index)),
-            action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
-            favorites_of: Some(owner),
-            favorites,
-            mapping: None,
-        };
-        let knobs = params::Knobs::new(
-            controller,
-            egui::Id::unique(("instrument", id.0)),
-            infos,
-            &values,
-            &target,
-        )
-        .with_kit(kit.as_ref())
-        .with_skin(skin);
-        let panel = super::synth_ui::PluginPanel {
-            controller,
-            track: id,
-            layout,
-            infos,
-            values: &values,
-            knobs: &knobs,
-            kit: kit.as_ref(),
-            skin,
-        };
-        panel.show(ui, actions);
+        plugin_panel(ui, controller, (id, instrument), layout, &look, actions);
         return;
     }
     let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {
-        let target = ParamTarget {
-            learn: |index| Some(LearnTarget::Instrument(id, index)),
-            action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
-            favorites_of: instrument.plugin.as_ref().map(|_| owner),
-            favorites,
-            mapping: None,
-        };
-        let view = ParamView {
-            controller,
-            id_salt: ("instrument", id.0),
-            infos: instrument_model_params(instrument),
-            values: &instrument.params,
-            target: &target,
-        };
-        let page = DevicePage {
-            layout: layouts::instrument_layout(instrument.kind),
-            kit: kit.as_ref(),
-            skin,
-        };
-        params::show_device(ui, &view, &page, actions);
-        if let Some(kit) = &kit {
-            super::mod_page::section(ui, kit, actions);
-        }
+        knob_page(ui, controller, (id, instrument), &look, actions);
     };
     match &instrument.rack {
         // The chains of a rack go to the right of its knobs: the box stays low.
@@ -401,6 +307,153 @@ fn body(
             });
         }
         None => knobs(ui, actions),
+    }
+}
+
+/// The modulation and the colors of a synth panel.
+struct Look<'a> {
+    kit: Option<&'a KitView<'a>>,
+    skin: Option<&'a SynthSkin>,
+}
+
+/// Give the values of all parameters of `instrument`: the default for a value that the
+/// project does not have.
+fn all_values(instrument: &InstrumentModel) -> Vec<f32> {
+    let params = &instrument.params;
+    instrument_model_params(instrument)
+        .iter()
+        .enumerate()
+        .map(|(index, info)| params.get(index).copied().unwrap_or(info.default))
+        .collect()
+}
+
+/// Give the favourite parameters of the plugin of `instrument`.
+fn favorites(instrument: &InstrumentModel) -> Vec<usize> {
+    instrument
+        .plugin
+        .as_ref()
+        .map(sounder_model::PluginRef::favorite_indices)
+        .unwrap_or_default()
+}
+
+/// Show the sample of the sampler: its file, its warp switch and its zones.
+fn sampler_rows(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    instrument: &InstrumentModel,
+    actions: &mut Vec<Action>,
+) {
+    if instrument.zones.is_empty() {
+        sample_zone(
+            ui,
+            track,
+            instrument.sample(0).and_then(|s| s.file.as_ref()),
+            actions,
+        );
+    }
+    if let Some(sample) = instrument.sample(0) {
+        sample_warp(ui, controller, track.id, sample, actions);
+    }
+    super::hardware::zones(ui, track.id, instrument, actions);
+}
+
+/// Show the Sounder Patch of the track `id`: its panel and its editor.
+fn patch_device(
+    ui: &mut Ui,
+    controller: &Controller,
+    id: TrackId,
+    instrument: &InstrumentModel,
+    actions: &mut Vec<Action>,
+) {
+    let target = ParamTarget {
+        learn: |index| Some(LearnTarget::Instrument(id, index)),
+        action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
+        favorites_of: None,
+        favorites: Vec::new(),
+        mapping: None,
+    };
+    super::patch_editor::device(
+        ui,
+        controller,
+        crate::controller::PatchOwner::Track(id),
+        &instrument.params,
+        &target,
+        false,
+        actions,
+    );
+}
+
+/// Show the panel of a Sounder synth of the track `id`.
+fn plugin_panel(
+    ui: &mut Ui,
+    controller: &Controller,
+    (id, instrument): (TrackId, &InstrumentModel),
+    layout: &SynthLayout,
+    look: &Look<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let infos = instrument_model_params(instrument);
+    let values = all_values(instrument);
+    let target = ParamTarget {
+        learn: |index| Some(LearnTarget::Instrument(id, index)),
+        action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
+        favorites_of: Some(Owner::Instrument(id)),
+        favorites: favorites(instrument),
+        mapping: None,
+    };
+    let knobs = params::Knobs::new(
+        controller,
+        egui::Id::unique(("instrument", id.0)),
+        infos,
+        &values,
+        &target,
+    )
+    .with_kit(look.kit)
+    .with_skin(look.skin);
+    let panel = super::synth_ui::PluginPanel {
+        controller,
+        track: id,
+        layout,
+        infos,
+        values: &values,
+        knobs: &knobs,
+        kit: look.kit,
+        skin: look.skin,
+    };
+    panel.show(ui, actions);
+}
+
+/// Show the knobs of an instrument without a panel of its own, with the modulation page.
+fn knob_page(
+    ui: &mut Ui,
+    controller: &Controller,
+    (id, instrument): (TrackId, &InstrumentModel),
+    look: &Look<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let target = ParamTarget {
+        learn: |index| Some(LearnTarget::Instrument(id, index)),
+        action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
+        favorites_of: instrument.plugin.as_ref().map(|_| Owner::Instrument(id)),
+        favorites: favorites(instrument),
+        mapping: None,
+    };
+    let view = ParamView {
+        controller,
+        id_salt: ("instrument", id.0),
+        infos: instrument_model_params(instrument),
+        values: &instrument.params,
+        target: &target,
+    };
+    let page = DevicePage {
+        layout: layouts::instrument_layout(instrument.kind),
+        kit: look.kit,
+        skin: look.skin,
+    };
+    params::show_device(ui, &view, &page, actions);
+    if let Some(kit) = look.kit {
+        super::mod_page::section(ui, kit, actions);
     }
 }
 

@@ -153,7 +153,7 @@ pub(super) struct Surfaces {
 }
 
 /// Give the volume (linear gain) of a fader position from 0 to 1.
-pub fn fader_volume(position: f32) -> f32 {
+fn fader_volume(position: f32) -> f32 {
     if position <= 0.0 {
         return 0.0;
     }
@@ -162,7 +162,7 @@ pub fn fader_volume(position: f32) -> f32 {
 }
 
 /// Give the fader position (0 to 1) of a volume (linear gain).
-pub fn fader_position(volume: f32) -> f32 {
+fn fader_position(volume: f32) -> f32 {
     if volume <= 10.0_f32.powf(FADER_MIN_DB / 20.0) {
         return 0.0;
     }
@@ -246,7 +246,7 @@ impl Controller {
     /// # Errors
     ///
     /// Gives a message if a port does not open.
-    pub fn open_surface(&mut self, setting: &SurfaceSetting) -> Result<(), String> {
+    fn open_surface(&mut self, setting: &SurfaceSetting) -> Result<(), String> {
         let protocol = setting.kind.protocol();
         let incoming = Incoming::default();
         let queue = Arc::clone(&incoming);

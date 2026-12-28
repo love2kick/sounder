@@ -11,7 +11,8 @@ use sounder_plugin::Owner;
 
 use super::actions::{Action, DeviceAction};
 use super::params::{MacroSource, ParamTarget};
-use super::{browser, devices, patch_editor, synth_header};
+use super::synth_header::SynthHeader;
+use super::{browser, devices, patch_editor};
 use crate::controller::{Controller, LearnTarget, PatchOwner, Place};
 
 /// Give the macros that a knob of the Sounder Patch `id` in a chain takes: the
@@ -53,16 +54,14 @@ pub fn show(
     let Some(id) = instrument.id else {
         return;
     };
-    synth_header::show(
-        ui,
-        controller,
-        Owner::Chain(id),
-        instrument_params(instrument.kind),
-        &instrument.params,
+    let header = SynthHeader {
+        owner: Owner::Chain(id),
+        infos: instrument_params(instrument.kind),
+        values: &instrument.params,
         favorites,
-        false,
-        actions,
-    );
+        compact: false,
+    };
+    header.show(ui, controller, actions);
     let target = ParamTarget {
         learn: |index| Some(LearnTarget::Device(id, index)),
         action: |index, value| Action::Device(DeviceAction::Param(id, index, value)),

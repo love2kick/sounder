@@ -72,7 +72,7 @@ const LEVEL_OFFSET: f32 = 4256.0;
 const RATE_BASE: f32 = 44_100.0;
 
 /// Give a value 0 to 99 on the internal level scale (0 to 127). Fractions interpolate.
-pub fn scale_level(level: f32) -> f32 {
+fn scale_level(level: f32) -> f32 {
     let level = level.clamp(0.0, 99.0);
     if level >= 20.0 {
         return level + 28.0;

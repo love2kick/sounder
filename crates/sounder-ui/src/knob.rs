@@ -19,7 +19,7 @@ use egui::{
 pub const KNOB_CELL: Vec2 = vec2(60.0, 64.0);
 
 /// The vertical drag in points that moves a knob over its full range.
-pub const DRAG_POINTS: f32 = 160.0;
+const DRAG_POINTS: f32 = 160.0;
 
 /// The part of a normal drag that a fine drag (Shift) moves.
 pub const FINE: f32 = 0.1;
@@ -107,7 +107,6 @@ pub fn knob_scaled(
         (true, KnobStyle::Ring) => visuals.selection.bg_fill,
         (true, _) => visuals.selection.stroke.color,
     };
-    let track = visuals.widgets.inactive.bg_fill;
     let painter = ui.painter_at(rect);
     let geometry = Geometry::of(rect);
     let (center, radius) = (geometry.center, geometry.radius);
@@ -149,74 +148,14 @@ pub fn knob_scaled(
         text_color,
     );
 
-    let width = 3.0 * geometry.scale;
-    let pointer = Vec2::angled(angle(position));
-    match style {
-        KnobStyle::Ring => {
-            painter.add(arc(
-                center,
-                radius,
-                START,
-                START + SWEEP,
-                Stroke::new(width, track),
-            ));
-            painter.add(arc(
-                center,
-                radius,
-                angle(low),
-                angle(high),
-                Stroke::new(width, fill),
-            ));
-            painter.line_segment(
-                [center + pointer * 4.0, center + pointer * (radius - 2.0)],
-                Stroke::new(2.0, text_color),
-            );
-        }
-        KnobStyle::Cap => {
-            painter.add(arc(
-                center,
-                radius,
-                angle(low),
-                angle(high),
-                Stroke::new(2.0, fill),
-            ));
-            painter.circle(
-                center,
-                radius - 3.0,
-                visuals.widgets.inactive.weak_bg_fill,
-                Stroke::new(1.0, visuals.widgets.noninteractive.fg_stroke.color),
-            );
-            painter.line_segment(
-                [center + pointer * 2.0, center + pointer * (radius - 3.0)],
-                Stroke::new(2.0, text_color),
-            );
-        }
-        KnobStyle::Slim => {
-            painter.add(arc(
-                center,
-                radius,
-                START,
-                START + SWEEP,
-                Stroke::new(1.0, track),
-            ));
-            painter.add(arc(
-                center,
-                radius,
-                angle(low),
-                angle(high),
-                Stroke::new(2.0, fill),
-            ));
-            painter.circle_filled(center + pointer * radius, 2.5, text_color);
-        }
-        KnobStyle::Bar => {
-            let bar = Rect::from_center_size(center, vec2(10.0 * geometry.scale, 2.0 * radius));
-            painter.rect_filled(bar, 2.0, track);
-            let y = |p: f32| bar.bottom() - bar.height() * p;
-            let level = Rect::from_x_y_ranges(bar.x_range(), y(high)..=y(low));
-            painter.rect_filled(level, 2.0, fill);
-            painter.hline(bar.x_range(), y(position), Stroke::new(2.0, text_color));
-        }
-    }
+    let dial = Dial {
+        geometry: &geometry,
+        position,
+        range: (low, high),
+        fill,
+        text_color,
+    };
+    dial.paint(&painter, visuals, style);
     if response.hovered() || response.dragged() {
         painter.circle_stroke(
             center,
@@ -234,6 +173,100 @@ pub fn knob_scaled(
         );
     }
     response
+}
+
+/// The dial of a knob: its place, its value and its colors.
+struct Dial<'a> {
+    geometry: &'a Geometry,
+    /// The position from 0 to 1.
+    position: f32,
+    /// The range of the filled part, from 0 to 1.
+    range: (f32, f32),
+    fill: Color32,
+    text_color: Color32,
+}
+
+impl Dial<'_> {
+    /// Paint the dial in the look of `style`.
+    fn paint(&self, painter: &egui::Painter, visuals: &egui::Visuals, style: &KnobStyle) {
+        let Self {
+            geometry,
+            position,
+            range: (low, high),
+            fill,
+            text_color,
+        } = *self;
+        let (center, radius) = (geometry.center, geometry.radius);
+        let track = visuals.widgets.inactive.bg_fill;
+        let width = 3.0 * geometry.scale;
+        let pointer = Vec2::angled(angle(position));
+        match style {
+            KnobStyle::Ring => {
+                painter.add(arc(
+                    center,
+                    radius,
+                    START,
+                    START + SWEEP,
+                    Stroke::new(width, track),
+                ));
+                painter.add(arc(
+                    center,
+                    radius,
+                    angle(low),
+                    angle(high),
+                    Stroke::new(width, fill),
+                ));
+                painter.line_segment(
+                    [center + pointer * 4.0, center + pointer * (radius - 2.0)],
+                    Stroke::new(2.0, text_color),
+                );
+            }
+            KnobStyle::Cap => {
+                painter.add(arc(
+                    center,
+                    radius,
+                    angle(low),
+                    angle(high),
+                    Stroke::new(2.0, fill),
+                ));
+                painter.circle(
+                    center,
+                    radius - 3.0,
+                    visuals.widgets.inactive.weak_bg_fill,
+                    Stroke::new(1.0, visuals.widgets.noninteractive.fg_stroke.color),
+                );
+                painter.line_segment(
+                    [center + pointer * 2.0, center + pointer * (radius - 3.0)],
+                    Stroke::new(2.0, text_color),
+                );
+            }
+            KnobStyle::Slim => {
+                painter.add(arc(
+                    center,
+                    radius,
+                    START,
+                    START + SWEEP,
+                    Stroke::new(1.0, track),
+                ));
+                painter.add(arc(
+                    center,
+                    radius,
+                    angle(low),
+                    angle(high),
+                    Stroke::new(2.0, fill),
+                ));
+                painter.circle_filled(center + pointer * radius, 2.5, text_color);
+            }
+            KnobStyle::Bar => {
+                let bar = Rect::from_center_size(center, vec2(10.0 * geometry.scale, 2.0 * radius));
+                painter.rect_filled(bar, 2.0, track);
+                let y = |p: f32| bar.bottom() - bar.height() * p;
+                let level = Rect::from_x_y_ranges(bar.x_range(), y(high)..=y(low));
+                painter.rect_filled(level, 2.0, fill);
+                painter.hline(bar.x_range(), y(position), Stroke::new(2.0, text_color));
+            }
+        }
+    }
 }
 
 /// The dial of a knob cell: its center, its radius and the scale of the cell.

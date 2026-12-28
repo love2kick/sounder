@@ -245,7 +245,7 @@ pub fn note_name(note: u8) -> String {
 }
 
 /// Give the MIDI note of a name such as `C4`, `A#3` or `Bb3`, or `None`.
-pub fn note_number(name: &str) -> Option<u8> {
+fn note_number(name: &str) -> Option<u8> {
     let mut chars = name.trim().chars();
     let key = match chars.next()?.to_ascii_uppercase() {
         'C' => 0,

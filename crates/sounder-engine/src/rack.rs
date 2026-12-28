@@ -521,7 +521,7 @@ impl Rack {
     }
 
     /// Tell all chains the transport.
-    pub(crate) fn tell_transport(&mut self, transport: &TransportInfo) {
+    fn tell_transport(&mut self, transport: &TransportInfo) {
         for chain in &mut self.chains {
             chain.devices.set_transport(transport);
             if let Some(instrument) = &mut chain.instrument {

@@ -22,7 +22,7 @@ pub const TIME: usize = 3;
 pub const KEY_UP: usize = 4;
 
 /// The note values in quarter notes.
-pub const LENGTH_QUARTERS: [f64; 6] = [0.125, 0.25, 0.5, 1.0, 2.0, 4.0];
+const LENGTH_QUARTERS: [f64; 6] = [0.125, 0.25, 0.5, 1.0, 2.0, 4.0];
 
 /// The largest number of notes that the effect holds at the same time.
 const NOTES: usize = 64;

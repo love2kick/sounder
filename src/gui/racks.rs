@@ -585,7 +585,7 @@ pub fn add_effect(
 /// Accept a device that the user drags from any chain (also from outside the
 /// rack) or a browser item, dropped on `response`: it goes to `position` of
 /// `chain` (`None`: the end). Ctrl at the drop makes a copy of a device.
-pub fn accept_chain_drop(
+fn accept_chain_drop(
     ui: &Ui,
     response: &egui::Response,
     controller: &Controller,

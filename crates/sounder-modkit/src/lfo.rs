@@ -20,7 +20,7 @@ use crate::route::finite_or_zero;
 pub const MAX_POINTS: usize = 32;
 
 /// The slowest and the fastest free rate in Hz.
-pub const RATE_RANGE: (f32, f32) = (0.01, 100.0);
+const RATE_RANGE: (f32, f32) = (0.01, 100.0);
 
 /// One point of a shape.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]

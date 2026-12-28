@@ -67,7 +67,7 @@ pub const POINT_COUNT: usize = 7;
 /// point follows, then the other points.
 pub const FIRST_POINT: usize = 8;
 /// The parameter index of the line after point 1. The lines after the other points follow.
-pub const FIRST_LINE: usize = FIRST_POINT + 2 * MAX_POINTS;
+const FIRST_LINE: usize = FIRST_POINT + 2 * MAX_POINTS;
 /// The parameter index of the number of runs of the drawn curve in a pattern.
 pub const REPEAT: usize = FIRST_LINE + MAX_POINTS;
 /// The parameter index of the switch of the volume curve.

@@ -30,7 +30,7 @@ use crate::analysis::detect_pitch;
 pub use crate::wavetable::{LEVELS, level_for};
 
 /// The highest harmonic of the full copy (level 0), as in the built-in tables.
-pub const TOP_HARMONIC: usize = crate::wavetable::SIZE / 2;
+const TOP_HARMONIC: usize = crate::wavetable::SIZE / 2;
 
 /// The number of samples of the copy of each level: 8 or more for each
 /// harmonic. The copies with few harmonics need more because their highest
@@ -41,7 +41,7 @@ pub const LENGTHS: [usize; LEVELS] = [4096, 4096, 2048, 1024, 1024, 512, 256, 25
 const GUARD: usize = 3;
 
 /// The shortest and the longest frame of a wavetable file, in samples.
-pub const FRAME_RANGE: (usize, usize) = (256, 4096);
+const FRAME_RANGE: (usize, usize) = (256, 4096);
 
 /// The number of frames of a sample that the import cuts into frames.
 pub const CUT_FRAMES: usize = 64;

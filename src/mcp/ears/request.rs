@@ -12,7 +12,7 @@ use crate::mcp::tools;
 use crate::project_io::{EXPORT_RATE, ExportContent, ExportRange, ExportRequest, range_ticks};
 
 /// The longest tail of a render in seconds.
-pub(super) const MAX_TAIL_SECONDS: f64 = 10.0;
+const MAX_TAIL_SECONDS: f64 = 10.0;
 
 /// Check that a render is at most [`tools::MAX_RENDER_SECONDS`] long.
 pub(in crate::mcp) fn check_render_length(

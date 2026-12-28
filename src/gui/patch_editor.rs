@@ -380,7 +380,13 @@ pub fn device<L, A>(
         controller,
         owner,
         |ui, patch, edit, actions| {
-            super::patch_panel::show(ui, controller, owner, patch, edit, values, target, actions);
+            let panel = super::patch_panel::Panel {
+                owner,
+                patch,
+                edit,
+                values,
+            };
+            super::patch_panel::show(ui, controller, &panel, target, actions);
         },
         in_tab,
         actions,

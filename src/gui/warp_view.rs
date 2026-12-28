@@ -12,7 +12,9 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Align2, Color32, FontId, Id, Mesh, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2,
+};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::{AudioTimelineClip, ClipId, ClipParams, ClipSource, TimelineContent};
@@ -54,7 +56,7 @@ impl Default for WarpView {
 }
 
 /// Give `tick` on the nearest step of `step` ticks from `origin`.
-pub fn snap_to(tick: f64, origin: f64, step: f64) -> f64 {
+fn snap_to(tick: f64, origin: f64, step: f64) -> f64 {
     origin + ((tick - origin) / step).round() * step
 }
 
@@ -179,6 +181,256 @@ fn show_stream(ui: &mut Ui, audio: &AudioTimelineClip, view: &WarpView, id: Clip
     painter.add(wave_mesh(audio, &peak, frames, &axis, area, &key));
 }
 
+/// The parts of the view and the clip on them in one frame.
+struct ClipOnView<'a> {
+    audio: &'a AudioTimelineClip,
+    id: ClipId,
+    tempo: f64,
+    axis: TimeAxis,
+    /// The tick of the first frame of the content: the grid and the bars count from it.
+    origin: f64,
+    area: Rect,
+    /// The bar ruler at the top.
+    ruler: Rect,
+    /// The row of the marker handles under the ruler.
+    handles: Rect,
+    /// The waveform under the handles.
+    waveform: Rect,
+}
+
+impl<'a> ClipOnView<'a> {
+    /// Place the clip `id` (`audio`) on `area`.
+    fn new(
+        area: Rect,
+        view: &WarpView,
+        (id, audio): (ClipId, &'a AudioTimelineClip),
+        tempo: f64,
+    ) -> Self {
+        let ruler = Rect::from_min_size(area.min, Vec2::new(area.width(), RULER_HEIGHT));
+        let handles = Rect::from_min_max(
+            Pos2::new(area.left(), ruler.bottom()),
+            Pos2::new(area.right(), ruler.bottom() + HANDLE_HEIGHT),
+        );
+        Self {
+            audio,
+            id,
+            tempo,
+            axis: TimeAxis {
+                left: area.left(),
+                scroll: view.scroll,
+                points_per_tick: f64::from(view.zoom) / f64::from(TICKS_PER_QUARTER),
+            },
+            origin: audio.tick_of(audio.clip.params.source_start as f64, tempo),
+            area,
+            ruler,
+            handles,
+            waveform: Rect::from_min_max(Pos2::new(area.left(), handles.bottom()), area.max),
+        }
+    }
+
+    /// Give the place of the frame `frame` of the source from the left of the window.
+    fn x_of_frame(&self, frame: u64) -> f32 {
+        self.axis.x_of(self.audio.tick_of(frame as f64, self.tempo))
+    }
+
+    /// Paint the loop brace of a looped clip: the content that repeats.
+    fn paint_loop(&self, painter: &Painter) {
+        let params = self.audio.clip.params;
+        if params.looped {
+            let from = self.axis.x_of(self.origin);
+            let to = self
+                .axis
+                .x_of(self.audio.tick_of(params.source_end as f64, self.tempo));
+            let brace =
+                Rect::from_x_y_ranges(from..=to, self.ruler.top() + 2.0..=self.ruler.top() + 6.0);
+            painter.rect_filled(brace, 1.0, Color32::from_rgb(90, 170, 255));
+        }
+    }
+
+    /// Paint the beat grid and the bar ruler. A bar has `bar` ticks.
+    fn paint_grid(&self, ui: &Ui, painter: &Painter, bar: f64) {
+        let quarter = f64::from(TICKS_PER_QUARTER);
+        let first = ((self.axis.tick_of(self.area.left()) - self.origin) / quarter).floor();
+        let mut beat = self.origin + first * quarter;
+        while self.axis.x_of(beat) < self.area.right() {
+            let x = self.axis.x_of(beat);
+            let quarters = ((beat - self.origin) / quarter).round();
+            let on_bar = ((quarters * quarter) / bar).fract().abs() < 1e-6;
+            let color = if on_bar {
+                sounder_ui::widgets::dim_color(ui.visuals())
+            } else {
+                ui.visuals().faint_bg_color
+            };
+            painter.vline(x, self.waveform.y_range(), Stroke::new(1.0, color));
+            if on_bar {
+                let number = (quarters * quarter / bar).round() as i64 + 1;
+                painter.vline(x, self.ruler.y_range(), Stroke::new(1.0, color));
+                painter.text(
+                    Pos2::new(x + 3.0, self.ruler.center().y + 1.0),
+                    Align2::LEFT_CENTER,
+                    number.to_string(),
+                    super::label_font(ui.style()),
+                    ui.visuals().text_color(),
+                );
+            }
+            beat += quarter;
+        }
+    }
+
+    /// Paint the waveform of the source: each point column shows the peak of its frames.
+    /// The shape stays while the view and the clip do not change: the view
+    /// draws a frame for each move of the play position.
+    fn paint_wave(&self, ui: &Ui, painter: &Painter, buffer: &Arc<AudioBuffer>, view: &WarpView) {
+        let key = WaveKey {
+            clip: self.id,
+            buffer: Arc::as_ptr(buffer) as usize,
+            render: self.audio.render_key(),
+            params: self.audio.clip.params,
+            tempo: self.tempo,
+            scroll: view.scroll,
+            zoom: view.zoom,
+            area: self.area,
+            ink: ui.visuals().text_color(),
+        };
+        let cache = Id::unique("warp view waveform");
+        let mesh = match ui.data(|d| d.get_temp::<(WaveKey, Arc<Mesh>)>(cache)) {
+            Some((old, mesh)) if old == key => mesh,
+            _ => {
+                let peak = |from: usize, to: usize| buffer_peak(buffer, from, to);
+                let mesh = Arc::new(wave_mesh(
+                    self.audio,
+                    &peak,
+                    buffer.frames(),
+                    &self.axis,
+                    self.waveform,
+                    &key,
+                ));
+                ui.data_mut(|d| d.insert_temp(cache, (key, Arc::clone(&mesh))));
+                mesh
+            }
+        };
+        painter.add(egui::Shape::Mesh(mesh));
+    }
+
+    /// Paint the first and the last frame of the content of the clip.
+    fn paint_range(&self, painter: &Painter) {
+        let params = self.audio.clip.params;
+        for frame in [params.source_start, params.source_end] {
+            let x = self.x_of_frame(frame);
+            painter.vline(
+                x,
+                self.waveform.y_range(),
+                Stroke::new(2.0, Color32::from_rgb(90, 170, 255)),
+            );
+        }
+    }
+
+    /// Paint the lines of `transients`.
+    fn paint_transients(&self, painter: &Painter, transients: &[u64]) {
+        let transient_color = Color32::from_white_alpha(50);
+        for &frame in transients.iter() {
+            let x = self.x_of_frame(frame);
+            if self.area.x_range().contains(x) {
+                painter.vline(
+                    x,
+                    self.waveform.y_range(),
+                    Stroke::new(1.0, transient_color),
+                );
+            }
+        }
+    }
+
+    /// Show the warp marker `index` at `tick` with its handle: a drag moves it, its menu
+    /// removes it.
+    fn marker(
+        &self,
+        ui: &mut Ui,
+        painter: &Painter,
+        (index, tick): (usize, f64),
+        snap: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        let marker_color = Color32::from_rgb(255, 200, 60);
+        let x = self.axis.x_of(tick);
+        let handle = Rect::from_center_size(
+            Pos2::new(x, self.handles.center().y),
+            Vec2::new(12.0, HANDLE_HEIGHT),
+        );
+        let drag = ui.interact(
+            handle,
+            Id::unique(("warp marker", self.id, index)),
+            Sense::click_and_drag(),
+        );
+        #[cfg(test)]
+        ui.data_mut(|d| {
+            let rects = d.get_temp_mut_or_default::<Vec<Rect>>(Id::unique("warp-marker-handles"));
+            rects.truncate(index);
+            rects.push(handle);
+        });
+        // egui clears "dragged" in the frame of the release, so the release
+        // frame takes the pointer of `drag_stopped` (D73).
+        let moving = drag.dragged() || drag.drag_stopped();
+        let pointer = ui
+            .input(|i| i.pointer.hover_pos())
+            .or_else(|| drag.interact_pointer_pos());
+        let shown = match (moving, pointer) {
+            (true, Some(pointer)) => marker_x(
+                &self.axis,
+                pointer.x,
+                snap,
+                self.origin,
+                f64::from(TICKS_PER_QUARTER),
+            ),
+            _ => x,
+        };
+        painter.vline(
+            shown,
+            self.handles.top()..=self.area.bottom(),
+            Stroke::new(1.5, marker_color),
+        );
+        painter.text(
+            Pos2::new(shown, self.handles.top()),
+            Align2::CENTER_TOP,
+            "▼",
+            FontId::proportional(HANDLE_HEIGHT),
+            marker_color,
+        );
+        if drag.drag_stopped() {
+            actions.push(Action::Edit(EditAction::MoveMarker(
+                self.id,
+                index,
+                self.axis.tick_of(shown),
+            )));
+        }
+        drag.context_menu(|ui| {
+            if ui.button("Remove warp marker").clicked() {
+                actions.push(Action::Edit(EditAction::RemoveMarker(self.id, index)));
+                ui.close();
+            }
+        });
+    }
+
+    /// Add a warp marker at the transient near `x`, or at the frame at `x`.
+    fn add_marker(&self, x: f32, transients: &[u64], actions: &mut Vec<Action>) {
+        let nearest = transients
+            .iter()
+            .map(|&frame| (frame, (self.x_of_frame(frame) - x).abs()))
+            .filter(|(_, distance)| *distance <= SNAP_POINTS)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(frame, _)| frame);
+        let frame = nearest.unwrap_or_else(|| {
+            self.audio
+                .frame_of(self.axis.tick_of(x), self.tempo)
+                .round()
+                .max(1.0) as u64
+        });
+        if self.audio.warp.is_none() {
+            actions.push(ClipAction::WarpOn(self.id).into());
+        }
+        actions.push(Action::Edit(EditAction::AddMarker(self.id, frame)));
+    }
+}
+
 /// Show the editor of audio clip `id`.
 pub fn show(
     ui: &mut Ui,
@@ -217,202 +469,32 @@ pub fn show(
             - f64::from(scroll.x + scroll.y) * quarter / f64::from(view.zoom))
         .max(0.0);
     }
-    let axis = TimeAxis {
-        left: area.left(),
-        scroll: view.scroll,
-        points_per_tick: f64::from(view.zoom) / f64::from(TICKS_PER_QUARTER),
-    };
+    let shown = ClipOnView::new(area, view, (id, audio), tempo);
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
-    let ruler = Rect::from_min_size(area.min, Vec2::new(area.width(), RULER_HEIGHT));
-    let handles = Rect::from_min_max(
-        Pos2::new(area.left(), ruler.bottom()),
-        Pos2::new(area.right(), ruler.bottom() + HANDLE_HEIGHT),
-    );
-    let waveform = Rect::from_min_max(Pos2::new(area.left(), handles.bottom()), area.max);
-    let params = audio.clip.params;
-    // The grid and the bars count from the first frame of the content.
-    let origin = audio.tick_of(params.source_start as f64, tempo);
-    let signature = controller.settings().time_signature;
-    let bar = f64::from(signature.ticks_per_bar());
-    let quarter = f64::from(TICKS_PER_QUARTER);
-    painter.rect_filled(ruler, 0.0, ui.visuals().faint_bg_color);
-
-    // The loop brace of a looped clip: the content that repeats.
-    if params.looped {
-        let from = axis.x_of(origin);
-        let to = axis.x_of(audio.tick_of(params.source_end as f64, tempo));
-        let brace = Rect::from_x_y_ranges(from..=to, ruler.top() + 2.0..=ruler.top() + 6.0);
-        painter.rect_filled(brace, 1.0, Color32::from_rgb(90, 170, 255));
-    }
-
-    // The beat grid and the bar ruler.
-    let first = ((axis.tick_of(area.left()) - origin) / quarter).floor();
-    let mut beat = origin + first * quarter;
-    while axis.x_of(beat) < area.right() {
-        let x = axis.x_of(beat);
-        let quarters = ((beat - origin) / quarter).round();
-        let on_bar = ((quarters * quarter) / bar).fract().abs() < 1e-6;
-        let color = if on_bar {
-            sounder_ui::widgets::dim_color(ui.visuals())
-        } else {
-            ui.visuals().faint_bg_color
-        };
-        painter.vline(x, waveform.y_range(), Stroke::new(1.0, color));
-        if on_bar {
-            let number = (quarters * quarter / bar).round() as i64 + 1;
-            painter.vline(x, ruler.y_range(), Stroke::new(1.0, color));
-            painter.text(
-                Pos2::new(x + 3.0, ruler.center().y + 1.0),
-                Align2::LEFT_CENTER,
-                number.to_string(),
-                super::label_font(ui.style()),
-                ui.visuals().text_color(),
-            );
-        }
-        beat += quarter;
-    }
-
-    // The waveform of the source: each point column shows the peak of its frames.
-    // The shape stays while the view and the clip do not change: the view
-    // draws a frame for each move of the play position.
-    let key = WaveKey {
-        clip: id,
-        buffer: Arc::as_ptr(buffer) as usize,
-        render: audio.render_key(),
-        params: audio.clip.params,
-        tempo,
-        scroll: view.scroll,
-        zoom: view.zoom,
-        area,
-        ink: ui.visuals().text_color(),
-    };
-    let cache = Id::unique("warp view waveform");
-    let mesh = match ui.data(|d| d.get_temp::<(WaveKey, Arc<Mesh>)>(cache)) {
-        Some((old, mesh)) if old == key => mesh,
-        _ => {
-            let peak = |from: usize, to: usize| buffer_peak(buffer, from, to);
-            let mesh = Arc::new(wave_mesh(
-                audio,
-                &peak,
-                buffer.frames(),
-                &axis,
-                waveform,
-                &key,
-            ));
-            ui.data_mut(|d| d.insert_temp(cache, (key, Arc::clone(&mesh))));
-            mesh
-        }
-    };
-    painter.add(egui::Shape::Mesh(mesh));
+    painter.rect_filled(shown.ruler, 0.0, ui.visuals().faint_bg_color);
+    shown.paint_loop(&painter);
+    let bar = f64::from(controller.settings().time_signature.ticks_per_bar());
+    shown.paint_grid(ui, &painter, bar);
+    shown.paint_wave(ui, &painter, buffer, view);
     // The play position, in the color of the play line of the piano roll.
     if let Some(tick) = controller.clip_play_position(ClipRef::Timeline(id)) {
         painter.vline(
-            axis.x_of(tick),
+            shown.axis.x_of(tick),
             area.y_range(),
             Stroke::new(1.5, super::theme::Palette::of_ui(ui).play),
         );
     }
-    // The content range of the clip.
-    for frame in [params.source_start, params.source_end] {
-        let x = axis.x_of(audio.tick_of(frame as f64, tempo));
-        painter.vline(
-            x,
-            waveform.y_range(),
-            Stroke::new(2.0, Color32::from_rgb(90, 170, 255)),
-        );
-    }
-
-    // The transients.
+    shown.paint_range(&painter);
     let transients = controller.clip_transients(id);
-    let transient_color = Color32::from_white_alpha(50);
-    for &frame in transients.iter() {
-        let x = axis.x_of(audio.tick_of(frame as f64, tempo));
-        if area.x_range().contains(x) {
-            painter.vline(x, waveform.y_range(), Stroke::new(1.0, transient_color));
-        }
-    }
-
-    // The warp markers with their handles.
-    let marker_color = Color32::from_rgb(255, 200, 60);
+    shown.paint_transients(&painter, &transients);
     for (index, marker) in audio.markers.iter().enumerate() {
-        let x = axis.x_of(marker.tick);
-        let handle = Rect::from_center_size(
-            Pos2::new(x, handles.center().y),
-            Vec2::new(12.0, HANDLE_HEIGHT),
-        );
-        let drag = ui.interact(
-            handle,
-            Id::unique(("warp marker", id, index)),
-            Sense::click_and_drag(),
-        );
-        #[cfg(test)]
-        ui.data_mut(|d| {
-            let rects = d.get_temp_mut_or_default::<Vec<Rect>>(Id::unique("warp-marker-handles"));
-            rects.truncate(index);
-            rects.push(handle);
-        });
-        // egui clears "dragged" in the frame of the release, so the release
-        // frame takes the pointer of `drag_stopped` (D73).
-        let moving = drag.dragged() || drag.drag_stopped();
-        let pointer = ui
-            .input(|i| i.pointer.hover_pos())
-            .or_else(|| drag.interact_pointer_pos());
-        let shown = match (moving, pointer) {
-            (true, Some(pointer)) => marker_x(&axis, pointer.x, view.snap, origin, quarter),
-            _ => x,
-        };
-        painter.vline(
-            shown,
-            handles.top()..=area.bottom(),
-            Stroke::new(1.5, marker_color),
-        );
-        painter.text(
-            Pos2::new(shown, handles.top()),
-            Align2::CENTER_TOP,
-            "▼",
-            FontId::proportional(HANDLE_HEIGHT),
-            marker_color,
-        );
-        if drag.drag_stopped() {
-            actions.push(Action::Edit(EditAction::MoveMarker(
-                id,
-                index,
-                axis.tick_of(shown),
-            )));
-        }
-        drag.context_menu(|ui| {
-            if ui.button("Remove warp marker").clicked() {
-                actions.push(Action::Edit(EditAction::RemoveMarker(id, index)));
-                ui.close();
-            }
-        });
+        shown.marker(ui, &painter, (index, marker.tick), view.snap, actions);
     }
-
     if response.double_clicked()
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        let nearest = transients
-            .iter()
-            .map(|&frame| {
-                (
-                    frame,
-                    (axis.x_of(audio.tick_of(frame as f64, tempo)) - pointer.x).abs(),
-                )
-            })
-            .filter(|(_, distance)| *distance <= SNAP_POINTS)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(frame, _)| frame);
-        let frame = nearest.unwrap_or_else(|| {
-            audio
-                .frame_of(axis.tick_of(pointer.x), tempo)
-                .round()
-                .max(1.0) as u64
-        });
-        if audio.warp.is_none() {
-            actions.push(ClipAction::WarpOn(id).into());
-        }
-        actions.push(Action::Edit(EditAction::AddMarker(id, frame)));
+        shown.add_marker(pointer.x, &transients, actions);
     }
 }
 

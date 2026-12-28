@@ -8,7 +8,7 @@ use eframe::egui;
 
 /// The time in seconds that the selection rests on a row before its sound starts.
 /// A held key scrolls faster, so it scrolls without sound.
-pub const REST_SECONDS: f64 = 0.15;
+const REST_SECONDS: f64 = 0.15;
 
 /// The most rows with a mark. The oldest marks go first.
 const MAX_HEARD: usize = 5_000;

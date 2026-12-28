@@ -188,7 +188,7 @@ pub(super) fn clip_regions(
 /// Load the render `path` and give `regions` with the end of each tail: the
 /// frame after the last frame over [`TAIL_LEVEL`] after the clip end and
 /// before the next clip.
-pub(super) fn find_tails(
+fn find_tails(
     path: &Path,
     mut regions: Vec<RenderRegion>,
     options: &ImportOptions,

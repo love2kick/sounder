@@ -16,7 +16,7 @@
 pub const VOICE_SIZE: usize = 155;
 
 /// The bytes of one packed voice in a bank.
-pub const PACKED_SIZE: usize = 128;
+const PACKED_SIZE: usize = 128;
 
 /// The number of voices in a bank.
 pub const BANK_VOICES: usize = 32;
@@ -93,7 +93,7 @@ impl Voice {
     }
 
     /// Give the packed form of a bank (128 bytes).
-    pub fn pack(&self) -> [u8; PACKED_SIZE] {
+    fn pack(&self) -> [u8; PACKED_SIZE] {
         let v = &self.0;
         let mut out = [0; PACKED_SIZE];
         for op in 0..6 {
@@ -118,7 +118,7 @@ impl Voice {
     }
 
     /// Read a packed voice of a bank. The values go to their ranges.
-    pub fn unpack(packed: &[u8; PACKED_SIZE]) -> Self {
+    fn unpack(packed: &[u8; PACKED_SIZE]) -> Self {
         let p = packed;
         let mut v = [0; VOICE_SIZE];
         for op in 0..6 {
@@ -165,7 +165,7 @@ fn max_value(index: usize) -> u8 {
 }
 
 /// Give the checksum of the data bytes.
-pub fn checksum(data: &[u8]) -> u8 {
+fn checksum(data: &[u8]) -> u8 {
     let sum = data.iter().fold(0_u8, |sum, b| sum.wrapping_add(*b));
     sum.wrapping_neg() & 0x7f
 }

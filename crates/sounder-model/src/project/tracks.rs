@@ -104,15 +104,6 @@ impl Project {
         Some(removed)
     }
 
-    /// Put a track at `index` in the track list. An index after the end puts it at the end.
-    ///
-    /// The track keeps its ID: use it only for a track that came out of this project.
-    pub fn insert_track(&mut self, index: usize, track: TrackModel) {
-        self.touch();
-        let index = index.min(self.tracks.len());
-        self.tracks.insert(index, track);
-    }
-
     /// Put `track` in the place of the track with the same ID. Give the old
     /// track, or `None` if no track has the ID.
     ///

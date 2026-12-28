@@ -30,13 +30,13 @@ use super::mod_kit::{Editor, KitSource, KitView, editor_id, env_level, route_con
 use crate::controller::mods::ModOwner;
 
 /// The width of the open rail in points.
-pub const RAIL_WIDTH: f32 = 88.0;
+const RAIL_WIDTH: f32 = 88.0;
 
 /// The width of the folded rail in points.
-pub const RAIL_FOLDED: f32 = 20.0;
+const RAIL_FOLDED: f32 = 20.0;
 
 /// A page area narrower than this shows the button `Sources ⏷` in place of the rail.
-pub const RAIL_MIN_PANEL: f32 = 560.0;
+const RAIL_MIN_PANEL: f32 = 560.0;
 
 /// The height of the cell of a source in points.
 const CELL_HEIGHT: f32 = 15.0;

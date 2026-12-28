@@ -45,7 +45,7 @@ pub struct RenderSettings {
 
 impl RenderSettings {
     /// Give the number of frames of the range at the tempo `tempo` (BPM).
-    pub fn range_frames(&self, tempo: f64) -> u64 {
+    fn range_frames(&self, tempo: f64) -> u64 {
         let map = TempoMap::new(f64::from(self.sample_rate), tempo);
         map.ticks_to_samples((self.end - self.start).max(0.0))
             .round() as u64

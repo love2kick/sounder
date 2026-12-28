@@ -59,7 +59,7 @@ pub(in crate::mcp) fn stem_groups(
 }
 
 /// The note of a stem with most of its energy under 100 Hz.
-pub(super) const LOW_SOUND: &str = "low sound: LUFS reads it low";
+const LOW_SOUND: &str = "low sound: LUFS reads it low";
 
 /// Render the stems and put the list of the stems with their numbers, the
 /// table and the note into `value`. With `strip_axis` (a width and the

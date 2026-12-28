@@ -36,7 +36,7 @@ pub fn magnitude(signal: &[f32], frequency: f32, sample_rate: f32) -> f32 {
 }
 
 /// The lowest pitch that [`detect_pitch`] finds, in Hz.
-pub const MIN_PITCH: f32 = 40.0;
+const MIN_PITCH: f32 = 40.0;
 
 /// Give the pitch in Hz of a signal with one note, or `None` for noise or silence.
 ///

@@ -64,7 +64,7 @@ pub fn supersaw_detune(control: f32) -> f32 {
 }
 
 /// Give the gains of the center saw and of each side saw for a mix control from 0 to 1.
-pub fn supersaw_mix(control: f32) -> (f32, f32) {
+fn supersaw_mix(control: f32) -> (f32, f32) {
     let x = control.clamp(0.0, 1.0);
     let center = -0.553_66 * x + 0.997_85;
     let side = -0.737_64 * x * x + 1.284_1 * x + 0.044_372;

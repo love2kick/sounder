@@ -48,7 +48,7 @@ pub enum PluginFormat {
 
 impl PluginFormat {
     /// Tell if the format is CLAP. Serde uses it to leave out the default.
-    pub fn is_clap(&self) -> bool {
+    fn is_clap(&self) -> bool {
         *self == Self::Clap
     }
 

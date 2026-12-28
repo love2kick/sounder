@@ -68,7 +68,7 @@ fn point_at(beats: f64, length: f64) -> (usize, usize, f32) {
 }
 
 /// Tell if the set data has a recording.
-pub fn has_recording(set: &[f32]) -> bool {
+fn has_recording(set: &[f32]) -> bool {
     set.first().is_some_and(|flag| *flag >= 0.5)
 }
 

@@ -25,16 +25,18 @@ const SLACK: usize = 50;
 /// The most lines of code in a function that is not a test.
 const FUNCTION_LIMIT: usize = 150;
 
-/// The number of functions over [`FUNCTION_LIMIT`]. It only gets smaller.
-const LONG_FUNCTIONS: usize = 10;
-
-/// The reason of a file that waits for its split.
-const TO_SPLIT: &str = "not split yet";
+/// The functions that can stay over [`FUNCTION_LIMIT`]: path, name, reason.
+const LONG_FUNCTIONS: &[(&str, &str, &str)] = &[(
+    "crates/sounder-dsp/src/synth2/voice_render.rs",
+    "render_with",
+    "the inner loop of a voice: in parts some sounds were more than 20 % slower",
+)];
 
 /// The reason of a file with data only.
 const TABLE: &str = "one table of presets, no logic";
 
-/// The files over [`FILE_LIMIT`]: path, lines of code, reason. A number only gets smaller.
+/// The files with data and no logic over [`FILE_LIMIT`]: path, lines of code, reason. A number
+/// only gets smaller.
 const LARGE_FILES: &[(&str, usize, &str)] = &[];
 
 /// The files whose tests are over [`TEST_LIMIT`]: path, lines of code of the tests, reason.
@@ -49,10 +51,6 @@ const LAYERS: [&[&str]; 4] = [
     &["gui"],
     &["main"],
 ];
-
-/// The uses of a higher layer that wait for a repair: (module, used module). The list only
-/// gets shorter.
-const WRONG_WAY: &[(&str, &str)] = &[];
 
 /// What a source file holds.
 #[derive(Default)]
@@ -349,6 +347,30 @@ fn check_sizes(
     found
 }
 
+/// Compare the sizes of the functions (path, name, first line, lines of code) with
+/// [`FUNCTION_LIMIT`] and with the list `known`. Give what a developer must do.
+fn check_functions<'a>(
+    sizes: impl Iterator<Item = (&'a str, &'a str, usize, usize)>,
+    known: &[(&str, &str, &str)],
+) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut long = BTreeSet::new();
+    for (file, name, line, size) in sizes.filter(|&(.., size)| size > FUNCTION_LIMIT) {
+        long.insert((file, name));
+        if !known.iter().any(|(f, n, _)| (*f, *n) == (file, name)) {
+            found.push(format!(
+                "{name} ({file}:{line}) has {size} lines of code, the limit is {FUNCTION_LIMIT}: \
+                 split it into steps with names."
+            ));
+        }
+    }
+    let done = known.iter().filter(|(f, n, _)| !long.contains(&(*f, *n)));
+    found.extend(done.map(|(file, name, _)| {
+        format!("{name} ({file}) is not over the limit: remove it from LONG_FUNCTIONS.")
+    }));
+    found
+}
+
 /// Give the layer of a module of the program: 0 is the lowest.
 fn layer(module: &str) -> usize {
     let place = LAYERS.iter().position(|layer| layer.contains(&module));
@@ -372,30 +394,18 @@ fn files_stay_under_the_limit() {
 }
 
 #[test]
-fn no_new_long_functions() {
+fn functions_stay_under_the_limit() {
     let files = sources();
-    let mut long = Vec::new();
-    for (file, source) in &files {
-        for (name, line, size) in source.function_sizes() {
-            if size > FUNCTION_LIMIT {
-                long.push((size, format!("{size} lines: {name} ({file}:{line})")));
-            }
-        }
-    }
-    long.sort();
-    let list: Vec<_> = long.iter().map(|(_, text)| text.as_str()).collect();
+    let sizes = files.iter().flat_map(|(file, source)| {
+        let sizes = source.function_sizes();
+        sizes.map(move |(name, line, size)| (file.as_str(), name, line, size))
+    });
+    let found = check_functions(sizes, LONG_FUNCTIONS);
     assert!(
-        long.len() <= LONG_FUNCTIONS,
-        "{} functions have more than {FUNCTION_LIMIT} lines of code, before there were \
-         {LONG_FUNCTIONS}. Split the new one into steps with names:\n{}",
-        long.len(),
-        list.join("\n")
-    );
-    assert_eq!(
-        long.len(),
-        LONG_FUNCTIONS,
-        "there are fewer long functions now: lower LONG_FUNCTIONS in {}",
-        file!()
+        found.is_empty(),
+        "the size of the functions (the list is in {}):\n{}",
+        file!(),
+        found.join("\n")
     );
 }
 
@@ -413,20 +423,10 @@ fn modules_of_the_program_use_only_lower_layers() {
             }
         }
     }
-    let new: Vec<_> = wrong
-        .iter()
-        .filter(|((from, to), _)| !WRONG_WAY.contains(&(from.as_str(), to.as_str())))
-        .collect();
     assert!(
-        new.is_empty(),
+        wrong.is_empty(),
         "a module uses a higher layer (all other modules are below {LAYERS:?}). Move the shared \
-         type down, or give the value as an argument: {new:#?}"
-    );
-    assert_eq!(
-        wrong.len(),
-        WRONG_WAY.len(),
-        "remove the repaired pairs from WRONG_WAY in {}",
-        file!()
+         type down, or give the value as an argument: {wrong:#?}"
     );
 }
 
@@ -502,7 +502,7 @@ mod windows;
 
 #[test]
 fn the_check_tells_what_to_do() {
-    let known = [("a.rs", 900, TO_SPLIT), ("b.rs", 900, TO_SPLIT)];
+    let known = [("a.rs", 900, TABLE), ("b.rs", 900, TABLE)];
     let check = |sizes: &[(&'static str, usize)]| {
         check_sizes(&sizes.iter().copied().collect(), 800, "LIST", &known).join("\n")
     };
@@ -513,4 +513,19 @@ fn the_check_tells_what_to_do() {
     assert!(check(&[("a.rs", 900)]).contains("b.rs is gone"));
     let new = check(&[("a.rs", 900), ("b.rs", 900), ("c.rs", 801)]);
     assert!(new.contains("c.rs has 801 lines of code, the limit is 800"));
+}
+
+#[test]
+fn the_check_of_the_functions_tells_what_to_do() {
+    let known = [("a.rs", "table", "one table"), ("a.rs", "short", "")];
+    let sizes = [
+        ("a.rs", "table", 1, 151),
+        ("b.rs", "table", 7, 151),
+        ("a.rs", "short", 9, 150),
+    ];
+    let found = check_functions(sizes.into_iter(), &known);
+    assert_eq!(found.len(), 2);
+    assert!(found[0].starts_with("table (b.rs:7) has 151 lines of code, the limit is 150"));
+    assert!(found[1].starts_with("short (a.rs) is not over the limit"));
+    assert!(check_functions(sizes.into_iter().take(1), &known[..1]).is_empty());
 }

@@ -11,7 +11,7 @@ use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
 use crate::preview_level::PreviewLevel;
 
 /// The number of points of the waveform.
-pub const PEAKS: usize = 96;
+const PEAKS: usize = 96;
 
 /// The sample rate of the decode in Hz.
 const DECODE_RATE: u32 = 48_000;
@@ -177,7 +177,7 @@ pub fn loop_tempo(path: &Path, seconds: f64, buffer: Option<&AudioBuffer>) -> Op
 /// [`MIN_BEATS_HIT`] beats and [`MIN_BEATS_HIT_SHARE`] of the beats after
 /// the first one. A vocal or an FX sound has few transients, and they are
 /// not on the beats of the guess.
-pub fn clear_beat(buffer: &AudioBuffer) -> Option<f64> {
+fn clear_beat(buffer: &AudioBuffer) -> Option<f64> {
     let estimate = sounder_dsp::onset::tempo_estimate(buffer)
         .filter(|e| GUESSED_TEMPO.contains(&e.bpm) && e.clarity >= MIN_CLARITY)?;
     let rate = f64::from(buffer.sample_rate());
@@ -273,7 +273,7 @@ pub fn warp_tempo(
 /// Give the tempo of a clip of `seconds` by its length: the
 /// clip is 1, 2, 4 … 256 beats long, and the number of beats gives the tempo
 /// nearest to `project_tempo`. The tempo is rounded to 0.01 BPM.
-pub fn length_tempo(seconds: f64, project_tempo: f64) -> WarpTempo {
+fn length_tempo(seconds: f64, project_tempo: f64) -> WarpTempo {
     let seconds = seconds.max(1e-3);
     let distance = |bpm: f64| (bpm / project_tempo).log2().abs();
     let (beats, bpm) = (0..=8)

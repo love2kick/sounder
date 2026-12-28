@@ -176,7 +176,7 @@ pub static WORKSTATION_KIT: SynthKit = SynthKit {
 
 /// Give the Mod kit of an instrument of `kind` with the plugin `plugin`, or
 /// `None` for an instrument without the kit.
-pub fn synth_kit(kind: InstrumentKind, plugin: Option<&PluginRef>) -> Option<&'static SynthKit> {
+fn synth_kit(kind: InstrumentKind, plugin: Option<&PluginRef>) -> Option<&'static SynthKit> {
     match (kind, plugin.map(|p| p.id.as_str())) {
         (InstrumentKind::Synth2, None) => Some(&SYNTH2_KIT),
         (_, Some(sounder_supernova::ID)) => Some(&SUPERNOVA_KIT),

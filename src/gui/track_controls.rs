@@ -18,7 +18,7 @@ use crate::controller::{Controller, LearnTarget};
 use crate::gui::info::Hint;
 
 /// The fill of an armed track.
-pub const ARM_COLOR: Color32 = Color32::from_rgb(230, 60, 60);
+const ARM_COLOR: Color32 = Color32::from_rgb(230, 60, 60);
 
 /// The fill of a muted channel.
 pub const MUTE_COLOR: Color32 = Color32::from_rgb(230, 170, 40);
@@ -30,7 +30,7 @@ pub const SOLO_COLOR: Color32 = Color32::from_rgb(70, 140, 230);
 pub const MUTE_HINT: &str = "Mute: the channel is silent. Right-click for MIDI learn.";
 
 /// The hint of the solo button.
-pub const SOLO_HINT: &str = "Solo: only the soloed channels play. \
+const SOLO_HINT: &str = "Solo: only the soloed channels play. \
      Ctrl+click: solo this channel only. Right-click for MIDI learn.";
 
 /// The hint of the solo button of a return track with "solo safe" on.

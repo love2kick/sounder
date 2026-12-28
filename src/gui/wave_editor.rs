@@ -846,7 +846,7 @@ fn view_lines(size: Vec2, slices: &[Vec<f32>]) -> Vec<Vec<Pos2>> {
 }
 
 /// Give the depth (0 to 1) of a click at `pos` on a view in `rect`.
-pub fn view_depth(rect: Rect, pos: Pos2) -> f32 {
+fn view_depth(rect: Rect, pos: Pos2) -> f32 {
     let base = view_origin(rect.size(), 0.0)[1];
     ((rect.top() + base - pos.y) / (rect.height() * VIEW_DEPTH)).clamp(0.0, 1.0)
 }

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 pub const STRIPS: usize = 8;
 
 /// The number of characters of one strip in one row of the Mackie display.
-pub const LCD_CELL: usize = 7;
+const LCD_CELL: usize = 7;
 
 /// The largest difference of fader steps (of 16384) that is not a move.
 const FADER_SLACK: u16 = 2;
@@ -117,7 +117,7 @@ pub enum MackieButton {
 
 impl MackieButton {
     /// Give the button of a note number.
-    pub fn from_note(note: u8) -> Option<Self> {
+    fn from_note(note: u8) -> Option<Self> {
         let strip = note & 0x07;
         Some(match note {
             0x00..=0x07 => Self::Rec(strip),
@@ -223,7 +223,7 @@ pub fn mackie_fader(strip: u8, position: f32) -> [u8; 3] {
 }
 
 /// Make the message that turns a button light on or off.
-pub fn mackie_light(button: MackieButton, on: bool) -> [u8; 3] {
+fn mackie_light(button: MackieButton, on: bool) -> [u8; 3] {
     [0x90, button.note(), if on { 0x7F } else { 0x00 }]
 }
 
@@ -250,7 +250,7 @@ pub fn mackie_lcd(offset: u8, text: &str) -> Vec<u8> {
 }
 
 /// Make the channel pressure message of a strip meter. `level` is from 0 to 12.
-pub fn mackie_meter(strip: u8, level: u8) -> [u8; 2] {
+fn mackie_meter(strip: u8, level: u8) -> [u8; 2] {
     [0xD0, (strip & 7) << 4 | level.min(12)]
 }
 
@@ -263,7 +263,7 @@ pub fn mackie_ring(strip: u8, pan: f32) -> [u8; 3] {
 
 /// Give the meter level (0 to 12) of a peak value (linear). 12 is 0 dBFS,
 /// each step down is 5 dB.
-pub fn meter_level(peak: f32) -> u8 {
+fn meter_level(peak: f32) -> u8 {
     if peak <= 0.0 {
         return 0;
     }
@@ -554,13 +554,13 @@ pub mod palette {
     /// Green.
     pub const GREEN: u8 = 21;
     /// Cyan.
-    pub const CYAN: u8 = 37;
+    const CYAN: u8 = 37;
     /// Blue.
-    pub const BLUE: u8 = 45;
+    const BLUE: u8 = 45;
     /// Purple.
-    pub const PURPLE: u8 = 49;
+    const PURPLE: u8 = 49;
     /// Pink.
-    pub const PINK: u8 = 53;
+    const PINK: u8 = 53;
     /// The colors for the track colors of Sounder, in order.
     pub const TRACK: [u8; 8] = [RED, ORANGE, YELLOW, GREEN, CYAN, BLUE, PURPLE, PINK];
 }

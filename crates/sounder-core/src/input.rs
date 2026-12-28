@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 /// The length of the ring buffer in frames of 32 channels.
-pub const INPUT_RING_FRAMES: usize = 16_384;
+const INPUT_RING_FRAMES: usize = 16_384;
 
 /// The largest number of input channels that the link carries.
 pub const MAX_INPUT_CHANNELS: usize = 32;

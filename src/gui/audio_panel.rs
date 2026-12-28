@@ -57,7 +57,7 @@ pub fn set_quantize_settings(ctx: &Context, settings: AudioQuantize) {
 }
 
 /// Give the name of a grid step in ticks, for example "1/16".
-pub fn grid_name(grid: f64) -> String {
+fn grid_name(grid: f64) -> String {
     let quarter = f64::from(TICKS_PER_QUARTER);
     GRIDS
         .iter()

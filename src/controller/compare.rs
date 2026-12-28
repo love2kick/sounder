@@ -27,7 +27,7 @@ mod tests;
 /// The words of the parameter names that "Mutate" does not change: the
 /// pitch, the output level, the voice count, the split and the arpeggiator
 /// timing keep the part playable.
-pub const FIXED_WORDS: [&str; 12] = [
+const FIXED_WORDS: [&str; 12] = [
     "volume",
     "output",
     "voices",

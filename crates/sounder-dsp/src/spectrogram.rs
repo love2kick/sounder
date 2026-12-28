@@ -6,10 +6,10 @@
 use crate::fft::{Fft, hann};
 
 /// The lowest frequency of the axis in Hz.
-pub const LOW_HZ: f64 = 20.0;
+const LOW_HZ: f64 = 20.0;
 
 /// The highest frequency of the axis in Hz.
-pub const HIGH_HZ: f64 = 20_000.0;
+const HIGH_HZ: f64 = 20_000.0;
 
 /// Give the frequency in Hz at the place `v` of the axis, from 0 (low) to 1 (high).
 pub fn hz_at(v: f64) -> f64 {

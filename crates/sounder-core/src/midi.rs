@@ -126,10 +126,10 @@ pub enum MidiEvent {
 pub const DEFAULT_RELEASE_VELOCITY: u8 = 64;
 
 /// The largest pitch change of a note in semitones to each side.
-pub const MAX_PITCH_OFFSET: i8 = 24;
+const MAX_PITCH_OFFSET: i8 = 24;
 
 /// The largest pan or decay change of a note in percent to each side.
-pub const MAX_PERCENT_OFFSET: i8 = 100;
+const MAX_PERCENT_OFFSET: i8 = 100;
 
 /// The changes of one note against the settings of its drum pad.
 ///

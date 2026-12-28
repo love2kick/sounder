@@ -84,7 +84,7 @@ pub fn take_keys(ui: &Ui) -> Keys {
 
 /// Give the rows of a compare: the candidates that the place of a hot-swap takes. During
 /// the hot-swap of a sample, `section` has only samples.
-pub fn fitting(controller: &Controller, swap: Option<Place>, section: &Section) -> Vec<usize> {
+fn fitting(controller: &Controller, swap: Option<Place>, section: &Section) -> Vec<usize> {
     let samples = swap.is_some_and(|place| controller.sample_place(place).is_some());
     let fits = |index: &usize| match swap {
         Some(place) if !samples => {
@@ -167,7 +167,7 @@ impl BrowserUi {
 
     /// Start a compare of the candidates `rows` at the selected row or at the first one,
     /// or end it. `hidden` candidates do not fit the place of the hot-swap.
-    pub(super) fn switch_compare(&mut self, ui: &Ui, rows: &[String], hidden: usize) {
+    fn switch_compare(&mut self, ui: &Ui, rows: &[String], hidden: usize) {
         if self.compare.is_some() {
             self.end_compare();
             return;
@@ -236,7 +236,7 @@ impl BrowserUi {
 
     /// Keep a compare in a good state: it ends without a row, and one of its rows is
     /// always selected. An agent or the menu can remove the selected row.
-    pub(super) fn check_compare(&mut self, rows: &[String]) {
+    fn check_compare(&mut self, rows: &[String]) {
         if self.compare.is_none() {
             return;
         }

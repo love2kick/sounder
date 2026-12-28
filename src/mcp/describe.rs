@@ -181,7 +181,7 @@ const NAME_CATEGORIES: [(&str, &str); 19] = [
 
 /// Give the category of a preset from its name (see [`NAME_WORDS`] and
 /// [`NAME_CATEGORIES`]), or `None`.
-pub fn name_category(name: &str) -> Option<&'static str> {
+fn name_category(name: &str) -> Option<&'static str> {
     if let Some((_, category)) = NAME_CATEGORIES.iter().find(|(n, _)| *n == name) {
         return Some(category);
     }

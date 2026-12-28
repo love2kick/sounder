@@ -8,7 +8,7 @@ use super::SounderApp;
 use super::dialogs::DialogTarget;
 use crate::controller::{Controller, Notice, NoticeKind};
 use crate::gui::file;
-use crate::gui::file::{Answer, ExportClick, FileRequest, MissingAnswer, Pending};
+use crate::gui::file::{Answer, ExportClick, ExportStatus, FileRequest, MissingAnswer, Pending};
 use crate::gui::midi::MidiPorts;
 use crate::project_io::ExportRequest;
 
@@ -160,17 +160,17 @@ impl SounderApp {
         } else {
             PathBuf::new()
         };
-        let click = file::export_window(
-            ctx,
-            &mut self.file.export,
-            controller.export_progress(),
-            controller.last_export_loudness(),
-            controller.last_export_target(),
-            crate::project_io::silent_pads_warning(controller.project()).as_deref(),
-            &default_file,
-            controller.last_export_file(),
-            crate::project_io::export_threads(),
-        );
+        let silent_pads = crate::project_io::silent_pads_warning(controller.project());
+        let status = ExportStatus {
+            running: controller.export_progress(),
+            last: controller.last_export_loudness(),
+            last_target: controller.last_export_target(),
+            silent_pads: silent_pads.as_deref(),
+            default_file: &default_file,
+            last_file: controller.last_export_file(),
+            threads: crate::project_io::export_threads(),
+        };
+        let click = file::export_window(ctx, &mut self.file.export, &status);
         match click {
             Some(ExportClick::ShowFolder) => self.show_export_folder(controller),
             Some(ExportClick::Midi) => self.dialog.open(ctx, DialogTarget::ArrangementMidi),

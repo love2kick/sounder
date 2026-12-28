@@ -174,12 +174,6 @@ fn wanted_matrix(ramps: &Ramps<COUNT>) -> [f32; 4] {
     }
 }
 
-/// Give the frequency under which a utility with the values `params` is mono, or `None`.
-pub fn bass_mono_hz(params: &[f32]) -> Option<f32> {
-    let value = |index: usize| params.get(index).copied().unwrap_or(PARAMS[index].default);
-    (value(BASS_MONO) >= 0.5).then(|| value(BASS_FREQ))
-}
-
 impl Device for Utility {
     fn at_rest(&self) -> bool {
         self.dc.is_clear() && self.bass.is_clear()

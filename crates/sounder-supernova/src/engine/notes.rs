@@ -118,7 +118,7 @@ impl SupernovaEngine {
         }
     }
 
-    pub(super) fn release_arp_note(&mut self) {
+    fn release_arp_note(&mut self) {
         if let Some(key) = self.arp_key.take() {
             self.stop_note(key);
         }

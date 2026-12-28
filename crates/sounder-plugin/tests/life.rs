@@ -38,25 +38,31 @@ struct Call {
 /// Run `work` of the test `test` in a process of its own. Give the ID of this process and the
 /// log. In this process itself give `None` (see [`run`]).
 fn calls(test: &str, work: fn()) -> Option<(u32, Vec<Call>)> {
-    let folder = TestDir::new("life-calls");
-    let log = folder.join("calls.txt");
-    run(test, &log, work).map(|process| (process, read(&log)))
+    run(test, work).map(|(process, folder)| (process, read(&log_of(&folder))))
+}
+
+/// Give the log in the folder of a test.
+fn log_of(folder: &Path) -> PathBuf {
+    folder.join("calls.txt")
 }
 
 /// Run `work` of the test `test` in a process of its own, which is the same test with the
-/// variable [`CALLS_FILE`]. Give its ID after its end. In this process itself give `None`.
-fn run(test: &str, log: &Path, work: fn()) -> Option<u32> {
+/// variable [`CALLS_FILE`]. Give its ID after its end, and the folder of the log. In this
+/// process itself give `None`: the work can stop the process, so a [`TestDir`] made before
+/// the work would stay.
+fn run(test: &str, work: fn()) -> Option<(u32, TestDir)> {
     if std::env::var_os(CALLS_FILE).is_some() {
         work();
         return None;
     }
+    let folder = TestDir::new("life");
     let mut process = Command::new(std::env::current_exe().unwrap())
         .args([test, "--exact", "--nocapture"])
-        .env(CALLS_FILE, log)
+        .env(CALLS_FILE, log_of(&folder))
         .spawn()
         .unwrap();
     assert!(process.wait().unwrap().success(), "the work of {test}");
-    Some(process.id())
+    Some((process.id(), folder))
 }
 
 fn read(log: &Path) -> Vec<Call> {
@@ -291,7 +297,10 @@ fn a_vst3_plugin_in_a_process() {
 
 /// Start the plugin in a plugin process, then end this process without any cleanup.
 fn leave(plugin: &str, fault: Option<f32>) {
-    let folder = TestDir::new("life-plugins");
+    // In the folder of the log: this process ends here and removes no folder.
+    let log = PathBuf::from(std::env::var_os(CALLS_FILE).unwrap());
+    let folder = log.with_file_name("plugins");
+    fs::create_dir(&folder).unwrap();
     let mut host = host(&folder);
     let model = device(&mut host, plugin, true);
     let mut effect = host.effect(&model, RATE);
@@ -313,13 +322,12 @@ fn plugin_process(work: u32, log: &[Call]) -> u32 {
 
 #[test]
 fn a_plugin_process_ends_after_sounder() {
-    let folder = TestDir::new("life-leave");
-    let log = folder.join("calls.txt");
-    let Some(work) = run("a_plugin_process_ends_after_sounder", &log, || {
+    let Some((work, folder)) = run("a_plugin_process_ends_after_sounder", || {
         leave(GAIN_ID, None);
     }) else {
         return;
     };
+    let log = log_of(&folder);
     let start = Instant::now();
     loop {
         let calls = read(&log);
@@ -344,14 +352,12 @@ fn a_plugin_process_ends_after_sounder() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_plugin_process_that_hangs_ends_after_sounder() {
-    let folder = TestDir::new("life-hang");
-    let log = folder.join("calls.txt");
     let test = "a_plugin_process_that_hangs_ends_after_sounder";
-    let Some(work) = run(test, &log, || {
-        leave(sounder_test_plugins::FAULT_ID, Some(2.0))
-    }) else {
+    let Some((work, folder)) = run(test, || leave(sounder_test_plugins::FAULT_ID, Some(2.0)))
+    else {
         return;
     };
+    let log = log_of(&folder);
     let child = plugin_process(work, &read(&log));
     // The state of the process is the letter after the name in brackets. `Z` has ended.
     let runs = || {

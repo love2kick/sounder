@@ -86,7 +86,7 @@ impl FilterKind {
 
     /// Tell if the type is one of the older types (state variable, ladder,
     /// formant): they need no [`Coefficients`].
-    pub fn is_basic(self) -> bool {
+    fn is_basic(self) -> bool {
         matches!(self, Self::Svf(..) | Self::Ladder | Self::Formant)
     }
 }

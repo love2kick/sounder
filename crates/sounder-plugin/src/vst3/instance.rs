@@ -21,7 +21,7 @@ use super::com::{ComponentHandler, HostApplication, MemoryStream, wstring};
 use super::link::{ControllerLink, EDIT_QUEUE, EditStep, device_value, normalized, same};
 use super::module::Module;
 use super::run_loop::HostRunLoop;
-use super::runner::{Bus, MIDI_CONTROLLERS, NO_PARAM, Vst3Runner};
+use super::runner::{Bus, MIDI_CONTROLLERS, NO_PARAM, RunnerParts, Vst3Runner};
 use super::view::{self, Vst3Window};
 use super::{LATENCY_FLAG, RESTART_FLAGS, signed};
 use crate::PluginError;
@@ -453,11 +453,7 @@ impl Vst3Instance {
     /// # Errors
     ///
     /// Gives an error if the component refuses its state.
-    pub(crate) fn load_parts(
-        &self,
-        component: &[u8],
-        controller: &[u8],
-    ) -> Result<(), PluginError> {
+    fn load_parts(&self, component: &[u8], controller: &[u8]) -> Result<(), PluginError> {
         let stream = ComWrapper::new(MemoryStream::reading(component));
         let ptr = stream
             .as_com_ref::<IBStream>()
@@ -588,19 +584,20 @@ impl Vst3Instance {
         );
         let (edits, edit_queue) = rtrb::RingBuffer::new(EDIT_QUEUE);
         self.link = Some(ControllerLink::new(params, Arc::clone(&known), edits));
-        let runner = Vst3Runner::new(
-            self.processor.clone(),
-            params,
+        let parts = RunnerParts {
+            processor: self.processor.clone(),
             midi_map,
-            !event_inputs.is_empty(),
-            (in_buses, out_buses),
+            has_events: !event_inputs.is_empty(),
+            inputs: in_buses,
+            outputs: out_buses,
             channels,
             side_bus,
             sample_rate,
             changes,
-            edit_queue,
-            EchoFilter::new(known, params.iter().map(|p| p.max - p.min)),
-        );
+            edits: edit_queue,
+            echo: EchoFilter::new(known, params.iter().map(|p| p.max - p.min)),
+        };
+        let runner = Vst3Runner::new(params, parts);
         Ok((runner, latency))
     }
 

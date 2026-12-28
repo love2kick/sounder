@@ -1,34 +1,32 @@
 //! A point of a lane: its look, its drag, its selection and its menu.
 
 use eframe::egui::{self, Color32, CursorIcon, Id, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2};
-use sounder_model::{AutomationPoint, MAX_CURVE};
+use sounder_model::MAX_CURVE;
 
 use super::menu::lane_menu;
 use super::paint::value_label;
-use super::{LaneDrag, LaneEdit, LaneState, POINT_RADIUS, value_at_y, y_of};
+use super::{LaneDrag, LaneState, LaneView, POINT_RADIUS, value_at_y, y_of};
 use crate::gui::actions::{Action, AutomationAction};
 use crate::gui::info::Hint;
-pub use crate::gui::time_axis::TimeAxis;
 
 /// Show one point and handle its input: move, select, remove and curve menu.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the lane, its place on the screen and the view state"
-)]
 pub(super) fn lane_point(
     ui: &mut Ui,
-    area: Rect,
-    rect: Rect,
-    axis: &TimeAxis,
-    lane: &LaneEdit<'_>,
-    snap: &dyn Fn(f64) -> f64,
-    state: &mut LaneState,
-    (index, point): (usize, &AutomationPoint),
+    view: &LaneView<'_>,
+    index: usize,
     selected: &[usize],
+    state: &mut LaneState,
     actions: &mut Vec<Action>,
-    painter: &egui::Painter,
-    color: Color32,
 ) {
+    let &LaneView {
+        area,
+        rect,
+        axis,
+        snap,
+        lane,
+    } = view;
+    let point = &lane.points[index];
+    let painter = ui.painter_at(area);
     let (owner, target, scale) = (lane.owner, lane.target, lane.scale);
     let mut shown = (point.tick, point.value);
     let mut dragged = false;
@@ -49,7 +47,7 @@ pub(super) fn lane_point(
         return;
     }
     let is_selected = selected.contains(&index);
-    painter.circle_filled(center, POINT_RADIUS, color);
+    painter.circle_filled(center, POINT_RADIUS, lane.shown_color());
     if is_selected {
         painter.circle_stroke(center, POINT_RADIUS + 2.0, Stroke::new(1.5, Color32::WHITE));
     }
@@ -65,7 +63,7 @@ pub(super) fn lane_point(
         ui.ctx().set_cursor_icon(CursorIcon::Grab);
     }
     if response.hovered() || response.dragged() {
-        value_label(painter, area, center, &lane.label(shown.0, shown.1));
+        value_label(&painter, area, center, &lane.label(shown.0, shown.1));
     }
     let modifiers: Modifiers = ui.input(|i| i.modifiers);
     if response.clicked() && modifiers.ctrl {

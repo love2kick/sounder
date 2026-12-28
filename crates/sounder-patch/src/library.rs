@@ -281,7 +281,7 @@ const STEREO_IN: [InPort; 2] = [audio("L", 0.0), audio("R", 0.0)];
 const STEREO_OUT: [OutPort; 2] = [out("L", OutRate::Audio), out("R", OutRate::Audio)];
 
 /// The names of the oscillator waves, in the order of [`sounder_dsp::Waveform::ALL`].
-pub const OSC_WAVES: [&str; 4] = ["Saw", "Square", "Triangle", "Sine"];
+const OSC_WAVES: [&str; 4] = ["Saw", "Square", "Triangle", "Sine"];
 
 /// The names of the filter types.
 pub const FILTER_TYPES: [&str; 7] = [
@@ -295,10 +295,10 @@ pub const FILTER_TYPES: [&str; 7] = [
 ];
 
 /// The names of the clip modes.
-pub const CLIP_MODES: [&str; 3] = ["Hard", "Soft", "Fold"];
+const CLIP_MODES: [&str; 3] = ["Hard", "Soft", "Fold"];
 
 /// The names of the curve modes.
-pub const CURVE_MODES: [&str; 5] = [
+const CURVE_MODES: [&str; 5] = [
     "Power",
     "Exponent",
     "Pitch to Hz",
@@ -307,10 +307,10 @@ pub const CURVE_MODES: [&str; 5] = [
 ];
 
 /// The names of the comparisons.
-pub const COMPARE_MODES: [&str; 6] = ["A > B", "A < B", "A >= B", "A <= B", "A = B", "A != B"];
+const COMPARE_MODES: [&str; 6] = ["A > B", "A < B", "A >= B", "A <= B", "A = B", "A != B"];
 
 /// The names of the logic modes.
-pub const LOGIC_MODES: [&str; 4] = ["AND", "OR", "XOR", "NOT A"];
+const LOGIC_MODES: [&str; 4] = ["AND", "OR", "XOR", "NOT A"];
 
 /// The number of steps of a step sequencer.
 pub const SEQ_STEPS: usize = 16;
@@ -326,7 +326,7 @@ const OPERATOR_PARAMS: [ParamInfo; 4] = [
 pub const SAMPLES: usize = 8;
 
 /// The names of the sources of a [`ModuleKind::Grain`]: its input or a sample.
-pub const GRAIN_SOURCES: [&str; SAMPLES + 1] = [
+const GRAIN_SOURCES: [&str; SAMPLES + 1] = [
     "Input", "Sample 1", "Sample 2", "Sample 3", "Sample 4", "Sample 5", "Sample 6", "Sample 7",
     "Sample 8",
 ];

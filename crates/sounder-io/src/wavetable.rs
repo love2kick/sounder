@@ -67,7 +67,7 @@ pub fn read_wavetable_file(path: &Path) -> Result<WavetableFile, WavetableFileEr
 }
 
 /// Give the frame size in the `clm ` chunk of a RIFF WAVE file, or `None`.
-pub fn clm_frame_size(bytes: &[u8]) -> Option<usize> {
+fn clm_frame_size(bytes: &[u8]) -> Option<usize> {
     if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
         return None;
     }

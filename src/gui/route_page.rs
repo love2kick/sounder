@@ -28,7 +28,7 @@ use crate::controller::{Controller, RoutePreset};
 use crate::gui::info::Hint;
 
 /// The size of the graph in points.
-pub const GRAPH_SIZE: [f32; 2] = [470.0, 168.0];
+const GRAPH_SIZE: [f32; 2] = [470.0, 168.0];
 
 /// The name of the graph for the screen readers and the window tests.
 pub const GRAPH_LABEL: &str = "Voice route";

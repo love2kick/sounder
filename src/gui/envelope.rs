@@ -139,6 +139,34 @@ impl LaneState {
     }
 }
 
+/// A lane on the screen: its place, its time axis and its grid.
+pub struct LaneView<'a> {
+    /// The visible part of the lane.
+    area: Rect,
+    rect: Rect,
+    axis: &'a TimeAxis,
+    snap: &'a dyn Fn(f64) -> f64,
+    lane: &'a LaneEdit<'a>,
+}
+
+impl<'a> LaneView<'a> {
+    /// Put `lane` on `rect`. Only its part in `visible` shows. `snap` gives a tick on the grid.
+    pub fn new(
+        (rect, visible): (Rect, Rect),
+        axis: &'a TimeAxis,
+        snap: &'a dyn Fn(f64) -> f64,
+        lane: &'a LaneEdit<'a>,
+    ) -> Self {
+        Self {
+            area: rect.intersect(visible),
+            rect,
+            axis,
+            snap,
+            lane,
+        }
+    }
+}
+
 /// One lane to show and edit.
 pub struct LaneEdit<'a> {
     /// The owner of the lane.
@@ -166,6 +194,15 @@ pub struct LaneEdit<'a> {
 }
 
 impl LaneEdit<'_> {
+    /// Give the color of the curve: grey for a lane that is off.
+    fn shown_color(&self) -> Color32 {
+        if self.overridden {
+            Color32::GRAY
+        } else {
+            self.color
+        }
+    }
+
     /// Give the time and the value as one text, for example "3.2.000 · -6.0 dB".
     fn label(&self, tick: f64, value: f32) -> String {
         let time = MusicalPosition::from_ticks(tick.max(0.0), self.signature);
@@ -179,7 +216,7 @@ pub fn y_of(rect: Rect, scale: ValueScale, value: f32) -> f32 {
 }
 
 /// Give the value at a y position in `rect`.
-pub fn value_at_y(rect: Rect, scale: ValueScale, y: f32) -> f32 {
+fn value_at_y(rect: Rect, scale: ValueScale, y: f32) -> f32 {
     let position = (rect.bottom() - PADDING - y) / (rect.height() - 2.0 * PADDING).max(1.0);
     scale.value_at(position)
 }
@@ -222,21 +259,19 @@ fn shown_points(lane: &LaneEdit<'_>, drag: Option<&LaneDrag>) -> Vec<(f64, f32, 
 /// Show one lane in `rect`. Only the part in `visible` is drawn and takes input.
 ///
 /// `snap` gives the tick on the grid of the view.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the lane, its place on the screen and the view state"
-)]
 pub fn show_lane(
     ui: &mut Ui,
-    rect: Rect,
-    visible: Rect,
-    axis: &TimeAxis,
-    lane: &LaneEdit<'_>,
-    snap: &dyn Fn(f64) -> f64,
+    view: &LaneView<'_>,
     state: &mut LaneState,
     actions: &mut Vec<Action>,
 ) {
-    let area = rect.intersect(visible);
+    let &LaneView {
+        area,
+        rect,
+        axis,
+        lane,
+        ..
+    } = view;
     if !area.is_positive() {
         return;
     }
@@ -249,11 +284,7 @@ pub fn show_lane(
     };
     let points = shown_points(lane, drag.as_ref());
 
-    let color = if lane.overridden {
-        Color32::GRAY
-    } else {
-        lane.color
-    };
+    let color = lane.shown_color();
     let to_screen = |tick: f64, value: f32| Pos2::new(axis.x_of(tick), y_of(rect, scale, value));
     if let (Some(first), Some(last)) = (points.first(), points.last()) {
         let mut line = vec![Pos2::new(area.left(), to_screen(first.0, first.1).y)];
@@ -339,24 +370,11 @@ pub fn show_lane(
         painter.rect_stroke(band, 0.0, selection.stroke, StrokeKind::Inside);
     }
 
-    lane_background(ui, area, rect, axis, lane, snap, state, actions);
+    lane_background(ui, view, state, actions);
 
     let selected = state.selected(owner, target).to_vec();
-    for (index, point) in lane.points.iter().enumerate() {
-        lane_point(
-            ui,
-            area,
-            rect,
-            axis,
-            lane,
-            snap,
-            state,
-            (index, point),
-            &selected,
-            actions,
-            &painter,
-            color,
-        );
+    for index in 0..lane.points.len() {
+        lane_point(ui, view, index, &selected, state, actions);
     }
 }
 
@@ -381,20 +399,19 @@ fn draw_to(points: &mut Vec<(f64, f32)>, to: (f64, f32)) {
 }
 
 /// Handle the input on the lane background: add, band select, bend and draw.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the lane, its place on the screen and the view state"
-)]
 fn lane_background(
     ui: &mut Ui,
-    area: Rect,
-    rect: Rect,
-    axis: &TimeAxis,
-    lane: &LaneEdit<'_>,
-    snap: &dyn Fn(f64) -> f64,
+    view: &LaneView<'_>,
     state: &mut LaneState,
     actions: &mut Vec<Action>,
 ) {
+    let &LaneView {
+        area,
+        rect,
+        axis,
+        snap,
+        lane,
+    } = view;
     let (owner, target, scale) = (lane.owner, lane.target, lane.scale);
     let background = ui.interact(
         area,

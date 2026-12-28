@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 /// The most items with a count.
-pub const MAX_USES: usize = 500;
+const MAX_USES: usize = 500;
 
 /// The number of adds of one item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

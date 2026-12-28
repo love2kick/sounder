@@ -238,13 +238,11 @@ fn crash_of_isolated_plugin_keeps_sounder_running_and_restart_works() {
     assert!(reason.contains("stopped"), "{reason}");
     assert!(reason.contains(&FAULT_EXIT_CODE.to_string()), "{reason}");
     // After the crash each block is a dropout: the effect gives its dry input, one block late.
-    let dry: Vec<f32> = (0..BLOCK_FRAMES * 2)
-        .map(|n| effect.process(signal(n), signal(n)).0)
-        .collect();
-    assert_eq!(
-        &dry[BLOCK_FRAMES..],
-        &(0..BLOCK_FRAMES).map(signal).collect::<Vec<_>>()[..]
-    );
+    // The test compares with the samples that went in. A second call of `signal` can differ in the
+    // last bit: a release build computes some of its sines at build time.
+    let input: Vec<f32> = (0..BLOCK_FRAMES * 2).map(signal).collect();
+    let dry: Vec<f32> = input.iter().map(|&x| effect.process(x, x).0).collect();
+    assert_eq!(dry[BLOCK_FRAMES..], input[..BLOCK_FRAMES]);
     assert!(host.dropouts(owner).unwrap() > 0);
 
     let state = host.restart(owner, &model.params);

@@ -12,9 +12,11 @@
 //! - The fields of the selected zone: root, keys, velocities, tune, gain,
 //!   group, loop.
 
+use std::path::PathBuf;
+
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+    self, Align2, Color32, CursorIcon, Id, Painter, Pos2, Rect, Response, RichText, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 use sounder_core::zones::{MAX_GROUPS, ZoneDef, ZoneMap};
 use sounder_engine::TrackId;
@@ -200,6 +202,72 @@ fn buttons(
     });
 }
 
+/// The place of the map and its keys on the screen.
+struct MapPlace {
+    rect: Rect,
+    /// The first and the last key.
+    keys: (u8, u8),
+    /// The width of one key in points.
+    key_width: f32,
+}
+
+impl MapPlace {
+    /// Give the left edge of `key`.
+    fn x_of(&self, key: f32) -> f32 {
+        self.rect.left() + (key - f32::from(self.keys.0)) * self.key_width
+    }
+
+    /// Give the key at `x`.
+    fn key_at(&self, x: f32) -> u8 {
+        key_at(self.rect, self.keys.0, self.key_width, x)
+    }
+
+    /// Give the place of `velocity` from the top of the window.
+    fn y_of(&self, velocity: f32) -> f32 {
+        self.rect.bottom() - velocity / 127.0 * MAP_HEIGHT
+    }
+
+    /// Give the velocity at `y`.
+    fn velocity_at(&self, y: f32) -> u8 {
+        ((self.rect.bottom() - y) / MAP_HEIGHT * 127.0)
+            .round()
+            .clamp(1.0, 127.0) as u8
+    }
+
+    /// Give the box of `zone`.
+    fn zone_rect(&self, zone: &ZoneDef) -> Rect {
+        Rect::from_min_max(
+            pos2(
+                self.x_of(f32::from(zone.keys.0)),
+                self.y_of(f32::from(zone.velocities.1)),
+            ),
+            pos2(
+                self.x_of(f32::from(zone.keys.1) + 1.0),
+                self.y_of(f32::from(zone.velocities.0) - 1.0),
+            ),
+        )
+    }
+
+    /// Give the part of `zone` under `pointer`.
+    fn grip_at(&self, zone: &ZoneDef, pointer: Pos2) -> Option<Grip> {
+        let r = self.zone_rect(zone);
+        if !r.expand(EDGE).contains(pointer) {
+            return None;
+        }
+        Some(if (pointer.x - r.left()).abs() < EDGE {
+            Grip::Low
+        } else if (pointer.x - r.right()).abs() < EDGE {
+            Grip::High
+        } else if (pointer.y - r.bottom()).abs() < EDGE {
+            Grip::Soft
+        } else if (pointer.y - r.top()).abs() < EDGE {
+            Grip::Loud
+        } else {
+            Grip::Body
+        })
+    }
+}
+
 /// Show the map and take the clicks, drags and drops. Give the key under the pointer.
 fn zone_map(
     ui: &mut Ui,
@@ -230,24 +298,39 @@ fn zone_map(
             },
         );
     });
-    let x_of = |key: f32| map_rect.left() + (key - f32::from(first)) * key_width;
-    let key_at = |x: f32| key_at(map_rect, first, key_width, x);
-    let y_of = |velocity: f32| map_rect.bottom() - velocity / 127.0 * MAP_HEIGHT;
-    let zone_rect = |z: &ZoneDef| {
-        Rect::from_min_max(
-            pos2(x_of(f32::from(z.keys.0)), y_of(f32::from(z.velocities.1))),
-            pos2(
-                x_of(f32::from(z.keys.1) + 1.0),
-                y_of(f32::from(z.velocities.0) - 1.0),
-            ),
-        )
+    let place = MapPlace {
+        rect: map_rect,
+        keys: (first, last),
+        key_width,
     };
     let painter = ui.painter_at(rect);
-    let visuals = ui.visuals().clone();
-    painter.rect_filled(map_rect, 2.0, visuals.extreme_bg_color);
-    // The octaves and the key strip.
-    for key in first..=last {
-        let x = x_of(f32::from(key));
+    painter.rect_filled(map_rect, 2.0, ui.visuals().extreme_bg_color);
+    paint_keys(ui, &painter, &place);
+    paint_zones(ui, &painter, &place, view, state);
+    if let Some(new) = move_zones(ui, &response, &place, map, state) {
+        actions.push(SynthAction::SetZones(track, new).into());
+    }
+    let key = response
+        .hover_pos()
+        .filter(|p| map_rect.contains(*p))
+        .map(|p| place.key_at(p.x));
+    if let Some(path) = dropped_sample(ui, &response) {
+        actions.push(Action::Synth(SynthAction::AddZoneFiles(
+            track,
+            vec![path],
+            key.unwrap_or(DEFAULT_KEY),
+        )));
+    }
+    response.hint("The zones with the waveforms of their samples: keys from left to right, velocity from the bottom up. Click a zone to select it. Drag its edges or the zone. Drop WAV files or browser samples here.");
+    key
+}
+
+/// Paint the octave lines and the key strip.
+fn paint_keys(ui: &Ui, painter: &Painter, place: &MapPlace) {
+    let visuals = ui.visuals();
+    let (map_rect, key_width) = (place.rect, place.key_width);
+    for key in place.keys.0..=place.keys.1 {
+        let x = place.x_of(f32::from(key));
         let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
         let strip = Rect::from_min_size(pos2(x, map_rect.bottom()), vec2(key_width, KEYS_HEIGHT));
         painter.rect_filled(
@@ -265,7 +348,7 @@ fn zone_map(
                 map_rect.y_range(),
                 Stroke::new(
                     0.5,
-                    sounder_ui::widgets::dim_color(&visuals).gamma_multiply(0.4),
+                    sounder_ui::widgets::dim_color(visuals).gamma_multiply(0.4),
                 ),
             );
             painter.text(
@@ -277,14 +360,18 @@ fn zone_map(
             );
         }
     }
-    // The zones: the dragged zone as it is now.
+}
+
+/// Paint the zones with their waveforms: the dragged zone as it is now.
+fn paint_zones(ui: &Ui, painter: &Painter, place: &MapPlace, view: &ZoneView, state: &PageState) {
+    let map = &*view.map;
     let shown = |i: usize| match &state.dragged {
         Some((d, _, zone)) if *d == i => zone.clone(),
         _ => map.zones[i].clone(),
     };
     for (i, wave) in view.waves.iter().enumerate().take(map.zones.len()) {
         let zone = shown(i);
-        let r = zone_rect(&zone);
+        let r = place.zone_rect(&zone);
         let color = group_color(zone.group);
         let selected = state.selected == Some(i);
         painter.rect_filled(
@@ -295,52 +382,39 @@ fn zone_map(
         if let Some(wave) = wave
             && zone_waves::is_on_top(&map.zones, i, state.selected)
         {
-            zone_waves::paint(&painter, r, wave, color.gamma_multiply(0.7));
+            zone_waves::paint(painter, r, wave, color.gamma_multiply(0.7));
         }
         let stroke = Stroke::new(if selected { 2.0 } else { 1.0 }, color);
         painter.rect_stroke(r, 1.0, stroke, StrokeKind::Inside);
-        let root = x_of(f32::from(zone.root) + 0.5);
-        painter.circle_filled(pos2(root, map_rect.bottom() - 3.0), 2.5, color);
+        let root = place.x_of(f32::from(zone.root) + 0.5);
+        painter.circle_filled(pos2(root, place.rect.bottom() - 3.0), 2.5, color);
         if r.width() > 24.0 {
             painter.text(
                 r.left_top() + vec2(2.0, 1.0),
                 Align2::LEFT_TOP,
                 &zone.name,
                 super::small_font(ui.style()),
-                visuals.text_color(),
+                ui.visuals().text_color(),
             );
         }
     }
-    let pointer = response.hover_pos();
-    let key = pointer
-        .filter(|p| map_rect.contains(*p))
-        .map(|p| key_at(p.x));
-    let velocity_at = |y: f32| {
-        ((map_rect.bottom() - y) / MAP_HEIGHT * 127.0)
-            .round()
-            .clamp(1.0, 127.0) as u8
-    };
+}
+
+/// Take the clicks and the drags of the zones. Give the new map at the end of a drag.
+fn move_zones(
+    ui: &Ui,
+    response: &Response,
+    place: &MapPlace,
+    map: &ZoneMap,
+    state: &mut PageState,
+) -> Option<ZoneMap> {
     // The grip under the pointer on the selected zone.
     let selected = state.selected;
-    let grip_at = |p: Pos2| -> Option<(usize, Grip)> {
+    let grip_at = |p: Pos2| {
         let i = selected?;
-        let r = zone_rect(&map.zones[i]);
-        if !r.expand(EDGE).contains(p) {
-            return None;
-        }
-        Some(if (p.x - r.left()).abs() < EDGE {
-            (i, Grip::Low)
-        } else if (p.x - r.right()).abs() < EDGE {
-            (i, Grip::High)
-        } else if (p.y - r.bottom()).abs() < EDGE {
-            (i, Grip::Soft)
-        } else if (p.y - r.top()).abs() < EDGE {
-            (i, Grip::Loud)
-        } else {
-            (i, Grip::Body)
-        })
+        place.grip_at(&map.zones[i], p).map(|grip| (i, grip))
     };
-    if let Some((_, grip)) = pointer.and_then(grip_at) {
+    if let Some((_, grip)) = response.hover_pos().and_then(grip_at) {
         ui.ctx().set_cursor_icon(match grip {
             Grip::Low | Grip::High => CursorIcon::ResizeHorizontal,
             Grip::Soft | Grip::Loud => CursorIcon::ResizeVertical,
@@ -353,7 +427,7 @@ fn zone_map(
         // The last zone under the pointer is on top.
         state.selected = (0..map.zones.len())
             .rev()
-            .find(|&i| zone_rect(&map.zones[i]).contains(p));
+            .find(|&i| place.zone_rect(&map.zones[i]).contains(p));
     }
     if response.drag_started()
         && let Some(p) = ui.input(|i| i.pointer.press_origin())
@@ -363,25 +437,11 @@ fn zone_map(
     }
     if let (Some((i, grip, zone)), Some(p)) = (&mut state.dragged, response.interact_pointer_pos())
     {
-        let old = &map.zones[*i];
-        let key = key_at(p.x);
-        let velocity = velocity_at(p.y);
-        match grip {
-            Grip::Low => zone.keys.0 = key.min(old.keys.1),
-            Grip::High => zone.keys.1 = key.max(old.keys.0),
-            Grip::Soft => zone.velocities.0 = velocity.min(old.velocities.1),
-            Grip::Loud => zone.velocities.1 = velocity.max(old.velocities.0),
-            Grip::Body => {
-                let start = ui
-                    .input(|input| input.pointer.press_origin())
-                    .map_or(key, |o| key_at(o.x));
-                let shift = (i32::from(key) - i32::from(start))
-                    .clamp(-i32::from(old.keys.0), 127 - i32::from(old.keys.1));
-                let moved = |k: u8| (i32::from(k) + shift).clamp(0, 127) as u8;
-                zone.keys = (moved(old.keys.0), moved(old.keys.1));
-                zone.root = moved(old.root);
-            }
-        }
+        let press = ui
+            .input(|input| input.pointer.press_origin())
+            .map_or(place.key_at(p.x), |o| place.key_at(o.x));
+        let to = (place.key_at(p.x), place.velocity_at(p.y));
+        drag_zone(zone, &map.zones[*i], *grip, press, to);
     }
     if response.drag_stopped()
         && let Some((i, _, zone)) = state.dragged.take()
@@ -389,27 +449,42 @@ fn zone_map(
     {
         let mut new = map.clone();
         new.zones[i] = zone;
-        actions.push(SynthAction::SetZones(track, new).into());
+        return Some(new);
     }
-    // A sample from the browser becomes a zone at the key under the pointer.
-    dnd::target::<BrowserDrag>(ui, &response, |drag| match &drag.0 {
+    None
+}
+
+/// Move `zone` from its saved form `old` by its part `grip`: from the key `press` to the
+/// key and the velocity `to`.
+fn drag_zone(zone: &mut ZoneDef, old: &ZoneDef, grip: Grip, press: u8, (key, velocity): (u8, u8)) {
+    match grip {
+        Grip::Low => zone.keys.0 = key.min(old.keys.1),
+        Grip::High => zone.keys.1 = key.max(old.keys.0),
+        Grip::Soft => zone.velocities.0 = velocity.min(old.velocities.1),
+        Grip::Loud => zone.velocities.1 = velocity.max(old.velocities.0),
+        Grip::Body => {
+            let shift = (i32::from(key) - i32::from(press))
+                .clamp(-i32::from(old.keys.0), 127 - i32::from(old.keys.1));
+            let moved = |k: u8| (i32::from(k) + shift).clamp(0, 127) as u8;
+            zone.keys = (moved(old.keys.0), moved(old.keys.1));
+            zone.root = moved(old.root);
+        }
+    }
+}
+
+/// Take a sample from the browser: it becomes a zone at the key under the pointer.
+fn dropped_sample(ui: &Ui, response: &Response) -> Option<PathBuf> {
+    dnd::target::<BrowserDrag>(ui, response, |drag| match &drag.0 {
         BrowserItem::Sample(path) => Ok(DropPlan {
             doing: format!("Add a zone with {}", file_name(path)),
             done: format!("Zone with {} added", file_name(path)),
         }),
         _ => Err("Drop a sample here".into()),
     });
-    if let Some(drag) = dnd::take::<BrowserDrag>(&response)
-        && let BrowserItem::Sample(path) = &drag.0
-    {
-        actions.push(Action::Synth(SynthAction::AddZoneFiles(
-            track,
-            vec![path.clone()],
-            key.unwrap_or(DEFAULT_KEY),
-        )));
+    match &dnd::take::<BrowserDrag>(response)?.0 {
+        BrowserItem::Sample(path) => Some(path.clone()),
+        _ => None,
     }
-    response.hint("The zones with the waveforms of their samples: keys from left to right, velocity from the bottom up. Click a zone to select it. Drag its edges or the zone. Drop WAV files or browser samples here.");
-    key
 }
 
 /// Give the file name of `path` for people.

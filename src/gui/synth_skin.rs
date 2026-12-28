@@ -207,7 +207,7 @@ pub const SKETCH: SynthSkin = SynthSkin {
 };
 
 /// The skin of the first built-in synth: the vintage.
-pub const CLASSIC: SynthSkin = SynthSkin {
+const CLASSIC: SynthSkin = SynthSkin {
     name: "Synth (classic)",
     code: "S1",
     accent: (hex(0xD9B36C), hex(0x8A6420)),
@@ -286,7 +286,7 @@ impl Looks {
 
 /// Give `skin` with the colors and the knobs of `look`. The layout of the
 /// synth stays: its pages, its frames, its header and its knob sizes.
-pub fn with_look(skin: &SynthSkin, look: &SynthSkin) -> SynthSkin {
+fn with_look(skin: &SynthSkin, look: &SynthSkin) -> SynthSkin {
     SynthSkin {
         accent: look.accent,
         knob: look.knob,
@@ -314,7 +314,7 @@ fn window_look(skin: &SynthSkin, accent: Accent) -> SynthSkin {
 }
 
 /// Give the skin of the Sounder synth plugin `plugin_id`, or `None` for another plugin.
-pub fn plugin_skin(plugin_id: &str) -> Option<&'static SynthSkin> {
+fn plugin_skin(plugin_id: &str) -> Option<&'static SynthSkin> {
     match plugin_id {
         sounder_supernova::ID => Some(&SUPERNOVA),
         sounder_mono::ID => Some(&MONO),

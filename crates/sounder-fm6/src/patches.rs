@@ -67,7 +67,7 @@ impl Op {
     }
 
     /// Give the operator with the detune `detune`.
-    pub const fn det(mut self, detune: i8) -> Self {
+    const fn det(mut self, detune: i8) -> Self {
         self.detune = detune;
         self
     }
@@ -79,13 +79,13 @@ impl Op {
     }
 
     /// Give the operator with the keyboard rate scaling `scaling`.
-    pub const fn rs(mut self, scaling: u8) -> Self {
+    const fn rs(mut self, scaling: u8) -> Self {
         self.rate_scaling = scaling;
         self
     }
 
     /// Give the operator with the amplitude modulation sensitivity `sensitivity`.
-    pub const fn ams(mut self, sensitivity: u8) -> Self {
+    const fn ams(mut self, sensitivity: u8) -> Self {
         self.amp_mod = sensitivity;
         self
     }
@@ -152,7 +152,7 @@ pub struct Lfo {
 }
 
 /// The LFO of the init voice: no modulation.
-pub const LFO_OFF: Lfo = Lfo {
+const LFO_OFF: Lfo = Lfo {
     speed: 35,
     delay: 0,
     pitch_depth: 0,
@@ -186,7 +186,7 @@ pub const fn tremolo(speed: u8, depth: u8) -> Lfo {
 }
 
 /// The pitch envelope without a pitch change.
-pub const PITCH_FLAT: [u8; 8] = [99, 99, 99, 99, 50, 50, 50, 50];
+const PITCH_FLAT: [u8; 8] = [99, 99, 99, 99, 50, 50, 50, 50];
 
 /// One patch: the settings of a voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

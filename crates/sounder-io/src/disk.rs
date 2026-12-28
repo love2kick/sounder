@@ -30,7 +30,7 @@ const READ_AHEAD_CHUNKS: u64 = 8;
 const EDGE_CHUNKS: u64 = 2;
 
 /// The number of slots in each cache. There are spare slots for a change of the play position.
-pub const STREAM_SLOTS: usize = (READ_AHEAD_CHUNKS + 2 * EDGE_CHUNKS) as usize + 2;
+const STREAM_SLOTS: usize = (READ_AHEAD_CHUNKS + 2 * EDGE_CHUNKS) as usize + 2;
 
 /// The sleep time of the thread when no chunk is to load.
 const IDLE_SLEEP: Duration = Duration::from_millis(5);

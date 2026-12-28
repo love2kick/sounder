@@ -23,10 +23,10 @@ use sounder_model::{
 const PRE_ROLL: usize = 512;
 
 /// The most slices of a sample: one for each drum machine pad.
-pub const MAX_SLICES: usize = sounder_model::DRUM_PADS;
+const MAX_SLICES: usize = sounder_model::DRUM_PADS;
 
 /// The first note of the slices: the first pad of the drum machine.
-pub const FIRST_SLICE_NOTE: u8 = 36;
+const FIRST_SLICE_NOTE: u8 = 36;
 
 /// How to cut a sample into slices.
 #[derive(Debug, Clone, Copy, PartialEq)]

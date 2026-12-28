@@ -12,7 +12,9 @@
 //!
 //! The edits apply when the mouse button is released. Each edit is one undo step.
 
-use eframe::egui::{Align2, Color32, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    Align2, Color32, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2,
+};
 use sounder_core::midi::{BEND_CENTER, ControlKind, ControlPoint};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::MidiClip;
@@ -107,101 +109,173 @@ fn ramp_over(
     result
 }
 
-/// Show the lane of `kind` for a MIDI clip. `snap` gives a tick on the grid,
-/// `step` is the grid step of the draw (`None`: a thirty-second note).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the view state and the clip context"
-)]
-pub fn show(
-    ui: &mut Ui,
-    rect: Rect,
-    axis: &TimeAxis,
-    midi: &MidiClip,
-    kind: ControlKind,
-    snap: &dyn Fn(f64) -> f64,
-    step: Option<f64>,
-    drag: &mut Option<ControlDrag>,
-    clip: ClipRef,
-    actions: &mut Vec<Action>,
-) {
-    let painter = ui.painter_at(rect.expand2(Vec2::new(LABEL_WIDTH, 0.0)));
-    painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
-    painter.text(
-        Pos2::new(rect.left() - LABEL_WIDTH + 4.0, rect.top() + 2.0),
-        Align2::LEFT_TOP,
-        kind.name(),
-        super::label_font(ui.style()),
-        ui.visuals().text_color(),
-    );
-    let clip_points: Vec<ControlPoint> = midi
-        .controls()
-        .iter()
-        .filter(|c| c.kind == kind)
-        .copied()
-        .collect();
-    let points = drag.as_ref().map_or(&clip_points, |d| &d.points);
-    let y_of = |value: u16| rect.bottom() - rect.height() * kind.normalized(value);
-    let value_at = |y: f32| kind.from_normalized((rect.bottom() - y) / rect.height());
-    let last_tick = (midi.length() - 1.0).max(0.0);
-    let tick_at = |x: f32| snap(axis.tick_of(x)).clamp(0.0, last_tick);
-    let draw_step = step.unwrap_or(f64::from(TICKS_PER_QUARTER) / 8.0);
-    // The start of the grid step under the pointer.
-    let step_at = |x: f32| {
-        let tick = axis.tick_of(x).clamp(0.0, last_tick);
-        (tick / draw_step).floor() * draw_step
-    };
+/// The controller lane of a MIDI clip in one frame.
+pub struct ControlLane<'a> {
+    /// The place of the lane.
+    pub rect: Rect,
+    /// The time axis of the notes.
+    pub axis: &'a TimeAxis,
+    /// The clip.
+    pub clip: ClipRef,
+    /// The content of the clip.
+    pub midi: &'a MidiClip,
+    /// The controller that the lane shows.
+    pub kind: ControlKind,
+    /// Gives a tick on the grid.
+    pub snap: &'a dyn Fn(f64) -> f64,
+    /// The grid step of the draw in ticks (`None`: a thirty-second note).
+    pub step: Option<f64>,
+}
 
-    // The step line: the rest value until the first point, then each value until the next point.
-    let mut x = rect.left();
-    let mut y = y_of(kind.rest());
-    let stroke = Stroke::new(1.5, COLOR);
-    for point in points {
-        let px = axis.x_of(point.tick);
-        painter.line_segment([Pos2::new(x, y), Pos2::new(px, y)], stroke);
-        let py = y_of(point.value);
-        painter.line_segment([Pos2::new(px, y), Pos2::new(px, py)], stroke);
-        painter.circle_filled(Pos2::new(px, py), 3.0, COLOR);
-        (x, y) = (px, py);
+impl ControlLane<'_> {
+    /// Show the lane and take its clicks and drags.
+    pub fn show(&self, ui: &mut Ui, drag: &mut Option<ControlDrag>, actions: &mut Vec<Action>) {
+        let clip_points: Vec<ControlPoint> = self
+            .midi
+            .controls()
+            .iter()
+            .filter(|c| c.kind == self.kind)
+            .copied()
+            .collect();
+        // The points on the screen: a drag of the last frame shows its own.
+        let shown = drag
+            .as_ref()
+            .map_or_else(|| clip_points.clone(), |d| d.points.clone());
+        self.paint(ui, &shown);
+        let response = ui.interact(
+            self.rect,
+            Id::unique(("control lane", self.clip)),
+            Sense::click_and_drag(),
+        );
+        self.hint(&response, &shown);
+        self.click(&response, &clip_points, &shown, actions);
+        if response.drag_started()
+            && let Some(pointer) = ui
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| response.interact_pointer_pos())
+        {
+            let ramp = ui.input(|i| i.modifiers.shift);
+            *drag = Some(self.start_drag(&clip_points, &shown, pointer, ramp));
+        }
+        if drag.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            *drag = None;
+        }
+        if response.dragged()
+            && let (Some(state), Some(pointer)) = (drag.as_mut(), response.interact_pointer_pos())
+        {
+            self.move_drag(state, &clip_points, pointer);
+        }
+        if response.drag_stopped()
+            && let Some(state) = drag.take()
+        {
+            let label = if state.moving.is_some() {
+                "Move controller value"
+            } else {
+                "Draw controller values"
+            };
+            let mut points = state.points;
+            points.sort_by(|a, b| a.tick.total_cmp(&b.tick));
+            self.apply(points, label, actions);
+        }
     }
-    let end = axis.x_of(midi.length()).min(rect.right());
-    painter.line_segment([Pos2::new(x, y), Pos2::new(end.max(x), y)], stroke);
 
-    let response = ui.interact(
-        rect,
-        Id::unique(("control lane", clip)),
-        Sense::click_and_drag(),
-    );
-    let hit = |pointer: Pos2| {
+    /// Give the place of `value` from the top of the window.
+    fn y_of(&self, value: u16) -> f32 {
+        self.rect.bottom() - self.rect.height() * self.kind.normalized(value)
+    }
+
+    /// Give the value at `y`.
+    fn value_at(&self, y: f32) -> u16 {
+        self.kind
+            .from_normalized((self.rect.bottom() - y) / self.rect.height())
+    }
+
+    /// Give the last tick that can have a value.
+    fn last_tick(&self) -> f64 {
+        (self.midi.length() - 1.0).max(0.0)
+    }
+
+    /// Give the tick on the grid at `x`.
+    fn tick_at(&self, x: f32) -> f64 {
+        (self.snap)(self.axis.tick_of(x)).clamp(0.0, self.last_tick())
+    }
+
+    /// Give the grid step of the draw in ticks.
+    fn draw_step(&self) -> f64 {
+        self.step.unwrap_or(f64::from(TICKS_PER_QUARTER) / 8.0)
+    }
+
+    /// Give the start of the grid step at `x`.
+    fn step_at(&self, x: f32) -> f64 {
+        let tick = self.axis.tick_of(x).clamp(0.0, self.last_tick());
+        (tick / self.draw_step()).floor() * self.draw_step()
+    }
+
+    /// Give the index of the point of `points` under `pointer`.
+    fn hit(&self, points: &[ControlPoint], pointer: Pos2) -> Option<usize> {
         points
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                (
-                    i,
-                    Pos2::new(axis.x_of(p.tick), y_of(p.value)).distance(pointer),
-                )
+                let place = Pos2::new(self.axis.x_of(p.tick), self.y_of(p.value));
+                (i, place.distance(pointer))
             })
             .filter(|(_, distance)| *distance < HIT)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
-    };
-    let apply = |points: Vec<ControlPoint>, label: &str, actions: &mut Vec<Action>| {
-        let mut all: Vec<ControlPoint> = midi
+    }
+
+    /// Put `points` into the clip in place of the values of this controller.
+    fn apply(&self, points: Vec<ControlPoint>, label: &str, actions: &mut Vec<Action>) {
+        let mut all: Vec<ControlPoint> = self
+            .midi
             .controls()
             .iter()
-            .filter(|c| c.kind != kind)
+            .filter(|c| c.kind != self.kind)
             .copied()
             .collect();
         all.extend(points);
-        actions.push(MidiClipAction::SetControls(clip, all, label.into()).into());
-    };
+        actions.push(MidiClipAction::SetControls(self.clip, all, label.into()).into());
+    }
 
-    if let Some(pointer) = response.hover_pos() {
-        let text = match hit(pointer) {
-            Some(index) => value_text(kind, points[index].value),
-            None => value_text(kind, value_at(pointer.y)),
+    /// Paint the name of the controller and the step line: the rest value until the first
+    /// point, then each value until the next point.
+    fn paint(&self, ui: &Ui, points: &[ControlPoint]) {
+        let (rect, axis) = (self.rect, self.axis);
+        let painter = ui.painter_at(rect.expand2(Vec2::new(LABEL_WIDTH, 0.0)));
+        painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+        painter.text(
+            Pos2::new(rect.left() - LABEL_WIDTH + 4.0, rect.top() + 2.0),
+            Align2::LEFT_TOP,
+            self.kind.name(),
+            super::label_font(ui.style()),
+            ui.visuals().text_color(),
+        );
+        let mut x = rect.left();
+        let mut y = self.y_of(self.kind.rest());
+        let stroke = Stroke::new(1.5, COLOR);
+        for point in points {
+            let px = axis.x_of(point.tick);
+            painter.line_segment([Pos2::new(x, y), Pos2::new(px, y)], stroke);
+            let py = self.y_of(point.value);
+            painter.line_segment([Pos2::new(px, y), Pos2::new(px, py)], stroke);
+            painter.circle_filled(Pos2::new(px, py), 3.0, COLOR);
+            (x, y) = (px, py);
+        }
+        let end = axis.x_of(self.midi.length()).min(rect.right());
+        painter.line_segment([Pos2::new(x, y), Pos2::new(end.max(x), y)], stroke);
+    }
+
+    /// Show the value under the pointer and the mouse actions.
+    fn hint(&self, response: &Response, points: &[ControlPoint]) {
+        let Some(pointer) = response.hover_pos() else {
+            return;
         };
+        let value = match self.hit(points, pointer) {
+            Some(index) => points[index].value,
+            None => self.value_at(pointer.y),
+        };
+        let text = value_text(self.kind, value);
         response.clone().hint_with(|| {
             format!(
                 "{text}. Double-click: add or remove a value. Drag: move a value or draw values. \
@@ -209,85 +283,87 @@ pub fn show(
             )
         });
     }
-    if (response.double_clicked() || response.secondary_clicked())
-        && let Some(pointer) = response.interact_pointer_pos()
-    {
-        let mut new = clip_points.clone();
-        match hit(pointer) {
+
+    /// Add a value with a double-click, or remove the value under the pointer. `shown` are
+    /// the points on the screen.
+    fn click(
+        &self,
+        response: &Response,
+        clip_points: &[ControlPoint],
+        shown: &[ControlPoint],
+        actions: &mut Vec<Action>,
+    ) {
+        if !response.double_clicked() && !response.secondary_clicked() {
+            return;
+        }
+        let Some(pointer) = response.interact_pointer_pos() else {
+            return;
+        };
+        let mut new = clip_points.to_vec();
+        match self.hit(shown, pointer) {
             Some(index) => {
                 new.remove(index);
-                apply(new, "Remove controller value", actions);
+                self.apply(new, "Remove controller value", actions);
             }
             None if response.double_clicked() => {
                 let point = ControlPoint {
-                    tick: tick_at(pointer.x),
-                    kind,
-                    value: value_at(pointer.y),
+                    tick: self.tick_at(pointer.x),
+                    kind: self.kind,
+                    value: self.value_at(pointer.y),
                 };
                 new.retain(|p| p.tick != point.tick);
                 new.push(point);
-                apply(new, "Add controller value", actions);
+                self.apply(new, "Add controller value", actions);
             }
             None => {}
         }
     }
-    if response.drag_started()
-        && let Some(pointer) = ui
-            .input(|i| i.pointer.press_origin())
-            .or_else(|| response.interact_pointer_pos())
-    {
-        let ramp = ui.input(|i| i.modifiers.shift);
+
+    /// Give a new drag from the press at `pointer`.
+    fn start_drag(
+        &self,
+        clip_points: &[ControlPoint],
+        shown: &[ControlPoint],
+        pointer: Pos2,
+        ramp: bool,
+    ) -> ControlDrag {
         let tick = if ramp {
-            tick_at(pointer.x)
+            self.tick_at(pointer.x)
         } else {
-            step_at(pointer.x)
+            self.step_at(pointer.x)
         };
-        *drag = Some(ControlDrag {
-            points: clip_points.clone(),
-            moving: hit(pointer),
-            from: (tick, value_at(pointer.y)),
+        ControlDrag {
+            points: clip_points.to_vec(),
+            moving: self.hit(shown, pointer),
+            from: (tick, self.value_at(pointer.y)),
             ramp,
-        });
+        }
     }
-    if drag.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-        *drag = None;
-    }
-    if response.dragged()
-        && let (Some(state), Some(pointer)) = (drag.as_mut(), response.interact_pointer_pos())
-    {
+
+    /// Move the drag to `pointer`: the point, the end of the ramp or the draw.
+    fn move_drag(&self, state: &mut ControlDrag, clip_points: &[ControlPoint], pointer: Pos2) {
         // A drag past an edge acts on what the edge shows.
-        let pointer = in_view(rect, pointer);
-        let value = value_at(pointer.y);
+        let pointer = in_view(self.rect, pointer);
+        let value = self.value_at(pointer.y);
         match state.moving {
             Some(index) => {
                 if let Some(point) = state.points.get_mut(index) {
-                    point.tick = tick_at(pointer.x);
+                    point.tick = self.tick_at(pointer.x);
                     point.value = value;
                 }
             }
             None if state.ramp => {
-                let to = (tick_at(pointer.x), value);
-                state.points = ramp_over(&clip_points, kind, state.from, to);
+                let to = (self.tick_at(pointer.x), value);
+                state.points = ramp_over(clip_points, self.kind, state.from, to);
             }
             None => {
                 // From the last drawn value, so a quick move leaves no gap.
-                let to = (step_at(pointer.x), value);
-                state.points = line_over(&state.points, kind, draw_step, state.from, to);
+                let to = (self.step_at(pointer.x), value);
+                state.points =
+                    line_over(&state.points, self.kind, self.draw_step(), state.from, to);
                 state.from = to;
             }
         }
-    }
-    if response.drag_stopped()
-        && let Some(state) = drag.take()
-    {
-        let label = if state.moving.is_some() {
-            "Move controller value"
-        } else {
-            "Draw controller values"
-        };
-        let mut points = state.points;
-        points.sort_by(|a, b| a.tick.total_cmp(&b.tick));
-        apply(points, label, actions);
     }
 }
 

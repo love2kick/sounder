@@ -18,7 +18,7 @@ use super::{Controller, NoticeKind};
 
 /// Give the audio clip that the warp render of a sampler sample uses: the
 /// whole sample with the warp of the sample. `None` without warp.
-pub(super) fn sample_clip(sample: &SamplerSample) -> Option<AudioTimelineClip> {
+fn sample_clip(sample: &SamplerSample) -> Option<AudioTimelineClip> {
     let warp = sample.warp?;
     let buffer = &sample.buffer;
     let rate = buffer.sample_rate();

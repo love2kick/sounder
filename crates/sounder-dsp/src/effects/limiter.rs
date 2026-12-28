@@ -46,7 +46,7 @@ pub static PARAMS: [ParamInfo; 5] = [
 ];
 
 /// Tell if the values `params` turn the true-peak mode on.
-pub fn true_peak_on(params: &[f32]) -> bool {
+fn true_peak_on(params: &[f32]) -> bool {
     params.get(TRUE_PEAK).copied().unwrap_or(0.0) >= 0.5
 }
 

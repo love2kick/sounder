@@ -214,7 +214,7 @@ impl Controller {
     }
 
     /// Give the key of the current project file text.
-    pub(super) fn document_key(&self) -> DocumentKey {
+    fn document_key(&self) -> DocumentKey {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
         self.learn.map.hash(&mut hasher);

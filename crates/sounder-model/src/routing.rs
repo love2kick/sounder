@@ -6,10 +6,11 @@
 //!   track or an audio track). The receiving track adds it to its own signal
 //!   before its device chain.
 //! - An audio track can take the signal of another track as its audio input
-//!   ([`AudioInput`]): the resample input.
+//!   ([`AudioInput`]): the resample input. A MIDI track takes it for its instrument
+//!   (a plugin with an input port).
 //! - A device can take the signal of a track as its side-chain ([`Sidechain`]).
 //!
-//! [`crate::Project::routing_order`] finds the order in which the tracks
+//! [`crate::Project::routing_levels`] finds the order in which the tracks
 //! must play, or the cycle that makes the routing impossible.
 
 use serde::{Deserialize, Serialize};
@@ -52,7 +53,7 @@ impl Tap {
     }
 }
 
-/// The audio input of an audio track from another track.
+/// The audio input of an audio track or a MIDI track from another track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioInput {
     /// The source track.

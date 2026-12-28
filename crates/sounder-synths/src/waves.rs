@@ -21,14 +21,14 @@ pub const WAVES_WORD: &str = "waves";
 /// The version of the wavetable line with a factory table by its name
 /// (version 1 lines have only samples). A load ignores a line of another
 /// version.
-pub const WAVES_VERSION: u32 = 2;
+const WAVES_VERSION: u32 = 2;
 
 /// The version of a wavetable line without factory tables: older builds read it.
 const WAVES_SAMPLES_VERSION: u32 = 1;
 
 /// The version of the wavetable line with a table by its recipe (a formula
 /// or harmonic levels). Older builds ignore the line.
-pub const WAVES_RECIPE_VERSION: u32 = 3;
+const WAVES_RECIPE_VERSION: u32 = 3;
 
 /// Give the state line of the wavetables and the remap curves `waves` with
 /// its line end, or an empty text for an empty patch. The samples are Base64

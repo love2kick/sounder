@@ -57,6 +57,27 @@ struct Param {
     range: f32,
 }
 
+/// What an active instance gives to its [`Vst3Runner`].
+pub(crate) struct RunnerParts {
+    pub(crate) processor: ComPtr<IAudioProcessor>,
+    /// The parameters of the MIDI controllers.
+    pub(crate) midi_map: [ParamID; MIDI_CONTROLLERS],
+    /// Tells if the plugin takes notes.
+    pub(crate) has_events: bool,
+    pub(crate) inputs: Vec<Bus>,
+    pub(crate) outputs: Vec<Bus>,
+    /// The channels of the main input and the main output.
+    pub(crate) channels: (usize, usize),
+    /// The input bus of the side-chain, if any.
+    pub(crate) side_bus: Option<usize>,
+    pub(crate) sample_rate: u32,
+    /// The changes of the parameters, for the device.
+    pub(crate) changes: Producer<ParamChange>,
+    /// The edits of the controller, for example in the plugin window.
+    pub(crate) edits: Consumer<ControllerEdit>,
+    pub(crate) echo: EchoFilter,
+}
+
 /// The audio processor and the process data of a running VST3 plugin.
 pub(crate) struct Vst3Runner {
     processor: ComPtr<IAudioProcessor>,
@@ -92,22 +113,21 @@ unsafe impl Send for Vst3Runner {}
 
 impl Vst3Runner {
     /// Make the runner. Call this in the UI thread: it allocates.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one call site in `Vst3Instance::activate`"
-    )]
     pub(crate) fn new(
-        processor: ComPtr<IAudioProcessor>,
         params: &[PluginParam],
-        midi_map: [ParamID; MIDI_CONTROLLERS],
-        has_events: bool,
-        (inputs, outputs): (Vec<Bus>, Vec<Bus>),
-        channels: (usize, usize),
-        side_bus: Option<usize>,
-        sample_rate: u32,
-        changes: Producer<ParamChange>,
-        edits: Consumer<ControllerEdit>,
-        echo: EchoFilter,
+        RunnerParts {
+            processor,
+            midi_map,
+            has_events,
+            inputs,
+            outputs,
+            channels,
+            side_bus,
+            sample_rate,
+            changes,
+            edits,
+            echo,
+        }: RunnerParts,
     ) -> Self {
         let buffers = |buses: &Vec<Bus>| -> Vec<AudioBusBuffers> {
             buses

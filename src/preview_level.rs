@@ -7,7 +7,7 @@ use sounder_core::level::db_to_gain;
 use sounder_dsp::analysis::{LOUDNESS_FLOOR, max_momentary_loudness};
 
 /// The loudness of each preview in LUFS.
-pub const TARGET_LOUDNESS: f32 = -16.0;
+const TARGET_LOUDNESS: f32 = -16.0;
 
 /// The largest peak of a preview: the peak of a full-scale file with [`FIXED_GAIN`].
 pub const MAX_PEAK: f32 = 0.7;

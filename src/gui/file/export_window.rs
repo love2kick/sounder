@@ -1,5 +1,7 @@
 //! The export window: its form, its rows and its buttons.
 
+use std::path::Path;
+
 use eframe::egui::{self, Ui};
 use sounder_io::export::{FileType, WavFormat};
 use sounder_io::mp3::{MP3_RATES, Mp3Bitrate};
@@ -100,27 +102,30 @@ pub enum ExportClick {
     Midi,
 }
 
+/// What the export window tells besides its settings: the running export and the last one.
+#[derive(Debug, Clone, Copy)]
+pub struct ExportStatus<'a> {
+    /// The progress of the running export from 0 to 1.
+    pub running: Option<f32>,
+    /// The loudness of the last mix.
+    pub last: Option<sounder_engine::Loudness>,
+    /// The text about the loudness target of the last export.
+    pub last_target: Option<&'a str>,
+    /// The warning about the pads that make no sound.
+    pub silent_pads: Option<&'a str>,
+    /// The file that "Export" writes.
+    pub default_file: &'a Path,
+    /// The first file of the last finished export.
+    pub last_file: Option<&'a Path>,
+    /// The threads that render.
+    pub threads: usize,
+}
+
 /// Show the export window. Gives the button that the user pushed, or `None`.
-///
-/// `running` is the progress of a running export (0 to 1), or `None`.
-/// `last` is the loudness of the last mix export, or `None`. `last_target`
-/// tells what the loudness target of the last export did.
-/// `default_file` is the file of "Export", `last_file` the first file of the
-/// last finished export. `threads` is the thread count of an export.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the window shows the form, the running export and the last one"
-)]
 pub fn export_window(
     ctx: &egui::Context,
     form: &mut ExportForm,
-    running: Option<f32>,
-    last: Option<sounder_engine::Loudness>,
-    last_target: Option<&str>,
-    silent_pads: Option<&str>,
-    default_file: &std::path::Path,
-    last_file: Option<&std::path::Path>,
-    threads: usize,
+    status: &ExportStatus<'_>,
 ) -> Option<ExportClick> {
     let mut click = None;
     let mut open = form.open;
@@ -129,183 +134,217 @@ pub fn export_window(
         .resizable(false)
         .collapsible(false)
         .show(ctx, |ui| {
-            egui::Grid::new("export").num_columns(2).show(ui, |ui| {
-                ui.label("File type");
-                ui.horizontal(|ui| {
-                    for file_type in FileType::ALL {
-                        ui.selectable_value(&mut form.file_type, file_type, file_type.to_string());
-                    }
-                });
-                ui.end_row();
-                if form.file_type == FileType::Mp3 {
-                    let to_target = form.target().is_some();
-                    mp3_rows(ui, &mut form.mp3, to_target);
-                } else {
-                    sample_rows(ui, form);
-                }
-                ui.label("Files");
-                ui.vertical(|ui| {
-                    ui.radio_value(&mut form.content, ExportContent::Mix, "The mix");
-                    ui.radio_value(
-                        &mut form.content,
-                        ExportContent::Stems,
-                        "One file for each track (stems)",
-                    )
-                    .hint(
-                        "Stems have no master effects and no limiter: together they give the mix",
-                    );
-                    ui.radio_value(
-                        &mut form.content,
-                        ExportContent::SessionClips,
-                        "One file for each session clip",
-                    )
-                    .hint(
-                        "Each clip of the Session view plays one time with the effects of its track",
-                    );
-                });
-                ui.end_row();
-                loudness_row(ui, form);
-                ui.label("Range");
-                ui.add_enabled_ui(form.content != ExportContent::SessionClips, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut form.range, RangeChoice::Arrangement, "Arrangement")
-                            .hint("From the start to the end of the last clip");
-                        ui.selectable_value(&mut form.range, RangeChoice::Loop, "Loop")
-                            .hint("The loop range of the transport");
-                        ui.selectable_value(&mut form.range, RangeChoice::Bars, "Bars");
-                        if form.range == RangeChoice::Bars {
-                            ui.add(egui::DragValue::new(&mut form.bars.0).range(1..=9_999));
-                            ui.label("to");
-                            let first = form.bars.0;
-                            ui.add(egui::DragValue::new(&mut form.bars.1).range(first..=9_999));
-                        }
-                    });
-                });
-                ui.end_row();
-                ui.label("Tail");
-                ui.add(
-                    egui::DragValue::new(&mut form.tail_seconds)
-                        .range(0.0..=MAX_TAIL_SECONDS)
-                        .speed(0.1)
-                        .suffix(" s"),
-                )
-                .hint("The time after the range for the end of the reverb and the delay");
-                ui.end_row();
-            });
+            egui::Grid::new("export")
+                .num_columns(2)
+                .show(ui, |ui| form_rows(ui, form));
             ui.separator();
-            ui.weak(format!(
-                "The export uses {}.",
-                crate::controller::threads_text(threads)
-            ))
-            .hint(
-                "The mix renders its tracks on all threads. Stems and session clips render \
-                 one file on each thread at a time. The files are the same with any \
-                 thread count.",
-            );
-            if let Some(text) = silent_pads {
-                // The text wraps: the window keeps its width.
-                let text = egui::RichText::new(text).color(crate::gui::theme::Palette::of_ui(ui).warning);
-                ui.add(egui::Label::new(text).wrap()).hint(
-                    "The export leaves out these pads. Right-click a pad → \"Clear all mutes \
-                     and solos\" brings them back.",
-                );
-            }
-            match running {
-                Some(progress) => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.add(
-                            egui::ProgressBar::new(progress)
-                                .show_percentage()
-                                .desired_width(200.0),
-                        );
-                        if ui
-                            .button("Cancel")
-                            .hint("Stop the export. The unfinished file is removed.")
-                            .clicked()
-                        {
-                            click = Some(ExportClick::Cancel);
-                        }
-                    });
-                }
-                None => {
-                    let name = default_file
-                        .file_name()
-                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                    ui.label(format!("File: {name}"))
-                        .hint(default_file.display().to_string());
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button("Export")
-                            .hint(format!(
-                                "Write {}. Stems and session clips go next to it.",
-                                default_file.display()
-                            ))
-                            .clicked()
-                        {
-                            click = Some(ExportClick::Export);
-                        }
-                        if ui
-                            .button("Choose a file…")
-                            .hint("Choose the folder and the name, then export")
-                            .clicked()
-                        {
-                            click = Some(ExportClick::Start);
-                        }
-                        if ui
-                            .button("MIDI file…")
-                            .hint(
-                                "Export the MIDI clips of the arrangement as one MIDI file: \
-                                 one track for each MIDI track, with the tempo map",
-                            )
-                            .clicked()
-                        {
-                            click = Some(ExportClick::Midi);
-                        }
-                    });
-                }
-            }
-            if let Some(file) = last_file
-                && running.is_none()
+            render_notes(ui, status);
+            click = match status.running {
+                Some(progress) => progress_row(ui, progress),
+                None => start_buttons(ui, status.default_file),
+            };
+            if let Some(file) = status.last_file
+                && status.running.is_none()
+                && last_file_row(ui, file)
             {
-                ui.horizontal(|ui| {
-                    let name = file
-                        .file_name()
-                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                    ui.label(format!("Last export: {name}"))
-                        .hint(file.display().to_string());
-                    if ui
-                        .button("Show in folder")
-                        .hint("Open the folder of the file in the file manager")
-                        .clicked()
-                    {
-                        click = Some(ExportClick::ShowFolder);
-                    }
-                });
+                click = Some(ExportClick::ShowFolder);
             }
-            if let Some(text) = last_target {
-                // The text wraps: the window keeps its width.
-                ui.add(egui::Label::new(text).wrap());
-            }
-            if let Some(loudness) = last {
-                let text = format!(
-                    "Last mix: {} LUFS integrated, true peak {} dBTP",
-                    crate::gui::curves::lufs_text(loudness.integrated),
-                    crate::gui::curves::lufs_text(loudness.true_peak)
-                );
-                let label = if loudness.true_peak > -1.0 {
-                    egui::RichText::new(text).color(ui.visuals().warn_fg_color)
-                } else {
-                    egui::RichText::new(text)
-                };
-                ui.label(label).hint(
-                    "Streaming services play at about -14 LUFS. Keep the true peak under \
-                     -1 dBTP: lossy encoders can clip above it.",
-                );
-            }
+            last_results(ui, status);
         });
     form.open = open;
     click
+}
+
+/// Show the rows of the settings.
+fn form_rows(ui: &mut Ui, form: &mut ExportForm) {
+    ui.label("File type");
+    ui.horizontal(|ui| {
+        for file_type in FileType::ALL {
+            ui.selectable_value(&mut form.file_type, file_type, file_type.to_string());
+        }
+    });
+    ui.end_row();
+    if form.file_type == FileType::Mp3 {
+        let to_target = form.target().is_some();
+        mp3_rows(ui, &mut form.mp3, to_target);
+    } else {
+        sample_rows(ui, form);
+    }
+    files_row(ui, form);
+    loudness_row(ui, form);
+    range_row(ui, form);
+    ui.label("Tail");
+    ui.add(
+        egui::DragValue::new(&mut form.tail_seconds)
+            .range(0.0..=MAX_TAIL_SECONDS)
+            .speed(0.1)
+            .suffix(" s"),
+    )
+    .hint("The time after the range for the end of the reverb and the delay");
+    ui.end_row();
+}
+
+/// Show the choice of the files: the mix, the stems or the session clips.
+fn files_row(ui: &mut Ui, form: &mut ExportForm) {
+    ui.label("Files");
+    ui.vertical(|ui| {
+        ui.radio_value(&mut form.content, ExportContent::Mix, "The mix");
+        ui.radio_value(
+            &mut form.content,
+            ExportContent::Stems,
+            "One file for each track (stems)",
+        )
+        .hint("Stems have no master effects and no limiter: together they give the mix");
+        ui.radio_value(
+            &mut form.content,
+            ExportContent::SessionClips,
+            "One file for each session clip",
+        )
+        .hint("Each clip of the Session view plays one time with the effects of its track");
+    });
+    ui.end_row();
+}
+
+/// Show the range of the export.
+fn range_row(ui: &mut Ui, form: &mut ExportForm) {
+    ui.label("Range");
+    ui.add_enabled_ui(form.content != ExportContent::SessionClips, |ui| {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut form.range, RangeChoice::Arrangement, "Arrangement")
+                .hint("From the start to the end of the last clip");
+            ui.selectable_value(&mut form.range, RangeChoice::Loop, "Loop")
+                .hint("The loop range of the transport");
+            ui.selectable_value(&mut form.range, RangeChoice::Bars, "Bars");
+            if form.range == RangeChoice::Bars {
+                ui.add(egui::DragValue::new(&mut form.bars.0).range(1..=9_999));
+                ui.label("to");
+                let first = form.bars.0;
+                ui.add(egui::DragValue::new(&mut form.bars.1).range(first..=9_999));
+            }
+        });
+    });
+    ui.end_row();
+}
+
+/// Tell the threads of the export and the pads that it leaves out.
+fn render_notes(ui: &mut Ui, status: &ExportStatus<'_>) {
+    ui.weak(format!(
+        "The export uses {}.",
+        crate::controller::threads_text(status.threads)
+    ))
+    .hint(
+        "The mix renders its tracks on all threads. Stems and session clips render \
+         one file on each thread at a time. The files are the same with any \
+         thread count.",
+    );
+    if let Some(text) = status.silent_pads {
+        // The text wraps: the window keeps its width.
+        let text = egui::RichText::new(text).color(crate::gui::theme::Palette::of_ui(ui).warning);
+        ui.add(egui::Label::new(text).wrap()).hint(
+            "The export leaves out these pads. Right-click a pad → \"Clear all mutes \
+             and solos\" brings them back.",
+        );
+    }
+}
+
+/// Show the progress of the running export with its "Cancel" button.
+fn progress_row(ui: &mut Ui, progress: f32) -> Option<ExportClick> {
+    let mut click = None;
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.add(
+            egui::ProgressBar::new(progress)
+                .show_percentage()
+                .desired_width(200.0),
+        );
+        if ui
+            .button("Cancel")
+            .hint("Stop the export. The unfinished file is removed.")
+            .clicked()
+        {
+            click = Some(ExportClick::Cancel);
+        }
+    });
+    click
+}
+
+/// Show the default file and the buttons that start an export.
+fn start_buttons(ui: &mut Ui, default_file: &Path) -> Option<ExportClick> {
+    let mut click = None;
+    let name = default_file
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    ui.label(format!("File: {name}"))
+        .hint(default_file.display().to_string());
+    ui.horizontal(|ui| {
+        if ui
+            .button("Export")
+            .hint(format!(
+                "Write {}. Stems and session clips go next to it.",
+                default_file.display()
+            ))
+            .clicked()
+        {
+            click = Some(ExportClick::Export);
+        }
+        if ui
+            .button("Choose a file…")
+            .hint("Choose the folder and the name, then export")
+            .clicked()
+        {
+            click = Some(ExportClick::Start);
+        }
+        if ui
+            .button("MIDI file…")
+            .hint(
+                "Export the MIDI clips of the arrangement as one MIDI file: \
+                 one track for each MIDI track, with the tempo map",
+            )
+            .clicked()
+        {
+            click = Some(ExportClick::Midi);
+        }
+    });
+    click
+}
+
+/// Show the file of the last export. Tell if the user asks for its folder.
+fn last_file_row(ui: &mut Ui, file: &Path) -> bool {
+    ui.horizontal(|ui| {
+        let name = file
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        ui.label(format!("Last export: {name}"))
+            .hint(file.display().to_string());
+        ui.button("Show in folder")
+            .hint("Open the folder of the file in the file manager")
+            .clicked()
+    })
+    .inner
+}
+
+/// Show how the last export reached its target, and the loudness of the last mix.
+fn last_results(ui: &mut Ui, status: &ExportStatus<'_>) {
+    if let Some(text) = status.last_target {
+        // The text wraps: the window keeps its width.
+        ui.add(egui::Label::new(text).wrap());
+    }
+    if let Some(loudness) = status.last {
+        let text = format!(
+            "Last mix: {} LUFS integrated, true peak {} dBTP",
+            crate::gui::curves::lufs_text(loudness.integrated),
+            crate::gui::curves::lufs_text(loudness.true_peak)
+        );
+        let label = if loudness.true_peak > -1.0 {
+            egui::RichText::new(text).color(ui.visuals().warn_fg_color)
+        } else {
+            egui::RichText::new(text)
+        };
+        ui.label(label).hint(
+            "Streaming services play at about -14 LUFS. Keep the true peak under \
+             -1 dBTP: lossy encoders can clip above it.",
+        );
+    }
 }
 
 /// Show the row of the loudness target.

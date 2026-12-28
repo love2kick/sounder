@@ -16,7 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub const ZONES_WORD: &str = "zones";
 
 /// The version of the state line of the zones. A load ignores a line of another version.
-pub const ZONES_VERSION: u32 = 1;
+const ZONES_VERSION: u32 = 1;
 
 /// The most zones of a map.
 pub const MAX_ZONES: usize = 128;
@@ -169,7 +169,7 @@ pub fn encode_zones(map: &ZoneMap) -> String {
 
 /// Give the text of the zones line of a state (without the first word and
 /// the version), or `None` if the state has no line of this version.
-pub fn zones_line(state: &str) -> Option<&str> {
+fn zones_line(state: &str) -> Option<&str> {
     state.lines().find_map(|line| {
         let rest = line.strip_prefix(ZONES_WORD)?.strip_prefix(' ')?;
         let (version, text) = rest.split_once(' ')?;

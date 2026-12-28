@@ -34,7 +34,7 @@ use super::Answer;
 use crate::controller::{Controller, Fingerprints};
 
 /// The longest wait of `task_next` in seconds.
-pub const MAX_WAIT_SECONDS: f64 = 50.0;
+const MAX_WAIT_SECONDS: f64 = 50.0;
 
 /// The file of the finished tasks in the agent folder of the project.
 pub const HISTORY_FILE: &str = "tasks.jsonl";

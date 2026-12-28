@@ -154,7 +154,7 @@ fn drop_on_panels(frame: &mut FrameState, dropped: &mut DroppedFiles) {
 
 /// The label of a drag over no target: what moves and where it can go, or
 /// `None` if no browser item or device moves.
-pub(super) fn drag_name(ctx: &egui::Context, controller: &Controller) -> Option<String> {
+fn drag_name(ctx: &egui::Context, controller: &Controller) -> Option<String> {
     let name = if let Some(drag) = egui::DragAndDrop::payload::<browser::BrowserDrag>(ctx) {
         controller.item_name(&drag.0)
     } else {

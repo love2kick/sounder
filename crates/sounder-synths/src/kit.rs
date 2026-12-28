@@ -21,7 +21,7 @@ use crate::params::ParamSpec;
 pub const KIT_WORD: &str = "kit";
 
 /// The version of the state line of the kit. A load ignores a line of another version.
-pub const KIT_VERSION: u32 = 1;
+const KIT_VERSION: u32 = 1;
 
 /// Give the state line of `patch` with its line end, or an empty text for an empty patch.
 pub fn encode_kit(patch: &ModPatch) -> String {

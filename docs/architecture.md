@@ -406,7 +406,7 @@ The text names the development phase that added or measured a function
   two changes the tempo is constant, so each conversion is a sum of exact
   parts. `SongModel::tempo_steps` gives a ramp as steps of a 1/32 note.
 - The controller puts the changes into the render graph
-  (`RenderGraph::set_tempo_changes`). On a graph swap the transport copies
+  (`RenderGraph::set_tempo_timeline`). On a graph swap the transport copies
   them into a fixed array (8192 changes, no allocation). At each change the
   transport sets a new anchor without a new generation, so the clip players
   continue. Without changes the output is the same as before.
@@ -1063,7 +1063,7 @@ and panics. `assets/macos/Info.plist` declares the file type.
   Hall, Plate and Ambience, and the old algorithm (`reverb/classic.rs`) as the type `Classic`. The synths and
   Sounder Patch use `Classic` directly. The way of the sound: pre-delay, 6 early taps for each side, 4 allpass
   filters for each side, a tank of 16 lines with a Hadamard matrix (`reverb/tank.rs`), width, cuts and ducking
-  (`reverb/output.rs`). Each line has a loss for its length, so all resonances of a band decay together. No two
+  (`crates/sounder-dsp/src/effects/reverb.rs`). Each line has a loss for its length, so all resonances of a band decay together. No two
   lines have a common factor in frames.
 - The tank works in parts of 32 frames of its own grid, so each block size gives the same samples. The gains move in lines
   over a part. A new size or pre-delay is a cross-fade of two read positions in 50 ms, not a glide. A new type fades
@@ -2466,25 +2466,103 @@ job `engine-release` runs the other engine tests in a release build
 
 ## Project structure
 
-| Path                  | Contents                                      |
-|-----------------------|-----------------------------------------------|
-| `src/main.rs`         | Start of the program and log setup            |
-| `src/cpu.rs`          | Check of the CPU level at the start           |
-| `src/cli.rs`          | Command line flags                            |
-| `src/controller/`     | Controller: project, regular work (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
+The tables name the files by subject. A second name in a cell without a folder is in the folder
+of the first name.
+
+### The program
+
+Start, files and settings of the program, in `src/`.
+
+| Path | Contents |
+|------|----------|
+| `src/main.rs` | Start of the program and log setup |
+| `src/cli.rs` | Command line flags |
+| `src/cpu.rs` | Check of the CPU level at the start |
+| `src/choices.rs`, `src/monitor_choices.rs` | An instrument or effect to add; the monitor choices of the settings |
+| `src/midi_io.rs` | MIDI input queue, MIDI ports and the MIDI output thread |
+| `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree |
+| `src/demo.rs` | Finds the demo folder |
+| `src/project_io/` | Autosave lock, backups, collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
+| `src/project_io.rs` | Data folder, autosave path, templates, recent projects |
+| `src/project_io/loudness.rs` | Loudness target of an export: the gain, the passes, the result text, the temporary file of the render |
+| `src/importer.rs` | Background import of files and the disk thread |
+| `src/overview.rs` | Waveform overviews (peak levels) of clips in memory and of clips that stream from disk, kept in `<cache file>.peaks` |
+| `src/settings.rs` | User settings file and platform folders |
+| `src/project_views.rs` | The view of each project in the state folder: zoom, scroll, tab, selected track |
+| `src/presets.rs` | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
+| `src/factory_presets.rs`, `src/factory_presets/` | The factory presets of the built-in devices: the test that writes and checks the files, and the tables of the presets |
+| `src/browser.rs` | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
+| `src/browser/sort.rs`, `src/browser/uses.rs` | The order of the browser lists and the use counts |
+| `src/preview_level.rs` | The loudness, the peak and the gain of a preview |
+| `src/views.rs`, `views/` | Text views: session, tracks, notes, mix (mixer and meters), ports, patch |
+| `src/fingerprints.rs`, `crates/sounder-engine/tests/fingerprints.rs` | Fingerprints of the sound to compare two builds |
+| `src/process_mark.rs` | The mark of a running Sounder in a lock file |
+| `src/stop_watch.rs`, `src/stop_watch/windows.rs` | The stop by the system: signals, end of the session, closed console |
+| `src/windows_console.rs` | The console window on Windows |
+| `src/audio_edit.rs`, `src/warp_render.rs`, `src/midi_file.rs`, `src/kit.rs` | Edits of audio in a clip, warp renders, MIDI files, drum kits |
+| `src/demo.rs` | Finds the demo folder |
+
+### Controller
+
+`src/controller/` owns the project and the engine handle. All edits go through it.
+
+| Path | Contents |
+|------|----------|
+| `src/controller/mod.rs` | The type `Controller`: its parts and the regular work |
+| `src/controller/undo.rs` | `Controller::edit`: a change of the project with its undo step and the new graph. `checkpoint`, undo, redo |
+| `src/controller/journal_tests.rs`, `journal_tests/` | The journal: what each edit method does to the project, the undo history and the engine |
+| `src/controller/imports.rs`, `notices.rs` | What a finished import does to the project; the messages for the user |
+| `src/controller/automation.rs`, `automation_points.rs` | Automation lanes: their targets, the override, the recording; the edits of the points |
+| `src/controller/clip_notes.rs`, `clip_moves.rs` | The notes and the controller values of a MIDI clip; moves, copies and deletes of more than one timeline clip |
+| `src/controller/song.rs`, `grooves.rs` | Locators, the tempo map and the time signatures; the groove pool |
+| `src/controller/scenes.rs`, `midi.rs`, `devices.rs` | Scenes and slot edits; MIDI tracks and MIDI learn; effect devices |
 | `src/controller/audio_output.rs`, `audio_output/realtime.rs` | The audio output: start, restart, default device, cue; worker threads and real-time priority |
 | `src/controller/status.rs`, `levels.rs` | The reports of the engine; meters, output peak, limiter gain |
 | `src/controller/transport.rs`, `channels.rs`, `slots.rs` | Play, tempo, loop; volume, mute, solo, returns, sends; the clip slots and their launch |
-| `src/controller/imports.rs`, `notices.rs` | What a finished import does to the project; the messages for the user |
-| `src/controller/undo.rs` | `Controller::edit`: a change of the project with its undo step and the new graph. `checkpoint`, undo, redo |
+| `src/controller/engine_link.rs` | Commands that wait for the engine, "Stop all sound" |
+| `src/controller/load.rs` | CPU load of the engine and of each track, the warning levels |
+| `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/controller/plugin_links.rs` | The drags in plugin windows, the automated values of the plugins, the window of a new plugin |
-| `src/controller/journal_tests.rs`, `journal_tests/` | The journal: what each edit method does to the project, the undo history and the engine |
-| `src/choices.rs`, `src/monitor_choices.rs` | An instrument or effect to add; the monitor choices of the settings |
-| `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
-| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs` and `arrangement/`) with automation lanes, clip editor (`clip_editor.rs` and `clip_editor/`), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
-| `src/gui/app.rs`      | The state of the window (`SounderApp`) and the list of the steps of a frame (`ui`) |
-| `src/gui/app/`        | The parts of the window application. Steps of a frame: `steps.rs` (follow the engine, the agents, the project), `input.rs` (keys, piano, focus), `panels.rs` (bars, browser, view), `file_drop.rs` (drags and files), `overlays.rs` (windows over the panels), `window_actions.rs` with `window_actions/` (the actions), `frame_times.rs` (next frame). `frame.rs`: what the steps share. State: `track_selection.rs`, `toasts.rs`, `dialogs.rs` with `dialog_files.rs`, `windows.rs`, `rename_window.rs`, `song_window.rs`, `whats_new.rs`, `startup.rs`, `meters.rs`, `key_queue.rs`. Functions by subject: `selection.rs`, `edits.rs`, `edit_keys.rs`, `shortcut_keys.rs`, `playing.rs`, `changes.rs`, `choosers.rs`, `file_flow.rs`, `main_menus.rs`, `saved.rs`, `status_bar.rs`, `tabs_view.rs` |
-| `src/gui/text.rs`     | The label fonts and the width of a button     |
+| `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
+| `src/controller/project.rs`, `project/` | Project file state; open and save, unsaved changes, autosave and its lock, versions, audio files (missing, relink, collect), exports |
+| `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
+| `src/controller/track_place.rs` | The place and the group of a new track |
+| `src/controller/try_sound.rs` | A try: hear a sound in the song, then keep it or drop it |
+| `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
+| `src/controller/groups.rs` | Group tracks and track moves |
+| `src/controller/mixing.rs` | Track outputs, audio inputs, side-chains, track delay, crossfader |
+| `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
+| `src/controller/impulse_jobs.rs` | The impulses of the convolution reverbs: worker, new graph, pictures |
+| `src/controller/pad_pictures.rs`, `src/pad_picture.rs` | The pictures of the drum pads: worker, cache, waveform and spectrogram |
+| `src/controller/render_project.rs` | Copies of the project for a render: one track, a stem, the rest, one slot |
+| `src/controller/renders.rs`, `renders/` | Freeze, flatten, bounce and unfreeze; the queue of the renders, their files, their place in the project, the "heavy project" notice |
+| `src/controller/timeline.rs`, `timeline/` | Timeline clip edits; session capture, input monitor, recording, resample, takes, audio slots, warp, warp renders |
+| `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
+| `src/controller/sections.rs` | Sections of the song: move, copy, delete |
+| `src/controller/shapes.rs` | Automation shapes, scale and stretch of automation points |
+| `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
+| `src/controller/lines.rs` | The length of a line and of a slot clip, whole bars for warped loops |
+| `src/controller/clip_repeat.rs` | How often the clips of the slots play in their lines |
+| `src/controller/arrange_lines.rs` | The lines in order, a part of the grid into the arrangement, a section into the grid |
+| `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |
+| `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
+| `src/controller/midi_tools.rs` | Note tools and generators of a clip, the clip loop, crop, duplicate loop, insert and delete time, the project scale |
+| `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
+| `src/controller/monitor.rs` | "Dim", "Mono", the reference and the listening time |
+| `src/controller/notes.rs` | The text notes of the project and the names of the last edits |
+| `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
+| `src/controller/presets.rs` | Load, step and save the presets of a device |
+| `src/controller/compare.rs`, `compare/saved.rs`, `crates/sounder-model/src/compare.rs` | The A/B compare and "Mutate", the A/B part of the project file, and the other side in the model |
+| `src/controller/modulation_route.rs` | One target of a modulator: polarity, start amount, live value, and why a control takes no modulator |
+| `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
+| `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
+| `src/controller/analyzers.rs`, `analyzers/{tuner,loudness_history}.rs` | What the window shows of the spectrum analyzer, the tuner and the loudness meters |
+| `src/controller/zone_pictures.rs`, `src/gui/zone_waves.rs` | The zones of Workstation for the window: decoded zones, worker and waveforms |
+
+### Console and MCP server
+
+| Path | Contents |
+|------|----------|
 | `src/console.rs`, `console/` | Console commands. `console.rs`: the trait `Subject`, `Access`, the list of the subjects, `parse`. One file for each subject: its help, commands, `parse`, `run`, `access`. `args.rs`: the arguments. `help.rs`: the help text from the parts. `patch_run.rs`: what the `patch` commands do |
 | `src/console_app.rs` | Console mode: the command loop, the notices, a line of the command palette |
 | `src/mcp/` | MCP server for AI agents: protocol handler and transports (`server.rs`), `--mcp` mode (`stdio.rs`), companion mode (`companion.rs`), allowed folders (`paths.rs`), common parts of the tools (`args.rs`), rounding (`numbers.rs`) |
@@ -2495,25 +2573,59 @@ job `engine-release` runs the other engine tests in a release build
 | `src/mcp/checks.rs`, `checks/` | `masking`, `sound_check` (`heard.rs`: the pitch of a note, `notes.rs`: the comparison with the written notes), `reference_compare`, `describe_sound`, the preview of a preset |
 | `src/mcp/synth.rs`, `synth/` | `synth_patch_read` (`read.rs`), `synth_patch_write` (`plan*.rs` read the input, `write.rs` applies it), `mod_route`, `wavetable_make`, the moves of `timbre_compare` |
 | `src/mcp/profile.rs`, `profile/` | Style profiles: measure, store, compare, picture |
-| `src/mcp/*.rs` (others) | One check for each file: `analysis.rs`, `audit.rs`, `describe.rs`, `harmony.rs`, `music.rs` (`music/check.rs`: `music_check`), `repetition.rs`, `rhythm.rs`, `timbre.rs`, `variants.rs`. `pictures.rs`: the canvas and PNG |
-| `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
+| `src/mcp/*.rs` (others) | One check for each file: `analysis.rs`, `audit.rs`, `describe.rs`, `harmony.rs`, `music.rs` (`music/check.rs`: `music_check`), `repetition.rs`, `rhythm.rs` and `timbre.rs` (their numbers: `rhythm/measure.rs`, `timbre/measure.rs`; the moves of `timbre_compare`: `timbre/suggest.rs`), `variants.rs`. `pictures.rs`: the canvas and PNG |
+
+### Window: frame and common parts
+
+`src/gui/`: the main window, its state and the parts that more than one view uses.
+
+| Path | Contents |
+|------|----------|
+| `src/gui/` | The window: the transport bar, the views, the clip editor, the device panel, the browser, the settings, the menus and the status bar |
+| `src/gui/app.rs` | The state of the window (`SounderApp`) and the list of the steps of a frame (`ui`) |
+| `src/gui/app/` | The parts of the window application. Steps of a frame: `steps.rs` (follow the engine, the agents, the project), `input.rs` (keys, piano, focus), `panels.rs` (bars, browser, view), `file_drop.rs` (drags and files), `overlays.rs` (windows over the panels), `window_actions.rs` with `window_actions/` (the actions), `frame_times.rs` (next frame). `frame.rs`: what the steps share. State: `track_selection.rs`, `toasts.rs`, `dialogs.rs` with `dialog_files.rs`, `windows.rs`, `rename_window.rs`, `song_window.rs`, `whats_new.rs`, `startup.rs`, `meters.rs`, `key_queue.rs`. Functions by subject: `selection.rs`, `edits.rs`, `edit_keys.rs`, `shortcut_keys.rs`, `playing.rs`, `changes.rs`, `choosers.rs`, `file_flow.rs`, `main_menus.rs`, `saved.rs`, `status_bar.rs`, `tabs_view.rs` |
+| `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
+| `src/gui/actions.rs` | `Action`: what the views ask for, one variant for each subject, and `apply` |
+| `src/gui/actions/` | One type of actions for each subject (`ClipAction`, `DeviceAction`, ...) with its `apply`, its "Undo" text and `adds_plugin`. `window.rs`: the actions that only the window runs. `history.rs`: undo and redo with their text. `slot_rows.rs`: the new scenes for a clip under the last one |
+| `src/gui/menus.rs` | The shared items of the right-click menus and the track colors |
+| `src/gui/menus/` | The menus: `track.rs`, `freeze.rs`, `instrument.rs`, `device.rs`, `routing.rs` |
+| `src/gui/shortcuts.rs` | The keys of a shortcut and the Help list |
+| `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` (keys of one view, for the Help list) |
+| `src/gui/info.rs` | Info view and the `Hint` trait (tooltip and info text) |
+| `src/gui/again.rs` | "Again": the last command for another clip, track or device |
+| `src/gui/chooser.rs` | The frame of the windows with a search and a list: keys, place, rank, rows |
+| `src/gui/sound_chooser.rs`, `src/gui/sound_chooser/{goal,sounds,rows,view}.rs` | The window "Add instrument", also "Replace instrument": its state, the goal, the sounds, the rows, the content |
+| `src/gui/automation_chooser.rs` | The window "Add automation" with its search, and the item "Add automation" of the knob menus |
+| `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
+| `src/gui/project_view.rs` | Saves the view of a project and puts it back |
+| `src/gui/file.rs`, `file/export_window.rs` | The File menu, the questions about unsaved changes and the recovery; the export window |
+| `src/gui/edge_scroll.rs` | The scroll of a view while a drag is at its edge |
+| `src/gui/line_light.rs` | The lines of the window that move with the music |
+| `src/gui/text.rs` | The label fonts and the width of a button |
+| `src/gui/theme.rs` | The color tokens of the views (`Palette`) for the dark, light and high contrast themes |
+| `src/gui/fonts.rs` | The symbol fonts of Windows (Segoe UI Symbol, Segoe MDL2 Assets), which the system has |
+| `src/gui/time_axis.rs` | The arithmetic of a time axis: ticks, points, zoom and scroll |
+| `src/gui/envelope.rs`, `envelope/{paint,menu,points}.rs` | The editor of an automation lane, for the Arrangement view and the clip editor: its drags and its curve; the scale and the labels, the menu, a point |
+| `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
+| `src/gui/track_name.rs` | The text field that renames a track in its header |
+| `src/gui/groups.rs`, `src/gui/arrangement/group_frames.rs` | The groups in the three views: bands, frames, the drag of a track into a group |
+| `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
+| `src/gui/settings.rs` | The Settings window: its tabs, the draft and the save |
+| `src/gui/settings/` | One file for each tab, and `apply.rs`: the values for the controller and the theme |
+| `src/gui/monitor.rs` | The buttons "Dim", "Mono" and "Ref", the listening time and the window "Reference" |
+| `src/gui/notes.rs` | The button, the field and the window of the text notes |
+| `src/gui/tools.rs` | Windows of the mappings and of the undo history |
+| `src/gui/agents.rs` | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
-| `src/gui/window_tests.rs`, `src/gui/window_tests/` | Window tests with `egui_kittest`: the real window, clicks, drags and keys. One file for each subject, the shared helpers are in `support.rs` and `synth_support.rs` |
-| `tests/mcp/`          | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
-| `src/importer.rs`     | Background import of files and the disk thread |
-| `src/overview.rs`     | Waveform overviews (peak levels) of clips in memory and of clips that stream from disk, kept in `<cache file>.peaks` |
-| `src/project_io/loudness.rs` | Loudness target of an export: the gain, the passes, the result text, the temporary file of the render |
-| `src/project_io.rs` | Data folder, autosave path, templates, recent projects |
-| `src/project_io/` | Autosave lock, backups, collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
-| `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree |
-| `src/demo.rs`         | Finds the demo folder                         |
-| `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
-| `src/views.rs`, `views/` | Text views: session, tracks, notes, mix (mixer and meters), ports, patch |
-| `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
-| `src/controller/load.rs` | CPU load of the engine and of each track, the warning levels |
-| `src/controller/engine_link.rs` | Commands that wait for the engine, "Stop all sound" |
-| `src/controller/sections.rs` | Sections of the song: move, copy, delete |
-| `src/controller/shapes.rs` | Automation shapes, scale and stretch of automation points |
+| `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
+| `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |
+| `src/gui/engine_load.rs` | The load warning at the top right, the "Fix…" popup, the CPU cell of a track header |
+| `src/gui/open_event.rs` | The project files that macOS asks Sounder to open |
+
+### Window: Session and Arrangement
+
+| Path | Contents |
+|------|----------|
 | `src/gui/session.rs` | The Session view: its state in parts and the steps of a frame |
 | `src/gui/session/requests.rs` | What the window asks of the view: the selected slot, the slot under a drop, the slot to go to |
 | `src/gui/session/{selection,presses,places}.rs` | The parts of the state: the selected rectangle of slots, the slots that the user holds down and the double click, the places of the cells and the scroll target |
@@ -2526,7 +2638,6 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/session/record.rs` | The target of the record button of the transport bar |
 | `src/gui/session/{scene_window,launch_window,follow_editor}.rs` | The settings windows of a scene and of a clip launch, the follow action |
 | `src/gui/session/{toolbar,hints}.rs` | The toolbar, the hints and the recent projects of an empty project |
-| `src/gui/time_axis.rs` | The arithmetic of a time axis: ticks, points, zoom and scroll |
 | `src/gui/arrangement.rs` | The Arrangement view: its state in parts and the steps of a frame |
 | `src/gui/arrangement/requests.rs` | What the window, the menus and the project file ask of the view |
 | `src/gui/arrangement/{time_view,snap,selection,start_marker,drags}.rs` | The parts of the state: zoom, scroll and "Follow", the snap grid, the selection, the start marker, the drags that run |
@@ -2537,133 +2648,12 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/arrangement/{overview,ruler,ruler_menu,locators}.rs` | The overview strip, the ruler, its menu and the locators |
 | `src/gui/arrangement/{toolbar,clip_controls,groove_menu,keyboard,background}.rs` | The toolbar, the controls of the selected clip, the Groove menu, the keys, the grid, the play head and the notices |
 | `src/gui/arrangement/section_bar.rs` | The section bar above the ruler |
-| `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
-| `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
-| `src/controller/analyzers.rs`, `analyzers/{tuner,loudness_history}.rs` | What the window shows of the spectrum analyzer, the tuner and the loudness meters |
-| `src/gui/curves.rs`   | Which device panels have a spectrum behind their curve, and the text of a loudness |
-| `src/gui/scope_choice.rs` | The device whose samples come to the window |
-| `src/gui/analyzer_panel.rs`, `analyzer_panel/{curves,spectrogram,pointer}.rs` | The panel of the spectrum analyzer |
-| `src/gui/utility_panel.rs`, `utility_panel/paint.rs` | The panel of the utility with the stereo picture and the correlation of the bands |
-| `src/gui/tuner_panel.rs`, `src/gui/loudness_panel.rs` | The panels of the tuner and of the loudness meter |
-| `src/gui/filter_panel.rs`, `filter_panel/{curve,movement}.rs` | The panel of the filter and of the auto filter with the picture of the frequencies and the picture of the movement |
-| `src/gui/lfo_panel.rs`, `lfo_panel/{chorus,phaser,auto_pan}.rs` | The panels of the chorus, the phaser and the auto pan with their pictures |
-| `src/gui/drawn_points.rs` | The points of a drawn LFO shape: handles, grid, menu. The auto pan and the LFO modulator use it |
-| `src/gui/modulator_panel.rs`, `modulator_panel/{lfo,follower,steps,random,history}.rs` | The panels of the modulators and the output of the last seconds |
-| `src/gui/lfo_picture.rs` | The picture of an LFO over one cycle: axes, lines of both sides, dots of now, handles. The auto filter uses it too |
-| `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
-| `src/gui/distortion_panel.rs`, `distortion_panel/{places,rate,sound_picture,areas,band_menu,transfer,controls,hints}.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands, the transfer curve and the switch of the oversampling, and the functions to split, remove, copy and watch a band |
-| `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
-| `src/gui/reverb_panel.rs`, `reverb_panel/{types,time_picture,tail,tone_picture,hints}.rs` | The panel of the reverb with the pictures of the time and of the frequency |
-| `src/gui/delay_panel.rs`, `delay_panel/{note,switches,time_picture,repeats,filter_picture,hints}.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
-| `src/gui/grain_panel.rs`, `grain_panel/{cloud,stereo}.rs` | The panel of the grain delay with the grains over the time and the pitch, and over the pan and the level |
-| `src/gui/filter_delay_panel.rs`, `filter_delay_panel/{lines,filter}.rs` | The panel of the filter delay with the repeats of its lines and their filters |
-| `src/gui/repeat_panel.rs`, `repeat_panel/{time,filter}.rs` | The panel of beat repeat with its repeats over the interval, the chance and the filter |
-| `src/gui/shaper_panel.rs`, `shaper_panel/{curve,points,sound}.rs` | The panel of the time shaper with the time curve, the volume curve, their points and the sound of the last bars |
-| `src/gui/vocoder_panel.rs`, `vocoder_panel/{sources,bands}.rs` | The panel of the vocoder with the card of the modulator and the carrier, and the picture of the bands |
-| `src/gui/time_grid.rs` | The time grid and the lanes of the three delays |
-| `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
-| `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
-| `src/gui/midi_panel.rs`, `src/gui/midi_panel/`, `src/controller/note_history.rs` | The panels of the MIDI effects, the picture of the notes, and the notes from the engine |
-| `src/gui/drawn_steps.rs` | Values of steps that a person draws with one drag |
-| `src/gui/history_picture.rs`, `src/controller/level_history.rs` | The level and the gain reduction of the last seconds: the picture, and the points from the engine |
-| `src/gui/multiband_panel.rs`, `multiband_panel/{bands,hints}.rs` | The panel of the multiband compressor with the bands over the spectrum |
-| `src/gui/level_panel.rs`, `level_panel/{places,loudness,clip_curve}.rs` | The panel of the gate, the limiter and the clipper |
-| `src/gui/saturator_panel.rs`, `saturator_panel/{shape,levels}.rs` | The panel of the saturator with the picture of the curve and its points, and the picture of the levels |
-| `src/gui/redux_panel.rs`, `redux_panel/{steps,tones}.rs` | The panel of the redux with the picture of the steps and the picture of the frequencies |
-| `src/gui/shape_picture.rs` | The picture of a curve from -1 to 1 for the distortion and the saturator |
-| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the device panels: width, height of the pictures, values, knobs, handles, and the picture of a transfer curve |
-| `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
-| `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
-| `src/gui/devices.rs` | The device panel: its state (channel, selection, scroll) and the steps of a frame |
-| `src/gui/devices/{chain,drops,keys}.rs` | The boxes of the shown channel in their order, the drops and the "+", the keys of the selected device |
-| `src/gui/devices/{title,channels,chain_strip}.rs` | The title row with the channel menu, the names and colors of the channels, the map of the chain |
-| `src/gui/devices/{device_box,title_bar,plugin_box,plugin_menu}.rs` | The box of an effect device, its title bar, the state and the presets of a plugin, the menu of the plugins |
-| `src/gui/params.rs` | The parameters of one device: the sections, the row of a folded box, the types `ParamView`, `ParamTarget` and `Knobs` |
-| `src/gui/params/{sections,tabs,knobs,envelope}.rs` | The sections of the parameters, the tabs of a device with many parameters, the look and the rows of the knobs, the envelope graph |
-| `src/gui/params/{control,continuous,stepped,switches,cell,step_text}.rs` | One control: its steps, the knob with its text field, the menu and the switches of the steps, the cell, the texts of the steps |
-| `src/gui/params/{control_menu,learn,map_modes,effect}.rs` | The right-click menu, the MIDI and key connections, the map modes, the rules for a control without an effect |
-| `src/gui/device_panels.rs` | The table of the device panels: the panel of each device kind |
-| `src/gui/panel_window.rs` | The type of a device panel, the button "Large", the list of the open large windows, the keys of a panel |
-| `src/gui/large_view.rs` | The large windows of the device panels |
-| `src/gui/patch_editor.rs`, `patch_editor/{graph,layout,cache,zoom}.rs` | The graph of a Sounder Patch: its state, the painting, the places of the modules and cables, the kept data of the graph, the camera |
-| `src/gui/patch_editor/{interact,menus,side,params,keys}.rs` | The pointer and the keys in the graph, the menus, the side panel and one parameter of a module |
-| `src/gui/patch_window.rs`, `patch_samples.rs` | The large window of a patch, and the rows of its samples |
-| `src/controller/compare.rs`, `compare/saved.rs`, `crates/sounder-model/src/compare.rs` | The A/B compare and "Mutate", the A/B part of the project file, and the other side in the model |
-| `src/gui/chain_patch.rs`, `src/controller/chain_patch.rs` | A Sounder Patch in a rack chain: its panel, its samples and its values |
-| `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
-| `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text and drag |
-| `crates/sounder-ui/src/wheel.rs` | The mouse wheel on knobs, sliders and graphs |
-| `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
-| `src/gui/knob_link.rs` | The link from a target of a modulator to its knob: the halo, and the way to the page and the place of the knob |
-| `src/gui/mod_colors.rs` | The colors of the modulation sources: the Mod kit and the chain modulators |
-| `src/controller/modulation_route.rs` | One target of a modulator: polarity, start amount, live value, and why a control takes no modulator |
-| `src/gui/mod_steps.rs` | The bars, the hints and the depth drag of the modulation on lists and switches |
-| `src/gui/mod_kit.rs`, `src/gui/mod_connect.rs` | The Mod kit of an instrument for its panel; a new route from a source to a knob |
-| `src/gui/mod_page.rs`, `src/gui/mod_page/{route_list,lfo_editor,env_editor,lane_editor,editor_parts}.rs` | The Mod page: the route list and the editors of the modulators |
-| `src/gui/knob_routes.rs` | The routes on a knob, of the Mod kit and of the chain modulators: the rings, the texts and the edits |
-| `src/gui/mod_card.rs`, `src/gui/mod_card/{state,card}.rs` | The rings and the depth mode of a knob; the open card; the modulation card |
-| `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
-| `crates/sounder-ui/src/spectrum.rs` | The spectrum behind the curve of a device (FFT) |
-| `crates/sounder-ui/src/analyzer.rs` | The analysis of the spectrum analyzer device: curves, averages, hold and the lines of the spectrogram |
-| `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
-| `src/controller/track_place.rs` | The place and the group of a new track |
-| `src/controller/try_sound.rs` | A try: hear a sound in the song, then keep it or drop it |
-| `src/controller/monitor.rs` | "Dim", "Mono", the reference and the listening time |
-| `src/controller/notes.rs` | The text notes of the project and the names of the last edits |
-| `src/controller/tracks.rs` | Add, insert, duplicate, rename and color tracks, replace or remove the instrument |
-| `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
-| `src/controller/play_source.rs` | What plays, the arrangement or the Session grid: the cells that played last, and the start of the grid |
-| `src/controller/lines.rs` | The length of a line and of a slot clip, whole bars for warped loops |
-| `src/controller/clip_repeat.rs` | How often the clips of the slots play in their lines |
-| `src/controller/arrange_lines.rs` | The lines in order, a part of the grid into the arrangement, a section into the grid |
-| `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
-| `src/controller/timeline.rs`, `timeline/` | Timeline clip edits; session capture, input monitor, recording, resample, takes, audio slots, warp, warp renders |
-| `src/controller/project.rs`, `project/` | Project file state; open and save, unsaved changes, autosave and its lock, versions, audio files (missing, relink, collect), exports |
-| `src/controller/mixing.rs` | Track outputs, audio inputs, side-chains, track delay, crossfader |
-| `src/controller/groups.rs` | Group tracks and track moves |
-| `src/controller/render_project.rs` | Copies of the project for a render: one track, a stem, the rest, one slot |
-| `src/controller/renders.rs`, `renders/` | Freeze, flatten, bounce and unfreeze; the queue of the renders, their files, their place in the project, the "heavy project" notice |
-| `src/controller/impulse_jobs.rs` | The impulses of the convolution reverbs: worker, new graph, pictures |
-| `src/controller/pad_pictures.rs`, `src/pad_picture.rs` | The pictures of the drum pads: worker, cache, waveform and spectrogram |
-| `src/gui/drums.rs`, `src/gui/drums/pads.rs`, `src/gui/drums/pad_editor.rs` | The drum machine: the grid of the pads, the editor of the selected pad |
-| `src/gui/drums/{step_view,step_toolbar,step_grid,step_cell,step_lane,step_paint}.rs` | The step view: the page of the clip, the row of its buttons, the rows of the pads, one step with its clicks and its menu, the lane of the velocity and the chance, the drag that sets steps |
-| `src/gui/drums/pad_handles.rs` | The handles on the pictures of the pad: sample part, envelope, cutoff |
-| `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
-| `src/gui/actions.rs` | `Action`: what the views ask for, one variant for each subject, and `apply` |
-| `src/gui/actions/`   | One type of actions for each subject (`ClipAction`, `DeviceAction`, ...) with its `apply`, its "Undo" text and `adds_plugin`. `window.rs`: the actions that only the window runs. `history.rs`: undo and redo with their text. `slot_rows.rs`: the new scenes for a clip under the last one |
-| `src/gui/menus.rs`   | The shared items of the right-click menus and the track colors |
-| `src/gui/menus/`     | The menus: `track.rs`, `freeze.rs`, `instrument.rs`, `device.rs`, `routing.rs` |
-| `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
-| `src/gui/mixer.rs`, `src/gui/mixer/{areas,layout,width,drag}.rs` | The Mixer view: its state and its keys, the three areas, the sizes, the width of the strips with the zoom, the drag of a track |
-| `src/gui/mixer/{strip,bars,routing_rows}.rs` | A strip, the sends and the pan, "Routing" |
-| `src/project_views.rs` | The view of each project in the state folder: zoom, scroll, tab, selected track |
-| `src/settings.rs`     | User settings file and platform folders       |
-| `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
-| `src/controller/presets.rs` | Load, step and save the presets of a device |
-| `src/factory_presets.rs`, `src/factory_presets/` | The factory presets of the built-in devices: the test that writes and checks the files, and the tables of the presets |
-| `src/fingerprints.rs`, `crates/sounder-engine/tests/fingerprints.rs` | Fingerprints of the sound to compare two builds |
-| `src/browser.rs`      | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
-| `src/browser/sort.rs`, `src/browser/uses.rs` | The order of the browser lists and the use counts |
-| `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
-| `src/gui/browser.rs`, `src/gui/browser/{items,lists,rows,head}.rs` | Browser panel: its state and the steps of a frame, the scan, the sections, the list with its rows, the parts over and under the list |
-| `src/gui/browser/{keys,walk,preview,candidates,sort_menu,drops}.rs` | The keys, the walk, the preview and the info box, the candidates with the compare, the sort menu, the drops |
-| `src/preview_level.rs` | The loudness, the peak and the gain of a preview |
-| `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
-| `src/gui/engine_load.rs` | The load warning at the top right, the "Fix…" popup, the CPU cell of a track header |
-| `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |
-| `src/gui/synth_layouts.rs`, `src/gui/synth_layouts/layout.rs` | The layouts of the synth plugin panels: the tables, and the types of a page, a block and a display |
-| `src/gui/synth_voices.rs`, `src/gui/synth_view.rs` | The notes that sound, for the live marks; the synth that a picture reads |
-| `src/gui/synth_displays.rs`, `src/gui/synth_displays/{waves,filter_view}.rs` | The displays of the synth panels: envelope, LFO, wave and filter with their live marks |
-| `src/gui/synth_ui.rs`, `src/gui/synth_ui/{tabs,page_view,block_display,table,lfos}.rs` | The panel of a synth plugin from its layout: the tabs, the blocks of a page, the display of a block, the wavetable, the LFOs of the synth |
-| `src/gui/synth_panel.rs`, `src/gui/synth_panel/{osc,filter,env_lfo,matrix,fx,route,scope}.rs` | The panel of Synth v2: the tabs, the rings of the slots, and one file for the pages of each subject |
-| `src/gui/table_buttons.rs` | The buttons of the user table of an oscillator |
-| `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
-| `src/gui/again.rs`    | "Again": the last command for another clip, track or device |
-| `src/gui/monitor.rs`  | The buttons "Dim", "Mono" and "Ref", the listening time and the window "Reference" |
-| `src/gui/notes.rs`    | The button, the field and the window of the text notes |
-| `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
-| `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
-| `src/controller/midi_tools.rs` | Note tools and generators of a clip, the clip loop, crop, duplicate loop, insert and delete time, the project scale |
+| `src/gui/arrangement/lane_headers.rs` | The headers of the automation lanes and the strip of folded lanes |
+
+### Window: clip editor, drums and mixer
+
+| Path | Contents |
+|------|----------|
 | `src/gui/clip_editor.rs` | The clip editor: its state in parts, the MIDI clip, the audio clip |
 | `src/gui/clip_editor/piano_roll.rs` | The places of the parts of the piano roll and the steps of its frame |
 | `src/gui/clip_editor/{open_clip,requests}.rs` | The clip of the frame; what the window, the menus and the command palette ask of the editor |
@@ -2674,76 +2664,157 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/clip_editor/{tools,note_menu,midi_tools,generate}.rs` | The toolbar, the menus, the "Transform" items and clip operations, the "Generate…" window |
 | `src/gui/clip_editor/{ruler,keys,note_lane,value_lane,envelopes,ghosts}.rs` | The ruler with the loop brace, the key column, the choice and the edge of the lane, velocities and chances, the clip envelopes, the notes of the other clips |
 | `src/gui/clip_editor/{header,length_fields,titles}.rs` | The header strip, its number fields, the names of the clips |
+| `src/gui/drums.rs`, `src/gui/drums/pads.rs`, `src/gui/drums/pad_editor.rs` | The drum machine: the grid of the pads, the editor of the selected pad |
+| `src/gui/drums/{step_view,step_toolbar,step_grid,step_cell,step_lane,step_paint}.rs` | The step view: the page of the clip, the row of its buttons, the rows of the pads, one step with its clicks and its menu, the lane of the velocity and the chance, the drag that sets steps |
+| `src/gui/drums/pad_handles.rs` | The handles on the pictures of the pad: sample part, envelope, cutoff |
+| `src/gui/mixer.rs`, `src/gui/mixer/{areas,layout,width,drag}.rs` | The Mixer view: its state and its keys, the three areas, the sizes, the width of the strips with the zoom, the drag of a track |
+| `src/gui/mixer/{strip,bars,routing_rows}.rs` | A strip, the sends and the pan, "Routing" |
+| `src/gui/browser.rs`, `src/gui/browser/{items,lists,rows,head}.rs` | Browser panel: its state and the steps of a frame, the scan, the sections, the list with its rows, the parts over and under the list |
+| `src/gui/browser/{keys,walk,preview,candidates,sort_menu,drops}.rs` | The keys, the walk, the preview and the info box, the candidates with the compare, the sort menu, the drops |
+
+### Window: devices
+
+The device panel and the panels of the devices.
+
+| Path | Contents |
+|------|----------|
+| `src/gui/devices.rs` | The device panel: its state (channel, selection, scroll) and the steps of a frame |
+| `src/gui/devices/{chain,drops,keys}.rs` | The boxes of the shown channel in their order, the drops and the "+", the keys of the selected device |
+| `src/gui/devices/{title,channels,chain_strip}.rs` | The title row with the channel menu, the names and colors of the channels, the map of the chain |
+| `src/gui/devices/{device_box,title_bar,plugin_box,plugin_menu}.rs` | The box of an effect device, its title bar, the state and the presets of a plugin, the menu of the plugins |
+| `src/gui/racks.rs` | Chain list, macro mappings and chain devices of a rack, pad chains |
+| `src/gui/params.rs` | The parameters of one device: the sections, the row of a folded box, the types `ParamView`, `ParamTarget` and `Knobs` |
+| `src/gui/params/{sections,tabs,knobs,envelope}.rs` | The sections of the parameters, the tabs of a device with many parameters, the look and the rows of the knobs, the envelope graph |
+| `src/gui/params/{control,continuous,stepped,switches,cell,step_text}.rs` | One control: its steps, the knob with its text field, the menu and the switches of the steps, the cell, the texts of the steps |
+| `src/gui/params/{control_menu,learn,map_modes,effect}.rs` | The right-click menu, the MIDI and key connections, the map modes, the rules for a control without an effect |
+| `src/gui/device_panels.rs` | The table of the device panels: the panel of each device kind |
+| `src/gui/panel_window.rs` | The type of a device panel, the button "Large", the list of the open large windows, the keys of a panel |
+| `src/gui/large_view.rs` | The large windows of the device panels |
+| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the device panels: width, height of the pictures, values, knobs, handles, and the picture of a transfer curve |
+| `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
+| `src/gui/shape_picture.rs` | The picture of a curve from -1 to 1 for the distortion and the saturator |
+| `src/gui/history_picture.rs`, `src/controller/level_history.rs` | The level and the gain reduction of the last seconds: the picture, and the points from the engine |
+| `src/gui/time_grid.rs` | The time grid and the lanes of the three delays |
+| `src/gui/curves.rs` | Which device panels have a spectrum behind their curve, and the text of a loudness |
+| `src/gui/scope_choice.rs` | The device whose samples come to the window |
+| `src/gui/drawn_steps.rs` | Values of steps that a person draws with one drag |
+| `src/gui/analyzer_panel.rs`, `analyzer_panel/{curves,spectrogram,pointer}.rs` | The panel of the spectrum analyzer |
+| `src/gui/utility_panel.rs`, `utility_panel/paint.rs` | The panel of the utility with the stereo picture and the correlation of the bands |
+| `src/gui/tuner_panel.rs`, `src/gui/loudness_panel.rs` | The panels of the tuner and of the loudness meter |
+| `src/gui/filter_panel.rs`, `filter_panel/{curve,movement}.rs` | The panel of the filter and of the auto filter with the picture of the frequencies and the picture of the movement |
+| `src/gui/lfo_picture.rs` | The picture of an LFO over one cycle: axes, lines of both sides, dots of now, handles. The auto filter uses it too |
+| `src/gui/lfo_panel.rs`, `lfo_panel/{chorus,phaser,auto_pan}.rs` | The panels of the chorus, the phaser and the auto pan with their pictures |
+| `src/gui/drawn_points.rs` | The points of a drawn LFO shape: handles, grid, menu. The auto pan and the LFO modulator use it |
+| `src/gui/modulator_panel.rs`, `modulator_panel/{lfo,follower,steps,random,history}.rs` | The panels of the modulators and the output of the last seconds |
+| `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
+| `src/gui/distortion_panel.rs`, `distortion_panel/{places,rate,sound_picture,areas,band_menu,transfer,controls,hints}.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands, the transfer curve and the switch of the oversampling, and the functions to split, remove, copy and watch a band |
+| `src/gui/saturator_panel.rs`, `saturator_panel/{shape,levels}.rs` | The panel of the saturator with the picture of the curve and its points, and the picture of the levels |
+| `src/gui/redux_panel.rs`, `redux_panel/{steps,tones}.rs` | The panel of the redux with the picture of the steps and the picture of the frequencies |
+| `src/gui/compressor_panel.rs`, `compressor_panel/{places,transfer}.rs` | The panel of the compressor and of the glue compressor with the transfer curve |
+| `src/gui/multiband_panel.rs`, `multiband_panel/{bands,hints}.rs` | The panel of the multiband compressor with the bands over the spectrum |
+| `src/gui/level_panel.rs`, `level_panel/{places,loudness,clip_curve}.rs` | The panel of the gate, the limiter and the clipper |
+| `src/gui/reverb_panel.rs`, `reverb_panel/{types,time_picture,tail,tone_picture,hints}.rs` | The panel of the reverb with the pictures of the time and of the frequency |
+| `src/gui/convolution_panel.rs`, `convolution_panel/{time,tone}.rs` | The panel of the convolution reverb with the pictures of the impulse and of its tone |
+| `src/gui/delay_panel.rs`, `delay_panel/{note,switches,time_picture,repeats,filter_picture,hints}.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
+| `src/gui/grain_panel.rs`, `grain_panel/{cloud,stereo}.rs` | The panel of the grain delay with the grains over the time and the pitch, and over the pan and the level |
+| `src/gui/filter_delay_panel.rs`, `filter_delay_panel/{lines,filter}.rs` | The panel of the filter delay with the repeats of its lines and their filters |
+| `src/gui/repeat_panel.rs`, `repeat_panel/{time,filter}.rs` | The panel of beat repeat with its repeats over the interval, the chance and the filter |
+| `src/gui/shaper_panel.rs`, `shaper_panel/{curve,points,sound}.rs` | The panel of the time shaper with the time curve, the volume curve, their points and the sound of the last bars |
+| `src/gui/vocoder_panel.rs`, `vocoder_panel/{sources,bands}.rs` | The panel of the vocoder with the card of the modulator and the carrier, and the picture of the bands |
+| `src/gui/midi_panel.rs`, `src/gui/midi_panel/`, `src/controller/note_history.rs` | The panels of the MIDI effects, the picture of the notes, and the notes from the engine |
+| `src/gui/patch_editor.rs`, `patch_editor/{graph,layout,cache,zoom}.rs` | The graph of a Sounder Patch: its state, the painting, the places of the modules and cables, the kept data of the graph, the camera |
+| `src/gui/patch_editor/{interact,menus,side,params,keys}.rs` | The pointer and the keys in the graph, the menus, the side panel and one parameter of a module |
+| `src/gui/patch_window.rs`, `patch_samples.rs` | The large window of a patch, and the rows of its samples |
+| `src/gui/chain_patch.rs`, `src/controller/chain_patch.rs` | A Sounder Patch in a rack chain: its panel, its samples and its values |
+
+### Window: synths and modulation
+
+| Path | Contents |
+|------|----------|
+| `src/gui/synth_panel.rs`, `src/gui/synth_panel/{osc,filter,env_lfo,matrix,fx,route,scope}.rs` | The panel of Synth v2: the tabs, the rings of the slots, and one file for the pages of each subject |
+| `src/gui/instrument.rs`, `instrument/{piano,sample}.rs` | The box of the instrument of a track: the panel of its kind; the piano strip; the sample of a sampler |
+| `src/gui/synth_header.rs` | The header of a synth: presets, compare, random |
+| `src/gui/synth_layouts.rs`, `src/gui/synth_layouts/layout.rs` | The layouts of the synth plugin panels: the tables, and the types of a page, a block and a display |
+| `src/gui/synth_ui.rs`, `src/gui/synth_ui/{tabs,page_view,block_display,table,lfos}.rs` | The panel of a synth plugin from its layout: the tabs, the blocks of a page, the display of a block, the wavetable, the LFOs of the synth |
+| `src/gui/synth_displays.rs`, `src/gui/synth_displays/{waves,filter_view}.rs` | The displays of the synth panels: envelope, LFO, wave and filter with their live marks |
+| `src/gui/synth_voices.rs`, `src/gui/synth_view.rs` | The notes that sound, for the live marks; the synth that a picture reads |
+| `src/gui/table_buttons.rs` | The buttons of the user table of an oscillator |
+| `src/gui/synth_skin.rs` | The skins of the synth panels |
+| `src/gui/fm_envelopes.rs`, `src/gui/sketch_filter.rs` | The pictures with handles of FM6 (envelopes) and Sketch (filter) |
+| `src/gui/mod_kit.rs`, `src/gui/mod_connect.rs` | The Mod kit of an instrument for its panel; a new route from a source to a knob |
+| `src/gui/mod_page.rs`, `src/gui/mod_page/{route_list,lfo_editor,env_editor,lane_editor,editor_parts}.rs` | The Mod page: the route list and the editors of the modulators |
+| `src/gui/knob_routes.rs` | The routes on a knob, of the Mod kit and of the chain modulators: the rings, the texts and the edits |
+| `src/gui/mod_card.rs`, `src/gui/mod_card/{state,card}.rs` | The rings and the depth mode of a knob; the open card; the modulation card |
+| `src/gui/mod_steps.rs` | The bars, the hints and the depth drag of the modulation on lists and switches |
+| `src/gui/knob_link.rs` | The link from a target of a modulator to its knob: the halo, and the way to the page and the place of the knob |
+| `src/gui/mod_colors.rs` | The colors of the modulation sources: the Mod kit and the chain modulators |
+
+### Shared widgets
+
+| Path | Contents |
+|------|----------|
+| `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
+| `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text and drag |
+| `crates/sounder-ui/src/wheel.rs` | The mouse wheel on knobs, sliders and graphs |
+| `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
+| `crates/sounder-ui/src/spectrum.rs` | The spectrum behind the curve of a device (FFT) |
+| `crates/sounder-ui/src/analyzer.rs` | The analysis of the spectrum analyzer device: curves, averages, hold and the lines of the spectrogram |
+
+### Model
+
+`crates/sounder-model/` has the project as data, without the engine.
+
+| Path | Contents |
+|------|----------|
+| `crates/sounder-model/src/project.rs`, `project/` | The project. `project.rs`: the type, its parts, the revision. `ids.rs`, `track.rs`, `channel.rs`, `midi_routes.rs`: IDs, tracks, mixer channels with return tracks and sends, MIDI routes. `tracks.rs`, `groups.rs`, `routing.rs`, `scenes.rs`, `clips.rs`: the changes of each subject. `devices.rs`, `chains.rs`, `racks.rs`, `modulators.rs`, `lanes.rs`: devices, device lists, racks, modulators, automation lanes. `copies.rs`: new IDs for copies |
+| `crates/sounder-model/src/project_file.rs`, `project_file/` | The project file. `project_file.rs`: the format version, the list of the versions, the errors. `file_types.rs`: the types of the file. `write.rs`, `read.rs`: from the project to the text and back. `paths.rs`: the paths of the audio files |
+| `crates/sounder-model/src/project_file/migrate.rs`, `migrate/` | The changes of older files: the table `STEPS` and a file for each step (`version_<number>.rs`). `old_ranges.rs`, `old_jumps.rs`: the mark of a device that keeps its old ranges. `drum_params.rs`: the old parameter lists of the drum machine |
+| `crates/sounder-model/src/midi.rs`, `midi/` | MIDI data: notes (`note.rs`), clips (`clip.rs`), recorded events (`recording.rs`), instruments with samples and zones (`instrument.rs`) |
+| `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
+| `crates/sounder-model/src/routing.rs` | Routing settings of a track, side-chain sources, taps, crossfader assignment |
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
-| `crates/sounder-engine/src/graph.rs` | The render graph and its nodes (`TrackNode`, `ReturnNode`); the parts are in `graph/` |
-| `crates/sounder-engine/src/graph/compile.rs`, `instrument.rs` | From the project model to the graph: chains, routing, levels, track nodes, instruments |
-| `crates/sounder-engine/src/graph/process.rs`, `block.rs`, `returns.rs` | The processing of a block: tracks, return tracks, master, MIDI output |
-| `crates/sounder-engine/src/graph/track.rs`, `graph/track_{source,midi,lanes,channel,sleep,buffers,wires}.rs` | A track in a block: clips and instrument, MIDI, automation, delays and channel, sleep, buffers, connections |
-| `crates/sounder-engine/src/graph/controls.rs`, `session_calls.rs`, `live_input.rs`, `reports.rs` | Values, Session calls, live input, and what the graph gives to the window |
-| `crates/sounder-engine/src/graph/take_state.rs`, `channel_lanes.rs`, `modulated.rs` | The state of the old graph after a swap; automation and modulation of return tracks and master |
+| `crates/sounder-core/src/file_name.rs` | File names from texts of the user that all systems accept |
+
+### Engine
+
+`crates/sounder-engine/` plays the project.
+
+| Path | Contents |
+|------|----------|
 | `crates/sounder-engine/src/engine.rs`, `engine/{messages,settings,handle}.rs` | The engine, its commands and statuses, its start values, the side of the UI thread |
 | `crates/sounder-engine/src/engine/{process,load,reports}.rs` | An audio block: parts, the load and the worker pool, the statuses |
 | `crates/sounder-engine/src/engine/{commands,play,slots,lines,scopes}.rs` | The commands: table, transport and scrub, clip slots, lines of the grid, displays |
+| `crates/sounder-engine/src/graph.rs` | The render graph and its nodes (`TrackNode`, `ReturnNode`); the parts are in `graph/` |
+| `crates/sounder-engine/src/graph/compile.rs`, `instrument.rs` | From the project model to the graph: chains, routing, levels, track nodes, instruments |
+| `crates/sounder-engine/src/graph/process.rs`, `block.rs`, `returns.rs` | The processing of a block: tracks, return tracks, master, MIDI output |
+| `crates/sounder-engine/src/graph/track.rs`, `track_{source,midi,lanes,channel,sleep,buffers,wires}.rs` | A track in a block: clips and instrument, MIDI, automation, delays and channel, sleep, buffers, connections |
+| `crates/sounder-engine/src/graph/controls.rs`, `session_calls.rs`, `live_input.rs`, `reports.rs` | Values, Session calls, live input, and what the graph gives to the window |
+| `crates/sounder-engine/src/graph/take_state.rs`, `channel_lanes.rs`, `modulated.rs` | The state of the old graph after a swap; automation and modulation of return tracks and master |
 | `crates/sounder-engine/src/session.rs`, `session/` | The lane of a track: slot players, waiting actions, launches, presses, follow actions, recordings, rounds |
 | `crates/sounder-engine/src/devices.rs`, `devices/` | The device chain: parameters and latency of each kind, construction, node, side-chains, processing, meters |
-| `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
-| `src/gui/settings.rs` | The Settings window: its tabs, the draft and the save |
-| `src/gui/settings/`  | One file for each tab, and `apply.rs`: the values for the controller and the theme |
-| `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
-| `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
-| `src/gui/chooser.rs` | The frame of the windows with a search and a list: keys, place, rank, rows |
-| `src/gui/sound_chooser.rs`, `src/gui/sound_chooser/{goal,sounds,rows,view}.rs` | The window "Add instrument", also "Replace instrument": its state, the goal, the sounds, the rows, the content |
-| `src/gui/edge_scroll.rs` | The scroll of a view while a drag is at its edge |
-| `src/gui/track_name.rs` | The text field that renames a track in its header |
-| `src/gui/automation_chooser.rs` | The window "Add automation" with its search, and the item "Add automation" of the knob menus |
-| `src/gui/arrangement/lane_headers.rs` | The headers of the automation lanes and the strip of folded lanes |
-| `src/gui/groups.rs`, `src/gui/arrangement/group_frames.rs` | The groups in the three views: bands, frames, the drag of a track into a group |
-| `src/gui/line_light.rs` | The lines of the window that move with the music |
-| `src/gui/fonts.rs` | The symbol fonts of Windows (Segoe UI Symbol, Segoe MDL2 Assets), which the system has |
-| `src/gui/detail.rs` | The detail area: its tabs, heights and the bar of the hidden area |
-| `src/gui/project_view.rs` | Saves the view of a project and puts it back |
-| `src/gui/shortcuts.rs` | The keys of a shortcut and the Help list |
-| `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` (keys of one view, for the Help list) |
-| `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks   |
-| `crates/sounder-engine/src/level.rs`, `graph/returns.rs` | Tracks of a play level and return tracks as jobs of the worker pool |
-| `crates/sounder-io/src/realtime.rs`, `realtime/` | Real-time priority: Linux (kernel, RTKit) with the `SIGXCPU` handler, Windows, macOS |
-| `crates/sounder-core/src/file_name.rs` | File names from texts of the user that all systems accept |
-| `src/process_mark.rs` | The mark of a running Sounder in a lock file |
-| `src/stop_watch.rs`, `src/stop_watch/windows.rs` | The stop by the system: signals, end of the session, closed console |
-| `src/windows_console.rs` | The console window on Windows |
-| `src/gui/open_event.rs` | The project files that macOS asks Sounder to open |
 | `crates/sounder-engine/src/rack.rs` | Racks: audio effect racks, instrument racks, drum pad chains |
-| `crates/sounder-engine/src/pad_sound.rs` | The offline render of one drum pad with its chain |
 | `crates/sounder-engine/src/routing.rs` | Play levels and latencies of groups, track outputs, audio inputs and side-chains |
-| `crates/sounder-model/src/routing.rs` | Routing settings of a track, side-chain sources, taps, crossfader assignment |
-| `crates/sounder-dsp/src/spectrogram.rs` | Spectrogram with a log frequency axis |
-| `crates/sounder-dsp/src/effects/gate.rs` | Noise gate with hold, hysteresis, side-chain and side-chain filter |
-| `crates/sounder-dsp/src/effects/limiter.rs` | Lookahead limiter (window minimum and moving average), with the loudness of its output for the panel |
-| `crates/sounder-dsp/src/effects/cut_peaks.rs` | The peaks of the limiter and the clipper before and after the cut, for the level history |
-| `crates/sounder-dsp/src/effects/glue.rs` | Bus compressor with fixed steps, auto release and soft clip |
-| `crates/sounder-dsp/src/effects/gain_curve.rs`, `detector.rs` | Common parts of the dynamics devices: the transfer curve of the two compressors, and the detector with the side-chain filter and RMS (also of the gate) |
-| `crates/sounder-dsp/src/trace.rs`, `crates/sounder-engine/src/trace.rs` | The points of the level history |
-| `crates/sounder-dsp/src/effects/multiband.rs`, `multiband/{params,lift}.rs` | Three-band compressor with Linkwitz-Riley crossovers: compression down and up, times and solo for each band |
-| `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |
-| `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: the device, 2x oversampling, and the numbers of its pictures |
-| `crates/sounder-dsp/src/effects/saturator/shape.rs`, `free_curve.rs` | The curves of the saturator with their fade, and the curve through 8 points |
-| `crates/sounder-dsp/src/effects/tone.rs` | Common tone parts: the tilt and the DC filter of the saturator, the cutoff of the DC filters |
-| `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
-| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/{params,chain,band,response,curve,dynamics,fourfold}.rs` | Distortion with up to 4 bands: the device, the parameters, the chain of the bands, one band, the numbers of the pictures, the curves of its 10 types, the gate and the dynamics, and the change between 2x and 4x |
+| `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks |
+| `crates/sounder-engine/src/level.rs`, `graph/returns.rs` | Tracks of a play level and return tracks as jobs of the worker pool |
+| `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
+| `crates/sounder-engine/src/pad_sound.rs` | The offline render of one drum pad with its chain |
+| `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
+| `crates/sounder-io/src/realtime.rs`, `realtime/` | Real-time priority: Linux (kernel, RTKit) with the `SIGXCPU` handler, Windows, macOS |
+
+### Devices and DSP
+
+`crates/sounder-dsp/` has the synths, the effects and the analysis.
+
+| Path | Contents |
+|------|----------|
 | `crates/sounder-dsp/src/synth2.rs`, `synth2/{params,param_table,targets,classic}.rs` | Synth v2: the device, the parameter numbers, the parameter table, the sources and targets of the matrix, the conversion from the classic synth |
 | `crates/sounder-dsp/src/synth2/{voice,voice_control,voice_render,notes,note_values}.rs` | A voice of the synth v2: its state, the control step, the next frame, the start and the end of notes, the values of a note |
 | `crates/sounder-dsp/src/synth2/{osc,osc_run,noise,filters}.rs` | The oscillators and their copies, the loops over the copies, the noise, the filters of a voice |
 | `crates/sounder-dsp/src/synth2/{frame,plans,tables,refresh,output}.rs` | The values that all voices read in a frame, the plans from the parameters, the wavetables, the update after a change, the output |
 | `crates/sounder-dsp/src/drums.rs`, `drums/{params,mutes,voice}.rs` | Drum machine: the device, the parameters of the pads, mute and solo, the voices |
 | `crates/sounder-patch/src/runtime/modules.rs`, `modules/{io,sources,filters,modulators,clocks,maths,effects}.rs` | The modules of a patch: the list and the start, then the modules by kind |
-| `crates/sounder-dsp/src/oversample.rs`, `oversample/quarters.rs` | Oversampling 2x, the dry delays next to it, and the samples in between for 4x |
-| `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
-| `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, and the numbers of the pictures |
-| `crates/sounder-dsp/src/effects/echo.rs`, `echo/{full,shape,movement,blur,windows,response}.rs` | Delay: the device with the plain path, the full path, the formulas, the modulation, the diffusion, the reverse windows, and the numbers of the pictures |
-| `crates/sounder-dsp/src/effects/convolution.rs`, `convolution/{kernel,segment,exchange,device,shape,wet,picture}.rs`, `crates/sounder-engine/src/impulse.rs` | Convolution reverb: the parameters, the spectra, the two segments, the exchange of the impulse, the device, the shape, the tone, the picture, and the store of the impulses |
-| `crates/sounder-dsp/src/effects/cut.rs` | The cuts of the wet sound of the two reverbs and the cuts of the redux |
-| `crates/sounder-dsp/src/effects/line.rs`, `ducker.rs` | Common parts of the reverb and the delay: read positions with a cross-fade, allpass filters, ducking |
-| `crates/sounder-dsp/src/effects/redux.rs` | Redux: bit depth and sample rate reduction with two cuts and dither, and the numbers of its picture |
+| `crates/sounder-patch/src/model.rs`, `model/graph.rs` | A patch as data; the graph of its modules and cables with its edits |
+| `crates/sounder-patch/src/factory.rs`, `factory/step_drums.rs` | The factory patches |
 | `crates/sounder-dsp/src/effects/filter.rs`, `auto_filter.rs` | Filter, and filter with LFO and envelope follower, tempo sync |
 | `crates/sounder-dsp/src/effects/filter_core.rs`, `filter_core/{comb,drive,response}.rs` | The common part of the two filters: types, slope, fade, comb, drive, and the curve for the pictures |
 | `crates/sounder-dsp/src/filter/blend.rs` | Filter coefficients that move from one value to the next frame by frame |
@@ -2752,55 +2823,85 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/phaser.rs`, `phaser/response.rs` | Phaser and flanger, tempo sync, and the curve for the pictures |
 | `crates/sounder-dsp/src/effects/side_lfo.rs`, `drawn_shape.rs`, `drawn_points.rs`, `swap.rs` | Common parts of the LFO effects: the LFO of both sides, the shape from points and its parameters, the fade to a new part |
 | `crates/sounder-dsp/src/modulator.rs`, `modulator/{lfo,follower,steps,random,notes}.rs` | The modulators, and the notes that start them again. `old.rs` has the code before phase 180 for a test |
-| `crates/sounder-model/src/project.rs`, `project/` | The project. `project.rs`: the type, its parts, the revision. `ids.rs`, `track.rs`, `channel.rs`, `midi_routes.rs`: IDs, tracks, mixer channels with return tracks and sends, MIDI routes. `tracks.rs`, `groups.rs`, `routing.rs`, `scenes.rs`, `clips.rs`: the changes of each subject. `devices.rs`, `chains.rs`, `racks.rs`, `modulators.rs`, `lanes.rs`: devices, device lists, racks, modulators, automation lanes. `copies.rs`: new IDs for copies |
-| `crates/sounder-model/src/project_file.rs`, `project_file/` | The project file. `project_file.rs`: the format version, the list of the versions, the errors. `file_types.rs`: the types of the file. `write.rs`, `read.rs`: from the project to the text and back. `paths.rs`: the paths of the audio files |
-| `crates/sounder-model/src/project_file/migrate.rs`, `migrate/` | The changes of older files: the table `STEPS` and a file for each step (`version_<number>.rs`). `old_ranges.rs`, `old_jumps.rs`: the mark of a device that keeps its old ranges. `drum_params.rs`: the old parameter lists of the drum machine |
-| `crates/sounder-model/src/midi.rs`, `midi/` | MIDI data: notes (`note.rs`), clips (`clip.rs`), recorded events (`recording.rs`), instruments with samples and zones (`instrument.rs`) |
-| `crates/sounder-dsp/src/effects/time_shaper.rs`, `time_shaper/{curve,reader,tape,volume,drawing}.rs` | Time shaper: reads the last one or two bars along a position curve. The rules of the curves, the pattern in the song, the buffer, the volume curve, and the curves for the pictures |
-| `crates/sounder-dsp/src/effects/beat_repeat.rs`, `beat_repeat/plan.rs` | Beat repeat on the transport grid, and its repeats for the picture |
+| `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, and the numbers of the pictures |
+| `crates/sounder-dsp/src/effects/echo.rs`, `echo/{full,shape,movement,blur,windows,response}.rs` | Delay: the device with the plain path, the full path, the formulas, the modulation, the diffusion, the reverse windows, and the numbers of the pictures |
+| `crates/sounder-dsp/src/effects/convolution.rs`, `convolution/{kernel,segment,exchange,device,shape,wet,picture}.rs`, `crates/sounder-engine/src/impulse.rs` | Convolution reverb: the parameters, the spectra, the two segments, the exchange of the impulse, the device, the shape, the tone, the picture, and the store of the impulses |
+| `crates/sounder-dsp/src/effects/cut.rs` | The cuts of the wet sound of the two reverbs and the cuts of the redux |
+| `crates/sounder-dsp/src/effects/line.rs`, `ducker.rs` | Common parts of the reverb and the delay: read positions with a cross-fade, allpass filters, ducking |
+| `crates/sounder-dsp/src/effects/redux.rs` | Redux: bit depth and sample rate reduction with two cuts and dither, and the numbers of its picture |
 | `crates/sounder-dsp/src/effects/grain_delay.rs`, `grain_delay/response.rs` | Grain delay with up to 8 grains (spray, pitch, reverse, spread), and the repeats for the pictures |
 | `crates/sounder-dsp/src/effects/filter_delay.rs`, `filter_delay/{filter,response}.rs` | Three delay lines with four filter types, their filter, and the repeats and curves for the pictures |
+| `crates/sounder-dsp/src/effects/time_shaper.rs`, `time_shaper/{curve,reader,tape,volume,drawing}.rs` | Time shaper: reads the last one or two bars along a position curve. The rules of the curves, the pattern in the song, the buffer, the volume curve, and the curves for the pictures |
+| `crates/sounder-dsp/src/effects/beat_repeat.rs`, `beat_repeat/plan.rs` | Beat repeat on the transport grid, and its repeats for the picture |
 | `crates/sounder-dsp/src/effects/vocoder.rs`, `vocoder/{params,bank,tuning,sources,voice}.rs` | Vocoder with fourth-order bands: the parameters and the rules of the bands, the filters and envelopes, their coefficients, the own carriers, and the gate, the freeze and the consonants |
+| `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
+| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/{params,chain,band,response,curve,dynamics,fourfold}.rs` | Distortion with up to 4 bands: the device, the parameters, the chain of the bands, one band, the numbers of the pictures, the curves of its 10 types, the gate and the dynamics, and the change between 2x and 4x |
+| `crates/sounder-dsp/src/effects/saturator.rs` | Saturator: the device, 2x oversampling, and the numbers of its pictures |
+| `crates/sounder-dsp/src/effects/saturator/shape.rs`, `crates/sounder-dsp/src/effects/free_curve.rs` | The curves of the saturator with their fade, and the curve through 8 points |
+| `crates/sounder-dsp/src/effects/tone.rs` | Common tone parts: the tilt and the DC filter of the saturator, the cutoff of the DC filters |
+| `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
+| `crates/sounder-dsp/src/oversample.rs`, `oversample/quarters.rs` | Oversampling 2x, the dry delays next to it, and the samples in between for 4x |
+| `crates/sounder-dsp/src/effects/gate.rs` | Noise gate with hold, hysteresis, side-chain and side-chain filter |
+| `crates/sounder-dsp/src/effects/limiter.rs` | Lookahead limiter (window minimum and moving average), with the loudness of its output for the panel |
+| `crates/sounder-dsp/src/effects/cut_peaks.rs` | The peaks of the limiter and the clipper before and after the cut, for the level history |
+| `crates/sounder-dsp/src/effects/glue.rs` | Bus compressor with fixed steps, auto release and soft clip |
+| `crates/sounder-dsp/src/effects/gain_curve.rs`, `detector.rs` | Common parts of the dynamics devices: the transfer curve of the two compressors, and the detector with the side-chain filter and RMS (also of the gate) |
+| `crates/sounder-dsp/src/effects/multiband.rs`, `multiband/{params,lift}.rs` | Three-band compressor with Linkwitz-Riley crossovers: compression down and up, times and solo for each band |
+| `crates/sounder-dsp/src/effects/clipper.rs` | Clipper: hard to soft knee, 2x or 4x oversampling, ceiling at the sample peak |
+| `crates/sounder-dsp/src/trace.rs`, `crates/sounder-engine/src/trace.rs` | The points of the level history |
 | `crates/sounder-dsp/src/effects/tools.rs` | Spectrum analyzer, tuner and loudness meter (the signal passes unchanged) |
 | `crates/sounder-dsp/src/effects/utility.rs`, `utility/{sides,stereo}.rs` | Utility: the channels, the mono bass, the DC filter, and the measurement for its pictures |
+| `crates/sounder-dsp/src/spectrogram.rs` | Spectrogram with a log frequency axis |
 | `crates/sounder-dsp/src/pitch.rs` | The pitch of one note for the tuner |
-| `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
-| `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
-| `docs/user-guide.md`  | The user guide                                |
-| `scripts/package.sh`  | Release package (program, plugins, presets, demo, docs, licenses) |
-| `scripts/archive.sh`  | Packs the package folder: `.zip` for Windows, `.tar.gz` for the other systems |
-| `scripts/third-party-licenses.py`, `scripts/licenses/` | The licenses of the crates, fonts and sounds in the package, and the standard license texts |
-| `scripts/release.sh`  | The steps of the release workflow: tag and notes, checksums, draft release |
-| `docs/release-notes/` | The notes of each release                    |
-| `scripts/macos-app.sh` | Makes `Sounder.app` from the package folder  |
-| `scripts/install-desktop.sh` | Puts Sounder into the application menu of the user (Linux), or removes it |
-| `scripts/make-icon.py` | Makes all files of the program icon          |
-| `assets/icon/`        | The program icon: SVG, PNG, `.ico`, `.icns`   |
-| `assets/linux/`, `assets/macos/` | Menu entry and file type for Linux, `Info.plist` for macOS |
-| `build.rs`            | Icon and version data of the Windows program file |
-| `scripts/build-plugins.sh` | Build the synth plugins into `target/<profile>/plugins` |
-| `presets/`            | Factory presets of the synth plugins          |
-| `crates/sounder-synths/` | Shared code of the synth plugins           |
-| `crates/sounder-sketch/` | The Sketch synth plugin                    |
+
+### Plugins and synths
+
+| Path | Contents |
+|------|----------|
+| `crates/sounder-plugin/src/host.rs`, `host/` | The plugin host. `running.rs`: the trait `RunningPlugin` with its forms `clap_plugin.rs`, `vst3_plugin.rs` and `remote_plugin.rs`. `record.rs`: one instance. `start.rs`: start of instances and stand-ins. `state.rs`: states and presets. `windows.rs`: plugin windows. `clap_calls.rs`, `clap_handlers.rs`: the calls to a CLAP plugin and from it |
+| `crates/sounder-plugin/src/isolation.rs`, `isolation/` | The plugin process. `remote.rs`: the side of the UI thread. `inbox.rs`: the lines from the process. `processor.rs`: the side of the audio thread. `child.rs`: the process itself. `protocol.rs`: requests and replies. `shared_block.rs`: the shared memory |
+| `crates/sounder-test-plugins/` | CLAP and VST3 test plugins (gain effects, sine instruments, a fault effect). `src/calls.rs` writes the calls that they get, for `crates/sounder-plugin/tests/life.rs` |
+| `crates/sounder-synths/` | Shared code of the synth plugins |
+| `crates/sounder-sketch/` | The Sketch synth plugin |
 | `crates/sounder-mono/` | The Mono synth plugin. `src/`: `params.rs`, `presets.rs`, `kit_presets.rs`, `engine.rs` with `engine/{settings,notes,voice}.rs` (the settings of a block, the notes and the arpeggiator, the voice) |
 | `crates/sounder-supernova/` | The Supernova synth plugin. `src/`: `params.rs`, `presets.rs`, `kit_presets.rs`, `engine.rs` with `engine/{notes,control,render,voice}.rs` (the notes and the arpeggiator, the control update, the render of a block, one voice) and `engine/{effects,motion_sets,insert_lines}.rs` (the parts of the engine) |
 | `crates/sounder-fm6/` | The FM6 synth plugin (see its `NOTICE`). `src/`: `params.rs`, `state.rs` (the voice formats and the state), `patches.rs`, `designs.rs`, `engine.rs` with `engine/{notes,render,voice,envelopes,lfo,routing}.rs` |
 | `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`). `src/`: `params.rs`, `programs.rs`, `engine.rs` with `engine/{program,notes,voice,render}.rs` (the settings from the parameters, the start and the end of notes, one voice, the render with the Mod kit) |
 | `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
-| `crates/`             | Library crates of the workspace               |
-| `crates/sounder-test-dir/` | Folders for the tests that remove themselves (`TestDir`). `tests/code_rules.rs` checks the size of the files and the direction of the dependencies |
-| `crates/sounder-plugin/src/host.rs`, `host/` | The plugin host. `running.rs`: the trait `RunningPlugin` with its forms `clap_plugin.rs`, `vst3_plugin.rs` and `remote_plugin.rs`. `record.rs`: one instance. `start.rs`: start of instances and stand-ins. `state.rs`: states and presets. `windows.rs`: plugin windows. `clap_calls.rs`, `clap_handlers.rs`: the calls to a CLAP plugin and from it |
-| `crates/sounder-plugin/src/isolation.rs`, `isolation/` | The plugin process. `remote.rs`: the side of the UI thread. `inbox.rs`: the lines from the process. `processor.rs`: the side of the audio thread. `child.rs`: the process itself. `protocol.rs`: requests and replies. `shared_block.rs`: the shared memory |
-| `crates/sounder-test-plugins/` | CLAP and VST3 test plugins (gain effects, sine instruments, a fault effect). `src/calls.rs` writes the calls that they get, for `crates/sounder-plugin/tests/life.rs` |
-| `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |
-| `rustfmt.toml`        | Format rules                                  |
-| `clippy.toml`         | Clippy configuration                          |
-| `Cargo.toml`          | Workspace, shared dependencies and lint rules |
-| `README.md`           | The overview of the project                   |
+| `presets/` | Factory presets of the synth plugins |
+
+### Tests
+
+| Path | Contents |
+|------|----------|
+| `src/gui/window_tests.rs`, `src/gui/window_tests/` | Window tests with `egui_kittest`: the real window, clicks, drags and keys. One file for each subject, the shared helpers are in `support.rs` and `synth_support.rs` |
+| `tests/mcp/` | An `rmcp` client drives `sounder --mcp --no-audio`: a song, a render with analysis, the safety limits |
+| `crates/sounder-test-dir/` | Folders for the tests that remove themselves (`TestDir`). `tests/code_rules.rs` checks the size of the files and functions and the direction of the dependencies, `tests/doc_paths.rs` the paths in the documents |
+
+### Other files
+
+| Path | Contents |
+|------|----------|
+| `crates/` | Library crates of the workspace |
+| `demo/` | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
+| `Cargo.toml` | Workspace, shared dependencies and lint rules |
+| `build.rs` | Icon and version data of the Windows program file |
+| `rustfmt.toml` | Format rules |
+| `clippy.toml` | Clippy configuration |
+| `.github/workflows/` | CI (`ci.yml`) and release packages (`release.yml`) |
+| `scripts/package.sh` | Release package (program, plugins, presets, demo, docs, licenses) |
+| `scripts/archive.sh` | Packs the package folder: `.zip` for Windows, `.tar.gz` for the other systems |
+| `scripts/third-party-licenses.py`, `scripts/licenses/` | The licenses of the crates, fonts and sounds in the package, and the standard license texts |
+| `scripts/release.sh` | The steps of the release workflow: tag and notes, checksums, draft release |
+| `scripts/macos-app.sh` | Makes `Sounder.app` from the package folder |
+| `scripts/install-desktop.sh` | Puts Sounder into the application menu of the user (Linux), or removes it |
+| `scripts/make-icon.py` | Makes all files of the program icon |
+| `assets/icon/` | The program icon: SVG, PNG, `.ico`, `.icns` |
+| `assets/linux/`, `assets/macos/` | Menu entry and file type for Linux, `Info.plist` for macOS |
+| `scripts/build-plugins.sh` | Build the synth plugins into `target/<profile>/plugins` |
+| `docs/user-guide.md` | The user guide |
+| `docs/` | The user guide, the features, the architecture, the MCP server, the development notes and the terms |
+| `docs/release-notes/` | The notes of each release |
+| `README.md` | The overview of the project |
 | `AGENTS.md`, `CLAUDE.md` | The rules for coding agents and developers |
-| `docs/`               | The user guide, the features, the architecture, the MCP server, the development notes and the terms |
 | `.claude/skills/sounder/` | The skill for agents that make music with Sounder |
-| `src/gui/theme.rs`    | The color tokens of the views (`Palette`) for the dark, light and high contrast themes |
-| `src/gui/synth_skin.rs` | The skins of the synth panels |
-| `src/gui/fm_envelopes.rs`, `src/gui/sketch_filter.rs` | The pictures with handles of FM6 (envelopes) and Sketch (filter) |
-| `src/controller/zone_pictures.rs`, `src/gui/zone_waves.rs` | The zones of Workstation for the window: decoded zones, worker and waveforms |

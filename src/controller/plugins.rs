@@ -504,7 +504,7 @@ impl Controller {
     }
 
     /// Tell if the plugin of `owner` has its own window.
-    pub fn plugin_has_window(&self, owner: Owner) -> bool {
+    fn plugin_has_window(&self, owner: Owner) -> bool {
         self.plugins.has_window(owner)
     }
 

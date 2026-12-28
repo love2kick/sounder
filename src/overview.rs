@@ -107,7 +107,7 @@ impl Peaks {
 }
 
 /// Give the path of the overview file of a raw cache file.
-pub fn peaks_path(file: &Path) -> PathBuf {
+fn peaks_path(file: &Path) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".peaks");
     PathBuf::from(name)
@@ -122,7 +122,7 @@ pub fn peaks_path(file: &Path) -> PathBuf {
 /// # Errors
 ///
 /// Gives an error if the cache file cannot be read.
-pub fn stream_peaks(file: &Path, channels: usize, frames: u64) -> io::Result<(Peaks, bool)> {
+fn stream_peaks(file: &Path, channels: usize, frames: u64) -> io::Result<(Peaks, bool)> {
     let blocks = frames.div_ceil(PEAK_BLOCK as u64) as usize;
     let saved = peaks_path(file);
     if let Some(values) = read_peaks_file(&saved, frames).filter(|v| v.len() == blocks) {

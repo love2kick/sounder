@@ -38,7 +38,7 @@ pub static PARAMS: [ParamInfo; COUNT] = [
 /// Give the level that the output goes to at an input `level` after the gain: 0 at the
 /// `floor` and under it, 1 at full level.
 #[inline]
-pub fn over_floor(level: f32, floor: f32) -> f32 {
+fn over_floor(level: f32, floor: f32) -> f32 {
     // A NaN of a broken input is 1 here and not a NaN, which would stay in the level.
     let part = ((level - floor) / (1.0 - floor)).min(1.0);
     if part > 0.0 { part } else { 0.0 }

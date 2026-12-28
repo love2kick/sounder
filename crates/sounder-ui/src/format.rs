@@ -43,15 +43,6 @@ pub fn reduction_text(limiter_gain: f32) -> String {
     }
 }
 
-/// Give a length in seconds as text, for example `1:05.2` or `12.5 s`.
-pub fn duration_text(seconds: f64) -> String {
-    if seconds < 60.0 {
-        return format!("{seconds:.1} s");
-    }
-    let minutes = (seconds / 60.0).floor();
-    format!("{minutes:.0}:{:04.1}", seconds - minutes * 60.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,12 +74,5 @@ mod tests {
     fn reduction_text_values() {
         assert_eq!(reduction_text(1.0), "0.0 dB");
         assert_eq!(reduction_text(0.5), "-6.0 dB");
-    }
-
-    #[test]
-    fn duration_text_values() {
-        assert_eq!(duration_text(12.46), "12.5 s");
-        assert_eq!(duration_text(65.2), "1:05.2");
-        assert_eq!(duration_text(600.0), "10:00.0");
     }
 }

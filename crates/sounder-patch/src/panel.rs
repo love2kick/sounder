@@ -18,7 +18,7 @@ pub const COLUMNS: u8 = 24;
 pub const ROWS: u8 = 8;
 
 /// The largest number of items on a panel.
-pub const MAX_ITEMS: usize = 64;
+const MAX_ITEMS: usize = 64;
 
 /// The largest number of displays (values and scopes) on a panel.
 pub const MAX_DISPLAYS: usize = crate::probe::MAX_PROBES;
@@ -175,7 +175,7 @@ impl PanelItem {
 
 /// Give the first free place for an item of `size` among `items` (row by
 /// row), or `None` if the grid is full.
-pub fn free_cell(items: &[PanelItem], size: (u8, u8)) -> Option<(u8, u8)> {
+fn free_cell(items: &[PanelItem], size: (u8, u8)) -> Option<(u8, u8)> {
     let size = (size.0.clamp(1, COLUMNS), size.1.clamp(1, ROWS));
     (0..=ROWS - size.1).find_map(|row| {
         (0..=COLUMNS - size.0)

@@ -28,9 +28,6 @@ pub const SELECTOR: usize = MACROS;
 /// The rack parameter of the mix of an audio rack: 0 is the input, 1 is the chains.
 pub const MIX: usize = MACROS + 1;
 
-/// The number of rack parameters.
-pub const RACK_PARAM_COUNT: usize = MACROS + 2;
-
 /// The most chains of one rack.
 pub const MAX_CHAINS: usize = 16;
 

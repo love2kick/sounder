@@ -52,7 +52,7 @@ const OCTAVE_DOWN: f64 = 1.0;
 const OCTAVE_UP: f64 = 3.0;
 
 /// The number of factory programs.
-pub const PROGRAM_COUNT: usize = 32;
+const PROGRAM_COUNT: usize = 32;
 
 /// The factory programs: a name and the changes from the default values.
 pub const PROGRAMS: [(&str, &[(u32, f64)]); PROGRAM_COUNT] = [

@@ -9,7 +9,7 @@ use crate::gui::info::Hint;
 pub const FILTER_SIZE: [f32; 2] = [240.0, 120.0];
 
 /// The dB range of the filter display.
-pub const FILTER_RANGE: (f32, f32) = (24.0, -48.0);
+const FILTER_RANGE: (f32, f32) = (24.0, -48.0);
 
 /// The part of the filter display height that the resonance handle uses, from the bottom.
 const RESONANCE_SPAN: (f32, f32) = (0.1, 0.9);

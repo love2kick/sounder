@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Ui};
 
-pub use self::export_window::{ExportClick, ExportForm, export_window};
+pub use self::export_window::{ExportClick, ExportForm, ExportStatus, export_window};
 use crate::gui::info::Hint;
 
 pub mod export_window;

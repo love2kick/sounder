@@ -12,7 +12,7 @@
 use crate::midi::SampleZone;
 
 /// The root key and the velocity of one file name, or `None` without a root.
-pub fn parse_name(name: &str) -> Option<(u8, Option<u8>)> {
+fn parse_name(name: &str) -> Option<(u8, Option<u8>)> {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let parts: Vec<&str> = stem
         .split(['_', '-', ' ', '.'])

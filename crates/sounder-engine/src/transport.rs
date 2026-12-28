@@ -260,11 +260,6 @@ impl Transport {
         self.loop_range
     }
 
-    /// Tell if the loop is on.
-    pub fn is_loop_enabled(&self) -> bool {
-        self.loop_enabled
-    }
-
     /// Start to play from the current position.
     pub fn play(&mut self) {
         if !self.playing {

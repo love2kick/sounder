@@ -38,7 +38,7 @@ The root crate `sounder` is the program. The library crates are in `crates/`.
 | `sounder-synths` | Shared code of the Sounder synths: CLAP glue, parameters, state, voices, test harness (`testing`). |
 | `sounder-sketch`, `sounder-mono`, `sounder-supernova`, `sounder-fm6`, `sounder-workstation` | The Sounder synths (libraries). The program links them as built-in plugins. |
 | `sounder-<synth>-clap` | The `.clap` file of each synth for other hosts. Only `export_synth!`. |
-| `sounder-test-dir` | Folders for the tests that remove themselves (`TestDir`), and the test of the code structure (`tests/code_rules.rs`). Only a dev-dependency. |
+| `sounder-test-dir` | Folders for the tests that remove themselves (`TestDir`), and the tests of the code structure (`tests/code_rules.rs`) and of the paths in the documents (`tests/doc_paths.rs`). Only a dev-dependency. |
 | `sounder-test-plugins` | CLAP and VST3 test plugins for the tests. |
 
 `sounder-engine` and `sounder-dsp` must not depend on `sounder-ui`.
@@ -65,7 +65,7 @@ release, plugin builds, icon), `tests/mcp/` (MCP end-to-end tests),
 `tests/packaging.rs` (package scripts), `tests/docs_images.rs` (picture
 links), `docs/`, `patches/` (our replacement of a library crate).
 
-The full file table is in [docs/architecture.md](docs/architecture.md#project-structure).
+The full file tables are in [docs/architecture.md](docs/architecture.md#project-structure).
 
 ## Commands
 
@@ -91,6 +91,7 @@ The CI (`.github/workflows/ci.yml`) runs format, clippy and
 | Release on GitHub | A tag `v<version>`, see [docs/development.md](docs/development.md#make-a-release) |
 | Window tests only | `cargo test window_tests` |
 | Size and direction of the modules | `cargo test -p sounder-test-dir --test code_rules` |
+| Paths in the documents | `cargo test -p sounder-test-dir --test doc_paths` |
 | Frame budget (timing, ignored) | `cargo test --release -- --ignored frame_budget --nocapture` |
 | MCP end-to-end tests | `cargo test --test mcp` |
 | Benchmarks (`criterion`) | `cargo bench -p sounder-engine`, `cargo bench -p sounder-supernova` (also `sounder-dsp`, `-fm6`, `-mono`, `-sketch`, `-workstation`, `-patch`) |
@@ -150,10 +151,15 @@ These rules are for new code and for each change of old code.
   first a commit that only moves code, then a commit that changes it.
 
 The tests in `crates/sounder-test-dir/tests/code_rules.rs` check the sizes and the
-directions. They have lists of the old files over the limit. Such a file can
-only get shorter. Do not add a file to a list: split it. Only a file with data
-and no logic can stay, with its reason. Run them alone with
-`cargo test -p sounder-test-dir --test code_rules`.
+directions. A file has 800 lines at most, a function 150. The lists of the exceptions
+give a reason for each entry. Do not add an entry: split the file or the function. Only a
+file with data and no logic, or a function that gets slower in parts, can be an exception.
+Run them alone with `cargo test -p sounder-test-dir --test code_rules`.
+
+The test `crates/sounder-test-dir/tests/doc_paths.rs` checks that the paths in backticks in
+this file, [docs/architecture.md](docs/architecture.md), [docs/mcp.md](docs/mcp.md) and
+[docs/development.md](docs/development.md) exist. When you move a file, correct its row in
+the file tables of the architecture.
 
 ### Real-time rules
 

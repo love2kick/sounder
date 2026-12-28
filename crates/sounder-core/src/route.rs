@@ -105,11 +105,6 @@ impl Node {
         self != Node::Out
     }
 
-    /// Tell if the node makes a signal from no input.
-    pub fn is_source(self) -> bool {
-        matches!(self, Node::Osc(_) | Node::Sub | Node::Noise | Node::Ring)
-    }
-
     /// Give the name for people, for example "Osc 1" or "FX 2".
     pub fn name(self) -> &'static str {
         const NAMES: [&str; NODES] = [

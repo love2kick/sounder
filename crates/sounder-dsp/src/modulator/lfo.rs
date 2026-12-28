@@ -40,7 +40,7 @@ pub const POINT_COUNT: usize = 10;
 pub const FIRST_POINT: usize = 11;
 
 /// The names of the polarity steps.
-pub const POLARITIES: [&str; 2] = ["Bipolar", "Unipolar"];
+const POLARITIES: [&str; 2] = ["Bipolar", "Unipolar"];
 
 /// The places of the parameters of the drawn shape.
 pub const DRAWING: DrawnParams = DrawnParams {

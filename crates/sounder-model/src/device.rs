@@ -159,7 +159,7 @@ impl DeviceKind {
     ];
 
     /// The modulators, in the order of the menu.
-    pub const MODULATORS: [Self; 4] = [
+    const MODULATORS: [Self; 4] = [
         Self::Lfo,
         Self::EnvelopeFollower,
         Self::StepModulator,

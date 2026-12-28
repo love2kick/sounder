@@ -107,7 +107,7 @@ impl Answer {
 }
 
 /// The keys of an answer envelope, in their order.
-pub const ENVELOPE_KEYS: [&str; 3] = ["summary", "result", "messages"];
+const ENVELOPE_KEYS: [&str; 3] = ["summary", "result", "messages"];
 
 /// Tell if `value` is an answer envelope: an object with only a text
 /// `summary`, an object `result` and a list `messages`.

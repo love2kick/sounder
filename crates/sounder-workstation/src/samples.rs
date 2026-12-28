@@ -59,10 +59,10 @@ pub const SAMPLE_STEPS: [&str; MULTISAMPLES.len() + 1] = {
 pub const USER_SAMPLE: usize = MULTISAMPLES.len();
 
 /// The name of the sample folder next to the plugin file.
-pub const FOLDER_NAME: &str = "Workstation.samples";
+const FOLDER_NAME: &str = "Workstation.samples";
 
 /// The name of the sample map in the sample folder.
-pub const MAP_FILE: &str = "map.txt";
+const MAP_FILE: &str = "map.txt";
 
 /// The number of input frames on each side of the interpolation point.
 const HALF_TAPS: usize = 4;

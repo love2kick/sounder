@@ -1,11 +1,11 @@
 //! The controller values that change a whole synth: pitch bend, mod wheel, pressure, sustain.
 
 /// The MIDI controller number of the mod wheel.
-pub const CC_MOD_WHEEL: u8 = 1;
+const CC_MOD_WHEEL: u8 = 1;
 /// The MIDI controller number of the sustain pedal.
 pub const CC_SUSTAIN: u8 = 64;
 /// The MIDI controller number "all notes off".
-pub const CC_ALL_NOTES_OFF: u8 = 123;
+const CC_ALL_NOTES_OFF: u8 = 123;
 
 /// The current controller values of a synth.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

@@ -401,7 +401,7 @@ impl WavExport {
     }
 
     /// Add TPDF dither to the integer formats if `dither` is `true`.
-    pub fn with_dither(mut self, dither: bool) -> Self {
+    fn with_dither(mut self, dither: bool) -> Self {
         self.dither = (dither && self.format != WavFormat::Float32).then(Dither::new);
         self
     }

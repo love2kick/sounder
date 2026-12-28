@@ -452,7 +452,7 @@ pub const PLAY_FRAME_RATES: [u32; 3] = [60, 30, 20];
 
 /// The default frame rate of the window while the transport plays: half of
 /// the screen rate, with half of the drawing work.
-pub const DEFAULT_PLAY_FRAME_RATE: u32 = 30;
+const DEFAULT_PLAY_FRAME_RATE: u32 = 30;
 
 /// The user settings. Each value has a default, so an old file with fewer
 /// values still loads.
@@ -697,7 +697,7 @@ pub const PANEL_HEIGHTS: [(&str, f32); 3] =
     [("S", 240.0), ("M", DEFAULT_PANEL_HEIGHT), ("L", 520.0)];
 
 /// The default part of the detail area width for the devices in the side-by-side mode.
-pub const DEFAULT_SIDE_PART: f32 = 0.4;
+const DEFAULT_SIDE_PART: f32 = 0.4;
 
 /// The smallest part of the detail area width for the devices in the side-by-side mode.
 pub const MIN_SIDE_PART: f32 = 0.2;

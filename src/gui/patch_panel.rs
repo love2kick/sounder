@@ -87,26 +87,36 @@ enum Drag {
     Size(usize, Vec2),
 }
 
-/// Show the panel of the patch of `owner`: its items on the grid. `edit`
-/// shows the grid and the tools to place the items. `values` are the device
-/// parameter values, `target` the actions and the MIDI learn of the knobs.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the panel needs the patch, the device values and their targets"
-)]
+/// The panel of a patch in one frame.
+pub struct Panel<'a> {
+    /// The owner of the patch.
+    pub owner: PatchOwner,
+    /// The patch.
+    pub patch: &'a Patch,
+    /// Shows the grid and the tools to place the items.
+    pub edit: bool,
+    /// The values of the device parameters.
+    pub values: &'a [f32],
+}
+
+/// Show `panel`: its items on the grid. `target` has the actions and the MIDI learn of
+/// the knobs.
 pub fn show<L, A>(
     ui: &mut Ui,
     controller: &Controller,
-    owner: PatchOwner,
-    patch: &Patch,
-    edit: bool,
-    values: &[f32],
+    panel: &Panel<'_>,
     target: &ParamTarget<L, A>,
     actions: &mut Vec<Action>,
 ) where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
+    let Panel {
+        owner,
+        patch,
+        edit,
+        values,
+    } = *panel;
     let items = items(patch);
     if edit {
         toolbar(ui, owner, patch, &items, actions);
@@ -193,7 +203,7 @@ pub fn show<L, A>(
             });
         });
         if edit {
-            edit_item(ui, owner, patch, index, item, cell_rect, &mut drag, actions);
+            edit_item(ui, panel, (index, item), cell_rect, &mut drag, actions);
         }
     }
     ui.data_mut(|d| match drag {
@@ -545,20 +555,15 @@ fn source_menu(ui: &mut Ui, patch: &Patch, mut chosen: impl FnMut(Source)) {
 }
 
 /// Handle the drags and the menu of `item` (index `index`) in the panel editor.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an item needs the patch, its place on the panel and the drag state"
-)]
 fn edit_item(
     ui: &mut Ui,
-    owner: PatchOwner,
-    patch: &Patch,
-    index: usize,
-    item: &PanelItem,
+    panel: &Panel<'_>,
+    (index, item): (usize, &PanelItem),
     shown: Rect,
     drag: &mut Option<Drag>,
     actions: &mut Vec<Action>,
 ) {
+    let (owner, patch) = (panel.owner, panel.patch);
     let visuals = ui.visuals().clone();
     let id = Id::unique(("patch panel item", owner_salt(owner), index));
     let response = ui

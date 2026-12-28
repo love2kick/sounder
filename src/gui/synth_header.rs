@@ -201,86 +201,94 @@ fn edited(preset: &[f32], values: &[f32]) -> bool {
             .any(|(a, b)| (a - b).abs() > 1e-6 * a.abs().max(1.0))
 }
 
-/// Show the synth header of the instrument of `owner` with the parameter
-/// `infos` and `values`. `favorites` are the favourite browser items of the
-/// settings. A `compact` header leaves out the tags, Random and Mutate.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the header needs the synth, its parameters and the favourites"
-)]
-pub fn show(
-    ui: &mut Ui,
-    controller: &Controller,
-    owner: Owner,
-    infos: &[ParamInfo],
-    values: &[f32],
-    favorites: &[String],
-    compact: bool,
-    actions: &mut Vec<Action>,
-) {
-    let current = current_preset(ui, controller, owner, infos);
-    let changed = current.as_ref().is_some_and(|c| edited(&c.values, values));
-    let title = match (&current, controller.preset_name(owner)) {
-        (Some(c), _) if changed => format!("{} •", c.name),
-        (Some(c), _) => c.name.clone(),
-        (None, Some(name)) => name.to_owned(),
-        (None, None) => "Presets".to_owned(),
-    };
-    let category = current.as_ref().and_then(|c| presets::category(&c.tags));
-    ui.horizontal(|ui| {
-        let button = ui
-            .button(format!("{title} ⏷"))
-            .hint(if changed {
-                "Browse the presets: search, categories, favourites. The dot: the values differ from the preset."
-            } else {
-                "Browse the presets: search, categories, favourites"
-            });
-        let mut popup = egui::Popup::from_toggle_button_response(&button)
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .width(BROWSER_WIDTH);
-        // The toggle of the button stays unless a screenshot asks to open it.
-        if let Some(open) = ui.data_mut(|d| d.remove_temp::<bool>(open_id(owner))) {
-            popup = popup.open_memory(egui::SetOpenCommand::Bool(open));
-        }
-        popup.show(|ui| browser(ui, controller, owner, favorites, actions));
-        if let Some(c) = current.as_ref().filter(|_| !compact) {
-            if let Some(category) = category {
-                chip(ui, &category_title(category), true);
+/// The header of a synth: its presets, the compare buttons and the random buttons.
+pub struct SynthHeader<'a> {
+    /// The synth.
+    pub owner: Owner,
+    /// Its parameters.
+    pub infos: &'a [ParamInfo],
+    /// Its values, one for each parameter.
+    pub values: &'a [f32],
+    /// The favourite browser items of the settings.
+    pub favorites: &'a [String],
+    /// Tells if the header leaves out the tags, Random and Mutate.
+    pub compact: bool,
+}
+
+impl SynthHeader<'_> {
+    /// Show the header.
+    pub fn show(&self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+        let Self {
+            owner,
+            infos,
+            values,
+            favorites,
+            compact,
+        } = *self;
+        let current = current_preset(ui, controller, owner, infos);
+        let changed = current.as_ref().is_some_and(|c| edited(&c.values, values));
+        let title = match (&current, controller.preset_name(owner)) {
+            (Some(c), _) if changed => format!("{} •", c.name),
+            (Some(c), _) => c.name.clone(),
+            (None, Some(name)) => name.to_owned(),
+            (None, None) => "Presets".to_owned(),
+        };
+        let category = current.as_ref().and_then(|c| presets::category(&c.tags));
+        ui.horizontal(|ui| {
+            let button = ui
+                .button(format!("{title} ⏷"))
+                .hint(if changed {
+                    "Browse the presets: search, categories, favourites. The dot: the values differ from the preset."
+                } else {
+                    "Browse the presets: search, categories, favourites"
+                });
+            let mut popup = egui::Popup::from_toggle_button_response(&button)
+                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                .width(BROWSER_WIDTH);
+            // The toggle of the button stays unless a screenshot asks to open it.
+            if let Some(open) = ui.data_mut(|d| d.remove_temp::<bool>(open_id(owner))) {
+                popup = popup.open_memory(egui::SetOpenCommand::Bool(open));
             }
-            let others = c.tags.iter().filter(|t| Some(t.as_str()) != category);
-            for tag in others.take(3) {
-                chip(ui, tag, false);
-            }
-        }
-        for (text, step, hint) in [
-            ("◀", -1, "Previous preset of the category"),
-            ("▶", 1, "Next preset of the category"),
-        ] {
-            if ui.small_button(text).hint(hint).clicked() {
-                let list = in_category(&catalog(ui, controller, owner), category);
-                let name = controller.preset_name(owner);
-                let index = list.iter().position(|e| Some(e.name.as_str()) == name);
-                let next = match index {
-                    Some(index) => (index as isize + step).rem_euclid(list.len() as isize) as usize,
-                    None => 0,
-                };
-                if let Some(entry) = list.get(next) {
-                    actions.push(PluginAction::LoadPreset(owner, entry.path.clone()).into());
+            popup.show(|ui| browser(ui, controller, owner, favorites, actions));
+            if let Some(c) = current.as_ref().filter(|_| !compact) {
+                if let Some(category) = category {
+                    chip(ui, &category_title(category), true);
+                }
+                let others = c.tags.iter().filter(|t| Some(t.as_str()) != category);
+                for tag in others.take(3) {
+                    chip(ui, tag, false);
                 }
             }
-        }
-        save_buttons(ui, current.as_ref(), owner, actions);
-        init_and_random(ui, controller, owner, infos, (category, compact), actions);
-        ui.separator();
-        compare(ui, controller, owner, actions);
-        if !compact {
+            for (text, step, hint) in [
+                ("◀", -1, "Previous preset of the category"),
+                ("▶", 1, "Next preset of the category"),
+            ] {
+                if ui.small_button(text).hint(hint).clicked() {
+                    let list = in_category(&catalog(ui, controller, owner), category);
+                    let name = controller.preset_name(owner);
+                    let index = list.iter().position(|e| Some(e.name.as_str()) == name);
+                    let next = match index {
+                        Some(index) => (index as isize + step).rem_euclid(list.len() as isize) as usize,
+                        None => 0,
+                    };
+                    if let Some(entry) = list.get(next) {
+                        actions.push(PluginAction::LoadPreset(owner, entry.path.clone()).into());
+                    }
+                }
+            }
+            save_buttons(ui, current.as_ref(), owner, actions);
+            init_and_random(ui, controller, owner, infos, (category, compact), actions);
             ui.separator();
-            mutate(ui, owner, actions);
-        }
-        if controller.is_fm6(owner) {
-            sysex_buttons(ui, owner, actions);
-        }
-    });
+            compare(ui, controller, owner, actions);
+            if !compact {
+                ui.separator();
+                mutate(ui, owner, actions);
+            }
+            if controller.is_fm6(owner) {
+                sysex_buttons(ui, owner, actions);
+            }
+        });
+    }
 }
 
 /// Give the ID of the request to open the preset browser of `owner`.

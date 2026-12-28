@@ -150,7 +150,7 @@ pub fn sine_table() -> &'static [f32] {
 
 /// Give the sine of a phase in cycles (any value, also negative) from the table of [`sine_table`].
 #[inline]
-pub fn sine_in(table: &[f32], phase: f32) -> f32 {
+fn sine_in(table: &[f32], phase: f32) -> f32 {
     let position = (phase - phase.floor()) * SINE_SIZE as f32;
     let index = (position as usize).min(SINE_SIZE - 1);
     let fraction = position - index as f32;

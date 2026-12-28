@@ -27,7 +27,7 @@ pub const BROWSER_SIZE: [f32; 2] = [340.0, 720.0];
 /// The ID of the program for the desktop: the Wayland app ID and the class of
 /// the X11 windows. The desktop takes the name and the icon of a window from
 /// the file `assets/linux/sounder.desktop`, which has the same name.
-pub const APP_ID: &str = "sounder";
+const APP_ID: &str = "sounder";
 
 /// The icon of the windows. `scripts/make-icon.py` makes the file.
 static ICON: LazyLock<Arc<IconData>> = LazyLock::new(|| {
@@ -96,7 +96,7 @@ pub fn restore(
 
 /// Give `state` moved into a monitor of the size `monitor` (points): the
 /// size is at most the monitor size, and the window is inside the monitor.
-pub fn clamp_to_monitor(state: &WindowState, monitor: Vec2) -> WindowState {
+fn clamp_to_monitor(state: &WindowState, monitor: Vec2) -> WindowState {
     let size = Vec2::from(state.size).min(monitor);
     let position = state.position.map(|[x, y]| {
         let max = (monitor - size).max(Vec2::ZERO);

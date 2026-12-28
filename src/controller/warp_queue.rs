@@ -18,7 +18,7 @@ use sounder_model::{AudioTimelineClip, ClipId, ClipTempo, Stretched, TrackId};
 use crate::job_queue::JobQueue;
 
 /// The wait after the last tempo change of a drag before a render starts.
-pub(super) const TEMPO_WAIT: Duration = Duration::from_millis(150);
+const TEMPO_WAIT: Duration = Duration::from_millis(150);
 
 /// The priority of the render of a clip that plays now (see [`JobQueue::push_with`]).
 pub(super) const PLAYING: u8 = 0;

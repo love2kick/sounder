@@ -17,7 +17,8 @@ use super::value_lane::{NoteValue, ValueLane, value_lane};
 use super::{ClipEditorUi, EditorSettings, KEY_WIDTH, PAD_KEY_WIDTH, drags, pitch_view};
 use crate::controller::Controller;
 use crate::gui::actions::Action;
-use crate::gui::{control_lane, drums};
+use crate::gui::control_lane::ControlLane;
+use crate::gui::drums;
 
 /// The gap between the notes and the lane in points: the handle of the lane height.
 const LANE_GAP: f32 = 5.0;
@@ -220,18 +221,16 @@ fn lane(
         Lane::Chance => NoteValue::Chance,
         Lane::Control(kind) => {
             let step = state.snap_step(clip.signature);
-            control_lane::show(
-                ui,
+            let control = ControlLane {
                 rect,
-                &grid.axis,
-                clip.midi,
+                axis: &grid.axis,
+                clip: clip.id,
+                midi: clip.midi,
                 kind,
-                &move |tick| snap_tick(tick, step),
+                snap: &move |tick| snap_tick(tick, step),
                 step,
-                &mut state.drags.control,
-                clip.id,
-                actions,
-            );
+            };
+            control.show(ui, &mut state.drags.control, actions);
             play_line(ui, rect, &grid.axis, state.play);
             return;
         }

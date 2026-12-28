@@ -298,7 +298,7 @@ impl Controller {
     }
 
     /// Check that a track has a sample with this index: index 0 of a sampler or a drum machine pad.
-    pub(super) fn check_sample_index(&self, track: TrackId, index: usize) -> Result<(), String> {
+    fn check_sample_index(&self, track: TrackId, index: usize) -> Result<(), String> {
         let kind = self
             .project
             .track(track)

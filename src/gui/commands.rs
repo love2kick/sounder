@@ -4,8 +4,8 @@
 //! track and device, the commands of the clip editor and the console
 //! commands. The palette filters the list with the words that the user types.
 
-use sounder_engine::{ChannelTarget, DeviceId, InstrumentKind, TrackId};
-use sounder_model::ClipId;
+use sounder_engine::{ChannelTarget, DeviceId, EngineSettings, InstrumentKind, TrackId};
+use sounder_model::{ClipId, TimelineClip};
 
 use super::actions::{
     Action, AskNameAction, BrowserAction, ClipAction, DeviceAction, DialogAction, EditAction,
@@ -117,91 +117,15 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
         .clip
         .or(selection.timeline_clip.map(ClipRef::Timeline));
     if let Some(clip) = clip {
-        list.push(Command::new(
-            "Clip",
-            "Open the clip in the editor",
-            "",
-            Run::Action(Action::Window(WindowAction::Show(ShowAction::Editor(clip)))),
-        ));
-        list.push(Command::new(
-            "Clip",
-            "Open the clip editor as a tab",
-            "",
-            Run::Action(Action::Window(WindowAction::Show(ShowAction::Tab(
-                super::tabs::clip_tab(clip),
-            )))),
-        ));
+        open_commands(clip, list);
     }
     if let Some(clip) = clip
         && controller.midi_clip(clip).is_some()
     {
-        let editor = [
-            ("Quantize", "Ctrl+U", EditorCommand::Quantize),
-            (
-                "Quantize settings",
-                "Ctrl+Shift+U",
-                EditorCommand::QuantizeSettings,
-            ),
-            (
-                "Step input on or off",
-                "Ctrl+Shift+E",
-                EditorCommand::StepInput,
-            ),
-            ("Draw mode on or off", "B", EditorCommand::Draw),
-            ("Generate notes…", "", EditorCommand::Generate),
-        ];
-        for (name, keys, command) in editor {
-            list.push(Command::new(
-                "Clip editor",
-                name,
-                keys,
-                Run::Editor(command),
-            ));
-        }
-        list.extend([
-            Command::new(
-                "Clip",
-                "Export MIDI…",
-                "",
-                Run::Action(Action::Window(WindowAction::Dialog(
-                    DialogAction::MidiExport(clip),
-                ))),
-            ),
-            Command::new(
-                "Clip",
-                "Crop to the loop",
-                "",
-                Run::Action(Action::MidiClip(MidiClipAction::Crop(clip))),
-            ),
-            Command::new(
-                "Clip",
-                "Duplicate the loop",
-                "",
-                Run::Action(Action::MidiClip(MidiClipAction::DuplicateLoop(clip))),
-            ),
-        ]);
+        midi_clip_commands(clip, list);
     }
     if let Some(ClipRef::Slot(track, scene)) = selection.clip {
-        list.extend([
-            Command::new(
-                "Clip",
-                "Put on the timeline",
-                "",
-                Run::Action(Action::Slot(SlotAction::PutOnTimeline(track, scene))),
-            ),
-            Command::new(
-                "Clip",
-                "Duplicate the slot clip",
-                "Ctrl+D",
-                Run::Action(Action::Slot(SlotAction::Duplicate(track, scene))),
-            ),
-            Command::new(
-                "Clip",
-                "Delete the slot clip",
-                "Delete",
-                Run::Action(Action::Slot(SlotAction::Clear(track, scene))),
-            ),
-        ]);
+        slot_commands(track, scene, list);
     }
     let timeline = selection.timeline_clip.or(match selection.clip {
         Some(ClipRef::Timeline(id)) => Some(id),
@@ -210,68 +134,174 @@ fn clip_commands(controller: &Controller, selection: Selection, list: &mut Vec<C
     if let Some(id) = timeline
         && let Some((track, model)) = project.clip(id)
     {
-        let settings = controller.settings();
-        list.extend([
-            Command::new(
-                "Clip",
-                "Consolidate",
-                "Ctrl+J",
-                Run::Action(Action::Edit(EditAction::Consolidate(
-                    track,
-                    model.start(),
-                    model.end(settings.tempo),
-                ))),
-            ),
-            Command::new(
-                "Clip",
-                "Split at the play position",
-                "Ctrl+E",
-                Run::Action(Action::Clip(ClipAction::Split(id, settings.position))),
-            ),
-            Command::new(
-                "Clip",
-                "Duplicate the clip",
-                "Ctrl+D",
-                Run::Action(Action::Clip(ClipAction::Duplicate(id))),
-            ),
-            Command::new(
-                "Clip",
-                "Delete the clip",
-                "Delete",
-                Run::Action(Action::Clip(ClipAction::Delete(id))),
-            ),
-        ]);
-        if let sounder_model::TimelineContent::Audio(audio) = &model.content {
-            let on = audio.warp.is_none();
-            let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
-            list.extend([
-                Command::new(
-                    "Clip",
-                    if on { "Warp on" } else { "Warp off" },
-                    "W",
-                    Run::Action(super::audio_panel::warp_action(ClipRef::Timeline(id), on)),
-                ),
-                Command::new(
-                    "Clip",
-                    "Open the clip settings in the Clip tab",
-                    "Ctrl+Shift+W",
-                    Run::Action(Action::Window(WindowAction::Show(ShowAction::Editor(
-                        ClipRef::Timeline(id),
-                    )))),
-                ),
-                Command::new(
-                    "Clip",
-                    "Quantize audio to 1/16",
-                    "",
-                    Run::Action(Action::Edit(EditAction::QuantizeAudio(
-                        id,
-                        quarter / 4.0,
-                        1.0,
-                    ))),
-                ),
-            ]);
-        }
+        timeline_commands(id, track, model, controller.settings(), list);
     }
+}
+
+/// Add the commands that open `clip` in an editor.
+fn open_commands(clip: ClipRef, list: &mut Vec<Command>) {
+    list.push(Command::new(
+        "Clip",
+        "Open the clip in the editor",
+        "",
+        Run::Action(Action::Window(WindowAction::Show(ShowAction::Editor(clip)))),
+    ));
+    list.push(Command::new(
+        "Clip",
+        "Open the clip editor as a tab",
+        "",
+        Run::Action(Action::Window(WindowAction::Show(ShowAction::Tab(
+            super::tabs::clip_tab(clip),
+        )))),
+    ));
+}
+
+/// Add the commands of the MIDI clip `clip`, for the note editor too.
+fn midi_clip_commands(clip: ClipRef, list: &mut Vec<Command>) {
+    let editor = [
+        ("Quantize", "Ctrl+U", EditorCommand::Quantize),
+        (
+            "Quantize settings",
+            "Ctrl+Shift+U",
+            EditorCommand::QuantizeSettings,
+        ),
+        (
+            "Step input on or off",
+            "Ctrl+Shift+E",
+            EditorCommand::StepInput,
+        ),
+        ("Draw mode on or off", "B", EditorCommand::Draw),
+        ("Generate notes…", "", EditorCommand::Generate),
+    ];
+    for (name, keys, command) in editor {
+        list.push(Command::new(
+            "Clip editor",
+            name,
+            keys,
+            Run::Editor(command),
+        ));
+    }
+    list.extend([
+        Command::new(
+            "Clip",
+            "Export MIDI…",
+            "",
+            Run::Action(Action::Window(WindowAction::Dialog(
+                DialogAction::MidiExport(clip),
+            ))),
+        ),
+        Command::new(
+            "Clip",
+            "Crop to the loop",
+            "",
+            Run::Action(Action::MidiClip(MidiClipAction::Crop(clip))),
+        ),
+        Command::new(
+            "Clip",
+            "Duplicate the loop",
+            "",
+            Run::Action(Action::MidiClip(MidiClipAction::DuplicateLoop(clip))),
+        ),
+    ]);
+}
+
+/// Add the commands of the clip in the slot of `track` and `scene`.
+fn slot_commands(track: TrackId, scene: usize, list: &mut Vec<Command>) {
+    list.extend([
+        Command::new(
+            "Clip",
+            "Put on the timeline",
+            "",
+            Run::Action(Action::Slot(SlotAction::PutOnTimeline(track, scene))),
+        ),
+        Command::new(
+            "Clip",
+            "Duplicate the slot clip",
+            "Ctrl+D",
+            Run::Action(Action::Slot(SlotAction::Duplicate(track, scene))),
+        ),
+        Command::new(
+            "Clip",
+            "Delete the slot clip",
+            "Delete",
+            Run::Action(Action::Slot(SlotAction::Clear(track, scene))),
+        ),
+    ]);
+}
+
+/// Add the commands of the timeline clip `id` (`model`) of `track`.
+fn timeline_commands(
+    id: ClipId,
+    track: TrackId,
+    model: &TimelineClip,
+    settings: &EngineSettings,
+    list: &mut Vec<Command>,
+) {
+    list.extend([
+        Command::new(
+            "Clip",
+            "Consolidate",
+            "Ctrl+J",
+            Run::Action(Action::Edit(EditAction::Consolidate(
+                track,
+                model.start(),
+                model.end(settings.tempo),
+            ))),
+        ),
+        Command::new(
+            "Clip",
+            "Split at the play position",
+            "Ctrl+E",
+            Run::Action(Action::Clip(ClipAction::Split(id, settings.position))),
+        ),
+        Command::new(
+            "Clip",
+            "Duplicate the clip",
+            "Ctrl+D",
+            Run::Action(Action::Clip(ClipAction::Duplicate(id))),
+        ),
+        Command::new(
+            "Clip",
+            "Delete the clip",
+            "Delete",
+            Run::Action(Action::Clip(ClipAction::Delete(id))),
+        ),
+    ]);
+    if let sounder_model::TimelineContent::Audio(audio) = &model.content {
+        audio_commands(id, audio.warp.is_none(), list);
+    }
+}
+
+/// Add the commands of the audio clip `id` of the timeline. `on` tells if the warp
+/// switch turns the warp on.
+fn audio_commands(id: ClipId, on: bool, list: &mut Vec<Command>) {
+    let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
+    list.extend([
+        Command::new(
+            "Clip",
+            if on { "Warp on" } else { "Warp off" },
+            "W",
+            Run::Action(super::audio_panel::warp_action(ClipRef::Timeline(id), on)),
+        ),
+        Command::new(
+            "Clip",
+            "Open the clip settings in the Clip tab",
+            "Ctrl+Shift+W",
+            Run::Action(Action::Window(WindowAction::Show(ShowAction::Editor(
+                ClipRef::Timeline(id),
+            )))),
+        ),
+        Command::new(
+            "Clip",
+            "Quantize audio to 1/16",
+            "",
+            Run::Action(Action::Edit(EditAction::QuantizeAudio(
+                id,
+                quarter / 4.0,
+                1.0,
+            ))),
+        ),
+    ]);
 }
 
 /// Add the commands of the selected track.
@@ -428,7 +458,7 @@ fn global_commands() -> Vec<Command> {
 const CONSOLE_GROUP: &str = "console · ";
 
 /// Give the console commands of [`crate::console::HELP`], grouped by its sections.
-pub fn console_commands() -> Vec<Command> {
+fn console_commands() -> Vec<Command> {
     console_entries(crate::console::HELP)
         .into_iter()
         .map(|entry| {

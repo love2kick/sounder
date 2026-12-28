@@ -175,7 +175,7 @@ impl Source {
     }
 
     /// Give the source at `index` (see [`Source::index`]), or [`Source::Off`] out of range.
-    pub fn from_index(index: usize) -> Self {
+    fn from_index(index: usize) -> Self {
         let n = |first: usize| (index - first) as u8;
         match index {
             i if i >= SOURCE_COUNT || i == 0 => Self::Off,

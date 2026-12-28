@@ -78,12 +78,12 @@ impl TimeMap {
     }
 
     /// Give the input frame for the output frame `output`.
-    pub fn input_at(&self, output: f64) -> f64 {
+    fn input_at(&self, output: f64) -> f64 {
         piecewise(&self.points, self.end_slope, output)
     }
 
     /// Give the output frame for the input frame `input`.
-    pub fn output_at(&self, input: f64) -> f64 {
+    fn output_at(&self, input: f64) -> f64 {
         piecewise(&inverse(&self.points), 1.0 / self.end_slope, input)
     }
 

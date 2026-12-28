@@ -52,9 +52,6 @@ const PAN_CHARS: usize = 4;
 /// The numbers of the meter scale in dB.
 const METER_TICKS: [i8; 5] = [0, -6, -12, -24, -48];
 
-/// The width of one bar of a small meter in points.
-const BAR_WIDTH: f32 = 7.0;
-
 /// The space between the two bars of a stereo meter in points.
 const BAR_GAP: f32 = 3.0;
 
@@ -360,21 +357,6 @@ pub fn meter_scale(ui: &Ui, rect: Rect, font: &FontId) {
     }
 }
 
-/// Show the gain reduction of a limiter as a bar from the top down (0 to -24 dB).
-pub fn reduction_meter(ui: &mut Ui, limiter_gain: f32, height: f32) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(BAR_WIDTH, height), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 1.0, meter_background(ui));
-    let reduction = (-gain_to_db(limiter_gain.clamp(0.0, 1.0))).clamp(0.0, MAX_REDUCTION_DB);
-    let bottom = rect.top() + rect.height() * reduction / MAX_REDUCTION_DB;
-    painter.rect_filled(
-        Rect::from_min_max(rect.left_top(), pos2(rect.right(), bottom)),
-        1.0,
-        ORANGE,
-    );
-    response.on_hover_text("Limiter gain reduction")
-}
-
 /// Show the output peak of a device as a small horizontal bar. `peak` is a linear gain.
 pub fn device_meter(ui: &mut Ui, peak: f32, width: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
@@ -413,18 +395,6 @@ pub fn activity_dot(ui: &mut Ui, on: bool) -> Response {
     response
 }
 
-/// Show a small text label in a fixed width, centered.
-pub fn small_label(ui: &mut Ui, text: &str, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 14.0), Sense::hover());
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(11.0),
-        ui.visuals().text_color(),
-    );
-}
-
 /// Give the y position of a level in a meter rect.
 fn level_y(rect: Rect, db: f32) -> f32 {
     rect.bottom() - rect.height() * meter_fraction(db)
@@ -439,11 +409,6 @@ fn zone_color(db: f32) -> Color32 {
     } else {
         GREEN
     }
-}
-
-/// The size of a meter for a height, for layout.
-pub fn meter_size(height: f32) -> Vec2 {
-    vec2(BAR_WIDTH * 2.0 + BAR_GAP, height)
 }
 
 #[cfg(test)]

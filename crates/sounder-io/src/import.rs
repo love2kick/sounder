@@ -32,7 +32,7 @@ use symphonia::core::meta::MetadataOptions;
 use crate::resample::{ResampleFailure, StreamResampler};
 
 /// The largest number of channels that the import keeps.
-pub const MAX_CHANNELS: usize = 2;
+const MAX_CHANNELS: usize = 2;
 
 /// The size of one sample in a cache file.
 const SAMPLE_BYTES: usize = 4;

@@ -42,7 +42,7 @@ pub const NOTES: usize = 32;
 const COUNT: usize = LENGTH + 1 + 3 * STEPS;
 
 /// The note values of the rates in quarter notes.
-pub const RATE_QUARTERS: [f64; 6] = [0.125, 0.25, 1.0 / 6.0, 0.5, 1.0 / 3.0, 1.0];
+const RATE_QUARTERS: [f64; 6] = [0.125, 0.25, 1.0 / 6.0, 0.5, 1.0 / 3.0, 1.0];
 
 /// The section of the values of the steps.
 const GROUP: &str = "Pattern";

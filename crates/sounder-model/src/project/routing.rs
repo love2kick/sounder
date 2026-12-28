@@ -121,11 +121,12 @@ impl Project {
         self.change_routing(id, |track| track.routing.output = output)
     }
 
-    /// Set the audio input of an audio track from another track, or remove it (`None`).
+    /// Set the audio input of a track from another track, or remove it (`None`). A MIDI
+    /// track takes it for its instrument (a plugin with an input port).
     ///
     /// # Errors
     ///
-    /// See [`Self::set_output`]. Also a MIDI track or a group track cannot have an audio input.
+    /// See [`Self::set_output`]. Also a group track cannot have an audio input.
     pub fn set_audio_input(
         &mut self,
         id: TrackId,

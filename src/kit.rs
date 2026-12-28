@@ -94,10 +94,10 @@ pub fn write_kit(path: &Path, kit: &Kit) -> Result<(), String> {
 }
 
 /// The first word of the line of a drum machine preset that names a kit file.
-pub const PRESET_KIT_WORD: &str = "drumkit";
+const PRESET_KIT_WORD: &str = "drumkit";
 
 /// The first word of the line of a drum machine preset with the sample of one pad.
-pub const PRESET_SAMPLE_WORD: &str = "padsample";
+const PRESET_SAMPLE_WORD: &str = "padsample";
 
 /// Tell if `line` of a preset state is a `drumkit` or a `padsample` line.
 pub fn is_preset_kit_line(line: &str) -> bool {

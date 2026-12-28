@@ -25,7 +25,7 @@ pub fn key_outside(key: Color32) -> Color32 {
 }
 
 /// The width of the lines in the high contrast theme, in points.
-pub const HIGH_CONTRAST_STROKE: f32 = 1.5;
+const HIGH_CONTRAST_STROKE: f32 = 1.5;
 
 /// The track colors. A track without a color uses the color of its position.
 pub const TRACK_COLORS: [Color32; 12] = [
