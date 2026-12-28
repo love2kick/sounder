@@ -15,16 +15,20 @@ use eframe::egui::{
 use sounder_dsp::ParamInfo;
 use sounder_dsp::drums::{
     ATTACK, CUTOFF, DECAY, END, FILTER, MODE, RELEASE, REVERSE, START, SUSTAIN, VOICE, Voice,
+    pad_param,
 };
 use sounder_dsp::envelope::AdsrCurve;
 use sounder_dsp::spectrogram::{hz_at, place_of};
-use sounder_engine::PAD_NOTE_SECONDS;
+use sounder_engine::{PAD_NOTE_SECONDS, TrackId};
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
 
 use super::super::theme::Palette;
 use super::super::{label_font, label_mono};
 use super::pad_editor::{Plot, no_effect, paint_columns};
+use crate::controller::{Controller, LearnTarget};
+use crate::gui::actions::{Action, InstrumentAction};
 use crate::gui::info::Hint;
+use crate::gui::learn;
 
 /// The width of a handle of the strip in points.
 const STRIP_GRIP: f32 = 9.0;
@@ -84,6 +88,8 @@ struct Drag {
 /// their descriptions.
 pub(super) struct Handles<'a> {
     pub id: Id,
+    pub controller: &'a Controller,
+    pub track: TrackId,
     pub pad: usize,
     pub infos: &'a [ParamInfo],
     pub values: &'a [f32],
@@ -289,7 +295,7 @@ impl Handles<'_> {
         painter: &Painter,
         plot: &Plot,
         length: f64,
-        mut change: impl FnMut(usize, f32),
+        actions: &mut Vec<Action>,
     ) {
         let palette = Palette::of_ui(ui);
         let mut drag = self.drag(ui);
@@ -314,10 +320,22 @@ impl Handles<'_> {
                     beyond: (plot.time(handle.at) - plot.seconds).max(0.0),
                 });
             }
+            let index = pad_param(self.pad, handle.param);
+            let target = LearnTarget::Instrument(self.track, index);
+            learn::picture_menu(
+                ui,
+                &response,
+                self.controller,
+                &[(info.name, target)],
+                actions,
+            );
+            let mut change = |value| {
+                actions.push(InstrumentAction::Param(self.track, index, value).into());
+            };
             let mut shown = value;
             if response.double_clicked() {
                 shown = info.default;
-                change(handle.param, info.default);
+                change(info.default);
             } else if response.dragged()
                 && let Some(drag) = drag.as_mut().filter(|drag| drag.param == handle.param)
             {
@@ -326,7 +344,7 @@ impl Handles<'_> {
                     drag.at += delta;
                     shown = value_at(plot, self.values, info, drag);
                     if shown != value {
-                        change(handle.param, shown);
+                        change(shown);
                     }
                 }
             }

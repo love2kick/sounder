@@ -115,6 +115,8 @@ impl SounderApp {
         let tool = if let Some(target) = controller.learn_waiting() {
             Some(if target.is_button() {
                 "MIDI learn: press a button"
+            } else if controller.takes_press(target) {
+                "MIDI learn: press a button or move a controller"
             } else {
                 "MIDI learn: move a controller"
             })

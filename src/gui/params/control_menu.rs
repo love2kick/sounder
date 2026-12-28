@@ -8,7 +8,7 @@ use sounder_model::{MacroTarget, RackOwner};
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::{Action, MidiAction, ModulationAction, RackAction};
 use crate::gui::info::Hint;
-use crate::gui::{automation_chooser, knob_routes, mod_card, mod_colors, mod_steps};
+use crate::gui::{automation_chooser, knob_routes, learn, mod_card, mod_colors, mod_steps};
 
 /// The control whose menu shows.
 pub(super) struct Subject<'a> {
@@ -40,16 +40,12 @@ pub(super) fn card_item(ui: &mut Ui, id: Id, info: &ParamInfo, routes: &[knob_ro
 /// this knob" adds one. Both open the depth mode of the control, like a drop.
 fn modulation_items(ui: &mut Ui, subject: &Subject<'_>, actions: &mut Vec<Action>) {
     let controller = subject.controller;
-    let found = match subject.learn {
-        Some(learn) => controller
-            .modulation_target(learn)
-            .map(|(channel, target)| (learn, channel, target)),
-        None => Err(
-            "The modulators of the track do not reach an instrument in a rack chain. Map the \
-             knob to a macro of the rack, then modulate the macro."
-                .to_owned(),
-        ),
+    let Some(learn) = subject.learn else {
+        return;
     };
+    let found = controller
+        .modulation_target(learn)
+        .map(|(channel, target)| (learn, channel, target));
     let modulators: Vec<DeviceId> = found.as_ref().map_or_else(
         |_| Vec::new(),
         |(_, channel, _)| controller.modulators(*channel).collect(),
@@ -138,34 +134,9 @@ pub(super) fn control_menu(
     modulation_items(ui, subject, actions);
     ui.separator();
     automation_chooser::menu_item(ui, controller, subject.learn, actions);
-    if let Some(learn) = subject.learn {
-        midi_items(ui, controller, learn, actions);
-        key_items(ui, controller, learn, actions);
-    }
-}
-
-/// Show the MIDI items of a target: learn a controller, and remove the connection.
-fn midi_items(ui: &mut Ui, controller: &Controller, learn: LearnTarget, actions: &mut Vec<Action>) {
-    if controller.learn_waiting() == Some(learn) {
-        if ui.button("Cancel MIDI learn").clicked() {
-            actions.push(MidiAction::CancelLearn.into());
-            ui.close();
-        }
-    } else if ui
-        .button("MIDI learn")
-        .hint("Then move a controller on your MIDI device")
-        .clicked()
-    {
-        actions.push(MidiAction::Learn(learn).into());
-        ui.close();
-    }
-    if let Some(source) = controller.midi_source(learn)
-        && ui
-            .button(format!("Remove MIDI connection ({})", source.name()))
-            .clicked()
-    {
-        actions.push(MidiAction::ForgetLearn(learn).into());
-        ui.close();
+    if let Some(target) = subject.learn {
+        learn::midi_items(ui, controller, ("", target), actions);
+        key_items(ui, controller, target, actions);
     }
 }
 

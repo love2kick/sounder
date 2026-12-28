@@ -183,7 +183,7 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     if let Some(target) = controller.learn_waiting() {
         ui.horizontal(|ui| {
             let name = controller.control_name(target);
-            ui.label(learn_text(target, &name));
+            ui.label(learn_text(controller, target, &name));
             if ui.button("Cancel").clicked() {
                 actions.push(MidiAction::CancelLearn.into());
             }

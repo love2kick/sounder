@@ -222,6 +222,7 @@ pub(super) fn send_bar(
     response.widget_info(|| WidgetInfo::slider(true, f64::from(db), &label));
     let learn = LearnTarget::Send(track.id, ret.id);
     knob_link::mark(ui, rect, learn);
+    crate::gui::learn::mark(&response, controller, &[learn]);
     let response = response.hint_with(|| {
         let place = if pre_fader {
             "• pre-fader: the volume, the pan and the mute of the track do not change it"
@@ -306,6 +307,7 @@ pub(super) fn pan_bar(
     response.widget_info(|| WidgetInfo::slider(true, f64::from(pan), "Pan"));
     let learn = LearnTarget::Pan(target);
     knob_link::mark(ui, rect, learn);
+    crate::gui::learn::mark(&response, controller, &[learn]);
     let response = response.hint(
         "Pan. Drag to the side, Shift+drag for fine steps, double-click: center. Right-click: \
          value, MIDI learn.",

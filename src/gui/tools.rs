@@ -59,9 +59,11 @@ pub fn mappings_window(
 }
 
 /// Tell what the person does now to connect `target` with the name `name`.
-pub fn learn_text(target: LearnTarget, name: &str) -> String {
+pub fn learn_text(controller: &Controller, target: LearnTarget, name: &str) -> String {
     if target.is_button() {
         format!("Press a button of your MIDI device for the {name}.")
+    } else if controller.takes_press(target) {
+        format!("Press a button or move a controller of your MIDI device for the {name}.")
     } else {
         format!("Move a MIDI controller for the {name}.")
     }
@@ -70,7 +72,7 @@ pub fn learn_text(target: LearnTarget, name: &str) -> String {
 /// Show the target that waits for a MIDI controller or a key, with a cancel button.
 fn waiting(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     let text = match (controller.learn_waiting(), controller.key_learn_waiting()) {
-        (Some(target), _) => learn_text(target, &controller.control_name(target)),
+        (Some(target), _) => learn_text(controller, target, &controller.control_name(target)),
         (_, Some(target)) => {
             format!("Press a key for the {}.", controller.control_name(target))
         }

@@ -512,7 +512,7 @@ fn the_item_follows_the_control() {
     let cases = [
         (Some(LearnTarget::Instrument(track, 0)), Some(true)),
         (Some(LearnTarget::Device(limiter, slow)), Some(false)),
-        (None, Some(false)),
+        (None, None),
         (Some(LearnTarget::SceneUp), None),
     ];
     for (control, enabled) in cases {

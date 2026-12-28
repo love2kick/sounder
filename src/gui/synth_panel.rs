@@ -38,7 +38,7 @@
 //! a knob gives "Modulate in the matrix" (a slot) and the rings of the routes. A drag
 //! of a source chip (above each page) onto a knob adds a route with 50 %.
 
-use eframe::egui::{self, Id, RichText, Ui};
+use eframe::egui::{self, Id, Response, RichText, Ui};
 use sounder_core::route::Node;
 use sounder_dsp::synth2::{self as s2, Modulation};
 use sounder_engine::TrackId;
@@ -53,7 +53,8 @@ use super::mod_kit::KitView;
 use super::params::{Knobs, ParamTarget};
 use super::synth_voices::Voices;
 use super::{
-    knob_link, knob_routes, mod_colors, mod_page, route_page, source_rail, synth_skin, synth_ui,
+    knob_link, knob_routes, learn, mod_colors, mod_page, route_page, source_rail, synth_skin,
+    synth_ui,
 };
 use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget};
@@ -314,6 +315,22 @@ where
                 );
             }
         }
+    }
+
+    /// Give a picture that changes the parameters `indices` its menu with MIDI learn.
+    fn picture_menu(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        indices: &[usize],
+        actions: &mut Vec<Action>,
+    ) {
+        let part = |index: &usize| {
+            let target = LearnTarget::Instrument(self.track, *index);
+            (s2::PARAMS[*index].name, target)
+        };
+        let parts: Vec<_> = indices.iter().map(part).collect();
+        learn::picture_menu(ui, response, self.controller, &parts, actions);
     }
 
     /// Show the knobs of `params` in rows of `columns` knob columns.

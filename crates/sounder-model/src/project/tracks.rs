@@ -68,9 +68,12 @@ impl Project {
     pub fn add_midi_track(
         &mut self,
         name: impl Into<String>,
-        instrument: Option<InstrumentModel>,
+        mut instrument: Option<InstrumentModel>,
     ) -> TrackId {
         let id = self.add_track(name);
+        if let Some(instrument) = &mut instrument {
+            self.name_chain_instruments(instrument);
+        }
         if let Some(track) = self.track_mut(id) {
             track.midi = true;
             track.instrument = instrument;
@@ -191,8 +194,11 @@ impl Project {
     pub fn set_instrument(
         &mut self,
         id: TrackId,
-        instrument: Option<InstrumentModel>,
+        mut instrument: Option<InstrumentModel>,
     ) -> Option<Option<InstrumentModel>> {
+        if let Some(instrument) = &mut instrument {
+            self.name_chain_instruments(instrument);
+        }
         let track = self.track_mut(id).filter(|t| t.midi)?;
         let old = std::mem::replace(&mut track.instrument, instrument);
         mark_modulators(&mut track.devices, track.instrument.as_mut());

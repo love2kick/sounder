@@ -62,7 +62,7 @@ impl Controller {
     /// has the name of its chain: `Sounder Patch (Chain 2)`.
     pub fn device_label(&self, device: DeviceId) -> String {
         let Some(model) = self.project.device(device) else {
-            let patch = self.chain_patch_label(device);
+            let patch = self.chain_instrument_label(device);
             return patch.unwrap_or_else(|| "Device".to_owned());
         };
         let name = model.name();
@@ -232,6 +232,11 @@ impl Controller {
             return Err(format!(
                 "A modulator cannot move the {target}. Select a knob or a fader."
             ));
+        }
+        if let AutomationTarget::Device(id, _) = target
+            && let Some(reason) = self.chain_instrument_block(id)
+        {
+            return Err(reason.to_owned());
         }
         if let Some(reason) = self.modulation_block(target) {
             return Err(reason.to_owned());

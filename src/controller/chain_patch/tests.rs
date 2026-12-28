@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use sounder_engine::DeviceKind;
+use sounder_engine::{ChannelTarget, DeviceKind};
 use sounder_model::{AutomationOwner, ChainRef, LearnTarget, MacroTarget};
 use sounder_patch::{Patch, PatchKind};
 use sounder_test_dir::TestDir;

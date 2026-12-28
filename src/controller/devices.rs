@@ -569,7 +569,7 @@ impl Controller {
         Ok(())
     }
 
-    /// Give an error if no device and no Sounder Patch in a chain has the ID `id`, or if it has
+    /// Give an error if no device and no chain instrument has the ID `id`, or if it has
     /// no parameter with one of the `indexes`.
     fn check_device_params(
         &self,
@@ -581,8 +581,8 @@ impl Controller {
         let Some(index) = indexes.into_iter().find(|index| *index >= count) else {
             return Ok(());
         };
-        let patch = self.project.chain_patch(id).map(|patch| patch.name());
-        let name = patch.or_else(|| {
+        let instrument = self.project.chain_instrument(id).map(|i| i.name());
+        let name = instrument.or_else(|| {
             self.project
                 .device(id)
                 .map(|device| device.name().into_owned())
@@ -610,13 +610,13 @@ impl Controller {
     }
 
     /// Change a device parameter without an undo step. Give the clamped value.
-    fn apply_device_param(
+    pub(super) fn apply_device_param(
         &mut self,
         id: DeviceId,
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
-        if let Some(result) = self.apply_chain_patch_param(id, index, value) {
+        if let Some(result) = self.apply_chain_param(id, index, value) {
             return result;
         }
         let value = store_device_param(&mut self.project, id, index, value)?;
@@ -678,7 +678,7 @@ pub(super) fn store_device_param(
     index: usize,
     value: f32,
 ) -> Result<f32, String> {
-    if let Some(result) = super::chain_patch::store_chain_patch_param(project, id, index, value) {
+    if let Some(result) = super::chain_patch::store_chain_param(project, id, index, value) {
         return result;
     }
     let device = project

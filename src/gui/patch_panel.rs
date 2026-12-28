@@ -15,8 +15,8 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
-    pos2, vec2,
+    self, Align2, FontId, Id, Pos2, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui,
+    UiBuilder, Vec2, pos2, vec2,
 };
 use sounder_patch::Patch;
 use sounder_patch::library::KNOBS;
@@ -187,8 +187,14 @@ pub fn show<L, A>(
                         knobs.control(ui, usize::from(item.knob), "", actions);
                     });
                 }
-                Control::Slider => slider(ui, item, &name, &all, target, actions),
-                Control::Button => button(ui, item, &name, &all, target, actions),
+                Control::Slider => {
+                    let response = slider(ui, item, &name, &all, target, actions);
+                    knobs.attach(ui, &response, usize::from(item.knob), actions);
+                }
+                Control::Button => {
+                    let response = button(ui, item, &name, &all, target, actions);
+                    knobs.attach(ui, &response, usize::from(item.knob), actions);
+                }
                 Control::Value => value_display(ui, &name, slot, &probes),
                 Control::Scope => scope_display(ui, &name, slot, &probes),
                 Control::Label => {
@@ -283,7 +289,8 @@ fn slider<L, A>(
     values: &[f32],
     target: &ParamTarget<L, A>,
     actions: &mut Vec<Action>,
-) where
+) -> Response
+where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
@@ -353,7 +360,7 @@ fn slider<L, A>(
         "{name}: drag up or down{}. Double-click: the default. It is device parameter Knob {}.",
         super::params::wheel_hint(ui.ctx()),
         index + 1
-    ));
+    ))
 }
 
 /// Show a button of device parameter `item.knob`: on is 1, off is 0.
@@ -364,7 +371,8 @@ fn button<L, A>(
     values: &[f32],
     target: &ParamTarget<L, A>,
     actions: &mut Vec<Action>,
-) where
+) -> Response
+where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
@@ -380,6 +388,7 @@ fn button<L, A>(
     if response.clicked() {
         actions.push((target.action)(index, if on { 0.0 } else { 1.0 }));
     }
+    response
 }
 
 /// Give the text of a display value: three digits after the point, fewer for large values.

@@ -117,6 +117,7 @@ pub fn solo(
             ))
         });
     }
+    super::learn::mark(&response, controller, &[LearnTarget::Solo(target)]);
     response.context_menu(|ui| {
         if let ChannelTarget::Return(id) = target {
             super::mixer::solo_safe_item(ui, id, channel.solo_safe, actions);
@@ -189,8 +190,19 @@ pub fn mix_sliders(
     learn_menu(&response, controller, LearnTarget::Pan(target), actions);
 }
 
-/// Add a context menu with automation, MIDI learn and key mapping to a control.
+/// Add a context menu with automation, MIDI learn and key mapping to a control, and its mark.
 pub fn learn_menu(
+    response: &Response,
+    controller: &Controller,
+    target: LearnTarget,
+    actions: &mut Vec<Action>,
+) {
+    super::learn::mark(response, controller, &[target]);
+    learn_menu_without_mark(response, controller, target, actions);
+}
+
+/// Add the menu of [`learn_menu`] to a control that shows the mark in its label.
+pub fn learn_menu_without_mark(
     response: &Response,
     controller: &Controller,
     target: LearnTarget,

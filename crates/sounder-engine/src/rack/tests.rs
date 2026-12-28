@@ -360,3 +360,57 @@ fn drum_pad_chain_changes_only_its_pad() {
         "the snare plays to the main output"
     );
 }
+
+/// A parameter goes to the instrument with the ID, and changes its sound in the running rack.
+#[test]
+fn a_parameter_reaches_the_instrument_of_a_chain_by_its_id() {
+    let synth = |id| ChainInstrument {
+        kind: InstrumentKind::Synth,
+        params: defaults(&sounder_dsp::synth::PARAMS),
+        plugin: None,
+        id: Some(DeviceId(id)),
+        sample: None,
+        mods: Default::default(),
+        waves: Default::default(),
+        route: Default::default(),
+        patch: None,
+        patch_samples: Vec::new(),
+        compare: None,
+    };
+    let chains = [(1, 0, 59), (2, 60, 127)].map(|(id, low, high)| {
+        let mut chain = RackChain::new("synth");
+        chain.instrument = Some(synth(id));
+        chain.keys = Zone { low, high };
+        chain
+    });
+    let model = RackModel {
+        chains: chains.into(),
+        ..RackModel::default()
+    };
+    let mut rack = Rack::instruments(&model, &defaults(&PARAMS), &[], RATE, &mut NoPlugins);
+    let play = |rack: &mut Rack, pitch: u8| {
+        rack.note_on(pitch, 100);
+        let mut sum = 0.0;
+        for _ in 0..40 {
+            for _ in 0..MAX_BLOCK {
+                rack.next_frame();
+            }
+            let mut out = [(0.0, 0.0); MAX_BLOCK];
+            rack.render_block(&mut out);
+            sum += out.iter().map(|frame| frame.0.abs()).sum::<f32>();
+        }
+        rack.note_off(pitch);
+        sum
+    };
+    let low = play(&mut rack, 40);
+    assert!(low > 0.0);
+    let volume = sounder_dsp::synth::VOLUME;
+    let silent = sounder_dsp::synth::PARAMS[volume].min;
+    assert!(rack.set_device_param(DeviceId(1), volume, silent));
+    assert!(!rack.set_device_param(DeviceId(3), volume, silent));
+    for _ in 0..2 {
+        play(&mut rack, 40);
+    }
+    assert!(play(&mut rack, 40) < 0.05 * low, "the first synth is quiet");
+    assert!(play(&mut rack, 70) > 0.0, "the second one plays as before");
+}

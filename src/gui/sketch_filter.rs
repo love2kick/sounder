@@ -101,6 +101,7 @@ fn handle(ui: &Ui, axes: &FrequencyAxes, synth: &SynthView<'_>, actions: &mut Ve
     };
     let id = Id::unique(("sketch filter handle", track.0));
     let shown = picture::handle(ui, rect, id, &spot, at, || resonance);
+    synth.learn_menu(ui, &shown.response, &[CUTOFF, RESONANCE], actions);
     let mut set = |cutoff: f32, resonance: f32| {
         let values = vec![(CUTOFF, cutoff), (RESONANCE, resonance)];
         actions.push(InstrumentAction::Params(track, values).into());

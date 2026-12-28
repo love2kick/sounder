@@ -160,7 +160,8 @@ impl Panel<'_> {
                 actions.push(self.parts.set(distortion::SPLIT + n, hz.clamp(low, high)));
             }
         }
-        line.response.context_menu(|ui| {
+        let split = [distortion::SPLIT + n];
+        (self.parts).learn_menu(&line.response, &split, actions, |ui, actions| {
             if ui
                 .button("Remove")
                 .hint("Remove the line: the band above it joins the band below it")
@@ -235,7 +236,10 @@ impl Panel<'_> {
                 actions.push(self.parts.set(place.level, axes.db(at.y)));
             }
         }
-        response.context_menu(|ui| self.band_menu(ui, n, self.center(n), actions));
+        let moves = [place.level, place.drive];
+        (self.parts).learn_menu(&response, &moves, actions, |ui, actions| {
+            self.band_menu(ui, n, self.center(n), actions);
+        });
         let hot = response.hovered() || response.dragged();
         self.band_box(ui, &ui.painter_at(axes.rect), grip, n, (selected, hot));
         response

@@ -263,7 +263,7 @@ fn preset_answer(
         ParamOwner::Device(id) => {
             answer["device_id"] = json!(id.0);
             let device = c.project().device(id).map(|d| d.name().into_owned());
-            answer["device"] = json!(device.or_else(|| c.chain_patch_label(id)));
+            answer["device"] = json!(device.or_else(|| c.chain_instrument_label(id)));
         }
     }
     answer

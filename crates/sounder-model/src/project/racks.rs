@@ -1,6 +1,7 @@
 //! The racks and the instruments in their chains.
 
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
+use crate::midi::InstrumentModel;
 use crate::rack::{ChainInstrument, RackModel, all_device_ids, find_list_mut};
 
 use super::Project;
@@ -107,7 +108,17 @@ impl Project {
         true
     }
 
-    /// The chain instrument with the plugin ID `id`, in the instrument rack of a track.
+    /// Give an ID to each instrument in the chains of the rack `instrument` that has none, for
+    /// example of an older project file.
+    pub(super) fn name_chain_instruments(&mut self, instrument: &mut InstrumentModel) {
+        let chains = instrument.rack.iter_mut().flat_map(|rack| &mut rack.chains);
+        let instruments = chains.filter_map(|chain| chain.instrument.as_mut());
+        for instrument in instruments.filter(|instrument| instrument.id.is_none()) {
+            instrument.id = Some(self.new_device_id());
+        }
+    }
+
+    /// The chain instrument with the ID `id`, in the instrument rack of a track.
     pub fn chain_instrument(&self, id: DeviceId) -> Option<&ChainInstrument> {
         self.tracks
             .iter()
@@ -129,7 +140,7 @@ impl Project {
             .collect()
     }
 
-    /// Give the track and the chain index of the chain instrument with the plugin ID `id`.
+    /// Give the track and the chain index of the chain instrument with the ID `id`.
     pub fn chain_instrument_place(&self, id: DeviceId) -> Option<(TrackId, usize)> {
         self.tracks.iter().find_map(|t| {
             let rack = t.instrument.as_ref()?.rack.as_deref()?;
@@ -141,7 +152,7 @@ impl Project {
         })
     }
 
-    /// The chain instrument with the plugin ID `id`, for a change.
+    /// The chain instrument with the ID `id`, for a change.
     pub fn chain_instrument_mut(&mut self, id: DeviceId) -> Option<&mut ChainInstrument> {
         self.touch();
         self.tracks

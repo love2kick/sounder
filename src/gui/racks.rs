@@ -15,7 +15,7 @@ use super::actions::{
 };
 use super::mod_kit::KitView;
 use super::params::{self, DevicePage, MacroSource, ParamTarget, ParamView};
-use super::{automation_chooser, layouts, menus};
+use super::{layouts, menus};
 use crate::controller::mods::ModOwner;
 use crate::controller::{ChainChange, Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
@@ -358,8 +358,9 @@ fn chain_instrument(
                 voices: None,
                 own_lfos: Vec::new(),
             });
+            let id = instrument.id;
             let target = ParamTarget {
-                learn: |_| None,
+                learn: |index| Some(LearnTarget::Device(id?, index)),
                 action: |index, value| {
                     Action::Rack(RackAction::ChainInstrumentParam(track, chain, index, value))
                 },
@@ -446,6 +447,7 @@ fn macro_row(
         ui.label(RichText::new("Rack").small().weak());
         for index in 0..sounder_model::rack::MACROS {
             let value = values.get(index).copied().unwrap_or(0.0);
+            let target = LearnTarget::Instrument(track, index);
             let name = rack.macro_name(index);
             let text = format!("{:.0} %", value * 100.0);
             let wheel = super::params::wheel_hint(ui.ctx());
@@ -455,16 +457,13 @@ fn macro_row(
                 &sounder_ui::knob::KnobText {
                     name: &name,
                     value: &text,
-                    mark: "",
+                    mark: &super::learn::mark_text(controller, target),
                 },
                 false,
                 &sounder_ui::knob::KnobStyle::Ring,
             )
             .hint(format!("{name}: a macro of the rack. Drag{wheel} to change it, double-click for 0. Right-click a knob of the instrument to map it."));
-            response.context_menu(|ui| {
-                let control = LearnTarget::Instrument(track, index);
-                automation_chooser::menu_item(ui, controller, Some(control), actions);
-            });
+            super::track_controls::learn_menu_without_mark(&response, controller, target, actions);
             let mut change = sounder_ui::wheel::turn(ui, &response, response.id);
             if response.dragged() {
                 let fine = ui.input(|i| i.modifiers.shift);

@@ -3,8 +3,13 @@
 //! A button acts one time for each press: a controller when its value goes from below 64 to 64
 //! or more, a note at its start, a transport message when it comes. A release does nothing.
 //! Some buttons send only 127, at each press: such a repeated 127 is a press too.
+//!
+//! A knob or a fader of the device sets a value. A knob sends hundreds of messages each second:
+//! one tick uses only the last value of a source. A switch or a choice takes both: a controller
+//! goes over its values, and each press of a note or a transport message gives the next one.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use sounder_model::{LearnTarget, MidiSource};
 
@@ -102,6 +107,7 @@ impl Controller {
                 |event: &ControlEvent| followed(event.port) && event.source.moves_transport();
             self.apply_controls(controls.into_iter().filter(|e| !twice(e)).collect());
         }
+        self.apply_slow_values(Instant::now());
         self.tell_midi_input();
         self.run_presses_without_window();
     }
@@ -129,7 +135,7 @@ impl Controller {
     pub(super) fn tell_midi_input(&mut self) {
         let wait = match self.learn.waiting {
             None => LearnWait::Nothing,
-            Some(target) if target.is_button() => LearnWait::Button,
+            Some(target) if target.is_button() || self.takes_press(target) => LearnWait::Button,
             Some(_) => LearnWait::Value,
         };
         let changed = self.learn.sent.as_ref().is_none_or(|(sources, sent)| {
@@ -147,31 +153,39 @@ impl Controller {
 
     /// Use messages of MIDI devices: connect a waiting target, or change the connected values.
     pub(super) fn apply_controls(&mut self, events: Vec<ControlEvent>) {
-        for event in events {
-            let pressed = self.learn.buttons.press(&event);
+        let last: HashMap<MidiSource, usize> = (events.iter().enumerate())
+            .map(|(n, event)| (event.source, n))
+            .collect();
+        for (n, event) in events.iter().enumerate() {
+            let pressed = self.learn.buttons.press(event);
             let connects = !event.source.is_button() || pressed;
-            let target = self
-                .learn
-                .waiting
-                .take_if(|target| connects && (target.is_button() || !event.source.is_button()));
-            if let Some(target) = target {
+            let waiting = self.learn.waiting.filter(|target| {
+                let takes = target.is_button() || self.takes_press(*target);
+                connects && (takes || !event.source.is_button())
+            });
+            if let Some(target) = waiting {
+                self.learn.waiting = None;
                 self.connect(event.source, target);
-                if target.is_program() {
-                    // The press that connects "Undo" or "Record" changes nothing yet.
+                if target.is_program() || (event.source.is_button() && !target.is_button()) {
+                    // The press that connects "Undo" or a switch changes nothing yet.
                     continue;
                 }
             }
             let targets = self.learn.map.iter();
-            let targets = targets.filter(|(source, target)| {
-                *source == event.source
-                    && if target.is_button() {
-                        pressed
-                    } else {
-                        !source.is_button()
-                    }
-            });
+            let targets = targets.filter(|(source, _)| *source == event.source);
             for target in acting(targets.map(|(_, target)| *target).collect()) {
-                self.apply_control(target, event.value);
+                if target.is_button() {
+                    if pressed {
+                        self.apply_control(target, event.value);
+                    }
+                } else if event.source.is_button() {
+                    if pressed && self.takes_press(target) {
+                        self.press_value(target);
+                    }
+                } else if last.get(&event.source) == Some(&n) {
+                    // A later value of this tick goes over this one.
+                    self.apply_value(target, event.value);
+                }
             }
         }
     }
@@ -216,6 +230,10 @@ impl Controller {
         })
     }
 }
+
+mod values;
+
+pub(super) use values::SlowValues;
 
 #[cfg(test)]
 mod tests;

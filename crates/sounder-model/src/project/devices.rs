@@ -199,14 +199,17 @@ impl Project {
     }
 
     /// Give the channel of a device, also of a device in a rack chain or a pad
-    /// chain, and of a Sounder Patch that is the instrument of a rack chain.
+    /// chain, and of the instrument of a rack chain.
     pub fn device_channel(&self, id: DeviceId) -> Option<ChannelTarget> {
         self.chains()
             .find_map(|(target, list)| find_device(list, id).map(|_| target))
-            .or_else(|| self.chain_patch_track(id).map(ChannelTarget::Track))
+            .or_else(|| {
+                let (track, _) = self.chain_instrument_place(id)?;
+                Some(ChannelTarget::Track(track))
+            })
     }
 
-    /// Give a new ID for a device, or for a plugin or a Sounder Patch in a rack chain.
+    /// Give a new ID for a device, or for an instrument in a rack chain.
     pub fn new_device_id(&mut self) -> DeviceId {
         self.touch();
         let id = DeviceId(self.next_device);

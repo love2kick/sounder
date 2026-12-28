@@ -14,7 +14,7 @@ use sounder_dsp::ParamInfo;
 use sounder_dsp::drums::{
     self, ATTACK, CUTOFF, DECAY, END, FILTER, MODE, OUTPUT, PAD_PARAMS, PITCH_AMOUNT, PITCH_TIME,
     PadMutes, RELEASE, RESONANCE, REVERSE, SEND, SEND_TO, START, SUSTAIN, TONE, TUNE,
-    VELOCITY_FILTER, VOICE, Voice, pad_param,
+    VELOCITY_FILTER, VOICE, Voice, mute_param, pad_param, solo_param,
 };
 use sounder_dsp::spectrogram::{Spectrogram, place_of};
 use sounder_engine::TrackId;
@@ -24,7 +24,7 @@ use sounder_ui::knob::{KNOB_CELL, KnobStyle};
 use super::super::actions::{Action, DialogAction, InstrumentAction, SampleAction};
 use super::super::params::{self, Knobs, ParamTarget, Section};
 use super::super::theme::Palette;
-use super::super::track_controls::{MUTE_COLOR, SOLO_COLOR};
+use super::super::track_controls::{MUTE_COLOR, SOLO_COLOR, learn_menu};
 use super::super::{browser, dnd, label_font, label_mono, layouts, racks};
 use super::pad_handles::{self, Handles, STRIP_MARGIN};
 use crate::controller::{Controller, LearnTarget, Place};
@@ -516,18 +516,20 @@ impl Editor<'_> {
             };
             button.selected(on).min_size(SWITCH_SIZE)
         };
-        if ui
+        let mute = ui
             .add(switch("M", muted, MUTE_COLOR))
-            .hint("Mute: the notes of this pad are silent, also in exports. The picture stays")
-            .clicked()
-        {
+            .hint("Mute: the notes of this pad are silent, also in exports. The picture stays");
+        let target = LearnTarget::Instrument(track, mute_param(pad));
+        learn_menu(&mute, self.controller, target, actions);
+        if mute.clicked() {
             actions.push(SampleAction::PadMute(track, pad, !muted).into());
         }
-        if ui
+        let solo = ui
             .add(switch("S", soloed, SOLO_COLOR))
-            .hint("Solo: only the pads with a solo play, also in exports. The picture stays")
-            .clicked()
-        {
+            .hint("Solo: only the pads with a solo play, also in exports. The picture stays");
+        let target = LearnTarget::Instrument(track, solo_param(pad));
+        learn_menu(&solo, self.controller, target, actions);
+        if solo.clicked() {
             actions.push(SampleAction::PadSolo(track, pad, !soloed).into());
         }
         // Without a picture the button is in its place.
@@ -577,6 +579,8 @@ impl Editor<'_> {
             });
             let handles = Handles {
                 id: Id::unique(("drum-pad-handles", track.0)),
+                controller: self.controller,
+                track,
                 pad,
                 infos: self.infos,
                 values: &self.values,
@@ -618,9 +622,7 @@ impl Editor<'_> {
         );
         // The handles are over the lines and take the pointer before the pictures.
         if let Some((handles, length)) = shaping {
-            handles.show(ui, &painter, &plot, length, |param, value| {
-                actions.push(InstrumentAction::Param(track, pad_param(pad, param), value).into());
-            });
+            handles.show(ui, &painter, &plot, length, actions);
         }
     }
 

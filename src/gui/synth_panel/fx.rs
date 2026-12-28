@@ -92,11 +92,10 @@ where
     ) -> Option<(usize, usize)> {
         let on_index = fx.on_param();
         let mut on = self.values[on_index] > 0.5;
-        if ui
+        let switch = ui
             .checkbox(&mut on, "")
-            .hint_with(|| format!("Turn {} on or off", fx.name()))
-            .changed()
-        {
+            .hint_with(|| format!("Turn {} on or off", fx.name()));
+        if self.knobs.attach(ui, &switch, on_index, actions) && switch.changed() {
             let value = if on { 1.0 } else { 0.0 };
             actions.push(InstrumentAction::Param(self.track, on_index, value).into());
         }

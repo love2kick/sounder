@@ -622,7 +622,7 @@ A short message (a toast) shows in the view, above the device panel, the info vi
 and the status bar. It never covers them.
 
 - The current tool shows in yellow: "Draw", "Step input", "MIDI learn: move a
-  controller", "MIDI learn: press a button" or "Key map: press a key".
+  controller", "MIDI learn: press a button", "MIDI learn: press a button or move a controller" or "Key map: press a key".
 - The selected object is the clip in the clip editor ("Clip: Chords · 4 bars"),
   or else the selected track ("Track: Bass").
 
@@ -820,13 +820,34 @@ Sounder connects MIDI controllers and computer keys to controls:
   move a controller. Map more knobs the same way. Click "Map mode" again to
   stop.
 
+All parameters of the instruments, the effects, the MIDI effects, the modulators and the
+CLAP and VST3 plugins have MIDI learn, also in a rack chain:
+
+| Control | What you connect |
+|---------|------------------|
+| Knob, slider, fader | A controller (CC) goes over the full range. |
+| Switch, list, M, S | A controller goes over all values. A note or a transport button gives the next value at each press. After the last value comes the first one. |
+| Handle on a picture | The menu has an item for each value that the handle moves, for example "MIDI learn: Cutoff" and "MIDI learn: Resonance". |
+| Envelope, wave or filter picture of a synth | The same: one item for each value. |
+| Macro of a rack | A controller moves all knobs of the macro. |
+| Plugin | Right-click a knob in its box, or a slider in the window "Parameters…". |
+
+A button that sends a controller (CC) is on while its value is 64 or more. If a button of
+your device must turn a switch on and off, set the button to "toggle" or to a note in the
+software of the device.
+
+A control without "MIDI learn" in its menu is not a parameter: a file, a sample, a preset, a
+step or a note of a pattern, a cable, a zone, the levels of the chains of a rack, the ⏻ of a device,
+"Listen" and "Solo" of an effect. To move the level of a chain, map a macro to a device in it.
+
 A mapped key acts in all views when no text field has the focus:
 
 | Target                         | A press of the key                         |
 |--------------------------------|--------------------------------------------|
 | Scene, scene up, scene down, selected scene | Launches or selects the scene, as a MIDI button. |
 | Clip slot                      | Launches the clip (a short press).         |
-| Mute, solo                     | Switches it on, the next press switches it off. |
+| Mute, solo, switch             | Switches it on, the next press switches it off. |
+| List of values                 | Sets the next value. After the last value comes the first one. |
 | Knob, fader, pan, crossfader   | Sets the highest value, the next press the lowest value. |
 
 A mapped key goes to its mapping first: the shortcuts and the computer
@@ -837,7 +858,8 @@ note of that key.
 *Buttons of a MIDI keyboard play and stop. Four keys have a target. Sounder waits for a MIDI controller for a volume.*
 
 The knobs show their connections under the name, for example `CC 74` or
-`Key Q`. The window "Mappings" (Ctrl+Shift+M, or "Mappings" in the status
+`Key Q`. Buttons, sliders and handles show a small dot in the corner: rest the pointer on it
+to see the connection. The window "Mappings" (Ctrl+Shift+M, or "Mappings" in the status
 bar) lists all MIDI connections and key mappings with their targets. Click
 ✕ to remove one. While Sounder waits for a controller or a key, the window
 tells which target waits, and the status bar button shows "Mappings …".
@@ -2902,7 +2924,7 @@ connections, but not those of the [buttons of the program](#buttons-of-the-progr
 | Device panel            | The instrument parameters of a MIDI track, at the bottom of the window (see "Effects"). A double click on a control sets the default value. |
 | Sample zone (sampler)   | Drop an audio file on it, or click it to load a sample. The root note (default C4) plays the sample at the original speed. |
 | MIDI… (transport bar)   | The MIDI window: input and output ports, MIDI clock, computer keyboard, MIDI learn connections. |
-| Right-click on a control (device panel) | "MIDI learn": then move a controller. "Remove MIDI connection" removes it. A connected control shows `CC <number>`. |
+| Right-click on a control (device panel) | "MIDI learn": then move a controller, or press a button for a switch or a list. "Remove MIDI connection" removes it. A connected control shows `CC <number>` or a dot. |
 | Right-click on a fader, a pan control, a send, M or S | MIDI learn for the volume, pan, send level, mute or solo. |
 
 ### Control surfaces
@@ -6730,7 +6752,7 @@ The algorithm sets which operators are modulators and which are carriers.
     output level of each operator: an operator with an output above 0 is a
     carrier.
   - Drag a cell up or down to change its level. A double-click sets 0 or
-    100 %, a right-click sets 0.
+    100 %. A right-click gives "Set to 0 %" and MIDI learn.
   - "Edit as matrix" copies the algorithm and its feedback into the matrix
     and switches to "Matrix". The sound stays the same.
 - **Operator waves.** "Op N wave" is the sine or a built-in wavetable

@@ -44,7 +44,6 @@ mod control_menu;
 mod effect;
 mod envelope;
 mod knobs;
-mod learn;
 mod map_modes;
 mod sections;
 mod step_text;

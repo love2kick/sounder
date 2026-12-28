@@ -40,7 +40,7 @@ impl Controller {
         }
         let label = match owner {
             Owner::Device(id) => self.project.device(id)?.kind.label(),
-            // A chain instrument with an ID is a plugin or a Sounder Patch.
+            // Only a plugin or a Sounder Patch in a chain has presets.
             Owner::Chain(id) => self.project.chain_patch(id)?.kind.label(),
             Owner::Instrument(track) => {
                 let kind = self.project.track(track)?.instrument.as_ref()?.kind;

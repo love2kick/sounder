@@ -170,6 +170,9 @@ impl Panel<'_> {
             actions.extend(self.reset("Reset split", &[index]));
         }
         actions.extend(line.hz.map(|hz| self.parts.set(index, hz)));
+        (self.parts).learn_menu(&line.response, &[index], actions, |ui, actions| {
+            self.menu(ui, n, actions);
+        });
         let text = format!("{} {}", info.name, info.format(hz));
         if line.hot {
             picture::tag(ui, axes.rect, line.grip, text.clone());
@@ -238,7 +241,9 @@ impl Panel<'_> {
             };
             actions.push(self.parts.set(index, db));
         }
-        response.context_menu(|ui| self.menu(ui, band, actions));
+        (self.parts).learn_menu(response, &[index, ratio], actions, |ui, actions| {
+            self.menu(ui, band, actions);
+        });
         let info = &self.parts.infos[index];
         let value = format!(
             "{} {} · ratio {}",

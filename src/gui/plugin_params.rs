@@ -125,17 +125,14 @@ fn param_row(
         let slider = ui.add(Slider::new(&mut position, 0.0..=1.0).show_value(false));
         let turned = super::params::turned(ui, &slider, slider.id, info, value);
         // The slider of egui takes drags only.
-        slider
+        let menu = slider
             .interact(egui::Sense::click())
-            .hint("Right-click for automation")
-            .context_menu(|ui| {
-                let control = match owner {
-                    Owner::Device(id) => Some(LearnTarget::Device(id, index)),
-                    Owner::Instrument(track) => Some(LearnTarget::Instrument(track, index)),
-                    Owner::Chain(_) => None,
-                };
-                super::automation_chooser::menu_item(ui, controller, control, actions);
-            });
+            .hint("Right-click for automation and MIDI learn");
+        let target = match owner {
+            Owner::Device(id) | Owner::Chain(id) => LearnTarget::Device(id, index),
+            Owner::Instrument(track) => LearnTarget::Instrument(track, index),
+        };
+        super::track_controls::learn_menu(&menu, controller, target, actions);
         let dragged = slider.changed().then(|| info.from_normalized(position));
         if let Some(value) = turned.or(dragged) {
             actions.push(match owner {

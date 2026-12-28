@@ -243,7 +243,8 @@ impl Panel<'_> {
         if !is_cut {
             self.turn_feedback(ui, &shown.response, actions);
         }
-        shown.response.context_menu(|ui| self.menu(ui, actions));
+        let menu = |ui: &mut Ui, actions: &mut Vec<Action>| self.menu(ui, actions);
+        (self.parts).learn_menu(&shown.response, &[spot.index], actions, menu);
         shown
     }
 

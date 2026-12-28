@@ -28,7 +28,7 @@ use super::info::Hint;
 use super::panel_window::DevicePanel;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::theme::Palette;
-use super::{knob_link, label_font, label_mono, panel_window, small_mono};
+use super::{knob_link, label_font, label_mono, learn, panel_window, small_mono};
 use crate::controller::Controller;
 use crate::controller::eq::START_POINTS;
 
@@ -444,6 +444,8 @@ impl Panel<'_> {
             self.drag(ui, axes, &response, (n, at), actions);
         }
         response.context_menu(|ui| self.point_menu(ui, n, actions));
+        let targets = (self.moves(n)).map(|index| LearnTarget::Device(self.id(), index));
+        learn::mark(&response, self.controller, &targets);
 
         let hot = response.hovered() || response.dragged();
         let look = Grip {
@@ -460,6 +462,17 @@ impl Panel<'_> {
             .on_hover_and_drag_cursor(CursorIcon::Move)
             .hint_with(|| self.handle_hint(n));
         (grip, hot)
+    }
+
+    /// Give the two parameters that a drag of point `n` changes.
+    fn moves(&self, n: usize) -> [usize; 2] {
+        let place = POINT[n];
+        let level = if self.kind(n).has_gain() {
+            place.gain
+        } else {
+            place.q
+        };
+        [place.freq, level]
     }
 
     /// Move point `n`, whose handle is at `at`, with the drag of `response`.
@@ -528,6 +541,12 @@ impl Panel<'_> {
 
     /// Show the menu of a point: the types, on or off, and remove.
     fn point_menu(&self, ui: &mut Ui, n: usize, actions: &mut Vec<Action>) {
+        let parts = self.moves(n).map(|index| {
+            let target = LearnTarget::Device(self.id(), index);
+            (self.infos[index].name, target)
+        });
+        learn::part_items(ui, self.controller, &parts, actions);
+        ui.separator();
         let current = self.kind(n);
         for kind in PointType::ALL {
             let text = match kind.name().split_once("cut ") {
@@ -632,13 +651,23 @@ impl Panel<'_> {
             ] {
                 knobs.control_labeled(ui, index, label, actions);
             }
-            ui.vertical(|ui| self.buttons(ui, n, actions));
+            let attach = |ui: &Ui, button: &Response, actions: &mut Vec<Action>| {
+                knobs.attach(ui, button, place.state, actions)
+            };
+            ui.vertical(|ui| self.buttons(ui, n, &attach, actions));
             knobs.control_labeled(ui, eq::OUTPUT, "Output", actions);
         });
     }
 
-    /// Show the buttons of the selected point, one above the other.
-    fn buttons(&self, ui: &mut Ui, n: usize, actions: &mut Vec<Action>) {
+    /// Show the buttons of the selected point, one above the other. `attach` gives the switch of
+    /// the point the parts of a control (see [`Knobs::attach`]).
+    fn buttons(
+        &self,
+        ui: &mut Ui,
+        n: usize,
+        attach: &dyn Fn(&Ui, &Response, &mut Vec<Action>) -> bool,
+        actions: &mut Vec<Action>,
+    ) {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.spacing_mut().interact_size.y = BUTTON.y;
         ui.spacing_mut().button_padding = vec2(4.0, 1.0);
@@ -650,7 +679,10 @@ impl Panel<'_> {
             _ => ("Add", "Add the point (Enter)"),
         };
         let button = Button::new(text).selected(state == eq::STATE_ON);
-        if ui.add_sized(BUTTON, button).hint(hint).clicked() {
+        let switch = ui.add_sized(BUTTON, button).hint(hint);
+        // A place without a point has no state for a controller.
+        let is_click = !exists || attach(ui, &switch, actions);
+        if is_click && switch.clicked() {
             actions.push(self.toggle(n));
         }
         ui.add_enabled_ui(exists, |ui| {

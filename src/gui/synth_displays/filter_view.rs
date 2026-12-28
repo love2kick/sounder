@@ -1,6 +1,6 @@
 //! The filter display: the curve with its handle, the moved curve and the spectrum behind them.
 
-use eframe::egui::{self, Id, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Id, Rect, Response, Sense, Ui, pos2, vec2};
 use sounder_ui::graphs::{self, FrequencyAxes};
 
 use crate::gui::info::Hint;
@@ -27,8 +27,8 @@ pub struct FilterView<'a> {
 }
 
 /// Show the filter display in `size` with a handle at the cutoff `cutoff`
-/// (Hz) and the resonance `resonance` (0 to 1). Give the new cutoff and
-/// resonance while the user drags the handle.
+/// (Hz) and the resonance `resonance` (0 to 1). Give the response of the handle, and the new
+/// cutoff and resonance while the user drags it.
 pub fn filter(
     ui: &mut Ui,
     id: Id,
@@ -36,7 +36,7 @@ pub fn filter(
     view: &FilterView<'_>,
     cutoff: f32,
     resonance: f32,
-) -> Option<(f32, f32)> {
+) -> (Response, Option<(f32, f32)>) {
     let plot = graphs::FrequencyPlot {
         spectrum: view.spectrum,
         ..graphs::FrequencyPlot::new(size, FILTER_RANGE)
@@ -55,10 +55,13 @@ pub fn filter(
     let active = handle.hovered() || handle.dragged();
     ui.painter()
         .circle_filled(center, 5.0, graphs::handle_color(ui, active));
-    let pointer = handle.interact_pointer_pos().filter(|_| handle.dragged())?;
-    let fraction = (rect.bottom() - pointer.y) / rect.height();
-    let value = ((fraction - low) / (high - low)).clamp(0.0, 1.0);
-    Some((axes.hz(pointer.x), value))
+    let pointer = handle.interact_pointer_pos().filter(|_| handle.dragged());
+    let moved = pointer.map(|pointer| {
+        let fraction = (rect.bottom() - pointer.y) / rect.height();
+        let value = ((fraction - low) / (high - low)).clamp(0.0, 1.0);
+        (axes.hz(pointer.x), value)
+    });
+    (handle, moved)
 }
 
 /// Paint the thin line of the moved filter curve `curve` on `axes`.

@@ -318,10 +318,15 @@ impl Controller {
             {
                 let live = track.and_then(|t| t.chain_patch(id));
                 let patch = live.or_else(|| original?.chain_patch(id));
-                let name = self.chain_patch_label(id);
+                let name = self.chain_instrument_label(id);
                 let name = name.or_else(|| patch.map(ChainInstrument::name));
                 let names = own_names(None, patch.and_then(|p| p.patch.as_deref()));
                 (name.unwrap_or_default(), names(index), index)
+            }
+            AutomationTarget::Device(id, index) if self.chain_instrument_block(id).is_some() => {
+                let info = self.device_param_list(id).and_then(|all| all.get(index));
+                let name = info.map(|info| Cow::from(info.name));
+                (self.device_label(id), name, index)
             }
             AutomationTarget::Device(id, index) => {
                 let live = self.project.device(id);
@@ -429,6 +434,11 @@ impl Controller {
         let (channel, target) = self.learn_parameter(control)?;
         if self.target_info(channel, target).is_some() {
             return Some(Ok((channel, target)));
+        }
+        if let AutomationTarget::Device(id, _) = target
+            && let Some(reason) = self.chain_instrument_block(id)
+        {
+            return Some(Err(reason));
         }
         let latency = match target {
             AutomationTarget::Device(id, index) => self

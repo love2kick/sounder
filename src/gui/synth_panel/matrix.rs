@@ -1,6 +1,6 @@
 //! The matrix of the synth: its page, the actions of its slots and its items in the menu of a knob.
 
-use eframe::egui::{self, Button, ComboBox, RichText, ScrollArea, Ui};
+use eframe::egui::{self, Button, ComboBox, RichText, ScrollArea, Sense, Ui};
 use sounder_dsp::synth2 as s2;
 use sounder_engine::TrackId;
 use sounder_ui::cell;
@@ -128,11 +128,10 @@ where
         let track = self.track;
         let on_index = s2::SLOT_ON1 + slot;
         let mut on = self.values.get(on_index).is_none_or(|v| *v > 0.5);
-        if ui
+        let switch = ui
             .checkbox(&mut on, "")
-            .hint("Turn the slot off to hear the sound without it. The slot keeps its settings.")
-            .changed()
-        {
+            .hint("Turn the slot off to hear the sound without it. The slot keeps its settings.");
+        if self.knobs.attach(ui, &switch, on_index, actions) && switch.changed() {
             let value = if on { 1.0 } else { 0.0 };
             actions.push(InstrumentAction::Param(track, on_index, value).into());
         }
@@ -157,7 +156,7 @@ where
     ) {
         let track = self.track;
         let current = self.values[index] as usize;
-        ComboBox::from_id_salt(("synth2 slot", track.0, index))
+        let menu = ComboBox::from_id_salt(("synth2 slot", track.0, index))
             .width(width)
             .selected_text(names.get(current).copied().unwrap_or("Off"))
             .show_ui(ui, |ui| {
@@ -167,6 +166,7 @@ where
                     }
                 }
             });
+        self.knobs.attach(ui, &menu.response, index, actions);
     }
 
     /// Show the slider of the amount of a slot, parameter `index`.
@@ -179,7 +179,9 @@ where
             if slider.changed() {
                 actions.push(InstrumentAction::Param(self.track, index, value).into());
             }
-            if slider.double_clicked() {
+            // The slider of egui takes drags only.
+            let clicks = slider.interact(Sense::click());
+            if self.knobs.attach(ui, &clicks, index, actions) && clicks.double_clicked() {
                 actions.push(InstrumentAction::Param(self.track, index, 0.0).into());
             }
         });

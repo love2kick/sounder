@@ -1,15 +1,15 @@
-//! A Sounder Patch as the instrument of a rack chain.
+//! The instruments of the rack chains, and a Sounder Patch as one of them.
 //!
-//! The patch has a device ID (see `sounder_model::chain_patch`). So the edits
-//! of a patch, the knob values, the automation, the modulators and the MIDI
-//! learn use the functions of the devices with this ID. This module has what
-//! the devices do not have: the samples of the patch, in the samples of the
-//! rack, and the parameter list and the names for a chain patch.
+//! A chain instrument has a device ID (see `sounder_model::chain_patch`). So the
+//! knob values and the MIDI learn use the functions of the devices with this ID, for
+//! a patch also the edits, the automation and the modulators. This module has what
+//! the devices do not have: the parameter list and the names of a chain instrument,
+//! and the samples of a patch, in the samples of the rack.
 
 use std::path::{Path, PathBuf};
 
 use sounder_dsp::ParamInfo;
-use sounder_engine::{ChannelTarget, Command, DeviceId, TrackId, instrument_params, model_params};
+use sounder_engine::{Command, DeviceId, TrackId, instrument_params, model_params, plugin_params};
 use sounder_model::{
     AutomationTarget, ChainInstrument, ClipId, InstrumentKind, Project, RackOwner, SamplerSample,
     TimelineContent,
@@ -45,24 +45,31 @@ fn mark_slots(graph: &Graph, slots: &mut [bool; SAMPLES]) {
     }
 }
 
-/// Write `value` to knob `index` of the chain patch `id` in `project`. Give
-/// the clamped value, or `None` if no chain has the patch.
-pub(super) fn store_chain_patch_param(
+/// Give the parameters of a chain instrument.
+fn chain_params(instrument: &ChainInstrument) -> &'static [ParamInfo] {
+    match &instrument.plugin {
+        Some(plugin) => plugin_params(plugin),
+        None => instrument_params(instrument.kind),
+    }
+}
+
+/// Write `value` to parameter `index` of the chain instrument `id` in `project`. Give
+/// the clamped value, or `None` if no chain has the instrument.
+pub(super) fn store_chain_param(
     project: &mut Project,
     id: DeviceId,
     index: usize,
     value: f32,
 ) -> Option<Result<f32, String>> {
-    let instrument = project.chain_patch_mut(id)?;
-    let all = instrument_params(instrument.kind);
+    let instrument = project.chain_instrument_mut(id)?;
+    let all = chain_params(instrument);
     let Some(info) = all.get(index) else {
-        return Some(Err(format!(
-            "The Sounder Patch has no parameter {}.",
-            index + 1
-        )));
+        let (name, number) = (instrument.name(), index + 1);
+        return Some(Err(format!("The {name} has no parameter {number}.")));
     };
     let value = info.clamp(value);
-    store_value(&mut instrument.params, Some(all), index, value);
+    let all = instrument.plugin.is_none().then_some(all);
+    store_value(&mut instrument.params, all, index, value);
     Some(Ok(value))
 }
 
@@ -88,66 +95,77 @@ pub(super) fn drop_chain_samples(project: &mut Project, track: TrackId, gone: &C
 }
 
 impl Controller {
-    /// Give an error if no device and no Sounder Patch in a chain has the ID `id`.
+    /// Give an error if no device and no chain instrument has the ID `id`.
     pub(super) fn check_device(&self, id: DeviceId) -> Result<(), String> {
-        if self.project.device(id).is_some() || self.project.chain_patch(id).is_some() {
+        if self.project.device(id).is_some() || self.project.chain_instrument(id).is_some() {
             return Ok(());
         }
         Err(format!("Device {id} is gone. Select another device."))
     }
 
-    /// Give the parameters of the device `id`, or of the Sounder Patch `id` in
-    /// a chain. `None` if there is none.
+    /// Give the parameters of the device `id`, or of the chain instrument `id`.
+    /// `None` if there is none.
     pub fn device_param_list(&self, id: DeviceId) -> Option<&'static [ParamInfo]> {
-        if let Some(patch) = self.project.chain_patch(id) {
-            return Some(instrument_params(patch.kind));
+        if let Some(instrument) = self.project.chain_instrument(id) {
+            return Some(chain_params(instrument));
         }
         self.project.device(id).map(model_params)
     }
 
-    /// Change a knob of the chain patch `id` without an undo step. The engine
+    /// Change a parameter of the chain instrument `id` without an undo step. The engine
     /// gets the value with a command: no new render graph. `None` if no chain
-    /// has the patch.
-    pub(super) fn apply_chain_patch_param(
+    /// has the instrument.
+    pub(super) fn apply_chain_param(
         &mut self,
         id: DeviceId,
         index: usize,
         value: f32,
     ) -> Option<Result<f32, String>> {
-        let value = match store_chain_patch_param(&mut self.project, id, index, value)? {
+        let value = match store_chain_param(&mut self.project, id, index, value)? {
             Ok(value) => value,
             Err(text) => return Some(Err(text)),
         };
+        if self.plugin_ref(Owner::Chain(id)).is_some() {
+            self.plugins.sync_param(Owner::Chain(id), index, value);
+        }
         self.send(Command::SetDeviceParam(id, index, value));
-        if let Some(track) = self.project.chain_patch_track(id) {
-            let target = AutomationTarget::Device(id, index);
-            self.touch_parameter(ChannelTarget::Track(track), target, value);
+        if let Some(channel) = self.project.device_channel(id) {
+            self.touch_parameter(channel, AutomationTarget::Device(id, index), value);
         }
         Some(Ok(value))
     }
 
-    /// Give the parameter values of the device `id`, or of the Sounder Patch
-    /// `id` in a chain. `None` if there is none.
+    /// Give the parameter values of the device `id`, or of the chain instrument `id`.
+    /// `None` if there is none.
     pub fn device_param_values(&self, id: DeviceId) -> Option<&[f32]> {
-        if let Some(patch) = self.project.chain_patch(id) {
-            return Some(&patch.params);
+        if let Some(instrument) = self.project.chain_instrument(id) {
+            return Some(&instrument.params);
         }
         self.project.device(id).map(|d| d.params.as_slice())
     }
 
-    /// Give the name of the chain patch `id` for people, with the name of its
-    /// chain: `Sounder Patch (Chain 2)`. `None` if no chain has the patch.
-    pub fn chain_patch_label(&self, id: DeviceId) -> Option<String> {
-        let name = self.project.chain_patch(id)?.name();
-        Some(format!("{name} ({})", self.chain_patch_chain(id)?))
+    /// Give the name of the chain instrument `id` for people, with the name of its
+    /// chain: `Sounder Patch (Chain 2)`. `None` if no chain has the instrument.
+    pub fn chain_instrument_label(&self, id: DeviceId) -> Option<String> {
+        let name = self.project.chain_instrument(id)?.name();
+        Some(format!("{name} ({})", self.instrument_chain_name(id)?))
     }
 
-    /// Give the name of the rack chain with the chain patch `id`, or `None`.
-    pub fn chain_patch_chain(&self, id: DeviceId) -> Option<&str> {
-        self.project.chain_patch(id)?;
+    /// Give the name of the rack chain with the chain instrument `id`, or `None`.
+    pub fn instrument_chain_name(&self, id: DeviceId) -> Option<&str> {
         let (track, chain) = self.project.chain_instrument_place(id)?;
         let rack = self.project.rack(RackOwner::Instrument(track))?;
         Some(&rack.chains.get(chain)?.name)
+    }
+
+    /// Tell why a lane cannot move the parameters of the device `id`, if it is the
+    /// instrument of a rack chain and not a Sounder Patch.
+    pub(super) fn chain_instrument_block(&self, id: DeviceId) -> Option<&'static str> {
+        let instrument = self.project.chain_instrument(id)?;
+        (!instrument.is_patch()).then_some(
+            "The automation and the modulators of the track do not reach an instrument in a \
+             rack chain. Map the knob to a macro of the rack, then use the macro.",
+        )
     }
 
     /// Give the owner of the presets and of the A/B compare of a Sounder Patch.

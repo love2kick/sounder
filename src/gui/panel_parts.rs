@@ -11,6 +11,7 @@ use sounder_ui::wheel;
 
 use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
+use super::learn;
 use super::panel_window;
 use super::params::{Knobs, MacroSource, ParamTarget, Reasons};
 use super::picture::{self, Shown, Spot};
@@ -360,8 +361,31 @@ impl<'a> Parts<'a> {
         if shown.response.double_clicked() {
             actions.extend(self.reset(self.reset_label, resets));
         }
-        shown.response.context_menu(|ui| menu(ui, actions));
+        let own = [spot.index];
+        let moves = if resets.is_empty() { &own } else { resets };
+        self.learn_menu(&shown.response, moves, actions, menu);
         shown
+    }
+
+    /// Give a handle its right-click menu: MIDI learn of the parameters `moves` that it changes,
+    /// then the items of `menu`. Show its mark.
+    pub fn learn_menu(
+        &self,
+        response: &Response,
+        moves: &[usize],
+        actions: &mut Vec<Action>,
+        menu: impl FnOnce(&mut Ui, &mut Vec<Action>),
+    ) {
+        let target = |index: &usize| LearnTarget::Device(self.id, *index);
+        let targets: Vec<LearnTarget> = moves.iter().map(target).collect();
+        learn::mark(response, self.controller, &targets);
+        response.context_menu(|ui| {
+            let names = moves.iter().map(|index| self.infos[*index].name);
+            let parts: Vec<_> = names.zip(targets).collect();
+            learn::part_items(ui, self.controller, &parts, actions);
+            ui.separator();
+            menu(ui, actions);
+        });
     }
 
     /// Show the value and the hint of a handle under the pointer.

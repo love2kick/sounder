@@ -13,12 +13,15 @@
 //!   change: the button "Edit as matrix" copies the algorithm into the
 //!   matrix and switches the routing to it.
 
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use sounder_engine::TrackId;
 use sounder_fm6::algorithms::{ALGORITHMS, OPERATORS, Routing, feedback_amount};
 use sounder_fm6::{index, matrix_values};
 
 use super::actions::{Action, InstrumentAction};
+use super::learn;
+use super::synth_view::SynthView;
+use crate::controller::LearnTarget;
 use crate::gui::info::Hint;
 
 /// The size of a matrix cell in points.
@@ -63,10 +66,11 @@ fn shown(value: &dyn Fn(usize) -> f32) -> Shown {
     }
 }
 
-/// Show the routing page of the FM6 of `track` with the values of `value`:
-/// the graph and the matrix side by side.
-pub fn show(ui: &mut Ui, track: TrackId, value: &dyn Fn(usize) -> f32, actions: &mut Vec<Action>) {
-    let shown = shown(value);
+/// Show the routing page of the FM6 `synth`: the graph and the matrix side by side.
+pub fn show(ui: &mut Ui, synth: &SynthView<'_>, actions: &mut Vec<Action>) {
+    let track = synth.track;
+    let value = |index: usize| synth.value(index);
+    let shown = shown(&value);
     ui.horizontal_top(|ui| {
         graph(ui, track, &shown);
         ui.vertical(|ui| {
@@ -79,7 +83,7 @@ pub fn show(ui: &mut Ui, track: TrackId, value: &dyn Fn(usize) -> f32, actions: 
                 let changes = matrix_values(value(index::ALGORITHM), value(index::FEEDBACK));
                 actions.push(InstrumentAction::Params(track, changes).into());
             }
-            matrix(ui, track, &shown, actions);
+            matrix(ui, synth, &shown, actions);
         });
     });
 }
@@ -249,7 +253,8 @@ fn feedback_loop(painter: &egui::Painter, at: Pos2, stroke: Stroke) {
 }
 
 /// Draw the matrix and change the cells with the mouse.
-fn matrix(ui: &mut Ui, track: TrackId, shown: &Shown, actions: &mut Vec<Action>) {
+fn matrix(ui: &mut Ui, synth: &SynthView<'_>, shown: &Shown, actions: &mut Vec<Action>) {
+    let track = synth.track;
     let columns = OPERATORS + 2;
     let size = vec2(columns as f32 * CELL, (OPERATORS + 1) as f32 * CELL);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -314,8 +319,6 @@ fn matrix(ui: &mut Ui, track: TrackId, shown: &Shown, actions: &mut Vec<Action>)
             let response = response.hint(cell_hint(column, to));
             let new = if response.double_clicked() {
                 Some(if value > 0.0 { 0.0 } else { 1.0 })
-            } else if response.secondary_clicked() {
-                Some(0.0)
             } else if response.dragged() {
                 let delta = -response.drag_delta().y / CELL * DRAG_STEP;
                 (delta != 0.0).then(|| (value + delta).clamp(0.0, 1.0))
@@ -325,13 +328,29 @@ fn matrix(ui: &mut Ui, track: TrackId, shown: &Shown, actions: &mut Vec<Action>)
             if let Some(new) = new {
                 actions.push(InstrumentAction::Param(track, param, new).into());
             }
+            cell_menu(synth, &response, param, actions);
         }
     }
 }
 
+/// Give a cell its right-click menu: the level 0 and MIDI learn.
+fn cell_menu(synth: &SynthView<'_>, response: &Response, param: usize, actions: &mut Vec<Action>) {
+    let target = LearnTarget::Instrument(synth.track, param);
+    learn::mark(response, synth.controller, &[target]);
+    response.context_menu(|ui| {
+        if ui.button("Set to 0 %").clicked() {
+            actions.push(InstrumentAction::Param(synth.track, param, 0.0).into());
+            ui.close();
+        }
+        ui.separator();
+        learn::midi_items(ui, synth.controller, ("", target), actions);
+    });
+}
+
 /// Give the hover text of the cell in `column` of the row of operator `to`.
 fn cell_hint(column: usize, to: usize) -> String {
-    let level = "Drag up or down: the level. Double-click: 0 or 100 %. Right-click: 0.";
+    let level =
+        "Drag up or down: the level. Double-click: 0 or 100 %. Right-click: 0 %, MIDI learn.";
     if column == OPERATORS {
         format!("The output level of operator {}. {level}", to + 1)
     } else if column == to {

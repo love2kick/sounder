@@ -1,6 +1,6 @@
 //! A Sounder Patch as the instrument of a rack chain.
 //!
-//! The chain instrument has a device ID, as a plugin in a chain has one. The
+//! The chain instrument has a device ID, as each instrument in a chain has one. The
 //! automation, the modulators, the MIDI learn and the window reach the patch
 //! by this ID. The knob values, the patch and the sample slots are in the
 //! [`ChainInstrument`]. The audio of the samples is in the samples of the

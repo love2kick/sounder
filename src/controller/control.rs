@@ -78,8 +78,8 @@ impl Controller {
     /// Use a press of the key `key` (an `egui` key name). Connect a waiting
     /// target, or act on the targets of the key.
     ///
-    /// A button target acts on each press. Another target switches between
-    /// its lowest and its highest value. A program button waits for the
+    /// A button target acts on each press. A switch or a choice gets its next value.
+    /// Another target switches between its lowest and its highest value. A program button waits for the
     /// window or for [`Self::run_program_presses`]. Gives `true` if the key
     /// has a mapping or made one: then the piano and the shortcuts do not get it.
     pub fn press_key(&mut self, key: &str) -> bool {
@@ -112,6 +112,10 @@ impl Controller {
             return false;
         }
         for target in acting(targets) {
+            if self.takes_press(target) {
+                self.press_value(target);
+                continue;
+            }
             let value = if target.is_button() {
                 KEY_ON
             } else {

@@ -16,7 +16,7 @@ use sounder_model::{
     AutomationTarget, InstrumentModel, MidiMapping, MidiSource, ProgramButton, SamplerSample,
 };
 
-use super::learn_input::Buttons;
+use super::learn_input::{Buttons, SlowValues};
 use super::undo::Step;
 use super::{Controller, NoticeKind, file_name};
 use crate::importer::ImportKind;
@@ -36,6 +36,8 @@ pub(super) struct Learn {
     pub map: Vec<(MidiSource, LearnTarget)>,
     /// The state of the buttons of the MIDI devices.
     pub buttons: Buttons,
+    /// The controller values that wait for a slow parameter.
+    pub slow: SlowValues,
     /// The presses of program buttons that nobody ran yet.
     pub presses: Vec<ProgramButton>,
     /// The target that waits for a computer key.
@@ -83,8 +85,8 @@ pub fn default_instrument(kind: InstrumentKind) -> InstrumentModel {
     }
 }
 
-/// Give the default instrument of a chain of an instrument rack. A Sounder
-/// Patch needs an ID from the project too.
+/// Give the default instrument of a chain of an instrument rack. It needs an ID
+/// from the project too.
 pub fn default_chain_instrument(kind: InstrumentKind) -> sounder_model::ChainInstrument {
     sounder_model::ChainInstrument {
         kind,
@@ -118,11 +120,6 @@ pub fn midi_inputs() -> Result<Vec<MidiPort>, String> {
 /// Gives a message if the system has no MIDI support.
 pub fn midi_outputs() -> Result<Vec<MidiPort>, String> {
     midi_ports::output_ports().map_err(|e| e.to_string())
-}
-
-/// Give the value of a parameter for a MIDI controller value from 0 to 127.
-fn learned_value(info: &ParamInfo, value: u8) -> f32 {
-    info.from_normalized(f32::from(value) / 127.0)
 }
 
 /// Give the volume (linear gain) for a MIDI controller value from 0 to 127.
@@ -534,6 +531,7 @@ impl Controller {
     pub(super) fn set_midi_map(&mut self, map: &[MidiMapping]) {
         self.learn.waiting = None;
         self.learn.buttons.clear();
+        self.learn.slow.clear();
         self.learn.map.retain(|(_, target)| target.is_program());
         let map = map.iter().filter(|m| !m.target.is_program());
         self.learn.map.extend(map.map(|m| (m.source, m.target)));
@@ -562,29 +560,8 @@ impl Controller {
             LearnTarget::Solo(channel) => {
                 self.set_channel(channel, ChannelParam::Solo(value >= 64))
             }
-            LearnTarget::Instrument(track, index) => {
-                let info = self
-                    .project
-                    .track(track)
-                    .and_then(|t| t.instrument.as_ref())
-                    .and_then(|i| instrument_model_params(i).get(index));
-                match info {
-                    Some(info) => self
-                        .set_instrument_param(track, index, learned_value(info, value))
-                        .map(|_| ()),
-                    None => Err(format!("The {} does not exist.", self.control_name(target))),
-                }
-            }
-            LearnTarget::Device(device, index) => {
-                let info = self
-                    .device_param_list(device)
-                    .and_then(|params| params.get(index));
-                match info {
-                    Some(info) => self
-                        .set_device_param(device, index, learned_value(info, value))
-                        .map(|_| ()),
-                    None => Err(format!("The {} does not exist.", self.control_name(target))),
-                }
+            LearnTarget::Instrument(..) | LearnTarget::Device(..) => {
+                self.learn_value(target, value)
             }
             LearnTarget::LaunchScene(scene) => self.launch_scene_with_velocity(scene, value),
             LearnTarget::LaunchSelectedScene => {
@@ -751,15 +728,6 @@ mod tests {
         assert_eq!(learned_volume(0), 0.0);
         assert!((learned_volume(127) - db_to_gain(6.0)).abs() < 1e-4);
         assert!(learned_volume(64) < 1.0);
-    }
-
-    #[test]
-    fn learned_value_uses_parameter_scale() {
-        let cutoff = &sounder_dsp::synth::PARAMS[sounder_dsp::synth::CUTOFF];
-        assert_eq!(learned_value(cutoff, 0), cutoff.min);
-        assert_eq!(learned_value(cutoff, 127), cutoff.max);
-        let wave = &sounder_dsp::synth::PARAMS[sounder_dsp::synth::WAVEFORM];
-        assert_eq!(learned_value(wave, 127), 3.0);
     }
 
     #[test]

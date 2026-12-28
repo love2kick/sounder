@@ -78,7 +78,8 @@ impl Panel<'_> {
         if line.response.double_clicked() {
             actions.extend(parts.reset("Reset value", &[RATE]));
         }
-        line.response.context_menu(|ui| self.menu(ui, actions));
+        let menu = |ui: &mut Ui, actions: &mut Vec<Action>| self.menu(ui, actions);
+        parts.learn_menu(&line.response, &[RATE], actions, menu);
         let text = format!("Rate {}", parts.text(RATE));
         if line.hot {
             picture::tag(ui, axes.rect, line.grip, text.clone());

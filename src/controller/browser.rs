@@ -257,8 +257,7 @@ impl Controller {
         (self.preset_id(owner).as_deref() == Some(device)).then_some(owner)
     }
 
-    /// Give the ID of the plugin or the Sounder Patch in chain `chain` of the
-    /// instrument rack of `track`. Another chain instrument has no ID.
+    /// Give the ID of the instrument in chain `chain` of the instrument rack of `track`.
     fn chain_owner(&self, track: TrackId, chain: usize) -> Option<DeviceId> {
         let rack = self.project.rack(RackOwner::Instrument(track))?;
         rack.chains.get(chain)?.instrument.as_ref()?.id

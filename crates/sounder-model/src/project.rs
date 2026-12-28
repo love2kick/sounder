@@ -182,7 +182,21 @@ impl Project {
             ..Self::new()
         };
         project.count_ids();
+        project.name_all_chain_instruments();
         project
+    }
+
+    /// Give an ID to each chain instrument without one: before MIDI learn for them, only plugins
+    /// and patches had an ID.
+    fn name_all_chain_instruments(&mut self) {
+        let mut tracks = std::mem::take(&mut self.tracks);
+        let mut frozen = std::mem::take(&mut self.frozen);
+        let instruments = tracks.iter_mut().chain(&mut frozen);
+        for instrument in instruments.filter_map(|track| track.instrument.as_mut()) {
+            self.name_chain_instruments(instrument);
+        }
+        self.tracks = tracks;
+        self.frozen = frozen;
     }
 
     /// Set the next IDs after the highest IDs of the tracks, the return tracks, the
@@ -204,7 +218,7 @@ impl Project {
         {
             all_device_ids(list, &mut ids);
         }
-        // A plugin instrument in an instrument rack chain has an ID from the same counter.
+        // An instrument in an instrument rack chain has an ID from the same counter.
         ids.extend(
             tracks()
                 .filter_map(|t| t.instrument.as_ref()?.rack.as_ref())

@@ -6,9 +6,7 @@
 use sounder_dsp::rack::MACROS;
 use std::path::PathBuf;
 
-use sounder_engine::{
-    DeviceId, DeviceKind, instrument_model_params, instrument_params, model_params,
-};
+use sounder_engine::{DeviceId, DeviceKind, instrument_params, model_params};
 use sounder_model::{
     ChainInstrument, ChainRef, DeviceModel, InstrumentKind, MacroMap, MacroTarget, Project,
     RackChain, RackOwner, TrackId, Zone,
@@ -147,7 +145,9 @@ impl Controller {
         self.checkpoint("Add chain", None);
         let mut chain = RackChain::new(format!("Chain {}", count + 1));
         if matches!(owner, RackOwner::Instrument(_)) {
-            chain.instrument = Some(default_chain_instrument(InstrumentKind::Synth2));
+            let mut instrument = default_chain_instrument(InstrumentKind::Synth2);
+            instrument.id = Some(self.project.new_device_id());
+            chain.instrument = Some(instrument);
         }
         let rack = self
             .project
@@ -243,8 +243,8 @@ impl Controller {
             );
         }
         let mut instrument = kind.map(default_chain_instrument);
-        if let Some(patch) = instrument.as_mut().filter(|i| i.is_patch()) {
-            patch.id = Some(self.project.new_device_id());
+        if let Some(instrument) = &mut instrument {
+            instrument.id = Some(self.project.new_device_id());
         }
         self.put_chain_instrument(track, index, instrument)
     }
@@ -406,27 +406,22 @@ impl Controller {
             .and_then(|r| r.chains.get(chain))
             .and_then(|c| c.instrument.as_ref())
             .ok_or("The chain has no instrument.")?;
-        if let Some(id) = instrument.id.filter(|_| instrument.is_patch()) {
-            // The engine finds a patch by its ID: no new render graph.
+        let id = instrument.id.ok_or("The chain has no instrument.")?;
+        if instrument.is_patch() {
             return self.set_device_param(id, index, value);
         }
-        let plugin = instrument.id.filter(|_| instrument.plugin.is_some());
-        let info = instrument_model_params(&instrument.model())
-            .get(index)
-            .ok_or_else(|| format!("Parameter {} is gone. Select another parameter.", index + 1))?;
-        let value = info.clamp(value);
-        if let Some(id) = plugin {
-            self.plugins
-                .sync_param(sounder_plugin::Owner::Chain(id), index, value);
+        let count = self.device_param_list(id).map_or(0, <[_]>::len);
+        if index >= count {
+            let number = index + 1;
+            return Err(format!(
+                "Parameter {number} is gone. Select another parameter."
+            ));
         }
         self.checkpoint(
             "Chain instrument parameter",
             Some(&format!("chain instrument {track} {chain} {index}")),
         );
-        set_chain_param(&mut self.project, owner, chain, index, value);
-        // The chain instrument has no command: a new graph moves the voices.
-        self.rebuild_graph();
-        Ok(value)
+        self.apply_device_param(id, index, value)
     }
 
     /// Connect macro `index` of a rack to a parameter, over the full range of the parameter.

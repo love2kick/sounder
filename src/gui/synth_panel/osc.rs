@@ -138,18 +138,21 @@ where
         let live = synth_displays::live_cycle(self.controller, self.track);
         let response = synth_displays::wave(ui, size, &samples, &live)
             .hint("One cycle of the wave with the warps, and the output of the synth behind it while it sounds. Drag left or right: the shape (the pulse width or the table position).");
-        self.drag_shape(osc, &response, size.x, actions);
+        self.drag_shape(ui, osc, &response, size.x, actions);
     }
 
-    /// Change the shape of oscillator `osc` with a horizontal drag on `response` of `width`.
+    /// Change the shape of oscillator `osc` with a horizontal drag on `response` of `width`, and
+    /// show its menu.
     fn drag_shape(
         &self,
+        ui: &Ui,
         osc: usize,
         response: &egui::Response,
         width: f32,
         actions: &mut Vec<Action>,
     ) {
         let shape = s2::osc_param(osc, s2::SHAPE);
+        self.picture_menu(ui, response, &[shape], actions);
         let delta = response.drag_delta().x / width;
         if response.dragged() && delta != 0.0 {
             let value = (self.values[shape] + delta).clamp(0.0, 1.0);
@@ -194,7 +197,7 @@ where
             small_font(ui.style()),
             ui.visuals().text_color(),
         );
-        self.drag_shape(osc, &response, COLUMN * 2.0, actions);
+        self.drag_shape(ui, osc, &response, COLUMN * 2.0, actions);
     }
 
     /// Give the cycles of oscillator `osc` over its shape without the warps, for the 3D view.

@@ -130,7 +130,9 @@ where
         );
         let id = Id::unique(("synth2 filter handle", self.track.0));
         let (hz, res) = (self.values[cutoff], self.values[resonance]);
-        if let Some((hz, res)) = synth_displays::filter(ui, id, size, &view, hz, res) {
+        let (handle, moved) = synth_displays::filter(ui, id, size, &view, hz, res);
+        self.picture_menu(ui, &handle, &[cutoff, resonance], actions);
+        if let Some((hz, res)) = moved {
             actions.push(Action::Instrument(InstrumentAction::Params(
                 self.track,
                 vec![(cutoff, hz), (resonance, res)],

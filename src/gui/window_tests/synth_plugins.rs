@@ -126,7 +126,7 @@ fn supernova_shows_the_shared_synth_pages() {
 }
 
 /// W-044: the routing page of FM6 copies the algorithm into the matrix, a
-/// drag changes an output level and a right-click clears a cell. The page of
+/// drag changes an output level and the right-click menu clears a cell. The page of
 /// operator 8 and the Wave page of Supernova show their knobs and the user
 /// table buttons.
 #[test]
@@ -161,6 +161,7 @@ fn the_fm6_matrix_and_the_supernova_wave_page_work() {
         &mut harness,
         ui_driver::click_events(cell(2, 1), PointerButton::Secondary, Modifiers::NONE, 1),
     );
+    click_exact(&mut harness, "Set to 0 %");
     frames(&mut harness, 2);
     assert_eq!(instrument_values(&harness, track)[index::fm(2, 1)], 0.0);
     let op8 = nearest_rect(&harness, "8", out);

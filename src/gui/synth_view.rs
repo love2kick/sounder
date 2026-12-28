@@ -1,10 +1,13 @@
 //! The synth that a panel shows, for its pictures: its parameters, their values and its notes.
 
+use eframe::egui::{Response, Ui};
 use sounder_dsp::ParamInfo;
 use sounder_engine::TrackId;
 
+use super::actions::Action;
+use super::learn;
 use super::synth_voices::Voices;
-use crate::controller::Controller;
+use crate::controller::{Controller, LearnTarget};
 
 /// The synth of a track with what its pictures read.
 #[derive(Clone, Copy)]
@@ -56,6 +59,23 @@ impl SynthView<'_> {
     /// Give the value text of parameter `index`.
     pub fn text(&self, index: usize) -> String {
         self.infos[index].format(self.value(index))
+    }
+
+    /// Give a picture or a handle that changes the parameters `indices` its right-click menu with
+    /// MIDI learn, and its mark.
+    pub fn learn_menu(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        indices: &[usize],
+        actions: &mut Vec<Action>,
+    ) {
+        let part = |index: &usize| {
+            let target = LearnTarget::Instrument(self.track, *index);
+            (self.infos[*index].name, target)
+        };
+        let parts: Vec<_> = indices.iter().map(part).collect();
+        learn::picture_menu(ui, response, self.controller, &parts, actions);
     }
 }
 

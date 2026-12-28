@@ -198,6 +198,7 @@ pub fn unison(
             painter.circle_filled(pos2(x, rect.bottom() - 5.0), 1.8, dot);
         }
     }
+    synth.learn_menu(ui, &response, &[p.detune, p.mix], actions);
     if let Some(pointer) = response
         .interact_pointer_pos()
         .filter(|_| response.clicked() || response.dragged())
@@ -441,6 +442,8 @@ fn part_strips(ui: &mut Ui, synth: &SynthView<'_>, actions: &mut Vec<Action>) {
                 .interact_pointer_pos()
                 .filter(|_| response.clicked() || response.dragged())
         };
+        synth.learn_menu(ui, &level_response, &[level], actions);
+        synth.learn_menu(ui, &pan_response, &[pan], actions);
         if let Some(at) = pointer(&level_response) {
             let position = ((level_rect.bottom() - at.y) / level_rect.height()).clamp(0.0, 1.0);
             actions.push(Action::Instrument(InstrumentAction::Params(

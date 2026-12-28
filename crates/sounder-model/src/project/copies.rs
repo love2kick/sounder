@@ -95,19 +95,18 @@ impl Project {
         Some(copy)
     }
 
-    /// Give new IDs to the plugins and the patches in the chains of `rack`: a
-    /// copy must not share an instance with the original. `new_ids` gets the
-    /// pairs (old, new).
+    /// Give new IDs to the instruments in the chains of `rack`: a copy must not
+    /// share an instance with the original. `new_ids` gets the pairs (old, new).
     pub(super) fn renumber_chain_instruments(
         &mut self,
         rack: &mut RackModel,
         new_ids: &mut Vec<(DeviceId, DeviceId)>,
     ) {
         for chain in &mut rack.chains {
-            if let Some(id) = chain.instrument.as_mut().and_then(|i| i.id.as_mut()) {
+            if let Some(instrument) = &mut chain.instrument {
                 let new = self.new_device_id();
-                new_ids.push((*id, new));
-                *id = new;
+                new_ids.extend(instrument.id.map(|old| (old, new)));
+                instrument.id = Some(new);
             }
         }
     }

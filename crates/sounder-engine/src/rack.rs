@@ -71,6 +71,8 @@ struct ChainNode {
     sample: usize,
     /// The parameter values of the instrument from the model.
     instrument_params: Vec<f32>,
+    /// The ID of the instrument.
+    id: Option<DeviceId>,
     /// The ID and the meter of a Sounder Patch, or `None` for another instrument.
     patch: Option<ChainPatch>,
     devices: DeviceChain,
@@ -415,10 +417,10 @@ impl Rack {
         })
     }
 
-    /// Change a parameter of a device in a chain, or of the Sounder Patch of a
+    /// Change a parameter of a device in a chain, or of the instrument of a
     /// chain. Give `false` if no chain has it.
     pub(crate) fn set_device_param(&mut self, id: DeviceId, index: usize, value: f32) -> bool {
-        if let Some(chain) = self.patch_chain_mut(id) {
+        if let Some(chain) = self.chains.iter_mut().find(|c| c.id == Some(id)) {
             chain.set_instrument_param(index, value, true);
             return true;
         }
@@ -625,6 +627,7 @@ fn chain_node(
             .instrument
             .as_ref()
             .map_or_else(Vec::new, |i| i.params.clone()),
+        id: chain.instrument.as_ref().and_then(|i| i.id),
         patch: chain.instrument.as_ref().and_then(ChainPatch::of),
         devices: DeviceChain::new(&chain.devices, sample_rate, plugins),
         keys: chain.keys,

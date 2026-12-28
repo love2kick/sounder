@@ -68,6 +68,7 @@ mod large_view;
 #[cfg(test)]
 mod layout_lint;
 mod layouts;
+mod learn;
 mod level_panel;
 mod lfo_panel;
 mod lfo_picture;

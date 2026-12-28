@@ -435,7 +435,7 @@ pub fn tab_label(controller: &Controller, tab: PatchTab) -> String {
                 .device_channel(id)
                 .map(|c| project.channel_label(c))
                 .unwrap_or_default();
-            match controller.chain_patch_chain(id) {
+            match controller.instrument_chain_name(id) {
                 Some(chain) => format!("◇ {channel} {chain} patch"),
                 None => format!("◇ {channel} effect patch"),
             }

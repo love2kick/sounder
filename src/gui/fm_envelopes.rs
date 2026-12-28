@@ -11,8 +11,6 @@ use std::sync::Arc;
 
 use eframe::egui::{self, CursorIcon, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use egui::cache::{ComputerMut, FrameCache};
-use sounder_dsp::ParamInfo;
-use sounder_engine::TrackId;
 use sounder_fm6::envelope::{TOP, height, level_at, level_steps, stage_level, stage_seconds};
 use sounder_fm6::index::{LEVEL1, RATE_SCALING, RATE1, op as param};
 use sounder_fm6::tables::MIN_LEVEL;
@@ -23,6 +21,7 @@ use super::actions::{Action, InstrumentAction};
 use super::info::Hint;
 use super::picture::{self, Spot};
 use super::synth_hero::{OPERATORS, operator};
+use super::synth_view::SynthView;
 use super::theme::Palette;
 
 /// The stages of an envelope. The last one is the release.
@@ -118,23 +117,14 @@ impl ComputerMut<Key, Arc<Line>> for Lines {
 
 /// The picture of one FM6.
 struct Picture<'a> {
-    track: TrackId,
-    infos: &'a [ParamInfo],
-    value: &'a dyn Fn(usize) -> f32,
+    synth: &'a SynthView<'a>,
     /// The area of the line: the handles stay in the picture around it.
     plot: Rect,
 }
 
-/// Show the envelopes of the operators of the FM6 of `track` in `size`.
-/// `value` gives the value of a parameter.
-pub fn show(
-    ui: &mut Ui,
-    track: TrackId,
-    infos: &[ParamInfo],
-    value: &dyn Fn(usize) -> f32,
-    size: Vec2,
-    actions: &mut Vec<Action>,
-) {
+/// Show the envelopes of the operators of the FM6 `synth` in `size`.
+pub fn show(ui: &mut Ui, synth: &SynthView<'_>, size: Vec2, actions: &mut Vec<Action>) {
+    let track = synth.track;
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Operator envelopes"));
@@ -147,9 +137,7 @@ pub fn show(
          left and right for its rate. The output level is not in the picture.",
     );
     let picture = Picture {
-        track,
-        infos,
-        value,
+        synth,
         plot: rect.shrink2(GRIP / 2.0 + vec2(1.0, 1.0)),
     };
     let selected = operator(ui.ctx(), track);
@@ -169,7 +157,7 @@ pub fn show(
 impl Picture<'_> {
     /// Give the line of operator `op` (1 to 8) from the cache.
     fn line(&self, ui: &Ui, op: usize) -> Arc<Line> {
-        let field = |field: usize| (self.value)(param(op, field)).to_bits();
+        let field = |field: usize| self.synth.value(param(op, field)).to_bits();
         let key: Key = std::array::from_fn(|n| match n {
             0..STAGES => field(RATE1 + n),
             _ if n < 2 * STAGES => field(LEVEL1 + n - STAGES),
@@ -228,26 +216,30 @@ impl Picture<'_> {
             is_off: false,
             cursor: CursorIcon::Move,
         };
-        let id = Id::unique(("fm6 envelope handle", self.track.0, stage));
+        let id = Id::unique(("fm6 envelope handle", self.synth.track.0, stage));
         let shown = picture::handle(ui, room, id, &spot, at, || end.y);
+        (self.synth).learn_menu(ui, &shown.response, &[rate, level], actions);
         let mut set = |new_rate: f32, new_level: f32| {
             let values = vec![(rate, new_rate), (level, new_level)];
-            actions.push(InstrumentAction::Params(self.track, values).into());
+            actions.push(InstrumentAction::Params(self.synth.track, values).into());
         };
         if shown.response.double_clicked() {
-            set(self.infos[rate].default, self.infos[level].default);
+            set(
+                self.synth.infos[rate].default,
+                self.synth.infos[level].default,
+            );
         } else if let Some(place) = shown.place {
-            let start = end.x - width_of((self.value)(rate));
+            let start = end.x - width_of(self.synth.value(rate));
             let x = (place.x - self.plot.left()) / self.plot.width();
             let y = (self.plot.bottom() - place.y) / self.plot.height();
             // A drag along one axis keeps the other value to the last digit.
             let new_rate = if (place.x - at.x).abs() < 0.01 {
-                (self.value)(rate)
+                self.synth.value(rate)
             } else {
                 rate_of(x - start)
             };
             let new_level = if (place.y - at.y).abs() < 0.01 {
-                (self.value)(level)
+                self.synth.value(level)
             } else {
                 level_at(y)
             };
@@ -256,7 +248,7 @@ impl Picture<'_> {
         if shown.hot {
             let time = seconds_text(line.seconds[stage]);
             // The knobs have the exact values: a short text fits into the picture.
-            let (rate, level) = ((self.value)(rate), (self.value)(level));
+            let (rate, level) = (self.synth.value(rate), self.synth.value(level));
             let text = format!("Rate {rate:.1} · Lvl {level:.1} · {time}");
             picture::tag(ui, room, shown.grip, text);
         }

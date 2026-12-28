@@ -680,23 +680,16 @@ fn notes(controller: &Controller, goal: Goal, channel: ChannelTarget) -> Vec<&'s
 /// Show the item "Add automation" or "Show automation" for the control with the
 /// MIDI learn target `control`. The item goes to the lane in the Arrangement.
 ///
-/// `None` is a knob of an instrument in a rack chain. A knob that cannot have a
-/// lane gives the reason. A control that is not a parameter shows no item.
+/// A knob that cannot have a lane gives the reason. A control that is not a parameter shows no
+/// item.
 pub fn menu_item(
     ui: &mut Ui,
     controller: &Controller,
     control: Option<LearnTarget>,
     actions: &mut Vec<Action>,
 ) {
-    let place = match control {
-        Some(control) => match controller.automation_place(control) {
-            Some(place) => place,
-            None => return,
-        },
-        None => Err(
-            "The instruments in the chains of a rack have no automation. Map the knob to a \
-             macro of the rack, then automate the macro.",
-        ),
+    let Some(place) = control.and_then(|control| controller.automation_place(control)) else {
+        return;
     };
     match place {
         Ok((channel, target)) => {

@@ -7,6 +7,7 @@ use super::Knobs;
 use crate::controller::LearnTarget;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
+use crate::gui::learn;
 
 impl<L, A> Knobs<'_, L, A>
 where
@@ -35,6 +36,9 @@ where
             "Drag the points: the peak for the attack, the corner for the decay and the sustain, \
              the end for the release."
         });
+        let part = |index: usize| Some((self.infos[index].name, (self.target.learn)(index)?));
+        let parts: Vec<_> = (stages.into_iter().chain(curve).filter_map(part)).collect();
+        learn::picture_menu(ui, &response, self.controller, &parts, actions);
         let change = match edit {
             Some(EnvelopeEdit::Stage(stage, position)) => {
                 let index = stages[stage];

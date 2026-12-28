@@ -408,13 +408,19 @@ impl Controller {
 
     /// The time of the next job of [`Controller::tick`] that must not wait
     /// for the next idle frame of the window: a restart of the output, the
-    /// commands that wait for the engine, the "Wait" of the Play button, or the notes
-    /// of a try.
+    /// commands that wait for the engine, the "Wait" of the Play button, the notes of a try,
+    /// or a MIDI value for a slow parameter.
     pub fn next_due(&self) -> Option<Instant> {
-        [self.output.restart_at(), self.link_due(), self.tries.due()]
-            .into_iter()
-            .flatten()
-            .min()
+        let slow = self.learn.slow.due();
+        [
+            self.output.restart_at(),
+            self.link_due(),
+            self.tries.due(),
+            slow,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// The engine settings and the last known play position.

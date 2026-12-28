@@ -9,7 +9,6 @@ use sounder_dsp::ParamInfo;
 use super::continuous::{continuous, turned};
 use super::control_menu::{Subject, card_item, control_menu, macro_menu};
 use super::effect::{ceiling_is_true_peak, inactive};
-use super::learn::learn_mark;
 use super::sections::short_name;
 use super::stepped::stepped;
 use super::switches::{switches, switches_fit};
@@ -18,7 +17,7 @@ use crate::controller::LearnTarget;
 use crate::gui::actions::{Action, PluginAction};
 use crate::gui::info::Hint;
 use crate::gui::knob_routes::CardRoute;
-use crate::gui::{knob_link, knob_routes, mod_card, mod_connect, mod_steps};
+use crate::gui::{knob_link, knob_routes, learn, mod_card, mod_connect, mod_steps};
 
 /// The opacity of a control that has no effect now but still works.
 const DIM: f32 = 0.45;
@@ -155,7 +154,9 @@ where
 
     /// Give the marks of a control: its connections, and `dBTP` for a true-peak ceiling.
     fn mark(&self, index: usize, learn: Option<LearnTarget>) -> String {
-        let mark = learn.map_or_else(String::new, |learn| learn_mark(self.controller, learn));
+        let mark = learn.map_or_else(String::new, |learn| {
+            learn::mark_text(self.controller, learn)
+        });
         if !ceiling_is_true_peak(self.infos, self.values, index) {
             return mark;
         }
@@ -173,6 +174,8 @@ where
         let action = |value| (self.target.action)(index, value);
         let enabled = !inactive(self.infos, self.values, index);
         let reason = self.reasons.and_then(|reasons| reasons(index));
+        let as_switches =
+            control.is_list() && self.look.switches && switches_fit(ui, control.info, control.size);
         let mut response = ui
             .add_enabled_ui(enabled, |ui| {
                 // A disabled control is dim already.
@@ -181,7 +184,7 @@ where
                 }
                 if !control.is_list() {
                     continuous(ui, control, &action, actions)
-                } else if self.look.switches && switches_fit(ui, control.info, control.size) {
+                } else if as_switches {
                     switches(ui, control, &action, actions)
                 } else {
                     stepped(ui, control, &action, actions)
@@ -192,6 +195,12 @@ where
             && let Some(step) = turned(ui, &response, control.id, control.info, control.value)
         {
             actions.push(action(step));
+        }
+        // These two have no place for the text of the connection.
+        if let Some(learn) = control.learn
+            && (as_switches || control.is_list() && self.look.bare)
+        {
+            learn::mark(&response, self.controller, &[learn]);
         }
         if let Some(reason) = reason {
             // Only under the pointer: the first hover text is the name of a menu.
@@ -348,6 +357,7 @@ where
             return true;
         };
         knob_link::mark(ui, response.rect, learn);
+        learn::mark(response, self.controller, &[learn]);
         !self.map_modulator(ui, response, (id, info), Some(learn), actions)
             && !self.map_mode(ui, response, learn, actions)
             && !is_covered

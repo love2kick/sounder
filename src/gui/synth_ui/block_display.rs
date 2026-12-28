@@ -34,7 +34,6 @@ where
     /// Show the display.
     pub(super) fn show(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let synth = &self.synth;
-        let value = |index: usize| synth.value(index);
         match &self.block.display {
             Display::None => {}
             Display::Wave { wave, width } => self.wave(ui, wave, *width),
@@ -48,7 +47,7 @@ where
             Display::Filter(names) => self.filter(ui, names, actions),
             Display::Table { table, position } => self.table(ui, [table, position], actions),
             Display::FmRouting => {
-                fm_routing::show(ui, synth.track, &value, actions);
+                fm_routing::show(ui, synth, actions);
                 self.fm_levels(ui, actions);
             }
             Display::Sequencer => {
@@ -57,7 +56,7 @@ where
             Display::Unison(names) => self.unison(ui, names, actions),
             Display::FmOperator => synth_hero::operator_header(ui, synth),
             Display::FmEnvelopes => {
-                fm_envelopes::show(ui, synth.track, synth.infos, &value, self.size, actions);
+                fm_envelopes::show(ui, synth, self.size, actions);
             }
             Display::SketchFilter => sketch_filter::show(ui, synth, self.size, actions),
             Display::Rompler => synth_hero::rompler(ui, synth, actions),
@@ -153,7 +152,9 @@ where
         };
         let size = vec2(self.size.x.max(FILTER_SIZE[0] * 0.75), self.size.y * 1.5);
         let id = Id::unique(("synth plugin filter", synth.track.0, self.block.title));
-        if let Some((new_hz, new_res)) = filter(ui, id, size, &view, hz, res) {
+        let (handle, moved) = filter(ui, id, size, &view, hz, res);
+        synth.learn_menu(ui, &handle, &[cutoff, resonance], actions);
+        if let Some((new_hz, new_res)) = moved {
             let values = vec![(cutoff, new_hz), (resonance, new_res)];
             actions.push(InstrumentAction::Params(synth.track, values).into());
         }

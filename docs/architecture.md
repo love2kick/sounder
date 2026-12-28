@@ -429,6 +429,9 @@ get told.
      or more, one for a note start, and one for a transport message (the same message in 50 ms is one press).
      A repeated 127 of a controller is a press too, 50 ms or more after the last one, if the controller
      sent only 0 and 127: a knob or a 14-bit pair at its end repeats 127 and is no press.
+   - A parameter gets only the last controller value of a tick, as one command and with no new graph. The same
+     step of a list again does nothing. A parameter that needs a new graph or impulse (`param_changes_latency`, an
+     External instrument) gets at most 10 values each second, and always the last one (`SlowValues`).
    - A program button (`LearnTarget::Program`) puts its press into a list. The window takes the list at the
      end of its actions (`src/gui/app/window_actions/presses.rs`) and does what a click on the button does.
      Without a window, `Controller::tick` runs the presses. The console command `presskey` runs them at
@@ -2442,6 +2445,8 @@ audio thread does not use it: it has the processor. The tests in
 - Version 58 (phase 236) keeps the source of a MIDI learn connection (`source` in `midi_map`): a controller, a note, an MMC
   command or MIDI Start, Stop or Continue. An older file has `channel` and `controller` in its place: `MidiMapping` reads them as
   a controller, with no step in `migrate`. A version 57 build cannot open a version 58 file.
+  - Since phase 237 each instrument in a rack chain has an ID (`id`), before only plugins and patches had one. An older file gets
+    the IDs at the load (`Project::from_parts`), with no other change.
   - The paths of the sample zones in the state become relative as in the state that plays.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
@@ -2646,6 +2651,7 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
 | `src/controller/learn_input.rs` | From a message of a MIDI device to the targets of MIDI learn: presses, new connections |
 | `src/controller/midi_ports.rs` | The MIDI input ports that open by themselves, the choices of the person, the hint about notes without a track |
+| `src/controller/learn_input/values.rs` | The values that MIDI learn gives to a parameter: a controller value, the next value at a press, the slow parameters |
 | `src/controller/program_buttons.rs` | The program buttons with a MIDI connection or a key: their mappings and presses |
 | `src/controller/monitor.rs` | "Dim", "Mono", the reference and the listening time |
 | `src/controller/notes.rs` | The text notes of the project and the names of the last edits |
@@ -2716,6 +2722,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/notes.rs` | The button, the field and the window of the text notes |
 | `src/gui/tools.rs` | Windows of the mappings and of the undo history |
 | `src/gui/midi_ports.rs` | The light and the hint of a MIDI input port, for the Settings and the MIDI window |
+| `src/gui/learn.rs` | MIDI learn on all controls: the menu items, also for a handle with two values, and the mark of a connection |
 | `src/gui/program_buttons.rs` | MIDI learn and keys of the program buttons: right-click menus, table in the window "Mappings" |
 | `src/gui/agents.rs` | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events. `person_only`: the controls that an agent cannot use |
@@ -2788,7 +2795,7 @@ The device panel and the panels of the devices.
 | `src/gui/params.rs` | The parameters of one device: the sections, the row of a folded box, the types `ParamView`, `ParamTarget` and `Knobs` |
 | `src/gui/params/{sections,tabs,knobs,envelope}.rs` | The sections of the parameters, the tabs of a device with many parameters, the look and the rows of the knobs, the envelope graph |
 | `src/gui/params/{control,continuous,stepped,switches,cell,step_text}.rs` | One control: its steps, the knob with its text field, the menu and the switches of the steps, the cell, the texts of the steps |
-| `src/gui/params/{control_menu,learn,map_modes,effect}.rs` | The right-click menu, the MIDI and key connections, the map modes, the rules for a control without an effect |
+| `src/gui/params/{control_menu,map_modes,effect}.rs` | The right-click menu, the map modes, the rules for a control without an effect |
 | `src/gui/device_panels.rs` | The table of the device panels: the panel of each device kind |
 | `src/gui/panel_window.rs` | The type of a device panel, the button "Large", the list of the open large windows, the keys of a panel |
 | `src/gui/large_view.rs` | The large windows of the device panels |

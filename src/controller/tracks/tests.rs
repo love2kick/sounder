@@ -94,10 +94,11 @@ fn copy_instrument_gives_the_same_sound_and_new_rack_ids() {
     let (a, b) = (instrument(&controller, from), instrument(&controller, to));
     assert_eq!(b.kind, InstrumentKind::Rack);
     let rack_of = |i: &sounder_model::InstrumentModel| i.rack.clone().unwrap();
-    assert_eq!(
-        rack_of(&b).chains[0].instrument,
-        rack_of(&a).chains[0].instrument
-    );
+    let played = |i: &sounder_model::InstrumentModel| rack_of(i).chains[0].instrument.clone();
+    let (mut old, mut new) = (played(&a).unwrap(), played(&b).unwrap());
+    let ids = (old.id.take().unwrap(), new.id.take().unwrap());
+    assert_ne!(ids.0, ids.1, "the copy has its own ID");
+    assert_eq!(new, old);
     let copied = rack_of(&b).chains[0].devices[0].id;
     assert_eq!(rack_of(&a).chains[0].devices[0].id, eq);
     assert_ne!(copied, eq);

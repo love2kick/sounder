@@ -79,6 +79,7 @@ mod level_panel;
 mod lfo_panel;
 mod line_light;
 mod lines;
+mod midi_learn;
 mod midi_panel;
 mod midi_ports;
 mod mixer;

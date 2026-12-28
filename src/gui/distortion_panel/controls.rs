@@ -53,7 +53,7 @@ impl Panel<'_> {
                     (place.mix, "Mix"),
                 ];
                 self.knob_row(ui, knobs, n, &band, actions);
-                ui.vertical(|ui| self.buttons(ui, n, actions));
+                ui.vertical(|ui| self.buttons(ui, knobs, n, actions));
                 self.parts.mark(ui);
                 let device = [
                     (distortion::INPUT, "Input"),
@@ -114,7 +114,7 @@ impl Panel<'_> {
     }
 
     /// Show the buttons of the selected band in two rows.
-    fn buttons(&self, ui: &mut Ui, n: usize, actions: &mut Vec<Action>) {
+    fn buttons(&self, ui: &mut Ui, knobs: &PanelKnobs<'_>, n: usize, actions: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         ui.spacing_mut().interact_size.y = BUTTON.y;
         ui.spacing_mut().button_padding = vec2(4.0, 1.0);
@@ -127,12 +127,14 @@ impl Panel<'_> {
                 ("On", "Turn the band on, or let its part of the input through (Enter)")
             };
             let button = Button::new(text).selected(state == STATE_ON);
-            if ui.add_sized(BUTTON, button).hint(hint).clicked() {
+            let on = ui.add_sized(BUTTON, button).hint(hint);
+            if knobs.attach(ui, &on, BAND[n].state, actions) && on.clicked() {
                 actions.push(self.toggle_on(n));
             }
             let button = Button::new("Mute").selected(state == STATE_MUTE);
             let hint = "Silence the band. The dry sound of \"Mix all\" stays";
-            if ui.add_sized(BUTTON, button).hint(hint).clicked() {
+            let mute = ui.add_sized(BUTTON, button).hint(hint);
+            if knobs.attach(ui, &mute, BAND[n].state, actions) && mute.clicked() {
                 actions.push(self.toggle_mute(n));
             }
         });

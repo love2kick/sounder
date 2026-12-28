@@ -122,6 +122,7 @@ pub(super) fn table_display(
         small_font(ui.style()),
         ui.visuals().text_color(),
     );
+    synth.learn_menu(ui, &response, &[place.position], actions);
     let delta = response.drag_delta().x / width;
     if response.dragged() && delta != 0.0 {
         let value = (place.value + delta).clamp(0.0, 1.0);

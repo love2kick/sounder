@@ -87,7 +87,7 @@ impl MacroMap {
 
 /// The instrument of a chain of an instrument rack.
 ///
-/// The project file keeps the kind, the values, the plugin, the plugin ID and
+/// The project file keeps the kind, the values, the plugin, the ID and
 /// the sample index. A chain sampler keeps its sample in the samples of the
 /// track instrument (the rack), at the index `sample`. A Sounder Patch keeps
 /// its patch and its sample slots (see [`crate::chain_patch`]).
@@ -101,8 +101,9 @@ pub struct ChainInstrument {
     /// The external plugin, or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginRef>,
-    /// The ID of a plugin (the plugin host knows the instance by it) or of a
-    /// Sounder Patch. `None` for the other built-in instruments.
+    /// The ID: the plugin host, the engine, MIDI learn and the key mappings know the
+    /// instrument by it. The project gives it: `None` only in a preset and in a project
+    /// file of a version before 58.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<DeviceId>,
     /// The index of the sample of a chain sampler in the samples of the track
