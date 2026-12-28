@@ -38,8 +38,6 @@ const TABLE: &str = "one table of presets, no logic";
 const LARGE_FILES: &[(&str, usize, &str)] = &[
     ("crates/sounder-model/src/project.rs", 1931, TO_SPLIT),
     ("crates/sounder-model/src/project_file.rs", 1037, TO_SPLIT),
-    ("crates/sounder-plugin/src/host.rs", 1612, TO_SPLIT),
-    ("crates/sounder-plugin/src/isolation.rs", 1031, TO_SPLIT),
     ("src/console.rs", 3397, TO_SPLIT),
     ("src/console_app.rs", 2370, TO_SPLIT),
     ("src/controller/mixing.rs", 1464, TO_SPLIT),

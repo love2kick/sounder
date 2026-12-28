@@ -23,6 +23,7 @@ use std::ffi::{c_char, c_void};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::calls::note;
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_::BusFlags_, BusTypes_, CtrlNumber, Event,
     Event_::EventTypes_, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler,
@@ -306,10 +307,12 @@ impl GainComponent {
 
 impl IPluginBaseTrait for GainComponent {
     unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+        note("create");
         kResultOk
     }
 
     unsafe fn terminate(&self) -> tresult {
+        note("destroy");
         kResultOk
     }
 }
@@ -371,12 +374,14 @@ impl IComponentTrait for GainComponent {
         kResultOk
     }
 
-    unsafe fn setActive(&self, _state: TBool) -> tresult {
+    unsafe fn setActive(&self, state: TBool) -> tresult {
+        note(if state == 0 { "deactivate" } else { "activate" });
         self.delay.set([[0.0; VST3_GAIN_LATENCY]; 2]);
         kResultOk
     }
 
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {
+        note("load state");
         // SAFETY: the host gives a valid stream.
         let Some([gain, mode]) = (unsafe { read_values::<2>(state) }) else {
             return kResultFalse;
@@ -387,6 +392,7 @@ impl IComponentTrait for GainComponent {
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
+        note("save state");
         // SAFETY: the host gives a valid stream.
         unsafe { write_values(state, &self.values()) }
     }
@@ -440,7 +446,8 @@ impl IAudioProcessorTrait for GainComponent {
         kResultOk
     }
 
-    unsafe fn setProcessing(&self, _state: TBool) -> tresult {
+    unsafe fn setProcessing(&self, state: TBool) -> tresult {
+        note(if state == 0 { "stop" } else { "start" });
         kResultOk
     }
 
@@ -611,10 +618,12 @@ impl IUnitInfoTrait for GainController {
 
 impl IPluginBaseTrait for GainController {
     unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+        note("create controller");
         kResultOk
     }
 
     unsafe fn terminate(&self) -> tresult {
+        note("destroy controller");
         kResultOk
     }
 }
@@ -1203,6 +1212,7 @@ impl IPluginFactory2Trait for Factory {
 /// The VST3 entry of the library: the plugin factory.
 #[unsafe(no_mangle)]
 extern "system" fn GetPluginFactory() -> *mut IPluginFactory {
+    note("load library");
     ComWrapper::new(Factory)
         .to_com_ptr::<IPluginFactory>()
         .map_or(std::ptr::null_mut(), |p| p.into_raw())
@@ -1226,6 +1236,7 @@ extern "system" fn bundleEntry(bundle: *mut c_void) -> bool {
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
 extern "system" fn bundleExit() -> bool {
+    note("unload library");
     true
 }
 
@@ -1233,5 +1244,6 @@ extern "system" fn bundleExit() -> bool {
 #[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
 extern "system" fn ModuleExit() -> bool {
+    note("unload library");
     true
 }

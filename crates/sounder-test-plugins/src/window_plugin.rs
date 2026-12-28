@@ -13,6 +13,7 @@ use std::ffi::CStr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::calls::note;
 use crate::slider_window::{BIG_SIZE, ParentId, SMALL_SIZE, START_SIZE, SliderEvent, SliderWindow};
 use crate::{MainThread, ParamSpec, Params};
 use clack_extensions::audio_ports::{AudioPortInfoWriter, PluginAudioPorts, PluginAudioPortsImpl};
@@ -254,6 +255,7 @@ impl PluginGuiImpl for WindowMain<'_> {
         let Some(view) = self.view.take() else {
             return;
         };
+        note("close window");
         #[cfg(target_os = "linux")]
         if let Some(fds) = self.host.get_extension::<HostPosixFd>() {
             let _ = fds.unregister_fd(&self.host, view.window.fd());
@@ -305,6 +307,7 @@ impl PluginGuiImpl for WindowMain<'_> {
             .and_then(|parent| self.open_view(parent))
             .ok_or(PluginError::Message("the window does not open"))?;
         *self.view.borrow_mut() = Some(view);
+        note("open window");
         Ok(())
     }
 
@@ -413,9 +416,23 @@ impl<'a> PluginAudioProcessor<'a, WindowShared, WindowMain<'a>> for WindowProces
         shared: &'a WindowShared,
         _config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
+        note("activate");
         shared.latency.store(WINDOW_LATENCY, Ordering::Relaxed);
         host.request_callback();
         Ok(Self { shared })
+    }
+
+    fn deactivate(self, _main_thread: &WindowMain<'a>) {
+        note("deactivate");
+    }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> {
+        note("start");
+        Ok(())
+    }
+
+    fn stop_processing(&mut self) {
+        note("stop");
     }
 
     fn process(

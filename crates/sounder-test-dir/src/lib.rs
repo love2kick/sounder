@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn only_program_code_uses_the_temporary_folder() {
         const PROGRAM: [(&str, usize); 6] = [
-            ("crates/sounder-plugin/src/isolation.rs", 1),
+            ("crates/sounder-plugin/src/isolation/remote.rs", 1),
             ("crates/sounder-workstation/examples/make_samples.rs", 1),
             ("src/controller/mod.rs", 1),
             ("src/main.rs", 1),

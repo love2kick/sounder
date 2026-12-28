@@ -49,6 +49,7 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
 
+mod calls;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod slider_window;
 pub mod vst3_plugins;
@@ -57,6 +58,7 @@ mod vst3_view;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod window_plugin;
 
+pub use calls::CALLS_FILE;
 pub use vst3_plugins::{
     VST3_GAIN_CID, VST3_GAIN_LATENCY, VST3_GAIN_PARAM_GAIN, VST3_GAIN_PARAM_MODE, VST3_SINE_CID,
     VST3_SINE_PARAM_VOLUME, VST3_WINDOW_CID,
@@ -289,6 +291,7 @@ pub struct Params {
 
 impl Params {
     fn new(specs: &'static [ParamSpec]) -> Self {
+        calls::note("create");
         Self {
             specs,
             values: specs
@@ -352,6 +355,7 @@ impl Params {
 
     /// Write all values as little-endian `f64`, in the order of the specs.
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        calls::note("save state");
         for value in &self.values {
             let bits = value.load(Ordering::Relaxed);
             output
@@ -362,6 +366,7 @@ impl Params {
     }
 
     fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
+        calls::note("load state");
         let mut bytes = Vec::new();
         input
             .read_to_end(&mut bytes)
@@ -371,6 +376,12 @@ impl Params {
             self.set(spec.id, f64::from_le_bytes(*chunk));
         }
         Ok(())
+    }
+}
+
+impl Drop for Params {
+    fn drop(&mut self) {
+        calls::note("destroy");
     }
 }
 
@@ -508,12 +519,26 @@ impl<'a> PluginAudioProcessor<'a, Params, MainThread<'a>> for GainProcessor<'a> 
         shared: &'a Params,
         _config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
+        calls::note("activate");
         let line = vec![0.0; GAIN_LATENCY as usize];
         Ok(Self {
             params: shared,
             delay: [line.clone(), line],
             position: 0,
         })
+    }
+
+    fn deactivate(self, _main_thread: &MainThread<'a>) {
+        calls::note("deactivate");
+    }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> {
+        calls::note("start");
+        Ok(())
+    }
+
+    fn stop_processing(&mut self) {
+        calls::note("stop");
     }
 
     fn process(
@@ -933,8 +958,15 @@ pub struct TestEntry {
     factory: PluginFactoryWrapper<TestFactory>,
 }
 
+impl Drop for TestEntry {
+    fn drop(&mut self) {
+        calls::note("unload library");
+    }
+}
+
 impl Entry for TestEntry {
     fn new(_bundle_path: Option<&CStr>) -> Result<Self, EntryLoadError> {
+        calls::note("load library");
         let gain = PluginDescriptor::new(GAIN_ID, "Sounder Test Gain")
             .with_vendor("Sounder")
             .with_version("1.0.0")

@@ -265,13 +265,14 @@ their own `main`, because windows work only on the main thread. They open short 
 the screen. Without a window session they print `SKIPPED` and pass, and a test that hangs
 ends after 120 s with an error. `SOUNDER_WINDOW_PICTURES=<folder>` saves pictures.
 
-On Linux, the tests of the plugin windows (`crates/sounder-plugin/tests/windows.rs`) need an
+On Linux, the tests of the plugin windows (`crates/sounder-plugin/tests/windows.rs` and the
+tests `windows::` of `crates/sounder-plugin/tests/life.rs`) need an
 X server of their own. Without it they print `SKIPPED` and pass. They never use
 the display in `DISPLAY`:
 
 ```sh
 Xvfb :98 -noreset &        # or: Xephyr :98 -noreset &
-SOUNDER_TEST_DISPLAY=:98 cargo test -p sounder-plugin --test windows
+SOUNDER_TEST_DISPLAY=:98 cargo test -p sounder-plugin --test windows --test life
 ```
 
 Screenshot of the window for a check (no X11 capture, so other windows are

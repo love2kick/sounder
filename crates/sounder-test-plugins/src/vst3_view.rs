@@ -20,6 +20,7 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
+use crate::calls::note;
 #[cfg(target_os = "macos")]
 use crate::slider_window::RunLoopTimer;
 use crate::slider_window::{BIG_SIZE, ParentId, SMALL_SIZE, START_SIZE, SliderEvent, SliderWindow};
@@ -211,12 +212,16 @@ impl IPlugViewTrait for View {
 
     unsafe fn attached(&self, parent: *mut c_void, _type: FIDString) -> tresult {
         match self.open(parent as usize as ParentId) {
-            Some(()) => kResultOk,
+            Some(()) => {
+                note("open window");
+                kResultOk
+            }
             None => kResultFalse,
         }
     }
 
     unsafe fn removed(&self) -> tresult {
+        note("close window");
         if let Some(run_loop) = self.run_loop() {
             // SAFETY: the run loop of the host and the handlers of this view.
             unsafe {
